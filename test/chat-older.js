@@ -350,6 +350,7 @@ async function lands(page, read, steps, rest = 30, end = rest) {
         await frames(step === steps.at(-1) ? end : rest);
         heights.push(height());
       }
+      await frames(30);
       first.disconnect();
       last.disconnect();
       kick.remove();
@@ -359,7 +360,8 @@ async function lands(page, read, steps, rest = 30, end = rest) {
   );
 }
 
-const cards = (above, on) => above.map((id) => ({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }));
+const previews = (id, on) => ({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null });
+const cards = (above, on) => above.map((id) => previews(id, on));
 
 async function cardsLand(page, read, above, on) {
   const { tops, heights } = await lands(page, read, [cards(above, on)]);
@@ -368,6 +370,29 @@ async function cardsLand(page, read, above, on) {
 
 const KINDS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '🎉', '👏', '👎', '😡', '🙏', '💯', '👀', '🤔', '😍', '😎', '🤣', '😭', '😅', '🙌'];
 const reacts = (id, emoji, on, who = 'user1') => ({ type: 'react', id, emoji, who, on });
+
+async function settled(page) {
+  await comeToRest(page);
+  await page.waitForFunction(() => !parseFloat(document.querySelector('#chat-lines [data-testid="virtuoso-item-list"]').style.marginTop));
+  await comeToRest(page);
+}
+
+async function landsInTurn(page, change) {
+  await wheelUntil(page, atLine(page, 150));
+  await settled(page);
+  const { read, above } = await readLine(page);
+  let most = 0;
+  for (const rest of [1, 2])
+    for (const on of [true, false]) {
+      const at = await topOf(page, read);
+      const { tops, heights } = await lands(page, read, above.map((id, n) => [change(id, on, n)]), rest);
+      expect(on ? heights.at(-1) - heights[0] > 15 : heights[0] - heights.at(-1) > 15, `the line above is ${heights.join(', then ')}px tall`);
+      expect(tops.length > 30, `only ${tops.length} frames were seen`);
+      most = Math.max(most, mostMoved(tops, at));
+    }
+  expect(most < 4, `the line being read moved ${most}px`);
+  return `${most.toFixed(1)}px`;
+}
 
 async function readsOn(page, net, dy, late = 0, still = STILL_PX) {
   let open;
@@ -633,6 +658,8 @@ const CASES = {
     expect(most < 4, `the line being read moved ${most}px, the line above was ${talls.join(', ')}px tall`);
     return `${most.toFixed(1)}px, the line above was ${talls.join(', ')}px tall`;
   },
+  'reactions in frames right after each other above the line being read do not move it': ({ page }) => landsInTurn(page, (id, on) => reacts(id, KINDS[0], on)),
+  'link previews in frames right after each other above the line being read do not move it': ({ page }) => landsInTurn(page, previews),
   'link previews that land with an older page do not move the line being read': async ({ page, net }) => {
     let open;
     await page.exposeFunction('landsToo', () => open());
@@ -708,6 +735,42 @@ const CASES = {
 };
 
 const LONG = {
+  'a reaction right after an older page lands does not move the line being read': async ({ page, net }) => {
+    let most = 0;
+    for (const late of [0, 1, 0, 1, 1]) {
+      let open;
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await settled(page);
+      const { read, above, at } = await readLine(page);
+      const tall = async () => (await look(page)).rows.filter(({ id }) => id === above.at(-1)).map(({ top, bottom }) => bottom - top)[0];
+      const bare = await tall();
+      await page.evaluate(
+        async ([name, frame, late]) => {
+          const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+          const { store } = await import('/src/infra/store.ts');
+          const had = store.get(room.linesAtom)[0].id;
+          const say = (left) => requestAnimationFrame(() => (left ? say(left - 1) : room.onWire(frame, 'general')));
+          const stop = store.sub(room.linesAtom, () => {
+            if (store.get(room.linesAtom)[0].id === had) return;
+            stop();
+            say(late);
+          });
+        },
+        [NAME, reacts(above.at(-1), KINDS[0], true), late]
+      );
+      const watch = lands(page, read, [[{ type: 'none', id: above.at(-1) }]], 60);
+      open();
+      const { tops } = await watch;
+      net.gate = null;
+      const worn = await tall();
+      expect(worn - bare > 15, `the line above is ${bare}, then ${worn}px tall`);
+      most = Math.max(most, Math.abs((await topOf(page, read)) - at), mostMoved(tops.slice(-30), at));
+    }
+    expect(most < 4, `the line being read is ${most}px off`);
+    return `${most.toFixed(1)}px`;
+  },
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));
@@ -1506,6 +1569,18 @@ const REACH = {
 };
 
 const SEALED = {
+  'encrypted lines with link previews that open above the line being read do not move it': async ({ page, phrase }) => {
+    await wheelUntil(page, atLine(page, 150));
+    await settled(page);
+    const { read, above, at } = await readLine(page);
+    await page.exposeFunction('landsToo', () => void unlocks(page, phrase));
+    const { tops, heights } = await lands(page, read, [[{ type: 'none', id: above.findLast((id) => numberOf(id) % 3 === 0) }]], 150);
+    await opened(page);
+    expect(heights[1] - heights[0] > 50, `the line above went from ${heights.join(' to ')}px`);
+    const most = mostMoved(tops, at);
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px, the line above grew ${heights[1] - heights[0]}px`;
+  },
   'an encrypted link preview hidden above the line being read does not move it': async ({ page, net, phrase }) => {
     await unlocks(page, phrase);
     await wheelUntil(page, atLine(page, 150));

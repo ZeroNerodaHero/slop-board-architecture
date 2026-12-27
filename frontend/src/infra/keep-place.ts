@@ -1,8 +1,8 @@
 export type Place = { id: string; top: number }[];
 
-export function placeIn(el: HTMLElement): Place {
+export function placeIn(el: HTMLElement, off = 0): Place {
   const box = el.getBoundingClientRect();
-  const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')].map((row) => ({ id: row.dataset.id ?? '', top: row.getBoundingClientRect().top - box.top }));
+  const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')].map((row) => ({ id: row.dataset.id ?? '', top: row.getBoundingClientRect().top - box.top - off }));
   return rows.filter((row) => row.top >= 0 && row.top < box.height);
 }
 
@@ -53,19 +53,24 @@ export type Resized = { place: Place; scroll: number; at: number };
 
 const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
 
-export const resizedNow = (el: HTMLElement): Resized => ({ place: placeIn(el), scroll: byReader(el), at: performance.now() });
+export function offPlace(el: HTMLElement, { place, scroll }: Resized): number | null {
+  for (const { id, top } of place) {
+    const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top - top + byReader(el) - scroll;
+  }
+  return null;
+}
+
+export const resizedNow = (el: HTMLElement, off = 0): Resized => ({ place: placeIn(el, off), scroll: byReader(el), at: performance.now() });
 
 const RESIZED_FRAMES = 6;
 
-export function keepResized(el: HTMLElement, list: HTMLElement, { place, scroll }: Resized, done: () => void): () => void {
+export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void): () => void {
   let frame = 0;
   let left = RESIZED_FRAMES;
   const slip = () => {
-    for (const { id, top } of place) {
-      const row = list.querySelector(`[data-id="${CSS.escape(id)}"]`);
-      if (row) return row.getBoundingClientRect().top - el.getBoundingClientRect().top - liftOf(list) - top + byReader(el) - scroll;
-    }
-    return 0;
+    const off = offPlace(el, was);
+    return off === null ? 0 : off - liftOf(list);
   };
   const beforePaint = new ResizeObserver(() => {
     beforePaint.disconnect();
@@ -83,6 +88,7 @@ export function keepResized(el: HTMLElement, list: HTMLElement, { place, scroll 
   return () => {
     beforePaint.disconnect();
     cancelAnimationFrame(frame);
+    list.style.transform = '';
   };
 }
 

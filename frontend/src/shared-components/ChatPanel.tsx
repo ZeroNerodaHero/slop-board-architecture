@@ -79,7 +79,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, keepResized, type LineSpot, lineSpotIn, type Place, placeIn, type Resized, resizedNow, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, keepResized, type LineSpot, lineSpotIn, offPlace, type Place, placeIn, type Resized, resizedNow, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -741,7 +741,7 @@ const ChatLog = memo(function ChatLog({
   const kept = useRef<Place | null>(null);
   const resized = useRef<Resized | null>(null);
   const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
-  const unshift = useRef<(() => void) | null>(null);
+  const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
   const lastTop = useRef(0);
   const justJoined = useRef(false);
   const snapFrame = useRef(0);
@@ -1248,9 +1248,14 @@ const ChatLog = memo(function ChatLog({
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!el || !list) return;
-    unshift.current?.();
+    unshift.current?.stop();
     holding.current?.stop();
     holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null)) };
+  }, []);
+
+  const dropHeld = useCallback(() => {
+    holding.current?.stop();
+    holding.current = null;
   }, []);
 
   useLayoutEffect(() => {
@@ -1285,6 +1290,7 @@ const ChatLog = memo(function ChatLog({
       above = space;
     };
     let frame = 0;
+    let put = false;
     const seen = new ResizeObserver(() => {
       if (list.firstElementChild === head) return;
       drawn.disconnect();
@@ -1294,6 +1300,7 @@ const ChatLog = memo(function ChatLog({
       list.style.transform = `translateY(${-slip}px)`;
       frame = requestAnimationFrame(() => {
         list.style.transform = '';
+        put = true;
         if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) correct(el, slip);
       });
     });
@@ -1308,6 +1315,7 @@ const ChatLog = memo(function ChatLog({
     const giveUp = (left: number) => {
       frame = requestAnimationFrame(() => {
         if (left > 0) return giveUp(left - 1);
+        put = true;
         drawn.disconnect();
         seen.disconnect();
       });
@@ -1322,9 +1330,15 @@ const ChatLog = memo(function ChatLog({
       cancelAnimationFrame(frame);
       list.style.transform = '';
     };
-    unshift.current = stop;
+    const off = () => {
+      if (put || !row.isConnected) return 0;
+      follow();
+      return at() - was;
+    };
+    const own = { off, stop };
+    unshift.current = own;
     return () => {
-      if (unshift.current === stop) stop();
+      if (unshift.current === own) stop();
     };
   }, [pre, holdResized]);
 
@@ -1337,15 +1351,17 @@ const ChatLog = memo(function ChatLog({
     [room]
   );
 
-  useEffect(() => () => holding.current?.stop(), []);
+  useEffect(() => dropHeld, [dropHeld]);
 
   useEffect(
     () =>
       store.sub(room.resizedAtom, () => {
         const el = scroller.current;
-        resized.current = el && !following.current && !aim.current ? resizedNow(el) : null;
+        if (following.current || aim.current) dropHeld();
+        const off = () => (el && holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
+        resized.current = el && !following.current && !aim.current ? resizedNow(el, off()) : null;
       }),
-    [room]
+    [room, dropHeld]
   );
 
   useLayoutEffect(() => {
@@ -1415,7 +1431,8 @@ const ChatLog = memo(function ChatLog({
   const channel = useAtomValue(room.channelAtom);
   useLayoutEffect(() => {
     if (scroller.current) forgetScroll(scroller.current);
-  }, [channel]);
+    dropHeld();
+  }, [channel, dropHeld]);
 
   useEffect(() => {
     const plan = room.takeScrollPlan();
