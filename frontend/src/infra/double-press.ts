@@ -1,7 +1,7 @@
 import { DOUBLE_MS } from './press-guard.ts';
 import { SAME_PLACE_PX } from './press-row.ts';
 
-export function pressTime(e: Event): number {
+export function pressTime(e: { timeStamp: number }): number {
   const now = performance.now();
   return e.timeStamp > 0 && e.timeStamp <= now ? e.timeStamp : now;
 }

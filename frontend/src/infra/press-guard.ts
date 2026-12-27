@@ -60,11 +60,11 @@ export class PressGuard {
 
   end(by: PressBy, now: number) {
     if (by !== 'keys' && this.began.has(by)) this.lifted = by;
-    if (this.down.delete(by)) this.since = now;
+    if (this.down.delete(by)) this.quietFrom(now);
   }
 
   endAll(now: number) {
-    if (this.down.size > 0) this.since = now;
+    if (this.down.size > 0) this.quietFrom(now);
     this.down.clear();
     this.began.delete('keys');
   }
@@ -90,10 +90,12 @@ export class PressGuard {
   }
 
   waitMs(now: number): number | null {
-    this.settle(now);
     if (!this.locked || this.failed) return 0;
-    if (this.down.has('keys') && this.down.size === 1) return this.keyAt + KEY_LOST_MS - now;
-    return this.down.size > 0 ? null : this.since + CLEAR_MS - now;
+    const keyLost = this.keyLost(now);
+    if (this.down.size > (this.down.has('keys') ? 1 : 0)) return null;
+    if (this.down.has('keys') && !keyLost) return this.keyAt + KEY_LOST_MS - now;
+    const since = keyLost ? Math.max(this.since, this.keyAt + KEY_LOST_MS) : this.since;
+    return Math.max(0, since + CLEAR_MS - now);
   }
 
   private unseen(): 'retry' | 'go' | 'off' {
@@ -102,13 +104,21 @@ export class PressGuard {
     return !this.locked && this.down.size === 0 ? 'go' : 'off';
   }
 
+  private quietFrom(at: number) {
+    this.since = Math.max(this.since, at);
+  }
+
+  private keyLost(now: number): boolean {
+    return this.down.has('keys') && now - this.keyAt >= KEY_LOST_MS;
+  }
+
   private restart(now: number) {
-    this.since = now;
+    this.quietFrom(now);
     this.left.clear();
   }
 
   private settle(now: number) {
-    if (this.down.has('keys') && now - this.keyAt >= KEY_LOST_MS) this.end('keys', now);
+    if (this.keyLost(now)) this.end('keys', this.keyAt + KEY_LOST_MS);
     if (this.locked && !this.failed && this.down.size === 0 && now - this.since >= CLEAR_MS) this.locked = false;
   }
 }
