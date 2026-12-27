@@ -76,13 +76,15 @@ if (typeof window !== 'undefined') {
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick']) window.addEventListener(type, holdBack, { capture: true });
 }
 
-export const rowPressedTwice = (e: MouseEvent) => e.detail > 0 && rows.again(e.clientX, e.clientY, pressTime(e));
-
-export function tilePressedTwice(e: MouseEvent): boolean {
+function pressedTwice(e: MouseEvent, anywhere: boolean): boolean {
   if (e.detail === 0) return false;
-  if (rows.again(e.clientX, e.clientY, pressTime(e), false)) return true;
+  if (rows.again(e.clientX, e.clientY, pressTime(e), anywhere)) return true;
   rows.pressed(e.target as Element);
   return false;
 }
+
+export const rowPressedTwice = (e: MouseEvent) => pressedTwice(e, true);
+
+export const tilePressedTwice = (e: MouseEvent) => pressedTwice(e, false);
 
 export const friendPressedTwice = (name: string, e: Event) => friends.again(name, pressTime(e));
