@@ -1,9 +1,11 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
 use chrono::Utc;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
@@ -20,6 +22,11 @@ const START_WITHIN: Duration = Duration::from_secs(5);
 const TRY_EVERY: Duration = Duration::from_secs(2);
 const HEALTH_PROBE: Duration = Duration::from_millis(1250);
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+const READ_COUNTS_FOR: Duration = Duration::from_secs(5);
+const FILES_KEPT: usize = 4;
+const NEXT_FILES_AFTER: Duration = Duration::from_millis(300);
+const SMALL_FILE: usize = 1024 * 1024;
+const NO_FILE: &str = "health-reads-no-file";
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -34,6 +41,21 @@ pub(crate) struct Store {
     path_style: bool,
     local: bool,
     found: Arc<AtomicBool>,
+    reads: Arc<Mutex<Reads>>,
+}
+
+#[derive(Default)]
+struct Reads {
+    good: VecDeque<String>,
+    bad: VecDeque<String>,
+    last_fine: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Read,
+    Gone,
+    Failed,
 }
 
 enum Miss {
@@ -73,6 +95,7 @@ pub(crate) fn from_env() -> Result<Store, String> {
         path_style: config.path_style,
         local: config.local,
         found: Arc::new(AtomicBool::new(!config.local)),
+        reads: Arc::default(),
     })
 }
 
@@ -223,7 +246,9 @@ async fn find_bucket(store: &Store) -> Result<&'static str, Miss> {
 }
 
 pub(crate) async fn ready(store: &Store) -> bool {
-    tokio::time::timeout(HEALTH_PROBE, bucket_answers(store)).await.unwrap_or(false)
+    let bucket = async { tokio::time::timeout(HEALTH_PROBE, bucket_answers(store)).await.unwrap_or(false) };
+    let (bucket, files) = tokio::join!(bucket, files_answer(store));
+    bucket && files
 }
 
 async fn bucket_answers(store: &Store) -> bool {
@@ -232,6 +257,44 @@ async fn bucket_answers(store: &Store) -> bool {
         store.found.store(true, Ordering::Relaxed);
     }
     there
+}
+
+async fn files_answer(store: &Store) -> bool {
+    let Some(files) = store.reads().to_ask() else { return true };
+    let until = tokio::time::Instant::now() + HEALTH_PROBE;
+    let mut rest = files.iter().map(String::as_str).chain([NO_FILE]);
+    let mut looks: FuturesUnordered<_> = rest.next().into_iter().map(|key| look(store, key)).collect();
+    let (mut broken, mut answers, mut all_asked) = (files.len(), false, false);
+    while !answers || broken >= FILES_KEPT {
+        let wait = if all_asked { until } else { until.min(tokio::time::Instant::now() + NEXT_FILES_AFTER) };
+        match tokio::time::timeout_at(wait, looks.next()).await {
+            Ok(Some((_, Look::Read))) => return true,
+            Ok(Some((NO_FILE, seen))) => answers = seen == Look::Gone,
+            Ok(Some((_, Look::Gone))) => broken -= 1,
+            Ok(Some((_, Look::Failed))) => {}
+            Ok(None) | Err(_) if all_asked => return false,
+            Ok(None) | Err(_) => {}
+        }
+        if !all_asked {
+            looks.extend(rest.by_ref().map(|key| look(store, key)));
+            all_asked = true;
+        }
+    }
+    store.reads().last_fine = Some(Instant::now());
+    true
+}
+
+async fn look<'a>(store: &Store, key: &'a str) -> (&'a str, Look) {
+    let seen = match signed(store, "GET", Some(key), EMPTY_SHA256, None) {
+        Ok(ask) => match ask.header("range", "bytes=0-0").send().await {
+            Ok(res) if matches!(res.status().as_u16(), 404 | 416) => Look::Gone,
+            Ok(mut res) if res.status().is_success() => res.chunk().await.map_or(Look::Failed, |_| Look::Read),
+            _ => Look::Failed,
+        },
+        Err(_) => Look::Failed,
+    };
+    store.reads().looked(key, seen);
+    (key, seen)
 }
 
 pub(crate) async fn wait(store: &Store, most: Duration) {
@@ -280,6 +343,12 @@ pub(crate) async fn put_file(store: &Store, key: &str, body: &Bytes, content_typ
 
 pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
+    let got = fetch(store, key).await;
+    store.reads().got(key, &got);
+    got
+}
+
+async fn fetch(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     let found = store.found.load(Ordering::Relaxed);
     let res = send(store, "GET", Some(key)).await?;
     let status = res.status().as_u16();
@@ -418,7 +487,59 @@ fn signed(store: &Store, method: &str, key: Option<&str>, payload_hash: &str, co
     Ok(req)
 }
 
+fn keep(files: &mut VecDeque<String>, key: &str) {
+    if files.iter().any(|k| k == key) {
+        return;
+    }
+    if files.len() == FILES_KEPT {
+        files.pop_front();
+    }
+    files.push_back(key.to_owned());
+}
+
+impl Reads {
+    fn to_ask(&mut self) -> Option<Vec<String>> {
+        if self.last_fine.is_some_and(|at| at.elapsed() < READ_COUNTS_FOR) {
+            return None;
+        }
+        self.good.rotate_left(usize::from(!self.good.is_empty()));
+        Some(self.good.iter().chain(&self.bad).take(FILES_KEPT).cloned().collect())
+    }
+
+    fn looked(&mut self, key: &str, seen: Look) {
+        match seen {
+            Look::Read => self.read(key, 1),
+            Look::Gone => {
+                self.good.retain(|k| k != key);
+                self.bad.retain(|k| k != key);
+            }
+            Look::Failed => {}
+        }
+    }
+
+    fn got(&mut self, key: &str, got: &Result<Option<Vec<u8>>, String>) {
+        match got {
+            Ok(Some(bytes)) => self.read(key, bytes.len()),
+            Ok(None) => {}
+            Err(_) if self.good.iter().any(|k| k == key) => {}
+            Err(_) => keep(&mut self.bad, key),
+        }
+    }
+
+    fn read(&mut self, key: &str, size: usize) {
+        self.last_fine = Some(Instant::now());
+        self.bad.clear();
+        if (1..=SMALL_FILE).contains(&size) && key != NO_FILE {
+            keep(&mut self.good, key);
+        }
+    }
+}
+
 impl Store {
+    fn reads(&self) -> MutexGuard<'_, Reads> {
+        self.reads.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn target(&self, key: Option<&str>) -> Result<Target, String> {
         let (scheme, host) = split_endpoint(&self.endpoint)?;
         let key_path = match key {
@@ -693,6 +814,7 @@ pub(crate) mod tests {
             path_style: c.path_style,
             local: c.local,
             found: Arc::default(),
+            reads: Arc::default(),
         };
         let t = store.target(Some("a b/c")).unwrap();
         assert_eq!(t.url, "http://s3:8333/nodentity/a%20b/c");
@@ -724,6 +846,7 @@ pub(crate) mod tests {
             path_style: c.path_style,
             local: c.local,
             found: Arc::default(),
+            reads: Arc::default(),
         };
         let t = store.target(Some("dir/file.txt")).unwrap();
         assert_eq!(
@@ -769,6 +892,7 @@ pub(crate) mod tests {
             path_style: true,
             local: true,
             found: Arc::default(),
+            reads: Arc::default(),
         };
         assert!(find_bucket(&store).await.is_ok());
         let key = format!("roundtrip-{}", std::process::id());
@@ -795,6 +919,7 @@ pub(crate) mod tests {
             path_style: true,
             local: true,
             found: Arc::default(),
+            reads: Arc::default(),
         }
     }
 
@@ -1018,5 +1143,202 @@ pub(crate) mod tests {
         assert_eq!(get(&store, "avatars/a.jpg").await, Ok(None));
         assert_eq!(delete(&store, "avatars/a.jpg").await, Ok(()));
         serving.abort();
+    }
+
+    #[derive(Clone, Default)]
+    struct Shelf {
+        files: Arc<Mutex<std::collections::BTreeSet<String>>>,
+        broken: Arc<Mutex<std::collections::BTreeSet<String>>>,
+        hanging: Arc<Mutex<std::collections::BTreeSet<String>>>,
+        all_fail: Arc<AtomicBool>,
+        file_ms: Arc<std::sync::atomic::AtomicU64>,
+        asked: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Shelf {
+        async fn open() -> (Shelf, Store) {
+            let shelf = Shelf::default();
+            let (listener, seen) = (tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(), shelf.clone());
+            let store = local_store(listener.local_addr().unwrap().port());
+            let app = axum::Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
+                let seen = seen.clone();
+                async move { seen.answer(&method, uri.path()).await }
+            });
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            (shelf, store)
+        }
+
+        async fn answer(&self, method: &axum::http::Method, path: &str) -> (axum::http::StatusCode, &'static str) {
+            use axum::http::StatusCode;
+            let key = path.trim_start_matches("/nodentity").trim_matches('/').to_owned();
+            if key.is_empty() {
+                return (StatusCode::OK, "");
+            }
+            assert_eq!(method, "GET", "health only reads");
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(self.file_ms.load(Ordering::SeqCst))).await;
+            if self.hanging.lock().unwrap().contains(&key) {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+            if self.all_fail.load(Ordering::SeqCst) || self.broken.lock().unwrap().contains(&key) {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "");
+            }
+            if self.files.lock().unwrap().contains(&key) { (StatusCode::OK, "x") } else { (StatusCode::NOT_FOUND, "") }
+        }
+
+        fn holds(&self, keys: &[&str]) {
+            self.files.lock().unwrap().extend(keys.iter().map(|k| k.to_string()));
+        }
+
+        fn breaks(&self, keys: &[&str]) {
+            *self.broken.lock().unwrap() = keys.iter().map(|k| k.to_string()).collect();
+        }
+    }
+
+    async fn ready_later(store: &Store) -> bool {
+        store.reads().last_fine = None;
+        ready(store).await
+    }
+
+    #[tokio::test]
+    async fn health_says_no_while_the_bucket_answers_and_every_file_fails() {
+        let (shelf, store) = Shelf::open().await;
+        shelf.all_fail.store(true, Ordering::SeqCst);
+        assert!(get(&store, "avatars/a.webp").await.is_err());
+        assert!(!ready(&store).await, "no picture loads and health says storage is fine");
+        shelf.all_fail.store(false, Ordering::SeqCst);
+        assert!(ready(&store).await, "storage is back");
+    }
+
+    #[tokio::test]
+    async fn an_empty_store_and_a_missing_file_are_fine() {
+        let (shelf, store) = Shelf::open().await;
+        assert!(ready(&store).await, "nothing is stored yet");
+        assert_eq!(get(&store, "avatars/none.webp").await, Ok(None));
+        assert!(ready(&store).await);
+        shelf.holds(&["avatars/a.webp"]);
+        assert!(get(&store, "avatars/a.webp").await.unwrap().is_some());
+        shelf.files.lock().unwrap().clear();
+        assert!(ready_later(&store).await, "the file was deleted");
+        assert!(store.reads().good.is_empty(), "a deleted file is not asked for again");
+        assert!(ready_later(&store).await);
+    }
+
+    #[tokio::test]
+    async fn stored_files_that_fail_count_when_a_missing_one_still_says_so() {
+        const FILES: [&str; 4] = ["a", "b", "c", "d"];
+        let (shelf, store) = Shelf::open().await;
+        shelf.holds(&FILES);
+        assert!(ready(&store).await);
+        for key in FILES {
+            assert!(get(&store, key).await.unwrap().is_some());
+        }
+        shelf.breaks(&FILES);
+        assert_eq!(get(&store, "none").await, Ok(None));
+        assert!(!ready_later(&store).await);
+        for broken in [&FILES[..3], &FILES[1..]] {
+            shelf.breaks(broken);
+            for _ in 0..8 {
+                assert!(ready_later(&store).await, "one good file is enough, {broken:?} fail");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_api_that_never_read_a_file_needs_four_that_fail() {
+        const FILES: [&str; 5] = ["a", "b", "c", "d", "e"];
+        let (shelf, store) = Shelf::open().await;
+        shelf.holds(&FILES);
+        shelf.breaks(&FILES[..4]);
+        for key in ["a", "a", "a", "a", "b", "c"] {
+            assert!(get(&store, key).await.is_err());
+            assert!(ready_later(&store).await, "a few damaged files are not the whole storage");
+        }
+        assert!(get(&store, "d").await.is_err());
+        assert!(!ready_later(&store).await);
+        assert!(get(&store, "e").await.unwrap().is_some());
+        assert!(ready(&store).await);
+        assert!(ready_later(&store).await);
+        assert!(store.reads().bad.is_empty());
+    }
+
+    #[tokio::test]
+    async fn slow_files_count_until_the_limit_and_hanging_ones_do_not() {
+        let (shelf, store) = Shelf::open().await;
+        shelf.holds(&["a"]);
+        assert!(get(&store, "a").await.unwrap().is_some());
+        shelf.file_ms.store(900, Ordering::SeqCst);
+        assert!(ready_later(&store).await, "slow, and inside the limit");
+        shelf.file_ms.store(60_000, Ordering::SeqCst);
+        let asked = Instant::now();
+        assert!(!ready_later(&store).await);
+        assert!(asked.elapsed() < Duration::from_millis(1400), "fleet gives a health answer 1.5 s: {:?}", asked.elapsed());
+        shelf.file_ms.store(0, Ordering::SeqCst);
+        assert!(ready_later(&store).await, "storage is back");
+    }
+
+    #[tokio::test]
+    async fn health_asked_often_reads_one_file_every_few_seconds() {
+        let (shelf, store) = Shelf::open().await;
+        shelf.holds(&["a"]);
+        assert!(get(&store, "a").await.unwrap().is_some());
+        shelf.asked.store(0, Ordering::SeqCst);
+        for _ in 0..20 {
+            assert!(ready(&store).await);
+        }
+        assert_eq!(shelf.asked.load(Ordering::SeqCst), 0, "a picture was read just now");
+        store.reads().last_fine = None;
+        for _ in 0..20 {
+            assert!(ready(&store).await);
+        }
+        assert_eq!(shelf.asked.load(Ordering::SeqCst), 1);
+        let (shelf, store) = Shelf::open().await;
+        for _ in 0..20 {
+            assert!(ready(&store).await);
+        }
+        assert_eq!(shelf.asked.load(Ordering::SeqCst), 1, "also when nothing was read yet");
+    }
+
+    #[tokio::test]
+    async fn one_file_that_fails_or_hangs_is_not_the_storage() {
+        for hangs in [false, true] {
+            let (shelf, store) = Shelf::open().await;
+            shelf.holds(&["a", "b", "c", "d"]);
+            assert!(ready(&store).await);
+            let stop = |keys: &[&str]| {
+                let list = if hangs { &shelf.hanging } else { &shelf.broken };
+                *list.lock().unwrap() = keys.iter().map(|k| k.to_string()).collect();
+            };
+            assert!(get(&store, "a").await.unwrap().is_some());
+            stop(&["a"]);
+            for _ in 0..3 {
+                assert!(ready_later(&store).await, "the only file this api knows, hangs: {hangs}");
+            }
+            for key in ["b", "c", "d"] {
+                assert!(get(&store, key).await.unwrap().is_some());
+            }
+            stop(&["a", "b", "c"]);
+            for _ in 0..5 {
+                assert!(ready_later(&store).await, "one of four can be read, hangs: {hangs}");
+            }
+            stop(&["a", "b", "c", "d"]);
+            assert!(!ready_later(&store).await, "hangs: {hangs}");
+            shelf.files.lock().unwrap().retain(|k| k == "a");
+            stop(&["a"]);
+            assert!(ready_later(&store).await, "three were deleted and one is damaged, hangs: {hangs}");
+        }
+    }
+
+    #[tokio::test]
+    async fn deleted_files_on_a_slow_storage_are_fine_at_the_first_look() {
+        const FILES: [&str; 4] = ["a", "b", "c", "d"];
+        let (shelf, store) = Shelf::open().await;
+        shelf.holds(&FILES);
+        for key in FILES {
+            assert!(get(&store, key).await.unwrap().is_some());
+        }
+        shelf.files.lock().unwrap().clear();
+        shelf.file_ms.store(700, Ordering::SeqCst);
+        assert!(ready_later(&store).await);
     }
 }
