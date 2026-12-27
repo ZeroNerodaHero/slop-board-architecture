@@ -134,6 +134,10 @@ const rowsOf = (html: string) =>
     .replaceAll('&gt;', '>')
     .replaceAll('&amp;', '&');
 
+export const dropsSpace = ({ first, second, whole }: Split) => rowsOf(whole) === `${rowsOf(first)} ${rowsOf(second)}`;
+
+export const sameWords = (split: Split, first: string, second: string) => rowsOf(split.first) === rowsOf(first) && rowsOf(split.second).trimStart() === rowsOf(second).trimStart();
+
 export type Composed = { first: string; words: string };
 
 export function isHalfComposed(done: string, now: string, composed: readonly Composed[]): boolean {

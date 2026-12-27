@@ -2638,6 +2638,87 @@ for (const phone of [false, true])
       }
     ]);
 
+const PASTE = { paste: 'pp', 'paste two lines': 'a\nb' };
+const pickedAway = async (page, keys) => {
+  for (const key of keys) {
+    if (key === 'compose') await wrote(JAPANESE)(page);
+    else if (PASTE[key]) await pasteWords(page, PASTE[key]);
+    else await page.keyboard.press(key);
+  }
+};
+const BREAK_BACK = 'Shift+ArrowLeft';
+const TAKEN = [
+  [[BREAK_BACK, 'Backspace']],
+  [['k', BREAK_BACK, BREAK_BACK, 'Backspace']],
+  [['k', 'Backspace', BREAK_BACK, 'Backspace']],
+  [[BREAK_BACK, 'x'], 'x'],
+  [[BREAK_BACK, 'paste'], 'pp'],
+  [[BREAK_BACK, 'Backspace', UNDO, REDO]],
+  [['ArrowLeft', 'Shift+ArrowRight', 'Delete']],
+  [[BREAK_BACK, 'ControlOrMeta+x']],
+  [['k', 'Backspace', BREAK_BACK, 'x'], 'x'],
+  [['k', BREAK_BACK, BREAK_BACK, 'paste'], 'pp'],
+  [['Enter', BREAK_BACK, BREAK_BACK, 'Backspace']],
+  [['Enter', BREAK_BACK, 'Backspace', BREAK_BACK, 'Backspace']],
+  [['Enter', 'k', BREAK_BACK, BREAK_BACK, 'Backspace', 'Backspace']],
+  [[BREAK_BACK, 'Enter', BREAK_BACK, 'Backspace']],
+  [[...APART, BREAK_BACK, 'Backspace', UNDO, 'Backspace']],
+  [[BREAK_BACK, 'x', UNDO, REDO], 'x'],
+  ...(ENGINE === 'chromium'
+    ? [
+        [[WORD_BACK]],
+        [['k', WORD_BACK, 'k', 'Backspace', WORD_BACK]],
+        [[BREAK_BACK, 'compose'], '日本'],
+        [['k', BREAK_BACK, BREAK_BACK, 'compose'], '日本'],
+        [[BREAK_BACK, 'compose', UNDO, 'Backspace']]
+      ]
+    : []),
+  ...(process.platform === 'darwin' ? [[['Meta+Backspace']], [['k', 'Meta+Backspace', 'Meta+Backspace']]] : [])
+];
+const inMark = (open, close, lead = '', tail = '') => [`${lead}we ${open}love${close} summer days${tail}`, (words) => `${lead}we ${open}love${words}${close} summer days${tail}`];
+const PARTED = [
+  inMark('**', '**'),
+  [`we [love]${LINK} summer days`, (words) => `we [love]${LINK}${words} summer days`],
+  inMark('{lg|', '}', '- ', '\n- tea'),
+  inMark('*', '*'),
+  inMark('~~', '~~'),
+  inMark('{lg|**', '**}', '> '),
+  inMark('*', '*', '# '),
+  [`we [love]${LINK} *summer* days`, (words) => `we [love]${LINK}${words} *summer* days`],
+  inMark('', '')
+];
+for (const phone of [false, true])
+  for (const [i, [md, want]] of (phone ? PARTED.slice(0, 3) : PARTED).entries())
+    for (const [keys, words = ''] of phone ? TAKEN.slice(0, 4) : i > 0 ? TAKEN.slice(0, 6) : TAKEN)
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: enter, ${keys.join(', ')} keep the space over a picked break in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, md, async ({ page, caret, seen }) => {
+            await caret('love');
+            await pickedAway(page, ['Enter', ...keys]);
+            const now = (await page.locator(INK).innerText()).replace(/\u00a0/g, ' ').trimEnd();
+            expect(now === seen.trimEnd().replace('love', `love${words}`), `the box shows ${JSON.stringify(now)}`);
+            await page.keyboard.type('y');
+            return want(`${words}y`);
+          });
+          expect(typedIn(page).startsWith(`we love${words}y summer days`), `the page has ${page}`);
+        }
+      ]);
+CASES.push([
+  'enter, two lines pasted over the picked break keep the space behind them',
+  async (browser, user) => {
+    const page = await edit(browser, user, false, 'we **love** summer days', async ({ page, caret }) => {
+      await caret('love');
+      await pickedAway(page, ['Enter', BREAK_BACK, 'paste two lines']);
+      const now = (await page.locator(INK).innerText()).replace(/\n+/g, '\n').trimEnd();
+      expect(now === 'we lovea\nb summer days', `the box shows ${JSON.stringify(now)}`);
+      await page.keyboard.type('y');
+      return 'we **lovea**\n\nby summer days';
+    });
+    expect(typedIn(page).endsWith('by summer days'), `the page has ${page}`);
+  }
+]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
