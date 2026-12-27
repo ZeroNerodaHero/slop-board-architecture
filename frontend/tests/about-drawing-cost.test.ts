@@ -662,3 +662,137 @@ test('a cheap drawing pays for accents in long rows only', () => {
   const longest = Math.max(...cheapPieces(fill('ж\u0301'), DESK).map((piece) => piece.length));
   assert.ok(longest <= 30, `${longest}`);
 });
+
+const cycle = (letters: string, sign: string, times = 200) => Array.from({ length: times }, (_, i) => [...letters][i % [...letters].length]! + sign).join('');
+
+test('one full box of letters that change their font beside a mark is drawn the cheap way', () => {
+  const full: Record<string, string> = {
+    'hebrew letters with an arabic comma': fill(`${cycle('אבגד', '\u060c')}字`, 4_800),
+    'latin letters, an accent and an invisible joiner': fill('a\u034fa\u0301\u2060'),
+    'a letter, an accent and a word joiner': fill('a\u0301\u034f\u2060'),
+    'an accent and a word joiner': fill('a\u0301\u2060'),
+    'one accent in a hundred word joiners': fill(`${'a\u2060'.repeat(100)}e\u0301`),
+    'vietnamese letters with a tilde': fill('a\u0303ăâ\u0303eê\u0303."'),
+    'vietnamese letters beside an accent': fill('a\u0301ơ'),
+    'hindi letters with an apostrophe': fill(`${cycle('कखगघचछजझटठडढ', '\u02bc')} `),
+    'hebrew letters with private signs': fill(`${cycle('אבגד', '\ue000')} `, 4_800),
+    'small letters below the line with a joiner': fill(spaced('ₐ\u034f', 150)),
+    'latin letters beside hmong signs': fill(`${'a\u{16b3e}'.repeat(150)} `),
+    'latin letters with a greek mark below': fill('a\u0345'),
+    'mongolian letters with tags': fill(`${cycle('ᠮᠣᠩᠭ', '\u{e0061}')} `, 3_200)
+  };
+  for (const [name, words] of Object.entries(full)) {
+    assert.ok(cost(words, DESK.wide) > PAGE_MOST, `${name} ${Math.round(cost(words, DESK.wide))}`);
+    assert.ok(cheapPieces(words, DESK).length > 50, name);
+  }
+});
+
+test('a box of joined or marked signs costs enough for a page of them to wait until they are near the screen', () => {
+  const full: Record<string, string> = {
+    'chinese signs with a hyphen that joins and a thai letter': fill(`${'字\u2011'.repeat(60)}ก`),
+    'syriac letters with a joiner': fill(`${cycle('ܫܠܡ', '\u200d')} `),
+    'arabic letters without a space': fill(`${cycle('بتثجحخسشصضط', '', 100)} `),
+    'thai letters with a joiner': fill(`${cycle('กขคงจฉช', '\u200d')} `),
+    'khmer letters with a joiner': fill(`${cycle('កខគឃ', '\u200d')} `),
+    'chinese signs with an invisible joiner': fill('字\u034f'),
+    'chinese signs with a joiner under an accent': fill('字\u034f\u0301'),
+    'a thai letter behind latin letters of two fonts': `${fill('ơaaaaaaa', 9_600)}ก`,
+    'arabic letters with accents': fill(`${'ب\u0301'.repeat(200)} `),
+    'lightning with an accent': fill('⚡\u0301', 3_000)
+  };
+  for (const [name, words] of Object.entries(full)) assert.ok(cost(words, DESK.wide) > 80, `${name} ${Math.round(cost(words, DESK.wide))}`);
+});
+
+test('ordinary prose with marks, joiners and signs is cheap and drawn as it is', () => {
+  const words: Record<string, string> = {
+    vietnamese: 'Hôm nay trời đẹp quá, chúng tôi đi dạo bên hồ rồi uống cà phê sữa đá. ',
+    'vietnamese with separate marks': 'Hôm nay trời đẹp quá, chúng tôi đi dạo bên hồ. '.normalize('NFD'),
+    'hebrew with points': 'בְּרֵאשִׁית בָּרָא אֱלֹהִים אֵת הַשָּׁמַיִם וְאֵת הָאָרֶץ׃ ',
+    'thai in quotes without a space': 'เขาพูดว่า“สวัสดี”แล้วก็ไป(ไม่กลับมา)อีกเลย ',
+    'old greek with separate marks': 'τῷ καλῷ παιδὶ ἐν τῇ σκιᾷ ᾄδει. '.normalize('NFD'),
+    syriac: 'ܫܠܡܐ ܥܠܝܟܘܢ ܐܚܐ ܘܚܬܐ ',
+    chinese: SENTENCES.chinese!,
+    'accented latin': 'Où étais-tu hier, mon élève préféré ? Ça suffit. '.normalize('NFD'),
+    'hearts and calls': '❤️☎️⚡️❤️‍🔥 '
+  };
+  for (const [name, line] of Object.entries(words))
+    for (const room of [DESK, PHONE, QUARTER]) {
+      assert.ok(cost(fill(line), room.wide) < 100, `${name} ${Math.round(cost(fill(line), room.wide))}`);
+      assert.equal(dear(fill(line), room), false, `${name} ${room.wide}`);
+    }
+});
+
+test('rows of rare letters cost at least what safari was measured to take', () => {
+  const rows: [string, string, number][] = [
+    ['latin letters with a dot above', fill('aḃ'), 280],
+    ['newa', spaced('𑐀', 1_000), 260],
+    ['tirhuta', spaced('𑒁', 2_000), 370],
+    ['kayah li', spaced('ꤊ', 1_000), 260],
+    ['sylheti', spaced('ꠀ', 1_000), 210],
+    ['old lao letters', spaced('ຆ', 1_000), 180],
+    ['old kana with a joiner', spaced('𛀂\u200d', 150), 80],
+    ['hindi letters with a sign of egyptian writing', spaced('क\u{13430}', 150), PAGE_MOST],
+    ['hindi letters with a sign that does not exist', spaced('क\u{123c0}', 150), PAGE_MOST]
+  ];
+  for (const [name, words, ms] of rows) assert.ok(cost(words, DESK.wide) > ms, `${name} ${Math.round(cost(words, DESK.wide))}`);
+});
+
+test('faces, glued names, quotes and rows of coloured signs are not taken for changes of font', () => {
+  const few = `${'ơa'.repeat(3)}e\u0301${'a'.repeat(150)}`;
+  assert.ok(cost(spaced(few, 1), DESK.wide) < 150, `${cost(spaced(few, 1), DESK.wide)}`);
+  const eighth = roomOf(941, 1 / 8, 12);
+  const sixteenth = roomOf(941, 1 / 16, 4);
+  const quarter = roomOf(941, 1 / 4, 12);
+  for (const [words, room, most] of [
+    ['(◕‿◕✿)ʕ•ᴥ•ʔ༼つ◕_◕༽つ ', eighth, 40],
+    ['राम,श्याम,मोहन,गीता,सीता, ', sixteenth, 230],
+    ['เขาพูดว่า“สวัสดี”แล้วก็ไป(ไม่กลับมา)อีกเลยวันที่25/12/2568 ', quarter, 40],
+    ['✌️☎️⚙️✈️', DESK, 240],
+    ['☝🏽⛹🏿✌🏽⚡❤️‍🔥', DESK, 240]
+  ] as const)
+    assert.ok(cost(fill(words, 9_900), room.wide) < most, `${words} ${Math.round(cost(fill(words, 9_900), room.wide))}`);
+});
+
+test('a long joined word counts its signs from other fonts for every row it really fills', () => {
+  const words = spaced('ܫ،', 75);
+  assert.ok(cost(words, DESK.wide) > 3_000, `${Math.round(cost(words, DESK.wide))}`);
+});
+
+test('a list without spaces costs about what safari was measured to take, and next to nothing in a narrow box', () => {
+  const lists: [string, string, number][] = [
+    ['hindi names', 'राम,श्याम,मोहन,गीता,सीता,', 1_062],
+    ['arabic hashtags', '#السعودية#مصر#قطر', 936],
+    ['hebrew beside arabic letters', 'בا', 2_775],
+    ['singhalese words', 'ශ්‍රීලංකාව,ක්‍රමය,', 467],
+    ['faces', 'ಠ_ಠ', 986]
+  ];
+  for (const [name, unit, ms] of lists) {
+    const wide = cost(fill(unit), 928);
+    assert.ok(wide > ms * 0.9 && wide < ms * 2.5, `${name} ${Math.round(wide)}`);
+    assert.ok(cost(fill(unit, 3_300), 328) < 300, `${name} ${Math.round(cost(fill(unit, 3_300), 328))}`);
+  }
+  const cuneiform = fill(`${'क\u{1244a}'.repeat(150)} `);
+  assert.ok(cost(cuneiform, 928) > PAGE_MOST, `${Math.round(cost(cuneiform, 928))}`);
+  const gothic = fill(`${'𐌰\u0f0c'.repeat(150)} `);
+  assert.ok(cost(gothic, 928) > PAGE_MOST, `${Math.round(cost(gothic, 928))}`);
+  assert.ok(cost(gothic, 328) > 120, `${Math.round(cost(gothic, 328))}`);
+  const unknown = fill(`${'a\u0e00'.repeat(100)}e\u0301`);
+  assert.ok(cost(unknown, 328) > PAGE_MOST, `${Math.round(cost(unknown, 328))}`);
+  const music = fill(`${'క\u{1d173}'.repeat(150)} `);
+  assert.ok(cost(music, 328) > PAGE_MOST, `${Math.round(cost(music, 328))}`);
+  assert.ok(cost(fill('🕊❤س', 1_600), 928) < 160, `${cost(fill('🕊❤س', 1_600), 928)}`);
+});
+
+test('half a box of letters that change their font is drawn the cheap way on an empty page too', () => {
+  const calmRoom = { ...DESK, calm: true };
+  for (const [name, words] of Object.entries({
+    'hindi letters with an apostrophe': fill(`${cycle('कखगघचछजझटठडढ', '\u02bc')} `, 4_000),
+    'russian letters with a tibetan dot': fill(`${cycle('абвгде', '\u0f0c')} `, 4_000)
+  })) {
+    assert.ok(cost(words, DESK.wide) < PAGE_MOST, name);
+    assert.equal(dear(words, calmRoom), true, name);
+    assert.ok(cheapPieces(words, calmRoom).length > 20, name);
+  }
+  assert.equal(dear(fill('राम,श्याम,मोहन,गीता,सीता,', 1_500), calmRoom), false);
+  assert.equal(dear(fill('Hôm nay trời đẹp quá, chúng tôi đi dạo bên hồ. '.normalize('NFD')), calmRoom), false);
+});
