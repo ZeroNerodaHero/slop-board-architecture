@@ -3429,7 +3429,7 @@
       "how": [
         "It knows # headings, lists, > quotes, **bold**, *italic*, __underline__, ~~strike~~ and [words](address).",
         "Your own html, scripts and styles do not work.",
-        "The limit is 10,000 characters for one text, and a backslash shows as you typed it.",
+        "The limit is 10,000 characters for one text, and a backslash or words like [Chorus](x2) show as you typed them.",
         "On a very full page only the longest texts end early, in three dots."
       ],
       "also": [

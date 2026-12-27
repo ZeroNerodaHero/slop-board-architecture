@@ -268,6 +268,77 @@ test('a backslash that shows as it is gets no other backslash', () => {
   for (const html of ['\\o/ \\m/', 'C:\\new\\old', 'one\\', '\\', '\\ one', 'https://x.example/a\\_b', '\\é']) assert.equal(line(html), html);
 });
 
+test('typed brackets stay on the page and in the box', () => {
+  const page = '[my page](https://x.example/ab)';
+  const link = '<a href="https://x.example/ab">my page</a>';
+  const long = `https://x.example/${'a'.repeat(500)}`;
+  for (const [words, md, html = words] of [
+    ['Verse one, [Chorus](x2), verse two', 'Verse one, [Chorus](x2), verse two'],
+    ['use arr[0](x) here', 'use arr[0](x) here'],
+    ['a fact [1](note) end', 'a fact [1](note) end'],
+    ['see [this](#top)', 'see [this](#top)'],
+    [`sad :[ see ${page} today`, `sad :\\[ see ${page} today`, `sad :[ see ${link} today`],
+    [`[[ ${page} ${page}`, `\\[\\[ ${page} ${page}`, `[[ ${link} ${link}`],
+    [`[Chorus](x2) ${page}`, `[Chorus](x2) ${page}`, `[Chorus](x2) ${link}`],
+    [`sad :[ see ${link} today`, `sad :\\[ see ${page} today`],
+    [`hi \\[ see ${link} today`, `hi \\\\\\[ see ${page} today`],
+    [`hi \\\\[ see ${link} today`, `hi \\\\\\\\\\[ see ${page} today`],
+    ['[Chorus\\](x2)', '\\[Chorus\\\\](x2)'],
+    ['\\[Chorus](x2)', '\\\\\\[Chorus](x2)'],
+    [`a [b] ${link}`, `a [b] ${page}`],
+    ['[bad](javascript:alert(1))', '\\[bad](javascript:alert(1))'],
+    ['[bad](JaVaScRipt:alert(1))', '\\[bad](JaVaScRipt:alert(1))'],
+    ['[bad](data:text/html,a)', '\\[bad](data:text/html,a)'],
+    ['[bad](vbscript:a)', '\\[bad](vbscript:a)'],
+    ['[bad](//x.example)', '\\[bad](//x.example)'],
+    ['[bad](https://ann:pw@x.example/)', '\\[bad](https://ann:pw@x.example/)'],
+    ['[bad](java script:a)', '[bad](java script:a)'],
+    [`[bad](${long})`, `\\[bad](${long})`],
+    ['[Chorus](*x2*)', '[Chorus](\\*x2\\*)'],
+    ['[wave](\\)', '[wave](\\\\)'],
+    ['[arms](\\_o_/)', '[arms](\\\\\\_o_/)'],
+    ['[ ]([1](/u/x)', '[ ](\\[1](/u/x)'],
+    ['\\[bad](javascript:a)', '\\\\\\[bad](javascript:a)']
+  ] as const)
+    for (const [open, close, before, after] of [
+      ['<p>', '</p>', '', ''],
+      ['<p>x <strong>', '</strong></p>', 'x **', '**'],
+      ['<ul><li>', '</li></ul>', '- ', ''],
+      ['<p><span data-size="lg">', '</span></p>', '{lg|', '}']
+    ] as const) {
+      const saved = htmlToMarkdown(open + words + close);
+      assert.equal(saved, before + md + after);
+      assert.equal(markdownToHtml(saved), open + html + close);
+      assert.equal(htmlToMarkdown(markdownToHtml(saved)), saved);
+    }
+});
+
+test('a link that is stored right keeps its bytes beside brackets', () => {
+  for (const md of ['[see [a page](https://x.example/ab)', '[see [a page](https://x.example/ab) [1](note)', '*a :[ b* see [my](https://x.example/ab)', '[a] [b] [my](https://x.example/ab) (c)']) assert.equal(line(inline(md)), md);
+});
+
+test('a bracket inside a web address stays in the address', () => {
+  const link = ' [my page](https://x.example/ab)';
+  for (const words of [`https://x.example/ab?q=[${link}`, 'https://x.example/ab[1](c:d)', `(https://x.example/[a)${link}`]) assert.equal(line(words), words);
+});
+
+test('a closing bracket in the words of a link does not end them', () => {
+  const link = '<a href="https://x.example/ab">see [a] page</a>';
+  assert.equal(line(link), '[see [a\\] page](https://x.example/ab)');
+  assert.equal(inline(line(link)), link);
+  const bare = line('[https://x.example/ab](x2) z');
+  const again = line(inline(bare));
+  assert.equal(inline(again), inline(bare));
+  assert.equal(line(inline(again)), again);
+});
+
+test('a full text of brackets is read and written in a moment', () => {
+  const before = performance.now();
+  for (const words of ['[a](b)'.repeat(1600), `${'[a]('.repeat(1200)}${'('.repeat(2500)}${')'.repeat(2500)}`, `${'['.repeat(9900)}](x)`, `${'[a](&&&&'.repeat(1200)})`]) assert.equal(inline(line(words)), words.replaceAll('&', '&amp;'));
+  for (const words of [':[ [a](https://x.example/ab) '.repeat(300), '[a](javascript:a) '.repeat(500)]) assert.ok(inline(line(words)).includes('['));
+  assert.ok(performance.now() - before < 3000, `${performance.now() - before} ms`);
+});
+
 test('a full text of typed backslashes is written in a moment', () => {
   const before = performance.now();
   for (const words of ['\\'.repeat(9900), '\\_a_ '.repeat(1900), '\\{'.repeat(4900), '\\[a](b) '.repeat(1200)]) assert.equal(inline(line(words)), words.trim());

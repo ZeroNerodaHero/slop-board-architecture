@@ -308,6 +308,16 @@ fn padded(inner: &str) -> bool {
     first.is_none_or(char::is_whitespace) || last.is_none_or(char::is_whitespace)
 }
 
+fn like_address(words: &str) -> bool {
+    let word = words.trim_start_matches([' ', '\t', '\n', '\r', '\u{c}']).split(' ').next().unwrap_or_default();
+    if word.starts_with('/') {
+        return true;
+    }
+    let scheme = word.find(':').is_some_and(|colon| colon > 0 && colon + 1 < word.len());
+    let sign = word.split_once('&').is_some_and(|(_, rest)| rest.contains(';'));
+    !word.starts_with(|c: char| c.is_ascii_digit()) && (scheme || sign)
+}
+
 impl<'a> Scan<'a> {
     fn new(s: &'a str, links: bool, depth: usize) -> Self {
         Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, word: None }
@@ -397,7 +407,12 @@ impl<'a> Scan<'a> {
         if !s[close + 1..].starts_with('(') {
             return None;
         }
-        let end = self.ends.get_or_insert_with(|| LinkEnds::new(s)).of(s, close + 2)?;
+        let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
+        let first = at(&ends.first, close + 2)?;
+        if !like_address(&s[close + 2..first]) {
+            return None;
+        }
+        let end = ends.of(s, close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {

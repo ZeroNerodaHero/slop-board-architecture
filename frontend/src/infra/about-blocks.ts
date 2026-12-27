@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
-import { escapeAll, httpUrl, inline, LINK_MAX, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -998,11 +998,12 @@ const TYPED_CURL = '\ufdda';
 const ADDRESS_STAR = '\ufddb';
 const ADDRESS_WAVE = '\ufddc';
 const ADDRESS_BAR = '\ufddd';
+const LINK_EDGE = '\ufdde';
 const ADDRESS_AS: Record<string, string> = { '*': ADDRESS_STAR, '~': ADDRESS_WAVE, _: ADDRESS_BAR };
 const ADDRESS_OF: Record<string, [string, string]> = { [ADDRESS_STAR]: ['*', '%2A'], [ADDRESS_WAVE]: ['~', '%7E'], [ADDRESS_BAR]: ['_', '%5F'] };
 const TYPED_AS: Record<string, string> = { '*': TYPED_STAR, '\\': TYPED_SLASH, _: TYPED_BAR, '~': TYPED_WAVE, '[': TYPED_OPEN, ']': TYPED_CLOSE, '{': TYPED_CURL };
 const SIGN_OF: Record<string, string> = Object.fromEntries(Object.entries(TYPED_AS).map(([sign, typed]) => [typed, sign]));
-const OWN_SIGNS = /[\ufdd0-\ufddd]/g;
+const OWN_SIGNS = /[\ufdd0-\ufdde]/g;
 const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
 const TYPED_SIGNS = /[\ufdd4-\ufdda]/g;
 const ADDRESS_SIGNS = /[\ufddb-\ufddd]/g;
@@ -1117,7 +1118,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
       const words = inner.trim();
-      out += href && words ? wrapMark('[', holdsBlock(n) ? words : inner, `](${pairedAddress(href).replace(ADDRESS_MARKS, (marks) => (ADDRESS_AS[marks[0] ?? ''] ?? '').repeat(marks.length))})`) : inner;
+      out += href && words ? wrapMark(`${LINK_EDGE}[`, holdsBlock(n) ? words : inner, `${LINK_EDGE}](${pairedAddress(href).replace(ADDRESS_MARKS, (marks) => (ADDRESS_AS[marks[0] ?? ''] ?? '').repeat(marks.length))})${LINK_EDGE}`) : inner;
     } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
     else out += inner;
   }
@@ -1177,9 +1178,53 @@ function plainSigns(signed: string): string {
   return slashed(line) ?? stars;
 }
 
+const TYPED_BRACKETS = /[\ufdd8\ufdd9]/g;
+const SLASHED_BRACKET = /\ufdd5(?=[\ufdd8\ufdd9])/g;
+const SLASHES_END = /\ufdd5+$/;
+const spelled = (line: string) => asTyped(line.replace(SLASHED_BRACKET, 'x')).replace(STAR_SIGNS, '*').replace(ADDRESS_SIGNS, 'x');
+
+function typedBrackets(line: string): string {
+  const parts = line.split(LINK_EDGE).map((part, n) => (n % 3 === 1 ? part.replaceAll(']', '\\]') : part));
+  const whole = parts.join('');
+  if (!parts.some((part, n) => n % 3 === 0 && /[[\ufdd8]/.test(part))) return whole;
+  const shown = spelled(whole);
+  const { bracket, bareEnd, pairedClose } = addressFinder(shown);
+  let slashed = false;
+  let out = '';
+  let from = 0;
+  let at = 0;
+  let past = 0;
+  parts.forEach((part, n) => {
+    if (n % 3 === 0)
+      for (const { 0: sign, index } of part.matchAll(/[[\ufdd8]|https?:\/\//g)) {
+        const i = at + index;
+        if (i < past) continue;
+        if (sign.length > 1) {
+          past = bareEnd(i);
+          continue;
+        }
+        const found = bracket(i);
+        const next = shown.indexOf('[', i + 1);
+        const close = pairedClose(i);
+        const held = !found && close >= 0 && (sign === TYPED_OPEN || whole[close] === TYPED_CLOSE);
+        if (found?.href && (next < 0 || next > found.close)) past = found.end;
+        else if (found || held) {
+          slashed ||= held;
+          out += `${whole.slice(from, i).replace(SLASHES_END, (slashes) => '\\\\'.repeat(slashes.length))}\\[`;
+          from = i + 1;
+        }
+      }
+    at += part.length;
+  });
+  const kept = out + whole.slice(from);
+  const read = (md: string) => inline(starred(md, LEANS_MEET, BOLDS_MEET).replace(TYPED_BRACKETS, asTyped)).replaceAll(TYPED_SLASH, '\\');
+  return !out || (!slashed && read(kept) === read(whole)) ? whole : kept;
+}
+
 const linksIn = (line: string) => inline(line).split('<a ').length;
 
-function writtenLine(line: string): string {
+function writtenLine(signed: string): string {
+  const line = typedBrackets(signed);
   const withHex = (signs: string) => plainSigns(line.replace(ADDRESS_SIGNS, (sign) => ADDRESS_OF[sign]?.[signs.includes(sign) ? 1 : 0] ?? sign));
   const now = withHex('');
   if (line.search(ADDRESS_SIGNS) < 0) return now;
@@ -1251,7 +1296,7 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
     else {
       const level = headLevel(n.kids);
       const lines = signedLines(n.kids, level ? 'line' : 'mark');
-      if (lines.length) out.push({ kind: 'p', lines: lines.map((l, i) => (!level ? writtenLine(l) : i && !inline(starred(l, LEANS_MEET_ALONE, BOLDS_MEET_ALONE)).includes('<') ? writtenLine(`**${l}**`) : `${'#'.repeat(level)} ${writtenLine(l)}`)) });
+      if (lines.length) out.push({ kind: 'p', lines: lines.map((l, i) => (!level ? writtenLine(l) : i && !inline(starred(typedBrackets(l), LEANS_MEET_ALONE, BOLDS_MEET_ALONE)).includes('<') ? writtenLine(`**${l}**`) : `${'#'.repeat(level)} ${writtenLine(l)}`)) });
     }
   }
   flush();
