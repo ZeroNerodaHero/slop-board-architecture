@@ -214,6 +214,13 @@ async function show(browser, place, kind, look = {}) {
     await go(page);
   }
   await page.locator(rows).nth(few).waitFor({ state: 'attached' });
+  await page.waitForFunction(
+    ([rows, few]) => {
+      const row = document.querySelectorAll(rows)[few];
+      return !!row && getComputedStyle(row).visibility === 'visible';
+    },
+    [rows, few]
+  );
   await page.evaluate(() => document.fonts.ready);
   await wait(500);
   const gap = Math.round(await page.evaluate(() => window.gap));
