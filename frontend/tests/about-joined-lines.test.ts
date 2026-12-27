@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
 import { composedLine, drawnLine, isHalfComposed, joinedLine, pickedLine, seenHtml } from '../src/infra/about-lines.ts';
-import { inline } from '../src/infra/markdown.ts';
+import { inline, markdownToHtml } from '../src/infra/markdown.ts';
 
 type Case = { engine: string; md: string; first: string; second: string; left: string };
 const CASES = JSON.parse(readFileSync(new URL('./about-joined-lines.json', import.meta.url), 'utf8')) as Case[];
@@ -173,7 +173,7 @@ test('a typed star is a plain sign wherever it would be read as a mark', () => {
 });
 
 test('a typed star that reads as a star is saved as before', () => {
-  for (const html of ['5*', 'tickets 5 euro * and * without tax', '5 * 3 = 15', 'see (*)', '* one', 'https://x.example/a*b', '\\*one\\*', '¯\\_(ツ)_/¯', 'f**k']) assert.equal(line(html), html);
+  for (const html of ['5*', 'tickets 5 euro * and * without tax', '5 * 3 = 15', 'see (*)', '* one', 'https://x.example/a*b', 'f**k']) assert.equal(line(html), html);
   for (const md of ['*a****b c*', '**5*****6**', '*one***ten*']) assert.equal(line(inline(md)), md);
   assert.equal(line('<em>one</em> *ten'), '*one* *ten');
   assert.equal(line('<strong>one</strong>*'), '**one***');
@@ -205,7 +205,7 @@ test('a typed underscore or tilde is a plain sign wherever it would be read as a
 });
 
 test('an underscore or tilde that reads as a plain sign is saved as before', () => {
-  for (const html of ['my_file_name', 'a_b_c', '_note', 'name_', '5 ~ 6', '~5 and ~6', '~~ x ~~', 'https://x.example/a_b_c', 'https://x.example/_a_', '\\_ok\\_', '\\~~ok~~', '5*_', '___']) assert.equal(line(html), html);
+  for (const html of ['my_file_name', 'a_b_c', '_note', 'name_', '5 ~ 6', '~5 and ~6', '~~ x ~~', 'https://x.example/a_b_c', 'https://x.example/_a_', '5*_', '___']) assert.equal(line(html), html);
   assert.equal(line('*_*'), '\\*_\\*');
   assert.equal(line('<em>ok</em> <s>no</s> <u>so</u>'), '*ok* ~~no~~ __so__');
   assert.equal(line(inline('_ok_ __so__ ~~no~~')), '*ok* __so__ ~~no~~');
@@ -218,12 +218,60 @@ test('an underscore that no backslash can help leaves the stars beside it right'
 test('a lone tilde beside the marks of struck words is a tilde', () => {
   assert.equal(line('see <s>~</s>'), 'see ~~\\~~~');
   assert.equal(inline('see ~~\\~~~'), 'see <s>~</s>');
+  assert.equal(inline(line('see <s>a~</s> b')), 'see <s>a~</s> b');
 });
 
 test('a line that no backslash makes right keeps the ones of its stars', () => {
   const md = line('*~~<strong>https://x.example/a~~b*</strong>');
   assert.equal(md, '\\*~~**https://x.example/a~~b***');
   assert.ok(inline(md).startsWith('*') && !inline(md).includes('<em>'), inline(md));
+});
+
+test('a typed backslash before a sign is a backslash for visitors', () => {
+  for (const [words, md] of [
+    ['¯\\_(ツ)_/¯', '¯\\\\\\_(ツ)_/¯'],
+    ['\\(^o^)/ yes', '\\\\(^o^)/ yes'],
+    ['C:\\_old', 'C:\\\\_old'],
+    ['C:\\-new\\_old', 'C:\\\\-new\\\\_old'],
+    ['_/\\_', '_/\\\\\\_'],
+    ['\\[x\\]', '\\\\[x\\\\]'],
+    ['a\\-b', 'a\\\\-b'],
+    ['\\*one\\*', '\\\\\\*one\\\\\\*'],
+    ['\\_ok\\_', '\\\\\\_ok\\\\\\_'],
+    ['\\~~ok~~', '\\\\\\~~ok~~'],
+    ['\\\\server\\share', '\\\\\\server\\share'],
+    ['\\{lg|x}', '\\\\\\{lg|x}']
+  ] as const)
+    for (const [open, close, before, after] of [
+      ['<p>', '</p>', '', ''],
+      ['<p>x <strong>', '</strong></p>', 'x **', '**'],
+      ['<ul><li>', '</li></ul>', '- ', ''],
+      ['<h2>', '</h2>', '## ', '']
+    ] as const) {
+      const saved = htmlToMarkdown(open + words + close);
+      if (!open.includes('strong')) assert.equal(saved, before + md + after);
+      assert.equal(markdownToHtml(saved), open + words + close);
+      assert.equal(htmlToMarkdown(markdownToHtml(saved)), saved);
+    }
+  const link = '<a href="https://x.example/a">\\[x\\]</a>';
+  assert.equal(inline(line(link)), link);
+  const big = '<span data-size="lg">a\\{b\\}c</span>';
+  assert.equal(inline(line(big)), big);
+  const drive = '<span data-size="lg">{C:\\}</span>';
+  assert.equal(inline(line(drive)), drive);
+  assert.equal(line('<span data-size="lg">a {lg|b</span>'), '{lg|a \\{lg|b}');
+  assert.equal(line('\\[a](https://x.example/q)'), '\\\\\\[a](https://x.example/q)');
+  assert.equal(line('a\\<em>one</em>/'), 'a\\\\*one*/');
+});
+
+test('a backslash that shows as it is gets no other backslash', () => {
+  for (const html of ['\\o/ \\m/', 'C:\\new\\old', 'one\\', '\\', '\\ one', 'https://x.example/a\\_b', '\\é']) assert.equal(line(html), html);
+});
+
+test('a full text of typed backslashes is written in a moment', () => {
+  const before = performance.now();
+  for (const words of ['\\'.repeat(9900), '\\_a_ '.repeat(1900), '\\{'.repeat(4900), '\\[a](b) '.repeat(1200)]) assert.equal(inline(line(words)), words.trim());
+  assert.ok(performance.now() - before < 3000, `${performance.now() - before} ms`);
 });
 
 test('a full text of typed underscores is written in a moment', () => {

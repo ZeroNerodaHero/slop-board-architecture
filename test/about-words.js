@@ -2194,6 +2194,8 @@ for (const [what, md, at, keys, want, html] of [
     }
   ]);
 
+const SLASHES = '¯\\_(ツ)_/¯ C:\\_old _/\\_ \\m/';
+const SLASHES_MD = '¯\\\\\\_(ツ)\\_/¯ C:\\\\\\_old \\_/\\\\\\_ \\m/';
 const pasteWords = (page, text) =>
   page.evaluate(
     ([where, words]) => {
@@ -2267,6 +2269,16 @@ for (const [what, md, act, box, want, html] of [
   ['__init__ typed', 'see', [' __init__ here'], 'see __init__ here', 'see \\_\\_init__ here', '<p>see __init__ here</p>'],
   ['pasted words between signs', 'see', [{ paste: ' _ok_ ~~no~~ *it* **bo** end' }], 'see _ok_ ~~no~~ *it* **bo** end', 'see \\_ok\\_ \\~\\~no\\~\\~ \\*it\\* \\*\\*bo\\*\\* end', '<p>see _ok_ ~~no~~ *it* **bo** end</p>'],
   ['a letter typed after underscores kept with a backslash', 'a \\_b\\_ see', ['s'], 'a _b_ sees', 'a \\_b\\_ sees', '<p>a _b_ sees</p>'],
+  ...['hello see', '**hello see**', '- hello see', '# hello see'].map((text) => {
+    const [, sign] = /^(\W*)/.exec(text);
+    const bold = sign === '**' || sign === '# ';
+    const [open, close] = bold ? ['<p><strong>', '</strong></p>'] : sign ? ['<ul><li>', '</li></ul>'] : ['<p>', '</p>'];
+    const [head, tail] = bold ? ['**', '**'] : [sign, ''];
+    return [`a shrug and a path pasted in ${text}`, text, [{ paste: ` ${SLASHES}` }], `hello see ${SLASHES}`, `${head}hello see ${SLASHES_MD}${tail}`, `${open}hello see ${SLASHES}${close}`];
+  }),
+  ['a letter typed after a shrug that is stored right', '¯\\\\\\_(ツ)_/¯ see', ['s'], '¯\\_(ツ)_/¯ sees', '¯\\\\\\_(ツ)_/¯ sees', '<p>¯\\_(ツ)_/¯ sees</p>'],
+  ['a face, a path and brackets typed', 'see', [' \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/'], 'see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/', 'see \\\\(^o^)/ C:\\\\-new\\\\_old \\\\[x\\\\] a\\\\-b \\o/', '<p>see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/</p>'],
+  ['a shrug typed', 'see', [' ¯\\_(ツ)_/¯'], 'see ¯\\(ツ)/¯', 'see ¯\\\\*(ツ)*/¯', '<p>see ¯\\<em>(ツ)</em>/¯</p>'],
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
   ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
 ])
