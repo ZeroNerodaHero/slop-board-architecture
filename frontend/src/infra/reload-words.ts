@@ -8,12 +8,13 @@ export interface TypedWords {
   by: string;
   place: string;
   text: string;
+  uid?: string;
 }
 
 interface Kept {
   by: string;
   login: string;
-  words: [place: string, text: string][];
+  words: [place: string, text: string, uid?: string][];
 }
 
 interface Boxes {
@@ -46,9 +47,9 @@ export function closedWordsSent(room: string, place: string, text: string): void
 
 function write(): void {
   const by = boxes.owner();
-  const words = new Map([...[...closed.values()].flat(), ...boxes.typed()].filter((one) => one.by === by).map((one) => [one.place, one.text]));
+  const words = new Map([...[...closed.values()].flat(), ...boxes.typed()].filter((one) => one.by === by).map((one) => [one.place, one] as const));
   if (!by || words.size === 0) return;
-  const kept: Kept = { by, login: lastLogin(), words: [...words] };
+  const kept: Kept = { by, login: lastLogin(), words: [...words.values()].map(({ place, text, uid }) => (uid ? [place, text, uid] : [place, text])) };
   try {
     sessionStorage.setItem(KEY, JSON.stringify(kept));
   } catch {}
@@ -84,5 +85,5 @@ export function dropReloadWords(): void {
 export function giveBackWords(id: string | null | undefined, name: string | null): void {
   const kept = take();
   if (!kept || !id || !name || kept.by !== id || kept.login !== lastLogin()) return;
-  for (const [place, text] of kept.words) keepFailed({ turn: nextTurn(), who: name, place, key: crypto.randomUUID(), text, reply: null, pictures: [], video: null, voice: null, after: null });
+  for (const [place, text, uid] of kept.words) keepFailed({ turn: nextTurn(), who: name, place, uid, key: crypto.randomUUID(), text, reply: null, pictures: [], video: null, voice: null, after: null });
 }

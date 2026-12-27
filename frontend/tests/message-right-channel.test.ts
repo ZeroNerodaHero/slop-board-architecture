@@ -266,6 +266,68 @@ test('someone who left the group page meanwhile still reaches the channel', asyn
   assert.deepEqual([reached(), store.get(failedLinesAtom)], [[['c-1', 'on my way out']], []])
 })
 
+const leaveAnd = async (then: ReturnType<typeof clubWith>) => {
+  rooms.leaveRoom()
+  await settle(200)
+  club = then
+  link(true)
+  rooms.enterRoom('club')
+  await settle(40)
+  link(true)
+  await settle(40)
+}
+const unanswered = async (text: string) => {
+  mute = true
+  await write(text)
+  link(false)
+  await settle()
+  mute = false
+}
+const boxIn = async (name: string) => {
+  await open(name)
+  await settle(750)
+  return store.get(chat().draftAtom)
+}
+
+test('a message that was not sent comes back in its own channel, not in the one that took the name', async () => {
+  await unanswered('for c-1')
+  await leaveAnd(TAKEN())
+  assert.equal(await boxIn('old'), '')
+  assert.equal(await boxIn('fresh'), 'for c-1')
+  await chat().send()
+  await settle()
+  assert.deepEqual(reached(), [['c-1', 'for c-1']])
+})
+
+test('messages that were not sent follow channels that swapped names', async () => {
+  await unanswered('for c-1')
+  link(true)
+  await settle(40)
+  await open('side')
+  await unanswered('for c-2')
+  await leaveAnd(clubWith(channel('side', 'c-1'), channel('old', 'c-2')))
+  assert.equal(await boxIn('old'), 'for c-2')
+  assert.equal(await boxIn('side'), 'for c-1')
+})
+
+test('a message that was not sent still comes back when its channel is gone', async () => {
+  await unanswered('keep me')
+  await leaveAnd(clubWith(channel('old', 'c-2')))
+  assert.equal(await boxIn('old'), 'keep me')
+})
+
+test('a voice clip left behind waits in its own channel', async () => {
+  const { leaveVoice, takeSeat, takeVoice, voiceWaits } = await import('../src/infra/failed-lines.ts')
+  const clip = { blob: new Blob(['x']), durationMs: 5 }
+  const place = (name: string) => `chat:club/${name}`
+  const done = leaveVoice(takeSeat('ann', place('old'), 'c-1'))
+  await leaveAnd(TAKEN())
+  assert.deepEqual([voiceWaits('ann', place('old')), voiceWaits('ann', place('fresh'))], [false, true])
+  done(clip)
+  assert.equal(takeVoice('ann', place('old')), null)
+  assert.equal(takeVoice('ann', place('fresh'))?.durationMs, 5)
+})
+
 test('another account never says what the first one wrote', async () => {
   await gap(TAKEN())
   await write('from ann')

@@ -332,7 +332,7 @@ export function useVoiceRecorder(onError: (words: string) => void): VoiceRecorde
   return { phase, elapsedMs, levels, clip, start, stop, stopThen, handOff, leave, busy, cancel, discard, restore };
 }
 
-export function useChatRecorder(who: string | null | undefined, place: string | null, onError: (words: string) => void, boxHasVoice = false): VoiceRecorder {
+export function useChatRecorder(who: string | null | undefined, place: string | null, onError: (words: string) => void, boxHasVoice = false, uid?: string): VoiceRecorder {
   const recorder = useVoiceRecorder(onError);
   const { phase, leave, busy, restore } = recorder;
   const left = useAtomValue(leftVoicesAtom);
@@ -347,8 +347,8 @@ export function useChatRecorder(who: string | null | undefined, place: string | 
   useLayoutEffect(() => {
     if (seat.current && who && place && seatIs(seat.current, who, place)) return;
     getUp();
-    if (who && place) seat.current = takeSeat(who, place);
-  }, [who, place, getUp]);
+    if (who && place) seat.current = takeSeat(who, place, uid);
+  }, [who, place, uid, getUp]);
 
   useLayoutEffect(() => {
     if (phase !== 'idle' || boxHasVoice || !who || !place) return;
