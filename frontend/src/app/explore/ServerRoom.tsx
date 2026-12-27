@@ -636,7 +636,7 @@ export function ServerPage({ server }: { server: string }) {
   const arrival = useNavigationType();
   const { key: visit, pathname } = useLocation();
   const stillHere = isAt(pathname);
-  const followed = useRef<{ visit: string; moving: boolean; last?: ChannelRename }>({ visit, moving: false });
+  const followed = useRef<{ visit: string; slug?: string; moving: boolean; last?: ChannelRename }>({ visit, slug: params.server, moving: false });
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const tellError = (text: string) => {
@@ -706,10 +706,11 @@ export function ServerPage({ server }: { server: string }) {
   }, [ok, server, account]);
 
   useLayoutEffect(() => {
-    const { visit: was, moving, last } = followed.current;
+    const { visit: was, slug, moving, last } = followed.current;
     if (moving && visit === was) return;
-    const pressed = visit !== was && !moving && arrival !== 'POP';
-    followed.current = { visit, moving: false, last: pressed ? renames?.at(-1) : last };
+    const redirected = arrival === 'REPLACE' && params.server !== slug;
+    const pressed = visit !== was && !moving && !redirected && arrival !== 'POP';
+    followed.current = { visit, slug: params.server, moving: false, last: pressed ? renames?.at(-1) : last };
     if (!renames || !stillHere) return;
     const { last: done } = followed.current;
     const ahead = done ? renames.slice(renames.indexOf(done) + 1) : renames;
@@ -717,7 +718,7 @@ export function ServerPage({ server }: { server: string }) {
     const text = params.channel === undefined ? channel : channelAfter(channel, ahead);
     const call = voice && channelAfter(voice, ahead);
     if (text === channel && call === voice) return store.set(channelRenamesAtom, null);
-    followed.current = { visit, moving: true, last: renames.at(-1) };
+    followed.current = { visit, slug: params.server, moving: true, last: renames.at(-1) };
     const next = new URLSearchParams(text === channel ? search : undefined);
     if (call) next.set('voice', call);
     if (text === channel) setSearch(next, { replace: true });
