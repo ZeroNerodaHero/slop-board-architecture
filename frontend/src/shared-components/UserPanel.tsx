@@ -16,6 +16,7 @@ import { useLastWho } from '@/infra/last-who';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { UNDER } from '@/infra/sheet-back';
 import { store } from '@/infra/store';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -60,7 +61,7 @@ const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) =>
 
 export const loadFriends = () => (window.matchMedia(MOBILE_QUERY).matches ? loadPhoneFriends() : Friends.load());
 
-const drawerPlace = (nth: number) => (store.get(dmOpenAtom) ? 0 : nth);
+const drawerPlace = (nth: number) => (store.get(dmOpenAtom) ? UNDER.account : nth);
 
 function SettingsOpener() {
   return (

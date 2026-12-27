@@ -423,6 +423,26 @@ test('a window that will not close yet stays the first that back closes, and the
   assert.equal(on.where(), 0);
 });
 
+const turned: [string, (under: { search: number; account: number; chat: number }) => [string, number, boolean][]][] = [
+  ['the search of a page under the account page and a chat', (under) => [['chat', under.chat, true], ['account', under.account, true], ['search', under.search, true]]],
+  ['the notifications opened sideways over a chat', (under) => [['notifications', 7, true], ['chat', under.chat, true]]]
+];
+for (const [what, windows] of turned)
+  for (const upside of [false, true])
+    test(`${what} close from the front after a turn: held ${upside ? 'from the back' : 'from the front'}`, async () => {
+      const on = tab([page('people'), page('group')]);
+      const { holdBack, UNDER } = await boot(on);
+      const order = windows(UNDER);
+      const closed: string[] = [];
+      for (const [name, nth, low] of upside ? [...order].reverse() : order) holdBack({ dismiss: () => void closed.push(name), nth, low, turned: name !== 'search' });
+      for (let i = 1; i <= order.length; i += 1) {
+        on.history.back();
+        await on.settle();
+        assert.deepEqual(closed, order.slice(0, i).map(([name]) => name));
+      }
+      assert.equal(on.where(), 1);
+    });
+
 const presses = async (on: ReturnType<typeof tab>, times = 1) => {
   for (let i = 0; i < times; i += 1) {
     on.pressBack();
