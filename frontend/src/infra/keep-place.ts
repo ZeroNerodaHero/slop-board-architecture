@@ -71,6 +71,8 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
   let frame = 0;
   let left = RESIZED_FRAMES;
   let most = MOST_RESIZED_FRAMES;
+  let halfway = false;
+  const space = () => parseFloat(list.style.marginTop) || 0;
   const slip = () => {
     const off = offPlace(el, was);
     return off === null ? 0 : off - liftOf(list);
@@ -82,8 +84,12 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
     frame = requestAnimationFrame(() => {
       const off = slip();
       list.style.transform = '';
-      if (Math.abs(off) > 0.5 && correct(el, off)) left = Math.max(left, 2);
-      if (--left > 0 && --most > 0) beforePaint.observe(list);
+      if (Math.abs(off) > 0.5 && correct(el, off)) {
+        left = Math.max(left, 2);
+        halfway = Math.abs(off - space()) < 1;
+      }
+      halfway &&= space() !== 0;
+      if ((--left > 0 || halfway) && --most > 0) beforePaint.observe(list);
       else done();
     });
   });

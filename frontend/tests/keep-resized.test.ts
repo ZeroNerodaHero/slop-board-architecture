@@ -10,7 +10,14 @@ function chat() {
   let last = 0;
   const world = { grown: 0, margin: 18, scroll: 500, stuck: false, done: 0, painted: [] as number[] };
   const lifted = () => Number(/translateY\((-?[\d.]+)px\)/.exec(list.style.transform)?.[1] ?? 0);
-  const list = { style: { transform: '' } };
+  const list = {
+    style: {
+      transform: '',
+      get marginTop() {
+        return `${world.margin}px`;
+      }
+    }
+  };
   const row = { dataset: { id: 'read' }, getBoundingClientRect: () => ({ top: 582 + world.grown + world.margin - world.scroll + lifted() }) };
   const el = {
     corrected: 0,
@@ -85,6 +92,16 @@ for (const at of [1, 3, 5, 6])
     const { world, frame, grows, frames, watchers, listMovesUp, offsetGoes } = chat();
     grows();
     for (let n = 0; n < 20; n++) frame(...(n === at ? [listMovesUp, offsetGoes] : []));
+    assert.deepEqual(new Set(world.painted), new Set([100]));
+    assert.equal(world.done, 1);
+    assert.equal(frames.size + watchers.size, 0);
+  });
+
+for (const late of [1, 2, 6, 15])
+  test(`the list takes its space back ${late} frames after its scroll and the text comes back to its place`, () => {
+    const { world, frame, grows, frames, watchers, listMovesUp, offsetGoes } = chat();
+    grows();
+    for (let n = 0; n < 40; n++) frame(n === 6 ? listMovesUp : undefined, n === 6 + late ? offsetGoes : undefined);
     assert.deepEqual(new Set(world.painted), new Set([100]));
     assert.equal(world.done, 1);
     assert.equal(frames.size + watchers.size, 0);
