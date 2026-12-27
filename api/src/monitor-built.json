@@ -7101,7 +7101,7 @@
       "name": "search box in the groups tab of the phone home",
       "what": "The box over your groups. The search button at the top right finds groups too, your private ones as well.",
       "date": "2026-12-27",
-      "pr": 0
+      "pr": 2459
     },
     {
       "id": "thread-title-list",
