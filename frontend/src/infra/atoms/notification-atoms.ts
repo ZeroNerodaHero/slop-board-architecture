@@ -613,6 +613,7 @@ function arrived(frame: { to?: string; to_id?: string; id: number } & Notificati
   }
   if (list.some((n) => n.id === row.id)) return;
   if (asking && !pending.some((n) => n.id === row.id)) pending.push(row);
+  if (overtaken(list, row)) return;
   store.set(notificationsAtom, place(list, row));
   if (store.get(notificationsOpenAtom)) markNotificationsRead();
   if (!row.read) readViewed();
