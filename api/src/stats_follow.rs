@@ -29,7 +29,7 @@ const BAD_SETTINGS: [(i32, &str); 3] = [
 ];
 const AGENT_FILE: &str = "api/src/agent.rs";
 const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
-const MONITOR_FILES: [&str; 26] = [
+const MONITOR_FILES: [&str; 27] = [
     "api/src/live_follow.rs",
     "api/src/runner_follow.rs",
     "api/src/slot_ctl.rs",
@@ -44,6 +44,7 @@ const MONITOR_FILES: [&str; 26] = [
     "api/src/fault_log.rs",
     "api/src/fleet.rs",
     "api/src/machine.rs",
+    "api/src/net_hash.rs",
     "api/src/ratelimit.rs",
     "api/src/release.rs",
     "api/src/sensors.rs",
@@ -429,10 +430,10 @@ mod tests {
 
     #[test]
     fn every_module_the_monitor_names_is_a_monitor_file() {
-        for src in [include_str!("monitor.rs"), include_str!("monitor_gate.rs"), include_str!("monitor_mod.rs"), include_str!("slot_ctl.rs"), include_str!("live_follow.rs")] {
+        for src in [include_str!("monitor.rs"), include_str!("monitor_gate.rs"), include_str!("monitor_mod.rs"), include_str!("slot_ctl.rs"), include_str!("live_follow.rs"), include_str!("ratelimit.rs")] {
             for (i, _) in src.match_indices("crate::") {
                 let name: String = src[i + 7..].chars().take_while(|c| c.is_ascii_lowercase() || *c == '_').collect();
-                if name.is_empty() || name == "wait_for_signal" || name == "listen_on" {
+                if name.is_empty() || ["wait_for_signal", "listen_on", "connect_redis"].contains(&name.as_str()) {
                     continue;
                 }
                 assert!(touches_monitor(&format!("api/src/{name}.rs")), "api/src/{name}.rs");
