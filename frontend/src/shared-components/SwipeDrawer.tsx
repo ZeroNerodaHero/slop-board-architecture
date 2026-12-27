@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { useSheetBack } from '@/shared-components/MobileSheet';
+import { useSheetBack, useSheetPlace } from '@/shared-components/MobileSheet';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
@@ -24,6 +24,7 @@ interface SwipeDrawerProps {
   covered?: boolean;
   stacked?: boolean;
   strip?: boolean;
+  backPlace?: (nth: number) => number;
   onOpenChange: (open: boolean) => void;
   label: string;
   id?: string;
@@ -31,7 +32,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, backPlace, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -41,7 +42,8 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
     change.current = onOpenChange;
   });
 
-  useSheetBack(() => change.current(false), open, true);
+  const place = useSheetPlace(open, backPlace);
+  useSheetBack(() => change.current(false), open, true, place);
   useStackedWindow(root, 'account', stacked);
 
   const [wasOpen, setWasOpen] = useState(open);

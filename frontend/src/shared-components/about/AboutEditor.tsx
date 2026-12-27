@@ -74,6 +74,7 @@ import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { windowOpen } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, useWidth } from './AboutGrid';
@@ -1436,7 +1437,7 @@ export function AboutEditor({
     const step = ARROWS[e.key];
     const cur = movingRef.current;
     const picked = cur !== null && cur.keys && cur.id === b.id;
-    if (e.key === 'Escape' && on && !picked) {
+    if (e.key === 'Escape' && on && !picked && !windowOpen()) {
       e.preventDefault();
       setSel(null);
       return;

@@ -44,7 +44,7 @@ import { Who } from '@/shared-components/PersonRow';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useFocusBack } from '@/shared-components/useFocusBack';
-import { behindBox } from '@/shared-components/useLooseEscape';
+import { behindBox, closesFirst } from '@/shared-components/useLooseEscape';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { ago } from '@/utils/since';
@@ -90,6 +90,8 @@ function channelPath(at: { server: string; channel: string }): string {
 }
 
 function backToBell(how: FocusOptions) {
+  const chat = document.querySelector<HTMLElement>('[data-sheet-open] > #friend-chat');
+  if (chat) return chat.focus(how);
   const bell = document.getElementById('notifications');
   if (bell && !behindBox(bell)) bell.focus(how);
 }
@@ -104,7 +106,7 @@ function leaveForPage() {
   closeNotifications();
 }
 
-const boxOpen = () => stackOrder().some((id) => id === 'about-block' || id === 'about-preview');
+const underOpen = () => stackOrder().some((id) => id === 'about-block' || id === 'about-preview' || id === 'dm');
 
 function Dim({ stacked }: { stacked: boolean }) {
   const dim = useRef<HTMLDivElement | null>(null);
@@ -127,9 +129,9 @@ function Dim({ stacked }: { stacked: boolean }) {
 function Layers() {
   const mobile = useIsMobile();
   const opener = useAtomValue(notificationsOverAtom);
-  const box = useSyncExternalStore(subscribeStack, boxOpen);
-  const [was, setWas] = useState(box);
-  const stacked = !mobile || opener !== null || (was && box);
+  const under = useSyncExternalStore(subscribeStack, underOpen);
+  const [was, setWas] = useState(under);
+  const stacked = !mobile || opener !== null || (was && under);
   if (stacked !== was) setWas(stacked);
   return (
     <>
@@ -415,7 +417,7 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
       closeNotifications();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || shouldIgnore(e)) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e) || closesFirst('notifications') || document.querySelector('dialog:modal')) return;
       if (over) e.stopPropagation();
       closeNotifications();
     };

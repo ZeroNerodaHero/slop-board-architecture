@@ -85,7 +85,7 @@ function files(dir: string): string[] {
 
 test('stacked windows never hardcode a z-index class', () => {
   const src = new URL('../src/', import.meta.url).pathname;
-  const stacked = files(src).filter((f) => /useStackedWindow\(|useDialogBox\(/.test(readFileSync(f, 'utf8')));
+  const stacked = files(src).filter((f) => /useStackedWindow\(|useStackLayer\(|useDialogBox\(/.test(readFileSync(f, 'utf8')));
   assert.ok(stacked.length >= 5);
   for (const f of stacked) {
     const s = readFileSync(f, 'utf8');
