@@ -572,7 +572,7 @@ const linesOf = () => box().querySelectorAll('p,li,blockquote');
 
 function pointAt([line, letters]: Spot): Point {
   if (line < 0) return [box(), letters];
-  const at = linesOf()[line]!;
+  const at = linesOf()[line] ?? linesOf().at(-1)!;
   let left = letters;
   for (const node of at.all) {
     if (!(node instanceof FakeText)) continue;
@@ -684,12 +684,15 @@ function breakLine() {
   selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
-export const engine = { chrome: false, past: [0, 0], styles: false };
+export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false };
+let held: (() => void)[] | null = null;
 
 function breakInside() {
-  const { startContainer: node } = clear();
+  const { startContainer: node, startOffset: offset } = clear();
+  const inside = node instanceof FakeText && offset < node.length;
+  if (inside) node.splitText(offset);
   const mark = node.parentElement!;
-  const end = mark.nodeName === 'A' ? mark : node;
+  const end = mark.nodeName === 'A' && !inside ? mark : node;
   const next = end.nextSibling ?? mark.nextSibling;
   end.after(new FakeElement('br'));
   if (next instanceof FakeText) next.data = next.data.replace(/^ (?=.)/, '\u00a0');
@@ -720,7 +723,10 @@ function command(name: string, value: string) {
   else if (name === 'insertLineBreak') edit(breakInside);
   else if (name === 'delete') edit(clear);
   else return false;
-  if (!['undo', 'redo'].includes(name)) input(name);
+  const tell = () => input(name, name === 'insertText' ? value : null);
+  if (['undo', 'redo'].includes(name)) return true;
+  if (held) held.push(tell);
+  else tell();
   return true;
 }
 
@@ -730,7 +736,11 @@ export function press(inputType: string, data: string | null = null, over?: [Spo
     target.setStart(...pointAt(over[0]));
     target.setEnd(...pointAt(over[1]));
   }
+  held = engine.lateAtDelete && inputType.startsWith('delete') ? [] : null;
   const own = fire('beforeinput', { inputType, data, getTargetRanges: () => [target] });
+  const late = held ?? [];
+  held = null;
+  for (const tell of late) tell();
   if (own && inputType.startsWith('insert')) command(inputType, data ?? '');
   show(text());
   return own;
