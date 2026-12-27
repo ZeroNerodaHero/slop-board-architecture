@@ -25,6 +25,7 @@ import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
+import { isAt } from '@/infra/same-page';
 import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
@@ -308,13 +309,13 @@ function BoardRoute() {
 
 function ServerRoute() {
   const { server, channel } = useParams<{ server: string; channel?: string }>();
-  const { search, hash } = useLocation();
+  const { pathname, search, hash } = useLocation();
   const slugs = useAtomValue(groupSlugsAtom);
   const asked = cleanName(server);
   const key = keyIn(slugs, asked);
   const canonical = slugIn(slugs, key);
   useDesktopScrollSnap();
-  if (canonical !== asked) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
+  if (canonical !== asked && isAt(pathname)) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
   return <ServerPage key={key} server={key} />;
 }
 

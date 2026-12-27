@@ -351,6 +351,12 @@ function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRol
   return withoutKept(roles, to).map((role) => (role.channels?.includes(from) ? { ...role, channels: role.channels.map((c) => (c === from ? to : c)).sort() } : role));
 }
 
+function tellRenamed(from: string, to: string): void {
+  const last = store.get(channelRenamedAtom);
+  const first = last?.to === from ? last.from : from;
+  store.set(channelRenamedAtom, first === to ? null : { from: first, to });
+}
+
 function applyRename(room: GroupRoom, from: string, to: string): void {
   const channels = room.channels ?? [];
   if (from === to || !channels.some((c) => c.name === from)) return;
@@ -366,7 +372,7 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   chat?.moveChannelLines(from, to);
   if (!channels.some((c) => c.name === from && isVoice(c))) chat?.followChannel();
   renameCallChannel(room.name, from, to);
-  store.set(channelRenamedAtom, { from, to });
+  tellRenamed(from, to);
 }
 
 function crossLoads(server: string): void {
@@ -377,7 +383,7 @@ function crossLoads(server: string): void {
 function hearRenameEarly(from: string, to: string): void {
   crossLoads(open);
   renameMark(open, from, to);
-  store.set(channelRenamedAtom, { from, to });
+  tellRenamed(from, to);
   findServerChat(open)?.followChannel();
   void loadLines();
 }

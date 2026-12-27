@@ -50,7 +50,7 @@ import {
   type RefObject
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
 import { VoicePanel } from '@/app/explore/VoicePanel';
 import { useVoiceView, VoiceRoom } from '@/app/explore/VoiceRoom';
@@ -106,6 +106,7 @@ import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { cleanInk } from '@/infra/group-ink';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
+import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -628,6 +629,7 @@ export function ServerPage({ server }: { server: string }) {
   const keys = useAtomValue(groupKeysAtom);
   const renamed = useAtomValue(channelRenamedAtom);
   const navigate = useNavigate();
+  const stillHere = isAt(useLocation().pathname);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const tellError = (text: string) => {
@@ -696,7 +698,7 @@ export function ServerPage({ server }: { server: string }) {
   }, [ok, server, account]);
 
   useLayoutEffect(() => {
-    if (!renamed) return;
+    if (!renamed || !stillHere) return;
     const voice = voiceAfterRename(search.get('voice'), renamed);
     if (voice !== null) {
       const next = new URLSearchParams(search);
@@ -705,7 +707,7 @@ export function ServerPage({ server }: { server: string }) {
     }
     if (renamed.from === channel && params.channel !== undefined) navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
     else store.set(channelRenamedAtom, null);
-  }, [renamed, channel]);
+  }, [renamed, channel, stillHere]);
 
   const [manageUp, setManageUp] = useState(false);
   const manageStays = managing && (found || manageUp);
