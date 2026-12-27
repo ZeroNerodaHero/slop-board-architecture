@@ -28,8 +28,13 @@ const seen = (id: number, channel: string) => ({ ...row(id, channel), read: true
 
 let items: ReturnType<typeof row>[] = []
 let held: Promise<void> | null = null
+let readUpTo: number[] = []
 
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  if (path === '/api/notifications/read') {
+    readUpTo.push((JSON.parse(String(init?.body)) as { id: number }).id)
+    return Response.json(null)
+  }
   if (path.startsWith('/api/notifications')) await held
   if (init?.method === 'DELETE') return Response.json({ error: 'no' }, { status: 500 })
   const group = path.match(/^\/api\/groups\/(\w+)\?/)?.[1]
@@ -47,7 +52,7 @@ const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const { chatShown, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
-const { dismissNotification, forgetNotifications, KEEP, loadNotifications, notificationsAtom, unreadNotificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
+const { dismissNotification, forgetNotifications, KEEP, loadNotifications, markNotificationsRead, notificationsAtom, unreadNotificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { groupUnreadAtom } = await import('../src/infra/atoms/unread-atoms.ts')
 
 const settle = async () => {
@@ -61,7 +66,14 @@ const numbers = (from: number, to: number) => Array.from({ length: Math.abs(to -
 
 let away: () => void = () => undefined
 
-const hear = (id: number, channel: string) => port.onmessage?.({ data: { kind: 'frame', frame: { type: 'notification', ...row(id, channel) } } })
+const tell = (line: object) => port.onmessage?.({ data: { kind: 'frame', frame: { type: 'notification', ...line } } })
+const hear = (id: number, channel: string) => tell(row(id, channel))
+
+const wrongWayRound = [
+  { what: 'a channel', line: (id: number) => row(id, 'den/general'), other: (id: number) => row(id, 'den/memes') },
+  { what: 'mentions', line: (id: number) => ({ ...row(id, 'den/general'), kind: 'mention' }), other: (id: number) => row(id, 'den/general') },
+  { what: 'private messages', line: (id: number) => ({ ...row(id, ''), kind: 'dm', channel: null }), other: (id: number) => ({ ...row(id, ''), kind: 'dm', channel: null, name: 'cat', actor: 'u-cat' }) }
+]
 
 async function openBell() {
   forgetNotifications()
@@ -73,6 +85,7 @@ after(() => setImmediate(() => process.exit(process.exitCode ?? 0)))
 
 beforeEach(async () => {
   items = []
+  readUpTo = []
   store.set(meAtom, 'ann')
   enterRoom('club')
   await settle()
@@ -151,3 +164,37 @@ test('an unread notice comes back when removing it fails, also after a new line'
   assert.deepEqual(ids(), [50, ...numbers(KEEP + 1, 4), 2])
   assert.deepEqual(unread(), [2])
 })
+
+for (const { what, line, other } of wrongWayRound) {
+  test(`two lines told the wrong way round keep the newer one: ${what}`, async () => {
+    await openBell()
+    for (const told of [other(4), line(5), line(7), line(6), line(7), other(3)]) tell(told)
+    assert.deepEqual(ids(), [7, 4])
+    assert.deepEqual(unread(), [7, 4])
+    tell(line(8))
+    assert.deepEqual(ids(), [8, 4])
+    tell(line(7))
+    markNotificationsRead()
+    await settle()
+    assert.deepEqual(readUpTo, [8])
+    assert.deepEqual(unread(), [])
+  })
+
+  test(`two lines told the wrong way round while the list is asked for again: ${what}`, async () => {
+    items = [other(4) as never, line(3) as never]
+    await openBell()
+    let answer = () => undefined as void
+    held = new Promise((done) => (answer = done))
+    const loaded = loadNotifications()
+    tell(line(7))
+    tell(line(6))
+    assert.deepEqual(ids(), [7, 4])
+    answer()
+    await loaded
+    assert.deepEqual(ids(), [7, 4])
+    assert.deepEqual(unread(), [7, 4])
+    markNotificationsRead()
+    await settle()
+    assert.deepEqual(readUpTo, [7])
+  })
+}
