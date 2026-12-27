@@ -722,6 +722,32 @@ const TESTS = {
     expect((await page.locator('dialog:modal').count()) === 1 && (await page.locator('dialog:modal').textContent()).includes('wait an hour'), 'the refusal is not shown once');
     expect((await seen(page)).states === 'friends none friends sent none', 'a refused press changed the state');
   },
+  'two quick taps on add friend add once, and a later tap takes it back': async (open) => {
+    const page = await open('ann');
+    await visit(page);
+    await start(page, 'apple');
+    await until(page, (now) => results(now) && now.states === 'friends sent asked none none', 'the four states');
+    const button = page.locator('[data-found=people] li').nth(3).locator('button');
+    await button.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await button.boundingBox();
+    const tap = () => page.touchscreen.tap(x + width / 2, y + height / 2);
+    await tap();
+    await wait(150);
+    await tap();
+    await wait(700);
+    expect(page.server.posts.join(' ') === '/api/users/apple3/follow', `two taps sent ${page.server.posts}`);
+    expect((await seen(page)).states === 'friends sent asked sent none' && (await button.textContent()) === 'request sent', 'the button does not say sent');
+    await tap();
+    await until(page, (now) => now.states === 'friends sent asked none none', 'a later tap takes it back');
+    await wait(600);
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await until(page, (now) => now.states === 'friends sent asked sent none', 'the enter key adds');
+    await wait(600);
+    await button.evaluate((el) => el.click());
+    await until(page, (now) => now.states === 'friends sent asked none none', 'a press without a pointer takes it back');
+    expect(page.server.posts.length === 4, `sent ${page.server.posts}`);
+  },
   'a visitor who adds a friend or joins gets the log in': async (open) => {
     for (const [kinds, button] of [[{ people: kind(everything.people.items.slice(3, 4)) }, '[data-friend=none]'], [{ groups: kind(everything.groups.items.slice(0, 1)) }, '[data-join=join]']]) {
       const page = await open(null, { found: () => ({ ...none, ...kinds }) });

@@ -96,7 +96,7 @@ function FriendAct({ person, shape, friendship }: { person: FoundPerson; shape: 
         data-friend={now}
         aria-label={FRIEND_WORDS[now].about(person.name)}
         aria-busy={busy}
-        onClick={() => (guest ? openAuthDialog('login') : void toggle())}
+        onClick={(e) => (guest ? openAuthDialog('login') : void toggle(e.nativeEvent))}
         className={cn(slot, 'group/act rounded-control outline-none')}
       >
         <span className={cn(PILL, PRESSED, PILL_SIZE[shape], FRIEND_LOOK[now] ?? QUIET, busy && 'opacity-40')}>
