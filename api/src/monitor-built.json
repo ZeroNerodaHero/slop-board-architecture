@@ -4305,7 +4305,7 @@
       "date": "2026-11-18",
       "pr": 20,
       "how": [
-        "It closes sheets one at a time, newest first.",
+        "It closes sheets one at a time, newest first, also after turning the phone.",
         "A window that is in the middle of saving stays.",
         "Once no window is open it goes back a page as usual.",
         "If a window closes and another page opens, like after deleting a group, you stay on that page."

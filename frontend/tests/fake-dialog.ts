@@ -99,15 +99,24 @@ Object.assign(globalThis, {
   requestAnimationFrame: () => 0,
   cancelAnimationFrame: nothing
 });
+const ahead: unknown[] = [];
 Object.defineProperty(globalThis, 'history', {
   value: {
     get state() {
       return entries.at(-1);
     },
-    pushState: (state: unknown) => void entries.push(state),
+    pushState(state: unknown) {
+      ahead.length = 0;
+      entries.push(state);
+    },
     replaceState: (state: unknown) => void entries.splice(-1, 1, state),
     back() {
-      entries.pop();
+      ahead.push(entries.pop());
+      pops.forEach((run) => run());
+    },
+    forward() {
+      if (ahead.length === 0) return;
+      entries.push(ahead.pop());
       pops.forEach((run) => run());
     }
   }

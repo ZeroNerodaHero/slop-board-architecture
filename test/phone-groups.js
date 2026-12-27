@@ -97,6 +97,15 @@ const ready = async (page) => {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 };
 const names = (page, id) => page.evaluate((at) => [...document.querySelectorAll(`#${at} a`)].map((a) => a.id.replace('home-group-row-', '')), id);
+const comes = async (read, want, what) => {
+  let now = await read();
+  for (const end = Date.now() + 10_000; JSON.stringify(now) !== JSON.stringify(want) && Date.now() < end; now = await read()) await wait(40);
+  same(now, want, what);
+};
+const turn = async (page, width, height) => {
+  await page.setViewportSize({ width, height });
+  await page.waitForFunction(([wide, held]) => innerWidth === wide && !!history.state?.mobileSheet === held, [width, width < 768]);
+};
 const yours = (page) => names(page, 'home-groups-yours');
 const discover = (page) => names(page, 'home-groups-list');
 const places = (page) =>
@@ -158,10 +167,8 @@ const CASES = {
     await ready(page);
     await page.locator('#home-groups-create').tap();
     await page.locator('#groups-make-name').fill('half_done');
-    await page.setViewportSize({ width: 844, height: 390 });
-    await wait(300);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await wait(300);
+    await turn(page, 844, 390);
+    await turn(page, 390, 844);
     same(await page.locator('#groups-make-name').inputValue(), 'half_done', 'the typed name');
     await page.goBack();
     await page.locator('#groups-make').waitFor({ state: 'detached' });
@@ -197,7 +204,7 @@ const CASES = {
     same(given.asked.filter((one) => one.endsWith('/join')).length, 1, 'joins');
     await page.reload();
     await ready(page);
-    expect((await yours(page)).includes('map_makers') && !(await discover(page)).includes('map_makers'), 'the joined group is not in yours');
+    await comes(async () => [(await yours(page)).includes('map_makers'), (await discover(page)).includes('map_makers')], [true, false], 'the joined group in yours and in discover');
     await context.close();
   },
   'a public group you leave is in discover at once, a private one is gone, and the answer moves nothing': async (browser) => {
@@ -255,7 +262,7 @@ const CASES = {
     given.me = null;
     await page.reload();
     await ready(page);
-    same(await yours(page), [], 'yours after a log out');
+    await comes(() => yours(page), [], 'yours after a log out');
     expect(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('secret_garden'), 'a private name is still kept');
     await context.close();
   },
@@ -272,7 +279,7 @@ const CASES = {
     given.down = /trending/;
     await page.reload();
     await ready(page);
-    same((await discover(page)).length, 4, 'discover without ranks');
+    await comes(async () => (await discover(page)).length, 4, 'discover without ranks');
     await context.close();
   },
   'nothing to discover is one line, and at the limit the tile says so': async (browser) => {

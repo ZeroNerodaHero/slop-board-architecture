@@ -22,7 +22,8 @@ const listen = (what: string, run: () => void) => void heard.set(what, (heard.ge
 const tell = (what: string) => [...(heard.get(what) ?? [])].forEach((run) => run());
 let entries: State[] = [{ at: 'people' }, { at: 'page' }];
 let index = 1;
-let steps = 0;
+let steps: number[] = [];
+let pushes = 0;
 let phone = true;
 class Box {}
 const nodeOf = (name: string): Record<string, unknown> =>
@@ -79,11 +80,13 @@ Object.defineProperty(globalThis, 'history', {
     pushState(state: State) {
       entries = [...entries.slice(0, index + 1), state];
       index += 1;
+      pushes += 1;
     },
     replaceState(state: State) {
       entries[index] = state;
     },
-    back: () => void (steps += 1)
+    back: () => void steps.push(-1),
+    forward: () => void steps.push(1)
   }
 });
 
@@ -151,9 +154,10 @@ const settle = async () => {
   for (let i = 0; i < 4; i += 1) {
     flushSync(nothing);
     await new Promise((done) => setTimeout(done, 2));
-    for (; steps > 0; steps -= 1) {
-      if (index === 0) continue;
-      index -= 1;
+    while (steps.length > 0) {
+      const to = index + steps.shift()!;
+      if (to < 0 || to >= entries.length) continue;
+      index = to;
       tell('popstate');
     }
   }
@@ -171,13 +175,14 @@ const turn = async () => {
   await settle();
 };
 const back = async () => {
-  steps += 1;
+  steps.push(-1);
   await settle();
 };
 const start = () => {
   phone = true;
   entries = [{ at: 'people' }, { at: 'page' }];
   index = 1;
+  pushes = 0;
   [open, closed] = [[], []];
   const root = createRoot(nodeOf('div') as unknown as Element);
   draw = () => flushSync(() => root.render(createElement(Page)));
@@ -190,13 +195,14 @@ afterEach(async () => {
   await settle();
 });
 
-const closesIn = async (order: string[]) => {
+const closesIn = async (order: string[], touches = 1) => {
   for (let i = 1; i <= order.length; i += 1) {
     await back();
     assert.deepEqual(closed, order.slice(0, i));
     assert.deepEqual(entries[index], i < order.length ? { at: 'page', mobileSheet: true } : { at: 'page' });
   }
   assert.equal(entries.length, 3);
+  assert.equal(pushes, touches, 'an entry is written with a touch that opens the first window, never by a turn or a back');
   await back();
   assert.deepEqual(entries[index], { at: 'people' });
 };
@@ -266,7 +272,7 @@ for (const [what, steps, order] of cases) {
       } else await show(step);
     }
     closed = [];
-    await closesIn(order);
+    await closesIn(order, steps.some((step) => step.startsWith('close ')) ? 2 : 1);
   });
 }
 

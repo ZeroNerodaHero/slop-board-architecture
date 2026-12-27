@@ -96,6 +96,7 @@ const watcher = class {
 const body = new FakeElement('body');
 const popped = new Set<() => void>();
 let entries: (Props | null)[] = [null];
+let ahead: (Props | null)[] = [];
 Object.assign(globalThis, {
   window: globalThis,
   innerWidth: 390,
@@ -106,9 +107,18 @@ Object.assign(globalThis, {
     get state() {
       return entries.at(-1);
     },
-    pushState: (state: Props) => void entries.push(state),
+    pushState(state: Props) {
+      ahead = [];
+      entries.push(state);
+    },
+    replaceState: (state: Props) => void entries.splice(-1, 1, state),
     back() {
-      entries.pop();
+      ahead.push(entries.pop()!);
+      setTimeout(() => popped.forEach((run) => run()), 0);
+    },
+    forward() {
+      if (ahead.length === 0) return;
+      entries.push(ahead.pop()!);
       setTimeout(() => popped.forEach((run) => run()), 0);
     }
   },
