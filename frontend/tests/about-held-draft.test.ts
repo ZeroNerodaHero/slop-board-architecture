@@ -53,7 +53,7 @@ let who: { id: string | null; name: string | null };
 let whoDown = false;
 let calls: string[];
 let failing = false;
-let made = 0;
+let made = 100;
 
 const says = (body: unknown, status = 200) => Response.json(body, { status });
 const down = () => says({ error: 'down for a moment' }, 503);
