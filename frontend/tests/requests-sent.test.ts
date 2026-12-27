@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { beforeEach, test } from 'node:test'
+import { beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
 
-const presses = new Map<string, () => void>()
+const presses = new Map<string, (e: object) => void>()
+let at = 1_000
+mock.method(performance, 'now', () => at)
+const click = (id: string, detail = 1) => presses.get(id)!({ nativeEvent: { detail, clientX: 300, clientY: 200, timeStamp: at } })
 Object.assign(globalThis, { presses })
 const STUBS: [RegExp, string][] = [
   [/\/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ children }) => children ?? null'],
@@ -94,6 +97,7 @@ const settle = async () => {
 }
 
 beforeEach(async () => {
+  at += 2_000
   asked = []
   presses.clear()
   list = [person('bob', true, '01'), person('cat', false, '02'), person('dan', false, '03')]
@@ -156,12 +160,25 @@ for (const [where, draw] of PLACES) {
 
   test(`a request sent can be cancelled in ${where}`, async () => {
     draw()
-    presses.get('friend-sent-cat-cancel')!()
+    click('friend-sent-cat-cancel')
     await settle()
     assert.deepEqual(asked, ['/api/users/cat/unfollow'])
     assert.deepEqual(store.get(sentRequestsAtom).map((f) => f.name), ['dan'])
     assert.doesNotMatch(draw(), /friend-sent-cat/)
   })
+
+  for (const [gap, detail, both] of [[40, 1, false], [150, 1, false], [450, 1, false], [500, 1, true], [150, 0, true]] as const) {
+    test(`a second ${detail ? 'click' : 'key press'} ${gap} ms after a cancel in ${where} ${both ? 'cancels' : 'leaves'} the next request`, async () => {
+      draw()
+      click('friend-sent-dan-cancel', detail)
+      await settle()
+      at += gap
+      draw()
+      click('friend-sent-cat-cancel', detail)
+      await settle()
+      assert.deepEqual(asked, both ? ['/api/users/dan/unfollow', '/api/users/cat/unfollow'] : ['/api/users/dan/unfollow'])
+    })
+  }
 
   test(`somebody who accepts leaves the requests sent in ${where} and is a friend in the sidebar`, async () => {
     list = [person('cat', true, '02')]

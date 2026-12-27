@@ -1,12 +1,13 @@
 import { RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useState } from 'react';
+import { type MouseEvent, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
 import { messageOf } from '@/infra/api';
 import { chatsFirstAtom, hideDms } from '@/infra/atoms/dm-atoms';
 import { followingAtom, followingFailedAtom, retryFollowing, sentRequestsAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { rowPressedTwice } from '@/infra/double-press';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
 import { FRIEND_WORDS } from '@/infra/friend-words';
 import { useAsks } from '@/infra/use-asks';
@@ -54,7 +55,8 @@ export function ChatList() {
   const [error, setError] = useState('');
   const [now] = useState(Date.now);
 
-  const act = (id: string, run: (id: string) => Promise<unknown>) => {
+  const act = (e: MouseEvent, id: string, run: (id: string) => Promise<unknown>) => {
+    if (rowPressedTwice(e.nativeEvent)) return;
     setBusy(id);
     run(id)
       .catch((err: unknown) => setError(messageOf(err)))
@@ -81,12 +83,12 @@ export function ChatList() {
               size="sm"
               variant="primary"
               disabled={busy === ask.id}
-              onClick={() => act(ask.id, acceptRequest)}
+              onClick={(e) => act(e, ask.id, acceptRequest)}
               className={ASK_BUTTON}
             >
               accept
             </Button>
-            <Button id={`friend-in-${ask.id}-no`} size="sm" disabled={busy === ask.id} onClick={() => act(ask.id, declineRequest)} className={ASK_BUTTON}>
+            <Button id={`friend-in-${ask.id}-no`} size="sm" disabled={busy === ask.id} onClick={(e) => act(e, ask.id, declineRequest)} className={ASK_BUTTON}>
               decline
             </Button>
           </li>
@@ -102,7 +104,7 @@ export function ChatList() {
                 size="sm"
                 aria-label={FRIEND_WORDS.sent.about(f.name)}
                 disabled={busy === f.name}
-                onClick={() => act(f.name, unfollow)}
+                onClick={(e) => act(e, f.name, unfollow)}
                 className={ASK_BUTTON}
               >
                 cancel
@@ -112,7 +114,7 @@ export function ChatList() {
           {outgoing.map((ask) => (
             <li key={ask.id} id={`friend-out-${ask.id}`} className={ASK_ROW}>
               <PhoneWords name="anon" note={askWords(ask, now)} />
-              <Button id={`friend-out-${ask.id}-cancel`} size="sm" disabled={busy === ask.id} onClick={() => act(ask.id, cancelRequest)} className={ASK_BUTTON}>
+              <Button id={`friend-out-${ask.id}-cancel`} size="sm" disabled={busy === ask.id} onClick={(e) => act(e, ask.id, cancelRequest)} className={ASK_BUTTON}>
                 cancel
               </Button>
             </li>

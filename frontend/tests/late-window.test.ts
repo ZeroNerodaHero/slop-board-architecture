@@ -104,7 +104,7 @@ const propsAt = (id: string) => {
   assert.ok(node, `#${id} is not on the page: ${nodes.map((one) => propsOf(one)?.id).filter(Boolean).join(' ')}`)
   return propsOf(node)!
 }
-const EVENT = { preventDefault: () => undefined, stopPropagation: () => undefined }
+const EVENT = { nativeEvent: { detail: 0 }, preventDefault: () => undefined, stopPropagation: () => undefined }
 const press = async (id: string) => {
   assert.ok(!propsAt(id).disabled, `#${id} is off`)
   flushSync(() => propsAt(id).onClick!(EVENT))

@@ -31,7 +31,8 @@ const { useLogout } = await import('../src/shared-components/useLogout.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const yes: Record<string, () => void> = {}
-const presses: Record<string, () => void> = {}
+const presses: Record<string, (e: object) => void> = {}
+const EVENT = { nativeEvent: { detail: 0 } }
 Object.assign(globalThis, { yes, presses })
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 })
 
@@ -98,8 +99,8 @@ afterEach(() => {
 })
 
 const CASES: [string, () => Promise<void>, string][] = [
-  ['a friend request', async () => (openFriendManager('incoming'), await pass(300), presses['friend-in-r1-no']!()), 'friend-manager: broke'],
-  ['a site janny', async () => presses.remove!(), 'admin-janny-error: broke'],
+  ['a friend request', async () => (openFriendManager('incoming'), await pass(300), presses['friend-in-r1-no']!(EVENT)), 'friend-manager: broke'],
+  ['a site janny', async () => presses.remove!(EVENT), 'admin-janny-error: broke'],
   ['a word to the keepers', async () => (store.set(ipBannedAtom, 'club'), await settle(), yes['ip-banned']!()), 'ip-banned: not sent: broke']
 ]
 for (const [what, press, words] of CASES)
