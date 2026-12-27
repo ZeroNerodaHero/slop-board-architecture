@@ -1,4 +1,4 @@
-import { movesAt, movesInCache } from './moving-pictures.ts';
+import { backgroundMoves, fileInCache, movesAt, movesInCache } from './moving-pictures.ts';
 
 type Styles = Record<string, string>;
 export type Undo = () => void;
@@ -89,30 +89,44 @@ async function copyOf(img: HTMLImageElement): Promise<{ url: string; seen: strin
   return { url, seen, smaller: scale < 1 };
 }
 
+async function withCachedFile<T>(src: string, use: (img: HTMLImageElement) => Promise<T>): Promise<T> {
+  const url = URL.createObjectURL(await fileInCache(src));
+  try {
+    return await use(await loaded(url));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 let lane: Promise<unknown> = Promise.resolve();
 
-const holdCopy: Hold = async (el, src, wanted) => {
-  const img = isPicture(el) ? el : await loaded(src);
-  if (!(await movesAt(src, () => (WEBKIT ? leftFirstFrame(img, wanted) : movesInCache(src))))) return null;
-  const turn = lane.then(async () => {
-    for (let left = TRIES; left > 0 && wanted(); left -= 1) {
-      const { url, seen, smaller } = await copyOf(img);
-      const empty = !WEBKIT && isPlain(seen);
-      if (empty || !wanted() || (WEBKIT && left > 1 && (await marksNow(img)) !== seen)) {
-        URL.revokeObjectURL(url);
-        if (empty) return null;
-        continue;
-      }
-      const css = getComputedStyle(el);
-      const { width, height } = css;
-      const over = backgroundOf(css.backgroundImage)?.over ?? 'none';
-      const undo = wear(el, isPicture(el) ? { content: `url("${url}")`, ...(smaller && { width, height }) } : { 'background-image': `${over === 'none' ? '' : `${over}, `}url("${url}")` });
-      return () => {
-        undo();
-        URL.revokeObjectURL(url);
-      };
+async function wearCopy(el: HTMLElement, img: HTMLImageElement, wanted: () => boolean): Promise<Undo | null> {
+  for (let left = TRIES; left > 0 && wanted(); left -= 1) {
+    const { url, seen, smaller } = await copyOf(img);
+    const empty = (!WEBKIT || img !== el) && isPlain(seen);
+    if (empty || !wanted() || (WEBKIT && left > 1 && (await marksNow(img)) !== seen)) {
+      URL.revokeObjectURL(url);
+      if (empty) return null;
+      continue;
     }
-    return null;
+    const css = getComputedStyle(el);
+    const { width, height } = css;
+    const over = backgroundOf(css.backgroundImage)?.over ?? 'none';
+    const undo = wear(el, isPicture(el) ? { content: `url("${url}")`, ...(smaller && { width, height }) } : { 'background-image': `${over === 'none' ? '' : `${over}, `}url("${url}")` });
+    return () => {
+      undo();
+      URL.revokeObjectURL(url);
+    };
+  }
+  return null;
+}
+
+export const holdCopy: Hold = async (el, src, wanted) => {
+  const moves = isPicture(el) ? movesAt(src, () => (WEBKIT ? leftFirstFrame(el, wanted) : movesInCache(src))) : backgroundMoves(src);
+  if (!(await moves)) return null;
+  const turn = lane.then(() => {
+    if (!wanted()) return null;
+    return isPicture(el) ? wearCopy(el, el, wanted) : withCachedFile(src, (img) => wearCopy(el, img, wanted));
   });
   lane = turn.catch(() => undefined);
   return turn;

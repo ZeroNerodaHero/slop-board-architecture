@@ -143,7 +143,7 @@ const places = (page, scope, every = false) =>
       const y = top + height / 2;
       for (const x of [left + Math.min(20, width / 4), left + width / 2, left + width - Math.min(20, width / 4)]) {
         const shown = document.elementFromPoint(x, y);
-        if (width > 8 && height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && (all || (shown && (el.contains(shown) || el.parentElement.contains(shown))))) seen.push({ x, y, box: [left, top, width, height].join() });
+        if (width > 8 && height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && (all || (shown && (el.contains(shown) || el.parentElement.contains(shown))))) seen.push({ x, y, box: [left, top, width, height].join(), background: !(el instanceof HTMLImageElement) });
       }
     }
     return seen;
@@ -222,7 +222,7 @@ async function heldUnder(page, window, scope = 'main') {
   const [held] = await stands(page, spots, window[1]);
   const first = await page.evaluate(() => !CSS.supports('-webkit-nbsp-mode', 'space'));
   const most = Math.ceil((Date.now() - started) / FRAME_MS) + 2;
-  held.forEach((frame, i) => expect(frame === null || before[i] === null || (first && frame === 0) || ahead(before[i], frame) <= most, `a picture jumped from ${before[i]} to ${frame} in ${most} frames: ${before.join(' ')} | ${held.join(' ')}`));
+  held.forEach((frame, i) => expect(frame === null || before[i] === null || ((first || spots[i].background) && frame === 0) || ahead(before[i], frame) <= most, `a picture jumped from ${before[i]} to ${frame} in ${most} frames: ${before.join(' ')} | ${held.join(' ')}`));
   const during = JSON.stringify(await places(page, scope, true));
   expect(during === boxes, `a picture changed its place or size from ${boxes} to ${during}`);
   await page.keyboard.press('Escape');

@@ -1,9 +1,11 @@
-import { isKnownStill } from './moving-pictures.ts';
+import { isKnownStill, isStillBackground } from './moving-pictures.ts';
 import { type Hold, holdFrame, isPicture, sourceOf, type Undo } from './still-frame.ts';
 
 const OPEN = 'dialog:modal, [data-drawer-open], [data-sheet-open]';
 const WINDOWS = `${OPEN}, [data-sheet]`;
 const COVERED = 'page-covered';
+
+const knownStill = (el: HTMLElement) => (isPicture(el) ? isKnownStill(el.currentSrc) : isStillBackground(sourceOf(el)));
 
 export function holdPictures(doc: Document = document, holds: Hold | null = holdFrame): void {
   if (!holds || typeof IntersectionObserver === 'undefined') return;
@@ -38,7 +40,7 @@ export function holdPictures(doc: Document = document, holds: Hold | null = hold
   });
 
   const watchAll = () => {
-    for (const el of [...doc.images, ...doc.querySelectorAll<HTMLElement>('[style*="url("]')]) if (behind(el) && !held.has(el) && (!isPicture(el) || !isKnownStill(el.currentSrc))) watch.observe(el);
+    for (const el of [...doc.images, ...doc.querySelectorAll<HTMLElement>('[style*="url("]')]) if (behind(el) && !held.has(el) && !knownStill(el)) watch.observe(el);
   };
 
   const look = () => {

@@ -7,9 +7,16 @@ const asking = new Map<string, Promise<boolean | null>>();
 
 const needsAll = (b: Uint8Array) => b[0] === 0x47 || b[0] === 0x89;
 
-async function firstBytes(src: string): Promise<Uint8Array> {
+async function fromCache(src: string): Promise<Response> {
   const res = await fetch(src, /^(blob|data):/.test(src) ? {} : { cache: 'only-if-cached', mode: 'same-origin' });
   if (!res.ok) throw new Error('not in the cache');
+  return res;
+}
+
+export const fileInCache = async (src: string): Promise<Blob> => (await fromCache(src)).blob();
+
+async function firstBytes(src: string): Promise<Uint8Array> {
+  const res = await fromCache(src);
   const reader = res.body?.getReader();
   let bytes = new Uint8Array();
   while (reader && (bytes.length < HEAD_BYTES || needsAll(bytes))) {
@@ -40,3 +47,9 @@ export async function movesAt(src: string, look: () => Promise<boolean | null>):
   if (known.size > MOST_KNOWN && oldest !== undefined) known.delete(oldest);
   return found;
 }
+
+const asBackground = (src: string) => `background ${src}`;
+
+export const backgroundMoves = (src: string): Promise<boolean> => movesAt(asBackground(src), () => firstBytes(src).then(isAnimated));
+
+export const isStillBackground = (src: string): boolean => isKnownStill(asBackground(src));
