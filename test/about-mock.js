@@ -34,7 +34,7 @@ async function open(browser, engine, phone, shot) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const api = { live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, publish: null, publishes: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 };
+  const api = { live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 };
   const mark = (version) => Object.assign(api, { version, at: Date.now() });
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
@@ -54,6 +54,7 @@ async function open(browser, engine, phone, shot) {
       if (what === 'publish' && api.publishes) await api.publishes;
       if (what === 'publish' && api.publish === 'gone') return route.abort().catch(() => undefined);
       if (what === 'publish' && api.publish === 'down') return down();
+      if (what === 'save' && api.save === 'down') return down();
       const { cols, blocks, stamp, over } = req.postDataJSON();
       const passes = !over || over.includes(api.version) || stamp === api.version;
       api.log.push(`${what} ${passes ? 200 : 409}`);

@@ -5,7 +5,7 @@ import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverT
 import { refusedFor } from '@/infra/about-finish';
 import { askDraft, dropDraft, heldDraft, holdDraft, holdLive } from '@/infra/about-held';
 import { pushed, stepped } from '@/infra/about-presets';
-import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
+import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteTold, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
@@ -109,7 +109,7 @@ const unstamped = (version: string) => version.startsWith('~');
 
 const isSeen = (made: MadeOn, draft: AboutPage) => (Boolean(draft.version) && knows(made, draft.version!)) || [made.opened, ...made.prints].includes(PRINT + printOf(draft));
 
-const hasWords = (edit: KeptCopy) => PRINT + printOf(edit) !== edit.opened;
+const hasWords = (edit: KeptEdit) => PRINT + printOf(edit) !== edit.opened;
 
 export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'unsure' | 'unread' | 'at'>>, draft: AboutPage, read?: Written | null): Found {
   const print = PRINT + printOf(draft);
@@ -811,7 +811,11 @@ export class AboutDesk {
 
   private lost(sure: boolean): void {
     this.passed = true;
-    if (sure && !this.watch && newest.get(this.name) === this) this.unkeep();
+    if (!sure || this.watch || newest.get(this.name) !== this) return;
+    const id = this.keeper();
+    const own = id === null ? undefined : keptOf(id, this.name).find((edit) => edit.by === this.by);
+    if (id !== null && own && hasWords(own)) keepLost(id, own, true);
+    else this.unkeep();
   }
 
   async readLive(oneLimit = false): Promise<{ page: AboutPage; draft: AboutPage; written: Written | null; version: string; changed: boolean; at: Edited; own: Record<string, number>; beside: string[] }> {
@@ -1359,6 +1363,8 @@ export class AboutDesk {
   open(watch: DeskWatch): () => void {
     this.watch = watch;
     this.left = false;
+    const id = this.tells ? this.keeper() : null;
+    if (id !== null) noteTold(id);
     newest.set(this.name, this);
     this.out = loggedOut();
     if (this.dirty && this.timer === null) this.wait(SAVE_WAIT_MS);
@@ -1500,11 +1506,14 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure');
   if (!draft.version) aside.forEach(unprint);
   kept.filter((edit) => found.get(edit) === 'unsure').forEach(noteUnsure);
-  const pressed = kept.filter((edit) => (edit.unread ? hasWords(edit) : edit.pressed) && !edit.reset && found.get(edit) === 'newer' && printOf(edit) !== printOf(draft));
+  const wentElsewhere = (edit: KeptCopy) => hasWords(edit) && (edit.lost ? edit.untold : edit.unread || !(outdone(edit) || (edit.mark && gone.includes(edit.mark))));
+  const isOffered = (edit: KeptCopy) => edit.lost || (edit.pressed && !edit.unread) || wentElsewhere(edit);
   const pressOf = ({ pressed: press, nth }: KeptCopy) => press?.nth ?? nth;
-  const offered = pressed.sort((a, b) => pressOf(b) - pressOf(a))[0];
-  dropCopies(kept.filter((edit) => edit !== ours && edit !== offered && !aside.includes(edit) && (!ours || edit.base.startsWith(PRINT))));
-  if (id !== null && offered && !ours) keepLost(id, offered);
+  const offers = kept.filter((edit) => isOffered(edit) && !edit.reset && found.get(edit) === 'newer' && printOf(edit) !== printOf(draft)).sort((a, b) => pressOf(b) - pressOf(a));
+  const offered = offers[0];
+  const tells = offered !== undefined && wentElsewhere(offered);
+  dropCopies(kept.filter((edit) => edit !== ours && edit !== offered && !aside.includes(edit) && (!ours || (edit.base.startsWith(PRINT) && !edit.untold))));
+  if (id !== null && offered && !ours) keepLost(id, offered, tells);
   const others = (shown?: KeptCopy) => (shown && !shown.dated ? aside : kept.slice(shown ? kept.indexOf(shown) + 1 : 0)).map(seenAs);
   const uploads = uploading(name);
   const later = same?.past && !uploads ? aside.find((edit) => edit.mark) : undefined;
@@ -1518,7 +1527,9 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
     return new AboutDesk(name, draft, undefined, others(last), same ?? asks, false, [], unseen);
   }
   const desk = new AboutDesk(name, draft, ours ?? asks, others(ours ?? last), ours ?? same ?? asks, asks !== undefined, asks && aside.slice(aside.indexOf(last!) + 1).map(seenAs), asks ? [] : unseen);
-  if (offered && !ours && !asks) desk.offer(offered);
-  desk.tells = offered?.unread === true && !offered.lost && desk.past.length > 0;
+  const texts = new Map(offers.map((edit) => [printOf(edit), edit]).reverse() as [string, KeptCopy][]);
+  if (ours || asks) return desk;
+  for (const edit of texts.values()) desk.offer(edit);
+  desk.tells = tells;
   return desk;
 }

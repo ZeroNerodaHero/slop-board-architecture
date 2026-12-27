@@ -204,6 +204,7 @@ const apiPublish = async (screen: Doc, turn: Turn) => {
   throw new ApiError('refused', res.status, await res.json());
 };
 const puts = () => calls.filter((c) => c.method === 'PUT' && !c.refused);
+const gaveWay = (...ids: string[]) => [['about-edit:id-ann:pressed', ids]];
 const keptIds = () => [...disk].filter(([k]) => k.startsWith('about-kept:') || k.startsWith('about-edit:')).map(([k, v]) => [k, idsOf(JSON.parse(v) as Doc)] as const);
 let walks: ((ms: number) => void) | null = null;
 const wait = async (ms: number) => {
@@ -370,13 +371,13 @@ test('a draft saved later elsewhere wins on the next visit, on leaving and on hi
   e.close();
   await settle();
   assert.deepEqual(idsOf(draft), ['a', 'theirs']);
-  assert.deepEqual(keptIds(), []);
+  assert.deepEqual(keptIds(), gaveWay('a', 'mine'));
   await failedEdit('a', 'mine');
   draft = doc('a', 'newer');
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'newer']);
   assert.equal(puts().length, 0);
-  assert.deepEqual(keptIds(), []);
+  assert.deepEqual(keptIds(), gaveWay('a', 'mine'));
 });
 
 test('a page published since wins, also when the draft reads the same', async () => {
@@ -387,7 +388,7 @@ test('a page published since wins, also when the draft reads the same', async ()
   const back = await (await openTab()).edit();
   assert.deepEqual(back.desk.latest.current.map((b) => b.id), ['a', 'd']);
   assert.equal(puts().length, 0);
-  assert.deepEqual(keptIds(), []);
+  assert.deepEqual(keptIds(), gaveWay('a', 'd', 'mine'));
 });
 
 test('what is typed after a refused save is saved by itself', async () => {
@@ -412,9 +413,9 @@ test('what is typed after a refused save is saved by itself', async () => {
 });
 
 test('an edit typed after another device saved is put back, one typed before is not', async () => {
-  for (const [ago, screen] of [
-    [60_000, ['a', 'mine']],
-    [0, ['a', 'theirs']]
+  for (const [ago, screen, left] of [
+    [60_000, ['a', 'mine'], []],
+    [0, ['a', 'theirs'], gaveWay('a', 'mine')]
   ] as const) {
     disk.clear();
     draft = null;
@@ -424,7 +425,7 @@ test('an edit typed after another device saved is put back, one typed before is 
     await wait(3);
     age = ago;
     const desk = await openedAgain();
-    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [screen, screen, []]);
+    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [screen, screen, left]);
   }
 });
 
@@ -2366,7 +2367,7 @@ test('a saved edit whose answer was lost is dropped without sending, and stays d
     const back = await (await openTab()).edit();
     assert.deepEqual(back.desk.latest.current.map((b) => b.id), discarded ? ['a'] : ['a', 'b']);
     assert.equal(puts().length, 0);
-    assert.deepEqual(keptIds(), []);
+    assert.deepEqual(keptIds(), discarded ? gaveWay('a', 'b') : []);
   }
 });
 
@@ -3623,7 +3624,7 @@ test('an editor opened again behind slow saves still shows a discard made elsewh
   await letGo(drafts);
   assert.deepEqual(shownIn(await again), ['a']);
   assert.equal(draft, null);
-  assert.deepEqual(keptIds(), []);
+  assert.deepEqual(keptIds(), gaveWay('a', 'one', 'two'));
 });
 
 test('an editor opened again knows a repeated save another tab still has on its way', async () => {
@@ -4255,7 +4256,7 @@ test('a clock that ran ahead and is corrected never puts an old edit over a newe
     serverNow = () => realNow() + ahead / 2;
     calls = [];
     const { desk } = await (await openTab()).edit();
-    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [['a', 'theirs'], ['a', 'theirs'], []]);
+    assert.deepEqual([desk.latest.current.map((b) => b.id), idsOf(draft), keptIds()], [['a', 'theirs'], ['a', 'theirs'], gaveWay('a', 'mine')]);
     assert.equal(calls.filter((c) => c.method !== 'GET').length, 0);
   }
 });
@@ -5193,12 +5194,12 @@ test('what another device saves after the press stays, and the pressed text is o
     }
 });
 
-test('without a press a refused text older than the draft still goes, and typing after a press counts from the typing', async () => {
+test('without a press a refused text older than the draft gives way and is one undo away, and typing after a press counts from the typing', async () => {
   const { e } = await refusedEdit();
   e.close();
   await settle();
   const none = await (await openTab()).edit();
-  assert.deepEqual([shows(none.desk), none.desk.past.length, idsOf(draft), keptIds()], [['a', 'theirs'], 0, ['a', 'theirs'], []]);
+  assert.deepEqual([shows(none.desk), none.desk.tells, none.desk.past.length, idsOf(draft), keptIds()], [['a', 'theirs'], true, 1, ['a', 'theirs'], gaveWay('a', 'mine')]);
   for (const later of [false, true]) {
     disk.clear();
     draft = null;
@@ -5216,7 +5217,7 @@ test('without a press a refused text older than the draft still goes, and typing
     const back = await (await openTab()).edit();
     await settle();
     const want = later ? ['a', 'later'] : ['a', 'mine', 'more'];
-    assert.deepEqual([shows(back.desk), idsOf(draft), keptIds()], [want, want, []]);
+    assert.deepEqual([shows(back.desk), idsOf(draft), keptIds()], [want, want, later ? gaveWay('a', 'mine', 'more') : []]);
   }
 });
 
@@ -5409,7 +5410,7 @@ test('the time in the answer to a save, landed or refused with no read after it,
     version();
     save = 'ok';
     const back = await (await openTab()).edit();
-    assert.deepEqual([way, shows(back.desk), back.desk.unsaved, keptIds()], [way, ['a', 'theirs'], false, []]);
+    assert.deepEqual([way, shows(back.desk), back.desk.unsaved, keptIds()], [way, ['a', 'theirs'], false, gaveWay('a', 'mine')]);
   }
 });
 

@@ -53,7 +53,7 @@ const mark = (stamp: string) => {
   version = stamp;
   at = Date.now();
 };
-const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null, version, owner: 'id-ann', age: Date.now() - at, now: Date.now() });
+const draftSays = () => says({ ...pageOf(draft ?? live), changed: draft !== null, version, owner: who.id ?? 'id-ann', age: Date.now() - at, now: Date.now() });
 const elsewhere = (...ids: string[]) => {
   draft = doc(...ids);
   mark(`elsewhere-${++made}`);
@@ -350,6 +350,193 @@ for (const next of ['this page', 'another visit'])
     await settle();
     assert.equal((await (await visit()).open()).desk.past.length, 0);
   });
+
+const publishedElsewhere = (...ids: string[]) => {
+  live = doc(...ids);
+  draft = null;
+  mark(`elsewhere-${++made}`);
+};
+const copies = () => [...disk.keys()].filter((key) => key.startsWith('about-edit:'));
+async function leftUnsaved(press = false) {
+  const tab = await visit();
+  const e = await tab.open();
+  saves = 'down';
+  publishes = 'down';
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  assert.equal(e.desk.unsaved, true);
+  if (press) assert.equal(await e.publish(), false);
+  e.close();
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,old');
+  await settle(5);
+  return tab;
+}
+
+for (const [how, other] of [['saved', elsewhere], ['published', publishedElsewhere]] as const)
+  for (const press of [false, true])
+    for (const next of ['this page', 'another visit'])
+      test(`words the server never took and a draft ${how} elsewhere later, publish ${press ? 'pressed' : 'not pressed'}: ${next} says so and undo has them`, async () => {
+        const tab = await leftUnsaved(press);
+        other('a', 'theirs');
+        saves = publishes = 'ok';
+        const again = await (next === 'this page' ? tab : await visit()).open();
+        assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', true, 1]);
+        const reloaded = await (await visit()).open();
+        assert.deepEqual([reloaded.shows(), reloaded.desk.tells, reloaded.desk.past.length], ['a,theirs', false, 1]);
+        undoTo(reloaded);
+        await settle(5);
+        assert.deepEqual([reloaded.shows(), idsOf(draft), copies()], ['a,old,mine', 'a,old,mine', []]);
+        reloaded.close();
+        await settle();
+        const last = await (await visit()).open();
+        assert.deepEqual([last.shows(), last.desk.tells, last.desk.past.length], ['a,old,mine', false, 0]);
+      });
+
+test('words refused on leaving, because another device saved after them, are told at the next visit', async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  saves = 'down';
+  e.set('a', 'old', 'mine');
+  await settle(20);
+  elsewhere('a', 'theirs');
+  await settle(5);
+  saves = 'ok';
+  e.close();
+  await settle(5);
+  assert.equal(calls.at(-1), 'save refused');
+  const again = await tab.open();
+  assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', true, 1]);
+  undoTo(again);
+  await settle(5);
+  assert.deepEqual([idsOf(draft), copies()], ['a,old,mine', []]);
+});
+
+test('an editor that was never shown does not use up the notice, and what is saved beside it does not drop the words', async () => {
+  await leftUnsaved();
+  const beside = await (await visit()).open();
+  elsewhere('a', 'theirs');
+  saves = 'ok';
+  await (await visit()).desks.openDesk('ann');
+  await (await visit()).desks.openDesk('ann');
+  const again = await (await visit()).open();
+  assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', true, 1]);
+  beside.close();
+});
+
+test('nothing is told when the server has the words, when nothing differs and when nothing was typed', async () => {
+  for (const why of ['answer lost', 'same words elsewhere', 'typed and taken back'] as const) {
+    disk.clear();
+    draft = doc('a', 'old');
+    mark(`start-${++made}`);
+    saves = 'ok';
+    if (why === 'answer lost') {
+      const e = await (await visit()).open();
+      saves = [];
+      e.set('a', 'old', 'mine');
+      await settle(5);
+      const [stamp] = (JSON.parse(disk.get('about-edit:id-ann:3')!) as { whole: string[] }).whole;
+      draft = doc('a', 'old', 'mine');
+      mark(stamp!);
+    } else if (why === 'same words elsewhere') {
+      await leftUnsaved();
+      elsewhere('a', 'old', 'mine');
+    } else {
+      const e = await (await visit()).open();
+      saves = 'down';
+      e.set('a', 'old', 'mine');
+      await settle(5);
+      e.set('a', 'old');
+      await settle(5);
+      e.close();
+      await settle(5);
+      elsewhere('a', 'theirs');
+    }
+    saves = 'ok';
+    const again = await (await visit()).open();
+    assert.deepEqual([why, again.desk.tells, again.desk.past.length, copies()], [why, false, 0, []]);
+    again.close();
+    await settle();
+  }
+});
+
+for (const when of ['at a new visit', 'while the draft is read', 'while the save on leaving runs'] as const)
+  test(`words that gave way are never told or shown to another account that logs in ${when}`, async () => {
+    const own = who;
+    const tab = await leftUnsaved();
+    elsewhere('a', 'theirs');
+    const bob = async (at: typeof tab) => {
+      who = { id: 'id-bob', name: 'ann' };
+      await at.auth.reloadMe();
+      assert.equal(at.auth.idOfThisLogin(), 'id-bob');
+    };
+    if (when === 'at a new visit') await bob(tab);
+    if (when === 'while the draft is read') {
+      const late: (() => void)[] = (reads = []);
+      const asked = tab.desks.openDesk('ann').catch(() => null);
+      await settle(5);
+      assert.equal(late.length, 1);
+      await bob(tab);
+      reads = 'ok';
+      await release(late);
+      const got = await asked;
+      assert.deepEqual([got?.tells ?? false, got?.past.length ?? 0], [false, 0]);
+    }
+    if (when === 'while the save on leaving runs') {
+      who = own;
+      const later = await visit();
+      saves = 'ok';
+      const e = await later.open();
+      const late: (() => void)[] = (saves = []);
+      e.set('a', 'theirs', 'private');
+      await settle(5);
+      e.close();
+      elsewhere('a', 'newest');
+      await bob(later);
+      saves = 'ok';
+      await release(late);
+    }
+    saves = 'ok';
+    const other = await (await visit()).open();
+    assert.deepEqual([other.desk.tells, other.desk.past.length, other.shows()], [false, 0, idsOf(draft)]);
+    other.close();
+    await settle();
+    assert.equal([...disk.values()].some((text) => text.includes('mine') || text.includes('private')), false);
+  });
+
+test('words that gave way go with a pressed log out and wait through a login that ended by itself', async () => {
+  for (const pressed of [true, false]) {
+    disk.clear();
+    draft = doc('a', 'old');
+    mark(`start-${++made}`);
+    saves = publishes = 'ok';
+    const own = { id: 'id-ann', name: 'ann' };
+    who = own;
+    const tab = await leftUnsaved();
+    elsewhere('a', 'theirs');
+    saves = 'ok';
+    await tab.desks.openDesk('ann');
+    if (pressed) await tab.auth.logout();
+    who = { id: null, name: null };
+    await (await visit()).auth.loadMe();
+    who = own;
+    const again = await (await visit()).open();
+    assert.deepEqual([pressed, again.shows(), again.desk.tells, again.desk.past.length], [pressed, 'a,theirs', !pressed, pressed ? 0 : 1]);
+    again.close();
+    await settle();
+  }
+});
+
+test('while the draft cannot be read the words stay on the device, and the notice comes with the next read', async () => {
+  const tab = await leftUnsaved();
+  elsewhere('a', 'theirs');
+  saves = 'ok';
+  reads = 'down';
+  await assert.rejects(tab.desks.openDesk('ann'));
+  reads = 'ok';
+  const again = await tab.open();
+  assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', true, 1]);
+});
 
 test('closed before the save is heard, nothing changed elsewhere: the next visit saves the words', async () => {
   const tab = await opened();

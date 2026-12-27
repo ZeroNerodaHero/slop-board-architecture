@@ -290,6 +290,8 @@ const pressed = (end, later) => async ({ api, open, edit }) => {
     return;
   }
   same([await seen(page), api.sent, api.md], [{ text: 'later', retry: false }, [], 'later'], 'a later draft stays');
+  await page.locator('#about-newer-draft', { hasText: 'undo brings yours back' }).waitFor();
+  await page.locator('#about-newer-draft-ok').click();
   await page.locator('#about-undo').click();
   await until(() => api.md === 'start mine', 'undo brings the pressed text');
 };
