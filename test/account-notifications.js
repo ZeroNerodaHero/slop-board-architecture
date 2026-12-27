@@ -1141,6 +1141,32 @@ const CASES = {
     await wait(500);
     same(reads, ['club/general'], 'the channels marked read once the chat is back');
   },
+  'an empty channel open on the screen is read once: the bell goes from 1 to nothing': async (start) => {
+    const own = withGroups();
+    const items = own['/api/notifications'].items.filter((item) => item.channel === 'club/memes');
+    own['/api/notifications'].items = items;
+    own['/api/groups/club/messages'].memes = [];
+    const { page, context } = await start('/news', [], undefined, false, own, { wide: true });
+    let come;
+    const held = new Promise((done) => (come = done));
+    await context.route('**/api/groups/club/messages*', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const reads = readsOf(page);
+    own['/api/notifications'] = { settings: {}, get items() { return items.map((item) => ({ ...item, read: reads.length > 0 })); } };
+    const bell = () => page.evaluate(() => document.querySelector('#notifications-unread')?.textContent ?? '');
+    await page.goto(`${BASE}/groups/club/memes`);
+    await page.locator('#chat-lines').waitFor();
+    await settled(bell, '1', 'the bell before the channel is drawn');
+    await wait(500);
+    same(reads, [], 'the channels marked read before the channel is drawn');
+    come();
+    await page.locator('#chat-lines').getByText('nothing yet. say something.').waitFor();
+    await settled(bell, '', 'the bell over the empty channel');
+    await wait(2500);
+    same(reads, ['club/memes'], 'the channels marked read');
+  },
   'a group left before its lines came stays unread': async (start) => {
     const { page, context } = await start('/news', [], undefined, false, withGroups());
     let come;
