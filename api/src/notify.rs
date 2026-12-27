@@ -1201,11 +1201,20 @@ pub(crate) async fn tell_dropped(redis: &Redis, Dropped { gone, back }: Dropped)
     presence::publish_notify_fell_back(&mut redis.clone(), &json!(all), &json!(back)).await;
 }
 
-pub(crate) async fn rename_room(tx: &mut PgConnection, from: &str, to: &str) -> Result<Gone, sqlx::Error> {
+pub(crate) async fn rename_room(tx: &mut PgConnection, from: &str, to: &str, admins: &[Uuid]) -> Result<(Gone, Vec<String>), sqlx::Error> {
     sqlx::query("SELECT 1 FROM notifications WHERE kind IN ('chat', 'mention') AND channel IN ($1, $2) ORDER BY id FOR UPDATE").bind(from).bind(to).execute(&mut *tx).await?;
     let gone = drop_rooms(&mut *tx, &[to.to_owned()]).await?;
     sqlx::query("UPDATE notifications SET channel = $2 WHERE kind IN ('chat', 'mention') AND channel = $1").bind(from).bind(to).execute(&mut *tx).await?;
-    Ok(gone)
+    let holders = sqlx::query_scalar(&holders_sql()).bind(to).bind(admins).fetch_all(tx).await?;
+    Ok((gone, holders))
+}
+
+pub(crate) fn holders_sql() -> String {
+    format!(
+        "SELECT DISTINCT u.name FROM notifications n JOIN users u ON u.id = n.user_id
+         WHERE n.kind IN ('chat', 'mention') AND n.channel = $1 AND {}",
+        seen_channel_sql("n.user_id", "n.user_id = ANY($2)")
+    )
 }
 
 pub(crate) async fn tell_gone(redis: &Redis, gone: &Gone) {

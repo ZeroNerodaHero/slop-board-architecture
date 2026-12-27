@@ -1150,7 +1150,10 @@ impl Gateway {
                 }
                 let topic = format!("{GROUP_TOPIC}{name}");
                 if let Some(people) = entry.get::<String>("to").and_then(|people| serde_json::from_str::<Vec<String>>(&people).ok()) {
-                    let data = data.get("who").map(|who| Map::from_iter([("who".to_owned(), who.clone())])).unwrap_or_default();
+                    let data = match what.as_str() {
+                        "channel_renamed" => data.clone(),
+                        _ => data.get("who").map(|who| Map::from_iter([("who".to_owned(), who.clone())])).unwrap_or_default(),
+                    };
                     self.tell_elsewhere(&people, &topic, Out::Group { group: name.clone(), what: what.clone(), data });
                 }
                 self.tell_topic(&topic, Out::Group { group: name.clone(), what, data }, &to).await;
@@ -2055,20 +2058,25 @@ pub(crate) mod tests {
             }
             open.push((seat, rx));
         }
-        let data = json!({ "who": ann, "reason": "spam", "members": 7 }).to_string();
-        let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
-        for (k, v) in [("type", "group"), ("name", group.as_str()), ("what", "banned"), ("data", data.as_str()), ("to", json!([ann]).to_string().as_str())] {
-            entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+        let mut told = Vec::new();
+        for (what, data) in [("banned", json!({ "who": ann, "reason": "spam", "members": 7 })), ("channel_renamed", json!({ "channel": "a", "name": "b", "uid": "u" }))] {
+            let mut entry = StreamId { id: "5-0".into(), ..StreamId::default() };
+            for (k, v) in [("type", "group"), ("name", group.as_str()), ("what", what), ("data", data.to_string().as_str()), ("to", json!([ann]).to_string().as_str())] {
+                entry.map.insert(k.into(), redis::Value::BulkString(v.as_bytes().to_vec()));
+            }
+            g.deliver(entry).await;
+            let heard: Vec<Vec<Value>> = open
+                .iter_mut()
+                .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "group").collect())
+                .collect();
+            told.push(heard);
         }
-        g.deliver(entry).await;
-        let heard: Vec<Vec<Value>> = open
-            .iter_mut()
-            .map(|(_, rx)| std::iter::from_fn(|| rx.try_recv().ok()).map(|frame| serde_json::from_str::<Value>(&frame).unwrap()).filter(|frame| frame["type"] == "group").collect())
-            .collect();
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
         let whole = json!({ "type": "group", "group": group, "what": "banned", "who": ann, "reason": "spam", "members": 7 });
         let short = json!({ "type": "group", "group": group, "what": "banned", "who": ann });
-        assert_eq!(heard, [vec![whole.clone()], vec![short], vec![whole], vec![]]);
+        assert_eq!(told[0], [vec![whole.clone()], vec![short], vec![whole], vec![]]);
+        let renamed = json!({ "type": "group", "group": group, "what": "channel_renamed", "channel": "a", "name": "b", "uid": "u" });
+        assert_eq!(told[1], [vec![renamed.clone()], vec![renamed.clone()], vec![renamed], vec![]]);
     }
 
     #[tokio::test]
