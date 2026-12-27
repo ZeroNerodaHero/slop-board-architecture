@@ -6,6 +6,7 @@ import { ApiError, quietly, request, statusOf } from '@/infra/api'
 import { askAgain } from '@/infra/ask-again'
 import { authDialogAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerIs } from '@/infra/atoms/auth-atoms'
 import { onEvents } from '@/infra/events'
+import { comesBack, heldFailure, useFirstLoad } from '@/infra/first-load'
 import { lastWho, tellWho } from '@/infra/last-who'
 import { type MyThread, type Opened, placeOf, startOf } from '@/infra/my-threads'
 import { dropOnSignChange, PRIVATE_READ } from '@/infra/private-read'
@@ -221,15 +222,18 @@ export function clearFavoriteFailure() {
 export function useFavorites({ on = true, fresh = false, last = false }: { on?: boolean; fresh?: boolean; last?: boolean } = {}) {
   const me = useAtomValue(meAtom)
   const wanted = useSyncExternalStore(subscribe, () => wishes)
+  const queryKey = [KEY, me ?? '']
   const { data: own, isError, isFetching, refetch } = useQuery({
-    queryKey: [KEY, me ?? ''],
-    queryFn: ({ signal }) => request<Favorites>('GET', '/api/me/watches', undefined, { signal, ...quietly(outOfDate) }),
+    queryKey,
+    queryFn: ({ signal }) => request<Favorites>('GET', '/api/me/watches', undefined, { signal, ...quietly(outOfDate || !!heldFailure(queryKey)) }),
     retry: (count, err) => !outOfDate && onceMore(count, err),
     enabled: () => on && typeof me === 'string' && viewerIs(me),
     ...PRIVATE_READ,
     ...TAB_LONG,
+    meta: comesBack(),
     refetchOnMount: fresh ? 'always' : true
   })
+  const { failure: broken, retry } = useFirstLoad(queryKey, refetch)
   const data = own ?? (last ? lastWho()?.stars : undefined)
   const list = useMemo(() => withWishes(data ?? NONE, wanted), [data, wanted])
   const places = useMemo(() => new Set([...list.watches.map(placeOf), ...list.away]), [list])
@@ -238,8 +242,8 @@ export function useFavorites({ on = true, fresh = false, last = false }: { on?: 
     has: (place: string) => places.has(place),
     saved: (place: string) => !wanted.has(place) && places.has(place),
     known: me === null || data !== undefined,
-    failed: me !== null && isError && data === undefined && !isFetching,
-    retry: () => void refetch()
+    failed: me !== null && data === undefined && (!!broken || (isError && !isFetching)),
+    retry: () => void retry()
   }
 }
 

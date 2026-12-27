@@ -57,6 +57,8 @@ onViewerChange(() => queueMicrotask(askAfresh));
 
 export const heldFailure = (queryKey: QueryKey): unknown => held.get(hashKey(queryKey)) ?? null;
 
+export const quietAgain = (queryKey: QueryKey): RequestOptions => quietly(held.has(hashKey(queryKey)));
+
 function nameOf(query: Query): string | null {
   if (!query.meta?.comesBack) return null;
   return typeof query.meta.together === 'string' ? query.meta.together : query.queryHash;
