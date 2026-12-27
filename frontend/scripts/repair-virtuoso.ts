@@ -68,7 +68,7 @@ const REPAIRS = [
     'function xn(t) {',
     `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = !1, turned = -1e3;
 function turning() {
-  return cr() && performance.now() - turned < 200;
+  return cr() && performance.now() - turned < 400;
 }
 function nearsCut(at, waits) {
   const rose = at < wasAt;
@@ -127,7 +127,7 @@ function xn(t) {`
         const page = c = { acknowledgeable: et(t) !== kept + owed, offset: kept + owed, by: S + (c === null ? 0 : c.by) };
         N(t, kept + owed), requestAnimationFrame(() => page === c && C());`
   ],
-  ['L && cr() ? N(t, w - S) : x(-S);', 'L && cr() ? N(t, w - S) : x(w - S);'],
+  ['L && cr() ? N(t, w - S) : x(-S);', '(L || turning()) && cr() ? N(t, w - S) : x(w - S);'],
   [
     'dt(pt(i, !1), t, b),\n        M(([S, w, L]) => !S && !L && w !== 0),',
     'dt(pt(i, !1), t, b, V(r)),\n        M(([S, w, L, W]) => (!S || !/iP(ad|od|hone)/i.test(navigator.userAgent) && Math.min(W, W - w) < 300 || nearsCut(W, w)) && !L && w !== 0),'
