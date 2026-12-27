@@ -24,6 +24,7 @@ const block = (n) => ({
 });
 const about = { blocks: many(60, block), cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] } };
 const board = { slug: 'g', title: 'technology', hue: 60, slots: 100, threads: 1, posts: 40, images: 0, archived: 0, category: 'main' };
+const card = { slug: 't1-g', board: 'g', subject: 'a thread', opNum: 1, createdAt: NOW - 1500000, bumpedAt: NOW - 900000, replies: 39, images: 0, views: 3, sticky: false, sunk: false, excerpt: 'post 0', thumb: null };
 const posts = many(40, (n) => ({ id: n + 1, text: `post ${n}`, at: NOW - (50 - n) * 300000, op: n === 0, images: [], audio: null, file: null, reply: null, author: { name: 'ann', avatar: null, verified: true, oauth_verified: false, groups: [] } }));
 const lines = many(120, (n) => ({ id: `k${100 + n}`, from: 'ann', text: `line ${n}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW - 600000 + n * 1000, images: [], channel: 'general', reactions: [] }));
 const group = {
@@ -33,6 +34,8 @@ const group = {
 const members = ['ann', 'billy'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1, roles: [], timeout: null }));
 const ann = { name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3, following: true };
 const dms = many(80, (n) => ({ id: 100 + n, from: n % 2 ? 'billy' : 'ann', to: n % 2 ? 'ann' : 'billy', text: `chat words ${n}`, at: NOW - 9000000 + n * 60000, images: [] }));
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#557"/></svg>';
+const pinned = { pins: [{ ...lines[0], images: ['pinned'], sizes: { pinned: [320, 240] }, pinned_by: 'ann' }] };
 const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 
 function answer(p, req) {
@@ -43,11 +46,14 @@ function answer(p, req) {
   if (p === '/api/users/billy/about-blocks/presets') return [null, null, null];
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/boards') return { boards: [board], totals: { threads: 1, posts: 40, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards/g/threads') return { board, threads: [card], next: null };
+  if (p === '/api/me/board-filters') return { words: [] };
   if (p === '/api/boards/g/threads/t1-g') return { board, thread: { subject: 'a thread', archived: false, closed: false, posts, hasMoreAfter: false } };
   if (p === '/api/groups') return [group];
   if (p === '/api/groups/slop') return room;
   if (p === '/api/groups/slop/messages') return { general: lines };
   if (p === '/api/groups/slop/members') return members;
+  if (p === '/api/groups/slop/channels/general/pins') return pinned;
   if (p === '/api/groups/slop/emotes') return { emotes: [], max: 50, manage: false };
   if (p === '/api/users/ann') return ann;
   if (p === '/api/users/ann/about-blocks') return about;
@@ -85,7 +91,9 @@ async function open(browser, engine, { width, height, phone }, path) {
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const req = route.request();
-    const body = answer(new URL(req.url()).pathname, req);
+    const { pathname } = new URL(req.url());
+    if (pathname.endsWith('/pinned')) return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
+    const body = answer(pathname, req);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -355,6 +363,49 @@ async function friend(page, phone) {
   await page.locator('#friend-chat-log').waitFor();
 }
 
+const PINS = '#group-pins';
+const CHAT = '#friend-chat';
+const VIEWER = 'dialog:modal';
+const VIEW_MENU = '#board-view-menu';
+const openNow = (page) => page.evaluate((all) => all.filter((one) => document.querySelector(one)).join(), [VIEWER, VIEW_MENU, PINS, CHAT]);
+
+async function closes(page, ...steps) {
+  for (const [n, step] of steps.entries()) {
+    await page.keyboard.press('Escape');
+    await wait(400);
+    const now = await openNow(page);
+    expect(now === step.join(), `escape ${n + 1} leaves "${now}", not "${step.join()}"`);
+  }
+}
+
+const withChat = (path, ready, ...steps) => [
+  path,
+  async (page) => {
+    await friend(page);
+    await page.locator('#friend-chat-text').click();
+    await page.keyboard.type('hey');
+    await ready(page);
+    await wait(300);
+    await closes(page, ...steps);
+  },
+  1280
+];
+
+const pins = (ready, ...steps) => withChat('/groups/slop', ready, ...steps);
+
+async function pinsByMouse(page) {
+  await page.locator('#group-pins-open').click();
+  await page.locator(`${PINS} [data-pin-pictures] button`).waitFor();
+}
+
+async function pinsByKey(page) {
+  await page.locator('#group-pins-open').focus();
+  await page.keyboard.press('Enter');
+  await page.locator(`${PINS} [data-pin-pictures] button`).focus();
+}
+
+const viewed = (page) => page.locator(VIEWER).waitFor();
+
 async function left(page, say) {
   await choose(page, MORE, 'end');
   await wheelUp(page);
@@ -457,6 +508,39 @@ const CASES = {
     await friend(page, phone);
     await lands(page, () => say('dm'), [-30, 0, 40, 100], `#friend-chat-log ${MORE}`);
   }],
+  'pinned messages over a friend chat, a picture by mouse': pins(async (page) => {
+    await pinsByMouse(page);
+    await page.locator(`${PINS} [data-pin-pictures] button`).click();
+    await viewed(page);
+  }, [PINS, CHAT], [CHAT], []),
+  'pinned messages over a friend chat, a picture by key': pins(async (page) => {
+    await pinsByKey(page);
+    await page.keyboard.press('Enter');
+    await viewed(page);
+  }, [PINS, CHAT], [CHAT], []),
+  'pinned messages over a friend chat, an empty place pressed': pins(async (page) => {
+    await pinsByMouse(page);
+    await page.locator(`${PINS} .font-semibold`).first().click();
+    await page.waitForFunction(() => document.activeElement === document.body);
+  }, [CHAT], []),
+  'pinned messages under a friend chat, the focus on a button of the chat': pins(async (page) => {
+    await pinsByKey(page);
+    await page.locator('#friend-chat-picture').focus();
+  }, [PINS], []),
+  'pinned messages under a friend chat, a label at the button of the chat': pins(async (page) => {
+    await pinsByKey(page);
+    await page.locator('#friend-chat-close').focus();
+    await page.locator('[role=tooltip]').waitFor();
+  }, [PINS, CHAT], [PINS], []),
+  'pinned messages under a friend chat, the focus in its text': pins(async (page) => {
+    await pinsByKey(page);
+    await page.locator('#friend-chat-text').focus();
+  }, [PINS], []),
+  'view options, the focus on a button of a friend chat': withChat('/board/g', async (page) => {
+    await page.locator('#board-view').click();
+    await page.locator(VIEW_MENU).waitFor();
+    await page.locator('#friend-chat-picture').focus();
+  }, [VIEW_MENU], []),
   'profile picture at 700': [
     '/profile/billy',
     async (page) => {
