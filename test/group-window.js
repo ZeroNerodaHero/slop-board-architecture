@@ -96,6 +96,7 @@ async function open(browser, { count = 1200, phone = false, media = false, uneve
     if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
     if (path === `/api/groups/${NAME}`) return ROOM;
     if (path === `/api/groups/${NAME}/messages`) return Object.fromEntries(CHANNELS.map((name) => [name, lines(name, said[name].slice(-first))]));
+    if (path === `/api/groups/${NAME}/channels/general/pins`) return { pins: [{ ...lineOf(3), pinned_by: 'ann' }] };
     if (['/api/dms', '/api/groups', '/api/following'].includes(path)) return [];
     if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
     if (path === '/api/oauth/providers') return { providers: [] };
@@ -393,6 +394,57 @@ async function swipeOn(at, down, done) {
   throw new Error(`300 swipes ended at line ${edge}`);
 }
 
+async function pressFarUp(at, end = false) {
+  const { page } = at;
+  await at.open();
+  const box = await page.locator(LIST).boundingBox();
+  const empty = [];
+  for (let press = 0; press < PRESSES; press++) {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < FAR_TURNS; i++) {
+      await page.mouse.wheel(0, -FAR_TURN_PX);
+      await wait(30);
+    }
+    await until(async () => (await at.look()).paused, 'the chat is read far up');
+    await wait(600);
+    if (end && !(await page.locator('#group-pins').count())) {
+      await page.locator('#group-pins-open').click();
+      await page.locator('#group-pins-list li').waitFor();
+    }
+    expect((await at.look()).gap > FAR_PX, 'the wheel reads far up');
+    await page.evaluate(([list, covered, end]) => {
+      const el = document.querySelector(list);
+      window.frames = { all: 0, empty: 0 };
+      const look = () => {
+        const box = el.getBoundingClientRect();
+        const drawn = [...el.querySelectorAll('[data-id]')].reduce((sum, row) => {
+          const at = row.getBoundingClientRect();
+          return sum + Math.max(0, Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top));
+        }, 0);
+        window.frames.all += 1;
+        if (drawn < box.height * covered) window.frames.empty += 1;
+        if (window.frames.all < 90) requestAnimationFrame(look);
+      };
+      const pressed = () => requestAnimationFrame(look);
+      if (!end) return document.querySelector('#chat-latest').addEventListener('click', pressed, { once: true });
+      const { top, bottom } = el.getBoundingClientRect();
+      const seen = [...el.querySelectorAll('[data-id] [tabindex], [data-id] button')].find((one) => one.getBoundingClientRect().top > top && one.getBoundingClientRect().bottom < bottom);
+      seen.focus({ preventScroll: true });
+      document.addEventListener('keydown', pressed, { once: true });
+    }, [LIST, COVERED, end]);
+    if (end) await page.keyboard.press('End');
+    else await page.locator('#chat-latest').click();
+    await until(() => page.evaluate(() => window.frames.all >= 90), 'the frames after the press are read');
+    empty.push(await page.evaluate(() => window.frames.empty));
+    await until(async () => {
+      const { seen, gap, paused } = await at.look();
+      return gap <= 1 && !paused && seen.at(-1)?.id === 420;
+    }, 'the newest line is on screen');
+  }
+  at.info = `${empty.join(', ')} empty frames`;
+  expect(empty.every((frames) => frames <= EMPTY_FRAMES), `${empty.join(', ')} empty frames after a press, ${EMPTY_FRAMES} at most`);
+}
+
 const CASES = {
   'at the newest line a channel holds the newest 200': async (at) => {
     await at.open();
@@ -452,46 +504,8 @@ const CASES = {
     expect(now.gap <= 1 && now.fresh === 0 && !now.paused, `at the end: ${JSON.stringify({ ...now, seen: undefined })}`);
     await holds(at, KEPT, 'after the press');
   },
-  'latest pressed far up shows the newest lines at once': [async (at) => {
-    const { page } = at;
-    await at.open();
-    const box = await page.locator(LIST).boundingBox();
-    const empty = [];
-    for (let press = 0; press < PRESSES; press++) {
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      for (let i = 0; i < FAR_TURNS; i++) {
-        await page.mouse.wheel(0, -FAR_TURN_PX);
-        await wait(30);
-      }
-      await until(async () => (await at.look()).paused, 'the chat is read far up');
-      await wait(600);
-      expect((await at.look()).gap > FAR_PX, 'the wheel reads far up');
-      await page.evaluate(([list, covered]) => {
-        const el = document.querySelector(list);
-        window.frames = { all: 0, empty: 0 };
-        const look = () => {
-          const box = el.getBoundingClientRect();
-          const drawn = [...el.querySelectorAll('[data-id]')].reduce((sum, row) => {
-            const at = row.getBoundingClientRect();
-            return sum + Math.max(0, Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top));
-          }, 0);
-          window.frames.all += 1;
-          if (drawn < box.height * covered) window.frames.empty += 1;
-          if (window.frames.all < 90) requestAnimationFrame(look);
-        };
-        document.querySelector('#chat-latest').addEventListener('click', () => requestAnimationFrame(look), { once: true });
-      }, [LIST, COVERED]);
-      await page.locator('#chat-latest').click();
-      await until(() => page.evaluate(() => window.frames.all >= 90), 'the frames after the press are read');
-      empty.push(await page.evaluate(() => window.frames.empty));
-      await until(async () => {
-        const { seen, gap, paused } = await at.look();
-        return gap <= 1 && !paused && seen.at(-1)?.id === 420;
-      }, 'the newest line is on screen');
-    }
-    at.info = `${empty.join(', ')} empty frames`;
-    expect(empty.every((frames) => frames <= EMPTY_FRAMES), `${empty.join(', ')} empty frames after a press, ${EMPTY_FRAMES} at most`);
-  }, { count: 420 }],
+  'latest pressed far up shows the newest lines at once': [(at) => pressFarUp(at), { count: 420 }],
+  'end pressed far up with the pins open shows the newest lines at once': [(at) => pressFarUp(at, true), { count: 420 }],
   'a channel that is left keeps its newest 50 and is drawn at once': async (at) => {
     await at.open();
     await holds(at, KEPT, 'after opening');
