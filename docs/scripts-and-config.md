@@ -122,6 +122,7 @@ what the images (pages, api, voice) are built from, as git pathspecs, one per li
 - the images are named after the last commit that touched one of these paths: `deploy.sh` (`image_commit`) asks the registry for that tag, `ship.sh` builds and tags with it, and `.github/workflows/images.yml` builds and pushes it. the workflow's `paths:` filter is the same list written out by hand, because a workflow filter cannot read a file: change both together.
 - a commit that touches none of these (docs, `deploy.sh`, `docker-compose.yml`) has no images of its own and runs the ones before it, so nothing is recreated for it.
 - the Caddyfile is excluded: it is bind-mounted, in no image.
+- `frontend/tests` is excluded: `frontend/Dockerfile` copies none of it, and the api reads three files there only in its own tests (`#[cfg(test)]`). a merge of tests alone makes no release; tests together with anything on the list still do. a new image that needs a file from there has to take this line out first. `test/fleet/image-paths-test.sh` holds the three lists together.
 - `random-media` (the seed script's pictures) is in no image.
 
 ## `frontend/Caddyfile`
