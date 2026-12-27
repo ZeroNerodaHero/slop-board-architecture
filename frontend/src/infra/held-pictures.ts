@@ -35,7 +35,8 @@ export function holdPictures(doc: Document = document, holds: Hold | null = hold
     for (const { target, isIntersecting } of entries) {
       if (!isIntersecting) continue;
       watch.unobserve(target);
-      void hold(target as HTMLElement);
+      if (target.isConnected) void hold(target as HTMLElement);
+      else watch.observe(target);
     }
   });
 
