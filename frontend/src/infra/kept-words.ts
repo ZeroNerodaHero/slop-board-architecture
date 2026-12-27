@@ -8,6 +8,7 @@ const KEY = 'kept-words';
 
 function load(): Map<string, string> {
   const { list, left } = readKept<[string, string]>(KEY);
+  if (left) writeKept(KEY, []);
   return new Map(left ? [] : list);
 }
 
@@ -24,6 +25,10 @@ onAccountLeft(() => {
   words.clear();
   writeKept(KEY, []);
 });
+
+export function dropWords(place: string): void {
+  keep(place, '');
+}
 
 export function useKeptWords(place: string, on: boolean): [string, (text: string) => void] {
   const arrived = useNavigationType();

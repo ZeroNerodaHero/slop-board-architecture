@@ -566,13 +566,16 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
   again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
   film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
-- The groups page (`phone-groups.tsx`) is a two-column deck of cards in trending order. A card is two siblings in a column: the
-  link that opens the group, then join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a
-  mark, not a control: leaving is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to
-  the nearest link; for the same reason a busy or asked join is `aria-disabled`, never `disabled`. Text sizes are in rem so they follow
-  the text size setting, and the loading boxes use the same sum as a card. The count and the rank mix the group's colour into the text
-  colour, with less of it when it would not reach 4.5:1 (`group-card-ink.ts`). Banners are asked for once the page comes into view
-  (`page-shown.ts`), and one that fails to load gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
+- The groups page (`phone-groups.tsx`) is a two-column deck of cards: "yours", then "discover" in trending order. It has no
+  search of its own, the round search button in the header finds groups. With nothing to discover it shows `EmptyBand`, the
+  band of `/groups`, with its parts in the middle. A card is two siblings in a column: the link that opens the group, then
+  join. Neither is inside or over the other, so a tap can only do one of the two. `joined` is a mark, not a control: leaving
+  is done in the group. It still takes its own taps, because a phone gives a tap on a dead area to the nearest link; for the
+  same reason a busy or asked join is `aria-disabled`, never `disabled`. Text sizes are in rem so they follow the text size
+  setting, and the loading blocks (`Bones`) have the parts of a card and the same sum for the height, with one pulse for each
+  block. The count and the rank mix the group's colour into the text colour, with less of it when it would not reach 4.5:1
+  (`group-card-ink.ts`). Banners are asked for once the page comes into view (`page-shown.ts`), and one that fails to load
+  gives way to the bury wall. A group with no banner or icon gets the bury wall and bury mark of its name.
 - `PhoneTop` (`src/shared-components/PhoneTop.tsx`) is the one-row phone header, 52px: the four words, the 44px
   search button, and the viewer's picture in its own cell, which opens the account page (`PhoneAccount.tsx`). The cell keeps its size while the viewer is
   loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
@@ -677,7 +680,7 @@ board's name are one link, with a rule in the board's colour under the row.
   group count their steps, so the arrow leads to the page before the first group. A news post does the same with the
   posts beside it and leads to `/news`. With no kept page a group gives its place to `/?view=groups`, a news post to
   `/news`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
-  then uses those same places. The group search of the phone home and of `/groups` stays for a step back
+  then uses those same places. The group search of `/groups` stays for a step back
   (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
 - `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row, also after a reload, and a
   fresh visit starts at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.

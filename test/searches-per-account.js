@@ -150,7 +150,6 @@ const FAULTY = {
   'the thread list beside a thread': { size: DESK, path: '/board/tech/t1', field: '#board-search-side-bar', reach: presses('#board-side [aria-label="search"], nav [aria-label="search"]') },
   'the groups page': { size: DESK, path: '/groups', field: '#groups-search' },
   'a board on a phone': { size: PHONE, path: '/board/tech', field: '#phone-board-search', reach: presses('#board-search-open') },
-  'the groups of the phone home': { size: PHONE, path: '/?view=groups', field: '#home-groups-search' },
   'the groups page on a phone': { size: PHONE, path: '/groups', field: '#groups-search' }
 };
 const FINE = {

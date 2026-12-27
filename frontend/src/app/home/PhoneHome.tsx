@@ -194,7 +194,7 @@ function useEditorPress(name: string | null, covered: boolean, go: () => void) {
   return { opening, edit }
 }
 
-export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string; onGroupSearch: (text: string) => void }) {
+export function PhoneHome() {
   const pages = useRef<HTMLDivElement>(null)
   const tabs = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
@@ -311,7 +311,7 @@ export function PhoneHome({ groupSearch, onGroupSearch }: { groupSearch: string;
               <PhoneBoards restore={restore} />
             </Page>
             <Page at={2} name="groups" restore={restore}>
-              <PhoneGroups {...groups} text={groupSearch} onText={onGroupSearch} />
+              <PhoneGroups {...groups} />
             </Page>
             <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
               <PhoneProfileTab near={near} seen={at === PROFILE} onDraft={onDraft} />

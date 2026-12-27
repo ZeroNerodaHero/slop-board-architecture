@@ -6,8 +6,7 @@ import { Link } from 'react-router-dom';
 import { fitRows, rowHeight, TIGHT_BELOW } from '@/app/home/fit-rows';
 import { groupBanner, groupWords, type TrendingGroup } from '@/infra/api';
 import { groupPath } from '@/infra/group-slugs';
-import { onAccountLeft } from '@/infra/atoms/auth-atoms';
-import { useKeptWords } from '@/infra/kept-words';
+import { dropWords } from '@/infra/kept-words';
 import { useIsMobile } from '@/infra/mobile';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -242,12 +241,12 @@ function Recent() {
   );
 }
 
+dropWords('home-groups');
+
 export function HomePage() {
   const phone = useIsMobile();
   useHeldFeed();
-  const [groupSearch, setGroupSearch] = useKeptWords('home-groups', phone);
-  useLayoutEffect(() => onAccountLeft(() => setGroupSearch('')), [setGroupSearch]);
-  return <WindowKeeper>{phone ? <PhoneHome groupSearch={groupSearch} onGroupSearch={setGroupSearch} /> : <WideHome />}</WindowKeeper>;
+  return <WindowKeeper>{phone ? <PhoneHome /> : <WideHome />}</WindowKeeper>;
 }
 
 function WideHome() {

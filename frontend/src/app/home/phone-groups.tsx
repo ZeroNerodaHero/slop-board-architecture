@@ -4,6 +4,7 @@ import { useAtom, useAtomValue } from 'jotai'
 import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
+import { EmptyBand } from '@/app/explore/EmptyBand'
 import { EXPLORE, type Held, type Listed, type Row, useGroupLists } from '@/app/home/group-lists'
 import { Failed } from '@/app/home/phone-lists'
 import { type Explore, groupBanner, groupWords, type Trending } from '@/infra/api'
@@ -19,9 +20,8 @@ import { Button, buttonClassName } from '@/shared-components/Button'
 import { GroupMark } from '@/shared-components/GroupMark'
 import { lazyPart, PartGate } from '@/shared-components/lazy-part'
 import { TextNotice } from '@/shared-components/NoticeDialog'
-import { SearchInput } from '@/shared-components/SearchInput'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
-import { Bone, Skeleton } from '@/shared-components/Skeleton'
+import { Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
 import { useWindowUp } from '@/shared-components/window-hold'
@@ -34,7 +34,7 @@ const JOIN = 'h-11 w-full shrink-0 px-0 text-[0.8125rem]'
 const CARD_HEIGHT = 'h-[calc(102px+7.25rem)]'
 const OWN_HEIGHT = 'h-[calc(102px+4.5rem)]'
 const FRAME = 'rounded-card border border-t-[3px] border-secondaryStroke bg-backgroundSecondary'
-const QUIET = 'flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke font-code text-xs text-textTertiary'
+const BLOCK = 'block rounded-control bg-backgroundTertiary'
 const BONES = 4
 const EAGER = 6
 
@@ -239,8 +239,25 @@ function CreateTile({ full, onMake }: { full: { made: number; cap: number } | nu
   )
 }
 
-function Bones({ count, height }: { count: number; height: string }) {
-  return Array.from({ length: count }, (_, at) => <Bone key={at} className={cn(height, 'w-full rounded-card')} />)
+function Bones({ count, join = false }: { count: number; join?: boolean }) {
+  return Array.from({ length: count }, (_, at) => (
+    <li key={at} aria-hidden data-bone className={cn(FRAME, join ? CARD_HEIGHT : OWN_HEIGHT, 'min-w-0 p-[3px]')}>
+      <span className="block animate-pulse motion-reduce:animate-none">
+        <span className="flex h-7 items-center justify-between gap-3 px-1">
+          <span className={cn(BLOCK, 'h-3 w-3/5')} />
+          <span className={cn(BLOCK, 'h-3 w-6 shrink-0')} />
+        </span>
+        <span className="relative block h-[92px] rounded-card bg-backgroundTertiary">
+          <span className="absolute bottom-[5px] left-[5px] block h-[38px] w-[38px] rounded-avatar border border-secondaryStroke bg-backgroundSecondary" />
+        </span>
+        <span className="flex h-11 flex-col gap-1.5 px-1 pt-2">
+          <span className={cn(BLOCK, 'h-2.5 w-full')} />
+          <span className={cn(BLOCK, 'h-2.5 w-2/3')} />
+        </span>
+        {join && <span className={cn(BLOCK, 'h-11 w-full')} />}
+      </span>
+    </li>
+  ))
 }
 
 function Part({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -282,96 +299,59 @@ function useMakeGroup({ sure, full }: { sure: boolean; full: boolean }, onLateEr
   }
 }
 
-export function PhoneGroups({ groups, failed, retry, text, onText }: ReturnType<typeof usePhoneGroups> & { text: string; onText: (text: string) => void }) {
+export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhoneGroups>) {
   const [joinError, setJoinError] = useAtom(joinErrorAtom)
   useEffect(() => () => setJoinError(''), [setJoinError])
   const box = useRef<HTMLDivElement>(null)
   const [held, setHeld] = useState<Held | null>(null)
   useLayoutEffect(() => onAccountLeft(() => setHeld(null)), [])
   const shown = useSeen(box, setHeld)
-  const lists = useGroupLists({ trending: groups, trendingFailed: failed, words: text, seen: shown, held })
-  const { q, yours, discover } = lists
+  const lists = useGroupLists({ trending: groups, trendingFailed: failed, seen: shown, held })
+  const { yours, discover } = lists
   const make = useMakeGroup({ sure: lists.sure, full: !!lists.full }, setJoinError)
   const cards = (rows: Row[], onJoin?: (name: string) => void) =>
     rows.map(({ group, rank }, at) => <GroupCard key={group.name} group={group} rank={rank} eager={at < EAGER} shown={shown} onJoin={onJoin} />)
-  const own = cards(yours.map((group) => ({ group })))
-  const others = (
-    <ul id="home-groups-list" aria-labelledby="home-groups-discover-title" className={DECK}>
-      {cards(discover, (name) => setHeld(lists.hold(name)))}
-    </ul>
-  )
   return (
-    <div ref={box}>
-      <div className="py-2.5">
-        <SearchInput
-          id="home-groups-search"
-          label="search groups"
-          named
-          value={text}
-          onChange={(e) => onText(e.target.value)}
-          onClear={() => onText('')}
-          maxLength={100}
-          autoComplete="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          className="bg-backgroundSecondary py-0 max-md:min-h-11 max-md:pl-0"
-          inputClassName="h-[calc(2.75rem-2px)] pl-10"
-        />
-      </div>
-      {(!q || yours.length > 0) && (
-        <Part id="home-groups-yours-title" title="yours">
-          <ul id="home-groups-yours" aria-labelledby="home-groups-yours-title" aria-busy={lists.yoursWait || undefined} className={DECK}>
-            {!q && <CreateTile full={lists.full} onMake={make} />}
-            {own}
-            {!q && lists.yoursWait && <Bones count={lists.yoursBones} height={OWN_HEIGHT} />}
-            {!q && lists.yoursFailed && (
-              <li id="home-groups-yours-failed" className={cn(OWN_HEIGHT, 'flex flex-col items-center justify-center gap-2 px-2 text-center text-sm text-textSecondary')}>
-                groups did not load
-                <Button size="sm" onClick={lists.again}>
-                  try again
-                </Button>
-              </li>
-            )}
-          </ul>
-        </Part>
-      )}
-      {(!q || discover.length > 0) && (
-        <Part id="home-groups-discover-title" title="discover">
-          {q ? (
-            others
-          ) : lists.discoverWaits ? (
-            <Skeleton id="home-groups-loading" className={DECK}>
-              <Bones count={BONES} height={CARD_HEIGHT} />
-            </Skeleton>
-          ) : lists.discoverFailed ? (
-            <Failed
-              id="home-groups-failed"
-              words="groups did not load"
-              retry={() => {
-                retry()
-                lists.again()
-              }}
-            />
-          ) : discover.length > 0 ? (
-            others
-          ) : (
-            <p id="home-groups-empty" className={QUIET}>
-              no more groups yet
-            </p>
+    <div ref={box} className="pt-2.5">
+      <Part id="home-groups-yours-title" title="yours">
+        <ul id="home-groups-yours" aria-labelledby="home-groups-yours-title" aria-busy={lists.yoursWait || undefined} className={DECK}>
+          <CreateTile full={lists.full} onMake={make} />
+          {cards(yours.map((group) => ({ group })))}
+          {lists.yoursWait && <Bones count={lists.yoursBones} />}
+          {lists.yoursFailed && (
+            <li id="home-groups-yours-failed" className={cn(OWN_HEIGHT, 'flex flex-col items-center justify-center gap-2 px-2 text-center text-sm text-textSecondary')}>
+              groups did not load
+              <Button size="sm" onClick={lists.again}>
+                try again
+              </Button>
+            </li>
           )}
-        </Part>
-      )}
-      {lists.looking && (
-        <Skeleton id="home-groups-looking" className={DECK}>
-          <Bones count={BONES} height={CARD_HEIGHT} />
-        </Skeleton>
-      )}
-      {lists.broken && <Failed id="home-groups-search-failed" words="groups did not load" retry={lists.again} />}
-      {lists.missed && (
-        <p id="home-groups-none" role="status" className={QUIET}>
-          no groups found
-        </p>
-      )}
+        </ul>
+      </Part>
+      <Part id="home-groups-discover-title" title="discover">
+        {lists.discoverWaits ? (
+          <Skeleton id="home-groups-loading">
+            <ul className={DECK}>
+              <Bones count={BONES} join />
+            </ul>
+          </Skeleton>
+        ) : lists.discoverFailed ? (
+          <Failed
+            id="home-groups-failed"
+            words="groups did not load"
+            retry={() => {
+              retry()
+              lists.again()
+            }}
+          />
+        ) : discover.length > 0 ? (
+          <ul id="home-groups-list" aria-labelledby="home-groups-discover-title" className={DECK}>
+            {cards(discover, (name) => setHeld(lists.hold(name)))}
+          </ul>
+        ) : (
+          <EmptyBand id="home-groups-empty" centered line="no more groups yet" />
+        )}
+      </Part>
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />
     </div>
   )
