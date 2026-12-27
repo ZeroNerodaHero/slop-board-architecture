@@ -930,6 +930,93 @@ for (const [what, md, keys, want] of [
       });
     }
   ]);
+const BREAK_PICKED = [[0, 7], [1, 0]];
+const LINE_START = [[1, 0], [1, 0]];
+for (const [what, md, letters, rounds] of [
+  ['before a bold line', 'one two\n\n**six ten**', 'q', 1],
+  ['before an italic line', 'one two\n\n*six ten*', 'q', 1],
+  ['before a struck line, back and forth twice', 'one two\n\n~~six ten~~', 'q', 2],
+  ['between two bold lines, with two letters', '**one two**\n\n**six ten**', 'qw', 2]
+])
+  CASES.push([
+    `enter over a picked break ${what}: undo, redo and undo take one step each`,
+    async (browser, user) => {
+      await edit(browser, user, false, md, async ({ page, caret }) => {
+        const look = async (step, line, pick) => {
+          const now = await page.locator(INK).evaluate((el) => {
+            const s = getSelection();
+            const spot = (node, offset) => {
+              const lines = [...el.querySelectorAll('p')];
+              const at = lines.findIndex((p) => p.contains(node));
+              const before = document.createRange();
+              before.setStart(lines[at] ?? el, 0);
+              before.setEnd(node, offset);
+              return [at, before.toString().length];
+            };
+            return [[...el.querySelectorAll('p')].map((p) => p.textContent), [spot(s.anchorNode, s.anchorOffset), spot(s.focusNode, s.focusOffset)]];
+          });
+          const want = JSON.stringify([['one two', line], pick]);
+          expect(JSON.stringify(now) === want, `${step} leaves ${JSON.stringify(now)}, not ${want}`);
+        };
+        const typed = (n) => `${letters.slice(0, n)}six ten`;
+        const after = (n) => [[1, n], [1, n]];
+        const all = letters.length;
+        await caret('one two');
+        await pressAll(page, ['Shift+ArrowRight', 'Enter', ...APART]);
+        await look('enter', 'six ten', LINE_START);
+        for (const letter of letters) await pressAll(page, [letter, ...APART]);
+        for (let round = 1; round <= rounds; round += 1) {
+          const least = round === 1 ? all - 1 : 0;
+          for (let n = all - 1; n >= least; n -= 1) {
+            await pressAll(page, [UNDO]);
+            await look(`undo ${round} to ${n} letters`, typed(n), after(n));
+          }
+          for (let n = least + 1; n <= all; n += 1) {
+            await pressAll(page, [REDO]);
+            await look(`redo ${round} to ${n} letters`, typed(n), after(n));
+          }
+        }
+        for (let n = all - 1; n >= 0; n -= 1) {
+          await pressAll(page, [UNDO]);
+          await look(`the last undo to ${n} letters`, typed(n), after(n));
+        }
+        await pressAll(page, [UNDO]);
+        await look('the undo of the enter', 'six ten', BREAK_PICKED);
+        await pressAll(page, [REDO]);
+        await look('the redo of the enter', 'six ten', LINE_START);
+        await pressAll(page, [UNDO, 'Enter']);
+        await look('the second enter', 'six ten', LINE_START);
+        await page.keyboard.type('x');
+        return md.replace('six ten', 'xsix ten');
+      });
+    }
+  ]);
+for (const [what, keys] of [
+  ['a letter over picked letters', ['q']],
+  ['picked letters deleted', ['Backspace']]
+])
+  CASES.push([
+    `enter over a picked break before a bold line, then ${what}: undo, redo and undo take one step each`,
+    async (browser, user) => {
+      await edit(browser, user, false, 'one two\n\n**six ten**', async ({ page, caret }) => {
+        const picked = async (step, want) => {
+          const now = await page.evaluate(() => getSelection().toString().trim());
+          expect(now === want, `${step} picks ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+        };
+        await caret('one two');
+        await pressAll(page, ['Shift+ArrowRight', 'Enter', ...APART, 'Shift+ArrowRight', 'Shift+ArrowRight', 'Shift+ArrowRight']);
+        await pressAll(page, [...keys, ...APART, UNDO]);
+        await picked('the first undo', 'six');
+        await pressAll(page, [REDO, UNDO]);
+        await picked('the second undo', 'six');
+        await pressAll(page, [UNDO]);
+        await picked('the undo of the enter', '');
+        await pressAll(page, ['Enter']);
+        await page.keyboard.type('x');
+        return 'one two\n\n**xsix ten**';
+      });
+    }
+  ]);
 CASES.push([
   'enter over a picked break keeps bold words that hold a line break',
   async (browser, user) => {

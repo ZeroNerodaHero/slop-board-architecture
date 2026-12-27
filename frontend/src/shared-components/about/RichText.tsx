@@ -494,6 +494,7 @@ function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: 
     if (back && typed?.inLine && typed.joined === before) window.getSelection()?.collapseToStart();
     return null;
   }
+  if (back && before !== now && pick.was === pick.joined && !pick.inLine && (inChromium() || spotIn(root)?.collapsed)) return null;
   pick.undone = back && now === pick.was;
   if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
   else if (pick.split && (pick.split !== now || (back && before === now))) return 'half';

@@ -205,3 +205,70 @@ for (const [what, more] of [
     redo([1, 2]);
     assert.equal(html(), left);
   });
+
+for (const [look, md] of [
+  ['bold', 'one two\n\n**six ten**'],
+  ['italic', 'one two\n\n*six ten*'],
+  ['struck', '**one two**\n\n~~six ten~~']
+] as const)
+  test(`undo of a letter after enter over the break before a ${look} line leaves the enter for the next undo`, () => {
+    const [from, to, start, typed]: Spot[] = [[0, 7], [1, 0], [1, 0], [1, 1]];
+    open(md);
+    const was = html();
+    pick(from, to);
+    assert.equal(press('insertParagraph'), false);
+    assert.equal(html(), was);
+    assert.deepEqual(picked(), [start, start]);
+    press('insertText', 'q');
+    const left = html();
+    assert.notEqual(left, was);
+    for (let time = 0; time < 3; time += 1) {
+      undo(start);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [start, start]);
+      if (time === 1) {
+        undo(start, [1, 7]);
+        assert.deepEqual(picked(), [from, to]);
+        redo(start);
+        assert.deepEqual(picked(), [start, start]);
+      }
+      redo(typed);
+      assert.equal(html(), left);
+      assert.deepEqual(picked(), [typed, typed]);
+    }
+    undo(start);
+    undo(start, [1, 7]);
+    assert.equal(html(), was);
+    assert.deepEqual(picked(), [from, to]);
+  });
+
+test('undo of a letter typed over picked letters after enter over a break leaves the enter for the next undo', () => {
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Chrome' } });
+  try {
+    open('one two\n\n**six ten**');
+    const was = html();
+    pick([0, 7], [1, 0]);
+    press('insertParagraph');
+    pick([1, 0], [1, 3]);
+    press('insertText', 'q');
+    for (let time = 0; time < 3; time += 1) {
+      undo([1, 0], [1, 3]);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [
+        [1, 0],
+        [1, 3]
+      ]);
+      redo([1, 1]);
+    }
+    undo([1, 0], [1, 3]);
+    undo([1, 0], [1, 7]);
+    assert.equal(html(), was);
+    assert.deepEqual(picked(), [
+      [0, 7],
+      [1, 0]
+    ]);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', real);
+  }
+});
