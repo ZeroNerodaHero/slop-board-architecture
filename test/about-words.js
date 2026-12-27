@@ -2183,7 +2183,8 @@ if (ENGINE === 'chromium')
         void (await edit(browser, user, false, md, async ({ page, caret }) => {
           const seen = [plain(await wordsIn(page))];
           const act = async (step) => {
-            if (typeof step === 'string') await page.keyboard.press(step === ' ' ? 'Space' : step);
+            if (step.length === 1 && typeof step === 'string') await page.keyboard.type(step);
+            else if (typeof step === 'string') await page.keyboard.press(step);
             else await step(page);
             await page.waitForTimeout(60);
             return plain(await wordsIn(page));
