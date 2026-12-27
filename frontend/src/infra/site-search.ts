@@ -2,9 +2,13 @@ import { type InfiniteData, keepPreviousData, useInfiniteQuery } from '@tanstack
 import { useEffect, useState } from 'react';
 
 import { ApiError, request } from '@/infra/api';
+import { meAtom } from '@/infra/atoms/auth-atoms';
+import { onEvents } from '@/infra/events';
 import { learnSlugs } from '@/infra/group-slugs';
 import { dropOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
+import { store } from '@/infra/store';
+import { groupsMark } from '@/infra/tab-return';
 
 export interface FoundBoard {
   slug: string;
@@ -69,6 +73,7 @@ export interface SiteFound {
 export interface SiteAnswer extends SiteFound {
   words: string;
   board: string | null;
+  groupsAt: string;
 }
 
 export const SEARCH_LETTERS = 64;
@@ -91,26 +96,46 @@ function markFound(mark: (page: SiteAnswer) => SiteAnswer) {
   queryClient.setQueriesData<InfiniteData<SiteAnswer>>({ queryKey: [KEY] }, (old) => old && { ...old, pages: old.pages.map(mark) });
 }
 
-const joinedOnce = (one: FoundGroup) => (one.mine || typeof one.members !== 'number' ? {} : { members: one.members + 1 });
+const recounted = (one: FoundGroup, mine: boolean, members?: number) =>
+  one.mine === mine || typeof one.members !== 'number' ? {} : { members: members ?? Math.max(0, one.members + (mine ? 1 : -1)) };
 
 export const markFoundPerson = (name: string, following: boolean) => markFound((page) => ({ ...page, people: changed(page.people, name, () => ({ following })) }));
-export const markFoundGroup = (name: string, mine: boolean) =>
-  markFound((page) => ({ ...page, groups: changed(page.groups, name, (one) => ({ mine, ...(mine && joinedOnce(one)) })) }));
+export const markFoundGroup = (name: string, mine: boolean, members?: number) =>
+  markFound((page) => ({ ...page, groups: changed(page.groups, name, (one) => ({ mine, ...recounted(one, mine, members) })) }));
+
+let groupsHeard = 0;
+const groupsNow = () => `${groupsHeard} ${groupsMark()}`;
+const regrouped = (page?: SiteAnswer) => page?.board === null && page.groupsAt !== groupsNow();
+
+onEvents((event) => {
+  if (event.type !== 'group') return;
+  const { what } = event;
+  if (what === 'deleted') groupsHeard += 1;
+  if ((what !== 'joined' && what !== 'left' && what !== 'banned') || event.who !== store.get(meAtom)) return;
+  groupsHeard += 1;
+  markFoundGroup(event.group, what === 'joined', event.members);
+});
 
 async function ask({ words, board, archived }: Asked, from: string | null, signal: AbortSignal): Promise<SiteAnswer> {
   const cut = new AbortController();
   const stop = () => cut.abort();
   signal.addEventListener('abort', stop);
   const limit = window.setTimeout(stop, LONGEST_MS);
+  const groupsAt = groupsNow();
   try {
     const which = new URLSearchParams({ q: words, ...(board !== null && { board }), ...(archived && { archived: 'true' }), ...(from !== null && { [archived ? 'cursor' : 'before']: from }) });
     const found = await request<SiteFound>('GET', `/api/search/all?${which}`, undefined, { signal: cut.signal });
     learnSlugs(found.groups.items);
-    return { words, board, ...found };
+    return { words, board, groupsAt, ...found };
   } finally {
     window.clearTimeout(limit);
     signal.removeEventListener('abort', stop);
   }
+}
+
+async function askSure(asked: Asked, from: string | null, signal: AbortSignal): Promise<SiteAnswer> {
+  const found = await ask(asked, from, signal);
+  return regrouped(found) ? ask(asked, from, signal).catch(() => found) : found;
 }
 
 function joined({ pages }: InfiniteData<SiteAnswer>): SiteAnswer | undefined {
@@ -129,14 +154,14 @@ export function useSiteSearch(typed: string, board: string | null, archived = fa
   }, [words, board, archived, asked]);
   const query = useInfiniteQuery({
     queryKey: keyOf(asked),
-    queryFn: ({ pageParam, signal }) => ask(asked, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => askSure(asked, pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: ({ board: only, threads }) => (only !== null && threads.more ? (archived ? threads.next : threads.items.at(-1)?.no?.toString()) : undefined),
     select: joined,
     enabled: asked.words !== '',
     placeholderData: keepPreviousData,
     networkMode: 'always',
-    staleTime: 30_000,
+    staleTime: ({ state }) => (regrouped(state.data?.pages[0]) ? 0 : 30_000),
     retry: (count, err) => count < 1 && !(err instanceof ApiError)
   });
   return {
