@@ -50,7 +50,7 @@ import {
   type RefObject
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
 import { VoicePanel } from '@/app/explore/VoicePanel';
 import { useVoiceView, VoiceRoom } from '@/app/explore/VoiceRoom';
@@ -79,7 +79,7 @@ import { loadMyEmotes } from '@/infra/emotes';
 import type { TakeFiles } from '@/infra/file-drop';
 import { type Presence, PRESENCE_WORD, presenceOfAtom, presencesAtom } from '@/infra/atoms/presence-atoms';
 import {
-  channelRenamedAtom,
+  channelRenamesAtom,
   enterRoom,
   leaveRoom,
   loadMoreMembers,
@@ -96,6 +96,7 @@ import {
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
+import { type ChannelRename, channelAfter } from '@/infra/room-changes';
 import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
@@ -111,7 +112,7 @@ import { store } from '@/infra/store';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
-import { drawerPlace, voiceAfterRename } from '@/infra/voice-call';
+import { drawerPlace } from '@/infra/voice-call';
 import { Badge } from '@/shared-components/Badge';
 import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
@@ -627,9 +628,13 @@ export function ServerPage({ server }: { server: string }) {
   const error = useAtomValue(roomErrorAtom);
   const gone = useAtomValue(roomGoneAtom);
   const keys = useAtomValue(groupKeysAtom);
-  const renamed = useAtomValue(channelRenamedAtom);
+  const told = useAtomValue(channelRenamesAtom);
+  const renames = told?.server === server ? told.renames : null;
   const navigate = useNavigate();
-  const stillHere = isAt(useLocation().pathname);
+  const arrival = useNavigationType();
+  const { key: visit, pathname } = useLocation();
+  const stillHere = isAt(pathname);
+  const followed = useRef<{ visit: string; moving: boolean; last?: ChannelRename }>({ visit, moving: false });
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
   const tellError = (text: string) => {
@@ -671,7 +676,7 @@ export function ServerPage({ server }: { server: string }) {
   const pinPlace = useSheetPlace(pinSheet);
   const membersOpen = useAtomValue(roomMembersOpenAtom);
   const channels = (room?.channels ?? []).filter((item) => !isVoice(item));
-  const found = channel === home || channels.some((item) => item.name === channel) || renamed?.from === channel;
+  const found = channel === home || channels.some((item) => item.name === channel) || !!renames?.some(({ from }) => from === channel);
   const [dropSink, setDropSink] = useState<{ take: TakeFiles } | null>(null);
   const offerDrop = useCallback<DropSink>((take) => setDropSink(take ? { take } : null), []);
   const groupDrop = useFileDrop(dropSink ? dropSink.take : null);
@@ -698,16 +703,23 @@ export function ServerPage({ server }: { server: string }) {
   }, [ok, server, account]);
 
   useLayoutEffect(() => {
-    if (!renamed || !stillHere) return;
-    const voice = voiceAfterRename(search.get('voice'), renamed);
-    if (voice !== null) {
-      const next = new URLSearchParams(search);
-      next.set('voice', voice);
-      setSearch(next, { replace: true });
-    }
-    if (renamed.from === channel && params.channel !== undefined) navigate(renamed.to === home ? groupPath(server) : groupPath(server, renamed.to), { replace: true });
-    else store.set(channelRenamedAtom, null);
-  }, [renamed, channel, stillHere]);
+    const { visit: was, moving, last } = followed.current;
+    if (moving && visit === was) return;
+    const pressed = visit !== was && !moving && arrival !== 'POP';
+    followed.current = { visit, moving: false, last: pressed ? renames?.at(-1) : last };
+    if (!renames || !stillHere) return;
+    const { last: done } = followed.current;
+    const ahead = done ? renames.slice(renames.indexOf(done) + 1) : renames;
+    const voice = search.get('voice');
+    const text = params.channel === undefined ? channel : channelAfter(channel, ahead);
+    const call = voice && channelAfter(voice, ahead);
+    if (text === channel && call === voice) return store.set(channelRenamesAtom, null);
+    followed.current = { visit, moving: true, last: renames.at(-1) };
+    const next = new URLSearchParams(text === channel ? search : undefined);
+    if (call) next.set('voice', call);
+    if (text === channel) setSearch(next, { replace: true });
+    else navigate({ pathname: text === home ? groupPath(server) : groupPath(server, text), search: next.toString() }, { replace: true });
+  }, [renames, channel, search, stillHere, visit]);
 
   const [manageUp, setManageUp] = useState(false);
   const manageStays = managing && (found || manageUp);

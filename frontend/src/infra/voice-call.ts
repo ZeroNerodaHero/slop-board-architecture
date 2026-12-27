@@ -56,10 +56,6 @@ export function watchingTiles(tiles: readonly { stream: unknown; self: boolean }
   return tiles.some((t) => !!t.stream && !t.self);
 }
 
-export function voiceAfterRename(voice: string | null, renamed: { from: string; to: string } | null): string | null {
-  return renamed && voice !== null && voice === renamed.from && renamed.to !== renamed.from ? renamed.to : null;
-}
-
 export function serverMutedIn(voice: Rows | undefined, me: string, myUid?: string | null): boolean {
   const mine = (p: Rows[string][number]) => (myUid && p.uid ? p.uid === myUid : p.name === me);
   return me !== '' && Object.values(voice ?? {}).some((people) => people.some((p) => mine(p) && !!p.muted));

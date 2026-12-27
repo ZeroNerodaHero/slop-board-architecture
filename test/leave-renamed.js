@@ -18,16 +18,18 @@ const channelOf = (name, more) => ({ name, about: '', home: name === 'general', 
 const roomOf = () => ({
   name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'clb', color: '#4f8bff', text_color: null, about: '', icon: null, banner: null, public: true, members: 2, mine: true, made_by: 'bob', created_at: 1, score: 1, muted: [],
   owner: false, owner_role: 'owner', perms: PERMS, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null,
-  channels: [channelOf('general'), channelOf('old'), channelOf('talk', { kind: 'voice' })]
+  channels: [channelOf('general'), channelOf('old'), channelOf('side'), channelOf('talk', { kind: 'voice' }), channelOf('den', { kind: 'voice' })]
 });
-const lineOf = (channel, i) => ({ id: `${NOW + i}-0`, from: 'bob', text: `[the people](${BASE}/people) ${channel} ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i, images: [], channel, reactions: [] });
+const lineOf = (channel, uid, i) => ({ id: `${NOW + i}-0`, from: 'bob', text: `[the people](${BASE}/people) ${uid} ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i, images: [], channel, reactions: [] });
 
 function answer(path, club) {
-  const texts = club.channels.filter((one) => one.kind !== 'voice').map((one) => one.name);
+  const texts = club.channels.filter((one) => one.kind !== 'voice');
   if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
   if (path === '/api/groups/club') return club;
-  if (path === '/api/groups/club/messages') return Object.fromEntries(texts.map((name) => [name, [lineOf(name, 1), lineOf(name, 2)]]));
+  if (path === '/api/groups/band') return { ...roomOf(), name: 'band', slug: 'band', title: 'band', tag: 200 };
+  if (path === '/api/groups/band/messages') return answer('/api/groups/club/messages', roomOf());
+  if (path === '/api/groups/club/messages') return Object.fromEntries(texts.map(({ name, uid }) => [name, [lineOf(name, uid, 1), lineOf(name, uid, 2)]]));
   if (path === '/api/groups' || path === '/api/following' || path === '/api/dms') return [];
   if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (path === '/api/news') return { posts: [] };
@@ -70,6 +72,15 @@ async function open(browser, wide, from) {
   at.rename = (channel, name) => {
     net.club = { ...net.club, channels: net.club.channels.map((one) => (one.name === channel ? { ...one, name } : one)) };
     return at.hear({ what: 'channel_renamed', channel, name });
+  };
+  at.renames = async (...pairs) => {
+    const frames = pairs.map(([channel, name]) => {
+      const { uid } = net.club.channels.find((one) => one.name === channel);
+      net.club = { ...net.club, channels: net.club.channels.map((one) => (one.name === channel ? { ...one, name } : one)) };
+      return JSON.stringify({ type: 'group', group: 'club', what: 'channel_renamed', channel, name, uid });
+    });
+    for (const frame of frames) net.sockets.at(-1).send(frame);
+    await wait(600);
   };
   at.renameGroup = (slug) => {
     net.club = { ...net.club, slug, title: slug };
@@ -139,6 +150,31 @@ const twice = async (at) => {
   await at.rename('mid', 'fresh');
 };
 const group = (at) => at.renameGroup('crew');
+const inTurn = (...pairs) => async (at) => {
+  for (const pair of pairs) await at.renames(pair);
+};
+const atOnce = (...pairs) => (at) => at.renames(...pairs);
+const TWO = [['old', 'fresh'], ['general', 'lobby']];
+const SWAP = [['old', 'tmp'], ['general', 'old'], ['tmp', 'general2']];
+const CALLS = [['talk', 'tmp'], ['den', 'talk'], ['tmp', 'den2']];
+const DEN = '/groups/club/old?voice=talk';
+const inVoice = (want, heard, leaves) => async (at) => {
+  if (leaves) await at.leave();
+  const entries = await at.entries();
+  await heard(at);
+  if (leaves) {
+    same(await at.path(), '/', 'while the next page loads');
+    await at.back();
+  }
+  same([await at.path(), (await at.entries())[1], await at.page.locator('#voice-room').getAttribute('aria-label')], [want, leaves ? 0 : entries[1], `voice: ${want.split('voice=')[1]}`], 'the open voice channel');
+};
+const saysOnly = (channel) => async (at) => {
+  const lines = await at.page.locator('#chat-lines [data-id]').allInnerTexts();
+  same(lines.length > 0 && lines.every((line) => line.includes(`uid-${channel} `)), true, `only lines of ${channel}`);
+};
+const both = (...runs) => async (at) => {
+  for (const run of runs) await run(at);
+};
 
 const CASES = {
   'home pressed, then the channel is renamed': { run: left(HOME, '/', once) },
@@ -206,6 +242,47 @@ const CASES = {
       await at.rename('fresh', 'old');
     })
   },
+  'back in the channel after another one is renamed too': { run: returned(FRESH, inTurn(...TWO)) },
+  'back in the channel after another one is renamed first': { run: returned(FRESH, inTurn(...TWO.toReversed())) },
+  'back in the channel after a swap of names': { run: both(returned('/groups/club/general2', inTurn(...SWAP)), saysOnly('old')) },
+  'back in the other channel after a swap of names': { from: '/groups/club/side', run: both(returned(OLD, inTurn(['old', 'tmp'], ['side', 'old'], ['tmp', 'side2'])), saysOnly('side')) },
+  'back in the voice channel after another one is renamed too': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=loud', inTurn(['talk', 'loud'], ['general', 'lobby']), true) },
+  'back in the voice channel after a swap of names': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=den2', inTurn(...CALLS), true) },
+  'back in a voice channel over a channel, both renamed': { from: DEN, run: inVoice('/groups/club/fresh?voice=loud', inTurn(['talk', 'loud'], ['old', 'fresh']), true) },
+  'home pressed, then two channels are renamed': { run: left(HOME, '/', inTurn(...TWO)) },
+  'another channel pressed before the next page came, after its new name was taken over': {
+    from: '/groups/club/side',
+    run: async (at) => {
+      await at.leave();
+      await at.renames(['old', 'tmp']);
+      await at.renames(['side', 'old']);
+      await at.page.locator('#group-channel-old').evaluate((a) => a.click());
+      await wait(600);
+      same(await at.path(), OLD, 'the channel that was pressed');
+      await saysOnly('side')(at);
+    }
+  },
+  'another group before the next page came, with a channel of the same name': {
+    run: async (at) => {
+      await at.leave();
+      await at.rename('old', 'fresh');
+      await at.page.evaluate(() => {
+        history.pushState({ usr: null, key: 'band', idx: 2 }, '', '/groups/band/old');
+        dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+      });
+      await wait(1200);
+      same([await at.path(), (await at.lines()) > 0], ['/groups/band/old', true], 'the channel of the other group');
+    }
+  },
+  'two channels renamed at once while you stay': { run: stays(FRESH, atOnce(...TWO)) },
+  'two channels renamed at once while you stay on a phone': { wide: false, run: stays(FRESH, atOnce(...TWO)) },
+  'a swap of names at once while you stay': { run: both(stays('/groups/club/general2', atOnce(...SWAP)), saysOnly('old')) },
+  'a swap of names while you stay': { run: both(stays('/groups/club/general2', inTurn(...SWAP)), saysOnly('old')) },
+  'a swap of names at once while you stay in the other channel': { from: '/groups/club/side', run: both(stays(OLD, atOnce(['old', 'tmp'], ['side', 'old'], ['tmp', 'side2'])), saysOnly('side')) },
+  'a voice and another channel renamed at once while you stay': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=loud', atOnce(['talk', 'loud'], ['old', 'fresh'])) },
+  'a swap of voice names at once while you stay': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=den2', atOnce(...CALLS)) },
+  'a voice channel and the one behind it renamed at once': { from: DEN, run: inVoice('/groups/club/fresh?voice=loud', atOnce(['talk', 'loud'], ['old', 'fresh'])) },
+  'the channel behind an open voice channel is renamed': { from: DEN, run: inVoice('/groups/club/fresh?voice=talk', once) },
   'a group rename while you stay': { run: stays('/groups/crew/old', group) },
   'a group and a channel rename while you stay': {
     run: stays('/groups/crew/fresh', async (at) => {

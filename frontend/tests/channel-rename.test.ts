@@ -60,7 +60,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
 const { startEvents } = await import('../src/infra/events.ts')
 const { store } = await import('../src/infra/store.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { channelRenamedAtom, enterRoom, leaveRoom, reloadLines, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamesAtom, enterRoom, leaveRoom, reloadLines, reloadRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelAfter } = await import('../src/infra/room-changes.ts')
 const { chatChannelAtom, chatShown, chatShownAtom, searchRoom, serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { forgetNotifications, loadNotifications, notificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
 const { forgetMyServers, loadMyServers, myServersAtom } = await import('../src/infra/atoms/groups-atoms.ts')
@@ -277,25 +278,48 @@ test('a rename heard before the group has loaded is not lost', async () => {
   shut.clear()
   await release('/api/groups/club?')
   assert.deepEqual(store.get(roomAtom)?.channels?.map((c) => c.name), ['general', 'fresh'])
-  assert.deepEqual(store.get(channelRenamedAtom), { from: 'old', to: 'fresh' })
+  assert.deepEqual(store.get(channelRenamesAtom), { server: 'club', renames: [{ from: 'old', to: 'fresh' }] })
   await open('fresh')
   assert.equal(unread(), 1)
 })
 
-test('two renames the page has not followed yet are told as one', async () => {
+const nameNow = (name: string) => channelAfter(name, store.get(channelRenamesAtom)?.renames ?? [])
+
+test('two renames the page has not followed yet are followed as one', async () => {
   await enter()
   await rename()
   await rename('fresh', 'fresher')
-  assert.deepEqual(store.get(channelRenamedAtom), { from: 'old', to: 'fresher' })
+  assert.equal(nameNow('old'), 'fresher')
+})
+
+test('a rename of another channel does not push out one that was not followed yet', async () => {
+  await enter()
+  await rename()
   await rename('general', 'lobby')
-  assert.deepEqual(store.get(channelRenamedAtom), { from: 'general', to: 'lobby' })
+  assert.deepEqual(['old', 'general', 'talk'].map(nameNow), ['fresh', 'lobby', 'talk'])
+})
+
+test('a swap of names leads each channel to its own new name', async () => {
+  await enter()
+  await rename('old', 'tmp')
+  await rename('general', 'old')
+  await rename('tmp', 'general2')
+  assert.deepEqual(['old', 'general'].map(nameNow), ['general2', 'old'])
 })
 
 test('a rename there and back leaves nothing to follow', async () => {
   await enter()
   await rename()
   await rename('fresh', 'old')
-  assert.equal(store.get(channelRenamedAtom), null)
+  assert.equal(nameNow('old'), 'old')
+})
+
+test('renames say their group and are forgotten when it is left', async () => {
+  await enter()
+  await rename()
+  assert.equal(store.get(channelRenamesAtom)?.server, 'club')
+  leaveRoom()
+  assert.equal(store.get(channelRenamesAtom), null)
 })
 
 const inCall = async () => {

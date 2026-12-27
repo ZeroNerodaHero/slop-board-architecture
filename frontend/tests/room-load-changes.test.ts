@@ -150,7 +150,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { channelRenamedAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
@@ -1874,7 +1874,7 @@ test('someone looking at a renamed channel follows it when a new one took its na
   const freed = moves('side', 'calm')
   await tell(makes('side'))
   await tell(freed)
-  assert.deepEqual(store.get(channelRenamedAtom), { from: 'side', to: 'calm' })
+  assert.deepEqual(store.get(channelRenamesAtom)?.renames, [{ from: 'side', to: 'calm' }])
   assert.deepEqual(texts(), ['said in the old one'])
 })
 

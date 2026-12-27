@@ -5,6 +5,13 @@ import { replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts'
 
 type Me = string | null;
 
+export interface ChannelRename {
+  from: string;
+  to: string;
+}
+
+export const channelAfter = (name: string, renames: ChannelRename[]): string => renames.reduce((now, { from, to }) => (now === from ? to : now), name);
+
 export function withPin(pins: Record<string, string[]> | undefined, channel: string, id: string, on: boolean): Record<string, string[]> {
   const was = pins?.[channel] ?? [];
   const now = on ? (was.includes(id) ? was : [id, ...was]) : was.filter((p) => p !== id);
