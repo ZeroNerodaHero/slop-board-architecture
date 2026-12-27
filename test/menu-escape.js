@@ -6,6 +6,7 @@ const LANES = Number(process.env.LANES || 4);
 const ID = '00000000-0000-0000-0000-000000000001';
 const NOW = Date.now();
 const LOW = 420;
+const LINE_PX = 1;
 const SIZES = [
   { width: 1280, height: 800 },
   { width: 800, height: 900 },
@@ -196,16 +197,31 @@ async function follows(page, when) {
   expect(!paused, `the chat is paused ${when}`);
 }
 
+const newest = (page) =>
+  page.evaluate(() => {
+    const line = [...window.list.querySelectorAll('[data-id]')].at(-1);
+    const around = [scrollY];
+    for (let at = window.list.parentElement; at && at !== document.body; at = at.parentElement) around.push(at.scrollTop);
+    return { id: line.dataset.id, below: line.getBoundingClientRect().bottom - window.list.getBoundingClientRect().bottom, around: around.map(Math.round).join() };
+  });
+
+async function stands(page, was, when) {
+  const now = await newest(page);
+  expect(now.id === was.id, `the newest line was ${was.id} and is ${now.id} ${when}`);
+  expect(Math.abs(now.below - was.below) <= LINE_PX, `the newest line moved from ${was.below} to ${now.below} ${when}`);
+  expect(now.around === was.around, `the page around the chat went from ${was.around} to ${now.around} ${when}`);
+}
+
 async function stays(page, move) {
   await follows(page, 'to begin with');
+  const was = await newest(page);
   await move();
-  const before = await look(page);
-  expect(!before.seen, 'the button never left the view');
+  expect(!(await look(page)).seen, 'the button never left the view');
   await follows(page, 'in the lower window');
+  await stands(page, was, 'in the lower window');
   await page.keyboard.press('Escape');
   await wait(800);
-  const { places } = await look(page);
-  expect(places === before.places, `scrolled from ${before.places} to ${places}`);
+  await stands(page, was, 'after escape');
   await follows(page, 'after escape');
 }
 
