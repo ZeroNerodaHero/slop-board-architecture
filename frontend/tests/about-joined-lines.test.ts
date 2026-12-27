@@ -468,14 +468,14 @@ test('typed link code that is struck from its middle on stays as typed', () => {
 
 test('a word glued behind an address in brackets keeps its look after another address', () => {
   const site = 'https://x.example/ab';
-  for (const tag of ['u', 's', 'em', 'strong']) {
-    const words = `${site}](${site})<${tag}>word</${tag}>`;
-    let html = words;
-    for (let save = 0; save < 3; save++) {
-      html = inline(line(html));
-      assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
+  for (const tag of ['u', 's', 'em', 'strong'])
+    for (const words of [`${site}](${site})<${tag}>word</${tag}>`, `${site}](${site}<${tag}>word</${tag}>)`]) {
+      let html = words;
+      for (let save = 0; save < 3; save++) {
+        html = inline(line(html));
+        assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
+      }
     }
-  }
 });
 
 test('a word glued behind an address without a square bracket keeps its look', () => {
@@ -506,6 +506,7 @@ test('a bracket opened before an address closes behind the link and not in it', 
     [`${bold(`(see ${site})`)}word`, `${bold(`(see ${link(site)})`)}word`],
     [`(${bold(`see ${site})word`)}`, `(${bold(`see ${link(site)})word`)}`],
     [`(${link(site)})word`, `(${link(site)})word`],
+    [`(${site}]()\\)`, `(${link(site)}]()\\)`],
     [`_\u{1d400}${site}_`, `_\u{1d400}${link(site)}_`],
     [`(${site}).word${site}*b <em>x*</em>`, `(${link(site)}).word${site}*b <em>x*</em>`],
     [`word${site}<em>c</em>(<a href="${site}">${site}\\&amp;</a>`, `word${site}<em>c</em>(<a href="${site}">${site}\\&amp;</a>`]
