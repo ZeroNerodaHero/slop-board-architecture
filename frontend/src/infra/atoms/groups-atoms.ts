@@ -295,6 +295,12 @@ store.sub(roomAtom, () => {
   if (store.get(roomAtom)) exploreStirs += 1;
 });
 
+let visitorsAt = 0;
+onViewerChange((was) => {
+  visitorsAt = was === null ? (queryClient.getQueryState(EXPLORE)?.dataUpdatedAt ?? 0) : 0;
+});
+export const isVisitorsExplore = (updatedAt: number): boolean => !!store.get(meAtom) && updatedAt === visitorsAt;
+
 resetOnSignChange({ queryKey: EXPLORE });
 
 let named = { me: store.get(meAtom), login: lastLogin() };
