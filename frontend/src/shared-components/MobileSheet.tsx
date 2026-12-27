@@ -2,7 +2,7 @@ import { type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useL
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
-import { holdBack, nextSheet, type SheetPlace, UNDER } from '@/infra/sheet-back';
+import { holdBack, type Low, nextSheet, type SheetPlace } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -145,23 +145,21 @@ export function SheetGrab({ onDismiss, onLetGo, tall = false, busy = false, clas
   );
 }
 
-export function useSheetPlace(open: boolean, onPhone?: (nth: number) => number): RefObject<SheetPlace> {
+export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
   const mobile = useIsMobile();
   const place = useRef<SheetPlace>({ nth: 0, turned: false });
   useLayoutEffect(() => {
     if (open) place.current = { nth: nextSheet(), turned: false };
   }, [open]);
   useLayoutEffect(() => {
-    if (!open) return;
-    if (!mobile) place.current.turned = true;
-    else if (onPhone) place.current.nth = onPhone(place.current.nth);
-  }, [open, mobile, onPhone]);
+    if (open && !mobile) place.current.turned = true;
+  }, [open, mobile]);
   return place;
 }
 
-export const UNDER_SHEETS: RefObject<SheetPlace> = { current: { nth: UNDER.search, turned: false } };
+export const UNDER_SHEETS: RefObject<SheetPlace> = { current: { nth: 0, turned: false } };
 
-export function useSheetBack(dismiss: () => void | false, up = true, low = false, held?: RefObject<SheetPlace>) {
+export function useSheetBack(dismiss: () => void | false, up = true, low: Low = false, held?: RefObject<SheetPlace>) {
   const mobile = useIsMobile();
   const latest = useRef(dismiss);
   useLayoutEffect(() => {

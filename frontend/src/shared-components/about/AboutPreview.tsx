@@ -209,7 +209,7 @@ export function AboutPreview({
   const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
   useLooseEscape(root, 'about-preview', onClose);
-  useSheetBack(onClose, true, true);
+  useSheetBack(onClose, true, 'about-preview');
 
   useLayoutEffect(() => {
     const back = document.activeElement as HTMLElement | null;

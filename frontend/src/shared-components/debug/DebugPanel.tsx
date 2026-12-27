@@ -28,7 +28,7 @@ export function DebugPanel({
 }) {
   const { dialogRef, box, press } = useDialogBox(id);
   const mobile = useIsMobile();
-  useSheetBack(onClose, true, true);
+  useSheetBack(onClose, true, id);
 
   return (
     <dialog

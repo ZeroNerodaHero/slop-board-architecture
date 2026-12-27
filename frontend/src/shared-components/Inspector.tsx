@@ -63,7 +63,7 @@ function InspectorPanel() {
   const paused = useAtomValue(inspectorPausedAtom);
   const frozen = useAtomValue(inspectorFrozenAtom);
   const mobile = useIsMobile();
-  useSheetBack(closeInspector, true, true);
+  useSheetBack(closeInspector, true, 'messages');
 
   const count = frameRing()?.count ?? 0;
   const rows = frozen?.rows ?? shownEntries(filter, dirs);

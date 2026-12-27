@@ -24,7 +24,6 @@ interface SwipeDrawerProps {
   covered?: boolean;
   stacked?: boolean;
   strip?: boolean;
-  backPlace?: (nth: number) => number;
   onOpenChange: (open: boolean) => void;
   label: string;
   id?: string;
@@ -32,7 +31,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, backPlace, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -42,7 +41,7 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
     change.current = onOpenChange;
   });
 
-  const place = useSheetPlace(open, backPlace);
+  const place = useSheetPlace(open);
   useSheetBack(() => change.current(false), open, true, place);
   useStackedWindow(root, 'account', stacked);
 

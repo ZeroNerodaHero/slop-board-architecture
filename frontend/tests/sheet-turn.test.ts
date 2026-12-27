@@ -96,6 +96,7 @@ const { createRoot } = await import('react-dom/client');
 const { useIsMobile } = await import('../src/infra/mobile.ts');
 const sheets = await import('../src/infra/sheet-back.ts');
 const { UNDER_SHEETS, useSheetBack, useSheetPlace } = await import('../src/shared-components/MobileSheet.tsx');
+const { useStackPlace } = await import('../src/shared-components/useStackedWindow.ts');
 const { SwipeDrawer } = await import('../src/shared-components/SwipeDrawer.tsx');
 sheets.installSheetBack();
 
@@ -122,7 +123,8 @@ function Dialog({ name, place }: { name: string; place?: Place }) {
   return null;
 }
 function Window({ name }: { name: string }) {
-  useSheetBack(() => close(name), true, true);
+  useStackPlace('messages', true);
+  useSheetBack(() => close(name), true, 'messages');
   return null;
 }
 function Search() {
@@ -131,7 +133,9 @@ function Search() {
 }
 function Chat() {
   const mobile = useIsMobile();
-  useSheetBack(() => close('chat'), mobile && open.includes('chat'), true);
+  useStackPlace('dm', open.includes('chat'));
+  const place = useSheetPlace(open.includes('chat'));
+  useSheetBack(() => close('chat'), mobile && open.includes('chat'), 'dm', place);
   return null;
 }
 function Page() {
@@ -247,7 +251,11 @@ const cases: [string, string[], string[]][] = [
   ['the group drawer lies over the account page', ['group', 'turn', 'account', 'turn'], ['group', 'account']],
   ['the account page opened sideways lies over the pins', ['pins', 'turn', 'account', 'turn'], ['account', 'pins']],
   ['a window opened sideways lies over the pins', ['pins', 'turn', 'window', 'turn'], ['window', 'pins']],
-  ['a chat is raised by the turn over a window opened after it', ['chat', 'turn', 'window', 'turn'], ['chat', 'window']],
+  ['a window opened sideways over a chat stays over it', ['chat', 'turn', 'window', 'turn'], ['window', 'chat']],
+  ['a chat opened sideways over a window stays over it', ['window', 'turn', 'chat', 'turn'], ['chat', 'window']],
+  ['the pins under a chat stay under it when a window lies over both', ['pins', 'chat', 'turn', 'window', 'turn'], ['window', 'chat', 'pins']],
+  ['the group drawer under a chat stays under it when a window lies over both', ['group', 'chat', 'turn', 'window', 'turn'], ['window', 'chat', 'group']],
+  ['the search and the account page stay under a chat when a window lies over all', ['search', 'account', 'chat', 'turn', 'window', 'turn'], ['window', 'chat', 'account', 'search']],
   ['a drawer lies over a window that was there first', ['window', 'account'], ['account', 'window']],
   ['a drawer still lies over that window after a turn', ['window', 'account', 'turn', 'turn'], ['account', 'window']],
   ['the account page opened sideways lies over a window', ['window', 'turn', 'account', 'turn'], ['account', 'window']],
@@ -280,13 +288,16 @@ const lines = (path: string) => readFileSync(new URL(`../src/${path}`, import.me
 const written: [string, string, string[]][] = [
   ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
   ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
-  ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ['useSheetBack(closeNotifications, true, !over);']],
+  ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ["useSheetBack(closeNotifications, true, !over && 'notifications');"]],
   ['the search of the phone home and of a phone board lies under every sheet', 'app/search/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
-  ['the account page lies over that search and under an open chat', 'shared-components/UserPanel.tsx', ['const drawerPlace = (nth: number) => (store.get(dmOpenAtom) ? UNDER.account : nth);', 'backPlace={drawerPlace}']],
-  ['a chat with a window opened over it lies over the account page', 'shared-components/FriendChat.tsx', ["return closesLast('dm') ? UNDER.chat : nth;", 'const place = useSheetPlace(open, backPlace);']],
+  ['a chat tells its layer', 'shared-components/FriendChat.tsx', ["useSheetBack(() => setLeaving(true), active, 'dm', place);", 'const place = useSheetPlace(open);']],
+  ['a block of the about page tells its layer', 'shared-components/about/BlockModal.tsx', ["useSheetBack(onClose, true, 'about-block');"]],
+  ['the colors of a block lie in its layer', 'shared-components/about/BlockTools.tsx', ["useSheetBack(() => shut(true), picking !== null, 'about-block');"]],
+  ['the preview of the about page tells its layer', 'shared-components/about/AboutPreview.tsx', ["useSheetBack(onClose, true, 'about-preview');"]],
+  ['a call tells its layer', 'app/explore/VoicePip.tsx', ["useSheetBack(() => go(false), up, 'voice');"]],
   ['the phone home has that search', 'app/home/PhoneHome.tsx', ['const search = usePhoneSearch({ ...SEARCH, opener: pencil ? PENCIL : SEARCH.opener })']],
   ['a phone board has that search', 'app/board/phone-board.tsx', ['const search = usePhoneSearch({ place, field: FIELD, opener: OPENER, page: board })']],
-  ['a debug window is low', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, true);']]
+  ['a debug window tells its layer', 'shared-components/debug/DebugPanel.tsx', ['useSheetBack(onClose, true, id);']]
 ];
 for (const [what, path, wanted] of written) {
   test(what, () => {

@@ -454,7 +454,7 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
     else openUserModal('notifications');
   };
 
-  useSheetBack(closeNotifications, true, !over);
+  useSheetBack(closeNotifications, true, !over && 'notifications');
 
   return (
     <dialog

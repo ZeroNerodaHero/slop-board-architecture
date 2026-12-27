@@ -560,7 +560,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
     setUp(next);
   };
 
-  useSheetBack(() => go(false), up, true);
+  useSheetBack(() => go(false), up, 'voice');
   useScreenAwake(up && watchingTiles(tiles));
 
   useEffect(

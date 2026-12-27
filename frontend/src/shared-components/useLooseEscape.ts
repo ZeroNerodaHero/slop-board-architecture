@@ -22,11 +22,6 @@ export const closesFirst = (id: StackId): boolean => {
   return order.slice(order.indexOf(id) + 1).some((other) => CLOSES.includes(other));
 };
 
-export const closesLast = (id: StackId): boolean => {
-  const order = stackOrder();
-  return !order.slice(0, order.indexOf(id)).some((other) => CLOSES.includes(other));
-};
-
 const isUnder = (el: HTMLElement, id: StackId): boolean =>
   el.matches('[data-drawer-open]') ? stackOrder().includes('dm') : el.style.zIndex !== '' && Number(el.style.zIndex) < stackZ(id);
 
