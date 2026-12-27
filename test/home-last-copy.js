@@ -314,22 +314,28 @@ const CHECKS = {
     expect(boards.length > 0 && !(await page.evaluate(() => document.querySelector('#home-top, #home-pages').textContent)).includes('rotten'), 'the hidden word shows');
   },
   'a word hidden while the home is open goes at once and changes only its own tiles': async (one, page) => {
-    const { cards } = one.given;
+    const { cards, posts } = one.given;
     const bulletin = () => page.evaluate(() => [...document.querySelectorAll('[data-title="bulletin"], #front-page')].map((el) => el.textContent).join(' '));
     cards.forEach((card, i) => {
       card.subject += ` title${100 + i}`;
       card.opText = `body${100 + i} ${card.opText}`;
       card.excerpt = card.opText.slice(0, 140);
     });
+    for (const post of posts) post.text = `line${post.postId} ${post.text}`;
     one.given.held = 0;
-    await page.reload();
-    await settled(page);
-    const was = await stories(page);
-    const before = await bulletin();
     const at = (tile) => cards.findIndex((card) => tile.includes(`/${card.board}/${card.slug} `));
-    const title = at(was[1]);
-    const body = was.map(at).find((i) => i !== title && before.includes(`body${100 + i}`)) ?? at(was[3]);
-    const reply = /post (\d+) /.exec(before)?.[1];
+    const laidOut = async () => {
+      await page.reload();
+      await settled(page);
+      const was = await stories(page);
+      const before = await bulletin();
+      const title = at(was[1]);
+      const body = was.map(at).find((i) => i !== title && before.includes(`body${100 + i}`));
+      return { was, before, title, body: body ?? at(was[3]), reply: /line\d+/.exec(before)?.[0], full: body !== undefined && /line\d+/.test(before) };
+    };
+    let seen = await laidOut();
+    for (let tries = 1; tries < 6 && one.width >= 768 && !seen.full; tries++) seen = await laidOut();
+    const { was, before, title, body, reply } = seen;
     expect(before.includes(`title${100 + title}`), 'the title never showed');
     expect(one.width < 768 || (reply && before.includes(`body${100 + body}`)), 'no text or no reply line on the bulletin');
     one.given.words = [`title${100 + title}`, `body${100 + body}`, ...(reply ? [reply] : [])];
