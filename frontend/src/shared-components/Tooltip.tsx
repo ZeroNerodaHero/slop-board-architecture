@@ -7,8 +7,10 @@ import { cn } from '@/utils/cn';
 
 export type TooltipAt = 'top' | 'bottom' | 'left' | 'right';
 
-const GAP = 8;
-const EDGE = 4;
+export const TIP_GAP = 8;
+export const TIP_EDGE = 4;
+const GAP = TIP_GAP;
+const EDGE = TIP_EDGE;
 const OPPOSITE: Record<TooltipAt, TooltipAt> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const TIP_CARD = 'overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary px-2 py-1 text-xs font-semibold text-textPrimary';
 const TIP = `pointer-events-none fixed left-0 top-0 z-[70] whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150 motion-safe:[@starting-style]:opacity-0 ${TIP_CARD}`;
@@ -37,7 +39,7 @@ if (typeof document !== 'undefined') {
 }
 
 interface TooltipProps {
-  content: ReactNode;
+  content: ReactNode | ((anchor: HTMLElement) => ReactNode);
   at?: TooltipAt;
   id?: string;
   className?: string;
@@ -79,9 +81,13 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const [passing, setPassing] = useState(false);
   const press = useRef<'idle' | 'down' | 'after'>('idle');
   const [pressed, setPressed] = useState<'idle' | 'down' | 'after'>('idle');
   const shown = !!content && (open || ((hover || focus) && pressed === 'idle'));
+  const body = !shown || !host ? null : typeof content === 'function' ? anchor && content(anchor) : content;
+  const drawn = !!body;
   const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const hold = () => {
@@ -92,11 +98,13 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
   const later = (show: () => void) => {
     hold();
     if (performance.now() < warm.until) {
+      setPassing(true);
       show();
       return;
     }
     wait.current = setTimeout(() => {
       wait.current = null;
+      setPassing(false);
       show();
     }, TIP_DELAY_MS);
   };
@@ -174,7 +182,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
 
   useLayoutEffect(() => {
     const el = tip.current;
-    if (!shown || !el) return;
+    if (!drawn || !el) return;
     const place = () => {
       const box = wrapper.current && around(wrapper.current);
       if (!box) return;
@@ -215,8 +223,10 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       const [x, y] = spot(tried.find(room) ?? tried[0] ?? at);
       const clip = sides ? wrapper.current?.closest('[data-tip-clip]')?.getBoundingClientRect() : null;
       el.style.visibility = clip && (box.bottom <= clip.top + 1 || box.top >= clip.bottom - 1) ? 'hidden' : '';
-      el.style.left = `${Math.max(EDGE, Math.min(x, vw - w - EDGE))}px`;
-      el.style.top = `${Math.max(EDGE, Math.min(y, vh - h - EDGE))}px`;
+      const top = Math.max(EDGE, Math.min(y, vh - h - EDGE));
+      const left = clip && top < clip.top && y >= clip.top && x < clip.right ? clip.right + GAP : x;
+      el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+      el.style.top = `${top}px`;
     };
     place();
     const grew = new ResizeObserver(place);
@@ -228,7 +238,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
-  }, [shown, at, asked, host, beside, sides]);
+  }, [drawn, at, asked, host, beside, sides]);
 
   return (
     <>
@@ -238,6 +248,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         onPointerEnter={(e) => {
           if (e.pointerType === 'touch' || press.current !== 'idle') return;
           setHost(hostOf(e.currentTarget));
+          setAnchor(e.currentTarget);
           later(() => setHover(true));
         }}
         onPointerDown={
@@ -262,6 +273,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         }}
         onFocus={(e) => {
           setHost(hostOf(e.currentTarget));
+          setAnchor(e.currentTarget);
           if (typed.last && e.target instanceof Element && e.target.matches(':focus-visible')) later(() => setFocus(true));
           else setFocus(false);
         }}
@@ -279,7 +291,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       >
         {children}
       </span>
-      {shown &&
+      {body &&
         host &&
         createPortal(
           <span
@@ -288,9 +300,9 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
             role="tooltip"
             onPointerEnter={beside ? hold : undefined}
             onPointerLeave={beside ? linger : undefined}
-            className={cn(TIP, beside && 'pointer-events-auto', className)}
+            className={cn(TIP, beside && 'pointer-events-auto', sides && passing && 'motion-safe:transition-none', className)}
           >
-            {content}
+            {body}
           </span>,
           host
         )}

@@ -19,11 +19,13 @@ const SHELVES: Record<Shelf, { most: number; bytes: number }> = {
   board: { most: 40, bytes: 2 * 1024 * 1024 }
 }
 const MOST_GONE = 100
+const MOST_SHARP = 12
 const WARM_AFTER_MS = 500
 
 const kept = new Map<string, Kept>()
 const taking = new Map<string, object>()
 const gone = new Map<string, Gone>()
+const sharp = new Map<string, HTMLImageElement>()
 let lane: Promise<unknown> = Promise.resolve()
 let accounts = 0
 
@@ -115,6 +117,20 @@ export function keepPicture(src: string, img: HTMLImageElement, shelf: Shelf) {
     })
 }
 
+export function keepSharp(src: string, img: HTMLImageElement) {
+  sharp.set(src, img)
+  const [oldest] = sharp.keys()
+  if (sharp.size > MOST_SHARP && oldest !== undefined) sharp.delete(oldest)
+}
+
+export function sharpOf(src: string): HTMLImageElement | null {
+  const img = sharp.get(src)
+  if (!img) return null
+  sharp.delete(src)
+  sharp.set(src, img)
+  return img
+}
+
 export function warmPicture(src: string): () => void {
   let left = false
   const timer = setTimeout(async () => {
@@ -142,6 +158,7 @@ export function forgetPicture(src: string) {
   const picture = pictureOf(src)
   for (const key of taking.keys()) if (pictureOf(key) === picture) taking.delete(key)
   for (const key of kept.keys()) if (pictureOf(key) === picture) drop(key)
+  sharp.delete(picture)
 }
 
 export function pictureGone(src: string, why: string) {
@@ -162,5 +179,6 @@ export function forgetEveryPicture() {
   accounts += 1
   for (const src of kept.keys()) drop(src)
   taking.clear()
+  sharp.clear()
   gone.clear()
 }

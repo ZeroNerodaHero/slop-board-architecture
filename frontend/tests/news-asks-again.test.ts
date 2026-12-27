@@ -9,6 +9,7 @@ await setStage(
     [/\/Skeleton\.tsx$/, `export const Bone = () => null; export const Skeleton = () => shows('loading')`],
     [/\/news-text\.tsx$/, `export const NewsBody = ({ body }) => shows('row ' + body)`],
     [/\/news-words\.tsx$/, `export const NewsWords = ({ body }) => shows('row ' + body)`],
+    [/\/ThreadPreviewCard\.tsx$/, 'export const ThreadPreviewCard = ({ children }) => children ?? null'],
     [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
     [/\/(Tooltip|ExternalLink|clock|lead-thumb)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as Ago, none as LastPost, none as LeadThumb }; export const useNow = () => Date.now(); export const Tooltip = ({ children }) => children ?? null']
   ],
