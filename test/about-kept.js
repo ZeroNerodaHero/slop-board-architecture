@@ -1262,6 +1262,27 @@ const typesThrough = (at) => pressThen(at, [false, '']).then(async ({ page, answ
   await closed(page);
   same([api.live, api.published], [`start mine${LINE}`, ['start mine', `start mine${LINE}`]], 'public after the next press');
 });
+const typesThroughDone = (words) => async ({ api, open }) => {
+  api.picture = true;
+  const page = await open();
+  let answer;
+  api.upload = new Promise((done) => (answer = done));
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  same(await wordOf(page), 'done', 'the button');
+  await page.locator('#about-done').click();
+  await type(page, words.slice(0, 6));
+  await keepsFrames(page);
+  await page.keyboard.type(words.slice(6, 14), { delay: 40 });
+  same(await page.locator('#about-done').isDisabled(), true, 'done still waits for the picture');
+  answer();
+  await page.keyboard.type(words.slice(14), { delay: 40 });
+  await freed(page);
+  await until(() => api.md === `start${words}`, 'every letter saved');
+  await wait(1200);
+  same(await framesOf(page), ['editor block text'], 'what was on the screen in every frame');
+  same([(await seen(page)).text, api.live, api.published, await wordOf(page), await told(page).then(({ sheet, strip }) => [sheet, strip])], [`start${words}`, 'start', [], 'publish', ['', '']], 'the block, public, publishes, the button and notices');
+};
 const picksInBlock = async (at) => {
   const { api } = at;
   const { page, answer } = await pressThen(at, [false, '']);
@@ -1795,6 +1816,8 @@ const CASES = {
   'a sentence typed in the friends search while a publish is refused is whole': typesElsewhere([503, 'down'], true),
   'a sentence typed in the friends search while a publish is cut is whole': typesElsewhere(['cut', ''], true),
   'a sentence typed in an open block while a publish lands is whole, and the editor stays': typesThrough,
+  'a sentence typed in an open block while done waits for a picture is whole, and the editor stays': typesThroughDone(LINE),
+  'a block opened while done waits for a picture stays open': typesThroughDone(''),
   'letters picked in an open block stay picked while a publish lands': picksInBlock,
   ...(ENGINE === 'chromium' ? { 'a word being composed while a publish lands is whole': composesThrough } : {}),
   'a block changed and closed before a publish lands keeps the editor': shutsBlock(' later'),

@@ -133,7 +133,7 @@ async function visit() {
       if (!on) desk.wordsEnd();
     };
     const hands = { busy: false };
-    const close = desk.open({ writing: () => writes, busy: () => writes || hands.busy, changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
+    const close = desk.open({ writing: () => writes, busy: () => writes || hands.busy, changed: () => undefined, saved: () => undefined, place: (_, part) => it.placed(part), stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
     const set = (...ids: string[]) => {
       desk.remember(true);
       desk.edit(doc(...ids).blocks, 16, true);
@@ -153,7 +153,8 @@ async function visit() {
       else desk.stop(out.status);
       return out.close;
     };
-    return { desk, close, inBlock, set, publish, said, hands, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+    const it = { desk, close, inBlock, set, publish, said, hands, placed: (_: { file: number; video?: boolean }): void => undefined, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+    return it;
   };
   const hold = async () => {
     await desks.openDesk('ann');
@@ -1754,4 +1755,48 @@ for (const hands of ['a block', 'the block picker'] as const)
     undoTo(back);
     await settle(5);
     assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
+  });
+
+const doneWaits = async () => {
+  draft = null;
+  mark(`start-page-${++made}`);
+  const tab = await visit();
+  const e = await tab.open();
+  shut.push(e.close);
+  assert.equal(e.desk.changed, false);
+  let arrives: (part: { file: number; video: boolean }) => void = () => undefined;
+  void e.desk.carry('a', () => new Promise((done) => (arrives = done)));
+  const { finish } = await import('../src/infra/about-finish.ts');
+  e.desk.finish(false);
+  const pressed = finish({
+    meant: 'done',
+    uploads: () => e.desk.settled(),
+    flush: async (asked) => void assert.ok(await e.desk.flush(asked)),
+    changed: () => e.desk.changed,
+    publish: () => assert.fail('done publishes'),
+    live: null
+  });
+  await settle();
+  const lands = async () => {
+    e.desk.remember(true);
+    arrives({ file: 77, video: false });
+    const out = await pressed;
+    if (out.close) e.desk.close(out.live, true);
+    else e.desk.stop(out.status);
+    await settle(20);
+  };
+  return { e, lands };
+};
+
+for (const hand of ['typed', 'a block is open', 'nothing'] as const)
+  test(`done waits for a picture, ${hand}: ${hand === 'nothing' ? 'the editor closes' : 'the editor stays'} and nothing is public`, async () => {
+    const { e, lands } = await doneWaits();
+    if (hand === 'typed') e.set('a', 'more');
+    if (hand === 'a block is open') e.inBlock(true);
+    await settle(5);
+    e.placed = (part) => e.desk.edit(e.desk.latest.current.map((b) => (b.id === 'a' ? { ...b, ...part } : b)), 16, true);
+    await lands();
+    const words = hand === 'typed' ? 'a,more' : 'a';
+    assert.deepEqual([closedOn(e.said), e.desk.finishing, e.desk.changed, e.shows()], [hand === 'nothing' ? ['closed on null'] : [], false, true, words]);
+    assert.deepEqual([idsOf(draft), draft?.blocks[0]?.file, idsOf(live), calls.filter((call) => call.startsWith('publish'))], [words, 77, 'a', []]);
   });

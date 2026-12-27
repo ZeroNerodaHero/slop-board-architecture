@@ -654,9 +654,9 @@ export class AboutDesk {
   }
 
   close(live: AboutPage | null, waits: boolean): void {
+    if (this.staysOpen()) return this.goesOn(this.goes ? live : null);
     this.pressEnds();
-    if (live && this.staysOpen()) this.goesOn(live);
-    else if (this.watch) {
+    if (this.watch) {
       this.closes = true;
       if (this.goes) lastLive.set(this.name, this.nthPress);
       this.watch.closed?.(live, waits);
@@ -665,14 +665,17 @@ export class AboutDesk {
   }
 
   private staysOpen(): boolean {
-    if (!this.watch || !this.goes) return false;
+    if (!this.watch) return false;
     return this.edited.nth > this.givenAtPress || this.carrying().length > 0 || this.watch.busy?.() === true;
   }
 
-  private goesOn(page: AboutPage): void {
-    if (!this.dirty && !this.sending && !this.unsaved) this.changed = Boolean(page.changed);
-    this.isLive(page);
-    this.watch?.landed?.(page);
+  private goesOn(page: AboutPage | null): void {
+    this.pressEnds();
+    if (page) {
+      if (!this.dirty && !this.sending && !this.unsaved) this.changed = Boolean(page.changed);
+      this.isLive(page);
+      this.watch?.landed?.(page);
+    }
     this.tell();
     this.giveWay();
   }
