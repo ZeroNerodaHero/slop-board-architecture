@@ -5,7 +5,7 @@ import { afterEach, test, type TestContext } from 'node:test';
 
 import { holdPictures } from '../src/infra/held-pictures.ts';
 import { movesAt, movesInCache } from '../src/infra/moving-pictures.ts';
-import { backgroundOf, holdCopy, isPlain } from '../src/infra/still-frame.ts';
+import { backgroundOf, type Hold, holdCopy, isPlain } from '../src/infra/still-frame.ts';
 
 const real = globalThis.fetch;
 const moves = (src: string) => movesAt(src, () => movesInCache(src));
@@ -96,14 +96,17 @@ const settle = async () => {
   for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
 };
 
-function pageWithBackground(t: TestContext, address: string) {
+function pageWithBackground(t: TestContext, address: string, holds: Hold = holdCopy) {
   const cacheOnly = { cache: 'only-if-cached', mode: 'same-origin' };
-  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), bitmaps: 0, canvases: [] as { width: number; height: number }[] };
+  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), shown: new Set<string>(), eager: 0, colour: 0, step: 0, worn: [] as string[], bitmaps: 0, canvases: [] as { width: number; height: number }[] };
   const events = new Map<string, (e: unknown) => void>();
   const style = new Map([['background-image', `url("${address}")`]]);
   const el = {
     isConnected: true,
-    style: { getPropertyValue: (name: string) => style.get(name) ?? '', setProperty: (name: string, value: string) => style.set(name, value) },
+    style: { getPropertyValue: (name: string) => style.get(name) ?? '', setProperty: (name: string, value: string) => {
+        if (value.startsWith('url("blob:')) seen.worn.push(value);
+        style.set(name, value);
+      } },
     closest: () => null
   };
   const windowOpen = { contains: () => false };
@@ -114,6 +117,20 @@ function pageWithBackground(t: TestContext, address: string) {
   };
   class FakeImage {
     src = '';
+    loading = 'eager';
+    get complete() {
+      if (this.loading !== 'lazy') seen.eager += 1;
+      return seen.shown.has(this.src);
+    }
+    get naturalWidth() {
+      return this.complete ? 64 : 0;
+    }
+    get naturalHeight() {
+      return this.naturalWidth;
+    }
+    removeAttribute() {
+      this.src = '';
+    }
     decode() {
       seen.images.push(this.src);
       return Promise.resolve();
@@ -141,7 +158,7 @@ function pageWithBackground(t: TestContext, address: string) {
       const canvas = {
         width: 0,
         height: 0,
-        getContext: () => ({ drawImage: () => undefined, getImageData: () => ({ data: [0, 0, 0, 255, 200, 90, 10, 255] }) }),
+        getContext: () => ({ drawImage: () => undefined, getImageData: () => ({ data: [seen.colour, 0, 0, 255, 200, 90, 10, 255] }) }),
         toBlob: (done: (blob: Blob) => void) => {
           seen.canvases.push(canvas);
           assert.ok(canvas.width * canvas.height <= 1_501_000);
@@ -163,6 +180,7 @@ function pageWithBackground(t: TestContext, address: string) {
   put('getComputedStyle', () => ({ backgroundImage: style.get('background-image'), width: '10px', height: '10px' }));
   put('createImageBitmap', () => {
     seen.bitmaps += 1;
+    seen.colour += seen.step;
     return Promise.resolve({ width: 4000, height: 3000, close: () => (seen.bitmaps -= 1) });
   });
   let made = 0;
@@ -177,7 +195,7 @@ function pageWithBackground(t: TestContext, address: string) {
     const file = seen.files.get(String(ask[0]));
     return file ? Promise.resolve(new Response(file)) : Promise.reject(new TypeError('not cached'));
   });
-  holdPictures(doc as unknown as Document, holdCopy);
+  holdPictures(doc as unknown as Document, holds);
   const animation = async (name: string) => {
     events.get(name)?.({ animationName: 'page-covered' });
     await settle();
@@ -244,4 +262,62 @@ test('a background on this device is read there', async (t) => {
       assert.deepEqual(page.seen.asked, [[address, {}]]);
     });
   }
+});
+
+async function holdInWebKit(): Promise<Hold> {
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { supports: () => true } });
+  const { holdFrame } = (await import(`../src/infra/still-frame.ts${'?webkit'}`)) as { holdFrame: Hold };
+  Reflect.deleteProperty(globalThis, 'CSS');
+  return holdFrame;
+}
+
+test('webkit holds a background from the page itself and never asks for it', async (t) => {
+  const address = 'https://x/bg-webkit';
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  await page.open();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.deepEqual(page.seen.images, []);
+  await page.close();
+  page.seen.shown.add(address);
+  await page.open();
+  assert.equal(page.background(), `url("${address}")`);
+  page.seen.colour = 90;
+  await new Promise((done) => setTimeout(done, 200));
+  await settle();
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+  assert.equal(page.seen.bitmaps, 0);
+  assert.equal(page.seen.eager, 0);
+  assert.deepEqual(page.seen.asked, []);
+});
+
+test('webkit holds a background that arrives while the window is open', async (t) => {
+  const address = 'https://x/bg-late';
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  await page.open();
+  page.seen.shown.add(address);
+  await new Promise((done) => setTimeout(done, 350));
+  page.seen.colour = 90;
+  await new Promise((done) => setTimeout(done, 200));
+  await settle();
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  await page.close();
+  assert.deepEqual(page.seen.asked, []);
+});
+
+test('webkit changes a copy that came late for the frame the picture rests on', async (t) => {
+  const address = 'https://x/bg-moves-on';
+  const page = pageWithBackground(t, address, await holdInWebKit());
+  page.seen.shown.add(address);
+  page.seen.step = 20;
+  await page.open();
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(page.seen.worn.length, 2);
+  assert.equal(page.background(), page.seen.worn[1]);
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+  assert.equal(page.seen.bitmaps, 0);
 });

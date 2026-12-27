@@ -7,6 +7,11 @@ const LANES = Number(process.env.LANES || 3);
 const NOW = Date.now();
 const FRAMES = 32;
 const FRAME_MS = 100;
+const SLOW = Number(process.env.SLOW || 0);
+const HELD_MS = 1500 + SLOW * 10;
+const BLUR = 12;
+const GOES_MS = 1500 + SLOW * 10;
+const REST_MS = 300 + SLOW * 4;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const many = (n, of) => Array.from({ length: n }, (_, i) => of(i));
 const expect = (cond, what) => {
@@ -115,6 +120,13 @@ async function open(browser, path, { width, height }) {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
+  if (SLOW)
+    await context.addInitScript((busy) => {
+      setInterval(() => {
+        const until = performance.now() + busy;
+        while (performance.now() < until);
+      }, busy + 20);
+    }, SLOW);
   await context.routeWebSocket(/.*/, (ws) =>
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw));
@@ -134,7 +146,7 @@ async function open(browser, path, { width, height }) {
 }
 
 const places = (page, scope, every = false) =>
-  page.evaluate(([within, all]) => {
+  page.evaluate(([within, all, blur]) => {
     const seen = [];
     for (const el of document.querySelectorAll(`${within} img, ${within} [style*="url("]`)) {
       if (/move|card|about-file/.test(el.currentSrc || el.style.backgroundImage)) el.moves = true;
@@ -142,12 +154,17 @@ const places = (page, scope, every = false) =>
       const { left, top, width, height } = el.getBoundingClientRect();
       const y = top + height / 2;
       for (const x of [left + Math.min(20, width / 4), left + width / 2, left + width - Math.min(20, width / 4)]) {
-        const shown = document.elementFromPoint(x, y);
-        if (width > 8 && height > 8 && x > 0 && y > 0 && x < innerWidth && y < innerHeight && (all || (shown && (el.contains(shown) || el.parentElement.contains(shown))))) seen.push({ x, y, box: [left, top, width, height].join(), background: !(el instanceof HTMLImageElement) });
+        const on = (dx, dy) => {
+          const shown = document.elementFromPoint(x + dx, y + dy);
+          return shown && (el.contains(shown) || el.parentElement.contains(shown));
+        };
+        if (width <= 8 || height <= 8 || x <= 0 || y <= 0 || x >= innerWidth || y >= innerHeight || !(all || on(0, 0))) continue;
+        if (on(0, 0)) el.inSight = true;
+        if (all || [[blur, 0], [-blur, 0], [0, blur], [0, -blur]].every(([dx, dy]) => on(dx, dy))) seen.push({ x, y, box: [left, top, width, height].join() });
       }
     }
     return seen;
-  }, [scope, every]);
+  }, [scope, every, BLUR]);
 
 async function frames(page, spots) {
   const shot = await page.screenshot();
@@ -198,13 +215,39 @@ async function stands(page, spots, over) {
   return shots;
 }
 
-async function goes(page, spots, what) {
+async function heldAfter(page, scope) {
+  const from = Date.now();
+  const look = () =>
+    page.evaluate((within) => {
+      const worn = [...document.querySelectorAll(`${within} img, ${within} [style*="url("]`)].filter((el) => el.inSight).map((el) => /blob:[^"]+/.exec(el.style.content + el.style.backgroundImage)?.[0]);
+      return { left: worn.filter((one) => !one).length, worn: worn.join(' ') };
+    }, scope);
+  let seen = await look();
+  let changed = Date.now();
+  while (seen.left ? Date.now() - from < HELD_MS : Date.now() - changed < REST_MS) {
+    await wait(20);
+    const now = await look();
+    if (now.worn !== seen.worn) changed = Date.now();
+    seen = now;
+  }
+  const took = changed - from;
+  expect(!seen.left && took <= HELD_MS, `${seen.left} pictures are not held, the last change came after ${took} ms`);
+  return took;
+}
+
+async function goes(page, spots, what, within = GOES_MS) {
   const from = await frames(page, spots);
-  await wait(450);
-  const to = await frames(page, spots);
-  const seen = spots.filter((_, i) => from[i] !== null && to[i] !== null);
-  expect(seen.length > 0, `${what}: no picture can be seen`);
-  spots.forEach((_, i) => expect(from[i] === null || to[i] === null || from[i] !== to[i], `${what}: a picture stands at ${from[i]}`));
+  const started = Date.now();
+  let left = spots.map((_, i) => i).filter((i) => from[i] !== null);
+  let moved = 0;
+  while (left.length && Date.now() - started < within) {
+    await wait(150);
+    const to = await frames(page, spots);
+    moved += left.filter((i) => to[i] !== null && to[i] !== from[i]).length;
+    left = left.filter((i) => to[i] === from[i]);
+  }
+  expect(!left.length, `${what}: a picture stands at ${from[left[0]]}`);
+  expect(moved > 0, `${what}: no picture can be seen`);
 }
 
 async function heldUnder(page, window, scope = 'main') {
@@ -213,20 +256,24 @@ async function heldUnder(page, window, scope = 'main') {
   const spots = found.filter((_, i) => shown[i] !== null);
   expect(spots.length > 0, 'no moving picture is in sight');
   const boxes = JSON.stringify(await places(page, scope, true));
-  await goes(page, spots, 'before');
+  await goes(page, spots, 'before', 5000);
   const loads = page.asked.length;
   const started = Date.now();
   const before = await frames(page, spots);
   await press(page, window);
-  await wait(400);
+  const took = await heldAfter(page, scope);
+  const most = Math.ceil((Date.now() - started) / FRAME_MS) + 2;
   const [held] = await stands(page, spots, window[1]);
   const first = await page.evaluate(() => !CSS.supports('-webkit-nbsp-mode', 'space'));
-  const most = Math.ceil((Date.now() - started) / FRAME_MS) + 2;
-  held.forEach((frame, i) => expect(frame === null || before[i] === null || ((first || spots[i].background) && frame === 0) || ahead(before[i], frame) <= most, `a picture jumped from ${before[i]} to ${frame} in ${most} frames: ${before.join(' ')} | ${held.join(' ')}`));
+  held.forEach((frame, i) => expect(frame === null || before[i] === null || (first && frame === 0) || ahead(before[i], frame) <= most, `a picture jumped from ${before[i]} to ${frame} in ${most} frames: ${before.join(' ')} | ${held.join(' ')}`));
   const during = JSON.stringify(await places(page, scope, true));
   expect(during === boxes, `a picture changed its place or size from ${boxes} to ${during}`);
+  const closing = Date.now();
   await page.keyboard.press('Escape');
   await page.locator(window[1]).first().waitFor({ state: 'hidden' });
+  const on = await frames(page, spots);
+  const since = Math.ceil((Date.now() - closing) / FRAME_MS) + 2;
+  if (!first) held.forEach((frame, i) => expect(frame === null || on[i] === null || ahead(frame, on[i]) <= since, `a picture went on at ${on[i]}, not at ${frame}, ${since} frames after`));
   await wait(200);
   await goes(page, spots, 'after');
   expect(JSON.stringify(await places(page, scope, true)) === boxes, 'a picture has another place or size after');
@@ -234,7 +281,7 @@ async function heldUnder(page, window, scope = 'main') {
   expect(again.length === 0, `asked again for ${again.join(' ')}`);
   const left = await page.evaluate(() => document.querySelectorAll('[style*="content:"], [style*="blob:"]').length);
   expect(left === 0, `${left} marks were left behind`);
-  return `${new Set(spots.map(({ box }) => box)).size} pictures`;
+  return `${new Set(spots.map(({ box }) => box)).size} pictures, held in ${took} ms`;
 }
 
 const CASES = {
@@ -248,7 +295,7 @@ const CASES = {
     async (page) => {
       const behind = await places(page, 'main');
       await press(page, VIEWER);
-      await wait(500);
+      await heldAfter(page, 'main');
       const inside = await places(page, VIEWER[1]);
       const [big] = inside.toSorted((a, b) => Number(b.box.split(',')[2]) - Number(a.box.split(',')[2]));
       expect(big, 'the viewer has no picture');

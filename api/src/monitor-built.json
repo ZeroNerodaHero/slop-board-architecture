@@ -1266,7 +1266,7 @@
       "how": [
         "Nothing flashes and nothing is loaded again.",
         "Pictures inside the window on top keep moving. A small menu or a chat at the side stops nothing.",
-        "In Safari a picture stops on the frame you see and goes on from there, but a background shows its first frame. In Chrome it shows its first frame and goes on where it would have been by then.",
+        "In Safari a picture stops on the frame you see and goes on from there. In Chrome it shows its first frame and goes on where it would have been by then.",
         "In Firefox they keep moving."
       ],
       "also": [
