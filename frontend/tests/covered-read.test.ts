@@ -8,8 +8,10 @@ const nothing = () => undefined
 const SEEN = { left: 0, top: 60, right: 390, bottom: 760 }
 const GONE = { left: 0, top: 900, right: 390, bottom: 1600 }
 let place = SEEN
-const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), querySelectorAll: () => [], getBoundingClientRect: () => place }
-const lines = () => element as unknown as HTMLElement
+const element = { parentElement: null, style: { zIndex: 'auto', visibility: 'visible' }, contains: () => false, closest: () => ({}), querySelectorAll: (): unknown[] => [], getBoundingClientRect: () => place }
+let drawn = true
+let drawnIn = 'general'
+const lines = () => ({ ...element, dataset: { channel: drawnIn }, querySelector: () => null, querySelectorAll: () => (drawn ? [element] : []) }) as unknown as HTMLElement
 let covers: (typeof element)[] = []
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible', fullscreenElement: null, querySelectorAll: () => covers })
 const localStorage = { getItem: () => null, setItem: nothing, removeItem: nothing }
@@ -123,6 +125,8 @@ after(() => {
 beforeEach(async () => {
   uncover()
   place = SEEN
+  drawn = true
+  drawnIn = 'general'
   store.set(dmResultsAtom, null)
   page.visibilityState = 'visible'
   ;[items, thread, unreadThere, down, lost, held] = [{}, [said(1)], 0, false, false, null]
@@ -170,6 +174,35 @@ test('a group opened under a cover is read once when the cover goes', async () =
   uncover()
   await pass(1000)
   assert.deepEqual([bell(), puts], [[], [READ]])
+})
+
+for (const [what, hide, show] of [
+  ['no line of it is drawn', () => (drawn = false), () => (drawn = true)],
+  ['the channel before it is still drawn', () => (drawnIn = 'memes'), () => (drawnIn = 'general')]
+] as const)
+  test(`a group opened while ${what} is read once when its own line is drawn`, async () => {
+    items = { ann: [row(3)] }
+    await loadNotifications()
+    hide()
+    await showGroup()
+    await pass(1000)
+    await mention(4, 'chat')
+    assert.deepEqual([bell().sort(), puts], [[3, 4], []])
+    show()
+    await pass(1000)
+    assert.deepEqual([bell(), puts], [[], [READ]])
+  })
+
+test('a group left before a line of it is drawn stays unread', async () => {
+  items = { ann: [row(3)] }
+  await loadNotifications()
+  drawn = false
+  await showGroup()
+  await pass(1000)
+  for (const away of leave.splice(0)) away()
+  drawn = true
+  await pass(1000)
+  assert.deepEqual([bell(), puts], [[3], []])
 })
 
 test('a group left under the cover stays unread', async () => {

@@ -220,6 +220,54 @@ export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement;
   return first ? { line, copy: firmStart(copy), after: spots + 1 } : { line, copy, after: spots };
 }
 
+export type Lost = Map<HTMLElement, { words: string; at: number; bare: boolean; above: Element | null; over: string }>;
+
+const plainRows = (part: Node) => rowsOf(boxed(part.cloneNode(true))).replace(/\u00a0/g, ' ');
+
+const wordRows = (line: Node) => plainRows(line).replace(/[ \n]+$/, '');
+
+export function noteSpace(root: HTMLElement, lost: Lost) {
+  const at = spotIn(root);
+  const line = at && lineAt(root, at.startContainer);
+  const words = line ? wordRows(line) : '';
+  const above = line?.previousElementSibling ?? null;
+  if (line && above && /^ +[^ \n]/.test(words)) lost.set(line, { words: words.trimStart(), at: 0, bare: nodeAt(line, 1)[0].parentNode === line, above, over: wordRows(above) });
+}
+
+export function followSpace(root: HTMLElement, lost: Lost) {
+  const caret = lost.size > 0 ? spotIn(root)?.cloneRange() : null;
+  const line = caret ? lineAt(root, caret.endContainer) : null;
+  const was = line && lost.get(line);
+  if (!caret || !line || !was) return;
+  caret.collapse(false);
+  const now = wordRows(line);
+  if (now.startsWith(' ')) {
+    Object.assign(was, { words: now.trimStart(), at: 0 });
+    return;
+  }
+  const typed = Math.min(plainRows(partOf(line, caret, true)).length, now.length);
+  const old = was.words.length - (now.length - typed);
+  const same = old >= 0 && was.words.endsWith(now.slice(typed));
+  let start = 0;
+  while (start < Math.min(old, typed) && was.words[start] === now[start]) start += 1;
+  if (!same || (old > was.at && start < was.at)) was.at = -1;
+  else if (old <= was.at && was.at >= 0) was.at += typed - old;
+  was.words = now;
+}
+
+export function spaceBack(first: HTMLElement, line: HTMLElement, lost: Lost): HTMLElement {
+  const was = lost.get(line);
+  if (!was || was.at < 0 || was.words !== wordRows(line) || /\s/.test(was.words[was.at - 1] ?? '')) return line;
+  if ((was.above !== first && was.over !== wordRows(first)) || / \n?$|\n\n$/.test(plainRows(first))) return line;
+  const copy = line.cloneNode(true) as HTMLElement;
+  let [node, offset] = nodeAt(copy, was.at || 1);
+  if (was.at === 0) offset = 0;
+  if (was.at === 0 && was.bare) while (node.parentNode && node.parentNode !== copy) node = node.parentNode;
+  if (node instanceof Text) node.data = `${node.data.slice(0, offset)} ${node.data.slice(offset)}`;
+  else node.parentNode?.insertBefore(document.createTextNode(' '), node);
+  return copy;
+}
+
 export type Broken = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; rest: HTMLElement | null; end: Range };
 
 function kept(end: Range, cut: boolean): HTMLElement {

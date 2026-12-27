@@ -25,7 +25,7 @@ import {
   textSizeAtom
 } from '@/infra/atoms/settings-atoms';
 import { openUserModal } from '@/infra/atoms/user-modal-atoms';
-import { friendPressedTwice } from '@/infra/double-press';
+import { friendPressedTwice, rowPressedTwice } from '@/infra/double-press';
 import { FRIEND_WORDS, friendState } from '@/infra/friend-words';
 import { useIsMobile } from '@/infra/mobile';
 import { useAsks } from '@/infra/use-asks';
@@ -233,7 +233,7 @@ function Unfollow({ id, person: { name, mutual } }: { id: string; person: Follow
         type="button"
         aria-label={words.about(name)}
         onClick={(e) => {
-          if (!friendPressedTwice(name, e.nativeEvent)) void unfollow(name);
+          if (!friendPressedTwice(name, e.nativeEvent) && !rowPressedTwice(e.nativeEvent)) void unfollow(name);
         }}
         className={cn(ICON_BUTTON, ROW_ICON_REACH, 'hover:text-decrease max-md:ml-[18px] max-md:mr-[3px]')}
       >

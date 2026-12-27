@@ -39,12 +39,13 @@ test('recent stands between the boards and the groups, on the computer home only
 test('the preview is one card for recent, favorites and new posts, with words that are already there', () => {
   const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
   const card = read('shared-components/ThreadPreviewCard.tsx')
-  assert.match(card, /<OpText text=\{text\} most=\{most\} \/>/)
+  assert.match(card, /<Words lines=\{lines\}/)
   assert.doesNotMatch(card, /request|useQuery|fetch|InnerHTML/)
   for (const path of ['app/home/recent.tsx', 'app/home/boards-feed.tsx']) {
-    assert.equal(read(path).match(/<ThreadPreviewCard /g)?.length, 1, path)
+    assert.equal(read(path).match(/<ThreadPreviewCard\s/g)?.length, 1, path)
     assert.doesNotMatch(read(path), /OpText|opLines/, path)
   }
+  for (const path of ['shared-components/ThreadPreviewCard.tsx', 'app/home/bulletin-terminal.tsx']) assert.match(read(path), /import \{ Head, [^}]*Words \} from '@\/app\/home\/bulletin-parts'/, path)
   assert.equal(read('infra/my-threads.ts').match(/KEPT_TEXT = 300/g)?.length, 1)
 })
 

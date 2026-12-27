@@ -136,9 +136,7 @@ export interface BoardCards {
   next: () => void
 }
 
-const NO_CARDS: ThreadCard[] = []
 const NO_LINES: ReadonlyMap<string, string | null> = new Map()
-export const NOTHING: BoardCards = { all: NO_CARDS, cards: NO_CARDS, words: '', lines: NO_LINES, clean: () => true, waiting: false, loaded: 0, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
 
 const related = (a: string, b: string) => a.startsWith(b) || b.startsWith(a)
 

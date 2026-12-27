@@ -26,6 +26,7 @@ const hit = ({ slug, board, subject, opNum, createdAt, bumpedAt, excerpt, opText
 });
 const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
 const none = { items: [], more: false };
+const LONG = `${'a title with many words '.repeat(12)}end`;
 
 function answer(p, asks, now) {
   if (p === '/api/search/all') {
@@ -510,15 +511,22 @@ const TESTS = {
     expect(steps.every(([, filter]) => filter === was.filter[0]), 'the filter moved');
     expect(steps.every(([left], i) => i === 0 || left <= steps[i - 1][0]) && steps[0][0] - steps.at(-1)[0] <= 32, JSON.stringify(steps.map(([left]) => left)));
   },
-  'narrower than the side bar: the list of a thread has its own search': async (open) => {
-    const page = await open({ width: 900 });
+  'narrower than the side bar: the title is plain text, a long one is cut, and the board name leads back': async (open) => {
+    const on = (p) => {
+      const own = p === '/api/boards/tech/threads/t120' && answer(p);
+      return own ? { ...own, thread: { ...own.thread, subject: LONG } } : undefined;
+    };
+    const page = await open({ width: 900, on });
     await visit(page, THREAD);
     expect((await page.locator(FIELD).count()) === 0, 'a search in the header');
-    await page.locator('#thread-list-open').click();
-    await page.locator('#thread-list-sheet-search').fill('needle');
-    const rows = () => page.evaluate(() => [...document.querySelectorAll('#thread-list-sheet li')].filter((at) => at.offsetHeight > 0).map((at) => at.querySelector('a').getAttribute('href').split('/').pop()));
-    for (const end = Date.now() + 5000; Date.now() < end && (await rows()).length !== 4; ) await wait(50);
-    expect(same(await rows(), ['t7', 't107', 't120', 't207']), (await rows()).join());
+    const title = page.locator('main h1').getByText(LONG);
+    const at = await title.evaluate((el) => ({ inside: !!el.closest('button, a'), drawn: el.getBoundingClientRect().width, cut: el.scrollWidth > el.clientWidth, dots: getComputedStyle(el).textOverflow }));
+    expect(!at.inside && at.drawn > 0 && at.cut && at.dots === 'ellipsis', JSON.stringify(at));
+    await title.click();
+    await wait(300);
+    expect((await page.locator('dialog[open]').count()) === 0 && new URL(page.url()).pathname === THREAD, 'a press on the title did something');
+    await page.locator('main h1 a').click();
+    await until(page, (now) => now.path === BOARD && now.rows.length >= 100, 'the board');
   }
 };
 

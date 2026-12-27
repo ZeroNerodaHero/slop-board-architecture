@@ -1,4 +1,4 @@
-import { httpUrl, sameSize, sizeLevel, textSize, type TextSize } from '@/infra/about-blocks';
+import { httpUrl, sameSize, sizeLevel, STYLE_SIZES, textSize, type TextSize } from '@/infra/about-blocks';
 
 export type Tool = 'bold' | 'italic' | 'strike' | 'list' | 'link';
 export type ToolState = Record<Tool, boolean>;
@@ -54,6 +54,7 @@ export function runTool(tool: Exclude<Tool, 'link'>) {
 }
 
 const SIZED = 'span[data-size]';
+const DRAWN_SIZE = `${SIZED},[style*="font-size"]`;
 const INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'A', 'SPAN', 'FONT']);
 
 function sizeSpan(node: Node, root: HTMLElement): HTMLElement | null {
@@ -62,10 +63,15 @@ function sizeSpan(node: Node, root: HTMLElement): HTMLElement | null {
   return span && span !== root && root.contains(span) ? span : null;
 }
 
-function sizeOf(node: Node, root: HTMLElement): TextSize | null {
-  const span = sizeSpan(node, root);
-  return span ? textSize(span.dataset.size) : null;
+function sizeBox(node: Node, root: HTMLElement): HTMLElement | null {
+  const el = node instanceof Element ? node : node.parentElement;
+  const box = el?.closest<HTMLElement>(DRAWN_SIZE) ?? null;
+  return box && box !== root && root.contains(box) ? box : null;
 }
+
+const boxSize = (box: HTMLElement | null): TextSize | null => (box ? (textSize(box.dataset.size) ?? STYLE_SIZES[box.style.fontSize] ?? null) : null);
+
+const sizeOf = (node: Node, root: HTMLElement) => boxSize(sizeBox(node, root));
 
 function texts(root: Node): Text[] {
   const out: Text[] = [];
@@ -118,6 +124,15 @@ function splitEdges(r: Range) {
 
 function unwrap(el: Element) {
   el.replaceWith(...el.childNodes);
+}
+
+function dropSize(box: HTMLElement) {
+  const twin = box.cloneNode() as HTMLElement;
+  twin.style.removeProperty('font-size');
+  if (!twin.getAttribute('style')) twin.removeAttribute('style');
+  if (box.matches(SIZED) || (box.matches('span') && !twin.hasAttributes())) return unwrap(box);
+  twin.append(...box.childNodes);
+  box.replaceWith(twin);
 }
 
 function covered(el: Element, picked: ReadonlySet<Text>): boolean {
@@ -215,20 +230,20 @@ export function applySize(root: HTMLElement, size: TextSize | null): boolean {
   if (!first || !last) return false;
   const caret = at.collapsed ? heldCaret(at, size) : null;
   const chosen = new Set(picked);
-  const spans = new Set<HTMLElement>();
-  for (const t of picked) for (let el = t.parentElement; el && el !== root; el = el.parentElement) if (el.matches(SIZED)) spans.add(el);
+  const boxes = new Set<HTMLElement>();
+  for (const t of picked) for (let el = t.parentElement; el && el !== root; el = el.parentElement) if (el.matches(DRAWN_SIZE)) boxes.add(el);
   const kept = new Map<TextSize, Text[]>();
-  for (const span of spans) {
-    for (const t of texts(span)) {
-      const own = sizeSpan(t, root);
-      const was = own && spans.has(own) ? textSize(own.dataset.size) : null;
+  for (const box of boxes) {
+    for (const t of texts(box)) {
+      const own = sizeBox(t, root);
+      const was = own && boxes.has(own) ? boxSize(own) : null;
       if (chosen.has(t) || !was) continue;
       const group = kept.get(was) ?? [];
       if (!group.includes(t)) group.push(t);
       kept.set(was, group);
     }
   }
-  for (const span of spans) unwrap(span);
+  for (const box of boxes) dropSize(box);
   for (const [was, group] of kept) wrapRuns(root, group, was);
   if (size) wrapRuns(root, picked, size);
   tidy(root);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { copyText } from '@/infra/copy-text';
+import { rowPressedTwice } from '@/infra/double-press';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
@@ -86,12 +87,13 @@ export function InvitesSection({ server, run }: { server: string; run: (work: ()
               id={`invite-revoke-${invite.code}`}
               size="sm"
               variant="outline-danger"
-              onClick={() =>
+              onClick={(e) => {
+                if (rowPressedTwice(e.nativeEvent)) return;
                 void run(async () => {
                   await groupApi.revokeInvite(server, invite.code);
                   setInvites((now) => now?.filter((i) => i.code !== invite.code) ?? null);
-                }, 'revoked')
-              }
+                }, 'revoked');
+              }}
             >
               revoke
             </Button>

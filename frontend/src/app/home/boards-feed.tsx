@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { Ago } from '@/app/board/clock'
-import { postLead } from '@/app/board/lead'
+import { postLead, postPictures } from '@/app/board/lead'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { plainSnippet } from '@/app/board/post-format'
 import { useEarlyFilters } from '@/app/board/prefs'
@@ -85,7 +85,7 @@ function NewRow({ post, eager }: { post: FeedPost; eager: boolean }) {
   const quote = quoteOf(post)
   const lead = postLead(post)
   return (
-    <ThreadPreviewCard title={post.subject} text={post.text} most={TEXT_MOST} quote={quote} place="beside" off={onAge}>
+    <ThreadPreviewCard thread={post} no={post.postId} title={post.subject} text={post.text} most={TEXT_MOST} quote={quote} pictures={postPictures(post)} place="beside" off={onAge}>
       <Link to={`/board/${post.board}/${post.slug}#p${post.postId}`} className={cn(ROW_LINK, NEW_COLS)}>
         <span className={cn(CUT, 'font-semibold text-primaryBlue')}>/{post.board}/</span>
         <span className={cn(CUT, post.kind === 'thread' ? 'font-semibold text-textPrimary' : 'text-textTertiary')}>{signPieces(post.subject)}</span>

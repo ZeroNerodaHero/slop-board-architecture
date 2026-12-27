@@ -20,12 +20,14 @@ const thread = (i, more = {}) => {
 const placeOf = ({ board, slug }) => `${board}/${slug}`;
 const opened = (count) => many(count, (i) => ({ ...thread(i), at: NOW - i * 60000 }));
 const starred = (from, count, unread = () => 0) => many(count, (i) => ({ ...thread(from + i), at: NOW - i * 60000, unread: unread(i) }));
-const scene = (name) => {
+const scene = (name, thumb) => {
   const seed = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
   const at = (i, most) => (seed * (i + 3) * 37) % most;
   const sky = at(1, 360);
   const light = [92, 55, 14][seed % 3];
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="${seed % 2 ? 440 : 800}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
+  const tall = seed % 2 ? 0.6875 : 1.25;
+  const scale = thumb ? thumb / Math.min(1200, 1200 * tall) : 1;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(1200 * scale)}" height="${Math.round(1200 * tall * scale)}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
 };
 const card = (board, i) => ({ slug: `t${i}`, board, subject: SUBJECTS[i % 10], opNum: i + 1, opName: null, createdAt: NOW - i * 36e5, bumpedAt: NOW - i * 6e5, lastPostAt: NOW - i * 6e5, replies: 4 + i, images: 1, views: 9, sticky: false, sunk: false, archived: false, closed: false, excerpt: 'a few words', opText: 'a few words', thumb: `/api/chat-images/${board}${i}`, video: false, last: [] });
 const post = (id, pictured) => ({ id, text: `post ${id} with a few words`, at: NOW - 9e6 + id * 60000, op: id === 1, images: pictured ? [{ id: `pic${id}`, src: `/api/chat-images/pic${id}`, aspect: 1.45 }] : [], audio: null, file: null, reply: null });
@@ -58,12 +60,12 @@ async function start(browser, state, { width = 1440, height = 900, shape = 'bloc
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const { pathname: p, searchParams } = new URL(route.request().url());
     const method = route.request().method();
-    state.asked.push(`${method} ${p}`);
+    state.asked.push(`${method} ${p}${p.startsWith('/api/chat-images/') ? `?${searchParams}` : ''}`);
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     const own = await state.on(p, method);
     if (own === 'offline') return route.abort('internetdisconnected').catch(() => undefined);
     if (own) return json(own.body, own.status);
-    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
+    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p, Number(searchParams.get('thumb'))) }).catch(() => undefined);
     if (p === '/api/login') {
       state.me = JSON.parse(route.request().postData()).name;
       return json({ id: `id-${state.me}`, name: state.me });
@@ -243,7 +245,7 @@ const TESTS = {
     const now = await until(page, ({ tiles }) => tiles.length === 14, 'the favorites');
     await wait(500);
     const before = state.asked.length;
-    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.textContent, box: tip.getBoundingClientRect().toJSON() })));
+    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).join('') : tip.textContent, pictures: tip.querySelectorAll('[data-picture]').length, box: tip.getBoundingClientRect().toJSON() })));
     const one = async (good, what) => {
       let seen;
       for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
@@ -258,6 +260,7 @@ const TESTS = {
       await page.mouse.move(box.left + 10, box.bottom - 8);
       const text = i === 1 ? 'no title here' : `${state.watches[i].subject}${words.trim()}`;
       const card = await one((seen) => seen.length === 1 && seen[0].words === text, `the card of favorite ${i}`);
+      expect(card.pictures === 1, `the picture of favorite ${i}`);
       expect([box, now.recent, now.favorites].every((other) => apart(card.box, other)), `card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box])}`);
       if (i === 0) await shoot(page, `${engine}-home-favorites-preview`);
     }
@@ -265,7 +268,7 @@ const TESTS = {
     await page.mouse.move((star.left + star.right) / 2, (star.top + star.bottom) / 2);
     await one((seen) => seen.length === 1 && seen[0].words === 'unfavorite', 'only the word of the star');
     const asked = state.asked.slice(before).filter((ask) => !/ \/api\/(groups\/trending|anon-requests)$/.test(ask));
-    expect(asked.length === 0, `a hover asked for ${asked}`);
+    expect(asked.every((ask) => /^GET \/api\/chat-images\/pic\d+\?thumb=320$/.test(ask)) && new Set(asked).size === asked.length, `a hover asked for ${asked}`);
     await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
     await one((seen) => seen.length === 1 && seen[0].words.startsWith(state.watches[0].subject), 'the first card again');
     await page.mouse.wheel(0, 400);
@@ -314,14 +317,7 @@ const TESTS = {
     const kept = await until(page, ({ tiles }) => tiles.length === 2 && tiles.every(({ seen }) => seen === 0), 'both are favorites, with no star at rest');
     await page.locator('#home-favorites-list a').nth(1).hover();
     await until(page, ({ tiles }) => tiles[1].seen === 1 && tiles[0].seen === 0, 'a star under the pointer in the favorites');
-    const [plain, blue] = await page.evaluate(() => {
-      const probe = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'border border-primaryBlue' }));
-      const found = [document.querySelectorAll('#home-favorites-list [data-star]')[1], probe].map((el) => getComputedStyle(el).borderTopColor);
-      probe.remove();
-      return found;
-    });
     await shoot(page, `${engine}-favorites-hover`);
-    expect(plain !== blue, 'a blue circle in the favorites');
     await page.mouse.move(1000, 6);
     expect(slugs(kept) === 't5 t2' && kept.empty === 8, `${slugs(kept)} and ${kept.empty} empty tiles`);
     await star(0).focus();
@@ -329,6 +325,50 @@ const TESTS = {
     await until(page, (now) => slugs(now) === 't2' && now.focus === 't2', 'the focus goes to the next star');
     await page.keyboard.press('Enter');
     await until(page, ({ none, focus }) => none === 'star a thread to keep it here' && focus === 'home-favorites-title', 'none is left');
+  },
+  async onlyTheStar(browser, engine) {
+    for (const [shape, scheme, height] of [['block', 'dark', 900], ['bubble', 'light', 900], ['soft', 'dark', 640]]) {
+      const state = world({ kept: opened(8) });
+      state.watches = [{ ...state.kept[1], at: NOW, unread: 0 }];
+      const page = await visit(await start(browser, state, { shape, scheme, height, scale: SHOTS ? 2 : 1 }));
+      await until(page, ({ tiles }) => tiles.length === 8 && tiles[1].on, 'one favorite among the recent threads');
+      const star = (i) => page.locator('#home-threads [data-star]').nth(i);
+      const drawn = async (i) => {
+        await wait(250);
+        return star(i).evaluate((el) => {
+          const clear = (color) => color === 'transparent' || /[,/] ?0\)$/.test(color);
+          const own = getComputedStyle(el);
+          const icon = getComputedStyle(el.querySelector('svg'));
+          const at = el.getBoundingClientRect();
+          return {
+            around: !clear(own.backgroundColor) || !clear(own.borderTopColor) || (own.outlineStyle !== 'none' && !clear(own.outlineColor)) || own.boxShadow !== 'none',
+            look: `${own.color} ${own.filter}`,
+            edge: icon.stroke !== 'none' && !clear(icon.stroke),
+            seen: own.opacity === '1',
+            at: [at.left, at.top, at.width, at.height].join()
+          };
+        });
+      };
+      for (const i of [1, 2]) {
+        const rest = await drawn(i);
+        expect(rest.seen === (i === 1) && !rest.around && rest.edge, `${shape}: star ${i} at rest: ${JSON.stringify(rest)}`);
+        const { box } = (await look(page)).tiles[i];
+        await page.mouse.move(box.left + 10, box.bottom - 8);
+        const tile = await drawn(i);
+        expect(tile.seen && !tile.around && tile.at === rest.at, `${shape}: star ${i} with the mouse on the tile: ${JSON.stringify([rest, tile])}`);
+        await star(i).hover();
+        const own = await drawn(i);
+        expect(own.seen && !own.around && own.at === rest.at && own.look !== tile.look, `${shape}: star ${i} with the mouse on it: ${JSON.stringify([tile, own])}`);
+        await shoot(page, `${engine}-star-${i}-${shape}`);
+        await park(page);
+      }
+      await star(1).focus();
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
+      const reached = await drawn(2);
+      expect(reached.seen && reached.around && (await star(2).evaluate((el) => el === document.activeElement)), `${shape}: a ring for the keyboard: ${JSON.stringify(reached)}`);
+      await page.context().close();
+    }
   },
   async noStarLeft(browser, engine) {
     const state = world({ kept: opened(6), watches: starred(20, 4) });

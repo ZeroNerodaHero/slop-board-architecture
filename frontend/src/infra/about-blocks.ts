@@ -874,7 +874,7 @@ export function blockWord(b: AboutBlock): string {
       .split('\n')
       .find((l) => l.trim())
       ?.replace(/^[#>*\-+\d.)\s]+/, '')
-      .replace(/\\([*_~])|[*_~[\]]/g, '$1') ?? '';
+      .replace(/\\([\\*_~[\]{}])|[*_~[\]]/g, '$1') ?? '';
   const word = (WANTS[b.kind].title ? b.title : '') || first;
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
@@ -992,15 +992,18 @@ const TYPED_STAR = '\ufdd4';
 const TYPED_SLASH = '\ufdd5';
 const TYPED_BAR = '\ufdd6';
 const TYPED_WAVE = '\ufdd7';
-const ADDRESS_STAR = '\ufdd8';
-const TYPED_AS: Record<string, string> = { '*': TYPED_STAR, '\\': TYPED_SLASH, _: TYPED_BAR, '~': TYPED_WAVE };
+const TYPED_OPEN = '\ufdd8';
+const TYPED_CLOSE = '\ufdd9';
+const TYPED_CURL = '\ufdda';
+const ADDRESS_STAR = '\ufddb';
+const TYPED_AS: Record<string, string> = { '*': TYPED_STAR, '\\': TYPED_SLASH, _: TYPED_BAR, '~': TYPED_WAVE, '[': TYPED_OPEN, ']': TYPED_CLOSE, '{': TYPED_CURL };
 const SIGN_OF: Record<string, string> = Object.fromEntries(Object.entries(TYPED_AS).map(([sign, typed]) => [typed, sign]));
-const OWN_SIGNS = /[\ufdd0-\ufdd8]/g;
+const OWN_SIGNS = /[\ufdd0-\ufddb]/g;
 const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
-const TYPED_SIGNS = /[\ufdd4-\ufdd7]/g;
-const TYPED_LINES = /[\ufdd6\ufdd7]/g;
-const SIGNS_IN_TEXT = /\\[\\`*_{}[\]()#+\-.!~>|<&"']|\\(?=\s*$)|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=[~\s]|^)~|~(?=[~\s]|$)/gu;
-const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdd7]|\([^()\s\ufdd4-\ufdd7]*\))+\)|https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdd7]/g;
+const TYPED_SIGNS = /[\ufdd4-\ufdda]/g;
+const TYPED_LINES = /[\ufdd6-\ufdda]/g;
+const SIGNS_IN_TEXT = /\\(?=[\\`*_{}[\]()#+\-.!~>|<&"']|\s*$)|(?<=\\)[[\]{]|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=[~\s]|^)~|~(?=[~\s]|$)/gu;
+const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdda]|\([^()\s\ufdd4-\ufdda]*\))+\)|https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdda]/g;
 const LEANS_MEET = /(?<![\ufdd1\ufdd3])\ufdd1\ufdd0(?![\ufdd0\ufdd2])/g;
 const LEANS_MEET_ALONE = /(?<![*\ufdd1\ufdd3\ufdd4])\ufdd1\ufdd0(?![\ufdd0\ufdd2\ufdd4])/g;
 const LEANING = /\ufdd0[^\ufdd0\ufdd1]*\ufdd1/g;
@@ -1082,8 +1085,9 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
         .replace(OWN_SIGNS, '')
         .replace(/\u00a0/g, ' ')
         .replace(/[\t\n\r]+/g, ' ')
+        .replace(SIGNS_IN_TEXT, (sign) => TYPED_AS[sign] ?? sign)
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
-      out += (sized ? text.replace(/\}/g, '\\}') : text).replace(SIGNS_IN_TEXT, (sign) => TYPED_AS[sign] ?? sign);
+      out += sized ? text.replace(/(?<!\\)\{/g, TYPED_CURL).replace(/\}/g, '\\}') : text;
       continue;
     }
     if (n.tag === 'br') {
@@ -1150,7 +1154,7 @@ function slashed(line: string): string | null {
     if (!left.length) return null;
     let at = 0;
     while (read[at] === want[at]) at += 1;
-    const beside = at <= last || /[\ufdd4-\ufdd7](?:<[^>]*>)*$/.test(shown.slice(0, at));
+    const beside = at <= last || /[\ufdd4-\ufdda](?:<[^>]*>)*$/.test(shown.slice(0, at));
     const from = signsIn(shown.slice(0, at)) - (beside ? 1 : 0);
     const next = left.findIndex((i) => i >= from);
     const start = next < 0 || (step > 2 && next > left.length - step) ? Math.max(0, left.length - step) : next;

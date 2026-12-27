@@ -21,12 +21,15 @@ const been = (i, more = {}) => {
 };
 const WORDS = 'has anybody here kept a garden through a whole winter? i have three pots and no idea what to do with them';
 const mixed = (count) => many(count, (i) => been(i, i === 2 ? { thumb: null, text: WORDS, excerpt: WORDS } : i === 4 ? { video: true } : i === 6 ? { board: LONG, hue: 45 } : {}));
-const scene = (name) => {
+const SHAPES = { land: [1200, 800], tall: [900, 1600], pano: [2400, 500], tiny: [90, 60] };
+const scene = (name, thumb) => {
   const seed = [...name].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
   const at = (i, most) => (seed * (i + 3) * 37) % most;
   const sky = at(1, 360);
   const light = seed % 3 === 0 ? 92 : seed % 3 === 1 ? 55 : 14;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="${seed % 2 ? 220 : 400}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
+  const [w, h] = SHAPES[Object.keys(SHAPES).find((shape) => name.includes(shape))] ?? [1200, seed % 2 ? 825 : 1500];
+  const scale = thumb ? Math.min(1, thumb / Math.min(w, h)) : 1;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(w * scale)}" height="${Math.round(h * scale)}" viewBox="0 0 320 220" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="hsl(${sky} 60% ${light}%)"/><stop offset="1" stop-color="hsl(${(sky + 50) % 360} 70% ${Math.min(95, light + 20)}%)"/></linearGradient></defs><rect width="320" height="220" fill="url(#s)"/><circle cx="${60 + at(2, 200)}" cy="${40 + at(3, 50)}" r="${18 + at(4, 20)}" fill="hsl(45 90% 75%)"/>${many(6, (i) => `<path d="M${i * 60 - 40} 220 L${i * 60 + 20} ${90 + at(i + 5, 70)} L${i * 60 + 90} 220Z" fill="hsl(${(sky + 120 + i * 9) % 360} 35% ${20 + ((i * 11 + seed) % 45)}%)"/>`).join('')}</svg>`;
 };
 const card = ([slug], i) => ({ slug: `c${i}`, board: slug, subject: SUBJECTS[(i + slug.length) % 10], opNum: i + 1, opName: null, createdAt: NOW - i * 36e5, bumpedAt: NOW - i * 6e5, lastPostAt: NOW - i * 6e5, replies: 4 + i, images: 1, views: 9, sticky: false, sunk: false, archived: false, closed: false, excerpt: WORDS, opText: WORDS, thumb: i % 3 ? `/api/chat-images/${slug}${i}` : null, video: false, last: [] });
 const group = (i) => ({ name: `g${i}`, slug: `g${i}`, title: ['late_night_radio', 'paper_boats', 'tea', 'map_makers', 'quiet_club'][i % 5], tag: 2000 + i, badge: 'club', color: ['#2f6b4f', '#35508f', '#7a3b3b', '#5a4a7a'][i % 4], text_color: null, about: '', icon: null, banner: null, public: true, members: 90 - i, mine: i === 1, created_at: 1765000000, score: 1 });
@@ -60,7 +63,7 @@ async function open(browser, { me = 'ann', kept = [], guest = [], width = 1440, 
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     if (typeof own === 'number') return json({ error: own === 409 ? 'sensitive' : 'none' }, own);
     if (own) return json(own);
-    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p) }).catch(() => undefined);
+    if (p.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: scene(p, Number(search.split('thumb=')[1])) }).catch(() => undefined);
     if (p === '/api/me') return me ? json({ id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ error: 'not logged in' }, 401);
     if (p === '/api/me/threads') return json({ posted: [], opened: decodeURIComponent(new URLSearchParams(search).get('opened')).split(',').flatMap((place) => [...kept, ...guest].filter((one) => `${one.board}/${one.slug}` === place).map((one) => ({ ...one, at: null }))) });
     if (p === '/api/me/board-filters') return json({ hiddenBoards: [], words: seen.words, hiddenThreads: [] });
@@ -170,16 +173,27 @@ const cardOf = (page) =>
       return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom } : null;
     };
     const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
-    const lines = tips[0]?.querySelector('[data-preview] > .line-clamp-5');
+    const card = tips[0]?.querySelector('[data-preview]');
+    const part = (name) => card?.querySelector(`[data-part="${name}"]`) ?? null;
+    const lines = part('words');
+    const text = (el) => [...(el?.querySelectorAll(':scope > span') ?? [])].map((line) => line.textContent).join('\n');
     return {
       count: tips.length,
       box: box(tips[0]),
-      words: tips[0]?.innerText ?? null,
-      parts: [...(tips[0]?.querySelectorAll('[data-preview] > *') ?? [])].map((part) => part.textContent),
-      green: [...(tips[0]?.querySelectorAll('.text-increase') ?? [])].map((part) => part.textContent),
+      title: part('title')?.textContent ?? '',
+      text: text(lines),
+      words: card ? [part('title')?.textContent, text(lines)].filter(Boolean).join('\n') : (tips[0]?.innerText ?? null),
+      head: card?.firstElementChild.textContent ?? '',
+      green: [...(card?.querySelectorAll('.text-increase') ?? [])].map((line) => line.textContent),
       cut: !!lines && lines.scrollHeight > lines.clientHeight + 2,
       rows: lines ? Math.round(lines.clientHeight / parseFloat(getComputedStyle(lines).lineHeight)) : 0,
-      html: tips[0]?.querySelectorAll('img, a, button, script').length ?? 0,
+      wordsBox: box(lines),
+      html: card?.querySelectorAll('img, a, button, script').length ?? 0,
+      play: !!card?.querySelector('[data-play-mark]'),
+      pictures: [...(card?.querySelectorAll('[data-picture]') ?? [])].map((canvas) => {
+        const dot = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+        return { src: canvas.dataset.picture, box: box(canvas.parentElement), side: Math.min(canvas.width, canvas.height), drawn: dot[3] === 255 };
+      }),
       window: { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
     };
   });
@@ -191,6 +205,7 @@ const cardWhen = async (page, good, what) => {
   }
   throw new Error(`${what}: ${JSON.stringify(now)}`);
 };
+const near = (a, b) => Math.abs(a - b) < 1;
 const apart = (a, b) => a.left >= b.right - 0.5 || a.right <= b.left + 0.5 || a.top >= b.bottom - 0.5 || a.bottom <= b.top + 0.5;
 
 const TESTS = {
@@ -365,8 +380,8 @@ const TESTS = {
     await link.hover();
     const tip = page.getByRole('tooltip');
     await tip.waitFor();
-    const box = await tip.boundingBox();
-    expect((await tip.textContent()) === `${kept[8].subject}${kept[8].text}` && box.x >= 0 && box.width <= 290, `${await tip.textContent()} ${JSON.stringify(box)}`);
+    const card = await cardOf(page);
+    expect(card.words === `${kept[8].subject}\n${kept[8].text}` && within(card.box, card.window) && near(card.box.right - card.box.left, 300), JSON.stringify(card));
     expect((await edge()) !== rest, 'the border on hover');
     await page.mouse.move(2, 2);
     await tip.waitFor({ state: 'detached' });
@@ -374,7 +389,7 @@ const TESTS = {
     await page.keyboard.press('Shift');
     await page.locator('#home-recent-list a').nth(1).focus();
     await tip.waitFor();
-    expect((await tip.textContent()).startsWith(kept[1].subject), 'the subject on focus');
+    expect((await cardOf(page)).title === kept[1].subject, 'the subject on focus');
     await page.keyboard.press('Escape');
     await tip.waitFor({ state: 'detached' });
     expect(page.url() === `${BASE}/`, 'escape only closes the card');
@@ -382,7 +397,7 @@ const TESTS = {
     await page.waitForURL(`${BASE}/board/${kept[1].board}/t1`);
   },
   async preview(browser, engine) {
-    const odd = { 0: { text: COMMENT, excerpt: COMMENT.slice(0, 140) }, 1: { subject: '', text: 'only a comment', excerpt: null, archived: true }, 2: { text: '', excerpt: '' }, 3: { subject: '', text: '' }, 6: { text: '<img src=x onerror=alert(1)> **bold** https://a.example/x' } };
+    const odd = { 0: { text: COMMENT, excerpt: COMMENT.slice(0, 140) }, 1: { subject: '', text: 'only a comment', excerpt: null, archived: true }, 2: { text: '', excerpt: '' }, 3: { subject: '', text: '', thumb: null }, 6: { text: '<img src=x onerror=alert(1)> **bold** https://a.example/x' } };
     const kept = many(10, (i) => been(i, odd[i]));
     for (const [width, height, textSize, shape] of [[1440, 900, 100, 'bubble'], [1280, 620, 125, 'block'], [800, 560, 100, 'soft']]) {
       const at = `${width}x${height}`;
@@ -406,13 +421,13 @@ const TESTS = {
         expect(within(card.box, card.window), `${at}: card ${i} leaves the window: ${JSON.stringify(card.box)}`);
         expect([box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box, tabs])}`);
         if (i === 0) {
-          expect(card.parts[0] === kept[0].subject && card.parts[1].startsWith('>be methis is the start') && card.green.join() === '>be me', `${at}: ${JSON.stringify(card)}`);
-          expect(card.cut && card.rows === 5, `${at}: five lines and cut: ${card.rows}`);
+          expect(card.title === kept[0].subject && card.text.startsWith('>be me\nthis is the start') && card.green.join() === '>be me', `${at}: ${JSON.stringify(card)}`);
+          expect(card.cut && card.rows === 5 && within(card.wordsBox, card.box), `${at}: five whole lines and cut: ${card.rows} ${JSON.stringify([card.wordsBox, card.box])}`);
           await shoot(page, `${engine}-preview-${at}`);
         }
-        if (i === 1) expect(card.parts.join('|') === 'only a comment', `${at}: only the comment: ${card.parts}`);
+        if (i === 1) expect(card.words === 'only a comment' && !card.title, `${at}: only the comment: ${card.words}`);
         if (i === 2) expect(card.words === kept[2].subject, `${at}: only the title: ${card.words}`);
-        if (i === 6) expect(card.html === 0 && card.parts[1] === '<img src=x onerror=alert(1)> bold', `${at}: plain words: ${card.parts}`);
+        if (i === 6) expect(card.html === 0 && card.text === '<img src=x onerror=alert(1)> bold', `${at}: plain words: ${card.text}`);
       }
       const { box: first } = tiles[0];
       const { box: next } = tiles[1];
@@ -429,9 +444,110 @@ const TESTS = {
       await page.keyboard.press('Escape');
       await cardWhen(page, ({ count }) => count === 0, `${at}: escape closes the card under the mouse`);
       const asked = page.asked.slice(before).filter((p) => !OWN_TIME.test(p));
-      expect(asked.length === 0, `${at}: a hover asked for ${asked}`);
+      expect(asked.every((p) => /^\/api\/chat-images\/pic\d\?thumb=320$/.test(p)) && new Set(asked).size === asked.length, `${at}: a hover asked for ${asked}`);
       await page.context().close();
     }
+  },
+  async pictures(browser, engine) {
+    const shapes = ['land', 'tall', 'pano', 'tiny'];
+    const kept = many(10, (i) => been(i, { text: COMMENT, thumb: `/api/chat-images/pic${i}${shapes[i] ?? ''}`, ...{ 4: { video: true }, 5: { thumb: null }, 6: { video: true }, 7: {}, 8: { subject: '', text: '' }, 9: { thumb: null, video: true } }[i] }));
+    const heights = {};
+    for (const [width, height, shape, scheme] of [[1440, 900, 'bubble', 'dark'], [1280, 620, 'bubble', 'light']]) {
+      const at = `${width}x${height}`;
+      let answer;
+      let held = new Promise((done) => (answer = done));
+      const page = await open(browser, {
+        kept,
+        width,
+        height,
+        shape,
+        scheme,
+        on: async (p, search) => {
+          if (p === '/api/me/watches') return { watches: [], away: [] };
+          if (p.endsWith('pic6')) return 409;
+          if (p.endsWith('pic7')) return 404;
+          if (search === '?thumb=320') await held;
+        }
+      });
+      const { tiles } = await until(page, ({ tiles }) => tiles.length === 10 && tiles[6].sensitive && [0, 1, 2, 3, 4, 8].every((i) => tiles[i].drawn), `${at}: tiles`);
+      const tabs = await page.evaluate(() => ['recent', 'favorites'].map((tab) => document.querySelector(`#home-${tab}-title`).getBoundingClientRect().toJSON()));
+      await park(page);
+      const sharp = () => page.asked.filter((p) => p.endsWith('?thumb=320'));
+      const over = (i) => page.mouse.move((tiles[i].box.left + tiles[i].box.right) / 2, tiles[i].box.top + tiles[i].box.height * 0.6);
+      const sweep = (from, to) =>
+        page.evaluate(
+          ([from, to]) => {
+            const links = [...document.querySelectorAll('#home-recent-list a')];
+            const go = (a, b) => {
+              a.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: b, pointerType: 'mouse' }));
+              b.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: a, pointerType: 'mouse' }));
+            };
+            let was = from === null ? document.body : links[from];
+            for (const link of links) {
+              go(was, link);
+              was = link;
+            }
+            go(was, to === null ? document.body : links[to]);
+          },
+          [from, to]
+        );
+      await sweep(null, null);
+      await wait(700);
+      expect(sharp().length === 0 && (await cardOf(page)).count === 0, `${at}: a mouse that runs over the tiles asked for ${sharp()}`);
+      await page.evaluate(() => {
+        window.__sizes = [];
+        const watch = () => {
+          const card = document.querySelector('[data-preview]');
+          const at = card?.getBoundingClientRect();
+          if (at) window.__sizes.push([card.querySelector('[data-part="title"]')?.textContent, at.left, at.top, at.width, at.height, card.querySelector('[data-part="pictures"]')?.getBoundingClientRect().height ?? 0].join());
+          requestAnimationFrame(watch);
+        };
+        watch();
+      });
+      await over(0);
+      const small = await cardWhen(page, ({ pictures }) => pictures.length === 1, `${at}: the picture of the tile`);
+      expect(small.pictures[0].drawn && small.pictures[0].side === 160, `${at}: the small picture is there at once: ${JSON.stringify(small.pictures)}`);
+      for (const end = Date.now() + 6000; Date.now() < end && sharp().length === 0; ) await wait(30);
+      expect(sharp().join() === '/api/chat-images/pic0land?thumb=320', `${at}: one sharper picture: ${sharp()}`);
+      answer();
+      await cardWhen(page, ({ pictures }) => pictures[0]?.side === 320 && pictures[0].drawn, `${at}: the sharper picture`);
+      const sizes = await page.evaluate(() => [...new Set(window.__sizes)]);
+      expect(sizes.length === 1, `${at}: the card changed its size or place: ${sizes.join(' | ')}`);
+      await shoot(page, `${engine}-card-${at}`);
+      for (const [i, count] of [[1, 1], [2, 1], [3, 1], [4, 1], [5, 0], [6, 0], [7, 0], [8, 1], [9, 0]]) {
+        await over(i);
+        const card = await cardWhen(page, ({ count: up, title, pictures }) => up === 1 && title === kept[i].subject && pictures.length === count, `${at}: the card of tile ${i} with ${count} pictures`);
+        expect(within(card.box, card.window) && [tiles[i].box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} is outside or covers its tile or a tab: ${JSON.stringify([card.box, tiles[i].box, tabs])}`);
+        expect(card.pictures.every(({ drawn, box }) => drawn && within(box, card.box) && box.bottom - box.top <= 200.5), `${at}: picture ${i}: ${JSON.stringify([card.pictures, card.box])}`);
+        expect(card.play === (i === 4), `${at}: the play mark of ${i}`);
+        expect(i === 8 || (card.rows === 5 && within(card.wordsBox, card.box)), `${at}: the words of ${i} are whole: ${card.rows} ${JSON.stringify([card.wordsBox, card.box])}`);
+        if (count) heights[`${height} ${i}`] = card.pictures[0].box.bottom - card.pictures[0].box.top;
+        if (i === 1) {
+          await wait(500);
+          await shoot(page, `${engine}-card-tall-${at}`);
+        }
+      }
+      const before = sharp().length;
+      await over(0);
+      const again = await cardWhen(page, ({ title }) => title === kept[0].subject, `${at}: the first card again`);
+      expect(again.pictures[0].side === 320, `${at}: the sharper picture is kept: ${again.pictures[0].side}`);
+      await wait(400);
+      expect(sharp().length === before, `${at}: it asked for a picture again`);
+      await sweep(0, 1);
+      await wait(400);
+      const asked = page.asked.filter((p) => p.startsWith('/api/chat-images/') && /pic\d/.test(p));
+      expect(new Set(sharp()).size === sharp().length && !sharp().some((p) => /pano|tiny|pic[5679]/.test(p)), `${at}: sharper pictures: ${sharp()}`);
+      expect(asked.every((p) => p.includes('?thumb=') || /pic[67]$/.test(p)), `${at}: it asked for an original: ${asked}`);
+      const [card, tile] = await page.evaluate(() =>
+        [document.querySelector('[data-preview]'), document.querySelector('[data-title="bulletin"] a[data-size]')].map((el) => {
+          const { backgroundColor, borderColor, borderWidth, borderRadius, padding, fontFamily } = getComputedStyle(el);
+          return JSON.stringify([backgroundColor, borderColor, borderWidth, borderRadius, padding, fontFamily]);
+        })
+      );
+      expect(card === tile, `${at}: the card looks unlike a bulletin post: ${card} ${tile}`);
+      await page.context().close();
+    }
+    expect(heights['900 1'] === 200 && heights['900 2'] < 70 && heights['620 1'] < 200 && heights['620 1'] > 40, `the heights of the pictures: ${JSON.stringify(heights)}`);
   },
   async previewFollowsTheServer(browser) {
     const kept = [been(0, { text: 'words that were removed' }), been(1)];

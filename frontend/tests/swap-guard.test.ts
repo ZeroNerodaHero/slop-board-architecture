@@ -149,3 +149,30 @@ test('a press under way while the profile is left does nothing and blocks nothin
   assert.equal(guard.click(PUBLISH, 1230), true);
   assert.equal(press(guard, 'finger', PUBLISH, 1300), true);
 });
+
+function typedElsewhere(): SwapGuard {
+  const guard = new SwapGuard();
+  assert.equal(press(guard, 'mouse', PUBLISH, 1000), true);
+  assert.equal(press(guard, 'keyboard', null, 2000), true);
+  guard.swap(2030, true);
+  guard.drawn(2030 + DRAWN_MS);
+  return guard;
+}
+
+test('keys pressed in a field that stayed through the swap all work', () => {
+  const guard = typedElsewhere();
+  for (let at = 2100; at < 4000; at += 150) assert.equal(press(guard, 'keyboard', null, at), true, `at ${at}`);
+});
+
+test('a key held in a field over the swap goes on', () => {
+  assert.equal(typedElsewhere().key(true, 2100), false);
+});
+
+test('a second press by finger or mouse does nothing also when the focus stayed elsewhere', () => {
+  for (const by of ['finger', 'mouse'] as const) {
+    const guard = new SwapGuard();
+    assert.equal(press(guard, by, PUBLISH, 1000), true);
+    guard.swap(1035, true);
+    assert.equal(press(guard, by, PENCIL, 1200), false);
+  }
+});

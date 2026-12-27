@@ -28,12 +28,15 @@ window.addEventListener(
   { capture: true }
 );
 
+const focusedNow = () => (document.activeElement === document.body ? null : document.activeElement);
+
 export function useSwapGuard(editing: boolean) {
   const shown = useRef(false);
+  const focused = focusedNow();
   useLayoutEffect(() => {
     if (shown.current === editing) return;
     shown.current = editing;
-    guard.swap(performance.now());
+    guard.swap(performance.now(), focused !== null && focused === focusedNow());
     const frame = requestAnimationFrame(() => guard.drawn(performance.now()));
     return () => cancelAnimationFrame(frame);
   }, [editing]);

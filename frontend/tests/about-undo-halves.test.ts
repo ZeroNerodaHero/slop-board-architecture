@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
-import { box, firstHalf, happen, html, nextFrame, open, pick, picked, press, redo, text, undo } from './fake-editor.ts';
+import { box, composeInTwo, firstHalf, happen, html, nextFrame, open, pick, picked, press, redo, text, undo } from './fake-editor.ts';
 
 const MD = 'summer days\n\n{lg|winter nights}\n\nthe end';
 const GLUED = '<p>summer days<span data-size="lg">winter nights</span></p><p>the end</p>';
@@ -103,4 +103,37 @@ test('redo of a join does not follow an enter that was undone before it', () => 
     [0, 11],
     [0, 11]
   ]);
+});
+
+const BIG = '{lg|summer days}\n\nwinter nights';
+const withWord = (words: string, look = ' data-size="lg"') => html().replace('winter', `<span${look}>${words}</span>winter`);
+
+test('a composed word undone in two steps does not make a later redo take two', () => {
+  open(BIG);
+  const [half, whole] = [withWord('n'), withWord('日本')];
+  pick([1, 0]);
+  composeInTwo(['n', half], ['日本', whole], [1, 2]);
+  undo([1, 0]);
+  pick([1, 0]);
+  press('insertHTML', '<span data-size="lg">n</span>');
+  assert.equal(html(), half);
+  pick([1, 7]);
+  press('insertText', 'k');
+  const typed = html();
+  undo([1, 7]);
+  assert.equal(html(), half);
+  undo([1, 0]);
+  redo([1, 1]);
+  assert.equal(html(), half);
+  redo([1, 8]);
+  assert.equal(html(), typed);
+});
+
+test('a composed word that is its own first letter is never half an undo', () => {
+  open('');
+  const [plain, bold] = ['é', '<strong>é</strong>'];
+  pick([-1, 0]);
+  composeInTwo(['é', plain], ['é', bold], [-1, 1]);
+  undo([-1, 1]);
+  assert.equal(html(), plain);
 });

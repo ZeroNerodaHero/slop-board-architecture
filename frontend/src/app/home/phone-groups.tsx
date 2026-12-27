@@ -1,15 +1,14 @@
-import { RiGlobalLine } from '@remixicon/react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { RiAddLine, RiGlobalLine, RiLockLine } from '@remixicon/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAtom, useAtomValue } from 'jotai'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
-import { sortGroups } from '@/app/home/arrange'
-import { useShownOnce } from '@/app/home/page-shown'
+import { EXPLORE, type Held, type Listed, type Row, useGroupLists } from '@/app/home/group-lists'
 import { Failed } from '@/app/home/phone-lists'
-import { type Explore, groupBanner, groupMatches, groupWords, type Trending, type TrendingGroup } from '@/infra/api'
-import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms'
-import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms'
+import { type Explore, groupBanner, groupWords, type Trending } from '@/infra/api'
+import { authDialogAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
+import { joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms'
 import { trendingQuery, useTrending } from '@/infra/atoms/home-atoms'
 import { paletteAtom } from '@/infra/atoms/settings-atoms'
 import { cardInkShare } from '@/infra/group-card-ink'
@@ -18,22 +17,31 @@ import { store } from '@/infra/store'
 import { BuryWall } from '@/shared-components/bury-wall'
 import { Button, buttonClassName } from '@/shared-components/Button'
 import { GroupMark } from '@/shared-components/GroupMark'
+import { lazyPart, PartGate } from '@/shared-components/lazy-part'
 import { TextNotice } from '@/shared-components/NoticeDialog'
 import { SearchInput } from '@/shared-components/SearchInput'
+import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
+import { useWindowUp } from '@/shared-components/window-hold'
+import { KeptWindow } from '@/shared-components/WindowKeeper'
 import { cn } from '@/utils/cn'
 import { compactCount, counted } from '@/utils/count'
 
 const DECK = 'grid grid-cols-2 gap-2'
 const JOIN = 'h-11 w-full shrink-0 px-0 text-[0.8125rem]'
 const CARD_HEIGHT = 'h-[calc(102px+7.25rem)]'
+const OWN_HEIGHT = 'h-[calc(102px+4.5rem)]'
+const FRAME = 'rounded-card border border-t-[3px] border-secondaryStroke bg-backgroundSecondary'
+const QUIET = 'flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke font-code text-xs text-textTertiary'
+const BONES = 4
 const EAGER = 6
-const EXPLORE = ['explore']
 
-type Listed = Omit<TrendingGroup, 'score'>
-type Found = { group: Listed; rank?: number }
+const MakeGroup = lazyPart(
+  () => import('@/shared-components/MakeGroupDialog').then((m) => ({ default: m.MakeGroupDialog })),
+  ({ onClose }) => onClose()
+)
 
 export function usePhoneGroups() {
   const { data, failed, retry } = useTrending()
@@ -41,22 +49,19 @@ export function usePhoneGroups() {
   return { groups, failed, retry }
 }
 
-function useFoundGroups(groups: TrendingGroup[] | undefined, text: string) {
-  const q = text.trim().toLowerCase()
-  const all = useQuery({ queryKey: EXPLORE, queryFn: loadExplore, enabled: q ? viewerSure : false })
-  const found = useMemo(() => {
-    const ranked: Found[] = (groups ?? []).map((group, at) => ({ group, rank: at + 1 }))
-    if (!q) return ranked
-    const names = new Set(ranked.map((one) => one.group.name))
-    const rest: Found[] = sortGroups(
-      [...(all.data?.yours ?? []), ...(all.data?.discover ?? [])].filter((group) => group.public !== false && !names.has(group.name)),
-      'members'
-    ).map((group) => ({ group }))
-    return [...ranked, ...rest].filter((one) => groupMatches(one.group, q))
-  }, [groups, all.data, q])
-  const searched = q !== '' && !!groups
-  const none = searched && found.length === 0
-  return { found, looking: none && all.isPending, broken: searched && !!all.error && !all.data, missed: none && !!all.data, again: () => void all.refetch() }
+function useSeen(box: RefObject<HTMLElement | null>, letGo: (none: null) => void): boolean {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const watch = new IntersectionObserver((all) => {
+      if (all.at(-1)?.isIntersecting) setSeen(true)
+      else letGo(null)
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [box, letGo])
+  return seen
 }
 
 const ignore = () => undefined
@@ -70,7 +75,7 @@ function PersonIcon() {
   )
 }
 
-function JoinButton({ group, title }: { group: Listed; title: string }) {
+function JoinButton({ group, title, onJoin }: { group: Listed; title: string; onJoin: () => void }) {
   const me = useAtomValue(meAtom)
   const client = useQueryClient()
   const [busy, setBusy] = useState(false)
@@ -107,6 +112,7 @@ function JoinButton({ group, title }: { group: Listed; title: string }) {
     if (!me || busy || asked) return
     const same = sameAccount()
     setBusy(true)
+    onJoin()
     const done = await joinGroup(group.name)
     if (!same()) return
     if (done?.pending) setAsked(true)
@@ -135,16 +141,18 @@ function JoinButton({ group, title }: { group: Listed; title: string }) {
   )
 }
 
-function GroupCard({ group, rank, eager, shown }: { group: Listed; rank?: number; eager: boolean; shown: boolean }) {
+function GroupCard({ group, rank, eager, shown, onJoin }: Row & { eager: boolean; shown: boolean; onJoin?: (name: string) => void }) {
   const { title, tag } = groupWords(group)
   const banner = groupBanner(group.name, group.banner, 'wide')
   const [broken, setBroken] = useState('')
   const palette = useAtomValue(paletteAtom)
   const share = useMemo(() => cardInkShare(group.color, palette), [group.color, palette])
-  const label = [`${title}${tag ? ` #${tag}` : ''}`, rank && `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', 'open group', group.about]
+  const kind = group.public === false ? 'private group' : 'open group'
+  const Kind = group.public === false ? RiLockLine : RiGlobalLine
+  const label = [`${title}${tag ? ` #${tag}` : ''}`, rank && `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', kind, group.about]
   const ink = { color: `color-mix(in oklab, ${group.color} ${share}%, rgb(var(--text-primary)))` }
   return (
-    <li className="flex min-w-0 flex-col rounded-card border border-t-[3px] border-secondaryStroke bg-backgroundSecondary p-[3px]" style={{ borderTopColor: group.color }}>
+    <li className={cn(FRAME, 'flex min-w-0 flex-col p-[3px]')} style={{ borderTopColor: group.color }}>
       <Link
         id={`home-group-row-${group.name}`}
         to={groupPath(group.name)}
@@ -186,9 +194,9 @@ function GroupCard({ group, rank, eager, shown }: { group: Listed; rank?: number
               no.{rank}
             </span>
           )}
-          <Tooltip content="open group">
-            <span data-kind="open" className="absolute bottom-[5px] right-[5px] flex h-5 w-5 items-center justify-center rounded-avatar border border-secondaryStroke bg-background text-textPrimary">
-              <RiGlobalLine size={12} />
+          <Tooltip content={kind}>
+            <span data-kind={group.public === false ? 'private' : 'open'} className="absolute bottom-[5px] right-[5px] flex h-5 w-5 items-center justify-center rounded-avatar border border-secondaryStroke bg-background text-textPrimary">
+              <Kind size={12} />
             </span>
           </Tooltip>
         </span>
@@ -196,17 +204,102 @@ function GroupCard({ group, rank, eager, shown }: { group: Listed; rank?: number
           <span className="line-clamp-2 [overflow-wrap:anywhere]">{signPieces(group.about)}</span>
         </span>
       </Link>
-      <JoinButton group={group} title={title} />
+      {onJoin && <JoinButton group={group} title={title} onJoin={() => onJoin(group.name)} />}
     </li>
   )
+}
+
+function CreateTile({ full, onMake }: { full: { made: number; cap: number } | null; onMake: () => void }) {
+  return (
+    <li className="min-w-0">
+      <button
+        type="button"
+        id="home-groups-create"
+        disabled={!!full}
+        aria-describedby={full ? 'home-groups-made' : undefined}
+        onPointerDown={() => void MakeGroup.load().catch(ignore)}
+        onClick={onMake}
+        className={cn(
+          FRAME,
+          OWN_HEIGHT,
+          'relative flex w-full flex-col items-center justify-center gap-2 text-[0.84375rem] font-bold tracking-[-0.01em] text-textPrimary',
+          'transition-[border-color,transform] duration-100 hover:border-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none active:scale-[0.97] motion-reduce:active:scale-100',
+          'disabled:cursor-not-allowed disabled:text-textTertiary disabled:hover:border-secondaryStroke disabled:active:scale-100'
+        )}
+      >
+        <RiAddLine aria-hidden size={28} />
+        create group
+        {full && (
+          <span id="home-groups-made" className="absolute inset-x-0 bottom-3 font-code text-[0.6875rem] font-normal text-textTertiary">
+            {full.made} of {full.cap} made
+          </span>
+        )}
+      </button>
+    </li>
+  )
+}
+
+function Bones({ count, height }: { count: number; height: string }) {
+  return Array.from({ length: count }, (_, at) => <Bone key={at} className={cn(height, 'w-full rounded-card')} />)
+}
+
+function Part({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <section aria-labelledby={id} className="pb-5 last:pb-0">
+      <h2 id={id} className={cn(SECTION_TITLE, OFFLINE_LINE, 'mb-2.5 w-fit text-sm bubble:before:hidden')}>
+        {title}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function useMakeGroup({ sure, full }: { sure: boolean; full: boolean }, onLateError: (text: string) => void) {
+  const me = useAtomValue(meAtom)
+  const login = useAtomValue(authDialogAtom)
+  const show = useContext(KeptWindow)
+  const here = useWindowUp()
+  const wished = useRef(false)
+  const open = () => {
+    const close = () => show('make-group', null)
+    show(
+      'make-group',
+      <PartGate>
+        <MakeGroup onClose={close} onLateError={(text) => here.current && onLateError(text)} />
+      </PartGate>
+    )
+  }
+  useEffect(() => {
+    if (!wished.current || login !== null || me === undefined || (me && !sure)) return
+    wished.current = false
+    if (me && !full) open()
+  })
+  return () => {
+    if (me) return open()
+    if (me === undefined) return
+    wished.current = true
+    openAuthDialog('login')
+  }
 }
 
 export function PhoneGroups({ groups, failed, retry, text, onText }: ReturnType<typeof usePhoneGroups> & { text: string; onText: (text: string) => void }) {
   const [joinError, setJoinError] = useAtom(joinErrorAtom)
   useEffect(() => () => setJoinError(''), [setJoinError])
   const box = useRef<HTMLDivElement>(null)
-  const shown = useShownOnce(box)
-  const { found, looking, broken, missed, again } = useFoundGroups(groups, text)
+  const [held, setHeld] = useState<Held | null>(null)
+  useLayoutEffect(() => onAccountLeft(() => setHeld(null)), [])
+  const shown = useSeen(box, setHeld)
+  const lists = useGroupLists({ trending: groups, trendingFailed: failed, words: text, seen: shown, held })
+  const { q, yours, discover } = lists
+  const make = useMakeGroup({ sure: lists.sure, full: !!lists.full }, setJoinError)
+  const cards = (rows: Row[], onJoin?: (name: string) => void) =>
+    rows.map(({ group, rank }, at) => <GroupCard key={group.name} group={group} rank={rank} eager={at < EAGER} shown={shown} onJoin={onJoin} />)
+  const own = cards(yours.map((group) => ({ group })))
+  const others = (
+    <ul id="home-groups-list" aria-labelledby="home-groups-discover-title" className={DECK}>
+      {cards(discover, (name) => setHeld(lists.hold(name)))}
+    </ul>
+  )
   return (
     <div ref={box}>
       <div className="py-2.5">
@@ -225,25 +318,58 @@ export function PhoneGroups({ groups, failed, retry, text, onText }: ReturnType<
           inputClassName="h-[calc(2.75rem-2px)] pl-10"
         />
       </div>
-      {((!groups && !failed) || looking) && (
-        <Skeleton id="home-groups-loading" className={DECK}>
-          {Array.from({ length: EAGER }, (_, at) => (
-            <Bone key={at} className={cn(CARD_HEIGHT, 'w-full rounded-card')} />
-          ))}
+      {(!q || yours.length > 0) && (
+        <Part id="home-groups-yours-title" title="yours">
+          <ul id="home-groups-yours" aria-labelledby="home-groups-yours-title" aria-busy={lists.yoursWait || undefined} className={DECK}>
+            {!q && <CreateTile full={lists.full} onMake={make} />}
+            {own}
+            {!q && lists.yoursWait && <Bones count={lists.yoursBones} height={OWN_HEIGHT} />}
+            {!q && lists.yoursFailed && (
+              <li id="home-groups-yours-failed" className={cn(OWN_HEIGHT, 'flex flex-col items-center justify-center gap-2 px-2 text-center text-sm text-textSecondary')}>
+                groups did not load
+                <Button size="sm" onClick={lists.again}>
+                  try again
+                </Button>
+              </li>
+            )}
+          </ul>
+        </Part>
+      )}
+      {(!q || discover.length > 0) && (
+        <Part id="home-groups-discover-title" title="discover">
+          {q ? (
+            others
+          ) : lists.discoverWaits ? (
+            <Skeleton id="home-groups-loading" className={DECK}>
+              <Bones count={BONES} height={CARD_HEIGHT} />
+            </Skeleton>
+          ) : lists.discoverFailed ? (
+            <Failed
+              id="home-groups-failed"
+              words="groups did not load"
+              retry={() => {
+                retry()
+                lists.again()
+              }}
+            />
+          ) : discover.length > 0 ? (
+            others
+          ) : (
+            <p id="home-groups-empty" className={QUIET}>
+              no more groups yet
+            </p>
+          )}
+        </Part>
+      )}
+      {lists.looking && (
+        <Skeleton id="home-groups-looking" className={DECK}>
+          <Bones count={BONES} height={CARD_HEIGHT} />
         </Skeleton>
       )}
-      {failed && <Failed id="home-groups-failed" words="groups did not load" retry={retry} />}
-      {found.length > 0 && (
-        <ul id="home-groups-list" aria-label="groups" className={DECK}>
-          {found.map(({ group, rank }, at) => (
-            <GroupCard key={group.name} group={group} rank={rank} eager={at < EAGER} shown={shown} />
-          ))}
-        </ul>
-      )}
-      {broken && <Failed id="home-groups-search-failed" words="groups did not load" retry={again} />}
-      {(missed || (groups?.length === 0 && !text.trim())) && (
-        <p id="home-groups-empty" role="status" className="flex h-16 items-center justify-center rounded-card border border-dashed border-secondaryStroke font-code text-xs text-textTertiary">
-          {missed ? 'no groups found' : 'no groups yet'}
+      {lists.broken && <Failed id="home-groups-search-failed" words="groups did not load" retry={lists.again} />}
+      {lists.missed && (
+        <p id="home-groups-none" role="status" className={QUIET}>
+          no groups found
         </p>
       )}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />

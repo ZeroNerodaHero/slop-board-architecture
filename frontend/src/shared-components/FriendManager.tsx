@@ -1,6 +1,6 @@
 import { RiChat3Line, RiCloseLine, RiSendPlaneLine, RiUserAddLine, RiUserHeartLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { type AskFrom, type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
@@ -9,6 +9,7 @@ import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManage
 import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
 import { followingAtom, followingFailedAtom, sentRequestsAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { rowPressedTwice } from '@/infra/double-press';
 import { acceptRequest, cancelRequest, declineRequest } from '@/infra/friend-asks';
 import { FRIEND_WORDS } from '@/infra/friend-words';
 import { useIsMobile } from '@/infra/mobile';
@@ -71,7 +72,8 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
     []
   );
 
-  const act = (key: string, run: () => Promise<unknown>) => {
+  const act = (e: MouseEvent, key: string, run: () => Promise<unknown>) => {
+    if (rowPressedTwice(e.nativeEvent)) return;
     const same = sameAccount();
     setBusy(key);
     setError('');
@@ -96,7 +98,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
       friends.length === 0 ? (
         <Empty icon={<RiUserHeartLine aria-hidden size={40} />} words={none('no friends yet')} />
       ) : (
-        friends.map((f) => <FriendRow key={f.name} person={f} busy={busy === f.name} onRemove={() => act(f.name, () => unfollow(f.name))} />)
+        friends.map((f) => <FriendRow key={f.name} person={f} busy={busy === f.name} onRemove={(e) => act(e, f.name, () => unfollow(f.name))} />)
       );
   } else if (tab === 'incoming') {
     list =
@@ -111,10 +113,10 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
               <span className="truncate text-xs text-textSecondary">{withLeft(`on your post ${postWords(ask)}`, ask, now)}</span>
             </span>
             <span className="flex shrink-0 gap-2 max-md:basis-full max-md:justify-end">
-              <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={() => act(ask.id, () => declineRequest(ask.id))}>
+              <Button id={`friend-in-${ask.id}-no`} size="sm" variant="secondary" disabled={busy === ask.id} onClick={(e) => act(e, ask.id, () => declineRequest(ask.id))}>
                 decline
               </Button>
-              <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={() => act(ask.id, () => acceptRequest(ask.id))}>
+              <Button id={`friend-in-${ask.id}-yes`} size="sm" variant="primary" disabled={busy === ask.id} onClick={(e) => act(e, ask.id, () => acceptRequest(ask.id))}>
                 accept
               </Button>
             </span>
@@ -140,7 +142,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
                 variant="secondary"
                 aria-label={FRIEND_WORDS.sent.about(f.name)}
                 disabled={busy === f.name}
-                onClick={() => act(f.name, () => unfollow(f.name))}
+                onClick={(e) => act(e, f.name, () => unfollow(f.name))}
               >
                 cancel
               </Button>
@@ -160,7 +162,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
                 size="sm"
                 variant="secondary"
                 disabled={busy === ask.id}
-                onClick={() => act(ask.id, () => cancelRequest(ask.id))}
+                onClick={(e) => act(e, ask.id, () => cancelRequest(ask.id))}
               >
                 cancel
               </Button>
@@ -223,7 +225,7 @@ function Empty({ icon, words }: { icon: ReactNode; words: string }) {
   );
 }
 
-function FriendRow({ person, busy, onRemove }: { person: Followed; busy: boolean; onRemove: () => void }) {
+function FriendRow({ person, busy, onRemove }: { person: Followed; busy: boolean; onRemove: (e: MouseEvent) => void }) {
   return (
     <li id={`friend-row-${person.name}`} className={ROW}>
       <Face name={person.name} version={person.avatar} className="h-9 w-9 text-sm" />

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 
-import { api, type Trending } from '@/infra/api';
+import { api, type Explore, type Trending } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { loadOptions } from '@/infra/first-load';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
@@ -11,6 +11,8 @@ import { lastWho, tellWho } from '@/infra/last-who';
 import { queryClient, TAB_LONG } from '@/infra/query-client';
 import { store } from '@/infra/store';
 import { olderThanOrRegrouped } from '@/infra/tab-return';
+
+const EXPLORE = 'explore';
 
 const askTrending = () => api.trendingGroups(loadOptions(TRENDING));
 
@@ -22,7 +24,10 @@ let me = store.get(meAtom);
 store.sub(meAtom, () => {
   const was = me;
   me = store.get(meAtom);
-  if (was === undefined) tellJoined();
+  if (was === undefined) {
+    tellJoined();
+    tellOwn();
+  }
   if (was === undefined || was === me) return;
   const { queryKey } = trendingQuery;
   void queryClient.cancelQueries({ queryKey });
@@ -39,8 +44,16 @@ function tellJoined() {
   if (answer && store.get(meAtom)) tellWho({ joined: answer.groups.filter((group) => group.mine).map((group) => group.name) });
 }
 
+function tellOwn() {
+  const found = queryClient.getQueryData<Explore>([EXPLORE]);
+  if (found && store.get(meAtom)) tellWho({ own: { yours: found.yours, cap: found.groups_per_owner } });
+}
+
 queryClient.getQueryCache().subscribe((event) => {
-  if (event.type === 'updated' && event.action.type === 'success' && event.query.queryKey[0] === TRENDING[0]) tellJoined();
+  if (event.type !== 'updated' || event.action.type !== 'success') return;
+  const [name] = event.query.queryKey;
+  if (name === TRENDING[0]) tellJoined();
+  else if (name === EXPLORE) tellOwn();
 });
 
 export function useTrending() {

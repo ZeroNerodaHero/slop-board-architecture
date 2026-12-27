@@ -1731,6 +1731,7 @@ export function ChatPanel({
           <div
             id="chat-lines"
             ref={linesRef}
+            data-channel={shown}
             role="log"
             aria-live="polite"
             data-style={shape}

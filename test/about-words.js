@@ -774,6 +774,56 @@ for (const [md, want] of [
     }
   ]);
 
+const LETTERS = [
+  ['we **love** summer days', 'we **lovex** summer days'],
+  ['we *love* summer days', 'we *lovex* summer days'],
+  ['we ~~love~~ summer days', 'we ~~lovex~~ summer days'],
+  [`we [love]${LINK} summer days`, `we [love]${LINK}x summer days`],
+  ['we {lg|love} summer days', 'we {lg|lovex} summer days'],
+  ['we **love** **summer** days', 'we **lovex** **summer** days'],
+  [`we [love]${LINK} **summer** days`, `we [love]${LINK}x **summer** days`],
+  ['- we **love** summer days\n- tea', '- we **lovex** summer days\n- tea'],
+  ['we love summer days', 'we lovex summer days']
+];
+for (const phone of [false, true])
+  for (const [md, want] of phone ? [LETTERS[0], LETTERS[3], LETTERS[5]] : LETTERS)
+    for (const keys of [
+      ['k', 'Backspace', 'Backspace'],
+      ['k', 'i', 'Backspace', 'Backspace', 'Backspace'],
+      ...(process.platform === 'darwin' ? [['k', 'i', 'Meta+Backspace', 'Meta+Backspace']] : []),
+      ['k', 'Backspace', 'Backspace', ...Array(4).fill(UNDO), ...Array(4).fill(REDO)]
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: enter, ${keys.join(', ')} keep the space in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, md, async ({ page, caret, seen }) => {
+            await caret('love');
+            await pressAll(page, ['Enter', ...keys]);
+            const now = await page.locator(INK).innerText();
+            expect(now.trimEnd() === seen.trimEnd(), `the box shows ${JSON.stringify(now)}`);
+            await page.keyboard.type('x');
+            return want;
+          });
+          expect(page.replace(/<[^>]*>/g, '').startsWith('we lovex summer days'), `the page has ${page}`);
+        }
+      ]);
+for (const key of ['Backspace', 'Delete'])
+  CASES.push([
+    `enter, a letter and ${key.toLowerCase()} over the break keep the space behind the letter`,
+    async (browser, user) => {
+      await edit(browser, user, false, 'we **love** summer days', async ({ page, caret }) => {
+        await caret('love');
+        await pressAll(page, ['Enter', 'k']);
+        await caret(...(key === 'Delete' ? ['love'] : ['k', 0]));
+        const rows = await page.locator(INK).innerText();
+        await pressAll(page, [key, UNDO]);
+        if (ENGINE === 'chromium') expect((await page.locator(INK).innerText()) === rows, 'undo does not bring the break back');
+        await page.keyboard.press(REDO);
+        return 'we **love**k summer days';
+      });
+    }
+  ]);
+
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
   ['one two\n\n*six ten*', 'one two\n\n*xsix ten*'],
@@ -1274,10 +1324,11 @@ if (ENGINE === 'chromium')
     ['summer days\n\n{lg|winter nights}', JAPANESE, 'ab'],
     ['**summer days**\n\n{lg|winter nights}', JAPANESE, ''],
     ['{lg|summer days}\n\nwinter nights', JAPANESE, ''],
+    ['{lg|summer days}\n\nwinter nights', JAPANESE, ['!', 'Backspace']],
     ['{lg|summer days}\n\nwinter nights', ['h', 'he', 'hey'], 'ab']
   ])
     CASES.push([
-      `undo after enter over a break and composing ${steps.at(-1)}${after && ` and ${after}`} shows only lines that were there in ${JSON.stringify(md)}`,
+      `undo after enter over a break and composing ${steps.at(-1)}${after.length > 0 ? ` and ${after}` : ''} shows only lines that were there in ${JSON.stringify(md)}`,
       async (browser, user) => {
         await edit(browser, user, false, md, async ({ page, caret }) => {
           const lines = () => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent).join('|'));
@@ -1287,7 +1338,7 @@ if (ENGINE === 'chromium')
           await (await compose(page, steps)).send('Input.insertText', { text: steps.at(-1) });
           shown.push(await lines());
           for (const letter of after) {
-            await page.keyboard.type(letter);
+            await page.keyboard.press(letter);
             shown.push(await lines());
           }
           for (const key of [...shown.map(() => UNDO), ...shown.map(() => REDO), ...shown.map(() => UNDO)]) {
@@ -1327,6 +1378,56 @@ const ENDS = {
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enterKey });
   }
 };
+const drawn = (el) => {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const runs = [];
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    const px = Math.round(parseFloat(getComputedStyle(t.parentElement).fontSize) * 10) / 10;
+    if (!t.length) continue;
+    if (runs.at(-1)?.[1] === px) runs.at(-1)[0] += t.data;
+    else runs.push([t.data, px]);
+  }
+  return runs.map(([words, px]) => `${words} ${px}`).join(', ');
+};
+const DELETED = ['{lg|moon stone}\n\nthe end', ['the', 1], 3, ['Backspace']];
+const BIG = ['*green wet*\n\n{xl|**river tea**}', ['river', 3], 11, []];
+for (const phone of [false, true])
+  for (const [what, [md, at, back, keys], from, pick, want, was, now] of [
+    ['two lines joined by a delete', DELETED, ['moon', 1], 0, '{lg|moon stonhe end}', 'moon ston 17.5, he end 14', 'moon stonhe end 17.5'],
+    ['a word of two lines joined by a delete', DELETED, ['end', 0], 3, '{lg|moon ston}he {lg|end}', 'moon ston 17.5, he end 14', 'moon ston 17.5, he  14, end 17.5'],
+    ...(ENGINE === 'chromium'
+      ? [
+          ['a line composed into a big bold one', BIG, ['tea', 1], 0, '{lg|*gr日本***er tea**}', 'gr日本 14, er tea 21', 'gr日本er tea 17.5'],
+          ['a word of a line composed into a big bold one', BIG, ['tea', 0], 3, '*gr日本***{xl|er} {2xl|tea}**', 'gr日本 14, er tea 21', 'gr日本 14, er  21, tea 28']
+        ]
+      : [])
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: the text size button over ${what} shows what visitors see`,
+      async (browser, user) => {
+        const html = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          const box = async (sizes, when) => {
+            const seen = (await page.locator(INK).evaluate(drawn)).replaceAll('\u00a0', ' ');
+            expect(seen === sizes, `${when} the box shows ${seen}`);
+          };
+          await caret(...at);
+          await pressAll(page, [...Array(back).fill('Shift+ArrowLeft'), ...keys]);
+          if (!keys.length) await commit(await compose(page), '日本');
+          await box(was, 'joined');
+          await caret(...from);
+          await pressAll(page, Array(pick).fill('Shift+ArrowRight'));
+          await page.locator(MORE).click();
+          await box(now, 'after the button');
+          if (ENGINE !== 'chromium') return want;
+          await page.keyboard.press(UNDO);
+          await box(was, 'after undo');
+          await page.keyboard.press(REDO);
+          await box(now, 'after redo');
+          return want;
+        });
+        expect(!/[*{}|]/.test(html), `the page has ${html}`);
+      }
+    ]);
 const composeOver = async (box, count, steps = JAPANESE, end = ENDS['a commit']) => {
   await over(box, 'two', count);
   const session = await compose(box.page, steps);
@@ -2093,6 +2194,8 @@ for (const [what, md, at, keys, want, html] of [
     }
   ]);
 
+const SLASHES = '¯\\_(ツ)_/¯ C:\\_old _/\\_ \\m/';
+const SLASHES_MD = '¯\\\\\\_(ツ)\\_/¯ C:\\\\\\_old \\_/\\\\\\_ \\m/';
 const pasteWords = (page, text) =>
   page.evaluate(
     ([where, words]) => {
@@ -2102,6 +2205,60 @@ const pasteWords = (page, text) =>
     },
     [INK, text]
   );
+const LATIN = ['a', 'an', 'and'];
+const pickLetter = (page, words) =>
+  page.locator(INK).evaluate((el, line) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode() && !walk.currentNode.data.includes(line));
+    const end = walk.currentNode.data.indexOf(line) + line.length;
+    getSelection().setBaseAndExtent(walk.currentNode, end - 1, walk.currentNode, end);
+  }, words);
+const wrote = (steps) => async (page) => commit(await compose(page, steps), steps.at(-1));
+const pasted = (words) => (page) => pasteWords(page, words);
+if (ENGINE === 'chromium')
+  for (const [what, md, at, before, letter, over, last] of [
+    ['日本 composed over a typed n', 'tea moon', 'moon', [' ', 'n'], 'moon n', wrote(JAPANESE), 'tea moon 日本'],
+    ['日本 composed over a typed k', 'tea moon', 'moon', [' ', 'k'], 'moon k', wrote(JAPANESE), 'tea moon 日本'],
+    ['한 composed over a typed ㅎ', 'tea moon', 'moon', [' ', 'ㅎ'], 'moon ㅎ', wrote(KOREAN), 'tea moon 한'],
+    ['and composed over a typed a', 'tea moon', 'moon', [' ', 'a'], 'moon a', wrote(LATIN), 'tea moon and'],
+    ['and composed over a large a', '{lg|tea moon}', 'moon', [' ', 'a'], 'moon a', wrote(LATIN), '{lg|tea moon and}'],
+    ['茶 composed over c after typed letters', 'vitamin c today', 'today', [' ', 'o', 'k'], 'vitamin c', wrote(['c', 'ch', 'cha', '茶']), 'vitamin 茶 today ok'],
+    ['日本 composed over n after a paste of two lines', 'tea n moon', 'moon', [pasted('\naa\nbb')], 'tea n', wrote(JAPANESE), 'tea 日本 moon\n\naa\n\nbb'],
+    ['日本 composed over n after two backspaces', 'tea n moon', 'moon', ['Backspace', 'Backspace'], 'tea n', wrote(JAPANESE), 'tea 日本 mo'],
+    ['日本 composed over n as the first edit', 'tea n moon', 'moon', [], 'tea n', wrote(JAPANESE), 'tea 日本 moon'],
+    ['日本 pasted over n after 日本 was composed', 'tea n moon', 'moon', [wrote(JAPANESE)], 'tea n', pasted('日本'), 'tea 日本 moon日本'],
+    ['日本 pasted over n where 日本 was composed and undone', 'tea n moon', 'moon', ['!', (page) => pickLetter(page, 'tea n'), wrote(JAPANESE), UNDO], 'tea n', pasted('日本'), 'tea 日本 moon!']
+  ])
+    CASES.push([
+      `undo of ${what} takes one step`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, md, async ({ page, caret }) => {
+          const seen = [plain(await wordsIn(page))];
+          const act = async (step) => {
+            if (step.length === 1 && typeof step === 'string') await page.keyboard.type(step);
+            else if (typeof step === 'string') await page.keyboard.press(step);
+            else await step(page);
+            await page.waitForTimeout(60);
+            return plain(await wordsIn(page));
+          };
+          await caret(at);
+          for (const step of before) seen.push(await act(step));
+          const kept = seen.at(-1);
+          await pickLetter(page, letter);
+          const done = await act(over);
+          expect(done !== kept, `nothing was written over ${letter}`);
+          for (let time = 0; time < 2; time += 1) {
+            const undone = await act(UNDO);
+            expect(undone === kept, `one undo shows ${undone}, not ${kept}`);
+            const further = await act(UNDO);
+            expect(seen.includes(further) && (seen[0] === kept || further !== kept), `the undo after it shows ${further}`);
+            for (let i = 0; i < before.length && plain(await wordsIn(page)) !== kept; i += 1) await act(REDO);
+            const again = await act(REDO);
+            expect(again === done, `redo shows ${again}, not ${done}`);
+          }
+          return last;
+        }))
+    ]);
 for (const [what, md, act, box, want, html] of [
   ...(ENGINE === 'chromium'
     ? [
@@ -2112,6 +2269,16 @@ for (const [what, md, act, box, want, html] of [
   ['__init__ typed', 'see', [' __init__ here'], 'see __init__ here', 'see \\_\\_init__ here', '<p>see __init__ here</p>'],
   ['pasted words between signs', 'see', [{ paste: ' _ok_ ~~no~~ *it* **bo** end' }], 'see _ok_ ~~no~~ *it* **bo** end', 'see \\_ok\\_ \\~\\~no\\~\\~ \\*it\\* \\*\\*bo\\*\\* end', '<p>see _ok_ ~~no~~ *it* **bo** end</p>'],
   ['a letter typed after underscores kept with a backslash', 'a \\_b\\_ see', ['s'], 'a _b_ sees', 'a \\_b\\_ sees', '<p>a _b_ sees</p>'],
+  ...['hello see', '**hello see**', '- hello see', '# hello see'].map((text) => {
+    const [, sign] = /^(\W*)/.exec(text);
+    const bold = sign === '**' || sign === '# ';
+    const [open, close] = bold ? ['<p><strong>', '</strong></p>'] : sign ? ['<ul><li>', '</li></ul>'] : ['<p>', '</p>'];
+    const [head, tail] = bold ? ['**', '**'] : [sign, ''];
+    return [`a shrug and a path pasted in ${text}`, text, [{ paste: ` ${SLASHES}` }], `hello see ${SLASHES}`, `${head}hello see ${SLASHES_MD}${tail}`, `${open}hello see ${SLASHES}${close}`];
+  }),
+  ['a letter typed after a shrug that is stored right', '¯\\\\\\_(ツ)_/¯ see', ['s'], '¯\\_(ツ)_/¯ sees', '¯\\\\\\_(ツ)_/¯ sees', '<p>¯\\_(ツ)_/¯ sees</p>'],
+  ['a face, a path and brackets typed', 'see', [' \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/'], 'see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/', 'see \\\\(^o^)/ C:\\\\-new\\\\_old \\\\[x\\\\] a\\\\-b \\o/', '<p>see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/</p>'],
+  ['a shrug typed', 'see', [' ¯\\_(ツ)_/¯'], 'see ¯\\(ツ)/¯', 'see ¯\\\\*(ツ)*/¯', '<p>see ¯\\<em>(ツ)</em>/¯</p>'],
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
   ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
 ])

@@ -145,6 +145,7 @@ test('blank blocks stay off the viewer page', () => {
   assert.equal(isBlank(blankBlock('image'), 0), true);
   assert.equal(blockWord(blankBlock('text', { md: '### hi there' })), 'text · hi there');
   assert.equal(blockWord(blankBlock('text', { md: '\\_\\_init__ and *this*' })), 'text · __init and this');
+  assert.equal(blockWord(blankBlock('text', { md: '¯\\\\\\_(ツ)\\_/¯ C:\\\\_old' })), 'text · ¯\\_(ツ)_/¯ C:\\old');
   assert.equal(kindWord('socials'), 'socials');
   assert.equal(kindWord('image'), 'media');
   assert.equal(blankBlock('image').kind, 'image');

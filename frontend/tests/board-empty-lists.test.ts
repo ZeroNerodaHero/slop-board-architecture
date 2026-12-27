@@ -8,7 +8,6 @@ const catalog = read('app/board/catalog.tsx')
 const board = read('app/board/BoardPage.tsx')
 const sidebar = read('app/board/ThreadSidebar.tsx')
 const stage = read('app/board/stage.tsx')
-const thread = read('app/board/ThreadPage.tsx')
 
 test('an empty board or a list with every thread hidden says so in every thread list', () => {
   assert.match(catalog, /total > 0 \? 'no threads match' : 'no threads yet'/)
@@ -23,9 +22,7 @@ test('a list that failed to load shows no empty line behind the error', () => {
   assert.match(board, /<BoardList list=\{list\} drawn=\{drawn\} color=\{color\} total=\{total\} \/>/)
 })
 
-test('the total reaches the catalog, the sidebar and the phone sheet', () => {
+test('the total reaches the catalog and the sidebar', () => {
   assert.match(sidebar, /<CatalogGrid id="board-catalog" list=\{list\} drawn=\{shown\} color=\{color\} total=\{total\} \/>/)
-  assert.equal(sidebar.match(/<ThreadSidebarList board=\{board\.slug\} list=\{list\} drawn=\{drawn\} total=\{total\}/g)?.length, 2)
-  assert.match(stage, /<Thread spec=\{board\} list=\{listOpen \? list : undefined\} total=\{total\}/)
-  assert.match(thread, /<ThreadListSheet board=\{spec\} list=\{list\} total=\{total\}/)
+  assert.equal(sidebar.match(/<ThreadSidebarList board=\{board\.slug\} list=\{list\} drawn=\{drawn\} total=\{total\}/g)?.length, 1)
 })

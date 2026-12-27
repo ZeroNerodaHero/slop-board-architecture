@@ -111,7 +111,7 @@ test('archive pages keep loading while the end is in view', () => {
 
 test('the thread page is the stage pane only', () => {
   assert.doesNotMatch(thread, /embedded|listOwn|PageFrame|BoardTitle|useThreads|<ThreadSidebar/)
-  assert.match(read('app/board/stage.tsx'), /<Thread spec=\{board\} list=/)
+  assert.match(read('app/board/stage.tsx'), /<Thread spec=\{board\} \/>/)
 })
 
 test('the board map counts its threads in words', () => {
@@ -284,11 +284,10 @@ test('pictures on a comment sit inside its box, above the typing line', () => {
   assert.match(thread, /tray && !closed && \['flex min-h-0 shrink flex-col', !phone && 'border-transparent'\]/)
 })
 
-test('thread page has a fixed-width layout-stable sidebar on desktop and a bottom sheet on phones', () => {
+test('thread page has a fixed-width layout-stable sidebar on desktop and a plain title at every width', () => {
   const stage = read('app/board/stage.tsx')
   assert.match(stage, /<ThreadSidebar/)
-  assert.match(thread, /<ThreadListSheet/)
-  assert.match(stage, /id="thread-list-open"/)
+  assert.match(stage, /subject=\{open \? <span className="block min-w-0 truncate text-lg font-semibold leading-none">\{subject && signPieces\(subject\)\}<\/span> : undefined\}/)
   assert.match(sidebar, /id="thread-sidebar"/)
   assert.match(sidebar, /LIST_W_MIN = 200/)
   assert.match(sidebar, /LIST_W_MAX = 480/)
@@ -321,8 +320,7 @@ test('thread page has a fixed-width layout-stable sidebar on desktop and a botto
   assert.match(compose, /text-textTertiary">: \{quoteWords/)
   assert.doesNotMatch(sidebar, /h-12 w-16/)
   assert.doesNotMatch(sidebar, /id="thread-sidebar-archive-toggle"/)
-  assert.match(sidebar, /SHEET_DIALOG/)
-  assert.match(sidebar, /open:flex/)
+  assert.doesNotMatch(sidebar, /<dialog|SHEET_DIALOG/)
 })
 
 test('a new thread goes to the slug the api made', () => {

@@ -222,8 +222,8 @@ else on the page stay.
 the header of an open thread has no search. the thread list beside it has one in its top row (`SideSearch`): the search button is left of
 the hidden words button, and pressed it becomes a field from the left edge up to that button, which does not move. it holds the
 words of the board, so a thread opened from a search has the list as it was on the board. the open thread always stays in the list.
-escape clears, then closes. the x closes. an empty field closes with a press elsewhere. in a window under 1024px the list is a
-sheet with its own field (`BoardSearchBox`), with the same words.
+escape clears, then closes. the x closes. an empty field closes with a press elsewhere. in a window under 1024px there is no
+list beside a thread, and the search is on the board.
 
 ## the bar
 

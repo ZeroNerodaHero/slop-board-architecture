@@ -45,13 +45,18 @@ interface Fake {
   holds?: unknown
   after?: boolean
   rows?: ReturnType<typeof box>[]
+  rowsVisible?: string
+  channel?: string
+  empty?: boolean
 }
-const element = ({ at, z = 'auto', visibility = 'visible', modal = false, holds, after = true, rows = [] }: Fake) => ({
+const element = ({ at, z = 'auto', visibility = 'visible', modal = false, holds, after = true, rows = [], rowsVisible = 'visible', channel = 'general', empty = rows.length === 0 }: Fake) => ({
   parentElement: null,
+  dataset: { channel },
   style: { zIndex: z, visibility },
   after,
   getBoundingClientRect: () => at,
-  querySelectorAll: () => rows.map((row) => ({ getBoundingClientRect: () => row })),
+  querySelectorAll: () => rows.map((row) => ({ style: { zIndex: 'auto', visibility: rowsVisible }, getBoundingClientRect: () => row })),
+  querySelector: () => (empty ? {} : null),
   contains: (other: unknown) => other === holds,
   closest: () => (modal ? {} : null),
   compareDocumentPosition: (other: { after: boolean }) => (other.after ? 4 : 2)
@@ -67,13 +72,37 @@ Object.assign(globalThis, {
 })
 const covered = (lines: Element_ | null, over: Element_[] = []) => {
   covers = over
-  return linesCovered(() => lines as unknown as HTMLElement | null)
+  return linesCovered(() => lines as unknown as HTMLElement | null, 'general')
 }
 const ALL = box(0, 0, 390, 844)
 
-test('lines nothing lies over, and lines not drawn, are not covered', () => {
+test('a chat with no line drawn yet is not on the screen', () => {
+  const rows = [box(8, 700, 382, 745)]
+  assert.equal(covered(null), true)
+  assert.equal(covered(element({ at: PHONE, empty: false })), true)
+  assert.equal(covered(element({ at: PHONE, rows, rowsVisible: 'hidden' })), true)
+  assert.equal(covered(element({ at: PHONE, rows })), false)
+})
+
+test('a chat drawn empty is on the screen', () => {
+  assert.equal(covered(element({ at: PHONE, empty: true })), false)
+  assert.equal(covered(element({ at: box(0, 900, 390, 1600), empty: true })), true)
+})
+
+test('the lines or the empty words of the chat before do not count for the next one', () => {
+  assert.equal(covered(element({ at: PHONE, rows: [box(8, 700, 382, 745)], channel: 'memes' })), true)
+  assert.equal(covered(element({ at: PHONE, empty: true, channel: 'memes' })), true)
+})
+
+test('a private chat is asked for its box alone, so lines not drawn yet are not covered', () => {
+  const at = (el: Element_ | null) => linesCovered(() => el as unknown as HTMLElement | null)
+  assert.equal(at(null), false)
+  assert.equal(at(element({ at: PHONE, empty: false })), false)
+  assert.equal(at(element({ at: box(0, 900, 390, 1600), empty: false })), true)
+})
+
+test('lines nothing lies over, and lines with no size, are not covered', () => {
   assert.equal(covered(element({ at: PHONE })), false)
-  assert.equal(covered(null, [element({ at: ALL })]), false)
   assert.equal(covered(element({ at: box(0, 0, 0, 0) }), [element({ at: ALL })]), false)
   assert.equal(covered(element({ at: box(0, 900, 0, 900) }), [element({ at: ALL })]), false)
 })

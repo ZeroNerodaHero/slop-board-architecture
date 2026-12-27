@@ -177,7 +177,7 @@
       "how": [
         "The newest is first, in two rows of five. Places without a thread are empty tiles, and in a low window the tiles are lower.",
         "Each picture has the name of its board. A thread without a picture shows the start of its text.",
-        "Rest the mouse on one to read its title and the start of its first comment, press it to open the thread. When you come back, the pictures are there at once.",
+        "Rest the mouse on one for a card that looks like a bulletin post, with the picture, the title and the start of its first comment. Press it to open the thread. When you come back, the pictures are there at once.",
         "It is the same list as in the search. Only you see it, and hidden boards and hidden words stay out."
       ],
       "also": [
@@ -199,7 +199,7 @@
       "pr": 2162,
       "how": [
         "Press the star to keep a thread, press it again to let it go. You need to be signed in, and you can keep 100.",
-        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The mouse on one shows its title and the start of its first comment. The star to take one off shows under the mouse.",
+        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The mouse on one shows a card with its picture, its title and the start of its first comment. The star to take one off shows under the mouse.",
         "On a phone the last 4 are above the recent threads when you open a search.",
         "They are the same on every device, and only you see them."
       ],
@@ -266,7 +266,7 @@
       "pr": 914,
       "how": [
         "Eight rows show at once, and you scroll inside the list for older ones, with no scroll bar.",
-        "Each row has the board, subject, text, a tiny picture and the age. Rest the mouse on one to read more of the post beside the list.",
+        "Each row has the board, subject, text, a tiny picture and the age. Rest the mouse on one to see the post beside the list, like on the bulletin, with up to three pictures.",
         "Press a row to go to that post in its thread. Posts with words you hide are left out.",
         "When you come back to the page or reload it, the last list is there at once and the new posts slide in."
       ],
@@ -665,7 +665,7 @@
         "Drag its edge to make it 200 to 480 pixels wide; the width is remembered.",
         "Wider sidebars show picture cards, then two or three columns.",
         "Rest the mouse on a card to read more of its text. The search button above the list turns into a field that makes the list shorter as you type.",
-        "On a narrower window the thread subject is a button that opens the same list."
+        "On a narrower window there is no list. The board's name before the thread subject goes back to the board."
       ],
       "also": [
         "thread list",
@@ -3427,7 +3427,7 @@
       "how": [
         "It knows # headings, lists, > quotes, **bold**, *italic*, __underline__, ~~strike~~ and [words](address).",
         "Your own html, scripts and styles do not work.",
-        "The limit is 10,000 characters for one text.",
+        "The limit is 10,000 characters for one text, and a backslash shows as you typed it.",
         "On a very full page only the longest texts end early, in three dots."
       ],
       "also": [
@@ -3513,7 +3513,7 @@
       "date": "2026-12-06",
       "pr": 547,
       "how": [
-        "It publishes what was on your screen when you pressed.",
+        "It publishes what was on your screen when you pressed. You can type somewhere else meanwhile, like in the friends search.",
         "The button says \"done\" when there is nothing new. A double tap on \"edit about\" never publishes, and one on \"done\" does not open the editor again.",
         "If it fails it says \"not published\" and why, or \"retry\", which saves and then publishes. Point at the reason to read all of it. If you left the page meanwhile, your own profile says so until you press ok.",
         "A page too long to show whole says \"too long\" by the button, and can still be published."
@@ -3867,7 +3867,7 @@
       "how": [
         "Opening the bell marks everything in it as read, on your other devices too.",
         "A chat that is open on your screen clears its own rows, on your other devices too, also after its channel was renamed.",
-        "A message stays unread until it was really shown to you."
+        "A message stays unread until it was really shown to you, also when you come back with the back button."
       ],
       "also": [
         "read",
@@ -4011,7 +4011,7 @@
       "pr": 914,
       "how": [
         "It only filters the list beside the thread. The search box next to the bell looks through the whole board.",
-        "On a narrower window the search is in the list that opens from the thread subject."
+        "On a narrower window there is no list beside the thread. Go back to the board to search it."
       ],
       "also": [
         "side search",
@@ -4113,13 +4113,14 @@
       "id": "phone-groups-search",
       "group": "search",
       "name": "search groups on a phone",
-      "what": "Finds a public group from the phone home page.",
+      "what": "Finds one of your groups or a public one from the phone home page.",
       "where": "home page on a phone, the groups tab, \"search groups\"",
       "link": "https://nodentity.xyz/?view=groups",
       "date": "2026-12-24",
       "pr": 1662,
       "how": [
-        "It looks in all public groups, not only the trending ones.",
+        "It looks in your groups, private ones too, and in all public groups.",
+        "Matches stand under \"yours\" and \"discover\".",
         "You can type up to 100 characters.",
         "It says \"no groups found\" when nothing fits."
       ],
@@ -4213,17 +4214,20 @@
       "id": "phone-groups-cards",
       "group": "phone",
       "name": "phone group cards",
-      "what": "Shows groups as cards with a join button.",
+      "what": "Shows your groups first, then groups you can join.",
       "where": "home page on a phone, \"groups\"",
       "date": "2026-12-23",
       "pr": 1430,
       "how": [
-        "Each card has the banner, the picture and how many members there are.",
+        "\"yours\" starts with \"create group\", then your favorites and your other groups. Private ones have a lock.",
+        "\"discover\" has the public groups you are not in, trending ones first.",
         "Pressing the card opens the group, and \"join\" is its own button.",
-        "A search box at the top finds groups by name."
+        "A joined card stays in its place and is under \"yours\" the next time."
       ],
       "also": [
         "trading cards",
+        "create group on a phone",
+        "discover",
         "group search",
         "trending groups"
       ]
@@ -7110,6 +7114,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "thread-title-list",
+      "name": "arrow beside the thread subject and its list window",
+      "what": "In a narrower window the subject of an open thread opened a window with the board's threads. The subject is plain text now, and the board's name before it goes back to the board.",
+      "date": "2026-12-26",
+      "pr": 2340
+    },
     {
       "id": "about-add-button",
       "name": "add button in the about editor on a phone",

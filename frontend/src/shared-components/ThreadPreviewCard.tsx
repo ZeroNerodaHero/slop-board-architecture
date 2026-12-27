@@ -1,40 +1,108 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 
-import { OpText } from '@/app/board/catalog';
-import { opLines } from '@/app/board/post-format';
+import { opLines } from '@/app/board/catalog';
+import { boardColor } from '@/app/board/data';
+import { knownCard, knownHue, type ThreadPlace } from '@/app/board/known-thread';
+import type { PostPicture } from '@/app/board/lead';
+import { Head, PictureRow, POST_BOX, POST_TITLE, POST_TITLE_SMALL, Words } from '@/app/home/bulletin-parts';
+import { whyPictureGone } from '@/infra/kept-pictures';
+import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { signPieces } from '@/shared-components/direction-marks';
-import { Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
+import { CARD_W, cardWidth, heightUnder, pictureHeight, PICTURES_MOST } from '@/shared-components/preview-size';
+import { PreviewPicture } from '@/shared-components/PreviewPicture';
+import { previewBound } from '@/shared-components/text-bound';
+import { Tooltip, TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
+import { cn } from '@/utils/cn';
 
 const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'] } satisfies Record<string, TooltipAt[]>;
+const LINES = 5;
 
-interface PreviewWords {
+type Place = keyof typeof SIDES;
+
+interface Preview {
+  thread: ThreadPlace;
+  no: number | null;
+  hue?: number;
+  replies?: number;
   title: string;
   text: string;
   most: number;
   quote?: string | null;
+  pictures: PostPicture[];
 }
 
-function PreviewBody({ title, text, most, quote }: PreviewWords) {
+function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElement | null {
+  if (!src) return null;
+  const small = thumbSrc(src, 160);
+  return [...tile.querySelectorAll('img')].find((img) => img.getAttribute('src') === small && img.complete && img.naturalWidth > 0) ?? null;
+}
+
+function roomAt(tile: HTMLElement, place: Place): { width: number; maxHeight: number } {
+  const { clientWidth, clientHeight } = document.documentElement;
+  const right = tile.firstElementChild?.getBoundingClientRect().right ?? 0;
+  if (place === 'beside') return { width: cardWidth(clientWidth - TIP_EDGE - TIP_GAP - right), maxHeight: clientHeight - 2 * TIP_EDGE };
+  const top = tile.closest('[data-tip-clip]')?.getBoundingClientRect().top ?? 0;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return { width: CARD_W, maxHeight: heightUnder(top, clientHeight, TIP_EDGE, rem) };
+}
+
+function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place }) {
+  const [room] = useState(() => roomAt(tile, place));
+  const [facts] = useState(() => {
+    const card = knownCard(thread);
+    const ink = hue ?? knownHue(thread.board);
+    return { opNum: no, board: thread.board, color: ink === undefined ? undefined : boardColor(ink), replies: card?.replies ?? replies, views: card?.views };
+  });
+  const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || (!whyPictureGone(src) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
+  const [height] = useState(() => (lead ? pictureHeight(shown.length, { width: lead.naturalWidth, height: lead.naturalHeight }, room.width - 18) : 0));
+  const bound = useMemo(() => previewBound(text), [text]);
+  const lines = opLines(bound.text, most).slice(0, LINES + 1);
   return (
-    <span data-preview="" className="flex flex-col gap-0.5 font-sans font-normal leading-[1.4] text-textSecondary">
-      {title && <span className="text-sm font-semibold leading-snug text-textPrimary">{signPieces(title)}</span>}
+    <span data-preview="" className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
+      <Head item={facts} />
+      {title && (
+        <span data-part="title" className={cn(POST_TITLE, POST_TITLE_SMALL)}>
+          {signPieces(title)}
+        </span>
+      )}
+      {shown.length > 0 && (
+        <span data-part="pictures" className="block min-h-0 shrink overflow-hidden" style={{ height }}>
+          <PictureRow count={shown.length} className="h-full">
+            {shown.map((picture, at) => (
+              <PreviewPicture
+                key={picture.src}
+                {...picture}
+                small={at === 0 ? lead : null}
+                mark={shown.length > 2 ? 'sm' : 'md'}
+                onLost={(src) => setShown((was) => was.filter((one) => one.src !== src))}
+              />
+            ))}
+          </PictureRow>
+        </span>
+      )}
       {quote && (
-        <span className="line-clamp-2 text-textTertiary">
+        <span data-part="quote" className="line-clamp-2 shrink-0 break-words text-textTertiary">
           <ClosedText text={`> ${quote}`} />
         </span>
       )}
-      <span className="line-clamp-5 empty:hidden">
-        <OpText text={text} most={most} />
-      </span>
+      {lines.length > 0 && (
+        <span data-part="words" className="line-clamp-5 shrink-0 whitespace-pre-wrap break-words text-textSecondary">
+          <Words lines={lines} breaks={bound.className} signs={bound.signs} />
+        </span>
+      )}
     </span>
   );
 }
 
-export function ThreadPreviewCard({ place, off = false, children, ...words }: PreviewWords & { place: keyof typeof SIDES; off?: boolean; children: ReactNode }) {
-  const filled = !off && (!!words.title || !!words.quote || opLines(words.text, words.most).length > 0);
+export function ThreadPreviewCard({ place, off = false, children, ...post }: Preview & { place: Place; off?: boolean; children: ReactNode }) {
+  const content = (tile: HTMLElement) => {
+    const lead = drawnPicture(tile, post.pictures[0]?.src);
+    if (!lead && !post.title && !post.quote && opLines(post.text, post.most).length === 0) return null;
+    return <PreviewBody {...post} lead={lead} tile={tile} place={place} />;
+  };
   return (
-    <Tooltip content={filled && <PreviewBody {...words} />} sides={SIDES[place]} alone className="max-w-72 whitespace-normal px-3 py-2 [overflow-wrap:anywhere]">
+    <Tooltip content={!off && content} sides={SIDES[place]} alone className="whitespace-normal border-0 p-0">
       {children}
     </Tooltip>
   );

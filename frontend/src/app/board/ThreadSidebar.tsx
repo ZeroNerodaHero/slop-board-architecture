@@ -1,10 +1,10 @@
-import { RiChat3Line, RiCloseLine, RiEyeLine, RiImageLine } from '@remixicon/react'
-import { memo, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { RiChat3Line, RiEyeLine, RiImageLine } from '@remixicon/react'
+import { memo, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 
 import { type BoardCards, type DrawnCard, useDrawnCards } from '@/app/board/board-search'
-import { BoardHead, BoardSearchBox, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
+import { BoardHead, CatalogGrid, NoThreads, OpText, opLines } from '@/app/board/catalog'
 import { useNow } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
@@ -12,8 +12,6 @@ import { HideWordsButton } from '@/app/board/prefs'
 import { SideSearch } from '@/app/board/side-search'
 import { FoundText } from '@/app/search/Marked'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { ICON_BUTTON } from '@/shared-components/Collapsible'
-import { focusOnOpen, SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet'
 import { signsIn } from '@/shared-components/about/sign-font'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -161,14 +159,12 @@ const ThreadRow = memo(function ThreadRow({
   active,
   variant,
   now,
-  words,
-  onPick
+  words
 }: DrawnCard & {
   board: string
   active: boolean
   variant: ListVariant
   now: number
-  onPick?: () => void
 }) {
   const [params] = useSearchParams()
   const list = params.get('list')
@@ -185,7 +181,6 @@ const ThreadRow = memo(function ThreadRow({
       <Link
         to={`/board/${board}/${card.slug}${keep}`}
         aria-current={active ? 'page' : undefined}
-        onClick={onPick ? () => queueMicrotask(onPick) : undefined}
         className={className}
       >
         {body}
@@ -307,8 +302,7 @@ function ThreadSidebarList({
   total,
   currentSlug,
   variant,
-  cols,
-  onPick
+  cols
 }: {
   board: string
   list: BoardCards
@@ -317,7 +311,6 @@ function ThreadSidebarList({
   currentSlug: string
   variant: ListVariant
   cols: 2 | 3
-  onPick?: () => void
 }) {
   const now = useNow()
   return (
@@ -334,7 +327,7 @@ function ThreadSidebarList({
       >
         {drawn.map(({ card, hidden, words }) => (
           <li key={card.slug} hidden={hidden} className={variant === 'd' ? 'border-b border-primaryStroke last:border-b-0' : undefined}>
-            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={words} onPick={onPick} />
+            <ThreadRow board={board} card={card} hidden={hidden} active={card.slug === currentSlug} variant={variant} now={now} words={words} />
           </li>
         ))}
       </ul>
@@ -395,7 +388,6 @@ function saveListWidth(w: number) {
 function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial: number) {
   const [band, setBand] = useState<Band>(() => bandAt(initial))
   const bandRef = useRef(band)
-  const applyRef = useRef<(width: number, sync: boolean) => void>(() => {})
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -409,7 +401,6 @@ function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial:
       if (sync) flushSync(() => setBand(next))
       else setBand(next)
     }
-    applyRef.current = apply
     let live = false
     apply(Math.round(el.offsetWidth), false)
     const ro = new ResizeObserver((entries) => {
@@ -422,11 +413,7 @@ function useMeasuredBand(ref: { readonly current: HTMLElement | null }, initial:
     live = true
     return () => ro.disconnect()
   }, [ref])
-  const measure = useCallback(() => {
-    const el = ref.current
-    if (el) applyRef.current(Math.round(el.offsetWidth), false)
-  }, [ref])
-  return [band, measure] as const
+  return band
 }
 
 function sideFloor(el: HTMLElement): number {
@@ -436,16 +423,6 @@ function sideFloor(el: HTMLElement): number {
   const body = el.querySelector('[data-side-body]')
   if (body instanceof HTMLElement && body.offsetHeight < floor + el.clientHeight) body.style.minHeight = `${Math.ceil(floor + el.clientHeight)}px`
   return floor
-}
-
-function Head({ board, count, color }: { board: string; count: number | string; color?: string }) {
-  return (
-    <div className="flex h-4 shrink-0 items-center gap-1 px-2 text-xs font-semibold text-textTertiary">
-      <span className="min-w-0 flex-1 truncate" style={color ? { color } : undefined}>
-        /{board}/ {count}
-      </span>
-    </div>
-  )
 }
 
 export function ThreadSidebar({
@@ -482,7 +459,7 @@ export function ThreadSidebar({
   const { drawn, near } = useSideCards(list, board.slug, catalog ? '' : currentSlug, navRef)
   const drag = useRef<{ id: number; now: number; stop: () => void } | null>(null)
   const manual = useManualVariant()
-  const [band] = useMeasuredBand(asideRef, width)
+  const band = useMeasuredBand(asideRef, width)
   const laid = layoutOf(manual, band)
   const color = boardColor(board.hue)
   const holdKey = `${laid.variant}-${laid.cols}-${width}`
@@ -745,111 +722,5 @@ export function ThreadSidebar({
       </Tooltip>
     )}
     </div>
-  )
-}
-
-export function ThreadListSheet({
-  board,
-  list,
-  total,
-  currentSlug,
-  loading = false,
-  onClose
-}: {
-  board: Board
-  list: BoardCards
-  total: number | null
-  loading?: boolean
-  currentSlug: string
-  onClose: () => void
-}) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null)
-  const navRef = useRef<HTMLElement | null>(null)
-  const pressedBackdrop = useRef(false)
-  const manual = useManualVariant()
-  const { drawn, near } = useSideCards(list, board.slug, currentSlug, navRef)
-  const [band, measureBand] = useMeasuredBand(dialogRef, storedListWidth())
-  const laid = layoutOf(manual, band)
-
-  useLayoutEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog || dialog.open) return
-    dialog.showModal()
-    measureBand()
-    focusOnOpen(dialog, '#thread-list-sheet-close')
-    return () => {
-      if (dialog.open) dialog.close()
-    }
-  }, [])
-
-  const centered = useRef<string | null>(null)
-  useLayoutEffect(() => {
-    const nav = navRef.current
-    if (!nav || nav.clientHeight < 2 || centered.current === currentSlug) return
-    const floor = sideFloor(nav)
-    const row = nav.querySelector('[aria-current="page"]')
-    if (!(row instanceof HTMLElement)) {
-      nav.scrollTop = floor
-      if (!loading) centered.current = currentSlug
-      return
-    }
-    centered.current = currentSlug
-    const paneTop = nav.getBoundingClientRect().top
-    const box = row.getBoundingClientRect()
-    const delta = box.top - paneTop - (nav.clientHeight - box.height) / 2
-    nav.scrollTop = Math.max(floor, Math.min(Math.max(floor, nav.scrollHeight - nav.clientHeight), nav.scrollTop + delta))
-  }, [currentSlug, list.cards.length, loading])
-
-  useSheetBack(onClose)
-
-  const close = () => dialogRef.current?.close()
-  const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
-    pressedBackdrop.current = e.target === e.currentTarget
-  }
-  const onClick = (e: MouseEvent<HTMLDialogElement>) => {
-    if (pressedBackdrop.current && e.target === e.currentTarget) close()
-  }
-
-  return (
-    <dialog
-      ref={dialogRef}
-      id="thread-list-sheet"
-      data-sheet=""
-      aria-labelledby="thread-list-sheet-title"
-      onPointerDown={onPointerDown}
-      onClick={onClick}
-      onClose={onClose}
-      className={cn(
-        'm-auto hidden max-h-[min(560px,calc(100dvh-3rem))] w-[min(420px,calc(100vw-3rem))] flex-col overflow-hidden border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 open:flex md:rounded-panel',
-        SHEET_DIALOG,
-        'max-md:max-h-[min(78dvh,calc(var(--vvh,100dvh)-24px))] max-md:overflow-hidden'
-      )}
-    >
-      <SheetGrab onDismiss={close} />
-      <div className="relative flex shrink-0 items-center justify-between gap-3">
-        <h2 id="thread-list-sheet-title" className="sr-only">
-          /{board.slug}/
-        </h2>
-        <Head board={board.slug} count={loading ? '' : list.cards.length} />
-        <button id="thread-list-sheet-close" type="button" aria-label="close" onClick={close} className={cn(ICON_BUTTON, SHEET_CLOSE, 'shrink-0')}>
-          <RiCloseLine size={14} aria-hidden />
-        </button>
-      </div>
-      <nav ref={navRef} aria-label="threads" onScroll={near} className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div data-side-body>
-          <BoardHead board={board} spin={false} />
-          <div data-list-start>
-            <div className="sticky top-0 z-30 flex bg-backgroundSecondary pb-2">
-              <BoardSearchBox board={board.slug} id="thread-list-sheet-search" />
-            </div>
-            {loading ? (
-              <SideBones />
-            ) : (
-              <ThreadSidebarList board={board.slug} list={list} drawn={drawn} total={total} currentSlug={currentSlug} variant={laid.variant} cols={laid.cols} onPick={close} />
-            )}
-          </div>
-        </div>
-      </nav>
-    </dialog>
   )
 }

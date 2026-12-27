@@ -98,6 +98,7 @@ async function visitor(browser, { width = 1440, height = 900, shape = 'bubble', 
     const thread = /^\/api\/boards\/([^/]+)\/threads\/([^/]+)$/.exec(p);
     if (thread) return json({ board: boards.find((one) => one.slug === thread[1]), thread: { subject: thread[2], archived: false, closed: false, posts: [{ id: 100, text: 'hello', at: NOW - HOUR, op: true, images: [], audio: null, file: null, reply: null }], hasMoreAfter: false } });
     if (p === '/api/groups/trending') return json({ updated_at: 1765000000, groups });
+    if (p === '/api/explore') return json({ yours: me ? groups.filter((group) => group.mine) : [], discover: groups.filter((group) => !me || !group.mine), groups_per_owner: 2 });
     if (p === '/api/news') return json({ posts: news });
     if (p === '/api/feed') return json({ posts });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
