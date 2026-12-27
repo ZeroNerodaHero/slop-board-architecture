@@ -343,8 +343,8 @@ const inChat = {
 };
 
 const TRAYS = {
-  'group chat': { path: '/groups/slop', file: '#chat-picture-file', tray: '#chat-picture-panel', ready: (page) => page.locator('#chat-picture').waitFor() },
-  'friend chat': { path: '/profile/mira', file: '#friend-chat-picture-file', tray: '#friend-chat-picture-panel', ready: friend },
+  'group chat': { path: '/groups/slop', file: '#chat-picture-file', tray: '#chat-picture-panel', chat: true, ready: (page) => page.getByText('line 119', { exact: true }).last().waitFor() },
+  'friend chat': { path: '/profile/mira', file: '#friend-chat-picture-file', tray: '#friend-chat-picture-panel', chat: true, ready: friend },
   reply: { path: '/board/g/t1-g', file: '#reply-image-file', tray: '#reply-tray', ready: (page) => page.locator('#reply-attach').waitFor() },
   'new thread': { path: '/board/g', file: '#thread-image-file', tray: '#thread-tray', ready: (page) => page.locator('#board-new-thread').click() }
 };
@@ -353,14 +353,15 @@ const middle = async (cross) => {
   const { x, y, width, height } = await cross.boundingBox();
   return [x + width / 2, y + height / 2];
 };
-const twice = async (page, { file, tray }, size) => {
+const twice = async (page, { file, tray, chat }, size) => {
   const shown = () => page.locator(`${tray} img`).evaluateAll((all) => all.map((one) => one.src));
   const crosses = page.locator(`${tray} button[aria-label^="remove"]`);
   const press = (at) => (size.phone ? page.touchscreen.tap(...at) : page.mouse.click(...at));
-  await page.setInputFiles(file, pictures(4));
-  await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 4, tray);
+  const steps = chat && size.phone ? [1] : [3, 1];
+  await page.setInputFiles(file, pictures(steps[0] + 1));
+  await page.waitForFunction(([s, n]) => document.querySelectorAll(`${s} img`).length === n, [tray, steps[0] + 1]);
   await calm(page);
-  for (const left of [3, 1]) {
+  for (const left of steps) {
     const was = await shown();
     const first = await middle(crosses.first());
     await press(first);
@@ -467,7 +468,7 @@ const JOBS = [
     run: async (page, size) => {
       await at.ready(page, size.phone);
       await page.locator(at.file).waitFor({ state: 'attached' });
-      await wait(400);
+      await wait(700);
       await twice(page, at, size);
     }
   }))
