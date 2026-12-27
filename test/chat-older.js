@@ -49,23 +49,23 @@ const ANN = '11111111-1111-4111-8111-111111111111';
 const BEN = '22222222-2222-4222-8222-222222222222';
 const SHIELD = '33333333-3333-4333-8333-333333333333';
 const GENERAL = '44444444-4444-4444-8444-444444444444';
+const ZERO_KEYS = 'barely float industry interest innocent fragile soon flash afraid document ride cheap';
 
-async function seals(context, count) {
+async function seals(context, count, words) {
   const page = await context.newPage();
   await page.goto(`${BASE}/sealing.html`);
   const made = await page.evaluate(
-    async ([ANN, BEN, SHIELD, GENERAL, count, words]) => {
+    async ([ANN, BEN, SHIELD, GENERAL, count, words, given]) => {
       const load = (name) => import(`/src/infra/shield/${name}.ts`);
       const [{ sealGroup }, { epochWire, wrapWire }, { createEpoch, wrapTo }, { textInner }, { derive, publicOf, toWire }, { newPhrase }, { rawSigner }] = await Promise.all(
         ['envelope', 'group-check', 'group-keys', 'inner', 'keys', 'phrase', 'primitives'].map(load)
       );
-      const person = (id) => {
-        const phrase = newPhrase();
+      const person = (id, phrase = newPhrase()) => {
         const keys = derive(phrase, id);
         const pub = publicOf(keys, id, 1);
         return { phrase, signer: rawSigner(keys, id), pub, wire: toWire(pub) };
       };
-      const [ann, ben] = [person(ANN), person(BEN)];
+      const [ann, ben] = [person(ANN, given), person(BEN)];
       const { K, epoch } = await createEpoch(ben.signer, SHIELD, 1, 'create', [ANN, BEN], null);
       const lines = [];
       for (let n = 1; n <= count; n++) {
@@ -75,13 +75,13 @@ async function seals(context, count) {
       }
       return { phrase: ann.phrase, lines, keys: [ann.wire, ben.wire], epoch: epochWire(epoch), wrap: wrapWire(await wrapTo(ben.signer, ann.pub, SHIELD, 1, K)) };
     },
-    [ANN, BEN, SHIELD, GENERAL, count, WORDS]
+    [ANN, BEN, SHIELD, GENERAL, count, WORDS, words]
   );
   await page.close();
   return made;
 }
 
-async function openSealed(browser, view, mobile, count) {
+async function openSealed(browser, view, mobile, count, words) {
   const net = { older: [], gate: null, socket: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
   await context.addInitScript((view) => {
@@ -96,7 +96,7 @@ async function openSealed(browser, view, mobile, count) {
     (route) => route.fulfill({ status: 404, body: '' })
   );
   await context.route(`${BASE}/sealing.html`, (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>sealing</title>' }));
-  const { phrase, lines, keys, epoch, wrap } = await seals(context, count);
+  const { phrase, lines, keys, epoch, wrap } = await seals(context, count, words);
   const members = ['ann', 'ben'].map((name, i) => ({ name, id: [ANN, BEN][i], kid: keys[i].kid }));
   const answers = {
     '/api/me': { id: ANN, name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
@@ -1905,6 +1905,16 @@ const REACH = {
   }
 };
 
+const ZERO = {
+  'an account whose private keys begin with a zero opens its encrypted chat': async ({ page, phrase }) => {
+    await unlocks(page, phrase);
+    const { rows } = await look(page);
+    const texts = await page.locator('#chat-lines [data-id]').allInnerTexts();
+    expect(texts.length > 0 && texts.every((text, i) => text.includes(`${WORDS[numberOf(rows[i].id) % 8]} ${numberOf(rows[i].id)}`)), `the lines read ${texts.slice(-3).join(' | ')}`);
+    return `${texts.length} lines read`;
+  }
+};
+
 const SEALED = {
   'encrypted lines with link previews that open above the line being read do not move it': async ({ page, phrase }) => {
     await wheelUntil(page, atLine(page, 150));
@@ -2009,7 +2019,8 @@ const FAR = {
     [LOW, 262],
     [REACH, 262],
     [FAR, 160, false, true],
-    [SEALED, 260]
+    [SEALED, 260],
+    [ZERO, 20]
   ])
     for (const [name, run] of Object.entries(cases))
       for (const [view, mobile] of [
@@ -2023,7 +2034,7 @@ const FAR = {
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = cases === SEALED ? await openSealed(browser, view, mobile, count) : await open(browser, view, mobile, count, hasty, far);
+            const opened = cases === SEALED || cases === ZERO ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, far);
             try {
               return await run(opened);
             } finally {
