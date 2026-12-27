@@ -45,7 +45,7 @@ the backend's udp 7883 the same way they would from its own pages.
 
 ## `frontend/publish-pages.sh`
 
-- Publish the build in /dist into /srv, the volume caddy serves, so a page loaded mid-deploy never meets a half-written index.html or one that points at js that is not there yet: 1. copy the build into a temp dir on the same volume, so every step below is a rename, never a write caddy could read halfway through 2. rename everything but index.html into place. assets carry a hash in the name, so these are new files; the old build's stay for whoever is on it 3. rename index.html over the old one. rename is atomic: old page or new page 4. then remove what the new build no longer has (at `set -e`)
+- Publish the build in /dist into /srv, the volume caddy serves, so a page loaded mid-deploy never meets a half-written index.html or one that points at js that is not there yet: 1. copy the build into a temp dir on the same volume, so every step below is a rename, never a write caddy could read halfway through 2. rename everything but index.html into place, assets first, a folder at a time. assets carry a hash in the name, so these are new files; the old build's stay for whoever is on it 3. rename index.html over the old one. rename is atomic: old page or new page 4. then remove what the new build no longer has: assets that none of the last 20 releases in `.releases` lists, and other files this build lacks. one awk reads the lists once, so the number of programs started doesn't grow with the files kept; one grep per file made this step 96% of a publish. lists that name no asset remove none (at `set -e`)
 
 ## `frontend/scripts/no-box-shadow.sh`
 
