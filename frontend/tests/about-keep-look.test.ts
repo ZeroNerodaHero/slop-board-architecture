@@ -70,12 +70,13 @@ test('a break before the word makes the next one a step of its own', () => {
 
 const LINK = 'https://x.example/a';
 
-function linkBefore(drawn: string, word: string, offset = 0): boolean {
+function linkBefore(drawn: string, word: string, offset = 0, end = offset, last = word): boolean {
   open('green');
   box().innerHTML = drawn;
   const root = box() as unknown as HTMLElement;
   const at = texts(root).find((node) => node.textContent === word)!;
-  window.getSelection()!.collapse(at, offset);
+  const to = texts(root).find((node) => node.textContent === last)!;
+  window.getSelection()!.setBaseAndExtent(at, offset, to, end);
   return markedLink(root) !== null;
 }
 
@@ -93,6 +94,19 @@ for (const [what, drawn, word, found, offset = 0] of [
   ['a bold word', '<p>day<br><strong>green</strong></p>', 'green', false]
 ] as const)
   test(`${what} ${found ? 'needs' : 'does not need'} its address taken off for enter`, () => assert.equal(linkBefore(drawn, word, offset), found));
+
+for (const [what, drawn, found, end, last = 'green'] of [
+  ['the first letters of a bold link after a break', `<p>day<br><a href="${LINK}"><strong>green</strong></a></p>`, true, 2],
+  ['the first letters of an italic link after a break', `<p>day<br><a href="${LINK}"><em>green</em></a></p>`, true, 2],
+  ['the plain first letters of a link with a bold word later', `<p>day<br><a href="${LINK}">green<strong>tea</strong></a></p>`, true, 2],
+  ['the bold first word of a link', `<p>day<br><a href="${LINK}"><strong>green</strong>tea</a></p>`, false, 5],
+  ['a whole bold link', `<p>day<br><a href="${LINK}"><strong>green</strong></a> tea</p>`, false, 5],
+  ['a bold link and the word behind it', `<p>day<br><a href="${LINK}"><strong>green</strong></a>tea</p>`, false, 2, 'tea'],
+  ['the first letters of a bold link with no break before it', `<p>day <a href="${LINK}"><strong>green</strong></a></p>`, false, 2],
+  ['the first letters of a plain link', `<p>day<br><a href="${LINK}">green</a></p>`, false, 2],
+  ['the first letters of a bold word', '<p>day<br><strong>green</strong></p>', false, 2]
+] as const)
+  test(`enter over ${what} ${found ? 'needs' : 'does not need'} the address taken off`, () => assert.equal(linkBefore(drawn, 'green', 0, end, last), found));
 
 test('enter before a bold link runs without its address and gives it back before the save', () => {
   open(`day [**green**](${LINK}) now`);

@@ -751,7 +751,7 @@ export function RichText({
       }
       const cut = fitText(el, spot, data);
       if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
-      const link = over && cut && e.inputType === 'insertParagraph' ? markedLink(el) : null;
+      const link = over && cut && e.inputType === 'insertParagraph' && (inChromium() || spotIn(el)?.collapsed) ? markedLink(el) : null;
       if (link) {
         e.preventDefault();
         whole(() => enterAtLink(el, link));

@@ -382,13 +382,21 @@ export function looksNew(root: HTMLElement): boolean {
 
 export function markedLink(root: HTMLElement): HTMLElement | null {
   const at = spotIn(root)?.cloneRange();
-  if (!at?.collapsed) return null;
+  if (!at) return null;
+  const end = at.cloneRange();
+  end.collapse(false);
   toText(at);
   const word = at.startContainer;
   const link = closest(word, 'a[href]', root);
   const line = lineAt(root, word);
   if (!(word instanceof Text) || !link || !line || partOf(link, at, true).textContent) return null;
-  if (!ARMED.some(([, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, link))) return null;
+  if (at.collapsed) {
+    if (!ARMED.some(([, , tags, style]) => closest(word, `${tags},[style*="${style}"]`, link))) return null;
+  } else {
+    if (!link.contains(end.startContainer)) return null;
+    const left = boxed(partOf(link, end, false));
+    if (!ARMED.some(([, , tags, style]) => [...left.querySelectorAll(`${tags},[style*="${style}"]`)].some((el) => el.textContent))) return null;
+  }
   return /\r[ \n\u200b]*$/.test(rowsOf(boxed(partOf(line, at, true)), '\r')) ? link : null;
 }
 
