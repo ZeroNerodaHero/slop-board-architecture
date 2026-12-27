@@ -49,14 +49,15 @@ function Sheet({ up, take }: { up: boolean; take: Take }) {
 }
 const take: Take = (hook) => void (keeps = hook);
 const draw = (up: boolean) => flushSync(() => root.render(createElement(Sheet, { up, take })));
-const tell = (type: string, about: object = {}) => {
+const tell = (type: string, about: object = {}, at = now) => {
   const e = Object.assign(new Event(type, { cancelable: true }), about);
+  Object.defineProperty(e, 'timeStamp', { value: at });
   Object.defineProperty(e, 'target', { value: new Box() });
   heard.dispatchEvent(e);
   return e.defaultPrevented;
 };
-const down = () => tell('pointerdown', { clientX: 190, clientY: 90 });
-const enter = () => tell('keydown', { key: 'Enter', repeat: false });
+const down = (at = now) => tell('pointerdown', { clientX: 190, clientY: 90 }, at);
+const enter = (at = now) => tell('keydown', { key: 'Enter', repeat: false }, at);
 const ignoredTap = () => {
   now += 100;
   down();
@@ -93,3 +94,40 @@ for (const end of ['click', 'pointercancel']) {
     assert.equal(keeps('press'), false);
   });
 }
+
+const shownAgain = () => {
+  draw(false);
+  now += 5000;
+  const pressed = now;
+  down(pressed);
+  tell('click');
+  now += 60;
+  draw(true);
+  return pressed;
+};
+
+test('a double tap the page hears late is still a double tap', () => {
+  const pressed = shownAgain();
+  now += 900;
+  down(pressed + 250);
+  assert.equal(keeps('press'), true);
+});
+
+test('two slow taps the page hears at once count', () => {
+  const pressed = shownAgain();
+  now = pressed + 5000;
+  down(pressed + 4000);
+  assert.equal(keeps('press'), false);
+});
+
+test('a press made before the sheet stood does not count, however late the page hears it', () => {
+  draw(false);
+  now += 5000;
+  const pressed = now;
+  now += 700;
+  draw(true);
+  now += 40;
+  assert.equal(enter(pressed), true);
+  down(pressed + 10);
+  assert.equal(keeps('press'), true);
+});

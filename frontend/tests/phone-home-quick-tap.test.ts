@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { afterEach, test } from 'node:test'
+import { afterEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -271,6 +271,31 @@ test('without a tap the address follows the page once it settles, in the same pl
   await pass(SETTLED_MS)
   assert.equal(address(), '/')
   assert.equal(entries.length, 1)
+})
+
+for (const between of [0.8, 1, 1.8, 2, 2.2]) {
+  test(`a slide that hangs at ${between} pages still ends on the tapped one`, async () => {
+    const home = await openHome()
+    const pages = home.find('home-pages')!
+    pages.scrollTo({ left: between * WIDE })
+    mock.timers.tick(200)
+    pages.scrollTo({ left: 3 * WIDE })
+    await pass(SETTLED_MS)
+    assert.equal(home.shown(), 3)
+    assert.equal(address(), '/?view=profile')
+    assert.equal(entries.length, 1)
+  })
+}
+
+test('the address waits for a page that is held between two', async () => {
+  const home = await openHome()
+  const pages = home.find('home-pages')!
+  pages.scrollTo({ left: 1.6 * WIDE })
+  await pass(SETTLED_MS)
+  assert.equal(address(), '/')
+  pages.scrollTo({ left: 2 * WIDE })
+  await pass(SETTLED_MS)
+  assert.equal(address(), '/?view=groups')
 })
 
 test('the profile is asked for from the groups page on, and stays', async () => {

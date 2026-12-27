@@ -51,6 +51,12 @@ const watchPage = ({ tab }) =>
   });
 const seenWords = ({ tab }) => tab.evaluate(() => (window.sameTab ? window.seenWords : ['the page was loaded again']));
 
+const closesByOk = async (at) => {
+  await at.press('#about-unsent-notice-ok');
+  await notice(at).waitFor({ state: 'detached', timeout: 1000 });
+  await until(() => at.tab.evaluate(() => !history.state?.mobileSheet), 'the step back of the notice');
+};
+
 const refusedAway = (how, why) => async (at) => {
   at.api.publish = how;
   const answer = await pressAndLeave(at);
@@ -60,8 +66,7 @@ const refusedAway = (how, why) => async (at) => {
   await saysWhy(at, why);
   await at.shot(at.tab, 'notice');
   await oldOnly(at);
-  await at.press('#about-unsent-notice-ok');
-  await notice(at).waitFor({ state: 'detached' });
+  await closesByOk(at);
   await leave(at);
   await back(at);
   await saysNothing(at, 'after it was closed');
@@ -74,7 +79,7 @@ const spotOf = async ({ tab }, selector) => {
 };
 const pressAt = async ({ tab, phone }, spot, clickCount = 1) => {
   if (phone) return tab.touchscreen.tap(...spot);
-  await tab.mouse.move(...spot);
+  if (clickCount === 1) await tab.mouse.move(...spot);
   await tab.mouse.down({ clickCount });
   await tab.mouse.up({ clickCount });
 };
@@ -88,9 +93,35 @@ const staysUp = async (at, when) => {
   expect(await notice(at).count(), `${when}: the notice is gone`);
   await saysWhy(at, /down for a moment/);
 };
-const closesByOk = async (at) => {
-  await at.press('#about-unsent-notice-ok');
-  await notice(at).waitFor({ state: 'detached', timeout: 1000 });
+const hearPresses = ({ tab }, late) =>
+  tab.evaluate((ms) => {
+    window.pressTimes = [];
+    window.hearPress ??= addEventListener('pointerdown', (e) => window.pressTimes.push(e.timeStamp), { capture: true }) ?? true;
+    const look = () => {
+      if (!document.querySelector('#about-unsent-notice[open]')) return requestAnimationFrame(look);
+      for (const end = performance.now() + ms; performance.now() < end; );
+    };
+    if (ms) look();
+  }, late);
+const pressTwice = async (at, gap, late = 0) => {
+  for (let tries = 0; tries < 5; tries += 1) {
+    await refusedOnWayBack(at);
+    const spot = await spotOf(at, wayBack(at));
+    await hearPresses(at, late);
+    const start = Date.now();
+    const first = pressAt(at, spot);
+    await wait(gap - (Date.now() - start));
+    await Promise.all([first, pressAt(at, spot, 2)]);
+    await wait(late);
+    const [one, two] = await at.tab.evaluate(() => window.pressTimes);
+    if (two - one < 490) {
+      await staysUp(at, `pressed twice, ${Math.round(two - one)} ms${late ? `, heard ${late} ms late` : ''}`);
+      return closesByOk(at);
+    }
+    await wait(700);
+    if (await notice(at).count()) await closesByOk(at);
+  }
+  throw new Error(`no two presses landed ${gap} ms apart`);
 };
 const refusedOnWayBack = async (at) => {
   if (!(await at.tab.locator('#about-edit').count())) await back(at);
@@ -116,7 +147,7 @@ const loginAs = async (at, who, path) => {
 };
 const keptFromBefore = async (at) => {
   Object.assign(at.api, { live: at.api.draft, draft: null, version: 'publicversion-1' });
-  await at.tab.reload();
+  await at.reload();
   await at.tab.locator('#about-edit:not([disabled])').waitFor();
   await wait(500);
   expect(!(await dot(at)), 'a dot before anything was typed');
@@ -219,7 +250,7 @@ runAll({
   'words the server never had: the dot shows after a reload, until they are published': async (at) => {
     await keptFromBefore(at);
     await go(at.tab, '/profile/ann');
-    await at.tab.reload();
+    await at.reload();
     await at.tab.locator('#about-edit:not([disabled])').waitFor();
     await until(() => dot(at), 'the dot');
     await at.shot(at.tab, 'dot');
@@ -232,7 +263,7 @@ runAll({
     await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
     await wait(700);
     expect(!(await dot(at)), 'the dot stays after the publish');
-    await at.tab.reload();
+    await at.reload();
     await at.tab.locator('#about-edit:not([disabled])').waitFor();
     await wait(1000);
     expect(!(await dot(at)), 'the dot is back after a reload');
@@ -258,23 +289,17 @@ runAll({
     await saysNothing(at, 'on another page');
     await back(at);
     await saysWhy(at, /down for a moment/);
-    await at.press('#about-unsent-notice-ok');
-    await notice(at).waitFor({ state: 'detached' });
+    await closesByOk(at);
     await leave(at);
     await back(at);
     await saysNothing(at, 'after it was closed');
   },
   'refused while away: the second press of a double press on the way back leaves the notice up': async (at) => {
-    for (const gap of [120, 250, 400]) {
-      await refusedOnWayBack(at);
-      const spot = await spotOf(at, wayBack(at));
-      const start = Date.now();
-      await pressAt(at, spot);
-      await wait(gap - (Date.now() - start));
-      await pressAt(at, spot, 2);
-      await staysUp(at, `pressed twice, ${gap} ms`);
-      await closesByOk(at);
-    }
+    for (const gap of [120, 250, 400]) await pressTwice(at, gap);
+  },
+  'refused while away: a double press leaves the notice up on a page that hears it late': async (at) => {
+    if (at.tab.context().browser().browserType().name() === 'webkit') return;
+    for (const gap of [250, 400]) await pressTwice(at, gap, 700);
   },
   'refused while away: a press beside the notice as it comes up leaves it up, ok closes it at once': async (at) => {
     for (const ms of [0, 120, 300]) {
@@ -334,8 +359,7 @@ runAll({
     await saysNothing(at, 'on the tab beside it again');
     await flip('#home-tab-3');
     await saysWhy(at, /down for a moment/);
-    await at.press('#about-unsent-notice-ok');
-    await notice(at).waitFor({ state: 'detached' });
+    await closesByOk(at);
   },
   'refused while away: the editor says why when it opens first': async (at) => {
     at.api.publish = 'down';

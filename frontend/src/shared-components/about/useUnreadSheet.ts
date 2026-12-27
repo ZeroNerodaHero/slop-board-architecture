@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
+import { pressTime } from '@/infra/double-press';
 import { pressBefore, pressUnderWay } from '@/infra/press-before';
 import { PressRow, SAME_PRESS_MS } from '@/infra/press-row';
 import { sinceBack } from '@/infra/sheet-back';
@@ -23,13 +24,13 @@ export function useUnreadSheet(id: string, watching: boolean, up: boolean): (by:
   useLayoutEffect(() => {
     if (!watching) return;
     const onPointer = (e: PointerEvent) => {
-      early.current = row.tap(performance.now(), e.clientX, e.clientY, e.target instanceof Element && e.target.id === id);
+      early.current = row.tap(pressTime(e), e.clientX, e.clientY, e.target instanceof Element && e.target.id === id);
     };
     const keepFocus = (e: MouseEvent) => {
       if (early.current) e.preventDefault();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (row.key(performance.now(), e.key, e.repeat)) e.preventDefault();
+      if (row.key(pressTime(e), e.key, e.repeat)) e.preventDefault();
     };
     const ended = () => {
       early.current = false;

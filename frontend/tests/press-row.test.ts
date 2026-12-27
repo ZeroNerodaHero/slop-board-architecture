@@ -27,6 +27,11 @@ test('a tap somewhere else on the sheet counts at once', () => assert.equal(byTa
 
 test('another key counts at once', () => assert.equal(byKey('Escape').key(1060, 'Enter', false), false));
 
+test('a press that began before the sheet stood does not count, wherever it is', () => {
+  assert.equal(byTap().tap(1029, ...OK, false), true);
+  assert.equal(byKey('Escape').key(1029, 'Enter', false), true);
+});
+
 test('a row of taps belongs to its first until half a second goes by without one', () => {
   const row = byTap();
   for (const at of [1300, 1600, 1900, 2200]) assert.equal(row.tap(at, ...X, true), true);

@@ -25,6 +25,7 @@ import { cn } from '@/utils/cn'
 import { HIDE_BARS } from '@/utils/hide-bars'
 
 const SETTLE_MS = 140
+const REST_PART = 0.02
 const WORD_PAD = 5
 const EDITOR_WAIT_MS = 4000
 const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
@@ -91,11 +92,18 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
       void navigate(homePath(here.current), { replace: true, preventScrollReset: true })
     }
     settleNow.current = settle
+    const settleAtRest = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        const rests = Math.abs(el.scrollLeft / (el.clientWidth || 1) - here.current) < REST_PART
+        if (rests) settle()
+        else settleAtRest()
+      }, SETTLE_MS)
+    }
     const onScroll = () => {
       if (width === el.clientWidth) draw()
       else measure()
-      window.clearTimeout(timer)
-      timer = window.setTimeout(settle, SETTLE_MS)
+      settleAtRest()
     }
     const onClick = (e: MouseEvent) => {
       if ((e.target as Element).closest('a')) settle()
@@ -130,6 +138,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
   }, [pages, tabs, bar, fill, navigate])
 
   useEffect(() => {
+    if (settled.current === asked) return
     settled.current = asked
     if (asked !== here.current) slide(pages.current, asked)
   }, [asked, pages])
