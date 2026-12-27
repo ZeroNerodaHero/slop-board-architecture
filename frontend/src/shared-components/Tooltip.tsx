@@ -223,8 +223,10 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       const [x, y] = spot(tried.find(room) ?? tried[0] ?? at);
       const clip = sides ? wrapper.current?.closest('[data-tip-clip]')?.getBoundingClientRect() : null;
       el.style.visibility = clip && (box.bottom <= clip.top + 1 || box.top >= clip.bottom - 1) ? 'hidden' : '';
-      el.style.left = `${Math.max(EDGE, Math.min(x, vw - w - EDGE))}px`;
-      el.style.top = `${Math.max(EDGE, Math.min(y, vh - h - EDGE))}px`;
+      const top = Math.max(EDGE, Math.min(y, vh - h - EDGE));
+      const left = clip && top < clip.top && y >= clip.top && x < clip.right ? clip.right + GAP : x;
+      el.style.left = `${Math.max(EDGE, Math.min(left, vw - w - EDGE))}px`;
+      el.style.top = `${top}px`;
     };
     place();
     const grew = new ResizeObserver(place);

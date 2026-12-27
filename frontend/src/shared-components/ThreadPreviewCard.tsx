@@ -9,7 +9,7 @@ import { whyPictureGone } from '@/infra/kept-pictures';
 import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { signPieces } from '@/shared-components/direction-marks';
-import { CARD_W, cardWidth, pictureHeight, PICTURES_MOST } from '@/shared-components/preview-size';
+import { CARD_W, cardWidth, heightUnder, pictureHeight, PICTURES_MOST } from '@/shared-components/preview-size';
 import { PreviewPicture } from '@/shared-components/PreviewPicture';
 import { previewBound } from '@/shared-components/text-bound';
 import { Tooltip, TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
@@ -43,7 +43,8 @@ function roomAt(tile: HTMLElement, place: Place): { width: number; maxHeight: nu
   const right = tile.firstElementChild?.getBoundingClientRect().right ?? 0;
   if (place === 'beside') return { width: cardWidth(clientWidth - TIP_EDGE - TIP_GAP - right), maxHeight: clientHeight - 2 * TIP_EDGE };
   const top = tile.closest('[data-tip-clip]')?.getBoundingClientRect().top ?? 0;
-  return { width: CARD_W, maxHeight: clientHeight - TIP_EDGE - Math.max(TIP_EDGE, top) };
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return { width: CARD_W, maxHeight: heightUnder(top, clientHeight, TIP_EDGE, rem) };
 }
 
 function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place }) {

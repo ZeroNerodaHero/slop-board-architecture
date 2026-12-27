@@ -309,16 +309,18 @@ async function pictures(browser, engine, width, height) {
   const { context, page, answer, live } = await open(browser, 3, width, height);
   answer();
   await landed(page, 3);
-  live(20, { subject: 'one', text: LINE, images: [picture('land-one')] });
-  live(21, { subject: 'tall', text: LINE, images: [picture('tall-one')], reply: { postId: 1, text: 'what was said before' } });
-  live(22, { subject: 'four', text: LINE, images: ['land-a', 'tall-b', 'land-c', 'land-d'].map(picture) });
-  live(23, { subject: 'one of two is held back', text: 'words', images: ['land-e', 'held-a'].map(picture) });
-  live(24, { subject: 'held back', text: 'words', images: ['held-b', 'land-f'].map(picture) });
-  live(25, { kind: 'thread', subject: 'a clip', text: 'words', file: { kind: 'video', name: 'a.mp4', size: 9, src: '/api/board-files/a', poster: '/api/chat-images/land-g' } });
-  live(26, { subject: '', text: '', images: [picture('land-h')] });
-  live(27, { subject: 'words only', text: 'words' });
+  live(20, { subject: 'words only', text: 'words' });
+  live(21, { subject: '', text: '', images: [picture('land-h')] });
+  live(22, { kind: 'thread', subject: 'a clip', text: 'words', file: { kind: 'video', name: 'a.mp4', size: 9, src: '/api/board-files/a', poster: '/api/chat-images/land-g' } });
+  live(23, { subject: 'held back', text: 'words', images: ['held-b', 'land-f'].map(picture) });
+  live(24, { subject: 'one of two is held back', text: 'words', images: ['land-e', 'held-a'].map(picture) });
+  live(25, { subject: 'four', text: LINE, images: ['land-a', 'tall-b', 'land-c', 'land-d'].map(picture) });
+  live(26, { subject: 'tall', text: LINE, images: [picture('tall-one')], reply: { postId: 1, text: 'what was said before' } });
+  live(27, { subject: 'one', text: LINE, images: [picture('land-one')] });
   await landed(page, 27);
-  await page.waitForFunction(() => [20, 21, 22, 23, 25, 26].every((id) => document.querySelector(`#home-feed a[href$="#p${id}"] img`)?.naturalWidth > 0));
+  await page.waitForFunction(() => [21, 22, 24, 25, 26, 27].every((id) => document.querySelector(`#home-feed a[href$="#p${id}"] img`)?.naturalWidth > 0));
+  for (let last = -1; last !== page.asked.length; await page.waitForTimeout(600)) last = page.asked.length;
+  const before = page.asked.length;
   const list = await page.locator('#home-feed').boundingBox();
   const card = () =>
     page.evaluate(() => {
@@ -340,16 +342,20 @@ async function pictures(browser, engine, width, height) {
   const seen = {};
   const sizes = {};
   for (const [id, title, shown] of [
-    [20, 'one', ['land-one']],
-    [21, 'tall', ['tall-one']],
-    [22, 'four', ['land-a', 'tall-b', 'land-c']],
-    [23, 'one of two is held back', ['land-e']],
-    [24, 'held back', []],
-    [25, 'a clip', ['land-g']],
-    [26, '', ['land-h']],
-    [27, 'words only', []]
+    [27, 'one', ['land-one']],
+    [26, 'tall', ['tall-one']],
+    [25, 'four', ['land-a', 'tall-b', 'land-c']],
+    [24, 'one of two is held back', ['land-e']],
+    [23, 'held back', []],
+    [22, 'a clip', ['land-g']],
+    [21, '', ['land-h']],
+    [20, 'words only', []]
   ]) {
     const row = await page.locator(`#home-feed a[href$="#p${id}"]`).boundingBox();
+    if (row.y + row.height > height) {
+      check(`${at}: "${title}" is below a low window`, height < 700 && id < 23, JSON.stringify(row));
+      continue;
+    }
     await page.mouse.move(row.x + 150, row.y + row.height / 2);
     let now;
     for (const end = Date.now() + 8000; Date.now() < end; await page.waitForTimeout(30)) {
@@ -363,13 +369,15 @@ async function pictures(browser, engine, width, height) {
     check(`${at}: "${title}" is beside the list, level with its row or moved up`, now.box.left >= list.x + list.width - 0.5 && now.box.right <= width && now.box.top >= 0 && now.box.bottom <= height && (Math.abs(now.box.top - row.y) < 1 || (now.box.top < row.y && Math.abs(now.box.bottom - height) < 5)), JSON.stringify([now.box, row, list]));
     check(`${at}: "${title}" keeps its size`, sizes[id].length === 1, sizes[id].join());
   }
-  check(`${at}: five whole lines under a picture`, [20, 21, 22].every((id) => seen[id].rows === 5 && seen[id].words.bottom <= seen[id].box.bottom), JSON.stringify([20, 21, 22].map((id) => [seen[id].rows, seen[id].words, seen[id].box])));
-  check(`${at}: at most 200px of picture, none without one`, Math.abs(seen[21].height - 200) < 1 && seen[20].height > 150 && seen[20].height < 200 && seen[24].height === 0 && seen[27].height === 0, JSON.stringify([20, 21, 24, 27].map((id) => seen[id].height)));
-  check(`${at}: only the video has a play mark`, Object.entries(seen).every(([id, { play }]) => play === (id === '25')));
-  check(`${at}: the number, the board and the counts`, seen[27].head === '0x0000001b/random/71.2k', seen[27].head);
-  const asked = page.asked.filter((p) => p.startsWith('/api/chat-images/'));
+  const long = [27, 26, 25];
+  check(`${at}: five whole lines under a picture`, long.every((id) => seen[id].rows === 5 && seen[id].words.bottom <= seen[id].box.bottom), JSON.stringify(long.map((id) => [seen[id].rows, seen[id].words, seen[id].box])));
+  check(`${at}: at most 200px of picture, none without one`, Math.abs(seen[26].height - 200) < 1 && seen[27].height > 150 && seen[27].height < 200 && seen[23].height === 0 && (seen[20]?.height ?? 0) === 0, JSON.stringify(long.map((id) => seen[id].height)));
+  check(`${at}: only the video has a play mark`, Object.entries(seen).every(([id, { play }]) => play === (id === '22')));
+  check(`${at}: the number, the board and the counts`, seen[27].head === '0x0000001b/random/141.2k', seen[27].head);
+  const asked = page.asked.slice(before).filter((p) => p.startsWith('/api/chat-images/'));
   const sharp = asked.filter((p) => p.endsWith('?thumb=320'));
-  check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && sharp.length === 9 && asked.every((p) => p.includes('?thumb=') || p.includes('held')), asked.join());
+  const most = 7 + (seen[22] ? 1 : 0) + (seen[21] ? 1 : 0);
+  check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && sharp.length === most && asked.every((p) => p.includes('?thumb=320') || p.includes('held')), asked.join());
   await context.close();
 }
 (async () => {

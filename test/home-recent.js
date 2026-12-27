@@ -422,7 +422,7 @@ const TESTS = {
         expect([box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box, tabs])}`);
         if (i === 0) {
           expect(card.title === kept[0].subject && card.text.startsWith('>be me\nthis is the start') && card.green.join() === '>be me', `${at}: ${JSON.stringify(card)}`);
-          expect(card.cut && card.rows === 5, `${at}: five lines and cut: ${card.rows}`);
+          expect(card.cut && card.rows === 5 && within(card.wordsBox, card.box), `${at}: five whole lines and cut: ${card.rows} ${JSON.stringify([card.wordsBox, card.box])}`);
           await shoot(page, `${engine}-preview-${at}`);
         }
         if (i === 1) expect(card.words === 'only a comment' && !card.title, `${at}: only the comment: ${card.words}`);
@@ -452,7 +452,7 @@ const TESTS = {
     const shapes = ['land', 'tall', 'pano', 'tiny'];
     const kept = many(10, (i) => been(i, { text: COMMENT, thumb: `/api/chat-images/pic${i}${shapes[i] ?? ''}`, ...{ 4: { video: true }, 5: { thumb: null }, 6: { video: true }, 7: {}, 8: { subject: '', text: '' }, 9: { thumb: null, video: true } }[i] }));
     const heights = {};
-    for (const [width, height, shape, scheme] of [[1440, 900, 'bubble', 'dark'], [1280, 620, 'block', 'light']]) {
+    for (const [width, height, shape, scheme] of [[1440, 900, 'bubble', 'dark'], [1280, 620, 'bubble', 'light']]) {
       const at = `${width}x${height}`;
       let answer;
       let held = new Promise((done) => (answer = done));

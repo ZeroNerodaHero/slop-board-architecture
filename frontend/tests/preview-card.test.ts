@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { CARD_INNER, cardWidth, hasSharper, pictureHeight } = await import('../src/shared-components/preview-size.ts')
+const { CARD_INNER, cardWidth, hasSharper, heightUnder, pictureHeight } = await import('../src/shared-components/preview-size.ts')
 const { postLead, postPictures } = await import('../src/app/board/lead.ts')
 
 test('one picture keeps its shape up to 200 high', () => {
@@ -18,7 +18,13 @@ test('pictures side by side have one height, whatever their shapes', () => {
 })
 
 test('the card is 300 wide and gives way in a narrow window', () => {
-  assert.deepEqual([900, 300, 260.6, 90].map(cardWidth), [300, 300, 260, 220])
+  assert.deepEqual([900, 300, 186.6, 90].map(cardWidth), [300, 300, 186, 150])
+})
+
+test('the card stays under the tabs while its words fit there, else it may use the whole window', () => {
+  assert.equal(heightUnder(425, 620, 4, 16), 191)
+  assert.equal(heightUnder(440, 560, 4, 16), 552)
+  assert.equal(heightUnder(425, 620, 4, 20), 612)
 })
 
 test('only a picture the server made smaller has a sharper one', () => {
