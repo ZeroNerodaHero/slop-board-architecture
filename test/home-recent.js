@@ -452,8 +452,9 @@ const TESTS = {
     const shapes = ['land', 'tall', 'pano', 'tiny'];
     const kept = many(10, (i) => been(i, { text: COMMENT, thumb: `/api/chat-images/pic${i}${shapes[i] ?? ''}`, ...{ 4: { video: true }, 5: { thumb: null }, 6: { video: true }, 7: {}, 8: { subject: '', text: '' }, 9: { thumb: null, video: true } }[i] }));
     const heights = {};
-    for (const [width, height, shape, scheme] of [[1440, 900, 'bubble', 'dark'], [1280, 620, 'bubble', 'light']]) {
-      const at = `${width}x${height}`;
+    const TALLER = '[data-preview] * { font-family: Courier, monospace !important; line-height: 21px !important; }';
+    for (const [width, height, shape, scheme, css] of [[1440, 900, 'bubble', 'dark'], [1280, 620, 'bubble', 'light'], [1280, 620, 'bubble', 'dark', TALLER], [1280, 700, 'bubble', 'dark'], [1280, 700, 'bubble', 'dark', TALLER]]) {
+      const at = `${width}x${height}${css ? ' with taller lines' : ''}`;
       let answer;
       let held = new Promise((done) => (answer = done));
       const page = await open(browser, {
@@ -469,6 +470,7 @@ const TESTS = {
           if (search === '?thumb=320') await held;
         }
       });
+      if (css) await page.addStyleTag({ content: css });
       const { tiles } = await until(page, ({ tiles }) => tiles.length === 10 && tiles[6].sensitive && [0, 1, 2, 3, 4, 8].every((i) => tiles[i].drawn), `${at}: tiles`);
       const tabs = await page.evaluate(() => ['recent', 'favorites'].map((tab) => document.querySelector(`#home-${tab}-title`).getBoundingClientRect().toJSON()));
       await park(page);
@@ -520,8 +522,11 @@ const TESTS = {
         expect(within(card.box, card.window) && [tiles[i].box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} is outside or covers its tile or a tab: ${JSON.stringify([card.box, tiles[i].box, tabs])}`);
         expect(card.pictures.every(({ drawn, box }) => drawn && within(box, card.box) && box.bottom - box.top <= 200.5), `${at}: picture ${i}: ${JSON.stringify([card.pictures, card.box])}`);
         expect(card.play === (i === 4), `${at}: the play mark of ${i}`);
-        expect(i === 8 || (card.rows === 5 && within(card.wordsBox, card.box)), `${at}: the words of ${i} are whole: ${card.rows} ${JSON.stringify([card.wordsBox, card.box])}`);
-        if (count) heights[`${height} ${i}`] = card.pictures[0].box.bottom - card.pictures[0].box.top;
+        expect(i === 8 || (card.rows >= (height === 900 || !count ? 5 : 1) && within(card.wordsBox, card.box)), `${at}: the words of ${i} are whole: ${card.rows} ${JSON.stringify([card.wordsBox, card.box])}`);
+        const tall = count && card.pictures[0].box.bottom - card.pictures[0].box.top;
+        if (count && height === 900) heights[i] = tall;
+        if (count) expect(tall >= Math.min(heights[i], 110) - 1, `${at}: the picture of ${i} is ${tall}px high, ${heights[i]}px with room`);
+        if (SHOTS && count) console.log(`NOTE  ${engine} ${at}: tile ${i} ${tall}px, ${card.rows} lines, at ${Math.round(card.box.left)} ${Math.round(card.box.top)}`);
         if (i === 1) {
           await wait(500);
           await shoot(page, `${engine}-card-tall-${at}`);
@@ -547,7 +552,7 @@ const TESTS = {
       expect(card === tile, `${at}: the card looks unlike a bulletin post: ${card} ${tile}`);
       await page.context().close();
     }
-    expect(heights['900 1'] === 200 && heights['900 2'] < 70 && heights['620 1'] < 200 && heights['620 1'] > 40, `the heights of the pictures: ${JSON.stringify(heights)}`);
+    expect(heights[1] === 200 && heights[2] < 70, `the heights of the pictures: ${JSON.stringify(heights)}`);
   },
   async previewFollowsTheServer(browser) {
     const kept = [been(0, { text: 'words that were removed' }), been(1)];

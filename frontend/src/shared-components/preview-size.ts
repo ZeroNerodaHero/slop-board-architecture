@@ -2,9 +2,10 @@ export const CARD_W = 300;
 export const CARD_INNER = CARD_W - 18;
 export const PICTURES_MOST = 3;
 const CARD_LEAST_W = 150;
-const WORDS_REM = 11;
+const ROOM_REM = 14;
 const PICTURE_MOST_H = 200;
 const PICTURE_LEAST_H = 40;
+const PICTURE_CLEAR_H = 110;
 const ROW_H = [0, 0, 140, 110];
 const SMALL_SIDE = 160;
 
@@ -18,13 +19,43 @@ export function pictureHeight(count: number, { width, height }: Sides, inner = C
   return Math.round(Math.min(PICTURE_MOST_H, Math.max(PICTURE_LEAST_H, (inner * height) / width)));
 }
 
+export function clearHeight(count: number, height: number): number {
+  return count > 1 ? height : Math.min(height, PICTURE_CLEAR_H);
+}
+
+export interface Shown {
+  words: number;
+  quote: number;
+}
+
+const LESS: Shown[] = [
+  { words: 5, quote: 2 },
+  { words: 4, quote: 2 },
+  { words: 3, quote: 2 },
+  { words: 2, quote: 2 },
+  { words: 2, quote: 1 },
+  { words: 1, quote: 1 },
+  { words: 1, quote: 0 },
+  { words: 0, quote: 0 }
+];
+
+export function fitCard(room: number, picture: { height: number; clear: number }, heightWith: (shown: Shown) => number): Shown & { height: number } {
+  let rest = 0;
+  let shown = LESS[0] ?? { words: 0, quote: 0 };
+  for (shown of LESS) {
+    rest = heightWith(shown);
+    if (rest + picture.clear <= room) break;
+  }
+  return { ...shown, height: Math.max(0, Math.min(picture.height, Math.floor(room - rest))) };
+}
+
 export function cardWidth(room: number): number {
   return Math.max(CARD_LEAST_W, Math.min(CARD_W, Math.floor(room)));
 }
 
 export function heightUnder(top: number, bottom: number, edge: number, rem: number): number {
   const under = bottom - edge - Math.max(edge, top);
-  return under < WORDS_REM * rem ? bottom - 2 * edge : under;
+  return under < ROOM_REM * rem ? bottom - 2 * edge : under;
 }
 
 export function hasSharper({ width, height }: Sides): boolean {

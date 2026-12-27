@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { CARD_INNER, cardWidth, hasSharper, heightUnder, pictureHeight } = await import('../src/shared-components/preview-size.ts')
+const { CARD_INNER, cardWidth, clearHeight, fitCard, hasSharper, heightUnder, pictureHeight } = await import('../src/shared-components/preview-size.ts')
 const { postLead, postPictures } = await import('../src/app/board/lead.ts')
 
 test('one picture keeps its shape up to 200 high', () => {
@@ -21,10 +21,33 @@ test('the card is 300 wide and gives way in a narrow window', () => {
   assert.deepEqual([900, 300, 186.6, 90].map(cardWidth), [300, 300, 186, 150])
 })
 
-test('the card stays under the tabs while its words fit there, else it may use the whole window', () => {
-  assert.equal(heightUnder(425, 620, 4, 16), 191)
+test('the card stays under the tabs while a picture and some words fit there, else it may use the whole window', () => {
+  assert.equal(heightUnder(385, 900, 4, 16), 511)
+  assert.equal(heightUnder(425, 620, 4, 16), 612)
   assert.equal(heightUnder(440, 560, 4, 16), 552)
-  assert.equal(heightUnder(425, 620, 4, 20), 612)
+  assert.equal(heightUnder(385, 640, 4, 20), 632)
+})
+
+test('a short room takes the picture down to where it is still clear, then the words line by line, then the rest of the picture', () => {
+  for (const line of [16, 17, 20, 24]) {
+    const card = (room: number, height = 200, quoted = 0) => fitCard(room, { height, clear: clearHeight(1, height) }, ({ words, quote }) => 60 + words * line + Math.min(quote, quoted) * line)
+    const whole = 260 + 5 * line
+    assert.deepEqual(card(whole), { words: 5, quote: 2, height: 200 })
+    assert.deepEqual(card(whole - 90), { words: 5, quote: 2, height: 110 })
+    assert.equal(card(whole - 91).words, 4)
+    assert.deepEqual(card(170), { words: 0, quote: 0, height: 110 })
+    assert.deepEqual(card(150), { words: 0, quote: 0, height: 90 })
+    let last = 6
+    for (let room = whole; room > 60; room--) {
+      const now = card(room, 200, 2)
+      assert.ok(now.words <= last && (now.height >= 110 || now.words === 0), `${line} ${room}`)
+      last = now.words
+    }
+    assert.equal(card(60 + 3 * line, 0).words, 3)
+  }
+  assert.equal(clearHeight(1, 59), 59)
+  assert.equal(clearHeight(3, 110), 110)
+  assert.equal(clearHeight(2, 140), 140)
 })
 
 test('only a picture the server made smaller has a sharper one', () => {
