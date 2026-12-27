@@ -1942,13 +1942,100 @@ const REACH = {
   }
 };
 
+const readsLines = async (page) => {
+  const { rows } = await look(page);
+  const texts = await page.locator('#chat-lines [data-id]').allInnerTexts();
+  expect(texts.length > 0 && texts.every((text, i) => text.includes(`${WORDS[numberOf(rows[i].id) % 8]} ${numberOf(rows[i].id)}`)), `the lines read ${texts.slice(-3).join(' | ')}`);
+  return texts.length;
+};
+
+const accountFaults = (page, phrase) =>
+  page.evaluate(
+    async ([phrase, id]) => {
+      const [{ sameBytes }, { del, get, put }, { derive, importEd25519, importX25519, webCryptoSupport }, { loadSelf, signerOf }, { cryptoKeySigner, ephemeral, sharedWith, verifySig }] = await Promise.all(
+        ['codec', 'db', 'keys', 'keystore', 'primitives'].map((name) => import(`/src/infra/shield/${name}.ts`))
+      );
+      const { shieldSigner } = await import('/src/infra/atoms/shield-atoms.ts');
+      const faults = [];
+      const account = derive(phrase, id);
+      const record = await loadSelf();
+      if (!record) {
+        await put('media', 'ordinary', await importX25519(new Uint8Array(32).fill(9)));
+        if (await get('media', 'ordinary')) faults.push('its keys are not stored, those of others are');
+        await del('media', 'ordinary');
+      } else if (!record.x || !record.ed) {
+        const { x25519, ed25519 } = await webCryptoSupport();
+        if (x25519 && ed25519) faults.push('its keys are stored the basic way');
+      }
+      const keys = record?.x && record.ed ? record : { x: await importX25519(account.xsk), ed: await importEd25519(account.edSeed) };
+      const signers = { 'the open page': shieldSigner(), 'the keys': cryptoKeySigner(keys), ...(record ? { 'the stored record': await signerOf(record) } : {}) };
+      for (const [name, me] of Object.entries(signers)) {
+        const message = crypto.getRandomValues(new Uint8Array(40));
+        if (!verifySig(await me.sign(message), message, account.edpk)) faults.push(`${name}: the signature is wrong`);
+        const other = ephemeral();
+        if (!sameBytes(await me.dh(other.pk), sharedWith(other.sk, account.xpk))) faults.push(`${name}: the shared secret is wrong`);
+      }
+      for (const name of ['x', 'ed']) {
+        if (keys[name].extractable) faults.push(`${name} is extractable`);
+        for (const format of ['pkcs8', 'jwk']) {
+          const answer = await crypto.subtle.exportKey(format, keys[name]).then(
+            () => 'the key',
+            (err) => err.name
+          );
+          if (answer !== 'InvalidAccessError') faults.push(`${name} asked for as ${format} gives ${answer}`);
+        }
+      }
+      return { faults, from: record ? (record.x ? 'read back' : 'kept the basic way') : 'not read back, as any x25519 key here' };
+    },
+    [phrase, ANN]
+  );
+
+const newKeyFaults = (page) =>
+  page.evaluate(async () => {
+    const [{ sameBytes }, { importEd25519, importX25519 }, { cryptoKeySigner, ephemeral, rawSigner, sharedWith }] = await Promise.all(['codec', 'keys', 'primitives'].map((name) => import(`/src/infra/shield/${name}.ts`)));
+    const secret = (zeros) => {
+      const bytes = crypto.getRandomValues(new Uint8Array(32)).map((byte) => byte || 1);
+      for (const at of zeros) bytes[at] = 0;
+      return bytes;
+    };
+    const faults = [];
+    for (const [zeros, count] of [
+      [[0], 20],
+      [[0, 1], 5],
+      [[31], 5],
+      [[0, 31], 5]
+    ])
+      for (let n = 0; n < count; n++) {
+        const [xsk, edSeed] = [secret(zeros), secret(zeros)];
+        try {
+          const site = cryptoKeySigner({ x: await importX25519(xsk), ed: await importEd25519(edSeed) });
+          const noble = rawSigner({ xsk, edSeed });
+          const message = crypto.getRandomValues(new Uint8Array(40));
+          if (!sameBytes(await site.sign(message), await noble.sign(message))) faults.push(`zero at ${zeros}: another signature`);
+          const other = ephemeral();
+          if (!sameBytes(await site.dh(other.pk), sharedWith(other.sk, ephemeral(xsk).pk))) faults.push(`zero at ${zeros}: another shared secret`);
+        } catch (err) {
+          faults.push(`zero at ${zeros}: ${err.name}`);
+        }
+      }
+    return faults;
+  });
+
 const ZERO = {
   'an account whose private keys begin with a zero opens its encrypted chat': async ({ page, phrase }) => {
     await unlocks(page, phrase);
-    const { rows } = await look(page);
-    const texts = await page.locator('#chat-lines [data-id]').allInnerTexts();
-    expect(texts.length > 0 && texts.every((text, i) => text.includes(`${WORDS[numberOf(rows[i].id) % 8]} ${numberOf(rows[i].id)}`)), `the lines read ${texts.slice(-3).join(' | ')}`);
-    return `${texts.length} lines read`;
+    const read = await readsLines(page);
+    const first = await accountFaults(page, phrase);
+    expect(first.faults.length === 0, `the account: ${first.faults.join(', ')}`);
+    const fresh = await newKeyFaults(page);
+    expect(fresh.length === 0, `new accounts: ${fresh.join(', ')}`);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#chat-lines [data-id]', { timeout: 30000 });
+    await opened(page);
+    await readsLines(page);
+    const again = await accountFaults(page, phrase);
+    expect(again.faults.length === 0, `the account after a reload: ${again.faults.join(', ')}`);
+    return `${read} lines read, stored keys ${again.from}`;
   }
 };
 
