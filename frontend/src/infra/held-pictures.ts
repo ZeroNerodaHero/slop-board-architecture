@@ -44,6 +44,11 @@ export function holdPictures(doc: Document = document, holds: Hold | null = hold
   };
 
   const look = () => {
+    for (const el of held.keys()) {
+      if (el.isConnected) continue;
+      letGo(el);
+      watch.observe(el);
+    }
     const open = [...doc.querySelectorAll(OPEN)];
     if (open.length === windows.length && open.every((one, i) => one === windows[i])) return;
     windows = open;
