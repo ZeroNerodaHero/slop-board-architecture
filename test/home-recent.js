@@ -379,7 +379,7 @@ const TESTS = {
     const edge = () => link.evaluate((el) => getComputedStyle(el).borderColor);
     const rest = await edge();
     await link.hover();
-    const tip = page.getByRole('tooltip');
+    const tip = page.locator('[data-reach]');
     await tip.waitFor();
     const card = await cardOf(page);
     expect(card.words === `${kept[8].subject}\n${kept[8].text}` && within(card.box, card.window) && near(card.box.right - card.box.left, 300), JSON.stringify(card));
@@ -513,6 +513,8 @@ const TESTS = {
       expect(sizes.length === 1, `${at}: the card changed its size or place: ${sizes.join(' | ')}`);
       await shoot(page, `${engine}-card-${at}`);
       for (const [i, count] of [[1, 1], [2, 1], [3, 1], [4, 1], [5, 0], [6, 0], [7, 0], [8, 1], [9, 0]]) {
+        await park(page);
+        await cardWhen(page, ({ count: up }) => up === 0, `${at}: no card with the mouse away`);
         await over(i);
         const card = await cardWhen(page, ({ count: up, title, pictures }) => up === 1 && title === kept[i].subject && pictures.length === count, `${at}: the card of tile ${i} with ${count} pictures`);
         expect(within(card.box, card.window) && [tiles[i].box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} is outside or covers its tile or a tab: ${JSON.stringify([card.box, tiles[i].box, tabs])}`);
@@ -529,6 +531,8 @@ const TESTS = {
         }
       }
       const before = sharp().length;
+      await park(page);
+      await cardWhen(page, ({ count }) => count === 0, `${at}: no card at the end`);
       await over(0);
       const again = await cardWhen(page, ({ title }) => title === kept[0].subject, `${at}: the first card again`);
       expect(again.pictures[0].side === 320, `${at}: the sharper picture is kept: ${again.pictures[0].side}`);
