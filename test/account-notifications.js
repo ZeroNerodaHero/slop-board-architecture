@@ -654,6 +654,7 @@ const CASES = {
         await newLine(page, net);
         const line = word(NOW, 'general', 'more words');
         own['/api/groups/club/messages'].general.push(line);
+        tell(net, { type: 'message', topic: 'chat:club/general', ...line });
         if (slow)
           await context.route('**/api/groups/club/messages*', async (route) => {
             await wait(1000);
