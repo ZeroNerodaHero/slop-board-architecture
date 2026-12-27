@@ -8,9 +8,8 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
 import { useBulletinSource } from '@/app/home/bulletin-window'
 import { FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
-import type { Signs } from '@/shared-components/about/sign-font'
 import { Button } from '@/shared-components/Button'
-import { markedPieces, signPieces } from '@/shared-components/direction-marks'
+import { markedPieces, signPieces, useSigns } from '@/shared-components/direction-marks'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
 import { RowText } from '@/shared-components/RowText'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -65,7 +64,8 @@ function Picture({ item, className, eager = false, small = false }: { item: Bull
   )
 }
 
-function Text({ lines, breaks, signs, className }: { lines: string[]; breaks?: string; signs?: Signs; className: string }) {
+function Text({ lines, breaks, said, className }: { lines: string[]; breaks?: string; said: string; className: string }) {
+  const signs = useSigns(said)
   if (lines.length === 0) return null
   return (
     <span className={cn('overflow-hidden text-textSecondary [overflow-wrap:anywhere]', className, breaks)}>
@@ -89,7 +89,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
         <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[156px] w-full" />
         <span className={cn(HEAD, 'text-[28px] leading-[1.1] tracking-[-0.035em]', headBreaks)}>{signPieces(head)}</span>
-        <Text lines={lines} breaks={item.breaks} signs={item.signs} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
+        <Text lines={lines} breaks={item.breaks} said={item.said} className="block h-[60px] columns-2 gap-3.5 text-sm leading-5 [column-rule:1px_solid_rgb(var(--primary-stroke))]" />
       </>
     )
   }
@@ -99,7 +99,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
         <Kick item={item} place={place} />
         <Picture item={item} eager className="h-[86px] w-full" />
         <span className={cn(HEAD, 'text-[17px] leading-[1.15]', headBreaks)}>{signPieces(head)}</span>
-        <Text lines={lines} breaks={item.breaks} signs={item.signs} className="line-clamp-5 text-[13px] leading-[1.42]" />
+        <Text lines={lines} breaks={item.breaks} said={item.said} className="line-clamp-5 text-[13px] leading-[1.42]" />
       </>
     )
   }

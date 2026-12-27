@@ -1,6 +1,6 @@
-import { createElement, type ReactElement } from 'react';
+import { createElement, type ReactElement, useMemo } from 'react';
 
-import { PARTS, signFace, signParts, type Signs, signsIn } from './about/sign-font.ts';
+import { PARTS, signFace, signParts, type Signs, signsIn, steadySigns } from './about/sign-font.ts';
 import { shortPieces } from './short-pieces.ts';
 
 const MARKS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
@@ -9,12 +9,18 @@ const PIECE = /[^]{40,79}?(?=[\s!-~\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]
 
 export type Pieces = string | string[] | ReactElement;
 
-export function markedPieces(text: string, signs: Signs = signsIn(text)): Pieces {
-  return named(plainPieces(text), signs);
+export const useSigns = (text: string): Signs => useMemo(() => signsIn(text), [text]);
+
+export function markedPieces(text: string, signs: Signs | null = steadySigns(text)): Pieces {
+  return signs ? named(plainPieces(text), signs) : createElement(Standing, { text }, plainPieces(text));
 }
 
-export function signPieces(text: string, signs: Signs = signsIn(text)): Pieces {
-  return named(text, signs);
+export function signPieces(text: string, signs: Signs | null = steadySigns(text)): Pieces {
+  return signs ? named(text, signs) : createElement(Standing, { text }, text);
+}
+
+function Standing({ text, children }: { text: string; children?: string | string[] }): Pieces {
+  return named(children ?? text, useSigns(text));
 }
 
 function named(pieces: string | string[], signs: Signs): Pieces {

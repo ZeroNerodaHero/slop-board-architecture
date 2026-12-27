@@ -25,7 +25,7 @@ import { Face } from '@/shared-components/Face';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { signPieces } from '@/shared-components/direction-marks';
+import { signPieces, useSigns } from '@/shared-components/direction-marks';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -36,7 +36,6 @@ import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { RichText } from './RichText';
 import { useRoom } from './room';
-import { signsIn } from './sign-font.ts';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
 
@@ -599,7 +598,7 @@ const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d }));
 function DayText({ text }: { text: string }) {
   const room = useRoom();
   const pieces = useMemo(() => (tooDear(plainWeight(text), room) ? cheapPieces(text, room) : [text]), [text, room]);
-  const signs = signsIn(text);
+  const signs = useSigns(text);
   return (
     <p className="whitespace-pre-line">
       {pieces.map((piece, i) => (

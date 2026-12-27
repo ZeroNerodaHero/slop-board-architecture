@@ -9,7 +9,7 @@ import { bodyOf, type BulletinItem, gallery, isStill, type Placement, posterHeig
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import type { Signs } from '@/shared-components/about/sign-font'
-import { signPieces } from '@/shared-components/direction-marks'
+import { signPieces, useSigns } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { cn } from '@/utils/cn'
 
@@ -55,6 +55,7 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
   const subjectLines = item.subject ? Math.min(2, Math.max(1, Math.ceil(item.subject.length / charsPer(innerW, subjectSize)))) : 0
   const subjectH = subjectLines * subjectLine + (subjectLines ? 4 : 0)
   const body = bodyOf(item)
+  const signs = useSigns(item.said)
   const avail = Math.max(0, innerH - headH - subjectH)
   const ownRows = (width: number) => body.own.reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPer(width))), 0)
   const count = (width: number) => ownRows(width) + body.replies.length
@@ -103,13 +104,13 @@ const Tile = memo(function Tile({ item, place, cellW, cellH }: { item: BulletinI
             </span>
           ) : null}
           {clamp > 0 && body.replies.length ? (
-            <ReplyText own={body.own.length ? <Words lines={body.own} signs={item.signs} breaks={item.breaks} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
+            <ReplyText own={body.own.length ? <Words lines={body.own} signs={signs} breaks={item.breaks} /> : null} replies={body.replies} line={LINE} round className={cn('whitespace-pre-wrap', textClass)} />
           ) : clamp > 0 && body.own.length ? (
             <span className={cn('min-h-0 min-w-0 overflow-hidden', mode === 'side' ? 'flex-1' : 'shrink-0')}>
               <Lines
                 lines={body.own}
                 clamp={mode === 'stack' ? Math.max(0, Math.floor((avail - Math.round(avail * 0.5) - 6) / LINE)) : clamp}
-                signs={item.signs}
+                signs={signs}
                 className={cn(textClass, item.breaks)}
               />
             </span>

@@ -111,14 +111,21 @@ export function wordsBound(raw: string): TextBound | null {
   return raw.split(GAPS).reduce((sum, run) => sum + unbroken(run), 0) > UNBROKEN ? bound : null;
 }
 
-export interface CardBound {
+interface CardWords {
   text: string;
-  signs: Signs;
   className?: string;
 }
 
+export interface CardBound extends CardWords {
+  signs: Signs;
+}
+
+export function cardWords(raw: string): CardWords {
+  return wordsBound(raw) ? previewWords(raw) : { text: raw };
+}
+
 export function cardBound(raw: string): CardBound {
-  return wordsBound(raw) ? previewBound(raw) : { text: raw, signs: signsIn(raw) };
+  return { ...cardWords(raw), signs: signsIn(raw) };
 }
 
 export function rowPieces(text: string): string[] {
@@ -126,9 +133,12 @@ export function rowPieces(text: string): string[] {
 }
 
 export function previewBound(raw: string): CardBound {
-  const signs = signsIn(raw);
-  if (!NOT_LATIN.test(raw) || !boundOf(raw)) return { text: raw, signs };
+  return { ...previewWords(raw), signs: signsIn(raw) };
+}
+
+function previewWords(raw: string): CardWords {
+  if (!NOT_LATIN.test(raw) || !boundOf(raw)) return { text: raw };
   const start = raw.slice(0, PREVIEW).replace(/[\ud800-\udbff]$/, '');
   const text = (boundOf(start)?.text ?? start).replace(LONG_NOT_LATIN, '$&\u200b');
-  return turnsMs(start) > PREVIEW_MOST ? { text, signs, className: ANYWHERE } : { text, signs };
+  return turnsMs(start) > PREVIEW_MOST ? { text, className: ANYWHERE } : { text };
 }

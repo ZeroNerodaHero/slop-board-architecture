@@ -290,11 +290,20 @@ function holdsUp(text: string, slow: number, drawn: boolean): boolean {
   return over;
 }
 
-export function signsIn(text: string, drawn = true): Signs {
-  if (WEBKIT) return onSpace(text) > SIGNS_MOST ? 'late' : 'as ever';
+function looks(text: string): { signs: Signs; slow: number } {
+  if (WEBKIT) return { signs: onSpace(text) > SIGNS_MOST ? 'late' : 'as ever', slow: 0 };
   const { signs } = count(text);
-  const slow = mayTurn(text, signs) ? slowStretches(text) : 0;
+  return { signs, slow: mayTurn(text, signs) ? slowStretches(text) : 0 };
+}
+
+export function signsIn(text: string, drawn = true): Signs {
+  const { signs, slow } = looks(text);
   return slow > SIGNS_MOST && holdsUp(text, slow, drawn) ? 'parts' : signs;
+}
+
+export function steadySigns(text: string): Signs | null {
+  const { signs, slow } = looks(text);
+  return slow > SIGNS_MOST ? null : signs;
 }
 
 export function lateSigns(text: string): number {

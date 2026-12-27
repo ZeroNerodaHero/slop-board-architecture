@@ -8,7 +8,6 @@ import { LeadThumb, RowThumb } from '@/app/board/lead-thumb'
 import { lineClass, parsePost, renderInline } from '@/app/board/post-format'
 import { FoundText } from '@/app/search/Marked'
 import type { LastReply, ThreadCard } from '@/contracts/model'
-import { signsIn } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -185,7 +184,7 @@ function DrawnRow({ card, color, words, onOpen }: DrawnCard & { color: string; o
         <Thumb src={card.thumb} video={card.video} size="h-[84px] w-[84px] max-md:h-16 max-md:w-16" onOpen={onOpen} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2 text-[13px] leading-[18px] max-md:gap-x-1.5">
-            {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{words ? <FoundText text={card.subject} signs={signsIn(card.subject)} words={words} anywhere /> : signPieces(card.subject)}</span>}
+            {card.subject && <span className="font-bold [overflow-wrap:anywhere]" style={{ color }}>{words ? <FoundText text={card.subject} words={words} anywhere /> : signPieces(card.subject)}</span>}
             <Name name={card.opName} />
             <time dateTime={new Date(card.createdAt).toISOString()} className={META}>
               {longStamp(card.createdAt)}

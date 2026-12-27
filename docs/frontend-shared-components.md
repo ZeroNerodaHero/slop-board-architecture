@@ -535,6 +535,10 @@ second for 2 000 letters with such marks in one node, 1 ms in pieces, and a copy
 `export function signPieces`: Only the emoji part of `markedPieces`, for the short texts that are not cut otherwise: subjects, bios,
 topics, notes, titles.
 
+A text whose look takes from the time of the page (`steadySigns` gives null) is drawn by the small component `Standing`, without an element of its own: it
+asks `signsIn` once for the place and the text, so the text keeps its look however often the page around it is drawn again. A caller that
+draws one text in several pieces asks `useSigns` once and hands the answer to all of them. Never call `signsIn` in a render without one of the two.
+
 `export function closers`: The marks that close what a text leaves open in its last line. `ClosedText.tsx` puts them behind the text as
 css content, which is never copied, so an override in one text cannot turn the words behind it.
 
@@ -566,7 +570,7 @@ a box of its own, so no word moves.
   not of the signs: a row in one stretch is quick, however long, and is never in parts. A stretch of a sign shown as text costs `TEXT_LOOK`,
   also in a short text (`mayTurn`). A text with a joiner, a keycap mark, a mark that is not on a letter or a loose
   tone after anything but a sign or a new line (`oddlyJoined`) is never in parts. A text with more than `SIGNS_MOST` stretches takes from the time of the page
-  (`PAGE_MS` in each `PAGE_WHILE`) whenever it is drawn, copies too. Over that, it is drawn like a `named` text, with the marks on its signs
+  (`PAGE_MS` in each `PAGE_WHILE`) once for each place where it is drawn new, copies too, and keeps its look there until the text changes or leaves the page. Over that, it is drawn like a `named` text, with the marks on its signs
   and the hearts that the browser colours in small boxes of their own (`signParts`, `wrapSigns` for html). A sign can look plain or coloured where it was the
   other before, so the same text can look a little different on a page with many of them. This is the only case where a pixel may change. A text once in parts
   stays so until the page is loaded again.
