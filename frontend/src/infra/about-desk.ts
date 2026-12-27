@@ -51,6 +51,7 @@ const LAST_TRIES = 5;
 const FIRST_LOOK_MS = 3000;
 const LOOK_TRIES = 10;
 const OVER_TRIES = 3;
+export const SEEN_MS = 1000;
 const PRINT = 'p:';
 export const CHANGED_SINCE = 'the draft changed since';
 
@@ -103,6 +104,8 @@ const isOwn = (own: Record<string, number>, version: string) => {
   return cut > 0 && parseInt(version.slice(cut + 1), 36) <= (own[version.slice(0, cut)] ?? 0);
 };
 
+const isFromHere = (own: Record<string, number>, version: string) => Object.hasOwn(own, version.slice(0, Math.max(0, version.lastIndexOf('-'))));
+
 const knows = (made: MadeOn, version: string) => version === made.base || made.sent.includes(version) || isOwn(made.own, version);
 
 const unstamped = (version: string) => version.startsWith('~');
@@ -111,7 +114,7 @@ const isSeen = (made: MadeOn, draft: AboutPage) => (Boolean(draft.version) && kn
 
 const hasWords = (edit: KeptEdit) => PRINT + printOf(edit) !== edit.opened;
 
-export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'unsure' | 'unread' | 'at'>>, draft: AboutPage, read?: Written | null): Found {
+export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' | 'pressed' | 'unsure' | 'unread' | 'at'>>, draft: AboutPage, read?: Written | null, here = false): Found {
   const print = PRINT + printOf(draft);
   const told = !draft.version || edit.base.startsWith(PRINT);
   if (!told && edit.whole.includes(draft.version!)) return 'same';
@@ -125,7 +128,7 @@ export function foundIn(edit: MadeOn & Partial<Pick<KeptCopy, 'timed' | 'typed' 
   const written = { ...read, age: draft.age ?? undefined, now: draft.now ?? undefined };
   const chosen = edit.pressed ? orderOf(edit.pressed.typed, written, edit.pressed.at) : 'before';
   const order = chosen === 'before' ? orderOf(edit.typed, written, edit.at) : chosen;
-  if (order === 'after') return 'ours';
+  if (order === 'after') return told || here ? 'ours' : 'newer';
   return order === 'before' && !unstamped(draft.version) ? 'newer' : 'unsure';
 }
 
@@ -239,6 +242,7 @@ export class AboutDesk {
   unread = false;
   private returned = false;
   private wrote = false;
+  private seenIn: ReturnType<typeof setTimeout> | null = null;
   private closes = false;
   turns = 0;
   tells = false;
@@ -437,7 +441,7 @@ export class AboutDesk {
     const copy = () => (id === null ? undefined : keptOf(id, this.name).find((edit) => edit.by === this.by));
     if (this.returned && !copy()) this.keep(false);
     const own = copy();
-    if (typed && id !== null && own) keepLost(id, own);
+    if (typed && id !== null && own) keepLost(id, own, true);
     else if (!typed) this.unkeep();
     this.stopTimer();
     this.again.stop();
@@ -464,11 +468,29 @@ export class AboutDesk {
     this.turns += 1;
     holdDraft(this.name, draft);
     this.watch?.replaced?.();
+    this.awaitsEyes();
     this.tell();
   }
 
   told(): void {
+    this.isTold();
     this.tells = false;
+  }
+
+  private isTold(): void {
+    this.stopSeen();
+    const id = this.tells ? this.keeper() : null;
+    if (id !== null) noteTold(id);
+  }
+
+  private stopSeen(): void {
+    if (this.seenIn !== null) clearTimeout(this.seenIn);
+    this.seenIn = null;
+  }
+
+  private awaitsEyes(): void {
+    this.stopSeen();
+    if (this.tells && this.isShown() && document.visibilityState !== 'hidden') this.seenIn = setTimeout(() => this.isTold(), SEEN_MS);
   }
 
   private gave(): boolean {
@@ -1374,11 +1396,12 @@ export class AboutDesk {
   }
 
   private readonly hidden = (): void => {
-    if (document.visibilityState !== 'hidden') return;
-    this.gone();
+    if (document.visibilityState === 'hidden') return this.gone();
+    this.awaitsEyes();
   };
 
   private readonly gone = (): void => {
+    this.stopSeen();
     if (!this.mine()) return;
     const busy = lines.has(this.name);
     this.leave();
@@ -1402,8 +1425,7 @@ export class AboutDesk {
     this.watch = watch;
     this.closes = false;
     this.left = false;
-    const id = this.tells ? this.keeper() : null;
-    if (id !== null) noteTold(id);
+    this.isTold();
     newest.set(this.name, this);
     this.out = loggedOut();
     if (this.dirty && this.timer === null) this.wait(SAVE_WAIT_MS);
@@ -1419,6 +1441,7 @@ export class AboutDesk {
       unhear();
       if (this.watch !== watch) return;
       this.watch = null;
+      this.stopSeen();
       this.left = this.mine();
       queueMicrotask(() => {
         if (this.watch) return;
@@ -1452,13 +1475,15 @@ export function deskHold(): DeskHold {
 }
 
 function judged(id: string | null, kept: KeptCopy[], draft: AboutPage, written: Written | null) {
-  const settledHere = id !== null && isOwn(sentFrom(id), draft.version ?? '');
+  const sentHere = id === null ? {} : sentFrom(id);
+  const settledHere = isOwn(sentHere, draft.version ?? '');
+  const here = isFromHere(sentHere, draft.version ?? '');
   const isNewerHere = (edit: KeptCopy) => {
-    const order = foundIn({ ...edit, unsure: false }, draft, written);
+    const order = foundIn({ ...edit, unsure: false }, draft, written, true);
     return order === 'newer' || (order === 'unsure' && savedAfter(id!, draft.version!, edit));
   };
   const outdone = (edit: KeptCopy) => edit.lost || (settledHere && isNewerHere(edit));
-  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written)]));
+  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written, here)]));
   const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
   const gone = id === null ? [] : [...savedPast(id), ...past];
   for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');
