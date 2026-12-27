@@ -377,6 +377,7 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
+    if (!over && document.querySelector('dialog:modal')) return closeNotifications();
     if (dialog && !dialog.open) {
       dialog.show();
       dialog.focus({ preventScroll: true });
@@ -430,7 +431,7 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
   }, [pathname]);
 
   useEffect(() => {
-    if (!list) return;
+    if (!list || !store.get(notificationsOpenAtom)) return;
     if (!known.current) {
       known.current = new Set(list.map((n) => n.id));
       setFresh(new Set(list.filter((n) => !n.read).map((n) => n.id)));

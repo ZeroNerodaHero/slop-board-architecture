@@ -56,7 +56,7 @@ function answer(url, me, state) {
   return undefined;
 }
 
-async function open(browser, { width = 390, me = 'ann', settings = {}, state = {} } = {}) {
+async function open(browser, { width = 390, me = 'ann', settings = {}, state = {}, late = 0 } = {}) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
   const size = { viewport: { width, height: width < 768 ? 760 : 800 } };
   const context = await browser.newContext({ ...(width < 768 ? phone : {}), ...size, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -89,6 +89,11 @@ async function open(browser, { width = 390, me = 'ann', settings = {}, state = {
     const status = url.pathname === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
+  if (late)
+    await context.route(/\/Notifications[-.]/, async (route) => {
+      await wait(late);
+      await route.fallback();
+    });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   return page;
@@ -448,6 +453,36 @@ const TESTS = {
         }
       ])
     )
+  ),
+  ...Object.fromEntries(
+    [
+      ['a picture', 60, 0],
+      ['a picture', 300, 1500],
+      ['settings', 300, 1500]
+    ].map(([what, gap, late]) => [
+      `the bell, ${what} ${gap} ms later, its panel ${late ? 'late' : 'at once'}: escape closes the window`,
+      async (open) => {
+        const page = await open({ width: 1280, late });
+        await visit(page, 'one');
+        const middle = async (selector) => {
+          const { x, y, width, height } = await page.locator(selector).first().boundingBox();
+          return [x + width / 2, y + height / 2];
+        };
+        const [bell, picture] = [await middle('#notifications'), await middle('#p2-media button')];
+        const up = () => page.evaluate(() => ['#chat-picture-view', '#user-modal', '#notifications-panel'].filter((one) => document.querySelector(one)?.open).join());
+        await page.mouse.click(...bell);
+        await wait(gap);
+        if (what === 'settings') await page.locator('#settings').first().dispatchEvent('click');
+        else await page.mouse.click(...picture);
+        const window = what === 'settings' ? '#user-modal' : '#chat-picture-view';
+        await page.locator(window).waitFor();
+        await wait(late + 700);
+        expect((await up()).startsWith(window), `open before escape: ${await up()}`);
+        await page.keyboard.press('Escape');
+        await wait(400);
+        expect(!(await up()), `open after escape: ${await up()}`);
+      }
+    ])
   ),
   'phone back closes only the viewer, then leaves the thread': async (open) => {
     const page = await open();
