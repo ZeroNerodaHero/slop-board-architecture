@@ -613,3 +613,52 @@ test('words with stress marks stay whole in narrow columns, long rows of such le
     }
   for (const unit of ['ж\u0301', 'жⷭ', 'ω\u0301']) assert.ok(cost(fill(unit), DESK.wide) > PAGE_MOST, unit);
 });
+
+test('a long row of a rare indian script costs the square of the letters on a line', () => {
+  for (const letter of ['𑒁', '𑆃', '𑠀', '𑨋']) {
+    const ms = cost(spaced(letter, 2_000), DESK.wide);
+    assert.ok(ms > 200, `${letter} ${ms}`);
+  }
+});
+
+test('digits and full stops from the font of the letters around them are no change of font', () => {
+  for (const unit of ['क१', 'क।', 'ক৫', 'ก๑']) assert.ok(cost(spaced(unit, 100), DESK.wide) < BLOCK_MOST, unit);
+  assert.ok(cost(spaced('क★', 100), DESK.wide) > BLOCK_MOST);
+});
+
+test('the mongolian separator costs mongolian letters no more than a letter', () => {
+  for (const room of [DESK, PHONE]) assert.ok(cost(spaced(`ᠮ${SEPARATOR}`, 100), room.wide) <= cost(spaced('ᠮ', 200), room.wide), `${room.wide}`);
+  assert.ok(cost(spaced(`क${SEPARATOR}`, 100), DESK.wide) > BLOCK_MOST);
+});
+
+test('signs between single korean letters are counted', () => {
+  for (const unit of ['ᄀ★', 'ᅡ★', 'ᄀ•']) assert.equal(dear(spaced(unit, 100), DESK), true, unit);
+  assert.ok(cost(spaced('ᄀ', 200), DESK.wide) < 25);
+});
+
+test('an accent on arabic letters takes room, so a stretch of them is longer than its letters', () => {
+  assert.ok(cost(spaced('ب\u0301', 50), DESK.wide) > PAGE_MOST);
+  assert.ok(cost(spaced('ب\u0301', 10), DESK.wide) < 25);
+});
+
+test('an accent on a sign that is no letter counts like one on a letter of another font', () => {
+  for (const unit of ['→\u0301', '∑\u0301', '■\u0300']) {
+    assert.ok(cost(spaced(unit, 200), DESK.wide) > PAGE_MOST, unit);
+    assert.ok(cheapPieces(spaced(unit, 200), DESK).length > 200, unit);
+  }
+});
+
+test('an accent of its own script counts from the fourth in a long stretch on, and takes no room', () => {
+  const stretch = (accents: number) => cost(spaced(`${'ж\u0301'.repeat(accents)}${'ж'.repeat(90 - accents)}`, 1), DESK.wide);
+  assert.ok(stretch(3) < 100, `${stretch(3)}`);
+  assert.ok(stretch(4) > BLOCK_MOST, `${stretch(4)}`);
+  assert.ok(stretch(20) > PAGE_MOST);
+  assert.ok(cost(spaced('ж\u2de0', 50), DESK.wide) < 150);
+});
+
+test('a cheap drawing pays for accents in long rows only', () => {
+  const kept = (words: string) => clustersOf(cheapPieces(fill(words), { ...COLUMN, pieces: Infinity }).join('')).length;
+  assert.ok(kept('жо\u0301м ') > 1_900, `${kept('жо\u0301м ')}`);
+  const longest = Math.max(...cheapPieces(fill('ж\u0301'), DESK).map((piece) => piece.length));
+  assert.ok(longest <= 30, `${longest}`);
+});
