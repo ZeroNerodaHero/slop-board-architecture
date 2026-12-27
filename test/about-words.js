@@ -2385,6 +2385,7 @@ if (ENGINE === 'chromium')
     ['日本 composed over n after two backspaces', 'tea n moon', 'moon', ['Backspace', 'Backspace'], 'tea n', wrote(JAPANESE), 'tea 日本 mo'],
     ['日本 composed over n as the first edit', 'tea n moon', 'moon', [], 'tea n', wrote(JAPANESE), 'tea 日本 moon'],
     ['日本 pasted over n after 日本 was composed', 'tea n moon', 'moon', [wrote(JAPANESE)], 'tea n', pasted('日本'), 'tea 日本 moon日本'],
+    ['日本 pasted over n where 日本 was composed and deleted', 'tea moon', 'moon', [' ', wrote(JAPANESE), 'Backspace', 'Backspace', 'n'], 'moon n', pasted('日本'), 'tea moon 日本'],
     ['日本 pasted over n where 日本 was composed and undone', 'tea n moon', 'moon', ['!', (page) => pickLetter(page, 'tea n'), wrote(JAPANESE), UNDO], 'tea n', pasted('日本'), 'tea 日本 moon!']
   ])
     CASES.push([
@@ -2416,6 +2417,68 @@ if (ENGINE === 'chromium')
           }
           return last;
         }))
+    ]);
+const TWO_LINES = 'summer days / winter nights';
+for (const [look, line] of [
+  ['plain', 'winter nights'],
+  ['large', '{lg|winter nights}'],
+  ['small', '{sm|winter nights}'],
+  ['large bold', '{lg|**winter nights**}'],
+  ['bold', '**winter nights**'],
+  ['italic', '*winter nights*'],
+  ['linked', `[winter nights]${LINK}`]
+])
+  for (const [how, word] of ENGINE === 'chromium' ? [['composed', wrote(JAPANESE)], ['pasted', pasted('日本')]] : [['pasted', pasted('日本')]])
+    CASES.push([
+      `enter over a picked break before a ${look} line, a letter and a word ${how}: every undo and redo shows two lines`,
+      async (browser, user) => {
+        const md = lines('summer days', line);
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          const seen = [];
+          const look = async (what, wants) => {
+            await page.waitForTimeout(60);
+            const now = await linesIn(page);
+            expect(wants.includes(now), `${what} shows ${now}`);
+            seen.push(now);
+          };
+          await caret('days');
+          await presses(page, 'Shift+ArrowRight', 'Enter');
+          await look('enter', [TWO_LINES]);
+          await page.keyboard.type('k');
+          await look('the letter', ['summer days / kwinter nights']);
+          await word(page);
+          await look('the word', ['summer days / k日本winter nights']);
+          const steps = [TWO_LINES, 'summer days / kwinter nights', 'summer days / k日本winter nights'];
+          for (const key of [UNDO, UNDO, REDO, REDO, REDO, UNDO, UNDO, UNDO]) {
+            await page.keyboard.press(key);
+            await look(key === UNDO ? 'undo' : 'redo', steps);
+          }
+          expect(seen.at(-1) === TWO_LINES, `the last undo shows ${seen.at(-1)}`);
+          return md;
+        });
+      }
+    ]);
+if (ENGINE === 'chromium')
+  for (const [look, line] of [
+    ['plain', (words) => words],
+    ['large', (words) => `{lg|${words}}`],
+    ['bold', (words) => `**${words}**`],
+    ['italic', (words) => `*${words}*`]
+  ])
+    CASES.push([
+      `a word composed after shift and enter at the start of a ${look} line, undo, redo, undo and a letter take nothing`,
+      async (browser, user) => {
+        await edit(browser, user, false, lines('summer days', line('winter nights')), async ({ page, caret }) => {
+          await caret('winter', 0);
+          await presses(page, 'Shift+Enter');
+          await wrote(JAPANESE)(page);
+          await presses(page, UNDO, REDO, UNDO);
+          expect((await selected(page)) === '', `the undo picks ${await selected(page)}`);
+          await page.keyboard.type('Q');
+          expect((await linesIn(page)) === 'summer days / Qwinter nights', `the box shows ${await linesIn(page)}`);
+          return lines('summer days', line('Qwinter nights'));
+        });
+      }
     ]);
 for (const [what, md, act, box, want, html] of [
   ...(ENGINE === 'chromium'
