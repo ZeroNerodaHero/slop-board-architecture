@@ -106,12 +106,18 @@ async function start(browser, state, { width = 1440, height = 900, shape = 'bloc
   return context;
 }
 
+const park = async (page) => {
+  await page.mouse.move(1000, 6);
+  await page.waitForFunction(() => document.querySelector('#user-panel')?.dataset.open === 'false');
+};
+
 async function visit(context, path = '/') {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
   if (path !== '/') await page.locator('[data-post], [data-line], #phone-board-list a').first().waitFor();
   await page.evaluate(() => document.fonts.ready);
+  if (page.viewportSize().width >= 768) await park(page);
   return page;
 }
 

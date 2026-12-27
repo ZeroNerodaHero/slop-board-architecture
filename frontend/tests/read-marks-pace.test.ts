@@ -530,7 +530,7 @@ test('two channels fail together: the open one is sent again, the left one gives
   down = [GENERAL, MEMES]
   await goTo('memes')
   assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101, 103], [90]])
-  assert.deepEqual(unreadRows(), [102, 103])
+  assert.deepEqual(unreadRows(), [103])
   down = []
   await pass(10_000)
   assert.deepEqual([ids(GENERAL), ids(MEMES)], [[101, 103], [90, 90]])
@@ -541,7 +541,7 @@ test('two channels fail together: the open one is sent again, the left one gives
 })
 
 for (const later of ['lands', 'fails too'])
-  test(`a left channel's mark fails with a later one of it sent: when that one ${later}, ${later === 'lands' ? 'the rows are read' : 'all rows are given back until the list comes'}`, async () => {
+  test(`a left channel's mark fails with a later one of it sent: when that one ${later}, ${later === 'lands' ? 'the rows are read' : 'the newest row is given back at once'}`, async () => {
     await shown(club)
     down = [GENERAL]
     const first = gate()
@@ -555,7 +555,7 @@ for (const later of ['lands', 'fails too'])
     assert.deepEqual(bell(), [])
     second()
     await settle()
-    assert.deepEqual(unreadRows(), later === 'lands' ? [] : [101, 102, 103])
+    assert.deepEqual(unreadRows(), later === 'lands' ? [] : [103])
     await pass(10_000)
     assert.deepEqual(ids(GENERAL), [101, 103])
     assert.deepEqual(unreadRows(), later === 'lands' ? [] : [103])
@@ -565,15 +565,29 @@ for (const later of ['lands', 'fails too'])
 test('a later mark that fails gives back only the rows the first one did not read', async () => {
   await shown(club)
   const first = gate()
+  await hear({ type: 'notification', ...noticeOf({ id: 100, channel: GENERAL, read: false }), kind: 'mention', read: undefined })
   await burst(3, 50, club)
   down = [GENERAL]
   const second = gate()
   await goTo('memes')
+  assert.deepEqual(ids(GENERAL), [100, 103])
   first()
   await settle()
   second()
   await settle()
-  assert.deepEqual(unreadRows(), [102, 103])
+  assert.deepEqual(unreadRows(), [103])
+})
+
+test('a lost mark leaves its row read when a newer line of the channel took its place', async () => {
+  await shown(club)
+  down = [GENERAL]
+  const come = gate()
+  await club.line(101)
+  await goTo('memes')
+  await notice(102, GENERAL)
+  come()
+  await settle()
+  assert.deepEqual(unreadRows(), [102])
 })
 
 test('a mark that fails once its channel is open again is sent again', async () => {

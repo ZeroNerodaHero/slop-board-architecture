@@ -8,7 +8,7 @@ export const signedFonts = plugin(({ addBase, matchUtilities, theme }) => {
     const withFont = (font: string) => own.replace(/, (?=[^,]+$)/, `, ${font}, `);
     const [named, wide] = [withFont('Signs'), withFont('Wide Signs')];
     const inSans = own === sans;
-    return { '--signed': named, '--signed-sans': inSans ? named : own, '--wide': wide, '--wide-sans': inSans ? wide : own };
+    return { '--unsigned': own, '--signed': named, '--signed-sans': inSans ? named : own, '--wide': wide, '--wide-sans': inSans ? wide : own };
   };
   addBase({ 'code, kbd, samp, pre': signed(theme('fontFamily.mono')) });
   matchUtilities({ font: signed }, { values: theme('fontFamily'), type: 'lookup' });

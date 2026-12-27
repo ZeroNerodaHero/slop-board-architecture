@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 
 import './alias.ts';
 
-const { FACES, lateSigns, SIGNS_MOST, signFace, signsIn } = await import('../src/shared-components/about/sign-font.ts');
+const { FACES, lateSigns, PARTS, signFace, signParts, SIGNS_MOST, signsIn } = await import('../src/shared-components/about/sign-font.ts');
 const { markedPieces, signPieces } = await import('../src/shared-components/direction-marks.ts');
 const { cardBound, previewBound, textBound, wordsBound } = await import('../src/shared-components/text-bound.ts');
-const { costOf, NO_LIMITS, plainWeight, roomOf, tooDear, waitOf, weightOf } = await import('../src/shared-components/about/drawing-cost.ts');
+const { costOf, drawnSigns, NO_LIMITS, plainWeight, roomOf, tooDear, waitOf, weightOf } = await import('../src/shared-components/about/drawing-cost.ts');
 const { parsePost, renderInline } = await import('../src/app/board/post-format.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '..', file), 'utf8');
@@ -17,7 +17,8 @@ const rows = (all: number[][]) => all.map((codes) => of(...codes));
 const DOVE = 0x1f54a;
 const HEART = 0x2764;
 const NAMED = rows([[DOVE, 0x1f385], [DOVE, 0x1f385, HEART], [DOVE, 0x1f385, 0x2197], [0x1f1e6, 0x7d5], [0x1f336, 0x20], [0x200d, 0x1f1f0], [0x1f3fb], [0x1f34b, 0x1f3ff]]);
-const LATE = rows([[0x1f3fb, 0x20], [0x1f171, 0x1f3fd], [0x1f3ff, DOVE], [DOVE, 0xb298, 0x3002], [DOVE, 0xa7c0], [DOVE, 0xfe0e], [DOVE, 0x301], [0x1f1f7, 0x1f1eb], [0x1f1eb, 0x1f1f7, 0x200d], [DOVE, 0x1f385, HEART, DOVE, HEART], [DOVE, 0x2a, 0x2a, HEART], [DOVE, HEART, 0x633], [0x3b1, DOVE, 0x62, HEART, 0xa]]);
+const LATE = rows([[0x1f3fb, 0x20], [0x1f171, 0x1f3fd], [0x1f3ff, DOVE], [DOVE, 0xb298, 0x3002], [DOVE, 0xa7c0], [DOVE, 0xfe0e], [DOVE, 0x301], [0x1f1f7, 0x1f1eb], [0x1f1eb, 0x1f1f7, 0x200d], [DOVE, 0x2a, 0x2a, HEART], [DOVE, HEART, 0x633], [0x2695, DOVE, 0x2695, 0x64b, 0x1f486], [DOVE, 0x5b0, 0x1f385], [0x1f3ff, 0x20, 0x1f3fe, 0x64b, 0x1f373], [0x26f8, 0x1f1f2, 0xfe0e], [0x20e3, 0x1f1ef, 0x200d, 0x1f3fd, 0x1f1ef], [0x1f3fd, 0x3b1, 0x1f3fb, 0x62], [0x1f400, 0x2600, 0x1f3fd], [DOVE, 0x301, 0x1f385], [0xe31, DOVE, 0x93e, DOVE], [DOVE, 0x20e3, 0x1f385], [0x1f400, 0x1f3fd, 0x20, 0x1f3fd], [DOVE, 0x1f385, HEART, DOVE, HEART, 0x200d, 0x20]]);
+const PARTED = rows([[DOVE, 0x1f385, HEART, DOVE, HEART], [0x3b1, DOVE, 0x62, HEART, 0xa], [DOVE, 0xfe0e, 0x20], [DOVE, 0xfe0e, HEART], [0x1f3ff, DOVE, 0x1f385], [0x1f3ff, 0xa]]);
 const WIDE = rows([[DOVE, HEART], [DOVE, 0x1f170, 0x20], [DOVE, 0x20, 0x2600], [DOVE, 0x2197], [DOVE, HEART, 0x68, 0x74, 0x74, 0x70, 0x73, 0x3a, 0x2f, 0x2f, 0x61, 0x2e, 0x62, 0x20]]);
 const BESIDE = rows([[0x2197], [0x2665], [0x25b6], [0x2611], [0x1f170], [0x1f17f]]);
 const ODD = rows([[0x61, 0x5b0], [0x5d0, 0x301, 0x64b], [0x10a0], [0x3105], [0x1c90], [0x2187], [0x2b4d], [0x2bc6], [0x2ed5], [0x31e0], [0x33ff]]);
@@ -27,6 +28,17 @@ const words = (node: unknown): string => {
   if (Array.isArray(node)) return node.map(words).join('');
   return words((node as { props: { children: unknown } }).props.children);
 };
+
+let now = 0;
+const visit = () => {
+  now += 5_000;
+};
+
+beforeEach(() => {
+  visit();
+  mock.method(performance, 'now', () => now);
+});
+afterEach(() => mock.restoreAll());
 
 test('ordinary emoji are drawn as ever, however many there are', () => {
   for (const sign of ORDINARY) {
@@ -39,7 +51,8 @@ test('ordinary emoji are drawn as ever, however many there are', () => {
 });
 
 test('a row of plain signs changes nothing up to the limit', () => {
-  for (const row of [...NAMED, ...WIDE, ...LATE]) {
+  for (const row of [...NAMED, ...WIDE, ...LATE, ...PARTED]) {
+    visit();
     const some = row.repeat(SIGNS_MOST / 2);
     assert.equal(signsIn(some), 'as ever', row);
     assert.equal(textBound(some), textBound('ab'.repeat(20)), row);
@@ -67,6 +80,69 @@ test('a text that a name would change is drawn as ever and only waits until it i
     assert.equal(signFace(signsIn(text)), '');
     assert.ok(textBound(text)?.className.startsWith('[content-visibility:auto]'), row);
   }
+});
+
+test('a row whose signs change their font again and again is drawn as ever until the page has spent its time on such rows, then in parts', () => {
+  for (const row of PARTED) {
+    visit();
+    const some = row.repeat(row.includes('\ufe0e') ? 15 : 40);
+    const looks = signsIn(some);
+    assert.notEqual(looks, 'parts', row);
+    const text = row.repeat(400);
+    assert.equal(signsIn(text), 'parts', row);
+    assert.equal(lateSigns(text), 0, row);
+    const drawn = signPieces(text) as unknown as { props: { className: string } };
+    assert.equal(drawn.props.className, FACES.parts);
+    assert.equal(words(drawn), text, row);
+    assert.equal(words(markedPieces(text)), text, row);
+    visit();
+    assert.equal(signsIn(some), looks, row);
+  }
+});
+
+test('texts of one page share the time, each keeps its look, and a quick row is never in parts', () => {
+  const text = (i: number) => `${i} ${PARTED[0]!.repeat(40)}`;
+  const looks = Array.from({ length: 20 }, (_, i) => signsIn(text(i)));
+  const whole = looks.indexOf('parts');
+  assert.ok(whole > 1 && whole < 10, String(whole));
+  assert.ok(looks.slice(whole).every((signs) => signs === 'parts'));
+  for (const row of LATE) assert.equal(signsIn(row.repeat(900)), 'late', row);
+  visit();
+  assert.deepEqual(
+    Array.from({ length: 20 }, (_, i) => signsIn(text(i))),
+    looks
+  );
+  visit();
+  assert.equal(signsIn(text(99)), 'late');
+});
+
+test('a short row counts too when each of its signs costs as much as a row', () => {
+  const row = (i: number) => `${i} ${of(DOVE, 0xfe0e, 0x20).repeat(20)}`;
+  const looks = Array.from({ length: 9 }, (_, i) => signsIn(row(i)));
+  assert.deepEqual([looks[0], looks.at(-1)], ['as ever', 'parts']);
+  visit();
+  for (let i = 100; i < 200; i += 1) assert.equal(signsIn(`${i} ${of(HEART, 0x20).repeat(25)}${of(DOVE)}`), 'as ever');
+});
+
+test('every copy of a text counts, and asking about a text without drawing it does not', () => {
+  const text = PARTED[0]!.repeat(60);
+  for (let i = 0; i < 20; i += 1) assert.equal(lateSigns(text), 120);
+  const looks = Array.from({ length: 20 }, () => signsIn(text));
+  assert.equal(looks[0], 'late');
+  assert.equal(looks.at(-1), 'parts');
+  assert.equal(lateSigns(text), 0);
+  visit();
+  const html = `<p>${PARTED[1]!.repeat(60).replaceAll('\n', '<br>')}</p>`;
+  assert.equal(weightOf(html).face, 'late');
+  assert.equal(Array.from({ length: 20 }, () => drawnSigns(weightOf(html))).at(-1), 'parts');
+});
+
+test('only a mark, or a heart that is drawn in colour, stands on its own', () => {
+  const [dove, heart, mark] = [of(DOVE), of(HEART), of(0xfe0e)];
+  assert.deepEqual(signParts(`a ${dove}${mark} b`), [{ text: `a ${dove}` }, { text: mark, face: 'mark' }, { text: ' b' }]);
+  assert.deepEqual(signParts(`${heart} a\n${dove}${heart}`), [{ text: `${heart} a\n${dove}` }, { text: heart, face: 'wide' }]);
+  const drawn = signPieces(`${dove}${heart}`.repeat(2), 'parts') as unknown as { props: { children: { props?: { className: string } }[] } };
+  assert.equal(drawn.props.children[1]?.props?.className, PARTS.wide);
 });
 
 test('a sign that only the font of the site has itself is named in that font alone when it stands on both sides', () => {
@@ -101,7 +177,7 @@ test('an about block tells a new line from a part of a line', () => {
 });
 
 test('rows and previews keep their layout', () => {
-  for (const row of [...NAMED, ...WIDE, ...LATE].filter((row) => !/\p{Script=Nko}/u.test(row))) {
+  for (const row of [...NAMED, ...WIDE, ...LATE, ...PARTED].filter((row) => !/\p{Script=Nko}/u.test(row))) {
     const text = row.repeat(40);
     assert.equal(wordsBound(text), null, row);
     assert.equal(cardBound(text).text, text, row);
@@ -137,15 +213,15 @@ test('every font of a page has a list of its own with the signs in it', async ()
     const names = Object.keys(fonts);
     assert.deepEqual(names.sort(), ['code', 'mono', 'sans', 'serif']);
     const { css } = await postcss([
-      tailwindcss({ ...config, content: [{ raw: `${names.map((name) => `font-${name}`).join(' ')} font-[650] ${Object.values(FACES).join(' ')}` }] })
+      tailwindcss({ ...config, content: [{ raw: `${names.map((name) => `font-${name}`).join(' ')} font-[650] ${[...Object.values(FACES), ...Object.values(PARTS)].join(' ')}` }] })
     ]).process('@tailwind base; @tailwind utilities;', { from: undefined });
-    const listed = (rule: string) => new RegExp(`${rule} ?\\{\\s*--signed: ([^;}]+);\\s*--signed-sans: ([^;}]+);\\s*--wide: ([^;}]+);\\s*--wide-sans: ([^;}]+)`).exec(css)?.slice(1);
+    const listed = (rule: string) => new RegExp(`${rule} ?\\{\\s*--unsigned: ([^;}]+);\\s*--signed: ([^;}]+);\\s*--signed-sans: ([^;}]+);\\s*--wide: ([^;}]+);\\s*--wide-sans: ([^;}]+)`).exec(css)?.slice(1);
     const both = (name: string) => {
       const plain = fonts[name] ?? [];
-      return ['Signs', 'Wide Signs'].flatMap((font) => {
+      return [plain.join(', '), ...['Signs', 'Wide Signs'].flatMap((font) => {
         const signed = plain.toSpliced(-1, 0, font).join(', ');
         return [signed, name === 'sans' ? signed : plain.join(', ')];
-      });
+      })];
     };
     for (const name of names) assert.deepEqual(listed(`\\.font-${name}`), both(name), `${file} ${name}`);
     assert.deepEqual(listed('code, kbd, samp, pre'), both('mono'), file);

@@ -6,9 +6,9 @@ import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
-import { tooDear, weightOf } from './drawing-cost.ts';
+import { drawnSigns, tooDear, weightOf } from './drawing-cost.ts';
 import { useRoom } from './room';
-import { signFace } from './sign-font.ts';
+import { PARTS, signFace, wrapSigns } from './sign-font.ts';
 import { boxWords, deepSizes, wayOf } from './size-boxes.ts';
 
 export const FROM = 'posted on this profile.';
@@ -82,6 +82,13 @@ function render(node: Node, key: string, look: Look): ReactNode {
         {kids}
       </span>
     );
+  const signs = tag === 'span' ? node.getAttribute('data-signs') : null;
+  if (signs === 'wide' || signs === 'mark')
+    return (
+      <span key={key} className={PARTS[signs]}>
+        {kids}
+      </span>
+    );
   const start = look.site && tag === 'ol' ? node.getAttribute('start') : null;
   if (start) {
     const from = Number(start);
@@ -105,15 +112,17 @@ export function HtmlView({ html, className, plain = false, site = false, from = 
   const room = useRoom();
   const dear = useMemo(() => tooDear(weightOf(html), room), [html, room]);
   const cheap = dear ? room : null;
+  const face = useMemo(() => drawnSigns(weightOf(html)), [html]);
   const nodes = useMemo(() => {
     if (!html) return [];
     const doc = new DOMParser().parseFromString(html, 'text/html');
     if (cheap) drawCheaply(doc.body, weightOf(html), cheap);
     if (deepSizes(html)) boxWords(doc.body, wayOf(html));
+    if (face === 'parts') wrapSigns(doc.body);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
-  }, [html, plain, site, from, cheap]);
+  }, [html, plain, site, from, cheap, face]);
   return (
-    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, signFace(weightOf(html).face), className)}>
+    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, signFace(face), className)}>
       {nodes}
     </div>
   );

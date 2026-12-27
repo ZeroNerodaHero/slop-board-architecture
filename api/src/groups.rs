@@ -556,18 +556,28 @@ pub(crate) async fn tell_also(s: &AppState, group: &str, what: &str, data: Value
 }
 
 pub(crate) async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
-    let only = crate::voice::seers_of(s, server, channel, None).await;
-    tell_only(s, server, what, data, only).await;
+    tell_channel_also(s, server, channel, what, data, &[]).await;
 }
 
-async fn tell_only(s: &AppState, server: &str, what: &str, data: Value, only: Result<Option<Vec<Uuid>>, sqlx::Error>) {
+async fn tell_channel_also(s: &AppState, server: &str, channel: &str, what: &str, data: Value, to: &[String]) {
+    let only = crate::voice::seers_of(s, server, channel, None).await;
+    tell_only(s, server, what, data, only, to).await;
+}
+
+async fn tell_only(s: &AppState, server: &str, what: &str, data: Value, only: Result<Option<Vec<Uuid>>, sqlx::Error>, to: &[String]) {
     let only = only.unwrap_or_else(|e| {
         log::warn!("{server}: cannot read who hears of {what}: {e}");
         Some(Vec::new())
     });
     match only {
-        Some(only) => presence::publish(&mut s.redis.clone(), &crate::voice::kept_fact(server, what, &data, &only)).await,
-        None => tell(s, server, what, data).await,
+        Some(only) => {
+            let mut fact = crate::voice::kept_fact(server, what, &data, &only).to_vec();
+            if !to.is_empty() {
+                fact.push(("to", json!(to).to_string()));
+            }
+            presence::publish(&mut s.redis.clone(), &fact).await;
+        }
+        None => tell_also(s, server, what, data, to).await,
     }
 }
 
@@ -1699,9 +1709,10 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
         Err(e) if crate::unique_violation(&e) => return Err(ApiError::new(StatusCode::CONFLICT, "name taken")),
         Err(e) => return Err(e.into()),
     };
-    let mut gone = notify::Gone::new();
+    let (mut gone, mut holders) = (notify::Gone::new(), Vec::new());
     if renaming {
-        gone = notify::rename_room(&mut tx, &old_room, &new_room).await?;
+        let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
+        (gone, holders) = notify::rename_room(&mut tx, &old_room, &new_room, &admins).await?;
         free_streams(&s.redis, &new_room).await?;
     }
     let voice = renaming && kind == CHANNEL_KINDS[1];
@@ -1729,7 +1740,7 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell_channel(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid })).await;
+        tell_channel_also(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid }), &holders).await;
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
@@ -1798,7 +1809,7 @@ pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel
     log::info!("{by}: removed #{channel} from {server}");
     crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
     let only = seers_by_role(&s, &server, kept, &roles).await;
-    tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only).await;
+    tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only, &[]).await;
     Ok(())
 }
 
@@ -2991,6 +3002,41 @@ mod tests {
         std::sync::Arc::into_inner(it).unwrap().end().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         assert_eq!(kept, 40);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_rename_is_told_to_whoever_has_a_waiting_row_and_may_see_the_channel() {
+        let it = Inbox::new("inw").await;
+        it.adds("plans").await;
+        it.says("memes", "one").await;
+        it.run("DELETE FROM notifications WHERE user_id = $1 AND split_part(channel, '/', 1) = $2", &it.gone).await;
+        let mut ears = crate::events::tests::Ears::of(&[&it.owner.name, &it.friend.name, &it.gone.name]).await;
+        let mut heard = async || -> Vec<Vec<String>> {
+            let short = |f: &Value| format!("{} {}>{}", f["what"].as_str().unwrap(), f["channel"].as_str().unwrap(), f["name"].as_str().unwrap());
+            ears.heard("group").await.iter().map(|frames| frames.iter().map(short).collect()).collect()
+        };
+        it.renames("memes", "jokes").await;
+        let open = heard().await;
+        it.says("plans", "two").await;
+        for (from, to) in [("jokes", "spare"), ("plans", "jokes"), ("spare", "plans")] {
+            it.renames(from, to).await;
+        }
+        let swapped = heard().await;
+        it.run("DELETE FROM notifications WHERE user_id = $1 AND channel = $2 || '/jokes'", &it.friend).await;
+        sqlx::query("UPDATE channels SET hidden = true WHERE server = $1 AND name = 'plans'").bind(&it.group).execute(&it.s.db).await.unwrap();
+        it.renames("plans", "secret").await;
+        let hidden = heard().await;
+        it.run("UPDATE memberships SET owner = true WHERE user_id = $1 AND group_name = $2", &it.friend).await;
+        it.renames("secret", "shown").await;
+        let sees = heard().await;
+        it.end().await;
+        let friend = |told: &[&str]| vec![vec![], told.iter().map(|t| format!("channel_renamed {t}")).collect::<Vec<_>>(), vec![]];
+        assert_eq!(open, friend(&["memes>jokes"]), "one row waits, for one person");
+        assert_eq!(swapped[1], friend(&["jokes>spare", "plans>jokes", "spare>plans"])[1], "each step of a swap, in order");
+        assert_eq!(swapped[2], friend(&["plans>jokes"])[1], "only the channel with a row of their own");
+        assert_eq!(hidden, friend(&[]), "a hidden channel's name goes to nobody who may not see it");
+        assert_eq!(sees, friend(&["secret>shown"]), "whoever sees it hears of it");
     }
 
     #[tokio::test]

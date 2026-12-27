@@ -222,6 +222,7 @@ mod tests {
             ("rename, hold", "SELECT 1 FROM notifications WHERE kind IN ('chat', 'mention') AND channel IN ('nci1/room1', 'nci2/room2') ORDER BY id FOR UPDATE"),
             ("rename, clear", "WITH held AS (SELECT id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = ANY(ARRAY['nci2/room2']) ORDER BY id FOR UPDATE) DELETE FROM notifications n USING held, users u WHERE n.id = held.id AND u.id = n.user_id RETURNING u.name, n.id"),
             ("rename, move", "UPDATE notifications SET channel = 'nci2/room2' WHERE kind IN ('chat', 'mention') AND channel = 'nci1/room1'"),
+            ("rename, who hears", &crate::notify::holders_sql().replace("$1", "'nci2/room2'").replace("$2", "'{}'::uuid[]")),
         ] {
             let rows: Vec<String> = sqlx::query_scalar(&format!("EXPLAIN {sql}")).fetch_all(&mut *tx).await.unwrap();
             let plan = rows.join("\n");
@@ -234,7 +235,7 @@ mod tests {
         let reads = "SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = 'public.notifications'::regclass";
         let before: i64 = sqlx::query_scalar(reads).fetch_one(&mut *tx).await.unwrap();
         let of = |gone: crate::notify::Gone| gone.values().map(Vec::len).sum::<usize>();
-        assert_eq!(of(crate::notify::rename_room(&mut tx, "nci1/room1", "nci2/room2").await.unwrap()), 20);
+        assert_eq!(of(crate::notify::rename_room(&mut tx, "nci1/room1", "nci2/room2", &[]).await.unwrap().0), 20);
         assert_eq!(of(crate::notify::drop_rooms(&mut tx, &["nci2/room2".to_owned(), "nci4/room4".to_owned()]).await.unwrap()), 80);
         let after: i64 = sqlx::query_scalar(reads).fetch_one(&mut *tx).await.unwrap();
         assert_eq!(after, before, "the real statements read the whole table");

@@ -84,6 +84,11 @@ async function open(browser, { me = 'ann', kept = [], guest = [], width = 1440, 
   return page;
 }
 
+const park = async (page) => {
+  await page.mouse.move(page.viewportSize().width * 0.7, 6);
+  await page.waitForFunction(() => document.querySelector('#user-panel')?.dataset.open === 'false');
+};
+
 const look = (page) =>
   page.evaluate(() => {
     const box = (el) => {
@@ -386,6 +391,7 @@ const TESTS = {
       const tabs = await page.evaluate(() => ['recent', 'favorites'].map((tab) => document.querySelector(`#home-${tab}-title`).getBoundingClientRect().toJSON()));
       await wait(500);
       const before = page.asked.length;
+      await park(page);
       for (const [i, { box }] of tiles.entries()) {
         await page.mouse.move(width * 0.7, 6);
         await cardWhen(page, ({ count }) => count === 0, `${at}: no card with the mouse away`);

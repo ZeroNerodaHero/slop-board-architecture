@@ -561,9 +561,20 @@ a box of its own, so no word moves.
   letters whose font the browser picks by what stands beside them: rare ones (`RARE`), a mark without a letter of its own alphabet before it, and korean with
   east asian punctuation.
 
+- `parts`: a `late` text whose signs change their font again and again, once the page has spent its time on such texts. Chromium looks for a font anew at
+  each stretch between two coloured signs, line ends or alphabets that holds a plain sign, so the cost is the number of those stretches (`slowStretches`),
+  not of the signs: a row in one stretch is quick, however long, and is never in parts. A stretch of a sign shown as text costs `TEXT_LOOK`,
+  also in a short text (`mayTurn`). A text with a joiner, a keycap mark, a mark that is not on a letter or a loose
+  tone after anything but a sign or a new line (`oddlyJoined`) is never in parts. A text with more than `SIGNS_MOST` stretches takes from the time of the page
+  (`PAGE_MS` in each `PAGE_WHILE`) whenever it is drawn, copies too. Over that, it is drawn like a `named` text, with the marks on its signs
+  and the hearts that the browser colours in small boxes of their own (`signParts`, `wrapSigns` for html). A sign can look plain or coloured where it was the
+  other before, so the same text can look a little different on a page with many of them. This is the only case where a pixel may change. A text once in parts
+  stays so until the page is loaded again.
+
 In Safari only marks on a wide space count, and only for the about pages.
 
-`export function lateSigns`: How many signs stay slow, for `textBound` and the about pages, which let such a text wait until it is near.
+`export function lateSigns`: How many signs stay slow, for `textBound` and the about pages, which let such a text wait until it is near. A text
+in parts does not wait.
 
 ## `frontend/src/shared-components/short-pieces.ts`
 
