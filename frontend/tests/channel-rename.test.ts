@@ -256,6 +256,40 @@ test('a channel renamed while its group was not open is read once the group is e
   assert.equal(asks('GET /api/notifications'), 2)
 })
 
+const readElsewhere = (channel: string, id: number) => hear({ type: 'chat_read', name: 'ann', channel: `club/${channel}`, id })
+
+test('on a page without the group open, a renamed channel read elsewhere leaves the bell', async () => {
+  await loadNotifications()
+  await rename()
+  await rename('fresh', 'fresher')
+  await readElsewhere('fresher', 3)
+  assert.deepEqual(list(), [['club/fresher', true], ['club/fresher', true], ['club/general', false]])
+  assert.equal(asks('GET /api/notifications'), 1)
+})
+
+test('on a page without the group open, swapped names keep each channel its own rows', async () => {
+  await loadNotifications()
+  await rename('old', 'tmp')
+  await rename('general', 'old')
+  await rename('tmp', 'general')
+  await readElsewhere('general', 3)
+  assert.deepEqual(list(), [['club/general', true], ['club/general', true], ['club/old', false]])
+})
+
+test('a line after a rename takes the place of the one that waited, whichever is heard first', async () => {
+  for (const lineFirst of [false, true]) {
+    await signIn('ann')
+    items = { ann: [row(3, 'club/old'), row(2, 'club/old', 'mention'), row(1, 'club/general')] }
+    await loadNotifications()
+    const line = () => hear({ type: 'notification', ...row(9, 'club/fresh') })
+    if (lineFirst) await line()
+    await rename()
+    if (!lineFirst) await line()
+    assert.deepEqual(store.get(notificationsAtom)?.map((n) => [n.id, n.channel]), [[9, 'club/fresh'], [2, 'club/fresh'], [1, 'club/general']], `line first: ${lineFirst}`)
+    assert.equal(unread(), 3)
+  }
+})
+
 test('entering a group whose channels all match asks for no list', async () => {
   await loadNotifications()
   await enter()

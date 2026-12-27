@@ -3866,7 +3866,7 @@
       "date": "2026-10-27",
       "how": [
         "Opening the bell marks everything in it as read, on your other devices too.",
-        "A chat that is open on your screen clears its own rows.",
+        "A chat that is open on your screen clears its own rows, on your other devices too, also after its channel was renamed.",
         "A message stays unread until it was really shown to you."
       ],
       "also": [

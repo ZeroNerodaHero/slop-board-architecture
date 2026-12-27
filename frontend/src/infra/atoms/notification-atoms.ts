@@ -425,7 +425,7 @@ function unreadAgain(ids: ReadonlySet<number>): boolean {
   if (!list?.some((n) => ids.has(n.id))) return false;
   store.set(
     notificationsAtom,
-    list.map((n) => (ids.has(n.id) ? { ...n, read: false } : n))
+    list.map((n) => (ids.has(n.id) && !overtaken(list, n) ? { ...n, read: false } : n))
   );
   return true;
 }
@@ -464,7 +464,12 @@ function readViewed() {
 
 function withRenamed(list: Notification[], from: string, to: string): Notification[] {
   const hit = (n: Notification) => inRoom(n) && n.channel === from;
-  return list.some(hit) ? list.map((n) => (hit(n) ? { ...n, channel: to } : n)) : list;
+  if (!list.some(hit)) return list;
+  return list.flatMap((n) => {
+    if (!hit(n)) return [n];
+    const moved = { ...n, channel: to };
+    return !n.read && overtaken(list, moved) ? [] : [moved];
+  });
 }
 
 function channelRenamed(from: string, to: string) {
@@ -612,6 +617,11 @@ function sameThread(row: Notification): (n: Notification) => boolean {
   return () => false;
 }
 
+function overtaken(list: readonly Notification[], row: Notification): boolean {
+  const same = sameThread(row);
+  return list.some((n) => n.id > row.id && same(n));
+}
+
 function clipped(rows: Notification[]): Notification[] {
   if (rows.length <= KEEP) return rows;
   const list = rows.toSorted((a, b) => b.id - a.id);
@@ -633,8 +643,7 @@ function place(list: Notification[], row: Notification): Notification[] {
 function foldIn(snapshot: Notification[], remembered: readonly Notification[]): Notification[] {
   let list = clipped(snapshot);
   for (const row of remembered) {
-    const same = sameThread(row);
-    if (!list.some((n) => n.id > row.id && same(n))) list = place(list, row);
+    if (!overtaken(list, row)) list = place(list, row);
   }
   if (readTo && list.some((n) => n.id <= readTo && !n.read)) {
     list = list.map((n) => (n.id <= readTo && !n.read ? { ...n, read: true } : n));
