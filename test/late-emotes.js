@@ -74,13 +74,14 @@ async function open(browser, where, anchored, keeping) {
       const text = await answer.text();
       await new Promise((go) => {
         held.push(go);
-        window.kept.push(kind);
+        window.kept.push({ kind, ids: kind === 'emotes' ? new URL(url, location.href).searchParams.get('ids').split(',') : [] });
       });
       return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
     };
     window.letGo = (kind) => {
-      const at = window.kept.indexOf(kind);
-      if (at < 0) throw new Error(`no ${kind} answer is waiting`);
+      const waiting = window.kept.filter((one) => one.kind === kind).sort((a, b) => a.ids.length - b.ids.length);
+      if (waiting.length === 0) throw new Error(`no ${kind} answer is waiting`);
+      const at = window.kept.indexOf(waiting[0]);
       window.kept.splice(at, 1);
       held.splice(at, 1)[0]();
     };
@@ -152,7 +153,7 @@ const watch = (page, root) =>
       changed = false;
       const tell = new MessageChannel();
       tell.port1.onmessage = () => {
-        if (!changed) window.tops.push(list.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect().top ?? null);
+        if (!changed && !window.framesHeld) window.tops.push(list.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect().top ?? null);
       };
       tell.port2.postMessage(null);
       requestAnimationFrame(look);
@@ -193,11 +194,16 @@ const together = (...steps) => async ({ page, net, root }) => {
       list.scrollTop = 0;
       list.dispatchEvent(new Event('scroll'));
     }, root);
-    await page.waitForFunction(() => window.kept.includes('older'));
+    await page.waitForFunction(() => window.kept.some(({ kind }) => kind === 'older'));
     await page.evaluate((root) => (document.querySelector(root).scrollTop = 2000), root);
   }
-  const waiting = await page.evaluate(() => window.kept.filter((kind) => kind === 'emotes').length);
-  expect(waiting === 2, `${waiting} lookups are waiting, not 2`);
+  const asked = await page.evaluate(() => window.kept.filter(({ kind }) => kind === 'emotes').map(({ ids }) => ids));
+  const sizes = asked.map((ids) => ids.length).join('+');
+  expect(asked.length >= 2, `${asked.length} lookups are waiting, not two or more`);
+  expect(new Set(asked.flat()).size === asked.flat().length, `an emote was asked for twice in lookups of ${sizes}`);
+  const early = Array(asked.length - 1).fill('emotes');
+  const alone = steps.filter((step) => step === 'emotes').length === 1;
+  const order = alone ? steps : steps.flatMap((step, i) => (step === 'emotes' && i === steps.indexOf('emotes') ? early : step));
   if (steps.includes('scroll')) {
     await page.evaluate((root) => {
       document.querySelector(root).scrollTop = 370;
@@ -210,7 +216,7 @@ const together = (...steps) => async ({ page, net, root }) => {
       for (const id of [1, 2, 3, 5, 6, 7]) window.hear({ type: 'dm_delete', id, from: 'bob', to: 'ann' });
     });
   }
-  if (steps.filter((step) => step === 'emotes').length === 1) await page.evaluate(() => window.letGo('emotes'));
+  if (alone) await page.evaluate((early) => early.forEach((kind) => window.letGo(kind)), early);
   await wait(800);
   await watch(page, root);
   await wait(200);
@@ -234,6 +240,7 @@ const together = (...steps) => async ({ page, net, root }) => {
         });
       const broken = () => list.querySelectorAll('[data-media-broken]').length;
       let scrolled = 0;
+      window.framesHeld = true;
       window.requestAnimationFrame = (run) => later.push(run);
       for (const step of steps) {
         const was = broken();
@@ -252,11 +259,12 @@ const together = (...steps) => async ({ page, net, root }) => {
       }
       window.requestAnimationFrame = real;
       for (const run of later) real(run);
+      real(() => (window.framesHeld = false));
       return scrolled;
     },
     {
       root,
-      steps,
+      steps: order,
       frames: {
         deletion: gone.map((id) => ({ type: 'dm_delete', id, from: 'bob', to: 'ann' })),
         message: [{ type: 'dm', from_id: 'd-bob', ...privateLine(COUNT + 1), text: 'a new line', reactions: [] }],
@@ -274,7 +282,7 @@ const together = (...steps) => async ({ page, net, root }) => {
   const off = tops.map((top) => Math.min(Math.abs(top - tops[0]), Math.abs(top - tops[0] - scrolled)));
   const last = tops.at(-1) - tops[0] - scrolled;
   expect(Math.max(...off, Math.abs(last)) < 4, `the line being read moved ${Math.max(...off).toFixed(1)}px, at last ${last.toFixed(1)}px`);
-  return `${Math.max(...off).toFixed(1)}px, ${above} deleted emotes above`;
+  return `${Math.max(...off).toFixed(1)}px, ${above} deleted emotes above, lookups of ${sizes}`;
 };
 
 const UNANCHORED = 'the line being read stays in a browser that does not hold it itself';
