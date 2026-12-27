@@ -1012,7 +1012,7 @@
       "date": "2026-12-24",
       "pr": 1663,
       "how": [
-        "Remove them there, or drag them into the order you want, before you send.",
+        "Remove them there, or drag them into the order you want, before you send. A double click on the × takes one away and does nothing else.",
         "With more files than fit, the row scrolls sideways.",
         "A picture you take out while the comment is still uploading is not posted. Send pressed while a new file is still being read waits for it."
       ],

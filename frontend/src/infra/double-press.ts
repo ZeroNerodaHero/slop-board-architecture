@@ -19,14 +19,24 @@ export class DoublePress {
 
 const friends = new DoublePress();
 
+type Cross = Pick<Node, 'isConnected'>;
+
 export class RowPress {
   private last: { x: number; y: number; at: number; clicked: boolean } | null = null;
   private acted = false;
   private actedAt = -Infinity;
+  private cross: Cross | null = null;
+
+  get crossGone(): boolean {
+    return this.cross !== null && !this.cross.isConnected;
+  }
 
   down(x: number, y: number, at: number) {
     const goesOn = this.last !== null && at - this.last.at < DOUBLE_MS && Math.hypot(x - this.last.x, y - this.last.y) <= SAME_PLACE_PX;
-    if (!goesOn) this.acted = false;
+    if (!goesOn) {
+      this.acted = false;
+      this.cross = null;
+    }
     this.last = { x, y, at, clicked: false };
   }
 
@@ -39,13 +49,40 @@ export class RowPress {
     this.actedAt = press.at;
     return false;
   }
+
+  pressed(cross: Cross) {
+    this.cross = cross;
+  }
 }
 
 const rows = new RowPress();
-if (typeof window !== 'undefined') window.addEventListener('pointerdown', (e) => rows.down(e.clientX, e.clientY, pressTime(e)), { capture: true });
+let held = false;
+
+const holdBack = (e: Event) => {
+  if (!held || (e.type === 'click' && (e as MouseEvent).detail === 0)) return;
+  e.stopPropagation();
+  if (!e.type.startsWith('pointer')) e.preventDefault();
+};
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      rows.down(e.clientX, e.clientY, pressTime(e));
+      held = rows.crossGone;
+    },
+    { capture: true }
+  );
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick']) window.addEventListener(type, holdBack, { capture: true });
+}
 
 export const rowPressedTwice = (e: MouseEvent) => e.detail > 0 && rows.again(e.clientX, e.clientY, pressTime(e));
 
-export const tilePressedTwice = (e: MouseEvent) => e.detail > 0 && rows.again(e.clientX, e.clientY, pressTime(e), false);
+export function tilePressedTwice(e: MouseEvent): boolean {
+  if (e.detail === 0) return false;
+  if (rows.again(e.clientX, e.clientY, pressTime(e), false)) return true;
+  rows.pressed(e.target as Element);
+  return false;
+}
 
 export const friendPressedTwice = (name: string, e: Event) => friends.again(name, pressTime(e));

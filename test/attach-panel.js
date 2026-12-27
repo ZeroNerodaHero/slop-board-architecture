@@ -343,36 +343,48 @@ const inChat = {
 };
 
 const TRAYS = {
-  'group chat': { path: '/groups/slop', file: '#chat-picture-file', tray: '#chat-picture-panel', chat: true, ready: (page) => page.getByText('line 119', { exact: true }).last().waitFor() },
-  'friend chat': { path: '/profile/mira', file: '#friend-chat-picture-file', tray: '#friend-chat-picture-panel', chat: true, ready: friend },
-  reply: { path: '/board/g/t1-g', file: '#reply-image-file', tray: '#reply-tray', ready: (page) => page.locator('#reply-attach').waitFor() },
-  'new thread': { path: '/board/g', file: '#thread-image-file', tray: '#thread-tray', ready: (page) => page.locator('#board-new-thread').click() }
+  'group chat': { path: '/groups/slop', file: '#chat-picture-file', tray: '#chat-picture-panel', text: '#chat-text', ready: (page) => page.getByText('line 119', { exact: true }).last().waitFor() },
+  'friend chat': { path: '/profile/mira', file: '#friend-chat-picture-file', tray: '#friend-chat-picture-panel', text: '#friend-chat-text', ready: friend },
+  reply: { path: '/board/g/t1-g', file: '#reply-image-file', tray: '#reply-tray', text: '#reply-text', ready: (page) => page.locator('#reply-attach').waitFor() },
+  'new thread': { path: '/board/g', file: '#thread-image-file', tray: '#thread-tray', text: '#thread-text', ready: (page) => page.locator('#board-new-thread').click() }
 };
 const middle = async (cross) => {
   await cross.scrollIntoViewIfNeeded();
   const { x, y, width, height } = await cross.boundingBox();
   return [x + width / 2, y + height / 2];
 };
-const twice = async (page, { file, tray, chat }, size) => {
+const twice = async (page, { file, tray, text }, size) => {
   const shown = () => page.locator(`${tray} img`).evaluateAll((all) => all.map((one) => one.src));
   const crosses = page.locator(`${tray} button[aria-label^="remove"]`);
   const press = (at) => (size.phone ? page.touchscreen.tap(...at) : page.mouse.click(...at));
-  const steps = chat && size.phone ? [1] : [3, 1];
-  await page.setInputFiles(file, pictures(steps[0] + 1));
-  await page.waitForFunction(([s, n]) => document.querySelectorAll(`${s} img`).length === n, [tray, steps[0] + 1]);
+  const heard = () => page.evaluate(() => window.heard.splice(0).length);
+  await page.evaluate(() => {
+    window.heard = [];
+    window.state = () => [`${document.querySelectorAll('dialog[open], [role=dialog]').length} windows`, location.pathname, document.activeElement.id || document.activeElement.tagName].join(' ');
+    window.addEventListener('pointerdown', () => (window.before = window.state()), true);
+    document.addEventListener('click', (e) => window.heard.push(e.target), true);
+  });
+  await page.setInputFiles(file, pictures(4));
+  await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 4, tray);
   await calm(page);
-  for (const left of steps) {
+  await page.locator(text).focus();
+  for (const left of [3, 1, 0]) {
     const was = await shown();
     const first = await middle(crosses.first());
+    await heard();
     await press(first);
     await press(first);
-    await wait(700);
+    await wait(600);
     const now = await shown();
+    const [before, after] = await page.evaluate(() => [window.before, window.state()]);
     expect(now.join() === was.slice(1).join(), `a double click on the first × left ${now.length} of ${was.length} images`);
-    if (left === 1) return;
-    await press(await middle(crosses.first()));
-    await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 2, tray);
-    await wait(700);
+    expect(after === before, `the second click on the × with ${was.length} images went from ${before} to ${after}`);
+    expect((await heard()) === 1, `the second click on the × with ${was.length} images was heard`);
+    if (left === 1) continue;
+    await press(left ? await middle(crosses.first()) : first);
+    if (left) await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 2, tray);
+    expect((await heard()) === 1, 'the next click was not heard');
+    await wait(600);
   }
 };
 
@@ -463,7 +475,7 @@ const JOBS = [
     }
   })),
   ...Object.entries(TRAYS).map(([place, at]) => ({
-    name: `${place}: a double click on the × takes one image away`,
+    name: `${place}: a double click on the × takes one image away and does nothing else`,
     path: at.path,
     run: async (page, size) => {
       await at.ready(page, size.phone);
