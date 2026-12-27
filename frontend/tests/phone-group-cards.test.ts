@@ -121,9 +121,11 @@ let held: Promise<void> | null = null
 let asked = 0
 let visit = 0
 let searchDown = false
+let readsAtOnce = false
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   const method = init?.method ?? 'GET'
+  const early = readsAtOnce ? { yours: own, discover: more, groups_per_owner: cap } : null
   if (method !== 'GET') calls.push(`${method} ${path}`)
   if (method === 'POST') await joining
   if (method === 'GET' && path === '/api/explore') {
@@ -132,7 +134,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (searchDown && path === '/api/explore') return new Response('{"error":"down"}', { status: 500 })
   if (listDown && path === '/api/groups/trending') return new Response('{"error":"down"}', { status: 500 })
-  const body = path === '/api/explore' ? { yours: own, discover: more, groups_per_owner: cap } : path === '/api/groups' ? [] : path === '/api/groups/trending' ? { updated_at: 0, groups: [] } : { pending }
+  const body = path === '/api/explore' ? early ?? { yours: own, discover: more, groups_per_owner: cap } : path === '/api/groups' ? [] : path === '/api/groups/trending' ? { updated_at: 0, groups: [] } : { pending }
   return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
 }) as typeof fetch
 
@@ -152,7 +154,7 @@ const { WindowKeeper } = await import('../src/shared-components/WindowKeeper.tsx
 const { PhoneGroups, usePhoneGroups } = await import('../src/app/home/phone-groups.tsx')
 const { useGroupLists } = await import('../src/app/home/group-lists.ts')
 
-const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, tag: 7, badge: 'tag', color: '#3fb950', text_color: null, about: 'words', members: 3, public: true, mine, icon: null, banner: null, score: mine ? 0 : 4 })
+const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, tag: 7, badge: 'tag', color: '#3fb950', text_color: null, about: 'words', members: 3, public: true, adult: false, mine, icon: null, banner: null, score: mine ? 0 : 4 })
 const groups = [group('mine', true), group('open', false)]
 
 let at = ''
@@ -229,6 +231,7 @@ beforeEach(() => {
   pending = false
   listDown = false
   searchDown = false
+  readsAtOnce = false
   own = [group('mine', true)]
   more = [group('open', false)]
   cap = 2
@@ -744,6 +747,9 @@ for (const [how, tell] of [
 for (const [why, marks, tell] of [
   ['private', { public: false }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
   ['adult', { adult: true }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
+  ['no adult field in the answer', { adult: undefined }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
+  ['no adult field and no live link', { adult: undefined }, () => leftServer('club')],
+  ['no public field in the answer', { public: undefined }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
   ['emptied', { members: 1 }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 0 })],
   ['emptied without a live link', { members: 1 }, () => leftServer('club')],
   ['deleted', {}, () => hear('club', 'deleted')],
@@ -782,5 +788,70 @@ test('somebody else who leaves moves nothing, and hearing twice that you left ke
   assert.match(cards(box, 'home-groups-list')[1]!.says!, /40 members/)
   land()
   await settle()
+  close()
+})
+
+for (const [what, marks] of [['adult', { adult: true }], ['access', { public: false }]] as const) {
+  test(`a group you left that turns ${what === 'adult' ? 'adult' : 'private'} is out of discover at once, and an older answer does not bring it back`, async () => {
+    own = [group('mine', true), { ...group('club', true), members: 41 }]
+    const { box, close } = mount()
+    await settle()
+    readsAtOnce = true
+    own = [group('mine', true)]
+    more = [group('open', false), { ...group('club', false), members: 40 }]
+    const land = waits()
+    flushSync(() => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 }))
+    await until(() => yours(box)!.length === 1)
+    assert.deepEqual(discover(box), ['open', 'club'])
+    await until(() => asked > 0)
+    await settle()
+    const before = asked
+    flushSync(() => hear('club', what, marks))
+    await until(() => discover(box)!.length === 1)
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open']])
+    assert.ok(!queryClient.getQueryData<{ discover: { name: string }[] }>(EXPLORE)!.discover.some(({ name }) => name === 'club'))
+    held = null
+    more = [group('open', false)]
+    land()
+    await until(() => asked > before)
+    await settle()
+    await settle()
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open']])
+    close()
+  })
+
+  test(`your own group that turns ${what === 'adult' ? 'adult' : 'private'} stays in yours with its new mark`, async () => {
+    own = [group('mine', true), group('club', true)]
+    const { box, close } = mount()
+    await settle()
+    flushSync(() => hear('club', what, marks))
+    await settle()
+    assert.deepEqual([yours(box), discover(box)], [['mine', 'club'], ['open']])
+    const row = queryClient.getQueryData<{ yours: Record<string, unknown>[] }>(EXPLORE)!.yours.find(({ name }) => name === 'club')!
+    assert.deepEqual([row.public, row.adult], what === 'adult' ? [true, true] : [false, false])
+    close()
+  })
+
+  test(`a group you just joined that turns ${what === 'adult' ? 'adult' : 'private'} goes from discover to yours`, async () => {
+    more = [group('open', false), group('club', false)]
+    const { box, tap, close } = mount()
+    tap(part(cardsOf(box).find((card) => part(card, 'A')!.marks['aria-label']!.startsWith('club '))!, 'BUTTON')!)
+    own = [group('mine', true), group('club', true)]
+    more = [group('open', false)]
+    await until(() => cards(box, 'home-groups-list').some(({ says, join }) => says!.startsWith('club ') && !join))
+    await settle()
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open', 'club']])
+    flushSync(() => hear('club', what, marks))
+    await until(() => yours(box)!.length === 2)
+    assert.deepEqual([yours(box), discover(box)], [['mine', 'club'], ['open']])
+    close()
+  })
+}
+
+test('discover skips an adult row of the answer, and yours keeps your own', () => {
+  own = [group('mine', true), { ...group('club', true), adult: true }]
+  more = [group('open', false), { ...group('late', false), adult: true }]
+  const { box, close } = mount()
+  assert.deepEqual([yours(box), discover(box)], [['mine', 'club'], ['open']])
   close()
 })
