@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { afterEach, test, type TestContext } from 'node:test';
 
+import { holdPictures } from '../src/infra/held-pictures.ts';
 import { movesAt, movesInCache } from '../src/infra/moving-pictures.ts';
-import { backgroundOf, isPlain } from '../src/infra/still-frame.ts';
+import { backgroundOf, holdCopy, isPlain } from '../src/infra/still-frame.ts';
 
 const real = globalThis.fetch;
 const moves = (src: string) => movesAt(src, () => movesInCache(src));
@@ -89,4 +90,158 @@ test('the page says when a window covers it', () => {
   assert.match(css, /\nhtml:has\(dialog:modal, \[data-drawer-open\], \[data-sheet-open\]\) \{[^}]*animation: page-covered 1s paused;/);
   assert.match(css, /@keyframes page-covered \{\s*\}/);
   assert.match(readFileSync(join(import.meta.dirname, '../src/main.tsx'), 'utf8'), /\nholdPictures\(\);\n/);
+});
+
+const settle = async () => {
+  for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+};
+
+function pageWithBackground(t: TestContext, address: string) {
+  const cacheOnly = { cache: 'only-if-cached', mode: 'same-origin' };
+  const seen = { files: new Map<string, Uint8Array>(), asked: [] as unknown[][], images: [] as string[], watched: 0, blobs: new Set<string>(), bitmaps: 0, canvases: [] as { width: number; height: number }[] };
+  const events = new Map<string, (e: unknown) => void>();
+  const style = new Map([['background-image', `url("${address}")`]]);
+  const el = {
+    isConnected: true,
+    style: { getPropertyValue: (name: string) => style.get(name) ?? '', setProperty: (name: string, value: string) => style.set(name, value) },
+    closest: () => null
+  };
+  const windowOpen = { contains: () => false };
+  const put = (name: string, value: unknown) => {
+    const was = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+    t.after(() => (was ? Object.defineProperty(globalThis, name, was) : Reflect.deleteProperty(globalThis, name)));
+  };
+  class FakeImage {
+    src = '';
+    decode() {
+      seen.images.push(this.src);
+      return Promise.resolve();
+    }
+  }
+  class FakeWatch {
+    tell: (entries: unknown[]) => void;
+    constructor(tell: (entries: unknown[]) => void) {
+      this.tell = tell;
+    }
+    observe(target: unknown) {
+      seen.watched += 1;
+      this.tell([{ target, isIntersecting: true }]);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  const doc = {
+    images: [],
+    querySelectorAll: (what: string) => (what.includes('style') ? [el] : [windowOpen]),
+    elementFromPoint: () => null,
+    addEventListener: (name: string, run: (e: unknown) => void) => events.set(name, run),
+    removeEventListener: () => undefined,
+    createElement: () => {
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: () => undefined, getImageData: () => ({ data: [0, 0, 0, 255, 200, 90, 10, 255] }) }),
+        toBlob: (done: (blob: Blob) => void) => {
+          seen.canvases.push(canvas);
+          assert.ok(canvas.width * canvas.height <= 1_501_000);
+          done(new Blob(['still']));
+        }
+      };
+      return canvas;
+    }
+  };
+  put('document', doc);
+  put('HTMLImageElement', class {});
+  put('Image', FakeImage);
+  put('IntersectionObserver', FakeWatch);
+  put('MutationObserver', FakeWatch);
+  put('innerWidth', 1280);
+  put('innerHeight', 800);
+  put('addEventListener', () => undefined);
+  put('removeEventListener', () => undefined);
+  put('getComputedStyle', () => ({ backgroundImage: style.get('background-image'), width: '10px', height: '10px' }));
+  put('createImageBitmap', () => {
+    seen.bitmaps += 1;
+    return Promise.resolve({ width: 4000, height: 3000, close: () => (seen.bitmaps -= 1) });
+  });
+  let made = 0;
+  t.mock.method(URL, 'createObjectURL', () => {
+    const url = `blob:made-${(made += 1)}`;
+    seen.blobs.add(url);
+    return url;
+  });
+  t.mock.method(URL, 'revokeObjectURL', (url: string) => seen.blobs.delete(url));
+  put('fetch', (...ask: unknown[]) => {
+    seen.asked.push(ask);
+    const file = seen.files.get(String(ask[0]));
+    return file ? Promise.resolve(new Response(file)) : Promise.reject(new TypeError('not cached'));
+  });
+  holdPictures(doc as unknown as Document, holdCopy);
+  const animation = async (name: string) => {
+    events.get(name)?.({ animationName: 'page-covered' });
+    await settle();
+  };
+  return { seen, cacheOnly, background: () => style.get('background-image'), open: () => animation('animationstart'), close: () => animation('animationcancel') };
+}
+
+test('a background that is not in the cache is only looked for there, and again under the next window', async (t) => {
+  const address = 'https://x/bg-away';
+  const page = pageWithBackground(t, address);
+  for (const times of [1, 2]) {
+    await page.open();
+    assert.equal(page.background(), `url("${address}")`);
+    await page.close();
+    assert.deepEqual(page.seen.asked, Array(times).fill([address, page.cacheOnly]));
+  }
+  assert.deepEqual(page.seen.images, []);
+  page.seen.files.set(address, gif(2));
+  await page.open();
+  assert.match(page.background() ?? '', /^url\("blob:/);
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+});
+
+test('a still background is read once, wears nothing, and is not watched again', async (t) => {
+  const address = 'https://x/bg-still';
+  const page = pageWithBackground(t, address);
+  page.seen.files.set(address, gif(1));
+  await page.open();
+  assert.equal(page.background(), `url("${address}")`);
+  await page.close();
+  const { watched } = page.seen;
+  await page.open();
+  await page.close();
+  assert.deepEqual(page.seen.asked, [[address, page.cacheOnly]]);
+  assert.deepEqual(page.seen.images, []);
+  assert.equal(page.seen.watched, watched + 1);
+});
+
+test('a moving background stands on a copy made from the cached file, and nothing is left after', async (t) => {
+  const address = 'https://x/bg-moves';
+  const page = pageWithBackground(t, address);
+  page.seen.files.set(address, gif(2));
+  await page.open();
+  const [still] = page.seen.blobs;
+  assert.equal(page.seen.blobs.size, 1);
+  assert.equal(page.background(), `url("${still}")`);
+  assert.deepEqual(page.seen.asked, Array(page.seen.asked.length).fill([address, page.cacheOnly]));
+  assert.ok(page.seen.images.length > 0 && page.seen.images.every((src) => src.startsWith('blob:')));
+  assert.equal(page.seen.bitmaps, 0);
+  assert.ok(page.seen.canvases.length > 0 && page.seen.canvases.every(({ width }) => width === 0));
+  await page.close();
+  assert.equal(page.background(), `url("${address}")`);
+  assert.equal(page.seen.blobs.size, 0);
+});
+
+test('a background on this device is read there', async (t) => {
+  for (const address of ['blob:bg', 'data:image/gif;base64,bg']) {
+    await t.test(address, async (inner) => {
+      const page = pageWithBackground(inner, address);
+      page.seen.files.set(address, gif(1));
+      await page.open();
+      await page.close();
+      assert.deepEqual(page.seen.asked, [[address, {}]]);
+    });
+  }
 });
