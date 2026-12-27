@@ -2,8 +2,7 @@ import { postLead } from '@/app/board/lead'
 import { greenLine, plainSnippet } from '@/app/board/post-format'
 import { allows, type BoardFilters } from '@/contracts/board-filters'
 import type { FeedPost, ThreadCard } from '@/contracts/model'
-import type { Signs } from '@/shared-components/about/sign-font'
-import { cardBound } from '@/shared-components/text-bound'
+import { cardWords } from '@/shared-components/text-bound'
 
 type SizeClass = 'big' | 'mid' | 'small'
 
@@ -38,7 +37,7 @@ export interface BulletinItem {
   subject: string
   lines: string[]
   breaks?: string
-  signs?: Signs
+  said: string
   replies: number
   views: number
   image: string | null
@@ -114,7 +113,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
   const subject = card.subject.trim()
   const text = card.opText ?? card.excerpt
   const glyphs = [...text]
-  const bound = cardBound(text)
+  const bound = cardWords(text)
   let lines = opLines(bound.text, glyphs.length + 1)
   let head = opLines(glyphs.slice(0, 140).join(''), 140)
   const first = lines[0]
@@ -143,7 +142,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     subject,
     lines,
     breaks: bound.className,
-    signs: bound.signs,
+    said: text,
     replies: card.replies,
     views: card.views,
     image,

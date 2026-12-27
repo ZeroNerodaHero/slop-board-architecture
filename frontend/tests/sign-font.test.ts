@@ -91,7 +91,7 @@ test('a row whose signs change their font again and again is drawn as ever until
     const text = row.repeat(400);
     assert.equal(signsIn(text), 'parts', row);
     assert.equal(lateSigns(text), 0, row);
-    const drawn = signPieces(text) as unknown as { props: { className: string } };
+    const drawn = signPieces(text, signsIn(text)) as unknown as { props: { className: string } };
     assert.equal(drawn.props.className, FACES.parts);
     assert.equal(words(drawn), text, row);
     assert.equal(words(markedPieces(text)), text, row);

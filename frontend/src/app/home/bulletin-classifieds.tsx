@@ -10,7 +10,7 @@ import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placem
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import type { Signs } from '@/shared-components/about/sign-font'
-import { markedPieces, signPieces } from '@/shared-components/direction-marks'
+import { markedPieces, signPieces, useSigns } from '@/shared-components/direction-marks'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -109,6 +109,7 @@ function Strip({ item, pics, count, className, style }: { item: BulletinItem; pi
 const Display = memo(function Display({ item, place, w, h }: { item: BulletinItem; place: Placement; w: number; h: number }) {
   const pics = gallery(item)
   const body = bodyOf(item)
+  const signs = useSigns(item.said)
   const banner = place.rowSpan === 1
   const tall = !banner && h > w * 0.9
   const pad = 18
@@ -134,7 +135,7 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <span className="line-clamp-2 shrink-0 text-lg font-bold uppercase leading-6 tracking-tight text-textPrimary">{signPieces(item.subject)}</span>
           <span className="mt-1 flex min-h-0 flex-1 flex-col">
-            <BodyText body={body} breaks={item.breaks} signs={item.signs} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
+            <BodyText body={body} breaks={item.breaks} signs={signs} lineH={17} className="text-xs leading-[17px] text-textSecondary" />
           </span>
         </span>
       </span>
@@ -146,6 +147,7 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
 const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; place: Placement; w: number; h: number; phone: boolean }) {
   const pics = gallery(item)
   const body = bodyOf(item)
+  const signs = useSigns(item.said)
   const wide = place.colSpan >= 2
   const tall = place.rowSpan >= 2
   const pad = 12
@@ -180,7 +182,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
   const gridCount = Math.max(2, Math.min(pics.length, Math.floor((w - pad) / 90)))
   const posterCount = posterH < (w - pad) * 0.55 ? (wide ? 3 : 2) : 1
   const lead = pics[0]
-  const text = textH >= lineH && count(textW) ? <BodyText body={body} breaks={item.breaks} signs={item.signs} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
+  const text = textH >= lineH && count(textW) ? <BodyText body={body} breaks={item.breaks} signs={signs} lineH={lineH} className={cn('text-textSecondary', phone ? 'text-xs leading-[16px]' : 'text-[11px] leading-[15px]')} /> : null
   return (
     <Link to={'/board/' + item.board + '/' + item.slug} className={cn(BOX, 'p-1.5')} data-size={place.size}>
       {item.subject ? <span className={cn('line-clamp-2 shrink-0 font-bold leading-4 text-textPrimary', wide && !phone ? 'text-[13px]' : 'text-xs')}>{signPieces(item.subject)}</span> : null}

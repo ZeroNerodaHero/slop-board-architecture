@@ -12,7 +12,7 @@ import { greenLine, opLines } from '@/app/board/post-format'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { type Signs, signsIn } from '@/shared-components/about/sign-font'
+import type { Signs } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
@@ -52,7 +52,7 @@ const BoardTile = memo(
   function BoardTile({ card, color, words, line }: DrawnCard & { color: string; line?: string | null }) {
     const further = useMemo(() => (words ? (line ?? drawnLine(card, words, 'catalog')) : null), [card, words, line])
     if (!words) return <CatalogTile card={card} color={color} />
-    const draw = (text: string, signs: Signs) => <FoundText text={text} signs={signs} words={words} mark={CARD_MARK} anywhere />
+    const draw = (text: string, signs?: Signs) => <FoundText text={text} signs={signs} words={words} mark={CARD_MARK} anywhere />
     return (
       <CatalogTile
         card={card}
@@ -60,8 +60,8 @@ const BoardTile = memo(
         found={{
           counted: true,
           tag: null,
-          subject: draw(card.subject, signsIn(card.subject)),
-          text: further ? <span className="block [overflow-wrap:anywhere]">{draw(further, signsIn(further))}</span> : <OpText text={card.excerpt} draw={draw} />
+          subject: draw(card.subject),
+          text: further ? <span className="block [overflow-wrap:anywhere]">{draw(further)}</span> : <OpText text={card.excerpt} draw={draw} />
         }}
       />
     )

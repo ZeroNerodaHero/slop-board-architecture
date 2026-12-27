@@ -12,10 +12,9 @@ import { HideWordsButton } from '@/app/board/prefs'
 import { SideSearch } from '@/app/board/side-search'
 import { FoundText } from '@/app/search/Marked'
 import type { Board, ThreadCard } from '@/contracts/model'
-import { signsIn } from '@/shared-components/about/sign-font'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
-import { signPieces } from '@/shared-components/direction-marks'
+import { signPieces, useSigns } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 import { counted, shortCount } from '@/utils/count'
 
@@ -135,6 +134,7 @@ function shortAgo(at: number, now: number): string {
 function RowTitle({ text, words, className, plain }: { text: string; words: string; className: string; plain?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   const [cut, setCut] = useState(false)
+  const signs = useSigns(text)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -146,7 +146,7 @@ function RowTitle({ text, words, className, plain }: { text: string; words: stri
   }, [text, className])
   const node = (
     <span ref={ref} className={className}>
-      {words ? <FoundText text={text} signs={signsIn(text)} words={words} anywhere /> : signPieces(text)}
+      {words ? <FoundText text={text} signs={signs} words={words} anywhere /> : signPieces(text, signs)}
     </span>
   )
   if (plain || !cut) return node
@@ -233,7 +233,7 @@ const ThreadRow = memo(function ThreadRow({
           </span>
         ) : (
           <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-card bg-backgroundTertiary p-1 text-center text-xs leading-4 text-textSecondary">
-            <span className="line-clamp-4">{words ? <FoundText text={card.subject} signs={signsIn(card.subject)} words={words} anywhere /> : signPieces(card.subject)}</span>
+            <span className="line-clamp-4">{words ? <FoundText text={card.subject} words={words} anywhere /> : signPieces(card.subject)}</span>
             <CardStats card={card} now={now} />
           </span>
         )}

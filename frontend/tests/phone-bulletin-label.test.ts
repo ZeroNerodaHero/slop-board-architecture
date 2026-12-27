@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-01-10T00:00:00Z')
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOW })
 
 const story = (slug: string, by: string | null, mins: number, subject = slug) => ({
-  id: `tech/${slug}`, board: 'tech', color: 'red', slug, opNum: 7, at: NOW - mins * MINUTE, by, subject, lines: ['first words'],
+  id: `tech/${slug}`, board: 'tech', color: 'red', slug, opNum: 7, at: NOW - mins * MINUTE, by, subject, lines: ['first words'], said: 'first words',
   replies: 0, views: 0, image: null, video: false, tail: [], rows: 1, chars: 11, size: 'small'
 })
 const stories = [story('lead', 'ann', 3), story('left half', null, 0), story('right half', 'a_very_long_writer_name', 59), story('left ad', null, 60), story('right ad', 'bob', 6 * 24 * 60), story('small', null, 23 * 60, '')]
