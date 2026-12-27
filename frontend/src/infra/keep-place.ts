@@ -31,7 +31,7 @@ type Corrected = HTMLElement & { corrected?: number };
 
 const corrected = (el: Corrected): number => el.corrected ?? 0;
 
-const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
+export const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
 
 export function correct(el: Corrected, by: number): boolean {
   const was = el.scrollTop;
@@ -87,7 +87,7 @@ export function shiftToStay(was: readonly { id: string }[], now: readonly { id: 
 const RESIZED_FRAMES = 6;
 const MOST_RESIZED_FRAMES = 30;
 
-export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void): () => void {
+export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void, waits: () => boolean = () => false): () => void {
   let frame = 0;
   let left = RESIZED_FRAMES;
   let most = MOST_RESIZED_FRAMES;
@@ -104,6 +104,11 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
     frame = requestAnimationFrame(() => {
       const off = slip();
       list.style.transform = '';
+      if (waits()) {
+        left = Math.max(left, 2);
+        beforePaint.observe(list);
+        return;
+      }
       if (Math.abs(off) > 0.5 && correct(el, off)) {
         left = Math.max(left, 2);
         halfway = Math.abs(off - space()) < 1;

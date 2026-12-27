@@ -29,8 +29,8 @@ const REPAIRS = [
     '        k((S) => ({ top: -S }))\n',
     `        D(t, i),
         M(([S, w, L]) => {
-          const waits = L && cr() && navigator.maxTouchPoints > 0;
-          waits && (cutWaits = !0);
+          const touch = navigator.maxTouchPoints > 0, waits = cr() && (L || !touch && turning());
+          waits && touch && (cutWaits = !0);
           if (!busy) return !waits || (N(t, w + S), !1);
           owed -= S;
           if (waits) return kept += S, !1;
@@ -66,14 +66,17 @@ const REPAIRS = [
   ['    isScrolling: h,\n', '    isScrolling: h,\n    glides: glide,\n'],
   [
     'function xn(t) {',
-    `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = !1;
+    `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = !1, turned = -1e3;
+function turning() {
+  return cr() && performance.now() - turned < 200;
+}
 function nearsCut(at, waits) {
   const rose = at < wasAt;
   return wasAt = at, rose && cutWaits && fingers === 0 && at - waits < 3000;
 }
 if (typeof window < "u" && window.addEventListener) {
   for (const type of ["touchstart", "touchend", "touchcancel"]) window.addEventListener(type, (e) => fingers = e.touches.length, { capture: !0, passive: !0 });
-  window.addEventListener("wheel", (e) => wheeled = e.deltaY < 0, { capture: !0, passive: !0 });
+  window.addEventListener("wheel", (e) => (wheeled = e.deltaY < 0, turned = performance.now()), { capture: !0, passive: !0 });
   for (const type of ["pointerdown", "touchstart"]) window.addEventListener(type, () => wheeled = !1, { capture: !0, passive: !0 });
 }
 function told(el) {
@@ -85,7 +88,8 @@ function firmly(el, by) {
   told(el);
 }
 function lifted(el, by) {
-  el.querySelector("[data-testid=virtuoso-item-list]").style.marginTop = "0px", el.scrollTop += by;
+  const { style } = el.querySelector("[data-testid=virtuoso-item-list]");
+  by < 0 && (el.scrollTop += by), style.marginTop = "0px", by > 0 && (el.scrollTop += by);
   told(el);
 }
 function calm(t, held = () => !1) {
@@ -130,13 +134,18 @@ function xn(t) {`
   ],
   [
     'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
-    'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) < 0 }), N(t, 0));'
+    'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits, lifts: et(t) !== 0 }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) !== 0 }), N(t, 0));'
   ],
   ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, h.cut && told(i.current);'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
       () => {
-        const settle = () => et(t) === 0 || et(b) || (x(et(t)), cutWaits = !1);
+        const settle = () => {
+          if (et(t) === 0 || et(b)) return;
+          const top = et(at);
+          if (!cutWaits && Math.min(top, top - et(t)) >= 300 && (et(i) || turning())) return void (et(i) || requestAnimationFrame(settle));
+          x(et(t)), cutWaits = !1;
+        };
         cutWaits && et(i) ? requestAnimationFrame(settle) : settle();
       }
 `],
