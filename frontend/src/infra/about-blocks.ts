@@ -1250,11 +1250,13 @@ const linksIn = (line: string) => inline(line).split('<a ').length;
 const ownLink = (words: string, href: string) => `${LINK_EDGE}[${words}${LINK_EDGE}](${addressSigns(pairedAddress(href))})${LINK_EDGE}`;
 
 const LOOK_MARKS = /[\ufdd0-\ufdd3]|~~|__/;
+const EVERY_LOOK_MARK = new RegExp(LOOK_MARKS, 'g');
 
 const styledEnd = (line: string, i: number, end: number) => i + (line.slice(i, end).split(LOOK_MARKS, 1)[0] ?? '').length;
 
 function linkedAddresses(line: string): string {
   const { bareEnd } = addressFinder(spelled(line));
+  const { bareEnd: endAtLook } = addressFinder(spelled(line.replace(EVERY_LOOK_MARK, (mark) => ' '.repeat(mark.length))));
   let out = '';
   let from = 0;
   line.split(LINK_EDGE).reduce((at, part, n) => {
@@ -1262,10 +1264,11 @@ function linkedAddresses(line: string): string {
       for (const { index } of part.matchAll(/https?:\/\//g)) {
         const i = at + index;
         if (i < from) continue;
-        const end = styledEnd(line, i, bareEnd(i));
+        const plainEnd = bareEnd(i);
+        const end = endAtLook(i) > i ? endAtLook(i) : styledEnd(line, i, plainEnd);
         const words = line.slice(i, end);
-        if (!words || asTyped(line.slice(i, end + 2)).search(/[*\ufdd0-\ufdd3]|~~|__/) < 0) continue;
-        out += line.slice(from, i).replace(/\\$/, TYPED_SLASH) + ownLink(words, asTyped(words));
+        if (!words || asTyped(line.slice(i, plainEnd + 2)).search(/[*\ufdd0-\ufdd3]|~~|__/) < 0) continue;
+        out += line.slice(from, i).replace(/\\$/, TYPED_SLASH) + ownLink(end < plainEnd ? words.replace(/\\$/, TYPED_SLASH) : words, asTyped(words));
         from = end;
       }
     return at + part.length + 1;

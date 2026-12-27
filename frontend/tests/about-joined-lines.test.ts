@@ -487,10 +487,60 @@ test('a word glued behind an address without a square bracket keeps its look', (
       let html = words;
       for (let save = 0; save < 3; save++) {
         html = inline(line(html));
-        assert.match(html, /<a href="https:\/\/x\.example\/ab[.,]?">/, words);
+        assert.match(html, /<a href="https:\/\/x\.example\/ab">https:\/\/x\.example\/ab<\/a>/, words);
         assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
       }
     }
+});
+
+test('a closing sign between an address and a word with a look is not in the link', () => {
+  const link = (href: string) => `<a href="${href}">${href}</a>`;
+  const looks = ['strong', 'em', 's', 'u'].map((tag) => `<${tag}>Next</${tag}>`);
+  for (const site of ['https://x.example/ab', 'https://x.example/Mercury_(planet)', 'https://x.example/a,b', 'https://x.example/a*b'])
+    for (const signs of ['.', ',', ';', ':', '!', '?', ')', "'", '_', '~', '...', '?!', ').'])
+      for (const look of [...looks, '<strong><em>Next</em></strong>', '<strong>Next</strong>, <em>then</em>'])
+        for (const [typed, html] of [
+          [`see ${site}${signs}${look} end`, `see ${link(site)}${signs}${look} end`],
+          [`<s>see ${site}${signs}</s>${look}`, `<s>see ${link(site)}${signs}</s>${look}`]
+        ] as const) {
+          if (typed.includes('</s><s>')) continue;
+          let now = typed;
+          for (let save = 0; save < 3; save++) {
+            now = inline(line(now));
+            assert.equal(now, html);
+          }
+        }
+});
+
+test('a look ends an address where a space would', () => {
+  const linked = (words: string) => /<a href="[^"]*">([^<]*)<\/a>/.exec(inline(line(words)))?.[1];
+  for (const site of ['https://x.example/ab', 'https://x.example/ab/', 'https://x.example/a(b', 'https://x.example/ab\\', 'https://x.example/q?a=1'])
+    for (const signs of ['', '.', ',', ';', ':', '!', '?', ')', "'", '_', '*', '~', '-', '/', ']', '\u201d', '?!', ')).'])
+      for (const before of ['', '(', '(see ']) {
+        const typed = `${before}${site}${signs}`;
+        for (const tag of ['strong', 'em', 's', 'u']) assert.equal(linked(`${typed}<${tag}>Next</${tag}>`), linked(`${typed} next`), `${typed} ${tag}`);
+      }
+});
+
+test('a word with a look right behind the start of an address keeps its look', () => {
+  for (const start of ['https://', 'http://', 'https://.', 'https://*'])
+    for (const tag of ['strong', 'em', 's', 'u']) {
+      const words = `type ${start}<${tag}>your-name</${tag}>.example`;
+      let html = words;
+      for (let save = 0; save < 3; save++) {
+        html = inline(line(html));
+        assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
+      }
+    }
+});
+
+test('a sign between an address and a word with no look stays in the link', () => {
+  for (const words of ['https://x.example/ab,Next', 'https://x.example/ab.Next']) assert.equal(inline(line(`see ${words} <strong>end</strong>`)), `see <a href="${words}">${words}</a> <strong>end</strong>`);
+});
+
+test('a stored link with the sign in it is left as it is', () => {
+  const md = 'see [https://x.example/ab.](https://x.example/ab.)**Next** end';
+  assert.equal(line(inline(md)), md);
 });
 
 test('a bracket opened before an address closes behind the link and not in it', () => {

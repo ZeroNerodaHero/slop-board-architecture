@@ -2632,6 +2632,39 @@ for (const phone of [false, true])
     ]);
 
 for (const phone of [false, true])
+  for (const [sign, tag, mark, key, picked, md, around = '', open = md[0] === '-' ? '<ul><li>' : '<p>', close = md[0] === '-' ? '</li></ul>' : '</p>'] of [
+    ['.', 'strong', '**', 'b', true, 'see'],
+    [',', 'em', '*', 'i', true, 'see'],
+    ['!', 's', '~~', 'Shift+x', true, 'see'],
+    ['.', 'strong', '**', 'b', false, 'see'],
+    ['?', 'em', '*', 'i', false, 'see'],
+    [':', 's', '~~', 'Shift+x', false, 'see'],
+    [';', 'strong', '**', 'b', true, '- see'],
+    [')', 'em', '*', 'i', false, '- see'],
+    ['.', 'em', '*', 'i', true, '# see', '**', '<p><strong>', '</strong></p>']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: the ${sign} between an address and a word ${picked ? 'picked and then' : 'typed'} ${tag} after ${md} is not in the link`,
+      async (browser, user) => {
+        const site = 'https://x.example/ab';
+        const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          await caret('see');
+          await page.keyboard.type(` ${site}${sign}${picked ? 'Next' : ''}`, { delay: 25 });
+          if (picked) await presses(page, ...Array(4).fill('Shift+ArrowLeft'));
+          await presses(page, `ControlOrMeta+${key}`);
+          if (picked) await presses(page, 'ArrowRight');
+          else {
+            await page.keyboard.type('Next', { delay: 25 });
+            await presses(page, `ControlOrMeta+${key}`);
+            await page.keyboard.type(' end', { delay: 25 });
+          }
+          return `${around ? `${around}see` : md} [${site}](${site})${sign}${mark}Next${mark}${picked ? '' : ' end'}${around}`;
+        });
+        expect(page === `${open}see <a href="${site}">${site}</a>${sign}<${tag}>Next</${tag}>${picked ? '' : ' end'}${close}`, `the page has ${page}`);
+      }
+    ]);
+
+for (const phone of [false, true])
   for (const [md, mark, end, open, close, site, behind] of [
     ['see', '', '', '<p>', '</p>', 'https://x.example/ab', 'word'],
     ['see', '', '', '<p>', '</p>', 'https://x.example/Mercury_(planet)', ',now'],
