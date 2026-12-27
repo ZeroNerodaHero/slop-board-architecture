@@ -543,7 +543,7 @@ impl<'a> Scan<'a> {
                 _ => {}
             }
         }
-        if let Some((at, _)) = s[end..stop].match_indices(')').take(open).last() {
+        if let Some((at, _)) = s[end..word].match_indices(')').take(open).last() {
             end += at + 1;
         }
         let href = http_url(&s[i..end])?;
