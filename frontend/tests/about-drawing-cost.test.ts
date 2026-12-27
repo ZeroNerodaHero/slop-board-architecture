@@ -796,3 +796,42 @@ test('half a box of letters that change their font is drawn the cheap way on an 
   assert.equal(dear(fill('राम,श्याम,मोहन,गीता,सीता,', 1_500), calmRoom), false);
   assert.equal(dear(fill('Hôm nay trời đẹp quá, chúng tôi đi dạo bên hồ. '.normalize('NFD')), calmRoom), false);
 });
+
+test('letters that lie in two files of the font of the page are a change of font', () => {
+  for (const [name, unit] of Object.entries({ 'polish beside plain letters': 'ąa', 'vietnamese beside polish letters': 'ăą' })) {
+    const words = spaced(unit, 100, 'e\u0301 ');
+    assert.ok(cost(words, DESK.wide) > PAGE_MOST, `${name} ${Math.round(cost(words, DESK.wide))}`);
+    assert.equal(dear(words, DESK), true, name);
+  }
+  for (const unit of ['ąč', 'ăơ', 'ab']) assert.ok(cost(spaced(unit, 100, 'e\u0301 '), DESK.wide) < BLOCK_MOST / 2, unit);
+});
+
+test('a joiner on chinese, japanese or korean signs is a change of font', () => {
+  for (const letters of ['字天文', 'かなカ', '한국말']) assert.ok(cost(fill(cycle(letters, '\u034f')), DESK.wide) > PAGE_MOST, letters);
+});
+
+test('a change of font costs nothing in a stretch that is shorter than its line', () => {
+  for (const words of [spaced('カ\u200d', 20, 'ก '), spaced('a\u0345', 20)]) {
+    assert.ok(cost(words, DESK.wide) < 25, `${words.slice(0, 2)} ${Math.round(cost(words, DESK.wide))}`);
+    assert.equal(dear(words, DESK), false);
+  }
+});
+
+test('changes of font count in a stretch of a single line', () => {
+  const words = spaced('क\ufeff', 40).slice(0, 1_000);
+  assert.ok(cost(words, DESK.wide) > BLOCK_MOST, `${Math.round(cost(words, DESK.wide))}`);
+  assert.equal(dear(words, DESK), true);
+});
+
+test('single korean letters are no letters of a shaped script, so a joiner between them costs nothing', () => {
+  const words = spaced('ᄀ\u2060', 40);
+  assert.ok(cost(words, DESK.wide) < 25, `${Math.round(cost(words, DESK.wide))}`);
+  assert.equal(dear(words, DESK), false);
+});
+
+test('mongolian letters with a joiner stay whole in a narrow column, where few of them fit on a line', () => {
+  const eighth = roomOf(1_000, 1 / 8, 12);
+  const words = spaced(cycle('ᠮᠣᠩ', '\u200d', 60), 1);
+  assert.ok(cost(words, eighth.wide) < 55, `${Math.round(cost(words, eighth.wide))}`);
+  assert.equal(dear(words, eighth), false);
+});
