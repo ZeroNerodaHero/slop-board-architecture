@@ -23,6 +23,8 @@ const THREADS = {
   one: () => ({ posts: many(5, (i) => post(i + 1, i === 1 ? [1] : [])), hasMoreAfter: false }),
   none: () => ({ posts: many(5, (i) => post(i + 1)), hasMoreAfter: false })
 };
+const FRIEND = { name: 'pal', bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online' };
+const HELLO = { id: 1, from: 'pal', to: 'ann', text: 'hello', at: NOW - 60000, images: ['pic9'], sizes: { pic9: [320, 240] }, reply: null };
 const card = (board, slug, i) => ({
   slug, board, subject: `${slug} pictures`, opNum: 1, opName: null, createdAt: NOW - i * 60000, bumpedAt: NOW - i * 60000, lastPostAt: NOW - i * 60000, replies: 4, images: 0, views: 9, sticky: false, sunk: false,
   excerpt: 'a few words', opText: 'a few words', thumb: null, last: []
@@ -56,6 +58,9 @@ function answer(url, me, state) {
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/oauth/providers') return { providers: [] };
+  if (state.friend && p === '/api/following') return [{ ...FRIEND, following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true }];
+  if (state.friend && p === '/api/dms') return [{ ...FRIEND, id: 'd1', last: HELLO, unread: 0 }];
+  if (state.friend && p === '/api/dm/pal') return { name: 'pal', friends: true, lines: [HELLO] };
   if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
   return undefined;
 }
@@ -511,6 +516,44 @@ const TESTS = {
         await wait(2200);
         const now = await page.evaluate(() => [document.querySelector('#notifications-unread')?.textContent, !!document.querySelector('#notifications-panel')?.open]);
         expect(now.join() === '1,false' && !state.reads, `the number, the panel, reads: ${now}, ${state.reads ?? 0}`);
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      ['a picture of the thread by mouse', '#p2-media button', 'text'],
+      ['a picture of the thread by mouse', '#p2-media button', 'log'],
+      ['a picture of the thread by key', '#p2-media button', 'text'],
+      ['a picture of the chat by mouse', '#friend-chat-log button:has(img)', 'text']
+    ].map(([what, opener, from]) => [
+      `${what} over a private chat, last pressed in its ${from}: one escape closes the picture, the next the chat`,
+      async (open) => {
+        const page = await open({ width: 1280, state: { friend: true } });
+        await visit(page, 'one');
+        await page.keyboard.press('Tab');
+        await page.locator('#you').focus();
+        await page.locator('#user-panel[data-open=true]').waitFor();
+        await page.locator('#friend-chat-pal').focus();
+        await page.keyboard.press('Enter');
+        await page.locator('#friend-chat-log [data-id]').first().waitFor();
+        await page.waitForFunction(() => document.activeElement?.id === 'friend-chat-text');
+        await page.keyboard.type('hey');
+        if (from === 'log') await page.locator('#friend-chat-log').click({ position: { x: 320, y: 8 } });
+        if (what.endsWith('key')) {
+          await page.locator(opener).first().focus();
+          await page.keyboard.press('Enter');
+        } else await page.locator(opener).first().click();
+        await page.locator(VIEW).waitFor();
+        await wait(300);
+        await page.keyboard.press('Escape');
+        await page.locator(VIEW).waitFor({ state: 'detached' });
+        await wait(300);
+        expect(await page.locator('#friend-chat').isVisible(), 'one escape closed the picture and the chat');
+        const words = await page.evaluate(() => document.querySelector('#friend-chat-text').value ?? document.querySelector('#friend-chat-text').textContent);
+        expect(words === 'hey', `the chat holds "${words}"`);
+        await page.keyboard.press('Escape');
+        await wait(400);
+        expect(!(await page.locator('#friend-chat').count()), 'the next escape leaves the chat open');
       }
     ])
   ),

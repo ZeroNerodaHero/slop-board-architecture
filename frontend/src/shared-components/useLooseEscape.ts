@@ -7,6 +7,10 @@ const HELD = { capture: true };
 const OVER = 'dialog:modal, [data-drawer-open], [data-sheet-open], [data-emote-sheet]';
 const PLACES = '#notifications, #notifications-panel, #friend-chat, #about-block-modal, #about-preview-modal, #about-preview, #about-more, #about-canvas [data-block]';
 
+const TYPED = 'input, textarea, select, [contenteditable]';
+
+const modalOpen = (): boolean => !!document.querySelector('dialog:modal');
+
 export const focusIsLoose = (): boolean => !document.activeElement || document.activeElement === document.body;
 
 export const behindBox = (el: Element): boolean => {
@@ -61,8 +65,22 @@ export function useLooseEscape(ref: RefObject<HTMLElement | null>, id: StackId, 
   });
   useEffect(() => {
     let mine = false;
+    let under = false;
+    let back: Element | null = null;
+    const press = () => {
+      under = modalOpen();
+    };
+    const focused = (e: FocusEvent) => {
+      const [el, now] = [ref.current, e.target as Element];
+      const closed = under;
+      under = modalOpen();
+      if (under || now === back) return;
+      back = closed && el && !el.contains(now) && !now.matches(TYPED) ? now : null;
+    };
     const look = () => {
-      mine = (focusIsLoose() || focusIsBehind(ref.current)) && isFront(id) && !coveredBy(id) && !ref.current?.querySelector('[aria-expanded="true"]') && !holds.current?.();
+      under = modalOpen();
+      const given = !!back && back === document.activeElement && !back.matches('[aria-expanded="true"]');
+      mine = (given || focusIsLoose() || focusIsBehind(ref.current)) && isFront(id) && !coveredBy(id) && !ref.current?.querySelector('[aria-expanded="true"]') && !holds.current?.();
     };
     const onKey = (e: KeyboardEvent) => {
       if (!mine || e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
@@ -71,9 +89,13 @@ export function useLooseEscape(ref: RefObject<HTMLElement | null>, id: StackId, 
     };
     window.addEventListener('keydown', look, HELD);
     window.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', press, HELD);
+    document.addEventListener('focusin', focused);
     return () => {
       window.removeEventListener('keydown', look, HELD);
       window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', press, HELD);
+      document.removeEventListener('focusin', focused);
     };
   }, [ref, id]);
 }
