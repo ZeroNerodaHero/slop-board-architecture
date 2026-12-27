@@ -12,12 +12,13 @@ registerHooks({
 })
 await import('./alias.ts')
 
-const { cardHolds, cardOf, cleanFor, drawnOf, foundCards, isCut, lineOf, NOTHING, reach, tidy } = await import('../src/app/board/board-search.ts')
+const { cardHolds, cardOf, cleanFor, drawnOf, foundCards, isCut, lineOf, reach, tidy } = await import('../src/app/board/board-search.ts')
 const { foundPieces } = await import('../src/utils/found-words.ts')
 
 const card = (slug: string, more: Partial<ThreadCard> = {}): ThreadCard => ({
   slug, board: 'tech', subject: `thread ${slug}`, opNum: 1, createdAt: 1, bumpedAt: 1, replies: 0, images: 0, views: 0, sticky: false, sunk: false, excerpt: '', opText: '', thumb: null, ...more
 })
+const NOTHING: BoardCards = { all: [], cards: [], words: '', lines: new Map(), clean: () => true, waiting: false, loaded: 0, growing: false, broken: false, failure: null, retry: () => undefined, more: false, next: () => undefined }
 const list = (all: ThreadCard[], cards: ThreadCard[], words: string): BoardCards => ({ ...NOTHING, all, cards, words })
 
 test('every word has to be in the title or anywhere in the first post, in any order and either case', () => {

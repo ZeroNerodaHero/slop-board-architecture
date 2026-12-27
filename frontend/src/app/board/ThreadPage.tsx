@@ -3,7 +3,6 @@ import { useAtomValue } from 'jotai'
 import { type FocusEvent as ReactFocusEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom'
 
-import { type BoardCards, NOTHING } from '@/app/board/board-search'
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
 import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
@@ -16,7 +15,6 @@ import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
 import { ThreadFound, useThreadCovered } from '@/app/board/thread-search'
-import { ThreadListSheet } from '@/app/board/ThreadSidebar'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post } from '@/contracts/model'
 import { ApiError } from '@/infra/api'
@@ -249,23 +247,7 @@ const PostLine = memo(function PostLine({
 
 const tops = keptTops('thread-tops')
 
-export function ThreadPage({
-  spec,
-  list = NOTHING,
-  total,
-  loading,
-  listOpen,
-  onList,
-  phone = false
-}: {
-  spec: Board
-  list?: BoardCards
-  total: number | null
-  loading: boolean
-  listOpen: boolean
-  onList: (open: boolean) => void
-  phone?: boolean
-}) {
+export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boolean }) {
   const { board = '', slug = '' } = useParams()
   const [quoteAt, setQuoteAt] = useState<{ id: number; n: number } | null>(null)
   const shape = useAtomValue(chatStyleAtom)
@@ -787,7 +769,6 @@ export function ThreadPage({
           </BoardDropZone>
         </div>
         {covered && <ThreadFound posts={thread.posts} subject={thread.subject} rest={rest} onJump={jump} />}
-        {listOpen && <ThreadListSheet board={spec} list={list} total={total} currentSlug={slug} loading={loading} onClose={() => onList(false)} />}
         {view && at >= 0 && (
           <MediaView
             items={shots}

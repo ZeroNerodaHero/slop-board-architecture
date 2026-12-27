@@ -3,7 +3,7 @@ import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, 
 import { Link } from 'react-router-dom'
 
 import { afterPictures, inSight } from '@/app/board/banner-wait'
-import { type BoardCards, type DrawnCard, drawnLine, setBoardQuery, useBoardQuery } from '@/app/board/board-search'
+import { type BoardCards, type DrawnCard, drawnLine } from '@/app/board/board-search'
 import { LastPost } from '@/app/board/clock'
 import { boardColor, useThreads } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
@@ -11,11 +11,9 @@ import { useLostPicture } from '@/app/board/lost-picture'
 import { greenLine, opLines } from '@/app/board/post-format'
 import { CARD_MARK, FoundText } from '@/app/search/Marked'
 import { TOP_VIEW } from '@/infra/page-snap'
-import { SEARCH_LETTERS } from '@/infra/site-search'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { type Signs, signsIn } from '@/shared-components/about/sign-font'
 import { markedPieces, signPieces } from '@/shared-components/direction-marks'
-import { SearchBox } from '@/shared-components/SearchBox'
 import { previewBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
@@ -229,13 +227,6 @@ export function BoardTitle({ board, subject }: { board: Board; subject?: ReactNo
       {subject ? <span className="inline-flex h-6 min-w-0 items-center leading-[1]">{subject}</span> : null}
     </span>
   )
-}
-
-export const ROW_HEIGHT = 'h-[34px] max-md:h-11'
-
-export function BoardSearchBox({ board, id = 'board-search' }: { board: string; id?: string }) {
-  const query = useBoardQuery(board)
-  return <SearchBox id={id} label="search threads" value={query} onChange={(value) => setBoardQuery(board, value)} maxLength={SEARCH_LETTERS} className={ROW_HEIGHT} />
 }
 
 export function BoardHead({

@@ -12,7 +12,6 @@ const bell = read('shared-components/NotificationsBell.tsx')
 const thread = read('app/board/ThreadPage.tsx')
 const segmented = read('shared-components/Segmented.tsx')
 const viewMenu = read('app/board/view-menu.tsx')
-const sidebar = read('app/board/ThreadSidebar.tsx')
 
 const between = (src: string, from: string, to: string) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)))
 
@@ -28,20 +27,12 @@ test('banner archive keeps a 28px look with a 44px reach on phones, search left 
 })
 
 test('the board header has view and new thread, as big as the bell, and no row under it', () => {
-  assert.match(catalog, /export const ROW_HEIGHT = 'h-\[34px\] max-md:h-11'/)
-  const box = between(catalog, 'export function BoardSearchBox', 'export function BoardHead')
-  assert.match(box, /<SearchBox .*className=\{ROW_HEIGHT\}/)
   const shared = read('shared-components/SearchBox.tsx')
   assert.match(shared, /'relative min-w-0 flex-1', className/)
   assert.match(shared, /placeholder="search"/)
   assert.match(stage, /<NewThreadButton dropping=\{drop\.over\} .*className=\{cn\(RAIL_BUTTON, 'max-md:h-11 max-md:w-11'\)\}/)
   assert.match(bell, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
   assert.doesNotMatch(page, /SearchBox|threadMatches|NewThreadButton|toolbar/)
-})
-
-test('the phone thread list sheet has the row search at the top of its list', () => {
-  const sheet = sidebar.slice(sidebar.indexOf('id="thread-list-sheet"'))
-  assert.match(sheet, /<div data-list-start>\n\s*<div className="sticky top-0 z-30 flex bg-backgroundSecondary pb-2">\n\s*<BoardSearchBox board=\{board\.slug\} id="thread-list-sheet-search" \/>/)
 })
 
 test('hide words is a 28px circle on phones, not a tall pill', () => {
@@ -66,6 +57,6 @@ test('thread page quote number reaches only inside its own post on phones', () =
 
 test('board title reaches 44px on phones', () => {
   assert.match(catalog, /const REACH_TALL = "max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-2\.5 max-md:after:content-\[''\]"/)
-  const title = between(catalog, 'export function BoardTitle', 'export const ROW_HEIGHT')
+  const title = between(catalog, 'export function BoardTitle', 'export function BoardHead')
   assert.match(title, /'relative shrink-0 rounded-control [^']*', REACH_TALL\)/)
 })
