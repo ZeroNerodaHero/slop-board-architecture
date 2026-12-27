@@ -214,5 +214,7 @@
   {"md":"see https://x.example/ab](https://x.example/ab)word","html":"<p>see <a href=\"https://x.example/ab\">https://x.example/ab</a>](<a href=\"https://x.example/ab\">https://x.example/ab</a>)word</p>"},
   {"md":"[k](https://x.example/a(b) https://x.example/c)d","html":"<p><a href=\"https://x.example/a(b\">k</a> <a href=\"https://x.example/c)d\">https://x.example/c)d</a></p>"},
   {"md":"([k](https://x.example/a(b) https://x.example/c)d","html":"<p>(<a href=\"https://x.example/a(b\">k</a> <a href=\"https://x.example/c\">https://x.example/c</a>)d</p>"},
-  {"md":"𝐀https://x.example/ab)c (https://x.example/ab)c","html":"<p>𝐀<a href=\"https://x.example/ab)c\">https://x.example/ab)c</a> (<a href=\"https://x.example/ab\">https://x.example/ab</a>)c</p>"}
+  {"md":"𝐀https://x.example/ab)c (https://x.example/ab)c","html":"<p>𝐀<a href=\"https://x.example/ab)c\">https://x.example/ab)c</a> (<a href=\"https://x.example/ab\">https://x.example/ab</a>)c</p>"},
+  {"md":"(https://x.example/ab](x))","html":"<p>(<a href=\"https://x.example/ab\">https://x.example/ab</a>](x))</p>"},
+  {"md":"[k](https://x.example/](()https://x.example/ab)c","html":"<p><a href=\"https://x.example/]((\">k</a><a href=\"https://x.example/ab)c\">https://x.example/ab)c</a></p>"}
 ]
