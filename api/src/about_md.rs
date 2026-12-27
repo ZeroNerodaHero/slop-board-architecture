@@ -281,7 +281,38 @@ struct Scan<'a> {
     stars: [Option<Spots>; 2],
     brace: Option<Spots>,
     ends: Option<LinkEnds>,
+    before: usize,
+    opened: Option<Spots>,
     word: Option<(usize, usize)>,
+}
+
+fn target_end(s: &str, ends: &LinkEnds, from: usize) -> Option<usize> {
+    let first = at(&ends.first, from)?;
+    if like_address(&s[from..first]) {
+        ends.of(s, from)
+    } else {
+        None
+    }
+}
+
+fn opened_spots(s: &str, ends: &LinkEnds, before: usize) -> Spots {
+    let bytes = s.as_bytes();
+    let mut open = before as u32;
+    let mut out = vec![open];
+    let mut target: Option<(usize, u32)> = None;
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'(' && i > 0 && bytes[i - 1] == b']' && target.is_none_or(|(close, _)| i > close) {
+            target = target_end(s, ends, i + 1).map(|close| (close, open));
+        }
+        open = match (target, b) {
+            (Some((close, outside)), _) if i == close => outside,
+            (_, b'(') => open + 1,
+            (_, b')') => open.saturating_sub(1),
+            _ => open,
+        };
+        out.push(open);
+    }
+    out
 }
 
 fn at(spots: &[u32], i: usize) -> Option<usize> {
@@ -318,13 +349,35 @@ fn like_address(words: &str) -> bool {
     !word.starts_with(|c: char| c.is_ascii_digit()) && (scheme || sign)
 }
 
+fn words_end(words: &str) -> usize {
+    words.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len()
+}
+
 impl<'a> Scan<'a> {
     fn new(s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, word: None }
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, before: 0, opened: None, word: None }
     }
 
-    fn inner(&self, from: usize, to: usize, links: bool) -> String {
-        Scan::new(&self.s[from..to], links, self.depth + 1).html()
+    fn inner(&mut self, from: usize, to: usize, links: bool) -> String {
+        let mut scan = Scan::new(&self.s[from..to], links, self.depth + 1);
+        if links {
+            scan.before = self.opened_at(from);
+        }
+        scan.html()
+    }
+
+    fn opened_at(&mut self, i: usize) -> usize {
+        let (s, before) = (self.s, self.before);
+        let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
+        self.opened.get_or_insert_with(|| opened_spots(s, ends, before))[i] as usize
+    }
+
+    fn outer_close(&mut self, i: usize) -> Option<usize> {
+        if self.opened_at(i) == 0 {
+            return None;
+        }
+        let s = self.s;
+        at(&self.ends.get_or_insert_with(|| LinkEnds::new(s)).pair, i)
     }
 
     fn mark_close(&mut self, from: usize, mark: usize) -> Option<usize> {
@@ -408,11 +461,7 @@ impl<'a> Scan<'a> {
             return None;
         }
         let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
-        let first = at(&ends.first, close + 2)?;
-        if !like_address(&s[close + 2..first]) {
-            return None;
-        }
-        let end = ends.of(s, close + 2)?;
+        let end = target_end(s, ends, close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {
@@ -439,7 +488,7 @@ impl<'a> Scan<'a> {
         let rest = &self.s[i..];
         let stop = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
         let stop = rest[..stop].find("](").unwrap_or(stop);
-        let end = rest[..stop].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len();
+        let end = words_end(&rest[..stop]);
         *self.word.insert((i + stop, i + end))
     }
 
@@ -451,7 +500,11 @@ impl<'a> Scan<'a> {
         if word_char(s[..i].chars().next_back()) {
             return None;
         }
-        let (stop, mut end) = self.word_end(i);
+        let (mut stop, mut end) = self.word_end(i);
+        if let Some(outer) = self.outer_close(i).filter(|outer| *outer < stop) {
+            stop = outer;
+            end = i + words_end(&s[i..stop]);
+        }
         if end - i > LINK_BYTES_MAX {
             return None;
         }

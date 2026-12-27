@@ -2558,7 +2558,7 @@ for (const [what, md, act, box, want, html] of [
     ['italic', '*', 'em', 'i']
   ].map(([look, mark, tag, key]) => {
     const site = 'https://x.example/ab';
-    return [`a word made ${look} right behind an address and an address in brackets`, 'see', [` ${site}](${site})`, `ControlOrMeta+${key}`, 'word'], `see ${site}](${site})word`, `see ${site}]([${site})](${site}%29)${mark}word${mark}`, `<p>see <a href="${site}">${site}</a>](<a href="${site}%29">${site})</a><${tag}>word</${tag}></p>`];
+    return [`a word made ${look} right behind an address and an address in brackets`, 'see', [` ${site}](${site})`, `ControlOrMeta+${key}`, 'word'], `see ${site}](${site})word`, `see ${site}](${site})${mark}word${mark}`, `<p>see <a href="${site}">${site}</a>](<a href="${site}">${site}</a>)<${tag}>word</${tag}></p>`];
   }),
   ['a link typed with brackets in its words', 'see', [' [see [a] here](https://x.example/ab) now'], 'see [see [a] here](https://x.example/ab) now', 'see [see [a\\] here](https://x.example/ab) now', '<p>see <a href="https://x.example/ab">see [a] here</a> now</p>'],
   ...['see https://x.example/ab\\ now', 'see [https://x.example/ab\\\\](https://x.example/ab/) now'].map((md, i) => [`a letter typed beside a web address that ends in a backslash, save ${i + 2}`, md, ['s'], 'sees https://x.example/ab\\ now', 'sees [https://x.example/ab\\\\](https://x.example/ab/) now', '<p>sees <a href="https://x.example/ab/">https://x.example/ab\\</a> now</p>']),
@@ -2625,9 +2625,28 @@ for (const phone of [false, true])
           await box.page.keyboard.type(` (${site})`, { delay: 25 });
           await presses(box.page, ...keys.map((key) => `ControlOrMeta+${key}`));
           await box.page.keyboard.type('word', { delay: 25 });
-          return `see ([${site})](${site}%29)${mark}word${mark}`;
+          return `see (${site})${mark}word${mark}`;
         });
-        expect(page === `<p>see (<a href="${site}%29">${site})</a>${open}word${close}</p>`, `the page has ${page}`);
+        expect(page === `<p>see (<a href="${site}">${site}</a>)${open}word${close}</p>`, `the page has ${page}`);
+      }
+    ]);
+
+for (const phone of [false, true])
+  for (const [md, mark, end, open, close, site, behind] of [
+    ['see', '', '', '<p>', '</p>', 'https://x.example/ab', 'word'],
+    ['see', '', '', '<p>', '</p>', 'https://x.example/Mercury_(planet)', ',now'],
+    ['# see', '**', '**', '<p><strong>', '</strong></p>', 'https://x.example/ab', 'word'],
+    ['- see', '- ', '', '<ul><li>', '</li></ul>', 'https://x.example/ab', 'word']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: the last bracket of (${site})${behind} typed after ${md} is not in the link`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret('see');
+          await box.page.keyboard.type(` (${site})${behind}`, { delay: 25 });
+          return `${mark}see (${site})${behind}${end}`;
+        });
+        expect(page === `${open}see (<a href="${site}">${site}</a>)${behind}${close}`, `the page has ${page}`);
       }
     ]);
 

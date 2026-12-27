@@ -290,12 +290,19 @@ test('a typed link or web address with a mark beside other signs reads as typed'
     assert.equal(inline(line(typed)).replace(/%2A/g, '*').replace(/%7E/g, '~').replace(/%28/g, '('), html);
 });
 
+test('a word or a link glued behind a typed link is saved as with a space between', () => {
+  const site = 'https://x.example/';
+  for (const [typed, md] of [
+    [`\\[5*](${site}ab)<s>k*</s>`, `\\\\\\[5\\*](${site}ab)~~k\\*~~`],
+    [`\\[5*](${site}ab)5*3`, `\\\\\\[5\\*](${site}ab)5\\*3`],
+    [`[a\\](${site}a*b)[5*](${site}ab)`, `[a\\\\](${site}a*b)[5\\*](${site}ab)`]
+  ] as const)
+    assert.equal(line(typed), md);
+});
+
 test('a line that reads right without help keeps its bytes', () => {
   const site = 'https://x.example/';
   for (const [typed, md] of [
-    [`\\[5*](${site}ab)<s>k*</s>`, `\\\\[5\\*](${site}ab)~~k*~~`],
-    [`\\[5*](${site}ab)5*3`, `\\\\[5\\*](${site}ab)5*3`],
-    [`[a\\](${site}a*b)[5*](${site}ab)`, `[a\\\\](${site}a*b)[5*](${site}ab)`],
     [`<strong>[k](${site}a*b) 5* ${site}a*c<em>__</em></strong>`, `**[k](${site}a*b) 5\\* ${site}a*c*__***`],
     [`\\[k](${site}ab)`, `\\\\\\[k](${site}ab)`],
     [`<em>${site}ab</em>[k](${site}a*b)`, `*${site}ab*[k](${site}a*b)`],
@@ -480,10 +487,35 @@ test('a word glued behind an address without a square bracket keeps its look', (
       let html = words;
       for (let save = 0; save < 3; save++) {
         html = inline(line(html));
-        assert.match(html, /<a href="https:\/\/x\.example\/ab(?:%29)?[.,]?(?:%29)?">/, words);
+        assert.match(html, /<a href="https:\/\/x\.example\/ab[.,]?">/, words);
         assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
       }
     }
+});
+
+test('a bracket opened before an address closes behind the link and not in it', () => {
+  const site = 'https://x.example/ab';
+  const link = (href: string) => `<a href="${href}">${href}</a>`;
+  const bold = (words: string) => `<strong>${words}</strong>`;
+  for (const [typed, html] of [
+    ...['word', ',now', '/cd', '<em>word</em>', '<strong>word</strong>', '<s>word</s>', '<u>word</u>', '<span data-size="lg">word</span>', '_x_ *y*', '\\](c)'].flatMap((behind) => [
+      [`(${site})${behind}`, `(${link(site)})${behind}`],
+      [`(see ${site}.)${behind}`, `(see ${link(site)}.)${behind}`],
+      [`(https://x.example/Mercury_(planet))${behind}`, `(${link('https://x.example/Mercury_(planet)')})${behind}`]
+    ]),
+    [`${bold(`(see ${site})`)}word`, `${bold(`(see ${link(site)})`)}word`],
+    [`(${bold(`see ${site})word`)}`, `(${bold(`see ${link(site)})word`)}`],
+    [`(${link(site)})word`, `(${link(site)})word`],
+    [`_\u{1d400}${site}_`, `_\u{1d400}${link(site)}_`],
+    [`(${site}).word${site}*b <em>x*</em>`, `(${link(site)}).word${site}*b <em>x*</em>`],
+    [`word${site}<em>c</em>(<a href="${site}">${site}\\&amp;</a>`, `word${site}<em>c</em>(<a href="${site}">${site}\\&amp;</a>`]
+  ] as const) {
+    let now = typed;
+    for (let save = 0; save < 3; save++) {
+      now = inline(line(now));
+      assert.equal(now, html);
+    }
+  }
 });
 
 test('a bracket of another link or of an address is not the start of a typed link', () => {
