@@ -2474,6 +2474,23 @@ for (const [what, md, act, box, want, html] of [
       [`a web address pasted in ${look} words`, `${mark}see${mark}`, [{ paste: bare }], ...plainly]
     ];
   }),
+  ...[
+    ['brackets', 'see [a] here', 'see [a\\] here'],
+    ['only brackets', '[a]', '[a\\]'],
+    ['a lone closing bracket', 'see ] here', 'see \\] here'],
+    ['a backslash at the end', 'C:\\dir\\', 'C:\\dir\\\\'],
+    ['stars, tildes and underscores', '*a* ~~b~~ [_c_]', '\\*a\\* \\~\\~b\\~\\~ [\\_c\\_\\]']
+  ].flatMap(([what, words, saved]) => {
+    const to = '(https://x.example/ab)';
+    const md = `see [${saved}]${to} now`;
+    const html = `<p>see <a href="https://x.example/ab">${words}</a> now</p>`;
+    return [
+      [`a link pasted with ${what} in its words`, 'see', [{ paste: ` [${words}]${to} now` }], `see [${words}]${to} now`, md, html],
+      [`a letter typed beside a link with ${what} in its words`, md, ['s'], `sees ${words} now`, md.replace('see', 'sees'), html.replace('see', 'sees')]
+    ];
+  }),
+  ['a link typed with brackets in its words', 'see', [' [see [a] here](https://x.example/ab) now'], 'see [see [a] here](https://x.example/ab) now', 'see [see [a\\] here](https://x.example/ab) now', '<p>see <a href="https://x.example/ab">see [a] here</a> now</p>'],
+  ...['see https://x.example/ab\\ now', 'see [https://x.example/ab\\\\](https://x.example/ab/) now'].map((md, i) => [`a letter typed beside a web address that ends in a backslash, save ${i + 2}`, md, ['s'], 'sees https://x.example/ab\\ now', 'sees [https://x.example/ab\\\\](https://x.example/ab/) now', '<p>sees <a href="https://x.example/ab/">https://x.example/ab\\</a> now</p>']),
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
   ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
 ])

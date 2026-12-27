@@ -1184,12 +1184,15 @@ function plainSigns(signed: string): string {
 }
 
 const TYPED_BRACKETS = /[\ufdd8\ufdd9]/g;
-const SLASHED_BRACKET = /\ufdd5(?=[\ufdd8\ufdd9])/g;
+const SLASHED_BRACKET = /\ufdd5(?=[\ufdd8\ufdd9\]])/g;
 const SLASHES_END = /\ufdd5+$/;
 const spelled = (line: string) => asTyped(line.replace(SLASHED_BRACKET, 'x')).replace(STAR_SIGNS, '*').replace(ADDRESS_SIGNS, 'x');
 
-function typedBrackets(line: string, guarded = false): string {
-  const parts = line.split(LINK_EDGE).map((part, n) => (n % 3 === 1 ? (guarded ? wordSigns : String)(part.replaceAll(']', '\\]')) : part));
+type Guard = 'none' | 'words' | 'brackets';
+
+function typedBrackets(line: string, guard: Guard = 'none'): string {
+  const words = (part: string) => (guard === 'none' ? String : wordSigns)(part.replaceAll(']', '\\]'));
+  const parts = line.split(LINK_EDGE).map((part, n) => (n % 3 === 1 ? words(part) : part));
   const whole = parts.join('');
   if (!parts.some((part, n) => n % 3 === 0 && /[[\ufdd8]/.test(part))) return whole;
   const shown = spelled(whole);
@@ -1212,10 +1215,10 @@ function typedBrackets(line: string, guarded = false): string {
         const next = shown.indexOf('[', i + 1);
         const close = pairedClose(i);
         const held = !found && close >= 0 && (sign === TYPED_OPEN || whole[close] === TYPED_CLOSE);
-        if (found?.href && (next < 0 || next > found.close)) {
+        if (guard !== 'brackets' && found?.href && (next < 0 || next > found.close)) {
           past = found.end;
-        } else if (found || held) {
-          slashed ||= held;
+        } else if (guard === 'brackets' || found || held) {
+          slashed ||= guard === 'brackets' || held;
           out += `${whole.slice(from, i).replace(SLASHES_END, (slashes) => '\\\\'.repeat(slashes.length))}\\[`;
           from = i + 1;
         }
@@ -1258,29 +1261,38 @@ function linkedAddresses(line: string): string {
 const evenSigns = (signs: string) => signs.split(LEAN_ON).length === signs.split(LEAN_OFF).length && signs.split(BOLD_ON).length === signs.split(BOLD_OFF).length && signs.split('~~').length % 2 === 1 && signs.split('__').length % 2 === 1;
 
 function typedLinks(line: string, slashedToo: boolean): string {
-  const shown = spelled(line);
-  const { bareEnd, bracket } = addressFinder(shown);
+  if (!/[\]\ufdd9]\(\s*https?:/i.test(line)) return line;
+  const { bareEnd, behind } = addressFinder(spelled(line));
+  let opens: number[] = [];
+  let group = -1;
   let out = '';
   let from = 0;
   let past = 0;
   line.split(LINK_EDGE).reduce((at, part, n) => {
-    if (n % 3 === 0)
-      for (const { 0: sign, index } of part.matchAll(/[[\ufdd8]|https?:\/\//g)) {
-        const i = at + index;
-        if (i < past) continue;
-        if (sign.length > 1) {
-          past = styledEnd(line, i, bareEnd(i));
-          continue;
-        }
-        const found = bracket(i);
-        const next = shown.indexOf('[', i + 1);
-        if (!found?.href || (next >= 0 && next < found.close)) continue;
+    if (n % 3) {
+      opens = [];
+      group = -1;
+      return at + part.length + 1;
+    }
+    for (const { 0: sign, index } of part.matchAll(/[[\]\ufdd8\ufdd9]|https?:\/\//g)) {
+      const i = at + index;
+      if (i < past) continue;
+      if (sign.length > 1) past = styledEnd(line, i, bareEnd(i));
+      else if (sign === '[' || sign === TYPED_OPEN) opens.push(i);
+      else {
+        group = opens.pop() ?? group;
+        const found = group < 0 ? null : behind(i);
+        if (!found?.href) continue;
         past = found.end + 1;
-        const words = line.slice(i + 1, found.close);
-        if (!evenSigns(words) || /[\s\ufdd0-\ufdd3\ufdde]/.test(line.slice(found.close, past)) || (!slashedToo && line[i - 1] === TYPED_SLASH)) continue;
-        out += line.slice(from, i) + ownLink(words, found.href);
-        from = past;
+        const words = line.slice(group + 1, i);
+        if (evenSigns(words) && !(/[[\]\ufdd8\ufdd9]/.test(words) ? /[\s\ufdd0-\ufdd3\ufdde]/ : /[\ufdd0-\ufdd3\ufdde]/).test(line.slice(i, past)) && (slashedToo || line[group - 1] !== TYPED_SLASH)) {
+          out += line.slice(from, group) + ownLink(words, found.href);
+          from = past;
+        }
+        opens = [];
+        group = -1;
       }
+    }
     return at + part.length + 1;
   }, 0);
   return out + line.slice(from);
@@ -1295,17 +1307,20 @@ function meantBy(line: string): string {
 
 function writtenLine(signed: string): string {
   const now = writtenSigns(signed);
-  if (!/https?:/.test(signed) || asTyped(signed).search(ADDRESS_MARKS) < 0) return now;
+  if (!/https?:/.test(signed) || asTyped(signed).search(/[*\]]|~~|__/) < 0) return now;
   const shown = readBack(now);
   const linked = typedLinks(signed, true);
   const want = meantBy(linked);
   if (shown === want || shown === meantBy(typedLinks(signed, false))) return now;
-  const other = writtenSigns(linkedAddresses(linked), true);
-  return readBack(other) === want ? other : now;
+  for (const guard of ['words', 'brackets'] as const) {
+    const other = writtenSigns(linkedAddresses(linked), guard);
+    if (readBack(other) === want) return other;
+  }
+  return now;
 }
 
-function writtenSigns(signed: string, guarded = false): string {
-  const line = typedBrackets(signed, guarded);
+function writtenSigns(signed: string, guard: Guard = 'none'): string {
+  const line = typedBrackets(signed, guard);
   const withHex = (signs: string) => plainSigns(line.replace(ADDRESS_SIGNS, (sign) => ADDRESS_OF[sign]?.[signs.includes(sign) ? 1 : 0] ?? sign));
   const now = withHex('');
   if (line.search(ADDRESS_SIGNS) < 0) return now;

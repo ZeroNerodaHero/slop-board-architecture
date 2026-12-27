@@ -198,7 +198,7 @@ test('a typed underscore or tilde is a plain sign wherever it would be read as a
   }
   assert.equal(line('_ok_ https://x.example/a_b'), '\\_ok\\_ https://x.example/a_b');
   assert.equal(line('<a href="https://x.example/a">https://x.example/a</a>_ok_'), '[https://x.example/a](https://x.example/a)\\_ok\\_');
-  assert.equal(line('_ok_ <a href="https://x.example/q">https://x.example/_a_</a>'), '\\_ok\\_ [https://x.example/_a_](https://x.example/q)');
+  assert.equal(line('_ok_ <a href="https://x.example/q">https://x.example/_a_</a>'), '\\_ok\\_ [https://x.example/\\_a\\_](https://x.example/q)');
   assert.equal(htmlToMarkdown('<ul><li>_ok_</li></ul>'), '- \\_ok\\_');
   assert.equal(htmlToMarkdown('<h2>__init__</h2>'), '## \\_\\_init__');
   assert.equal(line('\u00af_(\u30c4)_/\u00af'), '\u00af\\_(\u30c4)\\_/\u00af');
@@ -306,7 +306,8 @@ test('a line that reads right without help keeps its bytes', () => {
     [`<em>${site}a*b\\ [ ~~</em>`, `*${site}a*b\\ [ ~~*`],
     [`[1]]( ${site}ab* <a href="${site}q">k</a>`, `\\[1]]( ${site}ab* [k](${site}q)`],
     [`[a] [x] ]( ${site}a*b (x2)`, `[a] [x] ]( ${site}a*b (x2)`],
-    [`<s>[k](${site}a~~b y)</s>`, `~~\\[k]([${site}a\\~\\~b](${site}a%7E%7Eb) y)~~`],
+    [`<em>[k](${site}ab y)</em>*`, `*[k](${site}ab y)*\\*`],
+    [`<s>[k](${site}a~~b y)</s>`, `~~[k](${site}a%7E%7Eb%20y)~~`],
     [`<strong>${site}ab</strong>[k](${site}a*b)`, `**${site}ab**[k](${site}a*b)`],
     [`<s>${site}ab</s>[k](${site}a*b)`, `~~${site}ab~~[k](${site}a*b)`],
     [`[ <em>${site}ab</em>[k](${site}ab)`, `\\[ *${site}ab*[k](${site}ab)`],
@@ -408,6 +409,84 @@ test('typed brackets stay on the page and in the box', () => {
 
 test('a link that is stored right keeps its bytes beside brackets', () => {
   for (const md of ['[see [a page](https://x.example/ab)', '[see [a page](https://x.example/ab) [1](note)', '*a :[ b* see [my](https://x.example/ab)', '[a] [b] [my](https://x.example/ab) (c)']) assert.equal(line(inline(md)), md);
+});
+
+test('any sign in the words of a link stays in them, typed or linked', () => {
+  const site = 'https://x.example/ab';
+  for (const words of ['see [a] here', '[a]', '[a] b', 'b [a]', 'a [b [c]] d', 'see ] here', 'a] b', 'ab\\', '[a] \\', 'C:\\dir\\', '\\[a\\]', '*a* [b] _c_', '~~a~~ __b__', 'arr[0](x) b', `${site}\\`, `${site}]`])
+    for (const [open, close] of [
+      ['<p>', '</p>'],
+      ['<p>', ' now</p>'],
+      ['<p>see ', ' now</p>'],
+      ['<p>[1] ', ' now</p>'],
+      ['<p>x <strong>see ', '</strong></p>'],
+      ['<p><s>', '</s></p>'],
+      ['<ul><li>', '</li></ul>'],
+      ['<p><span data-size="lg">', '</span></p>']
+    ] as const)
+      for (const typed of [`<a href="${site}">${words}</a>`, `[${words}](${site})`]) {
+        if (words.startsWith(site) && typed.startsWith('[')) continue;
+        const saved = htmlToMarkdown(open + typed + close);
+        assert.equal(markdownToHtml(saved), `${open}<a href="${site}">${words}</a>${close}`, typed);
+        assert.equal(htmlToMarkdown(markdownToHtml(saved)), saved, typed);
+      }
+});
+
+test('a web address that ends in a backslash settles at the second save', () => {
+  for (const words of ['see https://x.example/ab\\ now', 'https://x.example/ab\\', '(https://x.example/ab\\)', '[https://x.example/ab\\](x2)']) {
+    const shown = inline(line(words));
+    const second = line(shown);
+    assert.equal(inline(second), shown);
+    assert.equal(line(inline(second)), second);
+  }
+});
+
+test('typed brackets around an address that is not allowed make no link', () => {
+  for (const address of ['javascript:alert(1)', 'data:text/html,a', 'vbscript:a', 'JavaScript:a', '//x.example', '#top', 'x2', 'https://ann:pw@x.example/']) {
+    const words = `[see [a] here](${address})`;
+    assert.equal(inline(line(words)).replace(/<a href="https:[^>]*>|<\/a>/g, ''), words);
+    assert.ok(!/href="(?!https:)/.test(inline(line(words))), words);
+  }
+});
+
+test('typed link code whose brackets are not in one look stays as typed', () => {
+  assert.equal(line('<strong>[see</strong> [a] here](https://x.example/ab)'), '**[see** [a] here](https://x.example/ab)');
+});
+
+test('a bracket of another link or of an address is not the start of a typed link', () => {
+  const site = 'https://x.example/';
+  const link = `<a href="${site}q">k</a>`;
+  const bare = `<a href="${site}ab">${site}ab</a>`;
+  for (const [typed, html] of [
+    [`[a ${link} b](${site}ab)`, `[a ${link} b](${bare})`],
+    [`[a] ${link} b](${site}ab)`, `[a] ${link} b](${bare})`],
+    [`[a] [k](${site}q) b](${site}ab)`, `[a] ${link} b](${bare})`],
+    [`[a [k](${site}q) b](${site}ab)`, `[a ${link} b](${bare})`],
+    [`see ](${site}ab)`, `see ](${bare})`],
+    [`~\\[[\\]${link}`, `~\\[[\\]${link}`],
+    [`<s>[ <a href="${site}q">k</a> [a] b](${site}ab)</s>`, `<s>[ ${link} <a href="${site}ab">a] b</a></s>`],
+    [`[k](${site}q)](${site}ab)`, `${link}](${bare})`],
+    [`[a\\](${site}ab)[ ](${site}ab)`, `<a href="${site}ab">a\\</a><a href="${site}ab"> </a>`],
+    [`<s>[ [a] b](${site}ab)</s>`, `<s><a href="${site}ab"> [a] b</a></s>`],
+    [`:[ <s>[a] b](${site}a~~b)</s>`, `:[ <s>[a] b](<a href="${site}a%7E%7Eb">${site}a~~b</a>)</s>`],
+    [`:[ <u>[a] b](${site}a__b)</u>`, `:[ <u>[a] b](<a href="${site}a%5F%5Fb">${site}a__b</a>)</u>`],
+    [`[a ${link} b](${site}ab) <s>${site}a~~b</s>`, `[a ${link} b](${bare}) <s><a href="${site}a%7E%7Eb">${site}a~~b</a></s>`],
+    [`[ ](${site}ab) <s>${site}a~~b</s>`, `<a href="${site}ab"> </a> <s><a href="${site}a%7E%7Eb">${site}a~~b</a></s>`]
+  ] as const)
+    assert.equal(inline(line(typed)), html);
+  assert.ok(!inline(line(`${site}[a]b](${site}ab)`)).includes(`<a href="${site}ab">a`));
+});
+
+test('a bracket before a link whose words end in a backslash stays outside it', () => {
+  const words = '<em>[ <a href="https://x.example/ab">a\\</a></em>';
+  assert.equal(line(words), '*\\[ [a\\\\](https://x.example/ab)*');
+  assert.equal(line(inline(line(words))), line(words));
+});
+
+test('a web address that ends in a backslash and a bracket settles behind an open bracket', () => {
+  const second = line(inline(line('[ https://x.example/ab\\]')));
+  assert.equal(inline(second), '[ <a href="https://x.example/ab/]">https://x.example/ab\\]</a>');
+  assert.equal(line(inline(second)), second);
 });
 
 test('a bracket inside a web address stays in the address', () => {

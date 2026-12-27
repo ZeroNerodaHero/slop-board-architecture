@@ -273,9 +273,8 @@ export interface Bracket {
   href: string | null;
 }
 
-function bracketAt(scan: Scan, i: number): Bracket | null {
+function addressBehind(scan: Scan, close: number): Bracket | null {
   const { s } = scan;
-  const close = findClose(scan, i + 1, ']');
   if (close < 0 || s[close + 1] !== '(') return null;
   const first = spotAt(scan, close + 2, ')', parenSpots);
   if (first < 0 || !(scan.site || likeAddress(s.slice(close + 2, first)))) return null;
@@ -283,6 +282,8 @@ function bracketAt(scan: Scan, i: number): Bracket | null {
   const target = s.slice(close + 2, end).trim();
   return { close, end, href: scan.links ? (httpUrl(target) ?? (scan.site ? sitePath(target) : null)) : null };
 }
+
+const bracketAt = (scan: Scan, i: number) => addressBehind(scan, findClose(scan, i + 1, ']'));
 
 function bracketLink(scan: Scan, i: number): [string, number] | null {
   const found = bracketAt(scan, i);
@@ -378,6 +379,7 @@ export function addressFinder(s: string) {
   const scan = newScan(s, true, false, 0);
   return {
     bracket: (i: number) => bracketAt(scan, i),
+    behind: (close: number) => addressBehind(scan, close),
     bareEnd: (i: number) => bareLink(scan, i)?.[1] ?? i,
     pairedClose: (i: number) => {
       const close = findClose(scan, i + 1, ']');
