@@ -33,7 +33,7 @@ import { QUIET } from '@/infra/focus-trap';
 import { useIsMobile } from '@/infra/mobile';
 import { plainEmotes } from '@/infra/emotes';
 import { store } from '@/infra/store';
-import { raiseWindow, stackOrder, stackZ, subscribeStack } from '@/infra/window-stack';
+import { CLOSES, DRAWERS, stackOrder, stackZ, subscribeStack } from '@/infra/window-stack';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -106,7 +106,7 @@ function leaveForPage() {
   closeNotifications();
 }
 
-const underOpen = () => stackOrder().some((id) => id === 'about-block' || id === 'about-preview' || id === 'dm');
+const underOpen = () => stackOrder().some((id) => id !== 'notifications' && (CLOSES.includes(id) || DRAWERS.includes(id)));
 
 function Dim({ stacked }: { stacked: boolean }) {
   const dim = useRef<HTMLDivElement | null>(null);
@@ -369,10 +369,6 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
   useStackedWindow(dialogRef, 'notifications', stacked);
 
   useLayoutEffect(() => {
-    if (over) raiseWindow('notifications');
-  }, [over, mobile]);
-
-  useLayoutEffect(() => {
     store.set(notificationsSheetAtom, true);
     return () => store.set(notificationsSheetAtom, false);
   }, []);
@@ -454,7 +450,7 @@ function NotificationsList({ opener, stacked }: { opener: string | null; stacked
     else openUserModal('notifications');
   };
 
-  useSheetBack(closeNotifications, true, !over && 'notifications');
+  useSheetBack(closeNotifications, true, 'notifications');
 
   return (
     <dialog

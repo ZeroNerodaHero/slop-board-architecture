@@ -1,11 +1,13 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { useSheetBack, useSheetPlace } from '@/shared-components/MobileSheet';
-import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { type StackId, subscribeStack } from '@/infra/window-stack';
+import { useSheetBack } from '@/shared-components/MobileSheet';
+import { closesFirst } from '@/shared-components/useLooseEscape';
+import { useStackLayer } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
 export type DrawerSide = 'left' | 'right';
@@ -21,8 +23,8 @@ const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 interface SwipeDrawerProps {
   side: DrawerSide;
   open: boolean;
+  stack: StackId;
   covered?: boolean;
-  stacked?: boolean;
   strip?: boolean;
   onOpenChange: (open: boolean) => void;
   label: string;
@@ -31,7 +33,7 @@ interface SwipeDrawerProps {
   children: (shown: boolean) => ReactNode;
 }
 
-export function SwipeDrawer({ side, open, covered = false, stacked = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
+export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip = false, onOpenChange, label, id, className, children }: SwipeDrawerProps) {
   const root = useRef<HTMLDivElement | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
@@ -41,9 +43,10 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
     change.current = onOpenChange;
   });
 
-  const place = useSheetPlace(open);
-  useSheetBack(() => change.current(false), open, true, place);
-  useStackedWindow(root, 'account', stacked);
+  const isCovered = useCallback(() => closesFirst(stack), [stack]);
+  const covered = useSyncExternalStore(subscribeStack, isCovered, () => false) && sheetUp;
+  useSheetBack(() => change.current(false), open, stack);
+  useStackLayer(root, stack, open);
 
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
@@ -59,12 +62,16 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
   useEffect(() => {
     if (!open) return;
     const before = document.activeElement;
-    panel.current?.focus({ preventScroll: true });
+    if (!closesFirst(stack)) panel.current?.focus({ preventScroll: true });
     const box = panel.current;
     const under = strip ? document.getElementById('page') : null;
     if (under) under.inert = true;
+    let held = false;
+    const look = () => {
+      held = closesFirst(stack) || !!document.querySelector('dialog:modal');
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog:modal, [data-sheet-open]')) return;
+      if (held) return;
       if (e.key === 'Escape' && !shouldIgnore(e)) change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
@@ -75,14 +82,16 @@ export function SwipeDrawer({ side, open, covered = false, stacked = false, stri
       e.preventDefault();
       (to ?? box).focus({ preventScroll: true });
     };
+    window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
     return () => {
+      window.removeEventListener('keydown', look, true);
       window.removeEventListener('keydown', onKey);
       if (under) under.inert = false;
       const at = document.activeElement;
       if (before instanceof HTMLElement && before.isConnected && shouldRestore(at, document.body, !!box?.contains(at))) before.focus({ preventScroll: true });
     };
-  }, [open, strip]);
+  }, [open, strip, stack]);
 
   useEffect(() => {
     const el = root.current;

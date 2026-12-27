@@ -9,7 +9,6 @@ import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/infra/chat-video';
-import { shouldIgnore } from '@/infra/save-shortcut';
 import type { SheetPlace } from '@/infra/sheet-back';
 import { clock } from '@/shared-components/ChatLine';
 import { Face } from '@/shared-components/Face';
@@ -17,6 +16,7 @@ import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-compon
 import { COUNT } from '@/shared-components/NotificationsBell';
 import { OAuthMark } from '@/shared-components/OAuthMark';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { hearEscape, pageIsCovered } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
 const LOCK_PX = 10;
@@ -195,12 +195,9 @@ export function PinSheet({
     if (!open) return;
     const before = document.activeElement;
     panel.current?.focus({ preventScroll: true });
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e) && !document.querySelector('dialog:modal, [data-drawer-open]')) change.current(false);
-    };
-    window.addEventListener('keydown', onKey);
+    const stop = hearEscape(pageIsCovered, () => change.current(false));
     return () => {
-      window.removeEventListener('keydown', onKey);
+      stop();
       if (before instanceof HTMLElement && panel.current?.contains(document.activeElement)) before.focus({ preventScroll: true });
     };
   }, [open]);

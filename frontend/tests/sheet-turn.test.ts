@@ -110,7 +110,7 @@ const close = (name: string) => {
 };
 
 function Drawer({ name }: { name: 'account' | 'group' }) {
-  const props = { side: 'right' as const, open: open.includes(name), onOpenChange: () => close(name), label: name, children: () => null };
+  const props = { side: 'right' as const, stack: name, open: open.includes(name), onOpenChange: () => close(name), label: name, children: () => null };
   return createElement(SwipeDrawer, props);
 }
 type Place = ReturnType<typeof useSheetPlace>;
@@ -120,6 +120,11 @@ function Pins({ place }: { place: Place }) {
 }
 function Dialog({ name, place }: { name: string; place?: Place }) {
   useSheetBack(() => close(name), true, false, place);
+  return null;
+}
+function News() {
+  useStackPlace('notifications', true);
+  useSheetBack(() => close('news'), true, 'notifications');
   return null;
 }
 function Window({ name }: { name: string }) {
@@ -140,6 +145,8 @@ function Chat() {
 }
 function Page() {
   const mobile = useIsMobile();
+  useStackPlace('account', open.includes('account'));
+  useStackPlace('group', open.includes('group'));
   const place = useSheetPlace(open.includes('pins'));
   const boxPlace = useSheetPlace(open.includes('dialog rebuilt'));
   return [
@@ -149,6 +156,7 @@ function Page() {
     open.includes('dialog rebuilt') && createElement(Dialog, { key: mobile ? 'narrow' : 'wide', name: 'dialog rebuilt', place: boxPlace }),
     mobile && open.includes('search') && createElement(Search, { key: 'search' }),
     createElement(Chat, { key: 'chat' }),
+    open.includes('news') && createElement(News, { key: 'news' }),
     open.includes('window') && createElement(Window, { key: 'window', name: 'window' }),
     ...open.filter((name) => name.startsWith('dialog') && name !== 'dialog rebuilt').map((name) => createElement(Dialog, { key: name, name }))
   ];
@@ -267,6 +275,9 @@ const cases: [string, string[], string[]][] = [
     [`the search of a page lies under ${over}`, ['search', over], [over, 'search']],
     [`the search of a page the turn builds anew still lies under ${over}`, ['search', over, 'turn', 'turn'], [over, 'search']]
   ]),
+  ['the account page of a chat opened sideways lies over the notifications', ['turn', 'news', 'account', 'chat', 'turn'], ['chat', 'account', 'news']],
+  ['a chat brings the account page along over the notifications', ['account', 'turn', 'news', 'chat', 'turn'], ['chat', 'account', 'news']],
+  ...['account', 'group'].map((under): [string, string[], string[]] => [`notifications opened sideways lie over ${under}`, [under, 'turn', 'news', 'turn'], ['news', under]]),
   ['a dialog lies over a drawer and a window', ['window', 'group', 'dialog', 'turn', 'turn'], ['dialog', 'group', 'window']]
 ];
 for (const [what, steps, order] of cases) {
@@ -288,7 +299,7 @@ const lines = (path: string) => readFileSync(new URL(`../src/${path}`, import.me
 const written: [string, string, string[]][] = [
   ['the pins sheet is low and keeps the place it is given', 'app/explore/PinSheet.tsx', ['useSheetBack(() => change.current(false), open, true, place);']],
   ['the group page keeps the place of its pins through a turn', 'app/explore/ServerRoom.tsx', ['const pinPlace = useSheetPlace(pinSheet);', 'place={pinPlace}']],
-  ['notifications are low, but not over the account page', 'shared-components/Notifications.tsx', ["useSheetBack(closeNotifications, true, !over && 'notifications');"]],
+  ['notifications tell their layer', 'shared-components/Notifications.tsx', ["useSheetBack(closeNotifications, true, 'notifications');"]],
   ['the search of the phone home and of a phone board lies under every sheet', 'app/search/phone-search.tsx', ['useSheetBack(close, on, true, UNDER_SHEETS)']],
   ['a chat tells its layer', 'shared-components/FriendChat.tsx', ["useSheetBack(() => setLeaving(true), active, 'dm', place);", 'const place = useSheetPlace(open);']],
   ['a block of the about page tells its layer', 'shared-components/about/BlockModal.tsx', ["useSheetBack(onClose, true, 'about-block');"]],

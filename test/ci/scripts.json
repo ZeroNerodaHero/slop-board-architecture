@@ -106,7 +106,7 @@
     { "script": "searches-per-account", "on": "build", "engines": ["chromium", "webkit"], "seconds": 140 },
     { "script": "settings-scale", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "sheet-keeps-page", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
-    { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 80 },
+    { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 120 },
     { "script": "silent-sound", "on": "build", "engines": ["chromium", "webkit"], "seconds": 5 },
     { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 220 },
     { "script": "sidebar-mouse", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },

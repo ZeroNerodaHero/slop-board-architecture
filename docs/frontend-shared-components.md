@@ -972,7 +972,10 @@ go, shuts once it has come `SNAP` of the way (or was flicked). A swipe that star
 down is a scroll and is left alone. The page under it does not scroll (globals.css,
 `data-drawer-open`). The safe areas are the panel's padding: the top, the foot and the outer
 side. Drawn into the body, over the page's sticky row and the friend chat (z-50,
-later in the document); a tooltip is over it (z-[60]).
+later in the document); a tooltip is over it (z-[60]). `stack` names its place in the window stack (`account` or
+`group`). The component that owns the open state holds that place (`useStackPlace`), so it outlasts a turn, where the
+drawer itself is not drawn. Beside a chat, the notifications, a block, the about preview or a debug window the drawer is painted by that
+place, and Escape, `inert` and the back step (`useSheetBack`'s third argument) follow the same order.
 
 `strip` is the account page's look: the panel leaves 12% of the window's width, never under 32px, and that strip
 is one plain dark colour in every theme. It is solid: a see-through dark would leave cut words of the page in it and

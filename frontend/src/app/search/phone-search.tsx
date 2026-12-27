@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 
 import { SearchField } from '@/app/search/search-field'
@@ -7,6 +7,7 @@ import { type Chip, dropPlace, forget, keptAt, put, searchesAtom, typed, useSear
 import { store } from '@/infra/store'
 import { UNDER_SHEETS, useSheetBack } from '@/shared-components/MobileSheet'
 import { PhoneSearchRow } from '@/shared-components/PhoneSearch'
+import { hearEscape, pageIsCovered } from '@/shared-components/useLooseEscape'
 import { enoughToSearch } from '@/utils/found-words'
 
 const focus = (id: string) => document.getElementById(id)?.focus({ preventScroll: true })
@@ -32,6 +33,19 @@ export function usePhoneSearch({ place, field, opener, page = null }: { place: s
     [place]
   )
   useSheetBack(close, on, true, UNDER_SHEETS)
+  const latest = useRef(close)
+  useEffect(() => {
+    latest.current = close
+  })
+  useEffect(() => {
+    if (!on) return
+    return hearEscape(
+      () => pageIsCovered() || !!document.activeElement?.closest('[role="search"], input, textarea, [contenteditable]'),
+      (e) => {
+        if (!e.defaultPrevented) latest.current()
+      }
+    )
+  }, [on])
   return { place, field, on, words, chip, opening, type, dropChip: () => put(place, { board: null }), open, close }
 }
 

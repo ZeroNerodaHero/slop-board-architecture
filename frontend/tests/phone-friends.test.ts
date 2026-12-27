@@ -13,7 +13,7 @@ test('the phone account page slides in from the right and leaves a strip of the 
 
 test('the chat sheet opens over the account page and leaves it open', () => {
   assert.doesNotMatch(chat, /friendsOpenAtom/);
-  assert.match(read('shared-components/SwipeDrawer.tsx'), /'dialog:modal, \[data-sheet-open\]'/);
+  assert.match(read('shared-components/SwipeDrawer.tsx'), /held = closesFirst\(stack\) \|\| !!document\.querySelector\('dialog:modal'\);/);
 });
 
 test('the phone chat sheet has a half list and a full chat', () => {
@@ -58,8 +58,10 @@ test('unread dms opens the list with the chats above the requests', () => {
 });
 
 test('the account page takes no focus while a sheet is over it', () => {
-  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{\(chatting && sheetUp\) \|\| \(newsOver && newsUp\)\}/);
+  assert.match(read('shared-components/UserPanel.tsx'), /covered=\{\(chatting && sheetUp\) \|\| \(newsOpen && newsUp\)\}/);
   const drawer = read('shared-components/SwipeDrawer.tsx');
+  assert.match(drawer, /const isCovered = useCallback\(\(\) => closesFirst\(stack\), \[stack\]\);/);
+  assert.match(drawer, /if \(!closesFirst\(stack\)\) panel\.current\?\.focus\(/);
   assert.match(drawer, /aria-modal=\{open && !covered\}/);
   assert.match(drawer, /inert=\{!shown \|\| covered\}/);
 });

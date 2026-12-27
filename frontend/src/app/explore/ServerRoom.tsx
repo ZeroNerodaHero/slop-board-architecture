@@ -150,6 +150,7 @@ import { ProfileLink } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
+import { useStackPlace } from '@/shared-components/useStackedWindow';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -665,6 +666,7 @@ export function ServerPage({ server }: { server: string }) {
   const mobile = useIsMobile();
   usePinnedPage(mobile);
   const [drawer, setDrawer] = useState(false);
+  useStackPlace('group', drawer);
   const voiceView = useVoiceView(room);
   useTabTitle(
     ok && !gone ? groupTabTitle(roomHere?.tab_title, groupTitle({ name: server, title: roomHere?.title }), voiceView.view ?? channel, voiceView.view !== null) : null
@@ -1167,7 +1169,7 @@ export function ServerPage({ server }: { server: string }) {
             />
           )}
           {mobile && (
-            <SwipeDrawer id="group-drawer" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
+            <SwipeDrawer id="group-drawer" stack="group" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
               {(shown) => (
                 <>
                   <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-3">
