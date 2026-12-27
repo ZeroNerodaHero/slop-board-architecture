@@ -553,6 +553,32 @@ const TESTS = {
     await page.locator('#thread-star').click();
     expect((await until(page, ({ failed }) => failed, 'the error')).failed.includes('could not reach the server'), 'the words without a connection');
   },
+  async lostAnswer(browser) {
+    const state = world({ watches: starred(3, 1) });
+    let line = true;
+    state.on = (p, method) => {
+      const place = p.split('/api/me/watches/')[1];
+      if (!line && p === '/api/me/watches') return 'offline';
+      if (!place || !['PUT', 'DELETE'].includes(method)) return undefined;
+      line = false;
+      const [board, slug] = place.split('/');
+      const rest = state.watches.filter((one) => placeOf(one) !== place);
+      state.watches = method === 'PUT' ? [{ ...thread(2), board, slug, at: Date.now(), unread: 0 }, ...rest] : rest;
+      return 'offline';
+    };
+    const page = await visit(await start(browser, state), '/board/random/t2');
+    for (const [was, then] of [['false', 'true'], ['true', 'false']]) {
+      line = true;
+      await until(page, ({ on }) => on === was, `the star before: ${was}`);
+      await page.locator('#thread-star').click();
+      const now = await until(page, ({ failed }) => failed, 'the words without an answer');
+      expect(now.failed.includes('could not reach the server') && now.on === was, `${now.failed} ${now.on}`);
+      await page.keyboard.press('Escape');
+      await wait(1500);
+      line = true;
+      await until(page, ({ on }) => on === then, 'the star as the server has it, once the line is back');
+    }
+  },
   async otherTab(browser) {
     const state = world({ kept: opened(3), watches: starred(30, 1) });
     const context = await start(browser, state, { tab: 'favorites' });
