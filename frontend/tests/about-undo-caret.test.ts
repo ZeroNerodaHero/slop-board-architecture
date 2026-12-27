@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, composeHere, html, joinSteps, open, pick, picked, press, redo, text, undo, type Spot } from './fake-editor.ts';
+import { box, composeHere, composeInTwo, html, joinSteps, open, pick, picked, press, redo, takeOut, text, undo, type Spot } from './fake-editor.ts';
 
 const UNDONE: [name: string, md: string, at: Spot, beside: number][] = [
   ['the only line', 'one two', [0, 7], 1],
@@ -99,3 +99,109 @@ test('undo of enter and a composed word puts the caret back in the middle of the
     ]);
   }
 });
+
+const OWN_LETTER: [letter: string, steps: string[]][] = [
+  ['n', ['n', 'に', 'にほ', '日本']],
+  ['c', ['c', 'ch', 'cha', '茶']],
+  ['ㅎ', ['ㅎ', '하', '한']],
+  ['a', ['a', 'an', 'and']],
+  ['k', ['n', 'に', '日本']]
+];
+
+for (const [letter, steps] of OWN_LETTER)
+  test(`one undo of ${steps.at(-1)} composed over a picked ${letter} takes nothing before it`, () => {
+    open('tea moon');
+    pick([0, 8]);
+    press('insertText', ` ${letter}`);
+    pick([0, 9], [0, 10]);
+    composeHere(...steps);
+    const words = `tea moon ${steps.at(-1)}`;
+    const end: Spot = [0, words.length];
+    for (let time = 0; time < 2; time += 1) {
+      undo([0, 9]);
+      assert.equal(text(), `tea moon ${letter}`);
+      assert.deepEqual(picked(), [
+        [0, 9],
+        [0, 10]
+      ]);
+      undo([0, 8]);
+      assert.equal(text(), 'tea moon');
+      redo([0, 10]);
+      assert.equal(text(), `tea moon ${letter}`);
+      redo(end);
+      assert.equal(text(), words);
+    }
+  });
+
+for (const [what, md, from] of [
+  ['in another place', 'tea n moon', 10],
+  ['over the same letter and undone', 'tea n moon', 4]
+] as const)
+  test(`one undo of words pasted over their first letter takes one step after they were composed ${what}`, () => {
+    open(md);
+    pick([0, from], [0, from === 4 ? 5 : from]);
+    composeHere('n', 'に', '日本');
+    if (from === 4) undo([0, 4]);
+    const was = text();
+    pick([0, 10 - Number(from === 4)]);
+    press('insertText', '!');
+    const typed = text();
+    pick([0, 4], [0, 5]);
+    press('insertText', '日本');
+    const pasted = text();
+    assert.notEqual(pasted, typed);
+    undo([0, 4]);
+    assert.equal(text(), typed);
+    undo([0, 4]);
+    assert.equal(text(), was);
+    redo([0, 4]);
+    assert.equal(text(), typed);
+    redo([0, 4]);
+    assert.equal(text(), pasted);
+  });
+
+test('a word composed and undone does not count when its letter is typed and pasted over there', () => {
+  open('{lg|summer days}\n\nwinter nights');
+  const [half = '', left = ''] = ['n', '日本'].map((words) => html().replace('winter', `<span data-size="lg">${words}</span>winter`));
+  pick([1, 0]);
+  composeInTwo(['n', half], ['日本', left], [1, 2]);
+  undo([1, 0]);
+  assert.equal(text(), '{lg|summer days}\n\nwinter nights');
+  pick([1, 0]);
+  press('insertHTML', '<span data-size="lg">n</span>');
+  assert.equal(html(), half);
+  box().innerHTML = half;
+  pick([1, 0], [1, 1]);
+  press('insertText', '日本');
+  assert.equal(html(), left);
+  undo([1, 0]);
+  assert.equal(html(), half);
+});
+
+for (const [what, more] of [
+  ['a letter typed and deleted after it', false],
+  ['a letter typed, deleted, brought back and followed by another', true]
+] as const)
+  test(`a composed word taken back in two steps leaves no first letter behind after ${what}`, () => {
+    open('{lg|summer days}\n\nwinter nights');
+    const was = html();
+    const [half = '', left = ''] = ['n', '日本'].map((words) => was.replace('winter', `<span data-size="lg">${words}</span>winter`));
+    pick([1, 0]);
+    composeInTwo(['n', half], ['日本', left], [1, 2]);
+    pick([1, 15]);
+    press('insertText', '!');
+    takeOut('deleteContentBackward', [1, 15], [1, 16]);
+    assert.equal(html(), left);
+    undo([1, 16]);
+    if (more) {
+      pick([1, 16]);
+      press('insertText', 'x');
+      undo([1, 16]);
+    }
+    undo([1, 15]);
+    assert.equal(html(), left);
+    undo([1, 0]);
+    assert.equal(html(), was);
+    redo([1, 2]);
+    assert.equal(html(), left);
+  });
