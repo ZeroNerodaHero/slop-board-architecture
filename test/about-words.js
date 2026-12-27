@@ -1327,6 +1327,56 @@ const ENDS = {
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enterKey });
   }
 };
+const drawn = (el) => {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const runs = [];
+  for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+    const px = Math.round(parseFloat(getComputedStyle(t.parentElement).fontSize) * 10) / 10;
+    if (!t.length) continue;
+    if (runs.at(-1)?.[1] === px) runs.at(-1)[0] += t.data;
+    else runs.push([t.data, px]);
+  }
+  return runs.map(([words, px]) => `${words} ${px}`).join(', ');
+};
+const DELETED = ['{lg|moon stone}\n\nthe end', ['the', 1], 3, ['Backspace']];
+const BIG = ['*green wet*\n\n{xl|**river tea**}', ['river', 3], 11, []];
+for (const phone of [false, true])
+  for (const [what, [md, at, back, keys], from, pick, want, was, now] of [
+    ['two lines joined by a delete', DELETED, ['moon', 1], 0, '{lg|moon stonhe end}', 'moon ston 17.5, he end 14', 'moon stonhe end 17.5'],
+    ['a word of two lines joined by a delete', DELETED, ['end', 0], 3, '{lg|moon ston}he {lg|end}', 'moon ston 17.5, he end 14', 'moon ston 17.5, he  14, end 17.5'],
+    ...(ENGINE === 'chromium'
+      ? [
+          ['a line composed into a big bold one', BIG, ['tea', 1], 0, '{lg|*gr日本***er tea**}', 'gr日本 14, er tea 21', 'gr日本er tea 17.5'],
+          ['a word of a line composed into a big bold one', BIG, ['tea', 0], 3, '*gr日本***{xl|er} {2xl|tea}**', 'gr日本 14, er tea 21', 'gr日本 14, er  21, tea 28']
+        ]
+      : [])
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: the text size button over ${what} shows what visitors see`,
+      async (browser, user) => {
+        const html = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          const box = async (sizes, when) => {
+            const seen = (await page.locator(INK).evaluate(drawn)).replaceAll('\u00a0', ' ');
+            expect(seen === sizes, `${when} the box shows ${seen}`);
+          };
+          await caret(...at);
+          await pressAll(page, [...Array(back).fill('Shift+ArrowLeft'), ...keys]);
+          if (!keys.length) await commit(await compose(page), '日本');
+          await box(was, 'joined');
+          await caret(...from);
+          await pressAll(page, Array(pick).fill('Shift+ArrowRight'));
+          await page.locator(MORE).click();
+          await box(now, 'after the button');
+          if (ENGINE !== 'chromium') return want;
+          await page.keyboard.press(UNDO);
+          await box(was, 'after undo');
+          await page.keyboard.press(REDO);
+          await box(now, 'after redo');
+          return want;
+        });
+        expect(!/[*{}|]/.test(html), `the page has ${html}`);
+      }
+    ]);
 const composeOver = async (box, count, steps = JAPANESE, end = ENDS['a commit']) => {
   await over(box, 'two', count);
   const session = await compose(box.page, steps);
