@@ -272,10 +272,25 @@ function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly T
 
 function keepsLine(root: HTMLElement): boolean {
   const [line, ...more] = root.childNodes;
-  if (more.length || !line || !['P', 'BLOCKQUOTE'].includes(line.nodeName) || line.textContent || line.childNodes.length > 1) return false;
+  if (more.some((node) => node.nodeName !== 'P' || node.firstChild) || !line || !['P', 'BLOCKQUOTE'].includes(line.nodeName) || line.textContent || line.childNodes.length > 1) return false;
   if (line.firstChild && line.firstChild.nodeName !== 'BR') return false;
   if (line.nodeName === 'BLOCKQUOTE') document.execCommand('formatBlock', false, '<p>');
   return true;
+}
+
+function keepsLinkLine(root: HTMLElement, over: StaticRange) {
+  const picked = document.createRange();
+  picked.setStart(over.startContainer, over.startOffset);
+  picked.setEnd(over.endContainer, over.endOffset);
+  const links = [...root.querySelectorAll('a[href]')].map((link) => [link, link.getAttribute('href') ?? ''] as const);
+  if (!links.length || picked.toString().replace(/[\s\u200b]+/g, '') !== wordsOf(root)) return;
+  const put = () => {
+    root.removeEventListener('input', put, { capture: true });
+    for (const [link, address] of links) link.setAttribute('href', address);
+  };
+  for (const [link] of links) link.removeAttribute('href');
+  root.addEventListener('input', put, { capture: true });
+  setTimeout(put);
 }
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
@@ -739,6 +754,7 @@ export function RichText({
         kept.current = over && !e.inputType.startsWith('history') ? keptSpace(el, over, lost.current, e.inputType === 'insertParagraph' && lineAt(el, over.startContainer) === lineAt(el, over.endContainer)) : null;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, splits.current, picks.current, lost.current, over, '') || joinSpaced(el, picks.current, over))) return e.preventDefault();
       if (over && DELETES.test(e.inputType)) noteBreak(el, taken.current, over);
+      if (range && over && DELETES.test(e.inputType)) keepsLinkLine(el, range);
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';

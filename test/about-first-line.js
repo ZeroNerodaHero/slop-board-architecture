@@ -25,7 +25,10 @@ const STARTS = [
   { name: 'an empty box and backspace', md: '', keys: ['Backspace', 'Delete', 'Backspace'], few: true },
   { name: 'an emptied box and backspace', md: 'see\n\nme', keys: [`${MOD}+a`, 'Backspace', 'Backspace', 'Backspace'], few: true },
   { name: 'an emptied list and backspace', md: '- see me', keys: [`${MOD}+a`, 'Backspace', 'Backspace', 'Backspace'], few: true },
-  { name: 'an emptied quote and backspace', md: '> see me', keys: [`${MOD}+a`, 'Backspace', 'Backspace', 'Backspace'], few: true }
+  { name: 'an emptied quote and backspace', md: '> see me', keys: [`${MOD}+a`, 'Backspace', 'Backspace', 'Backspace'], few: true },
+  { name: 'an emptied link', md: '[see me](https://x.example/a)', keys: [`${MOD}+a`, 'Backspace'], few: true },
+  { name: 'a link cut out and backspace', md: '[see me](https://x.example/a)', keys: [`${MOD}+a`, `${MOD}+x`, 'Backspace'], few: true },
+  { name: 'two emptied links and backspace', md: '[see](https://x.example/a)\n\n[me](https://x.example/b)', keys: [`${MOD}+a`, 'Backspace', 'Backspace'], few: true }
 ];
 const joined = (...parts) => parts.join('').trim();
 const CASES = [];
