@@ -186,7 +186,7 @@ const roomColumns = (membersOpen: boolean) =>
     ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
     : 'lg:grid-cols-[176px_minmax(0,1fr)_56px] xl:grid-cols-[220px_minmax(0,1fr)_56px]';
 
-const ROOM_CHAT_CONTAINER = '[container-type:inline-size]';
+const ROOM_CHAT_CONTAINER = '[&:has(#group-pins)]:[container-type:inline-size]';
 
 const pinsWidth = (membersOpen: boolean) => cn('w-[max(20rem,80cqw)] max-w-[calc(100vw-2rem)]', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100cqw_-_168px)))]');
 

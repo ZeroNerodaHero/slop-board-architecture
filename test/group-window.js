@@ -18,6 +18,11 @@ const TURNED_PX = 250;
 const STILL_PX = 1;
 const OLDER_STILL_PX = 20;
 const FAR_PX = 900;
+const PRESSES = 5;
+const FAR_TURNS = 28;
+const FAR_TURN_PX = 120;
+const COVERED = 0.6;
+const EMPTY_FRAMES = 2;
 const LIST = '#chat-lines [data-virtuoso-scroller]';
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure, and then onto a third'];
@@ -447,6 +452,46 @@ const CASES = {
     expect(now.gap <= 1 && now.fresh === 0 && !now.paused, `at the end: ${JSON.stringify({ ...now, seen: undefined })}`);
     await holds(at, KEPT, 'after the press');
   },
+  'latest pressed far up shows the newest lines at once': [async (at) => {
+    const { page } = at;
+    await at.open();
+    const box = await page.locator(LIST).boundingBox();
+    const empty = [];
+    for (let press = 0; press < PRESSES; press++) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      for (let i = 0; i < FAR_TURNS; i++) {
+        await page.mouse.wheel(0, -FAR_TURN_PX);
+        await wait(30);
+      }
+      await until(async () => (await at.look()).paused, 'the chat is read far up');
+      await wait(600);
+      expect((await at.look()).gap > FAR_PX, 'the wheel reads far up');
+      await page.evaluate(([list, covered]) => {
+        const el = document.querySelector(list);
+        window.frames = { all: 0, empty: 0 };
+        const look = () => {
+          const box = el.getBoundingClientRect();
+          const drawn = [...el.querySelectorAll('[data-id]')].reduce((sum, row) => {
+            const at = row.getBoundingClientRect();
+            return sum + Math.max(0, Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top));
+          }, 0);
+          window.frames.all += 1;
+          if (drawn < box.height * covered) window.frames.empty += 1;
+          if (window.frames.all < 90) requestAnimationFrame(look);
+        };
+        document.querySelector('#chat-latest').addEventListener('click', () => requestAnimationFrame(look), { once: true });
+      }, [LIST, COVERED]);
+      await page.locator('#chat-latest').click();
+      await until(() => page.evaluate(() => window.frames.all >= 90), 'the frames after the press are read');
+      empty.push(await page.evaluate(() => window.frames.empty));
+      await until(async () => {
+        const { seen, gap, paused } = await at.look();
+        return gap <= 1 && !paused && seen.at(-1)?.id === 420;
+      }, 'the newest line is on screen');
+    }
+    at.info = `${empty.join(', ')} empty frames`;
+    expect(empty.every((frames) => frames <= EMPTY_FRAMES), `${empty.join(', ')} empty frames after a press, ${EMPTY_FRAMES} at most`);
+  }, { count: 420 }],
   'a channel that is left keeps its newest 50 and is drawn at once': async (at) => {
     await at.open();
     await holds(at, KEPT, 'after opening');
