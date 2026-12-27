@@ -106,6 +106,11 @@ night() {
   CODE=0
   OUT="$(settings "$1" "$BASH" "$SCRIPT" 2>&1)" || CODE=$?
   LAST="$(readlink "$B/latest" || true)"
+  SECOND="$(date +%Y%m%d-%H%M%S)"
+}
+late() {
+  while [ "$(date +%Y%m%d-%H%M%S)" = "$SECOND" ]; do "$REAL_SLEEP" 0.01; done
+  "$@"
 }
 one_file() {
   perl -e 'binmode STDOUT; my ($kind, $fill) = @ARGV; my $n = 2000000;
@@ -127,6 +132,16 @@ unpacks() {
 shot() { rm -rf "$C/$1"; cp -Rp "$DATA" "$C/$1"; }
 sums() { (cd "$1/" && find . -type f -exec cksum {} + | sort); }
 hides() { [ -z "$(find "$B" -mindepth 1 -maxdepth 1 -name '.*')" ] && echo nothing || echo something; }
+
+echo "a night that starts a second late"
+fresh late
+rm "$DATA/nodentity_1.dat" "$DATA/blog_2.dat"
+VIA=late night good
+first="$LAST"
+first_sums="$(sums "$first")"
+night good
+is_eq "the next night has a folder of its own" "$CODE $([ "$LAST" != "$first" ] && echo yes)" "0 yes"
+is_eq "the late night is as it was" "$(sums "$first")" "$first_sums"
 
 echo "two nights with the same files"
 fresh same
