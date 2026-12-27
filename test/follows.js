@@ -198,6 +198,7 @@ const find = (list, name) => (Array.isArray(list) ? list.find((f) => f.name === 
     await fanPage.waitForFunction((sel) => document.querySelector(sel)?.dataset.following === 'false', button, { timeout: 10000 });
     const gone = await body(await anon.get(`/api/users/${STAR}`));
     expect(gone.followers === 0, `after unfollow the api says ${gone.followers}`);
+    await fanPage.waitForTimeout(600);
     await fanPage.click(button);
     await fanPage.waitForFunction((sel) => document.querySelector(sel)?.dataset.following === 'true', button, { timeout: 10000 });
     const back = await body(await anon.get(`/api/users/${STAR}`));

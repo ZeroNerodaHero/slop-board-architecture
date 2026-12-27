@@ -102,6 +102,7 @@ use its index or walk back from the newest post. measured on 60,000 threads (29,
 - one person or group alone is a box as wide as the page. without any thread several are plain rows.
 - the button under a face is beside the link, not in it: `add friend`, `request sent` (takes it back), `accept`, and `friend` is no
   button (`SMALL_FRIEND_WORDS`, `useFriendship`). its box stays the same. the stored answers are changed with it (`markFoundPerson`).
+  a second tap within half a second of the last one does nothing (`follows.md`).
   a group alone has `join`. a visitor gets the log in for both.
 - a thread is a card (`ThreadCards.tsx`): the
   first is as wide as the page, the next two are a pair, the rest are small in two columns. with an even number the last one is

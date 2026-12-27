@@ -1,5 +1,5 @@
 import { type RemixiconComponentType, RiUserAddLine, RiUserFollowLine, RiUserUnfollowLine } from '@remixicon/react';
-import { useState } from 'react';
+import { type MouseEvent, useState } from 'react';
 
 import { FRIEND_WORDS } from '@/infra/friend-words';
 import { Button } from '@/shared-components/Button';
@@ -52,8 +52,8 @@ export function FollowButton({ id, name, added, addedYou, asks, small, compact, 
   const [focus, setFocus] = useState(false);
   const mine = me === name;
 
-  async function toggle() {
-    if (!(await change())) return;
+  async function toggle(e: MouseEvent) {
+    if (!(await change(e.nativeEvent))) return;
     setHover(false);
     if (me) onChange?.(!following);
   }
@@ -76,7 +76,7 @@ export function FollowButton({ id, name, added, addedYou, asks, small, compact, 
           aria-busy={busy}
           aria-pressed={following}
           data-following={following}
-          onClick={() => void toggle()}
+          onClick={(e) => void toggle(e)}
           onMouseEnter={() => setHover(true)}
           onMouseLeave={() => setHover(false)}
           onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))}
@@ -99,7 +99,7 @@ export function FollowButton({ id, name, added, addedYou, asks, small, compact, 
         aria-busy={busy}
         aria-pressed={following}
         data-following={following}
-        onClick={() => void toggle()}
+        onClick={(e) => void toggle(e)}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         onFocus={(e) => setFocus(e.currentTarget.matches(':focus-visible'))}

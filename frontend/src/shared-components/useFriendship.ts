@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { follow, followingAtom, followingNamesAtom, unfollow } from '@/infra/atoms/follow-atoms';
+import { friendPressedTwice } from '@/infra/double-press';
 import { friendState } from '@/infra/friend-words';
 
 export function useFriendship({ name, added, addedYou }: { name: string; added?: boolean; addedYou?: boolean }) {
@@ -15,8 +16,8 @@ export function useFriendship({ name, added, addedYou }: { name: string; added?:
   const guest = me === null;
   const state = friendState({ guest, added: following, addedYou: following ? addedYou || (mutual ?? addedYou) : addedYou });
 
-  async function toggle(): Promise<boolean> {
-    if (me === undefined || busy) return false;
+  async function toggle(e: Event): Promise<boolean> {
+    if (me === undefined || friendPressedTwice(name, e) || busy) return false;
     setBusy(true);
     const ok = following ? await unfollow(name) : await follow(name);
     setBusy(false);
