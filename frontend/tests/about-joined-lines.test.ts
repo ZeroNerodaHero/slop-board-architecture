@@ -459,6 +459,18 @@ test('typed link code that is struck from its middle on stays as typed', () => {
   assert.equal(inline(line(words)).replace(/<a [^>]*>|<\/a>/g, ''), words);
 });
 
+test('a word glued behind an address in brackets keeps its look after another address', () => {
+  const site = 'https://x.example/ab';
+  for (const tag of ['u', 's', 'em', 'strong']) {
+    const words = `${site}](${site})<${tag}>word</${tag}>`;
+    let html = words;
+    for (let save = 0; save < 3; save++) {
+      html = inline(line(html));
+      assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
+    }
+  }
+});
+
 test('a bracket of another link or of an address is not the start of a typed link', () => {
   const site = 'https://x.example/';
   const link = `<a href="${site}q">k</a>`;

@@ -1301,7 +1301,7 @@ function typedLinks(line: string, slashedToo: boolean): string {
 function meantBy(line: string): string {
   const parts = linkedAddresses(line)
     .split(LINK_EDGE)
-    .map((part, n) => (n % 3 === 2 ? '' : (n % 3 ? wordSigns(part.slice(1)) : part).replace(/[[\]]/g, (sign) => TYPED_AS[sign] ?? sign)));
+    .map((part, n) => (n % 3 === 2 ? '' : (n % 3 ? wordSigns(part.slice(1)) : part).replaceAll('[', TYPED_OPEN)));
   return asTyped(readBack(starred(parts.join(LINK_EDGE), LEANS_MEET, BOLDS_MEET))).replaceAll(LINK_EDGE, '');
 }
 
