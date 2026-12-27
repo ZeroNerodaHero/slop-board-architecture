@@ -634,11 +634,12 @@ or below it (`firstInView`), else the first of the thread. A press on a picture 
   viewer closes when none is left.
 - Nothing counts as already shown, so a picture that has to be asked for shows its `sensitive` box here too.
 
-`infra/media-steps.ts` gives every `MediaView` with more than one item its swipe and wheel: one step for a swipe, and one
-for a flick with its whole tail (`wheelSteps`). A second flick over the tail, a turn back, or a notch after a short rest steps
-again. Both keep the event from the page, a touch that starts at the screen's edge too, so neither goes back a page. With
-two fingers or a zoomed page they do nothing. The viewer loads only the next and the previous one ahead, a video's
-poster and not the video.
+`infra/media-steps.ts` gives every `MediaView` with more than one item its swipe and wheel: one step for a swipe, and
+one for a flick with its whole tail (`wheelSteps`). A second flick over the tail, a turn back, or a notch after a short
+rest steps again. The rest is counted while the page can hear the wheel (`heardClock`), so a page that stands still
+after a step does not take the tail for a second flick. Both keep the event from the page, a touch that starts at the
+screen's edge too, so neither goes back a page. With two fingers or a zoomed page they do nothing. The viewer loads only
+the next and the previous one ahead, a video's poster and not the video.
 
 `shared-components/MediaStrip.tsx` is the row at the bottom: an arrow at each end and between them as many small pictures as
 fit, an odd number, 21 at most. `infra/media-strip.ts` does the counting:

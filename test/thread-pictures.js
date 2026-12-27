@@ -191,6 +191,10 @@ const flick = (page, sign, axis = 'deltaY') =>
     },
     [sign, axis]
   );
+const standsStill = (busy) =>
+  new MutationObserver(() => {
+    for (const end = performance.now() + busy; performance.now() < end; );
+  }).observe(document.querySelector('#chat-picture-count'), { characterData: true, childList: true, subtree: true });
 const shoot = async (page, name) => {
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
@@ -404,17 +408,26 @@ const TESTS = {
     const now = await seen(page);
     expect(now.open && !now.sheet && now.path === '/board/tech/many', 'the swipe went to the page');
   },
-  'a flick of the wheel is one step': async (open) => {
-    const page = await open({ width: 1280 });
-    await visit(page);
-    await start(page, '1 /');
-    expect(await flick(page, 1), 'the page got the wheel');
-    await steady(page, '2 /');
-    await flick(page, 1, 'deltaX');
-    await steady(page, '3 /');
-    await flick(page, -1);
-    await steady(page, '2 /');
-  },
+  ...Object.fromEntries(
+    [0, 200, 400].map((busy) => [
+      `a flick of the wheel is one step${busy ? `, also when the page stands still for ${busy} ms after it` : ''}`,
+      async (open) => {
+        const page = await open({ width: 1280 });
+        await visit(page);
+        await start(page, '1 /');
+        if (busy) await page.evaluate(standsStill, busy);
+        expect(await flick(page, 1), 'the page got the wheel');
+        await at(page, '2 /');
+        await steady(page, '2 /');
+        await flick(page, 1, 'deltaX');
+        await at(page, '3 /');
+        await steady(page, '3 /');
+        await flick(page, -1);
+        await at(page, '2 /');
+        await steady(page, '2 /');
+      }
+    ])
+  ),
   ...Object.fromEntries(
     [390, 1280].flatMap((width) =>
       Object.entries(CLOSES).map(([name, close]) => [

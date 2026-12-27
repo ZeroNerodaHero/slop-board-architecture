@@ -8,24 +8,54 @@ const SWIPE_PX = 48;
 const FLICK_PX = 20;
 const FLICK = 0.4;
 const EDGE_PX = 24;
+const LISTEN_MS = 20;
+const HEARD_MS = 40;
 
 export type Step = -1 | 1;
 
-export function wheelSteps(): (delta: number, now: number) => Step | 0 {
+export function heardClock(now: () => number = () => performance.now(), later: (run: () => void, ms: number) => unknown = (run, ms) => setTimeout(run, ms)): () => number {
+  let heard = 0;
+  let at = now();
+  let until = 0;
+  let listening = false;
+  const read = () => {
+    const passed = now() - at;
+    at += passed;
+    heard += listening ? Math.min(passed, HEARD_MS) : passed;
+    return heard;
+  };
+  const listen = () => {
+    listening = read() < until;
+    if (listening) later(listen, LISTEN_MS);
+  };
+  return () => {
+    const time = read();
+    until = time + RENEW_MS;
+    if (!listening) later(listen, LISTEN_MS);
+    listening = true;
+    return time;
+  };
+}
+
+export function wheelSteps(): (delta: number, now: number, made?: number) => Step | 0 {
   let last = -Infinity;
+  let lastMade = -Infinity;
+  let opened = 0;
   let stepped = 0;
   let sum = 0;
   let low = 0;
   let done = false;
-  return (delta, now) => {
+  return (delta, now, made = now) => {
     const size = Math.abs(delta);
+    const notched = size >= ROLL_PX && size === opened && made - lastMade > QUIET_MS;
     const settled = now - stepped > RENEW_MS;
     const renewed = done && size >= ROLL_PX && (sum * delta < 0 || (settled && size > low * 2));
-    if (now - last > QUIET_MS || renewed) {
+    if (now - last > QUIET_MS || notched || renewed) {
       sum = 0;
       done = false;
     }
     last = now;
+    lastMade = made;
     if (done) {
       low = settled ? Math.min(low, size) : Math.max(low, size);
       return 0;
@@ -34,6 +64,7 @@ export function wheelSteps(): (delta: number, now: number) => Step | 0 {
     sum += delta;
     if (!notch && Math.abs(sum) < ROLL_PX) return 0;
     done = true;
+    opened = notch ? size : 0;
     stepped = now;
     low = size;
     return sum > 0 ? 1 : -1;
@@ -52,6 +83,7 @@ const isControl = (target: EventTarget | null) => within(target, '[data-media-co
 
 export function listenSteps(el: HTMLElement, step: (by: Step) => void): () => void {
   const roll = wheelSteps();
+  const heard = heardClock();
   let start: { x: number; y: number; at: number } | null = null;
   let x = 0;
   let across = false;
@@ -61,7 +93,7 @@ export function listenSteps(el: HTMLElement, step: (by: Step) => void): () => vo
     if (e.ctrlKey || zoomed() || isControl(e.target)) return;
     e.preventDefault();
     const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-    const by = roll(e.deltaMode === 0 ? delta : delta * LINE_PX, e.timeStamp);
+    const by = roll(e.deltaMode === 0 ? delta : delta * LINE_PX, heard(), e.timeStamp);
     if (by) step(by);
   };
   const begin = (e: TouchEvent) => {

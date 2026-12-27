@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 const { threadMedia } = await import('../src/app/board/post-media.ts')
-const { swipeStep, wheelSteps } = await import('../src/infra/media-steps.ts')
+const { heardClock, swipeStep, wheelSteps } = await import('../src/infra/media-steps.ts')
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
 const post = (id: number, pictures: string[], over: object = {}) => ({ id, text: '', at: id, op: id === 1, images: pictures.map((name) => ({ id: name, src: `/${name}` })), audio: null, file: null, reply: null, ...over })
@@ -42,6 +42,50 @@ test('each slow notch of a wheel is a step, small or big, and a fast spin is one
   assert.deepEqual(roll([100, 100, 100], 200), [1, 1, 1])
   assert.deepEqual(roll([4.000244140625, 4.000244140625], 300), [1, 1])
   assert.deepEqual(roll([100, 100, 100, 100, 100, 100], 60), [1])
+})
+
+function busyPage(blocks: [from: number, to: number][]) {
+  let now = 0
+  let due: { at: number; run: () => void }[] = []
+  const free = (at: number) => blocks.reduce((t, [from, to]) => (t >= from && t < to ? to : t), at)
+  const pass = (to: number) => {
+    for (;;) {
+      const [next] = due.sort((a, b) => a.at - b.at)
+      if (!next || free(next.at) > to) break
+      due = due.slice(1)
+      now = Math.max(now, free(next.at))
+      next.run()
+    }
+    now = Math.max(now, to)
+  }
+  const heard = heardClock(() => now, (run, ms) => due.push({ at: now + ms, run }))
+  const steps = wheelSteps()
+  return (deltas: number[], every: number, from: number, merged = false) => {
+    const got: { heardAt: number; delta: number; made: number }[] = []
+    deltas.forEach((delta, i) => {
+      const made = from + i * every
+      const heardAt = free(made)
+      const last = got.at(-1)
+      if (merged && last?.heardAt === heardAt) Object.assign(last, { delta: last.delta + delta, made })
+      else got.push({ heardAt, delta, made })
+    })
+    return got.map(({ heardAt, delta, made }) => (pass(heardAt), steps(delta, heard(), made))).filter(Boolean)
+  }
+}
+
+test('a page that stands still after the step does not take the tail for a second flick', () => {
+  for (const merged of [true, false])
+    for (const busy of [160, 200, 260, 330, 420, 600]) {
+      const wheel = busyPage([[50, 50 + busy], [60 + busy, 60 + busy + 170]])
+      assert.deepEqual(wheel(FLICK, 16, 0, merged), [1], `${busy} ms, ${merged ? 'one event' : 'many events'}`)
+      assert.deepEqual(wheel(FLICK, 16, 2000, merged), [1], `the next flick after ${busy} ms`)
+    }
+})
+
+test('slow notches on a slow page are still a step each', () => {
+  assert.deepEqual(busyPage([[1, 180], [201, 380]])([100, 100, 100], 200, 0), [1, 1, 1])
+  assert.deepEqual(busyPage([])([100, 100, 100], 200, 0), [1, 1, 1])
+  assert.deepEqual(busyPage([[1, 200]])([100, 100, 100, 100, 100], 60, 0, true), [1])
 })
 
 test('a swipe steps by its length or its speed, a wobble does not', () => {
