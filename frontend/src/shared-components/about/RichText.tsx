@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
-import { type Composed, composedLine, drawnLine, isHalfComposed, joinedLine, keepSplit, pickedLine, seenHtml, type Split } from '@/infra/about-lines';
+import { composedLine, drawnLine, joinedLine, keepSplit, pickedLine, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
 import { cn } from '@/utils/cn';
@@ -48,6 +48,7 @@ import {
   spotsAfter
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
+import { oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -252,22 +253,20 @@ function dropPick(root: HTMLElement, splits: readonly Split[], taken: readonly T
   if (splits.some((s) => s.first === first.innerHTML && s.second === second.innerHTML)) placeCaret(second, 0);
 }
 
-type Pick = { was: string; joined: string; tip: string; split: string; composed?: boolean; inLine?: boolean; undone?: boolean; from: [number, number]; to: [number, number]; at: [number, number] };
-
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
 
 const SIZE_INPUTS = new Set(['insertText', 'insertReplacementText', 'insertFromDrop', 'historyRedo']);
 
 const KINDS = 'li,blockquote';
 
-const spotOf = (root: HTMLElement, node: Node, offset: number): [number, number] => {
+const spotOf = (root: HTMLElement, node: Node, offset: number): Place => {
   const line = lineAt(root, node);
   const at = document.createRange();
   at.setStart(node, offset);
   return line ? [linesOf(root).indexOf(line), lineSpot(line, at)] : [-1, 0];
 };
 
-function pickSpots(root: HTMLElement, from: [number, number], to: [number, number]) {
+function pickSpots(root: HTMLElement, from: Place, to: Place) {
   const lines = linesOf(root);
   const first = lines[from[0]];
   const last = lines[to[0]];
@@ -286,7 +285,8 @@ function writeOver(
   spare: HTMLElement[] = [],
   command = 'insertHTML'
 ): HTMLElement | null {
-  const was = seenHtml(root.innerHTML);
+  const start = picks.length;
+  const was = shotOf(root.innerHTML);
   const from = spotOf(root, at.startContainer, at.startOffset);
   const to = spotOf(root, at.endContainer, at.endOffset);
   for (const br of spare) br.hidden = true;
@@ -297,8 +297,7 @@ function writeOver(
   const joined = now && lineAt(root, now.startContainer);
   if (joined) place(joined);
   const caret = spotIn(root);
-  const written = seenHtml(root.innerHTML);
-  picks.push({ was, joined: written, tip: written, split: '', from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
+  picks.splice(start, Infinity, { was, now: shotOf(root.innerHTML), halves: [], from, to, at: caret ? spotOf(root, caret.startContainer, caret.startOffset) : from });
   return joined;
 }
 
@@ -377,21 +376,21 @@ function keepBreak(root: HTMLElement, picks: Pick[], spot: Over): boolean {
   return write(first, 0, lineHtml(first, before.innerHTML || '<br>', after.innerHTML) + (rest ? lineHtml(last, rest.innerHTML) : ''));
 }
 
-type Held = { was: string; from: [number, number]; to: [number, number]; left: number; picked: Picked; gap: ReturnType<typeof gapOf> };
+type Held = { line: number; left: number; picked: Picked; gap: ReturnType<typeof gapOf> };
 
 function heldPick(root: HTMLElement): Held | null {
   const at = spotIn(root);
   const picked = at && !at.collapsed ? pickOver(root, at) : null;
   if (!at || !picked || liftsLine(picked)) return null;
-  const from = spotOf(root, at.startContainer, at.startOffset);
-  const to = spotOf(root, at.endContainer, at.endOffset);
-  return { was: seenHtml(root.innerHTML), from, to, left: linesOf(root).length - to[0] + from[0], picked, gap: gapOf(root, at) };
+  const lines = linesOf(root);
+  const line = lines.indexOf(picked.first);
+  return { line, left: lines.length - lines.indexOf(picked.last) + line, picked, gap: gapOf(root, at) };
 }
 
-function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, picked, gap }: Held, text: string, tooLong: (md: string) => boolean): boolean {
+function joinComposed(root: HTMLElement, picks: Pick[], { line: spot, left, picked, gap }: Held, text: string, tooLong: (md: string) => boolean): boolean {
   const at = spotIn(root);
   const lines = linesOf(root);
-  const line = lines[from[0]];
+  const line = lines[spot];
   const typed = document.createElement('div');
   typed.textContent = text;
   if (!at || !line || lines.length !== left || wordsOf(line) !== wordsOf(picked.before, typed, picked.after)) return false;
@@ -399,107 +398,53 @@ function joinComposed(root: HTMLElement, picks: Pick[], { was, from, to, left, p
   const html = picked.soft ? pickedLine(...sides, true) : composedLine(...sides);
   if (html === null) return false;
   const copy = root.cloneNode(true) as HTMLElement;
-  const place = linesOf(copy)[from[0]];
+  const place = linesOf(copy)[spot];
   if (place) place.innerHTML = html;
   const next = htmlToMarkdown(copy.innerHTML);
   if (tooLong(next) || sizedCount(copy) > Math.max(SPANS_MAX, sizedCount(root)) || next === htmlToMarkdown(root.innerHTML)) return false;
-  const joined = seenHtml(root.innerHTML);
   writeLine(root, picks, at, line, line, html, lineSpot(picked.after));
-  const pick = picks.at(-1);
-  if (pick) Object.assign(pick, { was, joined, split: pick.joined, composed: true, from, to });
   return true;
 }
 
 const inChromium = () => /Chrom/i.test(navigator.userAgent);
 
-function cutBreak(root: HTMLElement, picks: Pick[]): Pick | null {
+function cutBreak(root: HTMLElement, picks: Pick[]): boolean {
   const at = inChromium() ? spotIn(root)?.cloneRange() : null;
-  if (!at || at.collapsed) return null;
+  if (!at || at.collapsed) return false;
   const first = lineAt(root, at.startContainer);
   const last = lineAt(root, at.endContainer);
   const end = at.cloneRange();
   end.collapse(false);
-  if (first === last || (first && last && !atEdge(first, at, false) && !atEdge(last, end, true))) return null;
+  if (first === last || (first && last && !atEdge(first, at, false) && !atEdge(last, end, true))) return false;
   if (!joinPicked(root, picks, at, '')) writeOver(root, picks, at, at, '', () => undefined, [], 'delete');
-  return picks.at(-1) ?? null;
-}
-
-const IN_LINE_MAX = 300;
-
-function spotInLine(root: HTMLElement, atEnd: boolean): Omit<Pick, 'joined' | 'tip' | 'at'> | null {
-  const at = spotIn(root);
-  const line = at && lineAt(root, at.startContainer);
-  if (!line || !lineAt(root, at.endContainer) || (at.collapsed && !atEnd && atEdge(line, at, false))) return null;
-  return { was: seenHtml(root.innerHTML), split: '', inLine: true, from: spotOf(root, at.startContainer, at.startOffset), to: spotOf(root, at.endContainer, at.endOffset) };
-}
-
-function noteInLine(root: HTMLElement, picks: Pick[], spot: ReturnType<typeof spotInLine>) {
-  const caret = spotIn(root);
-  if (!spot || !caret) return;
-  const now = seenHtml(root.innerHTML);
-  picks.push({ ...spot, joined: now, tip: now, at: spotOf(root, caret.startContainer, caret.startOffset) });
-  const old = picks.filter((p) => p.inLine);
-  if (old[IN_LINE_MAX] && old[0]) picks.splice(picks.indexOf(old[0]), 1);
-}
-
-type Word = Composed & { was: string; done: string; undone?: boolean };
-
-function halfWord(words: readonly Word[], before: string, now: string, back: boolean): boolean {
-  const there = words.find((w) => w.undone && w.done === now);
-  if (there) there.undone = false;
-  const word = back ? words.findLast((w) => !w.undone && w.done === before) : undefined;
-  if (!word) return false;
-  const half = word.was !== now && isHalfComposed(before, now, [word]);
-  word.undone = half || word.was === now;
-  return half;
-}
-
-function splitAgain(root: HTMLElement, picks: Pick[], old: string): boolean {
-  if (!picks.length) return false;
-  const before = seenHtml(old);
-  if (!picks.some((p) => p.joined === before)) return false;
-  const now = seenHtml(root.innerHTML);
-  const caret = spotIn(root);
-  if (!caret || !picks.some((p) => p.joined === before && p.split === now)) return false;
-  const at = spotOf(root, caret.startContainer, caret.startOffset);
-  const join = picks.findLast((p) => p.joined === before)?.at ?? at;
-  picks.push({ was: before, joined: now, tip: now, split: '', from: join, to: join, at });
   return true;
 }
 
-function followTip(picks: readonly Pick[], old: string, root: HTMLElement) {
-  const pick = picks.at(-1);
-  if (pick && pick.was !== pick.joined && pick.tip === seenHtml(old)) pick.tip = seenHtml(root.innerHTML);
+function spotInLine(root: HTMLElement, atEnd: boolean): { from: Place; to: Place } | null {
+  const at = spotIn(root);
+  const line = at && lineAt(root, at.startContainer);
+  if (!line || !lineAt(root, at.endContainer) || (at.collapsed && !atEnd && atEdge(line, at, false))) return null;
+  return { from: spotOf(root, at.startContainer, at.startOffset), to: spotOf(root, at.endContainer, at.endOffset) };
 }
 
-function stepPick(root: HTMLElement, picks: readonly Pick[], old: string, back: boolean): 'whole' | 'half' | null {
-  if (!picks.length) return null;
-  const before = seenHtml(old);
-  const now = seenHtml(root.innerHTML);
-  const forth = (p: Pick) => (p.was === before && p.joined === now) || (p.composed && p.split === now && [p.was, p.joined].includes(before));
-  const again = back ? undefined : picks.find((p) => p.undone && p.inLine && p.was === before && p.tip === now && p.joined !== now);
-  if (again) {
-    again.undone = false;
-    return null;
+function caretSpot(root: HTMLElement): Place | undefined {
+  const at = spotIn(root);
+  return at ? spotOf(root, at.startContainer, at.startOffset) : undefined;
+}
+
+function followStep(root: HTMLElement, picks: Pick[], ahead: Pick[], old: string, back: boolean): 'whole' | 'half' | 'past' | null {
+  const step = stepTo(picks, ahead, old, root.innerHTML, back);
+  if (!step || step === 'half') return step;
+  const below = back && !step.to.from && !inChromium() && !spotIn(root)?.collapsed ? picks.at(-1) : undefined;
+  const both = below?.from && below.was === below.now && below.now === step.to.was ? below : null;
+  if (both) ahead.push(...picks.splice(-1));
+  const { from, to, at } = both ?? step.to;
+  const [start, end] = back ? [from, to] : [at, at];
+  if (start && end) {
+    pickSpots(root, start, end);
+    return 'whole';
   }
-  const pick = back
-    ? picks.findLast((p) => {
-        const after = [p.tip, p.split].includes(before);
-        return !p.undone && ((p.was === now && (p.joined === before || (after && p.split !== now))) || (p.joined === now && p.split !== '' && after));
-      })
-    : (picks.find((p) => p.undone && forth(p)) ?? picks.findLast(forth));
-  if (!pick) {
-    const typed = picks.findLast((p) => !p.undone && p.tip === before && p.joined !== now && (p.was !== now || p.split === now));
-    if (typed) typed.tip = now;
-    if (back && typed?.inLine && typed.joined === before) window.getSelection()?.collapseToStart();
-    return null;
-  }
-  if (back && before !== now && pick.was === pick.joined && !pick.inLine && (inChromium() || spotIn(root)?.collapsed)) return null;
-  pick.undone = back && now === pick.was;
-  if (back && now === pick.was) pickSpots(root, pick.from, pick.to);
-  else if (pick.split && (pick.split !== now || (back && before === now))) return 'half';
-  else pickSpots(root, pick.at, pick.at);
-  return 'whole';
+  return back && step.passed.some((p) => p.from) ? 'past' : null;
 }
 
 function sameSpot(root: HTMLElement, change: () => boolean) {
@@ -566,17 +511,15 @@ export function RichText({
   const splits = useRef<Split[]>([]);
   const split = useRef<ReturnType<typeof splitAt>>(null);
   const picks = useRef<Pick[]>([]);
+  const ahead = useRef<Pick[]>([]);
   const lost = useRef<Lost>(new Map());
   const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
-  const cut = useRef<Pick | null>(null);
   const inLine = useRef<ReturnType<typeof spotInLine>>(null);
   const entered = useRef<ReturnType<typeof spotInLine>>(null);
   const first = useRef('');
-  const start = useRef('');
-  const composed = useRef<Word[]>([]);
-  const halves = useRef<string[]>([]);
+  const start = useRef({ was: 0, step: 0 });
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
@@ -619,6 +562,12 @@ export function RichText({
       return again ? refillSizes(el) : nameSizes(el, left, fits, pasted ? pastes : undefined);
     });
   };
+  const noteStep = (el: HTMLElement, spot: ReturnType<typeof spotInLine> = null, typed: string | null = null) => {
+    const [was, now] = [shotOf(good.current), shotOf(el.innerHTML)];
+    const enter = picks.current.at(-1);
+    if (spot || was !== now) picks.current.push({ was, now, halves: [], ...spot, at: spot ? caretSpot(el) : undefined, still: spot !== null && was === now });
+    if (typed && enter?.still && enter.at && `${caretSpot(el)}` === `${[enter.at[0], enter.at[1] + typed.length]}`) oneStep(picks.current, picks.current.indexOf(enter));
+  };
   const insert = (text: string, later = false) => {
     const nested = inserting.current;
     inserting.current = true;
@@ -627,6 +576,7 @@ export function RichText({
     } finally {
       inserting.current = nested;
       if (ref.current) keepSizes(ref.current, { pasted: true });
+      if (ref.current && !nested) noteStep(ref.current);
       emit(later);
     }
   };
@@ -637,12 +587,6 @@ export function RichText({
     if (!el || !step) return;
     if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
     if (!half.current) emit();
-  };
-  const stepComposed = (html: string, back: boolean) => {
-    const now = seenHtml(html);
-    const raw = halfWord(composed.current, seenHtml(good.current), now, back);
-    if (raw) halves.current.push(now);
-    return raw || (!back && halves.current.includes(now));
   };
   const putSizesOn = () => {
     const el = ref.current;
@@ -668,6 +612,7 @@ export function RichText({
       inserting.current = false;
     }
     keepSizes(el);
+    noteStep(el);
     markTyped(el);
     emit();
   };
@@ -699,12 +644,11 @@ export function RichText({
     drawn.current = how;
     composing.current = false;
     held.current = null;
-    cut.current = null;
     inLine.current = null;
     entered.current = null;
     half.current = null;
-    composed.current = [];
-    halves.current = [];
+    picks.current = [];
+    ahead.current = [];
     lost.current.clear();
     steps.current?.forget();
     pastes.forget();
@@ -739,15 +683,12 @@ export function RichText({
       const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
       if (!data || !spot) return;
+      const noted = picks.current.length;
       if (over && breaks && whole(() => joinPicked(el, picks.current, over, ''))) {
         e.preventDefault();
         split.current = splitAt(el);
-        const pick = picks.current.at(-1);
         document.execCommand(e.inputType);
-        if (pick) {
-          pick.split = pick.tip = seenHtml(el.innerHTML);
-          picks.current.splice(picks.current.indexOf(pick) + 1);
-        }
+        oneStep(picks.current, noted);
         return;
       }
       const cut = fitText(el, spot, data);
@@ -839,59 +780,54 @@ export function RichText({
           followSpace(e.currentTarget, lost.current);
           if (native.inputType === 'insertParagraph') noteSpace(e.currentTarget, lost.current);
           const back = native.inputType === 'historyUndo';
-          if (!native.inputType.startsWith('history')) {
-            halves.current = [];
-            composed.current = composed.current.filter((w) => !w.undone);
+          const history = back || native.inputType === 'historyRedo';
+          if (!history) {
+            ahead.current = [];
+            if (!composing.current && !inserting.current)
+              noteStep(e.currentTarget, native.inputType === 'insertParagraph' ? entered.current : null, native.inputType === 'insertText' ? native.data : null);
           }
-          if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
-          if (native.inputType === 'insertParagraph') {
-            if (!splitAgain(e.currentTarget, picks.current, good.current)) noteInLine(e.currentTarget, picks.current, entered.current);
-            entered.current = null;
-          }
-          const stepped = (back || native.inputType === 'historyRedo') && stepPick(e.currentTarget, picks.current, good.current, back);
-          const raw = native.inputType.startsWith('history') && stepComposed(e.currentTarget.innerHTML, back);
-          if (stepped === 'half' || raw) {
+          const stepped = history && followStep(e.currentTarget, picks.current, ahead.current, good.current, back);
+          if (stepped === 'half') {
             half.current = { html: e.currentTarget.innerHTML, back };
-            if (back || raw) good.current = half.current.html;
+            good.current = half.current.html;
             requestAnimationFrame(finishStep);
             return;
           }
-          if (back && !stepped) dropPick(e.currentTarget, splits.current, taken.current);
+          if (back && stepped !== 'whole') dropPick(e.currentTarget, splits.current, taken.current);
+          if (stepped === 'past') window.getSelection()?.collapseToStart();
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
-          if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
           emit(true, native.inputType === 'historyUndo');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;
-          whole(() => (cut.current = cutBreak(el, picks.current)) !== null);
+          const step = picks.current.length;
+          const joined = whole(() => cutBreak(el, picks.current));
           composing.current = true;
           first.current = '';
-          start.current = seenHtml(el.innerHTML);
+          start.current = { was: shotOf(el.innerHTML), step };
           held.current = heldPick(el);
-          inLine.current = cut.current ? null : spotInLine(el, looksNew(el));
+          inLine.current = joined ? null : spotInLine(el, looksNew(el));
         }}
         onCompositionEnd={(e) => {
           const el = e.currentTarget;
           const pick = held.current;
+          const { was, step } = start.current;
           held.current = null;
+          ahead.current = [];
+          picks.current.push({ was, now: shotOf(el.innerHTML), halves: [], ...inLine.current });
+          inLine.current = null;
           try {
-            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) inLine.current = null;
+            if (pick) whole(() => joinComposed(el, picks.current, pick, e.data, tooLong));
             if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
           } finally {
             composing.current = false;
           }
           keepSizes(el);
-          followTip(picks.current, good.current, el);
-          const caret = spotIn(el);
-          if (cut.current && caret) Object.assign(cut.current, { split: cut.current.tip, composed: true, at: spotOf(el, caret.startContainer, caret.startOffset) });
-          cut.current = null;
-          noteInLine(el, picks.current, inLine.current);
-          inLine.current = null;
           const { current: letter } = first;
-          if (letter && letter !== e.data && e.data)
-            composed.current = [...composed.current.slice(1 - IN_LINE_MAX), { first: letter, words: e.data, was: start.current, done: seenHtml(el.innerHTML) }];
+          const word = letter && e.data && letter !== e.data ? { first: letter, words: e.data } : undefined;
+          oneStep(picks.current, step, { now: shotOf(el.innerHTML), at: picks.current[step]?.from && caretSpot(el), word });
           emit(true);
         }}
         onBlur={finishStep}
