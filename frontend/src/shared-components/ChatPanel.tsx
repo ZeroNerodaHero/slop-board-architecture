@@ -59,6 +59,7 @@ import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
 import { AttachPanel } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
+import { beforeEmotesGo } from '@/infra/emotes';
 import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { Face } from '@/shared-components/Face';
 import { DropTarget, useFileDrop, useOfferDrop } from '@/shared-components/FileDrop';
@@ -1347,18 +1348,34 @@ const ChatLog = memo(function ChatLog({
     };
   }, [pre, holdResized]);
 
+  const placeNow = useCallback(
+    (edge: Resized['edge']): Resized | null => {
+      const el = scroller.current;
+      if (following.current || aim.current) dropHeld();
+      if (!el || following.current || aim.current) return null;
+      return resizedNow(el, (holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0, edge);
+    },
+    [dropHeld]
+  );
+
   useEffect(() => dropHeld, [dropHeld]);
 
   useEffect(
     () =>
       store.sub(room.resizedAtom, () => {
-        const el = scroller.current;
-        if (following.current || aim.current) dropHeld();
-        const off = () => (el && holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
-        resized.current = el && !following.current && !aim.current ? resizedNow(el, off(), store.get(room.resizedAtom).edge) : null;
+        resized.current = placeNow(store.get(room.resizedAtom).edge);
         setStays(resized.current?.place[0]?.id);
       }),
-    [room, dropHeld]
+    [room, placeNow]
+  );
+
+  useEffect(
+    () =>
+      beforeEmotesGo(() => {
+        const was = landing.current ? null : placeNow('top');
+        if (was) holdResized(was);
+      }),
+    [placeNow, holdResized]
   );
 
   useInsertionEffect(() => {

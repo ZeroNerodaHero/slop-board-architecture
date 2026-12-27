@@ -1013,7 +1013,7 @@ export const api = {
     request<GroupEmote>('PATCH', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`, { name }),
   deleteEmote: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/emotes/${encodeURIComponent(id)}`),
   myEmotes: (group?: string | null, again = false) => request<MineAnswer>('GET', group ? `/api/emotes/mine?group=${encodeURIComponent(group)}` : '/api/emotes/mine', undefined, quietly(again)),
-  emotes: (ids: readonly string[]) => request<{ emotes: Emote[] }>('GET', `/api/emotes?ids=${ids.map(encodeURIComponent).join(',')}`),
+  emotes: (ids: readonly string[], again = false) => request<{ emotes: Emote[] }>('GET', `/api/emotes?ids=${ids.map(encodeURIComponent).join(',')}`, undefined, quietly(again)),
   groupMembers: (name: string) => request<GroupMember[]>('GET', `/api/groups/${encodeURIComponent(name)}/members`),
   groupMembersPage: (name: string, page: { limit: number; after?: string | null; q?: string }) => {
     const query = new URLSearchParams({ limit: String(page.limit) });

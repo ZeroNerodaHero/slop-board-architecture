@@ -108,6 +108,7 @@ import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
 import { usePageTurns } from '@/infra/page-turns';
 import { usePrefetchOnPointerDown } from '@/infra/prefetch';
+import { beforeEmotesGo } from '@/infra/emotes';
 import { eventsPhaseAtom } from '@/infra/events';
 import { BOX_REST_MS, type BoxedLine, type Edit, type FailedLine, failedLinesAtom, keepFailed, markEdit, type Marked, nameNow, nextTurn, placeNow, takeFailed, typedSince, type Way } from '@/infra/failed-lines';
 import { holdsKey, keepKey, ownKey, type SendKey, takeKey } from '@/infra/send-key';
@@ -1486,6 +1487,21 @@ export function FriendChat() {
         if (!el || !anchor.current) return;
         el.style.overflowAnchor = 'none';
         restSoon();
+      }),
+    []
+  );
+
+  useEffect(
+    () =>
+      beforeEmotesGo(() => {
+        const el = log.current;
+        if (!el || stuck.current || anchor.current) return;
+        const was = heldPlace(el);
+        el.style.overflowAnchor = 'none';
+        restSoon();
+        requestAnimationFrame(() => {
+          if (log.current === el && !stuck.current) holdStill(el, was);
+        });
       }),
     []
   );
