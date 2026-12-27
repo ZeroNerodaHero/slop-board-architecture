@@ -7,6 +7,8 @@ const OPEN = { chromium: { ignoreDefaultArgs: ['--hide-scrollbars'] }, webkit: {
 const NOW = Date.now();
 const STILL_PX = 0.01;
 const SAME_COLOUR = 3;
+const REST_FRAMES = 15;
+const REST_MOST_MS = 8000;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -204,17 +206,46 @@ const edge = async (page, width, height) => {
   }, [...shot]);
 };
 
+const drawn = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+const rest = (page) =>
+  page.evaluate(
+    ([frames, most]) =>
+      new Promise((done, fail) => {
+        const start = performance.now();
+        let was = '';
+        let calm = 0;
+        const look = () => {
+          const opening = document.querySelector('#chat-lines') && !document.querySelector('#chat-lines [data-id]');
+          const now = [...document.querySelectorAll('main *')].map((el) => Object.values(el.getBoundingClientRect().toJSON()).join()).join(' ');
+          calm = now === was && !opening ? calm + 1 : 0;
+          was = now;
+          if (calm >= frames) done();
+          else if (performance.now() - start > most) fail(new Error(`the page did not come to rest in ${most} ms`));
+          else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+    [REST_FRAMES, REST_MOST_MS]
+  );
+
 async function still(page, [name, opener, layer], { width, height }) {
   await page.mouse.move(width / 2, 2);
   const button = page.locator(opener).first();
   await button.waitFor({ state: 'attached' });
+  await rest(page);
   await watch(page, layer);
   await wait(100);
   await button.evaluate((el) => el.click());
   await page.locator(layer).first().waitFor();
   await wait(350);
   if (await page.evaluate(() => getComputedStyle(document.documentElement).overflowY === 'hidden')) {
+    await page.evaluate(() => {
+      window.turned = new Promise((done) => window.addEventListener('wheel', () => done(), { once: true, capture: true, passive: true }));
+    });
     await page.mouse.wheel(0, 300);
+    await page.evaluate(() => window.turned);
+    await drawn(page);
     await wait(150);
     const off = width < 768 ? 0 : await edge(page, width, height);
     expect(off <= SAME_COLOUR, `${name}: the right edge is ${off} levels off the cover`);
