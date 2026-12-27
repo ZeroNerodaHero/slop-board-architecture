@@ -36,7 +36,7 @@ export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinit
   };
   const returned = () => {
     if (misses === 0 || busy || document.visibilityState !== 'visible') return;
-    misses = Math.min(misses, MISSES_ON_RETURN);
+    if (misses < tries) misses = Math.min(misses, MISSES_ON_RETURN);
     askAt(Math.max(Date.now(), notBefore));
   };
   const listen = () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { afterEach, beforeEach, test } from 'node:test';
+import { afterEach, beforeEach, test, type TestContext } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
 
@@ -41,8 +41,9 @@ let at: number;
 let reads: 'ok' | 'down' | (() => void)[];
 let saves: 'ok' | 'down' | (() => void)[];
 let publishes: 'ok' | 'down' | (() => void)[];
-let onPublish: 'ok' | 'down' | 'answer lost';
+let onPublish: 'ok' | 'down' | 'cut' | 'answer lost';
 let who: { id: string | null; name: string | null };
+let whoDown = false;
 let calls: string[];
 let made = 0;
 
@@ -60,7 +61,7 @@ const elsewhere = (...ids: string[]) => {
 
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   const method = init?.method ?? 'GET';
-  if (url === '/api/me') return says(who);
+  if (url === '/api/me') return whoDown ? down() : says(who);
   if (!url.includes('/about-blocks')) return says({});
   const what = url.endsWith('/publish') ? 'publish' : url.endsWith('/draft') ? 'read' : method === 'PUT' ? 'save' : 'live';
   if (what === 'live') return says(pageOf(live));
@@ -69,6 +70,10 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (wait === 'down' || (what === 'publish' && onPublish === 'down')) {
     calls.push(`${what} down`);
     return down();
+  }
+  if (what === 'publish' && onPublish === 'cut') {
+    calls.push('publish cut');
+    throw new TypeError('Failed to fetch');
   }
   if (what === 'read') return draftSays();
   const { cols, blocks, stamp, over } = JSON.parse(String(init?.body)) as Doc & Turn;
@@ -174,6 +179,7 @@ beforeEach(() => {
   publishes = 'ok';
   onPublish = 'ok';
   who = { id: 'id-ann', name: 'ann' };
+  whoDown = false;
   calls = [];
 });
 afterEach(async () => {
@@ -562,6 +568,108 @@ for (const now of ['the draft as it was', 'a newer draft'] as const)
     assert.equal(asked, 1);
     assert.deepEqual([idsOf(draft), idsOf(live), idsOf(tab.held.heldPage('ann')), tab.unsent()?.owner, calls], ['a,mine', 'a', 'a', 'id-ann', []]);
   });
+
+const RETURNS = {
+  'a focus alone': () => void window.dispatchEvent(new Event('focus')),
+  'a shown tab and its focus': () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  }
+};
+const leftOnALostPublish = async (t: TestContext, how: typeof onPublish) => {
+  const { tab, e, answer } = await lostInTheEditor();
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  onPublish = how;
+  await answer();
+  e.close();
+  e.desk.stop('not published: could not reach the server');
+  await settle();
+  let asked = 0;
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    if (url.endsWith('/draft')) asked += 1;
+    return real(url, init);
+  });
+  const reads = async (seconds: number) => {
+    const before = asked;
+    for (let i = 0; i < seconds; i++) {
+      t.mock.timers.tick(1_000);
+      await settle();
+    }
+    return asked - before;
+  };
+  return { tab, reads };
+};
+
+for (const [what, comeBack] of Object.entries(RETURNS))
+  for (const gap of [3, 60])
+    test(`a publish that never arrived, page left, tries over: ${what} after ${gap} s asks once`, async (t) => {
+      const { tab, reads: readsIn } = await leftOnALostPublish(t, 'cut');
+      reads = 'ok';
+      for (let quiet = 0; quiet < 60; ) quiet = (await readsIn(1)) ? 0 : quiet + 1;
+      const each: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        comeBack();
+        each.push(await readsIn(gap));
+      }
+      each.push(await readsIn(300));
+      assert.deepEqual(each, [1, 1, 1, 0]);
+      assert.deepEqual([tab.unsent()?.owner, idsOf(live), idsOf(tab.held.heldPage('ann'))], ['id-ann', 'a', 'a']);
+    });
+
+test('a publish that went through is still told by the one ask of a return after the tries are over', async (t) => {
+  const { tab, reads: readsIn } = await leftOnALostPublish(t, 'answer lost');
+  assert.equal(await readsIn(600), 9);
+  assert.deepEqual([tab.unsent()?.owner, idsOf(tab.held.heldPage('ann'))], ['id-ann', 'a']);
+  RETURNS['a shown tab and its focus']();
+  assert.equal(await readsIn(60), 1);
+  assert.notEqual(tab.unsent(), null);
+  reads = 'ok';
+  RETURNS['a shown tab and its focus']();
+  assert.equal(await readsIn(60), 1);
+  assert.deepEqual([tab.unsent(), idsOf(tab.held.heldPage('ann'))], [null, 'a,mine']);
+  RETURNS['a shown tab and its focus']();
+  assert.equal(await readsIn(60), 0);
+});
+
+for (const next of [{ id: 'id-bob', name: 'bob' }, { id: null, name: null }, { id: 'id-ann', name: 'ann' }])
+  for (const running of [false, true])
+    for (const refresh of ['works', 'fails'] as const)
+      test(`tries over, then ${next.name ?? 'nobody'} logs in${running ? ' during an ask' : ''}, the refresh ${refresh}: no ask and no news of the old publish`, async (t) => {
+        const { tab, reads: readsIn } = await leftOnALostPublish(t, 'answer lost');
+        await readsIn(600);
+        const held: (() => void)[] = [];
+        if (running) {
+          reads = held;
+          RETURNS['a focus alone']();
+          assert.equal(await readsIn(1), 1);
+        }
+        const heard: (string | null)[] = [];
+        const unhear = tab.held.onLive('ann', (page) => heard.push(idsOf(page)));
+        who = { id: null, name: null };
+        tab.auth.forgetMe();
+        await tab.auth.loadMe();
+        who = next;
+        if (refresh === 'fails') {
+          whoDown = true;
+          reads = 'down';
+          void tab.auth.loadMe();
+          RETURNS['a shown tab and its focus']();
+          assert.equal(await readsIn(5), 0);
+          whoDown = false;
+          await readsIn(60);
+        } else {
+          reads = 'ok';
+          await tab.auth.loadMe();
+        }
+        await release(held);
+        for (const comeBack of Object.values(RETURNS)) {
+          comeBack();
+          assert.equal(await readsIn(60), 0);
+        }
+        unhear();
+        assert.deepEqual(heard, []);
+      });
 
 test('while it is out nothing is claimed, and the editor opens on the same publish', async () => {
   const { tab, e, answer } = await leftWhilePublishing('a', 'mine');
