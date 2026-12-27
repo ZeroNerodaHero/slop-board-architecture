@@ -164,7 +164,7 @@ test('each place counts once, a new place after the time is in parts at once, an
   assert.equal(first!.box.textContent, row(texts + 1))
 })
 
-const KINDS = { accents: [0x1f54a, 0x301, 0x1f385], joiners: [0x1f54a, 0x1f385, 0x2764, 0x1f54a, 0x2764, 0x200d, 0x20] }
+const KINDS = { accents: [0x1f54a, 0x301, 0x1f385], keycaps: [0x1f54a, 0x20e3, 0x1f385], circles: [0x1f54a, 0x20dd, 0x1f385], joiners: [0x1f54a, 0x1f385, 0x2764, 0x1f54a, 0x2764, 0x200d, 0x20] }
 for (const [name, codes] of Object.entries(KINDS))
   for (const pieces of [signPieces, markedPieces])
     test(`a row of signs with ${name} counts once for each place too (${pieces.name})`, () => {
