@@ -183,9 +183,47 @@ test('a × that took nothing away holds nothing back', () => {
   assert.deepEqual(pressPage(FIRST), HEARD)
 })
 
-test('a list whose row goes holds nothing back', () => {
-  send('pointerdown', FIRST, 0)
-  assert.equal(rowPressedTwice({ ...FIRST, detail: 1, timeStamp: at, target: { isConnected: false } } as never), false)
+const row = (target: object, spot: object = FIRST, detail = 1) => rowPressedTwice({ ...spot, detail, timeStamp: at, target } as never)
+const takeRow = (target: object, spot: object = FIRST) => {
+  assert.deepEqual(pressPage(spot), HEARD)
+  return row(target, spot)
+}
+
+for (const gap of [40, 150, 300, 450])
+  test(`a list whose row went: a second press ${gap} ms later in the same place reaches nothing`, () => {
+    assert.equal(takeRow({ isConnected: false }), false)
+    at += gap
+    assert.deepEqual(pressPage(FIRST), NOTHING)
+  })
+
+test('a list whose row went: a press half a second later is heard', () => {
+  takeRow({ isConnected: false })
+  at += 500
+  assert.deepEqual(pressPage(FIRST), HEARD)
+})
+
+test('a list whose row went: a press somewhere else and a key right after are heard', () => {
+  takeRow({ isConnected: false })
+  at += 100
+  assert.deepEqual(send('click', FIRST, 0), { stopped: false, prevented: false })
+  assert.deepEqual(pressPage(NEXT), HEARD)
+})
+
+test('a list whose row is still there holds nothing back', () => {
+  takeRow({ isConnected: true })
   at += 100
   assert.deepEqual(pressPage(FIRST), HEARD)
+})
+
+test('a row taken by a key holds nothing back', () => {
+  assert.equal(row({ isConnected: false }, FIRST, 0), false)
+  at += 100
+  assert.deepEqual(pressPage(FIRST), HEARD)
+})
+
+test('rows declined one after the other in the same place, half a second apart, all count', () => {
+  for (let n = 0; n < 4; n++) {
+    assert.equal(takeRow({ isConnected: false }), false)
+    at += 500
+  }
 })

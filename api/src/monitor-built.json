@@ -3927,7 +3927,8 @@
       "how": [
         "A request from someone who posted without a name shows as \"someone\".",
         "When the same person also added you, the two become one row.",
-        "The row and its number go away when the request ends."
+        "The row and its number go away when the request ends.",
+        "A double click on accept or decline answers once and presses nothing behind it, also in the chats list on a phone."
       ],
       "also": [
         "folded friend requests",
