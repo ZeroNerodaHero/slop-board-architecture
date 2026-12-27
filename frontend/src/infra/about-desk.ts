@@ -238,6 +238,7 @@ export class AboutDesk {
   barred: Error | null = null;
   unread = false;
   private returned = false;
+  private wrote = false;
   private closes = false;
   turns = 0;
   tells = false;
@@ -401,13 +402,22 @@ export class AboutDesk {
   }
 
   givesWayTo(read: DraftRead): boolean {
-    if (!this.unread) return false;
-    if (read.draft.version === this.base || isSeen(this.known(), read.draft)) {
+    const { draft } = read;
+    if (!this.unread && (!draft.changed || !draft.version || knows(this.knownNow(), draft.version))) return false;
+    if (draft.version === this.base || isSeen(this.known(), draft)) {
       this.unread = false;
       return false;
     }
-    this.take(read.draft);
+    this.markPassed();
+    this.take(draft);
     return true;
+  }
+
+  private markPassed(): void {
+    if (this.unread) return;
+    this.unread = true;
+    this.returned = this.wrote;
+    if (this.unsaved || this.dirty || this.sending) this.keep(false);
   }
 
   private isShown(): boolean {
@@ -431,7 +441,7 @@ export class AboutDesk {
     else if (!typed) this.unkeep();
     this.stopTimer();
     this.again.stop();
-    this.unread = this.returned = this.dirty = this.sending = this.unsaved = this.careful = this.stored = this.copied = false;
+    this.unread = this.returned = this.wrote = this.dirty = this.sending = this.unsaved = this.careful = this.stored = this.copied = false;
     this.newer = this.onPress = this.chosen = this.reset = null;
     this.sent = [];
     this.whole = [];
@@ -856,6 +866,7 @@ export class AboutDesk {
           this.lost(false);
           throw new Overtaken('newer');
         }
+        if (strange && !ask && !isSeen(this.known(), draft)) this.yieldTo({ draft, written });
         if (printOf(page) !== printOf(this.now())) {
           const pressed = this.onPress?.blocks === this.latest.current ? this.onPress : null;
           this.latest.current = gridded(page.blocks, page.cols);
@@ -900,20 +911,21 @@ export class AboutDesk {
     return this.seen.at;
   }
 
-  private async isMine(other: Other, look: boolean): Promise<boolean> {
-    if (knows(this.knownNow(), other.version)) return true;
-    if (!look && !unstamped(other.version)) return false;
-    const draft = await this.read()
-      .then((read) => read.draft)
-      .catch(() => null);
-    if (draft?.version !== other.version) return false;
-    return foundIn(this.knownNow(), draft) === 'ours';
+  private async isMine(other: Other, look: boolean): Promise<'known' | 'later' | null> {
+    if (knows(this.knownNow(), other.version)) return 'known';
+    if (!look && !unstamped(other.version)) return null;
+    const read = await this.read().catch(() => null);
+    const draft = read?.draft;
+    if (draft?.version === other.version && !this.unread) this.newer = read;
+    if (draft?.version !== other.version || foundIn(this.knownNow(), draft) !== 'ours') return null;
+    return isSeen(this.knownNow(), draft) ? 'known' : 'later';
   }
 
   private async holds(other: Other, blocks: AboutBlock[], cols: number, n: number): Promise<boolean> {
     const latest = () => this.latest.current === blocks && this.latestCols.current === cols && this.mark.n === n;
     if (!latest()) return false;
     const read = await this.read().catch(() => null);
+    if (read?.draft.version === other.version && !this.unread) this.newer = read;
     if (read?.draft.version !== other.version || printOf(read.draft) !== printOf({ blocks, cols }) || !this.mine() || !latest()) return false;
     this.took(read.draft, stampOf(this.mark.key, n), true);
     this.savedIs({ blocks, cols });
@@ -957,9 +969,14 @@ export class AboutDesk {
           if (this.edited === typed) this.lost(!this.chosen && !unstamped(other.version) && orderFor(edited, other) === 'before');
           throw err;
         }
-        this.sent = own ? this.sent.slice(this.sent.indexOf(other.version) + 1) : [];
+        if (own !== 'known') {
+          if (this.newer?.draft.version !== other.version) this.newer = null;
+          this.markPassed();
+          await this.passUnread(other.version, turns);
+          continue;
+        }
+        this.sent = this.sent.slice(this.sent.indexOf(other.version) + 1);
         this.base = other.version;
-        if (!own) this.prints = [];
       }
     }
   }
@@ -973,9 +990,14 @@ export class AboutDesk {
       this.base = versionOf(draft);
       return;
     }
+    this.yieldTo(read);
+  }
+
+  private yieldTo(read: DraftRead): never {
+    this.markPassed();
     this.newer = read;
     if (!this.isShown() || !this.mine()) throw movedOn();
-    if (!this.dirty || this.finishing) this.take(draft);
+    if (!this.dirty || this.finishing) this.take(read.draft);
     throw new GaveWay();
   }
 
@@ -1069,6 +1091,7 @@ export class AboutDesk {
   private took(page: AboutPage, stamp: string, whole: boolean): void {
     this.heard(page, stamp);
     this.changed = !whole || (page.changed ?? true);
+    this.wrote = true;
     this.unread = this.returned = false;
     this.newer = null;
     this.unsaved = false;
@@ -1136,7 +1159,7 @@ export class AboutDesk {
         lost = unanswered(err) ? { stamp: turn.stamp, over: turn.over ?? [], print: printOf(screen) } : null;
         const other = movedTo(err);
         if (!this.stored && other?.version.startsWith(`${this.mark.key}-`) && this.since(other.version) < this.since(turn.stamp)) throw movedOn();
-        if (!other || left <= 1 || !this.own() || !(await this.isMine(other, false)) || !this.own()) throw err;
+        if (!other || left <= 1 || !this.own() || (await this.isMine(other, false)) !== 'known' || !this.own()) throw err;
         this.sent = this.sent.slice(this.sent.indexOf(other.version) + 1);
         this.base = other.version;
         if (this.latest.current !== screen.blocks || this.latestCols.current !== screen.cols) {

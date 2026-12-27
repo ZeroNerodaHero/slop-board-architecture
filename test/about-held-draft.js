@@ -84,7 +84,63 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
   expect((await at.shows()).includes('mine'), 'the words are gone again');
 };
 
+const shut = async (at) => {
+  if (await at.tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
+  await at.tab.locator('#about-block-modal').waitFor({ state: 'detached' });
+};
+const neverClosed = ({ other, next, read }) => async (at) => {
+  const { api, tab } = at;
+  const typed = next === 'types';
+  await at.edit();
+  await at.write(' mine');
+  await until(() => wordsOf(api.draft) === 'old words mine|second', 'the words are saved');
+  if (!typed) await shut(at);
+  await wait(400);
+  at.elsewhere('old words', 'second', 'THEIRS');
+  if (other === 'publishes') Object.assign(api, { live: api.draft, draft: null });
+  const page = wordsOf(api.live);
+  const isKept = (when) => expect(wordsOf(api.draft ?? api.live) === 'old words|second|THEIRS' && wordsOf(api.live) === page, `${when}: the draft is ${wordsOf(api.draft)}, public is ${wordsOf(api.live)}`);
+  if (read) api.read = 'down';
+  if (typed) await tab.keyboard.type(' more');
+  else await at.press('#about-done');
+  if (read) {
+    await until(() => tab.locator('#about-retry-save').count(), 'retry');
+    isKept('while the read fails');
+    expect(!(await at.notice.count()) && (await at.shows()).includes('mine'), 'the own words left the grid before the read');
+    api.read = null;
+  }
+  await at.notice.waitFor();
+  expect((await at.shows()).includes('THEIRS'), 'the newer draft is not on the grid');
+  await wait(700);
+  isKept('while the notice is up');
+  expect(!(await tab.locator('#about-status-notice').count()), 'two sheets at once');
+  if (typed) {
+    await at.undo();
+    await until(() => wordsOf(api.draft) === 'old words mine more|second', 'undo saves every word');
+  } else {
+    expect((await at.notice.textContent()).includes('undo brings yours back'), 'the notice does not name undo');
+    await at.press('#about-newer-draft-ok');
+    await at.notice.waitFor({ state: 'detached' });
+    await until(async () => (await at.says()).includes('not published'), 'the reason after the notice');
+    isKept('after the notice');
+    await wait(1200);
+    if (await tab.locator('#about-status-notice-ok').count()) await at.press('#about-status-notice-ok');
+    await tab.locator('#about-status-notice').waitFor({ state: 'detached' });
+    await wait(400);
+    await at.press('#about-undo');
+    await until(() => wordsOf(api.draft) === 'old words mine|second', 'undo saves the words of this device');
+  }
+  expect((await at.shows()).includes('mine') && wordsOf(api.live) === page, 'undo does not show the own words, or something went public');
+  await wait(700);
+  await at.press('#about-done');
+  await until(() => wordsOf(api.live) === (typed ? 'old words mine more|second' : 'old words mine|second') && api.draft === null, 'they are published');
+};
+
 const CASES = {
+  'the editor stays open, another device saves, a typed word': neverClosed({ other: 'saves', next: 'types' }),
+  'the editor stays open, another device publishes, a typed word': neverClosed({ other: 'publishes', next: 'types' }),
+  'the editor stays open, another device saves, a typed word, the read fails first': neverClosed({ other: 'saves', next: 'types', read: 'fails' }),
+  'the editor stays open, another device saves, publish': neverClosed({ other: 'saves', next: 'publishes' }),
   'typed while saves fail and left, another device saves': gaveWay({ other: 'saves' }),
   'typed while saves fail and left, another device publishes': gaveWay({ other: 'publishes' }),
   'retry pressed while saves fail and left, another device saves': gaveWay({ other: 'saves', pressed: true }),

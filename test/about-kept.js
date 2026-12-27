@@ -618,18 +618,37 @@ const retryFails = failedPress(async ({ api, page, retry, says }) => {
   await until(async () => (await says()).startsWith('not published: '), 'the reason');
   same([(await says()).length > 'not published: '.length, api.live, api.md, await page.locator('#about-done').innerText()], [true, 'start', 'start mine', 'publish'], 'the reason, public, draft and the button');
 });
-const refusedRetry = refusedPress(async ({ api, page, retry }) => {
+const givesWay = async ({ api, page }) => {
+  const notice = page.locator('#about-newer-draft');
+  await notice.waitFor();
+  await wait(500);
+  same([(await notice.textContent()).includes('undo brings yours back'), api.md, api.live, api.published, await page.locator('#about-status-notice').count()], [true, 'theirs', 'start', [], 0], 'undo in the notice, draft, public, publishes and other sheets');
+  await page.locator('#about-newer-draft-ok').click();
+  await notice.waitFor({ state: 'detached' });
+  await page.locator('#about-undo').click();
+  await until(() => api.md === 'start mine', 'undo saves the own words');
+  await wait(500);
+};
+const refusedRetry = refusedPress(async (at) => {
+  const { api, page, retry } = at;
   await retry();
+  await givesWay(at);
+  await page.locator('#about-done').click();
   await closed(page);
   await wait(500);
   same([api.published, api.live, api.md], [['start mine'], 'start mine', 'start mine'], 'published, public and draft');
 });
-const refusedTwice = refusedPress(async ({ api, page, retry, says, phone }) => {
-  api.between = elsewhere(api);
+const refusedTwice = refusedPress(async (at) => {
+  const { api, page, retry, says, phone } = at;
   await retry();
+  await givesWay(at);
+  api.between = elsewhere(api);
+  await page.locator('#about-done').click();
   await until(async () => (await says()) === MOVED && (await page.locator('#about-retry-save').count()) === 1, 'the reason again');
   same([api.published, api.live, await page.locator('#about-status-notice').count()], [[], 'start', phone ? 1 : 0], 'published, public and sheets');
   await retry();
+  await givesWay(at);
+  await page.locator('#about-done').click();
   await closed(page);
   same([api.published, api.live], [['start mine'], 'start mine'], 'published and public');
 });
@@ -1649,8 +1668,8 @@ const CASES = {
   'two fast taps on retry right after a failed press publish once': Object.assign(nextTap(2, { onRetry: true }), { views: ['phone'] }),
   'two fast taps as soon as publish is back publish once': Object.assign(nextTap(2), { views: ['phone'] }),
   'a tap in the preview as soon as publish is back publishes': Object.assign(nextTap(1, { inPreview: true }), { views: ['phone'] }),
-  'a retry after a publish refused for another device publishes the page on the screen': refusedRetry,
-  'a retry whose publish is refused again says why and can be pressed again': refusedTwice,
+  'a retry after a publish refused for another device shows its draft, and undo has the page to publish': refusedRetry,
+  'a publish refused for another device a second time says why, and retry gives way again': refusedTwice,
   'a reload drops the wish of a refused publish': refusedReload,
   'a publish whose answer is lost and that is public closes the editor': lostAnswer,
   'a publish that lands after not published takes the words away': landsLate,
