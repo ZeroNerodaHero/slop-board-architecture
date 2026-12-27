@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import { leave, openPage, pass, says, setStage, stage } from './fake-page.ts'
+import { event, leave, openPage, pass, says, setStage, stage } from './fake-page.ts'
 
 await setStage([], '/', /\/shared-components\/Notifications\.tsx$/)
 
@@ -21,7 +21,8 @@ page.createElement = (name) => {
 page.querySelector = (what) => (modal && what === 'dialog:modal' ? {} : null)
 
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { closeNotifications, forgetNotifications, loadNotifications, notificationsOpenAtom, openNotificationsOver, toggleNotifications, unreadNotificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
+const { closeNotifications, forgetNotifications, loadNotifications, notificationsAtom, notificationsOpenAtom, openNotificationsOver, toggleNotifications, unreadNotificationsAtom } = await import('../src/infra/atoms/notification-atoms.ts')
+const { startEvents } = await import('../src/infra/events.ts')
 const { store } = await import('../src/infra/store.ts')
 const { stackOrder } = await import('../src/infra/window-stack.ts')
 const { Notifications } = await import('../src/shared-components/Notifications.tsx')
@@ -29,11 +30,14 @@ const { Notifications } = await import('../src/shared-components/Notifications.t
 stage.answer = (path) =>
   path === '/api/notifications'
     ? says(200, { settings: {}, items: [{ id: 7, kind: 'follow', name: 'bob', actor: 'id-bob', verified: true, avatar: null, at: 1, read: false, text: '', session: null, channel: null }] })
-    : says(200, {})
+    : says(200, path === '/api/following' ? [] : {})
 const reads = () => stage.asks.filter((ask) => ask.path === '/api/notifications/read').length
+const arrives = (id: number) => event({ kind: 'frame', frame: { type: 'notification', to: 'ann', id, kind: 'follow', name: 'cat', actor: 'id-cat', verified: true, avatar: null, at: id, text: '', session: null, channel: null } })
+const unread = () => store.get(notificationsAtom)?.flatMap((n) => (n.read ? [] : [n.id]))
 const now = () => [store.get(notificationsOpenAtom), shown, store.get(unreadNotificationsAtom), reads()]
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 })
+startEvents()
 
 beforeEach(async () => {
   shown = 0
@@ -74,4 +78,49 @@ test('a panel opened from the account page still comes', async () => {
   modal = true
   await openPage('/', { '/': Notifications })
   assert.deepEqual(now(), [true, 1, 0, 1])
+})
+
+test('a line that arrives after the bell was pressed stays new when its late panel stays away', async () => {
+  toggleNotifications()
+  modal = true
+  arrives(8)
+  assert.deepEqual([now(), unread()], [[true, 0, 2, 0], [8, 7]])
+  await openPage('/', { '/': Notifications })
+  assert.deepEqual([now(), unread()], [[false, 0, 2, 0], [8, 7]])
+})
+
+test('a line that arrives between two presses of the bell stays new when no panel was drawn', async () => {
+  toggleNotifications()
+  arrives(8)
+  toggleNotifications()
+  await openPage('/', { '/': Notifications })
+  assert.deepEqual([now(), unread()], [[false, 0, 2, 0], [8, 7]])
+})
+
+test('a line that arrives before the late panel is read once, when the panel is drawn', async () => {
+  toggleNotifications()
+  arrives(8)
+  assert.deepEqual([now(), unread()], [[true, 0, 2, 0], [8, 7]])
+  await openPage('/', { '/': Notifications })
+  assert.deepEqual([now(), unread()], [[true, 1, 0, 1], []])
+})
+
+test('a line that arrives in a drawn panel is read at once, with one ask', async () => {
+  toggleNotifications()
+  await openPage('/', { '/': Notifications })
+  arrives(8)
+  assert.deepEqual([now(), unread()], [[true, 1, 0, 2], []])
+  await pass(5000)
+  assert.deepEqual([now(), unread()], [[true, 1, 0, 2], []])
+})
+
+test('a line that arrives in a drawn panel after a lost mark asks no second time', async () => {
+  const answer = stage.answer
+  stage.answer = (path, search) => (path === '/api/notifications/read' ? says(503, {}) : answer(path, search))
+  toggleNotifications()
+  await openPage('/', { '/': Notifications })
+  arrives(8)
+  await pass(5000)
+  assert.equal(reads(), 1)
+  stage.answer = answer
 })

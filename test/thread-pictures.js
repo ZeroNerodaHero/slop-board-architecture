@@ -49,6 +49,10 @@ function answer(url, me, state) {
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/feed') return { posts: [] };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
+  if (p === '/api/notifications/read') {
+    state.reads = (state.reads ?? 0) + 1;
+    return {};
+  }
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/oauth/providers') return { providers: [] };
@@ -483,6 +487,30 @@ const TESTS = {
         await page.keyboard.press('Escape');
         await wait(400);
         expect(!(await up()), `open after escape: ${await up()}`);
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    ['a picture', 'the bell again'].map((what) => [
+      `the bell, a notification, ${what}, its panel late: the notification stays new`,
+      async (open) => {
+        const state = {};
+        const page = await open({ width: 1280, late: 1500, state });
+        await visit(page, 'one');
+        const middle = async (selector) => {
+          const { x, y, width, height } = await page.locator(selector).first().boundingBox();
+          return [x + width / 2, y + height / 2];
+        };
+        const [bell, picture] = [await middle('#notifications'), await middle('#p2-media button')];
+        await page.mouse.click(...bell);
+        await wait(300);
+        if (what === 'a picture') await page.mouse.click(...picture);
+        state.push({ type: 'notification', to: 'ann', id: 1, kind: 'follow', name: 'bob', actor: 'id-bob', verified: true, avatar: null, at: NOW, read: false, text: '', session: null, channel: null });
+        await wait(300);
+        if (what !== 'a picture') await page.mouse.click(...bell);
+        await wait(2200);
+        const now = await page.evaluate(() => [document.querySelector('#notifications-unread')?.textContent, !!document.querySelector('#notifications-panel')?.open]);
+        expect(now.join() === '1,false' && !state.reads, `the number, the panel, reads: ${now}, ${state.reads ?? 0}`);
       }
     ])
   ),
