@@ -8,6 +8,7 @@ on:
       - voice/**
       - frontend/**
       - '!frontend/Caddyfile'
+      - '!frontend/tests/**'
       - Cargo.toml
       - Cargo.lock
       - .dockerignore
@@ -85,7 +86,7 @@ jobs:
           api=false; voice=false; pages=false
           if changed "${rust[@]}" api || missing api slots-runner; then api=true; fi
           if changed "${rust[@]}" voice || missing voice; then voice=true; fi
-          if changed "${common[@]}" frontend ':(exclude)frontend/Caddyfile' || missing pages; then pages=true; fi
+          if changed "${common[@]}" frontend ':(exclude)frontend/Caddyfile' ':(exclude)frontend/tests' || missing pages; then pages=true; fi
           cargo=false
           if [ "$api" = true ] || [ "$voice" = true ]; then cargo=true; fi
           {

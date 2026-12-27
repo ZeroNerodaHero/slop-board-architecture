@@ -2,6 +2,7 @@ api
 voice
 frontend
 :(exclude)frontend/Caddyfile
+:(exclude)frontend/tests
 Cargo.toml
 Cargo.lock
 .dockerignore
