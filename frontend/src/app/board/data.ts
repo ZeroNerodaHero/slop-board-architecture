@@ -9,6 +9,7 @@ import { boardKeys } from '@/app/board/keys'
 import { boardsCopy, feedCopy, patchLastCards } from '@/app/board/last-lists'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
 import type { GetAsksResponse } from '@/contracts/ask'
+import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
 import { getMine, getThread, viewThread } from '@/contracts/get-thread'
@@ -201,18 +202,30 @@ function withoutRemoved(cards: ThreadCard[]): ThreadCard[] {
   return leaveRemoved(cards, removedIds)
 }
 
+async function afterWords<T>(queryKey: QueryKey, data: T): Promise<T> {
+  const me = store.get(meAtom)
+  const words = [...boardKeys.filters, me ?? '']
+  if (queryClient.getQueryData(queryKey) !== undefined || !heldFailure(words) || readSeenFilters()?.me === me) return data
+  const answer = queryClient.getQueryCache().find({ queryKey: words, exact: true })?.promise
+  await Promise.race([answer, new Promise((done) => setTimeout(done, FILTERS_WAIT_MS))]).catch(() => undefined)
+  return data
+}
+
 type LoadThreads = (board: string, seen: number, options?: RequestOptions) => Promise<ThreadCard[]>
 
 function listThreads(board: string, load: LoadThreads): Promise<ThreadCard[]> {
   const options = loadOptions(boardKeys.threads(board))
-  const ask = (seen: number) => load(board, seen, options).then(withoutRemoved)
+  const ask = (seen: number) =>
+    load(board, seen, options)
+      .then((cards) => afterWords(boardKeys.threads(board), cards))
+      .then(withoutRemoved)
   return withFrames(listMark(board), boardKeys.threads(board), ask, newestCard, landCard)
 }
 
 export function loadFeed(waiting = 0): Promise<GetFeedResponse> {
   const options = loadOptions(boardKeys.feed)
   const ask = async (seen: number) => {
-    const data = await getFeed(seen, options)
+    const data = await afterWords(boardKeys.feed, await getFeed(seen, options))
     return { ...data, posts: data.posts.filter((post) => !removedIds.has(post.postId)) }
   }
   return withFrames(FEED_MARK, boardKeys.feed, ask, newestInFeed, (data, post) => prependFeed(data, [post], FEED_MAX) ?? data, waiting)
@@ -299,7 +312,7 @@ export function useEveryBoardThreads(listed: readonly Board[] | undefined) {
 export function useArchive(board: string, on: boolean) {
   const query = useInfiniteQuery({
     queryKey: boardKeys.archive(board),
-    queryFn: ({ pageParam }) => getArchive(board, pageParam, loadOptions(boardKeys.archive(board))),
+    queryFn: async ({ pageParam }) => afterWords(boardKeys.archive(board), await getArchive(board, pageParam, loadOptions(boardKeys.archive(board)))),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next,
     retry: retryUnlessMissing,

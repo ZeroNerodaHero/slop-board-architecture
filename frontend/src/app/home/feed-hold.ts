@@ -63,9 +63,9 @@ async function readFeed(): Promise<GetFeedResponse> {
 
 const feedQuery = { queryKey: boardKeys.feed, meta: COMES_BACK, queryFn: readFeed, ...FRAMED, ...TAB_LONG }
 
-export function useFeedPosts(early = true): FeedPost[] {
+export function useFeedPosts(): FeedPost[] {
   const last = useLastCopy(feedCopy)
-  return (useQuery(feedQuery).data ?? (early ? last : undefined))?.posts ?? NO_POSTS
+  return (useQuery(feedQuery).data ?? last)?.posts ?? NO_POSTS
 }
 
 export function useFeedLoad() {
