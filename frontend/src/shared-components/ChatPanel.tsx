@@ -1741,7 +1741,7 @@ export function ChatPanel({
               resume();
             }}
             className={cn(
-              'min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm',
+              'min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-1 text-sm [overflow-anchor:none]',
               '[@media(hover:hover)_and_(pointer:fine)]:[&:has(>[data-virtuoso-scroller]:not([data-back]))]:overscroll-y-auto',
               shape === 'bubbles' ? 'leading-tight' : 'leading-snug',
               !waiting && lines.length === 0 && 'flex flex-col'

@@ -1552,7 +1552,54 @@ async function wheelsToBox(page) {
   return `${from}px below, then ${to}px`;
 }
 
+const CROWD = Array.from({ length: 12 }, (_, i) => ({ name: `member${i}`, owner: i === 0, avatar: null, roles: [] }));
+
+async function readsBackFromBox(page, net, [width, height], [dy, ms], { late = 60, pins = false } = {}) {
+  net.delay = late;
+  await page.route(new RegExp(`^https?://[^/]+/api/groups/${NAME}(\\?.*)?$`), (route) => route.fulfill({ json: { ...ROOM, members: CROWD.length, roster: CROWD } }));
+  await page.setViewportSize({ width, height });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#chat-lines [data-id]', { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  if (pins) {
+    await page.locator('#group-pins-open').click();
+    await page.locator('#group-pins').waitFor();
+  }
+  await wheelsToBox(page);
+  await wheelUntil(page, () => page.evaluate(() => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1), 120, 40);
+  await page.waitForTimeout(500);
+  const box = await page.locator('#chat-lines').boundingBox();
+  expect(box.y < -60, `the chat starts at ${Math.round(box.y)}px, so the page has no way to slide`);
+  await page.mouse.move(box.x + box.width / 2, (Math.max(0, box.y) + Math.min(height, box.y + box.height)) / 2);
+  await page.evaluate(() => {
+    window.slid = [];
+    let at = window.scrollY;
+    const look = () => {
+      if (Math.abs(window.scrollY - at) >= 1) window.slid.push(Math.round(window.scrollY - at));
+      at = window.scrollY;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const asked = net.older.length;
+  for (let i = 0; i < 45; i++) {
+    await page.mouse.wheel(0, -dy);
+    await page.waitForTimeout(ms);
+  }
+  await page.waitForTimeout(700);
+  const slid = await page.evaluate(() => window.slid);
+  const { height: tall, top, client } = await look(page);
+  expect(tall - top - client > 1500 && net.older.length > asked, `the chat went up only ${Math.round(tall - top - client)}px, ${net.older.length - asked} older pages`);
+  expect(slid.length === 0, `at ${width}x${height}${pins ? ' with the pins open' : ''} the page slid by ${slid.join(', ')}px`);
+}
+
 const REACH = {
+  'reading back from the writing box leaves a narrow page still': async ({ page, net }) => {
+    await readsBackFromBox(page, net, [820, 800], [100, 120]);
+    await readsBackFromBox(page, net, [820, 800], [100, 120], { pins: true });
+    await readsBackFromBox(page, net, [1000, 850], [300, 16], { late: 200, pins: true });
+    await readsBackFromBox(page, net, [800, 1000], [120, 60], { pins: true });
+  },
   'a wheel over a chat at its newest line brings the writing box into a narrow window': async ({ page }) => {
     await page.setViewportSize({ width: 820, height: 800 });
     await page.reload({ waitUntil: 'domcontentloaded' });
