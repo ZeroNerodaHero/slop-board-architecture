@@ -15,6 +15,7 @@ import { type HTMLAttributes, type KeyboardEvent, type ReactNode, type Ref, type
 
 import { emoteRow, filterSections, ROW_KEYS, rowMove, uploadPercent, voiceClock, voiceState } from '@/infra/attach-menu';
 import type { AttachStatus, PendingClip, PendingPicture, PendingVoice } from '@/infra/chat-attach';
+import { tilePressedTwice } from '@/infra/double-press';
 import { type Emote, emotePickerEmpty, type MineSection, notePicked, useEmoteSections, useMyEmoteGroup } from '@/infra/emotes';
 import { MOBILE_QUERY } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
@@ -217,7 +218,7 @@ function Remove({ id, label, onRemove }: { id?: string; label: string; onRemove:
         data-icon14=""
         onClick={(e) => {
           e.stopPropagation();
-          onRemove();
+          if (!tilePressedTwice(e.nativeEvent)) onRemove();
         }}
         className={cn(TILE_ICON, 'absolute right-1 top-1 h-6 w-6')}
       >
@@ -314,6 +315,7 @@ export function AttachPanel({
   useLayoutEffect(() => {
     if (!lost.current) return;
     lost.current = false;
+    if (document.activeElement && document.activeElement !== document.body) return;
     (panel.current?.querySelector<HTMLElement>('[data-attach-remove]') ?? document.getElementById(id))?.focus({ preventScroll: true });
   }, [held, id]);
 
