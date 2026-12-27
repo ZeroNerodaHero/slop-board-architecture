@@ -263,6 +263,43 @@ test('undo of a break taken back by a pick puts the caret behind it, redo keeps 
   ]);
 });
 
+for (const [what, letters] of [
+  ['enter', 0],
+  ['enter and a letter', 1]
+] as const)
+  test(`a break after ${what} picked and taken back again after an undo keeps the space`, () => {
+    enter(LOVE);
+    if (letters) turn(1, 'ksummer days', 1);
+    for (let round = 1; round <= 3; round += 1) {
+      assert.equal(over('deleteContentBackward', [0, 7], [1, letters]), false, `round ${round}`);
+      assert.equal(text(), LOVE, `round ${round}`);
+      undo([0, 0]);
+    }
+  });
+
+for (const [what, plain, marked] of [
+  ['other words', 'we like\n\nwinter nights', false],
+  ['the same words', 'we love\n\nsummer days', true]
+] as const)
+  test(`plain lines with ${what} stay with the browser after the undo of a break behind a mark`, () => {
+    open(`${LOVE}\n\n${plain}`);
+    pick([0, 7]);
+    press('insertParagraph');
+    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+    undo([0, 0]);
+    assert.equal(over('deleteContentBackward', [2, 7], [3, 0]), true);
+    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), marked);
+  });
+
+test('a letter after the undo and the redo of a break taken back keeps one space', () => {
+  enter(LOVE);
+  over('deleteContentBackward', [0, 7], [1, 0]);
+  undo([0, 0]);
+  redo([0, 7]);
+  press('insertText', 'x');
+  assert.equal(text(), 'we **lovex** summer days');
+});
+
 test('two enters, a letter and two picks keep the space', () => {
   enter(LOVE);
   pick([1, 0]);

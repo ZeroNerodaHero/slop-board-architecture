@@ -244,6 +244,19 @@ export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
   if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), at: 0, to: 0, bare, above, over: wordRows(above) });
 }
 
+export function refindSpace(root: HTMLElement, lost: Lost) {
+  const gone = [...lost].filter(([line]) => !root.contains(line));
+  if (!gone.length) return;
+  for (const [line] of gone) lost.delete(line);
+  const own = new Set(lost.keys());
+  const rows = linesOf(root).map((line) => ({ line, above: line.previousElementSibling, words: wordRows(line).trimStart() }));
+  for (const [, was] of gone) {
+    const [found, ...more] = rows.filter(({ above, words }) => above && words === was.words && wordRows(above) === was.over);
+    if (!found?.above || more.length || own.has(found.line)) continue;
+    lost.set(found.line, { ...was, above: found.above, over: wordRows(found.above) });
+  }
+}
+
 export function followSpace(root: HTMLElement, lost: Lost) {
   const caret = lost.size > 0 ? spotIn(root)?.cloneRange() : null;
   const line = caret ? lineAt(root, caret.endContainer) : null;
