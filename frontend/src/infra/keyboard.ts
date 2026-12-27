@@ -310,7 +310,7 @@ export function keepFocus(e: ReactPointerEvent) {
 const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; turned: number; scrolled: number; follows: () => boolean }>();
 const HAND_MS = 600;
 const STILL_MS = 200;
-const TURN_MS = 400;
+const TURN_MS = 800;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 

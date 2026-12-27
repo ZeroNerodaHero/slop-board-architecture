@@ -1413,6 +1413,7 @@ const ChatLog = memo(function ChatLog({
     let left = CUT_FRAMES;
     let frame = 0;
     const beforePaint = new ResizeObserver(() => {
+      if (holding.current) return stop();
       if (!following.current && !aim.current && !handOn(el)) backTo(el, place);
     });
     const watch = () => {
@@ -1421,11 +1422,12 @@ const ChatLog = memo(function ChatLog({
       beforePaint.observe(list);
       frame = requestAnimationFrame(watch);
     };
-    watch();
-    return () => {
+    const stop = () => {
       beforePaint.disconnect();
       cancelAnimationFrame(frame);
     };
+    watch();
+    return stop;
   }, [pre]);
 
   const wasAway = useRef(away);

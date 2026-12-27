@@ -68,7 +68,7 @@ const REPAIRS = [
     'function xn(t) {',
     `let fingers = 0, cutWaits = !1, wasAt = 0, rises = !1, wheeled = !1, turned = -1e3;
 function turning() {
-  return cr() && performance.now() - turned < 400;
+  return cr() && performance.now() - turned < 800;
 }
 function nearsCut(at, waits) {
   const rose = at < wasAt;

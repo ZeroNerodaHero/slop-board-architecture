@@ -151,7 +151,7 @@ for (const [browser, userAgent, waits] of [
     say('totalCount', 149);
     say('firstItemIndex', 1001);
     assert.deepEqual([space(), paid.map(({ top }) => top)], waits ? [40, []] : [0, [-40]]);
-    pass(300);
+    pass(700);
     await new Promise((done) => setTimeout(done, 5));
     pass(80);
     assert.equal(paid.length, waits ? 0 : 1, 'paid while the wheel may still turn');
