@@ -823,6 +823,56 @@ for (const key of ['Backspace', 'Delete'])
       });
     }
   ]);
+const PICKED_LINKS = [
+  [`see\n[**our shop**]${LINK} now`, 'a strong', `see\n\n[**r shop**]${LINK} now`],
+  [`see\n[*our shop*]${LINK} now`, 'a em', `see\n\n[*r shop*]${LINK} now`],
+  [`see\n[~~our shop~~]${LINK} now`, 'a s', `see\n\n[~~r shop~~]${LINK} now`],
+  [`see\n[{lg|**our shop**}]${LINK} now`, 'a [data-size] strong', `see\n\n[{lg|**r shop**}]${LINK} now`],
+  [`> see\n> [**our shop**]${LINK} now`, 'blockquote a strong', `> see\n\n> [**r shop**]${LINK} now`],
+  [`see [**our shop**]${LINK} now`, 'a strong', `see\n\n[**r shop**]${LINK} now`, ['Shift+Enter']],
+  [`- see [*our shop*]${LINK} now`, 'a em', `- see\n- [*r shop*]${LINK} now`, ['Shift+Enter']]
+];
+for (const phone of ENGINE === 'chromium' ? [false, true] : [])
+  for (const [md, look, want, before = []] of PICKED_LINKS)
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${[...before, 'enter'].join(', ')} over the first letters of the link keep the look in it in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          const now = () => page.locator(INK).evaluate((el, what) => [el.innerText.trimEnd(), [...el.querySelectorAll(what)].map((mark) => mark.textContent).filter(Boolean).join(), el.querySelectorAll('a[href]').length], look);
+          await caret('our', 0);
+          await pressAll(page, [...before, 'Shift+ArrowRight', 'Shift+ArrowRight']);
+          const was = await now();
+          await page.keyboard.press('Enter');
+          const [, words, links] = await now();
+          expect(words === 'r shop' && links === 1, `the link shows ${JSON.stringify(await now())}`);
+          const split = await now();
+          for (const [key, state] of [[UNDO, was], [REDO, split]]) {
+            await page.keyboard.press(key);
+            expect(JSON.stringify(await now()) === JSON.stringify(state), `${key} shows ${JSON.stringify(await now())}`);
+          }
+          return want;
+        });
+        expect(/<a [^>]*>(?:<[^>]*>)*<(?:strong|em|s)>r shop/.test(page), `the page has ${page}`);
+      }
+    ]);
+for (const [what, md, keys, want] of [
+  ['a letter over the first letters of the link', `see\n[**our shop**]${LINK} now`, ['k'], `see\n[**kr shop**]${LINK} now`],
+  ['backspace over the first letters of the link and enter', `see\n[**our shop**]${LINK} now`, ['Backspace', 'Enter'], `see\n\n[**r shop**]${LINK} now`],
+  ['enter over the first letters of a bold word', 'see\n**our shop** now', ['Enter'], 'see\n\n**r shop** now'],
+  ['enter over the first letters of a link in bold', `see\n**[our shop]${LINK}** now`, ['Enter'], `see\n\n**[r shop]${LINK}** now`],
+  ['enter over the first letters of a link with no break before it', `see [**our shop**]${LINK} now`, ['Enter'], `see\n\n[**r shop**]${LINK} now`]
+])
+  if (ENGINE === 'chromium')
+    CASES.push([
+      `${what} keeps the look in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret('our', 0);
+          await pressAll(page, ['Shift+ArrowRight', 'Shift+ArrowRight', ...keys]);
+          return want;
+        });
+      }
+    ]);
 
 const BREAKS = [
   ['one two\n\n**six ten**', 'one two\n\n**xsix ten**'],
