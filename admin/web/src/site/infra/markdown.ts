@@ -259,15 +259,36 @@ function addressEnd(scan: Scan, from: number): number {
   return end;
 }
 
-function bracketLink(scan: Scan, i: number): [string, number] | null {
+function likeAddress(words: string): boolean {
+  const word = words.replace(/^[ \t\n\r\f]+/, '').split(' ', 1)[0] ?? '';
+  if (word.startsWith('/')) return true;
+  const colon = word.indexOf(':');
+  const sign = word.indexOf('&');
+  return /^[^0-9]/.test(word) && ((colon > 0 && colon < word.length - 1) || (sign >= 0 && word.includes(';', sign)));
+}
+
+export interface Bracket {
+  close: number;
+  end: number;
+  href: string | null;
+}
+
+function bracketAt(scan: Scan, i: number): Bracket | null {
   const { s } = scan;
   const close = findClose(scan, i + 1, ']');
   if (close < 0 || s[close + 1] !== '(') return null;
+  const first = spotAt(scan, close + 2, ')', parenSpots);
+  if (first < 0 || !(scan.site || likeAddress(s.slice(close + 2, first)))) return null;
   const end = addressEnd(scan, close + 2);
-  if (end < 0) return null;
   const target = s.slice(close + 2, end).trim();
+  return { close, end, href: scan.links ? (httpUrl(target) ?? (scan.site ? sitePath(target) : null)) : null };
+}
+
+function bracketLink(scan: Scan, i: number): [string, number] | null {
+  const found = bracketAt(scan, i);
+  if (!found) return null;
+  const { close, end, href } = found;
   const label = innerHtml(scan, i + 1, close, false);
-  const href = scan.links ? (httpUrl(target) ?? (scan.site ? sitePath(target) : null)) : null;
   if (!href) return [label, end + 1];
   return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
 }
@@ -346,13 +367,27 @@ function markAt(scan: Scan, i: number, c: string): [string, number] | null {
   return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
 }
 
+const newScan = (s: string, links: boolean, site: boolean, depth: number): Scan => ({ s, links, site, depth, spots: new Map(), word: [0, 0] });
+
 export function markFinder(s: string, depth = 0): (i: number) => [string, number] | null {
-  const scan: Scan = { s, links: true, site: false, depth, spots: new Map(), word: [0, 0] };
+  const scan = newScan(s, true, false, depth);
   return (i) => markAt(scan, i, s[i] ?? '');
 }
 
+export function addressFinder(s: string) {
+  const scan = newScan(s, true, false, 0);
+  return {
+    bracket: (i: number) => bracketAt(scan, i),
+    bareEnd: (i: number) => bareLink(scan, i)?.[1] ?? i,
+    pairedClose: (i: number) => {
+      const close = findClose(scan, i + 1, ']');
+      return close >= 0 && s[close + 1] === '(' && spotAt(scan, close + 2, ')', parenSpots) >= 0 ? close : -1;
+    }
+  };
+}
+
 export function inline(s: string, links = true, depth = 0, site = false): string {
-  const scan: Scan = { s, links, site, depth, spots: new Map(), word: [0, 0] };
+  const scan = newScan(s, links, site, depth);
   let out = '';
   let i = 0;
   while (i < s.length) {

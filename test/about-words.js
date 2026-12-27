@@ -2500,6 +2500,23 @@ for (const [what, md, act, box, want, html] of [
   ['a letter typed after a shrug that is stored right', '¯\\\\\\_(ツ)_/¯ see', ['s'], '¯\\_(ツ)_/¯ sees', '¯\\\\\\_(ツ)_/¯ sees', '<p>¯\\_(ツ)_/¯ sees</p>'],
   ['a face, a path and brackets typed', 'see', [' \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/'], 'see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/', 'see \\\\(^o^)/ C:\\\\-new\\\\_old \\\\[x\\\\] a\\\\-b \\o/', '<p>see \\(^o^)/ C:\\-new\\_old \\[x\\] a\\-b \\o/</p>'],
   ['a shrug typed', 'see', [' ¯\\_(ツ)_/¯'], 'see ¯\\(ツ)/¯', 'see ¯\\\\*(ツ)*/¯', '<p>see ¯\\<em>(ツ)</em>/¯</p>'],
+  ...[
+    ['words and a number in brackets', ' Verse one, [Chorus](x2), verse two'],
+    ['code with brackets', ' use arr[0](x) here'],
+    ['a footnote', ' a fact [1](note) end'],
+    ['a link to a script', ' [bad](JavaScript:alert(1)) end', '\\'],
+    ['a link to data', ' [bad](data:text/html,a) end', '\\'],
+    ['a sad face before a link', ' sad :[ see [my page](https://x.example/ab) today', '\\', '<a href="https://x.example/ab">my page</a>']
+  ].flatMap(([what, words, slash = '', link = '']) => {
+    const md = `see${words.replace('[', `${slash}[`)}`;
+    const html = `<p>see${link ? words.replace(/\[my.*\)/, link) : words}</p>`;
+    const [box, later] = link ? [`see${words}`, `see${words.replace(/\[(my page)\].*\)/, '$1')}`] : [`see${words}`, `see${words}`];
+    return [
+      [`${what} typed`, 'see', [words], box, md, html],
+      [`a letter typed beside ${what} kept from before`, md, ['s'], later.replace('see', 'sees'), md.replace('see', 'sees'), html.replace('see', 'sees')]
+    ];
+  }),
+  ['a link typed', 'see', [' [my page](https://x.example/ab) now'], 'see [my page](https://x.example/ab) now', 'see [my page](https://x.example/ab) now', '<p>see <a href="https://x.example/ab">my page</a> now</p>'],
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
   ['_ok_ typed and kept', 'see', [' _ok_'], 'see ok', 'see *ok*', '<p>see <em>ok</em></p>']
 ])
