@@ -54,6 +54,7 @@ if [ ! -d test/node_modules ]; then
   say "installing playwright (once)"
   (cd test && npm install --no-audit --no-fund >/dev/null)
 fi
+(cd test && PLAYWRIGHT_SKIP_BROWSER_GC=1 npx playwright install chromium >/dev/null) || die "the test browser could not be downloaded"
 
 failed=0
 RAN=""

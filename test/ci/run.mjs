@@ -15,7 +15,7 @@ mkdirSync(OUT, { recursive: true });
 const onStack = (task) => task.on === 'stack' || task.on === 'shield';
 
 function envOf(task) {
-  const env = { ...process.env, BASE_URL: URLS[task.on], BROWSER_CHANNEL: 'chromium', ...task.env };
+  const env = { ...process.env, BASE_URL: URLS[task.on], ...task.env };
   if (task.engine === 'chromium' || task.engine === 'webkit') env.ENGINE = task.engine;
   if (task.engine === 'webkit') env.WEBKIT = '1';
   if (onStack(task)) env.LOCAL = '1';

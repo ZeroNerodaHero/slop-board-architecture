@@ -1,4 +1,4 @@
-const { chromium } = require('./browser');
+const { fullChromium: chromium } = require('./browser');
 const crypto = require('crypto');
 const http = require('http');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -358,7 +358,7 @@ async function run(browser, worker) {
 (async () => {
   const fake = await startFakeServer();
   if (!fake) console.log(`note: port ${FAKE_PORT} is taken, the shared worker run can not be served`);
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  const browser = await chromium.launch();
   try {
     await run(browser, true);
     await run(browser, false);

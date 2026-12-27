@@ -272,7 +272,7 @@ const STEPS = [
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
-    const browser = await playwright[engine].launch(process.env.CHANNEL ? { channel: process.env.CHANNEL } : {});
+    const browser = await playwright[engine].launch();
     const queue = STEPS.filter(([name]) => ONLY.test(name));
     const lane = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {

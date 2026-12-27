@@ -2,7 +2,6 @@ const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const LANES = Number(process.env.LANES || 2);
-const CHANNEL = process.env.CHANNEL;
 const FONTS = { geist: /^"?Geist Variable/, mono: /^ui-monospace/, serif: /^ui-serif/, display: /^"?Geist Variable/ };
 const UNITS = [[0x1f54a, 0x1f385], [0x1f1e6, 0x7d5], [0x1f336, 0x20], [0x1f34b, 0x1f3ff], [0x1f54a, 0x2197], [0x1f54a, 0x2665], [0x1f54a, 0x1f385, 0x2764], [0x1f54a, 0x2764], [0x1f54a, 0x1f385, 0x2197]].map((codes) => String.fromCodePoint(...codes));
 const WORDS = 'Ordinary words 123, français, русский, 日本語 ';
@@ -181,7 +180,7 @@ const CASES = {
   let ran = 0;
   await Promise.all(
     ENGINES.map(async (engine) => {
-      const browser = await playwright[engine].launch(CHANNEL && engine === 'chromium' ? { channel: CHANNEL } : {});
+      const browser = await playwright[engine].launch();
       const names = Object.keys(CASES).filter((name) => new RegExp(process.env.ONLY || '').test(name));
       const lane = async () => {
         for (let name = names.shift(); name; name = names.shift()) {

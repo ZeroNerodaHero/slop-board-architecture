@@ -98,7 +98,7 @@ to try unpushed changes on the box without compiling there, `./scripts/ship.sh -
 
 ## test
 
-- `./scripts/test.sh` — on your laptop: real chrome against the docker stack there. `--help` lists the suites
+- `./scripts/test.sh` — on your laptop: playwright's own chromium against the docker stack there. `--help` lists the suites
 - `./scripts/test.sh https://1.2.3.4` — the same against the server
 
 ## look inside

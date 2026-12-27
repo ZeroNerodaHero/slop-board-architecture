@@ -57,7 +57,7 @@ open http://localhost:42069. by default this talks to the docker stack on this m
 ./scripts/test.sh https://1.2.3.4  # a server
 ```
 
-needs node and google chrome.
+needs node. the first run downloads playwright's own chromium; the chrome of the machine is never opened.
 
 ## update and stop
 

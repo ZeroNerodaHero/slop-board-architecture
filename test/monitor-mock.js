@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { chromium } = require('./browser');
+const { fullChromium: chromium } = require('./browser');
 const { startFake } = require('./monitor-fake');
 
 const old = require('./monitor-page');
@@ -4619,10 +4619,9 @@ async function main() {
   const skip = (process.env.SKIP || '').split(',');
   const [part, parts] = (process.env.PART || '1/1').split('/').map(Number);
   let asked = 0;
-  const opts = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: process.env.BROWSER_CHANNEL || 'chrome' };
   let browser;
   try {
-    browser = guardBrowser(await chromium.launch({ ...opts, args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }));
+    browser = guardBrowser(await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1'] }));
   } catch (e) {
     await FAKE.close();
     throw e;

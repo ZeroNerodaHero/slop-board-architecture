@@ -44,3 +44,5 @@ jobs:
           node-version: 24
 
       - run: node test/browser/check.mjs
+
+      - run: node --test test/browser/browser.test.mjs
