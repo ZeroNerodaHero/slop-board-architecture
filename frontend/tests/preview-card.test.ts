@@ -24,6 +24,7 @@ test('the card is 300 wide and gives way in a narrow window', () => {
 test('only a picture the server made smaller has a sharper one', () => {
   assert.equal(hasSharper({ width: 160, height: 284 }), true)
   assert.equal(hasSharper({ width: 240, height: 160 }), true)
+  assert.equal(hasSharper({ width: 768, height: 160 }), false)
   assert.equal(hasSharper({ width: 498, height: 280 }), false)
   assert.equal(hasSharper({ width: 90, height: 60 }), false)
 })

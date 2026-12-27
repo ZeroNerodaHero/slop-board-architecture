@@ -22,5 +22,5 @@ export function cardWidth(room: number): number {
 }
 
 export function hasSharper({ width, height }: Sides): boolean {
-  return Math.min(width, height) === SMALL_SIDE;
+  return Math.min(width, height) === SMALL_SIDE && width < 2 * CARD_INNER;
 }

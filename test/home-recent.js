@@ -526,7 +526,6 @@ const TESTS = {
           await wait(500);
           await shoot(page, `${engine}-card-tall-${at}`);
         }
-        if (i === 2) await cardWhen(page, ({ pictures }) => pictures[0]?.side === 320, `${at}: the sharper picture of tile 2`);
       }
       const before = sharp().length;
       await over(0);
@@ -537,7 +536,7 @@ const TESTS = {
       await sweep(0, 1);
       await wait(400);
       const asked = page.asked.filter((p) => p.startsWith('/api/chat-images/') && /pic\d/.test(p));
-      expect(new Set(sharp()).size === sharp().length && !sharp().some((p) => /tiny|pic[5679]/.test(p)), `${at}: sharper pictures: ${sharp()}`);
+      expect(new Set(sharp()).size === sharp().length && !sharp().some((p) => /pano|tiny|pic[5679]/.test(p)), `${at}: sharper pictures: ${sharp()}`);
       expect(asked.every((p) => p.includes('?thumb=') || /pic[67]$/.test(p)), `${at}: it asked for an original: ${asked}`);
       const [card, tile] = await page.evaluate(() =>
         [document.querySelector('[data-preview]'), document.querySelector('[data-title="bulletin"] a[data-size]')].map((el) => {

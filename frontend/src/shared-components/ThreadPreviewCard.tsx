@@ -53,7 +53,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
     const ink = hue ?? knownHue(thread.board);
     return { opNum: no, board: thread.board, color: ink === undefined ? undefined : boardColor(ink), replies: card?.replies ?? replies, views: card?.views };
   });
-  const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || !whyPictureGone(src)).slice(0, PICTURES_MOST) : []));
+  const [shown, setShown] = useState(() => (lead ? pictures.filter(({ src }, at) => at === 0 || (!whyPictureGone(src) && pictures.findIndex((one) => one.src === src) === at)).slice(0, PICTURES_MOST) : []));
   const [height] = useState(() => (lead ? pictureHeight(shown.length, { width: lead.naturalWidth, height: lead.naturalHeight }, room.width - 18) : 0));
   const bound = useMemo(() => previewBound(text), [text]);
   const lines = opLines(bound.text, most).slice(0, LINES + 1);
