@@ -142,6 +142,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 
 const said: string[] = []
 const seers: string[][] = []
+let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
 let refused: RegExp | null = null
@@ -154,7 +155,10 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (refused?.test(ask)) return says(400, refusal)
   if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
   if (init?.method === 'PUT' && /\/channels\/\w+\/roles$/.test(ask)) {
-    seers.push(JSON.parse(String(init.body)).roles)
+    const { roles, uid } = JSON.parse(String(init.body))
+    seers.push(roles)
+    meantFor = uid
+    if (uid && uid !== room.channels.find((one) => ask.includes(`/${one.name}/`))?.uid) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
     return says(200, { channel: ask.split('/').at(-2), roles: seers.at(-1) })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
@@ -913,6 +917,35 @@ test('what is changed in a channel while it is saved stays, and is still unsaved
   await press('channel-cooldown-30')
   await land()
   assert.deepEqual([propsAt('channel-name').value, propsAt('channel-role-red')['aria-pressed'], propsAt('channel-cooldown-30')['aria-pressed'], keys.save!.dirty], ['typed', true, true, true])
+})
+
+const NAME_TAKEN = () => ({ ...roomOf('slop'), channels: [channelOf('general'), channelOf('solo', { uid: 'one' }), channelOf('one', { uid: 'two' })] })
+
+test('who sees a channel is asked for the channel that was opened, not for the one that took its name', async () => {
+  await openOne()
+  await press('channel-role-red')
+  room = NAME_TAKEN()
+  said.length = 0
+  await submit('channel-name')
+  await pass(300)
+  assert.equal(meantFor, 'one')
+  assert.ok(said.includes('GET /api/groups/slop'), 'the group is read again')
+  assert.equal(has('channel-name'), false)
+})
+
+test('an open channel closes when another one takes its name', async () => {
+  await openOne()
+  await press('channel-role-red')
+  room = NAME_TAKEN()
+  heard({ what: 'channel_renamed', channel: 'one', name: 'solo', uid: 'one' })
+  heard({ what: 'channel_renamed', channel: 'two', name: 'one', uid: 'two' })
+  await pass(300)
+  assert.equal(has('channel-name'), false)
+  await press('channel-open-one')
+  assert.equal(propsAt('channel-role-red')['aria-pressed'], false)
+  await press('channel-role-blue')
+  await submit('channel-name')
+  assert.deepEqual([seers.at(-1), meantFor], [['blue'], 'two'])
 })
 
 test('a channel saved with the keys and not touched meanwhile is saved', async () => {

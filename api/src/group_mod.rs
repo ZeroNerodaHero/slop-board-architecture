@@ -339,6 +339,8 @@ fn cooldown_of(raw: i32) -> Result<i32, ApiError> {
 #[derive(Deserialize)]
 struct ChannelRolesIn {
     roles: Vec<uuid::Uuid>,
+    #[serde(default)]
+    uid: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1148,6 +1150,9 @@ async fn set_channel_roles(
     channel_keeper(&mut *s.db.acquire().await?, &s, who.id, &group).await?;
     let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
     let (uid, _) = found.ok_or_else(no_such_channel)?;
+    if groups::meant(body.uid.as_deref()).is_some_and(|meant| meant != uid) {
+        return Err(ApiError::new(StatusCode::CONFLICT, groups::CHANNEL_CHANGED).code(groups::CHANNEL_CHANGED_CODE));
+    }
     let mut roles = body.roles;
     roles.sort();
     roles.dedup();
@@ -3369,6 +3374,36 @@ mod tests {
     fn told(facts: &[(String, Value)]) -> Vec<(&str, Option<bool>)> {
         assert!(facts.iter().all(|(_, data)| data["role"]["channels"].is_null()), "a fact names no channel: {facts:?}");
         facts.iter().map(|(what, data)| (what.as_str(), data["channels_changed"].as_bool())).collect()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn who_sees_a_channel_is_changed_where_it_was_opened_or_nowhere() {
+        let k = keeps("rcu").await;
+        let uid_of = async |channel: &str| sqlx::query_scalar::<_, uuid::Uuid>("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(channel).fetch_one(&k.db).await.unwrap();
+        let (staff, both) = (uid_of("staff").await, uid_of("both").await);
+        for (from, to) in [("both", "crew"), ("staff", "both")] {
+            assert_eq!(k.send("PUT", "owner", &format!("/channels/{from}"), json!({ "name": to })).await.0, StatusCode::OK);
+        }
+        let was = k.all_kept().await;
+        let open_to_all = async |uid: Value| k.send("PUT", "keeper", "/channels/both/roles", json!({ "roles": [], "uid": uid })).await;
+
+        let refused = [open_to_all(json!(both)).await, open_to_all(json!(uuid::Uuid::from_u128(7))).await, open_to_all(json!("' OR 1=1")).await];
+        let kept = k.all_kept().await;
+        let unasked = k.send("PUT", "member", "/channels/both/roles", json!({ "roles": [], "uid": both })).await.0;
+        let same = open_to_all(json!(staff)).await.0;
+        let opened = k.all_kept().await;
+        let old_page = k.send("PUT", "keeper", "/channels/crew/roles", json!({ "roles": [] })).await.0;
+        let none = k.all_kept().await;
+        k.done().await;
+
+        for (status, body) in refused {
+            assert_eq!((status, &body["code"]), (StatusCode::CONFLICT, &json!("channel_changed")), "{body}");
+        }
+        assert_eq!(kept, was, "a refused change opens nothing");
+        assert_eq!((unasked, same, old_page), (StatusCode::FORBIDDEN, StatusCode::OK, StatusCode::OK));
+        assert!(opened.len() == 2 && opened.iter().all(|(channel, _)| channel == "crew"), "{opened:?}");
+        assert_eq!(none, vec![]);
     }
 
     #[tokio::test]
