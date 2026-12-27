@@ -259,13 +259,14 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 const { createElement } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
-const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { loadMe, meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { tellLogin } = await import('../src/infra/login-mark.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { dropPage, heldPage } = await import('../src/infra/about-held.ts');
 const { AboutEditor } = await import('../src/shared-components/about/AboutEditor.tsx');
 const { AboutBar } = await import('../src/shared-components/about/AboutBar.tsx');
+await loadMe();
 
 const DIALOG = 'about-discard-confirm';
 const settle = async () => {
