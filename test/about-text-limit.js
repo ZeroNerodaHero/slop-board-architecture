@@ -162,6 +162,7 @@ async function kept(at, id, changed = true) {
 }
 
 const words = (n) => 'abcd efgh '.repeat(Math.ceil(n / 10)).slice(0, n - 1) + 'z';
+const addresses = (n) => Array.from({ length: n }, (_, i) => `https://x.example/songs/2026/some-long-name-${1000 + i}/listen`).join('\n');
 const near = (n, least = 12) => expect(n <= MAX && n > MAX - least, `saved ${n} characters`);
 
 const CUT = 'box is full, the end was left out';
@@ -450,6 +451,19 @@ const tests = {
     await kept(at, FIRST, false);
     expect(md(at, FIRST) === words(MAX - 3), 'the text changed');
   }],
+  'notice: a deletion that leaves the text over the limit is told, and saved once it fits': ['a'.repeat(MAX + 3), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await at.page.keyboard.press('Backspace');
+    await says(at, FULL);
+    await at.page.keyboard.press('Backspace');
+    await wait(900);
+    await says(at, FULL);
+    expect(at.api.saves === 0, 'a text over the limit was sent');
+    await at.page.keyboard.press('Backspace');
+    await says(at, '');
+    await saves(at, 'a'.repeat(MAX));
+  }],
   'cdp: notice: a composed emoji that has no room is told once': [words(MAX - 6), async (at) => {
     await edit(at, FIRST);
     await listen(at);
@@ -644,6 +658,21 @@ const tests = {
     await at.page.keyboard.type('ghijklmnop'.repeat(3));
     await kept(at, FIRST);
     near(md(at, FIRST).length, 1);
+  }],
+  'a box with many web addresses is saved after it was opened again': [`hello\n\n${addresses(110)}`, async (at) => {
+    await edit(at, FIRST, 0, 5);
+    await listen(at);
+    await at.page.keyboard.press('Backspace');
+    await until(() => !md(at, FIRST).includes('hello'), 'the deletion was saved');
+    expect(md(at, FIRST) === addresses(110), `saved ${md(at, FIRST).length} characters`);
+    await at.page.keyboard.type('bye');
+    await says(at, '', 0);
+    await saves(at, `bye\n\n${addresses(110)}`);
+  }],
+  'web addresses fill a box to its limit and count once': [`hello\n\n${addresses(170)}`, async (at) => {
+    await edit(at, FIRST, 0, 5);
+    await at.page.keyboard.type('good day');
+    await saves(at, `good day\n\n${addresses(170)}`);
   }],
   'typing over picked words at the limit': [words(MAX), async (at) => {
     await edit(at, FIRST, 5, 9);

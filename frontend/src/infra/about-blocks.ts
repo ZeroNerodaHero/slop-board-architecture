@@ -1320,7 +1320,85 @@ function meantBy(line: string): string {
   return asTyped(readBack(starred(parts.join(LINK_EDGE), LEANS_MEET, BOLDS_MEET))).replaceAll(LINK_EDGE, '');
 }
 
+const OWN_ADDRESS = /\[(?=https?:\/\/)/g;
+const SLASHED_SIGN = /\\([\\`*_{}[\]()#+\-.!~>|<&"'])/g;
+const DRAWS_MAX = 24;
+
+type OwnLink = { from: number; to: number; words: string };
+
+function ownAddresses(line: string): OwnLink[] {
+  const { bracket } = addressFinder(line);
+  const links: OwnLink[] = [];
+  let past = 0;
+  for (const { index } of line.matchAll(OWN_ADDRESS)) {
+    const found = index < past ? null : bracket(index);
+    if (!found?.href) continue;
+    const words = line.slice(index + 1, found.close).replace(SLASHED_SIGN, '$1');
+    if (words !== found.href && httpUrl(words) !== found.href) continue;
+    past = found.end + 1;
+    links.push({ from: index, to: past, words });
+  }
+  return links;
+}
+
+function withBare(line: string, links: readonly OwnLink[]): string {
+  let out = '';
+  let from = 0;
+  for (const link of links) {
+    out += line.slice(from, link.from) + link.words;
+    from = link.to;
+  }
+  return out + line.slice(from);
+}
+
+function endingAlone(line: string, links: readonly OwnLink[]): OwnLink[] {
+  const bare = withBare(line, links);
+  const { bareEnd } = addressFinder(bare);
+  let shorter = 0;
+  return links.filter(({ from, to, words }) => {
+    const start = from - shorter;
+    const end = start + words.length;
+    shorter += to - from - words.length;
+    return bareEnd(start) === end || /[}*~_]/.test(bare[end] ?? '');
+  });
+}
+
+function bareAddresses(line: string): string {
+  if (line.search(OWN_ADDRESS) < 0) return line;
+  const links = ownAddresses(line);
+  if (!links.length) return line;
+  const drawn = inline(line);
+  const all = withBare(line, links);
+  if (inline(all) === drawn) return all;
+  let out = line;
+  let bare: OwnLink[] = [];
+  let draws = 0;
+  const shorten = (some: OwnLink[]) => {
+    if (!some.length || draws >= DRAWS_MAX) return;
+    draws += 1;
+    const next = withBare(line, [...bare, ...some]);
+    if (inline(next) === drawn) {
+      bare = [...bare, ...some];
+      out = next;
+    } else if (some.length > 1) {
+      shorten(some.slice(0, some.length / 2));
+      shorten(some.slice(some.length / 2));
+    }
+  };
+  shorten(endingAlone(line, links));
+  return out;
+}
+
+let lastLines = new Map<string, string>();
+let theseLines = new Map<string, string>();
+
 function writtenLine(signed: string): string {
+  const line = theseLines.get(signed) ?? lastLines.get(signed) ?? bareAddresses(linkedLine(signed));
+  theseLines.set(signed, line);
+  return line;
+}
+
+function linkedLine(signed: string): string {
   const now = writtenSigns(signed);
   if (!/https?:/.test(signed) || asTyped(signed).search(/[*\]\ufdd0-\ufdd3]|~~|__/) < 0) return now;
   const shown = readBack(now);
@@ -1416,6 +1494,8 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
 }
 
 export function htmlToMarkdown(html: string): string {
+  lastLines = theseLines;
+  theseLines = new Map();
   return mdBlocks(parseHtml(html), [])
     .map((b) => {
       if (b.kind === 'h2') return `## ${b.lines[0]}`;
