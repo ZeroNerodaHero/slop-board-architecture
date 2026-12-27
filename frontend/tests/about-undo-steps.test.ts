@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, composeHere, joinSteps, open, pick, picked, press, redo, takeOut, text, undo, type Spot } from './fake-editor.ts';
+import { box, composeHere, composeInTwo, html, joinSteps, open, pick, picked, press, redo, takeOut, text, undo, type Spot } from './fake-editor.ts';
 
 const JAPANESE = ['n', 'に', 'にほ', '日本'];
 const LOOKS: [look: string, open: string, close: string, apart: boolean][] = [
@@ -154,6 +154,30 @@ test('one undo takes back only the word pasted over a letter where the same word
   assert.equal(shown(), 'tea moon [n]');
   undo([0, 9]);
   assert.equal(shown(), 'tea moon ^');
+});
+
+test('a word is taken back whole when the undo before it took a letter, its delete and another letter', () => {
+  open('{lg|summer days}\n\nwinter nights');
+  const was = html();
+  const [half = '', whole = ''] = ['n', '日本'].map((words) => was.replace('winter', `<span data-size="lg">${words}</span>winter`));
+  pick([1, 0]);
+  composeInTwo(['n', half], ['日本', whole], [1, 2]);
+  pick([1, 15]);
+  press('insertText', '!');
+  takeOut('deleteContentBackward', [1, 15], [1, 16]);
+  joinSteps();
+  press('insertText', '?');
+  joinSteps();
+  for (let time = 0; time < 2; time += 1) {
+    undo([1, 15]);
+    assert.equal(html(), whole);
+    undo([1, 0]);
+    assert.equal(html(), was);
+    redo([1, 2]);
+    assert.equal(html(), whole);
+    redo([1, 16]);
+    assert.equal(shown(), 'summer days / 日本winter nights?^');
+  }
 });
 
 test('a thousand letters typed after enter over the break keep its step', () => {

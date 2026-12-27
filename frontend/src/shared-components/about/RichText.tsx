@@ -684,12 +684,12 @@ export function RichText({
       const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
       if (!data || !spot) return;
-      const steps = picks.current.length;
+      const noted = picks.current.length;
       if (over && breaks && whole(() => joinPicked(el, picks.current, over, ''))) {
         e.preventDefault();
         split.current = splitAt(el);
         document.execCommand(e.inputType);
-        oneStep(picks.current, steps);
+        oneStep(picks.current, noted);
         return;
       }
       const cut = fitText(el, spot, data);

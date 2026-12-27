@@ -34,8 +34,9 @@ export function stepTo(picks: Pick[], ahead: Pick[], old: string, html: string, 
     gone.push(...passed);
     return shown(to) ? { to, passed } : 'half';
   }
-  const top = back ? picks.at(-1) : undefined;
-  if (!top?.word || !isHalfComposed(seenHtml(old), seenHtml(html), [top.word])) return null;
-  top.halves.push(now);
+  const before = shotOf(old);
+  const last = back ? picks.findLast((p) => p.word && p.now === before) : undefined;
+  if (!last?.word || !isHalfComposed(seenHtml(old), seenHtml(html), [last.word])) return null;
+  last.halves.push(now);
   return 'half';
 }
