@@ -176,6 +176,17 @@ judge('admin-blog-check', ['admin/api', 'blog/api'], ['admin/web', 'blog/web']);
 
 for (const name of picked) assert.ok(names.includes(name), `no check here is called '${name}', pick from: ${names.join(', ')}`);
 
+test('the api and voice programs take nothing from frontend/tests, because a change there makes no release', () => {
+  const shipped = (text) => text.replace(/^#\[cfg\(test\)\]\nmod \w+ \{\n[\s\S]*?^\}/gm, '');
+  const line = 'const A: &str = include_str!("../../frontend/tests/a.json");\n';
+  assert.ok(shipped(`${line}#[cfg(test)]\nmod tests {\n}\n`).includes('frontend/tests'));
+  assert.ok(shipped(`#[cfg(test)]\nmod tests {\n}\n${line}`).includes('frontend/tests'));
+  assert.ok(!shipped(`#[cfg(test)]\nmod tests {\n    ${line}}\n`).includes('frontend/tests'));
+  const files = tracked.filter((path) => /^(api|voice)\/.*\.rs$/.test(path));
+  assert.ok(files.length);
+  assert.deepEqual(files.filter((path) => shipped(textOf(path)).includes('frontend/tests')), []);
+});
+
 const small = shelf(['api/src/a.rs', 'api/src/a.txt', 'fleet/hub.yml', 'fleet/node.yml', 'docs/a.md', 'run.sh', 'frontend/tests/a.test.ts', 'frontend/scripts/look.sh', 'frontend/src/a.ts', 'blog/web/Caddyfile']);
 const M = 'env!("CARGO_MANIFEST_DIR")';
 

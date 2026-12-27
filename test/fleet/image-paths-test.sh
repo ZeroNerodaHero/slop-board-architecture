@@ -27,6 +27,8 @@ ruby -ryaml -e '
     step = flow.dig("jobs", job, "steps").find { |s| s["id"] == "meta" } or abort "no meta step in #{job}"
     File.write("#{ARGV[1]}/#{job}.sh", step["run"])
   end
+  build = flow.dig("jobs", "pages", "steps").find { |s| s["uses"].to_s.start_with?("docker/build-push-action@") } or abort "no pages build"
+  File.write("#{ARGV[1]}/context", build["with"].values_at("context", "file").join(" "))
 ' "$FLOW" "$D"
 
 starts() {
@@ -139,6 +141,15 @@ job pages
 is_eq "the pages are built" "$(said pages)" true
 release v910
 
+echo "== site code moved into the tests"
+g mv frontend/src/a.ts frontend/tests/a.test.ts
+g commit -q -m "move back"
+is_eq "it starts a build, github gives the old name too" "$(starts frontend/src/a.ts frontend/tests/a.test.ts)" yes
+is_eq "it names new images" "$(deploy_tag)" "$(head_now)"
+job pages
+is_eq "the pages are built" "$(said pages)" true
+release v911
+
 echo "== edits nobody has committed"
 echo x >> "$D/repo/frontend/tests/about-md-cases.json"
 is_eq "a test edit leaves the images as they are" "$(deploy_dirty) $(ship_tag)" "no $(head_now)"
@@ -156,9 +167,31 @@ done)"
 is_eq "the filter is image-paths, itself, admin and blog" "$(sort "$D/filter")" "$(printf '%s\n' "$as_filter" image-paths 'admin/**' 'blog/**' | sort)"
 
 echo "== no image takes a test"
-copied="$(sed -nE 's/^(COPY|ADD) +//p' "$ROOT/frontend/Dockerfile" | grep -v -- '--from=' | sed -E 's/ +[^ ]+$//' | tr ' ' '\n')"
-is_eq "the pages image copies no tests" "$(printf '%s\n' "$copied" | grep -E '^(\./?|/|\*.*|\./\*.*|(\./)?t[^/]*\*.*|(\./)?tests(/.*)?)$' || true)" ""
-is_eq "and copies the site code" "$(printf '%s\n' "$copied" | grep -cx src)" 1
+takes_tests() {
+  ruby -e '
+    lines = File.read(ARGV[0]).gsub(/\\\n/, " ").lines(chomp: true).map(&:strip)
+    puts lines.select { |line|
+      next true if line =~ /tests/i || line =~ /--mount=type=bind/i
+      next false if line !~ /\A(copy|add)\s/i || line =~ /--from=/i
+      line.scan(/[^\s"\[\],]+/)[1..-2].reject { |word| word.start_with?("--") }.any? { |from| from =~ /[*?]/ || File.join("/", from).squeeze("/").sub(%r{(/\.)*/?\z}, "").empty? }
+    }
+  ' "$1"
+}
+is_eq "the pages image takes no tests" "$(takes_tests "$ROOT/frontend/Dockerfile")" ""
+is_eq "and is built from frontend alone" "$(cat "$D/context")" "frontend frontend/Dockerfile"
+while IFS= read -r line; do
+  printf 'FROM a\nCOPY src ./src\n%b\n' "$line" > "$D/Dockerfile"
+  if [ -n "$(takes_tests "$D/Dockerfile")" ]; then ok "it would see: $line"; else bad "it would miss: $line"; fi
+done <<'LINES'
+COPY tests ./tests
+COPY ["tests", "./tests"]
+copy tests ./tests
+COPY public \\\n  tests ./
+COPY . .
+COPY ./ ./
+COPY t* ./
+RUN --mount=type=bind,source=.,target=/x true
+LINES
 
 echo
 echo "$PASS passed, $FAIL failed"
