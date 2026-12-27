@@ -7,9 +7,9 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { createAs, privateOwned, shownSections } from '@/app/explore/empty-states';
 import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
-import { api, groupBanner, groupMatches, groupWords, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
+import { api, groupBanner, groupMatches, groupWords, mayDiscover, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms';
-import { joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
+import { isOwnExplore, isVisitorExplore, joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -47,6 +47,7 @@ const FEATURED_CHANNELS_PHONE = 2;
 export function ExplorePage() {
   useTabTitle('groups');
   const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
+  const data = query.data && (isOwnExplore(query.data) || isVisitorExplore(query.data)) ? query.data : undefined;
   const me = useAtomValue(meAtom);
   const [text, setText] = useKeptWords('groups', useIsMobile());
   const [making, setMaking] = useState<string | null>(null);
@@ -90,19 +91,19 @@ export function ExplorePage() {
       gone = true;
     };
   }, [q]);
-  const shownGroups = query.data ? [...query.data.yours, ...query.data.discover].filter((server) => server.mine || server.public !== false) : [];
+  const shownGroups = data ? [...data.yours, ...data.discover].filter((server) => server.mine || mayDiscover(server)) : [];
   const featured = featuredGroup(shownGroups);
   const yours = sortGroups(
-    (query.data?.yours ?? []).filter((server) => groupMatches(server, q)),
+    (data?.yours ?? []).filter((server) => groupMatches(server, q)),
     sort
   );
   const listed = sortGroups(
-    (query.data?.discover ?? []).filter((server) => server.public !== false && groupMatches(server, q)),
+    (data?.discover ?? []).filter((server) => mayDiscover(server) && groupMatches(server, q)),
     sort
   );
-  const canMake = !!me && !!query.data && mayMakeGroup(query.data);
-  const owned = query.data ? query.data.yours.filter((server) => server.owner === true).length : 0;
-  const cap = query.data?.groups_per_owner ?? 1;
+  const canMake = !!me && !!data && mayMakeGroup(data);
+  const owned = data ? data.yours.filter((server) => server.owner === true).length : 0;
+  const cap = data?.groups_per_owner ?? 1;
   const shown = shownSections({ q, people: people === null ? null : people.length, yours: yours.length, discover: listed.length });
   const create = createAs(me, canMake);
   const location = useLocation();
@@ -133,17 +134,17 @@ export function ExplorePage() {
   };
 
   useEffect(() => {
-    if (!wantsMake || !query.data || me) return;
+    if (!wantsMake || !data || me) return;
     openAuthDialog('login');
     void navigate('.', { replace: true, state: null });
-  }, [wantsMake, me, query.data, navigate]);
+  }, [wantsMake, me, data, navigate]);
 
-  const turnedDown = wantsMake && !!me && !opened && !!query.data && !canMake && query.isFetchedAfterMount && !query.isFetching;
+  const turnedDown = wantsMake && !!me && !opened && !!data && !canMake && query.isFetchedAfterMount && !query.isFetching;
   useEffect(() => {
     if (!(turnedDown || (askedToMake && !wantsMake)) || (window.history.state as { key?: string } | null)?.key !== location.key) return;
     void navigate('.', { replace: true, state: null });
   }, [turnedDown, askedToMake, wantsMake, location.key, navigate]);
-  const ownPrivate = query.data ? privateOwned(query.data.yours) : null;
+  const ownPrivate = data ? privateOwned(data.yours) : null;
   const findOne = () => {
     if (listed.length > 0) document.getElementById('public')?.scrollIntoView({ block: 'start' });
     else document.getElementById('groups-search')?.focus();
@@ -158,7 +159,7 @@ export function ExplorePage() {
 
   const page = (
     <PageFrame wide phoneYou section="offline" titleId="groups-title" title="groups">
-      {!query.data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
+      {!data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />
       <div className="mb-8 flex flex-wrap items-center gap-2">
@@ -196,7 +197,7 @@ export function ExplorePage() {
           {messageOf(query.error)}
         </p>
       )}
-      {!query.data && !query.error && (
+      {!data && !query.error && (
         <Skeleton id="groups-loading" className="flex flex-col gap-10">
           {['your groups', 'discover'].map((title) => (
             <section key={title}>
@@ -244,7 +245,7 @@ export function ExplorePage() {
           )}
         </section>
       )}
-      {query.data && (
+      {data && (
         <div id="groups" className="flex flex-col gap-8">
           {shown.yours && (
             <section id="yours" aria-label="your groups">

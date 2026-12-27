@@ -1259,7 +1259,6 @@ struct ServerView {
     joined_at: Option<i64>,
     created_at: i64,
     favorite: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     adult: bool,
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -3384,6 +3383,14 @@ mod tests {
         let mine = explore_rows(&pool, Some(member), false).await.unwrap();
         assert!(mine.iter().any(|r| r.name == nsfw && r.mine && r.adult), "a member keeps it in yours, marked");
         assert!(listed(&pool, Some(member)).await.unwrap().iter().any(|r| r.0 == nsfw && r.6));
+        let s = crate::test_state(pool.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        for (who, list, group, adult) in [(Some(member), "yours", &nsfw, true), (Some(member), "discover", &plain, false), (Some(stranger), "discover", &plain, false), (None, "discover", &plain, false)] {
+            let me = Me(who.map(|id| Account { id, name: String::new() }));
+            let Json(answer) = explore(State(s.clone()), me).await.ok().unwrap();
+            let row = answer[list].as_array().unwrap().iter().find(|row| row["name"] == **group).unwrap();
+            assert_eq!(row.get("adult"), Some(&json!(adult)), "{who:?} {group}");
+            assert!(who == Some(member) || !answer.to_string().contains(&nsfw), "{who:?}");
+        }
         assert_eq!(crate::group_mod::server(&pool, &nsfw).await.unwrap(), nsfw, "the address opens it");
         assert!(add_member(&pool, stranger, &nsfw).await.unwrap().joined, "anyone with the address joins");
         assert!(member_count(&pool, &nsfw).await.unwrap() == 2);

@@ -529,6 +529,8 @@ export function groupBanner(name: string, version: number | null | undefined, cu
   return { src: `${full}&w=${BANNER_WIDTHS[1]}`, srcSet: [...sized, `${full} ${BANNER_FULL_WIDTH}w`].join(', ') };
 }
 
+export const mayDiscover = (group: Pick<Server, 'public' | 'adult'>): boolean => group.public !== false && group.adult !== true;
+
 export type TrendingGroup = Pick<
   Server,
   'name' | 'slug' | 'title' | 'tag' | 'badge' | 'color' | 'text_color' | 'about' | 'icon' | 'banner' | 'public' | 'members' | 'mine'

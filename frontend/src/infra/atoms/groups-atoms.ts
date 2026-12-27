@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { Stay } from '@/infra/ask-beside';
-import { api, type Explore, type Group, type NewGroup, type Server, messageOf, onGroupEdit } from '@/infra/api';
+import { api, type Explore, type Group, type NewGroup, type Server, mayDiscover, messageOf, onGroupEdit } from '@/infra/api';
 import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
@@ -195,6 +195,7 @@ let exploreEdits = 0;
 let exploreDoubts = 0;
 let exploreStirs = 0;
 let exploreViewers = 0;
+let exploreVisitor: number | null = null;
 let exploreAsks = 0;
 let exploreLanded = 0;
 let askingExplore: { sure: string; answer: Promise<Explore>; slow: Set<() => void> } | null = null;
@@ -287,7 +288,8 @@ export function loadExplore(): Explore | Promise<Explore> {
 }
 
 onGroupEdit(exploreEdited);
-onViewerChange(() => {
+onViewerChange((was) => {
+  exploreVisitor = was === null ? exploreViewers : null;
   exploreViewers += 1;
   exploreEdited();
   endExplores();
@@ -299,6 +301,7 @@ store.sub(roomAtom, () => {
 
 export const exploreViewer = (): number => exploreViewers;
 export const isOwnExplore = (found: Explore): boolean => found.whose === exploreViewers;
+export const isVisitorExplore = (found: Explore): boolean => exploreVisitor !== null && found.whose === exploreVisitor && found.yours.length === 0;
 
 resetOnSignChange({ queryKey: EXPLORE });
 
@@ -502,7 +505,7 @@ function leaveServer(name: string, told?: number) {
   const found = queryClient.getQueryData<Explore>(EXPLORE);
   const was = found && isOwnExplore(found) ? [...found.yours, ...found.discover].find((group) => group.name === name) : undefined;
   const members = told ?? (was ? was.members - Number(was.mine) : 0);
-  const stays = !!was && was.public !== false && !was.adult && members > 0;
+  const stays = was?.public === true && was.adult === false && members > 0;
   dropServer(name, stays ? { ...was, members, mine: false, owner: false, favorite: false, can_channels: false, joined_at: undefined, muted: undefined } : null);
 }
 
@@ -513,8 +516,12 @@ export function leftServer(name: string) {
 }
 
 function remark(name: string, marks: Partial<Pick<Server, 'public' | 'adult'>>) {
+  exploreEdited();
   const mark = (list: Server[]): Server[] => (list.some((group) => group.name === name) ? list.map((group) => (group.name === name ? { ...group, ...marks } : group)) : list);
-  queryClient.setQueryData<Explore>(EXPLORE, (found) => found && { ...found, yours: mark(found.yours), discover: mark(found.discover) });
+  queryClient.setQueryData<Explore>(
+    EXPLORE,
+    (found) => found && { ...found, yours: mark(found.yours), discover: mark(found.discover).filter((group) => group.name !== name || mayDiscover(group)) }
+  );
 }
 
 onEvents((event) => {

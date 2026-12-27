@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useMemo } from 'react'
 
 import { favoritesFirst, sortGroups } from '@/app/home/arrange'
-import { groupMatches, type Server, type TrendingGroup } from '@/infra/api'
+import { groupMatches, mayDiscover, type Server, type TrendingGroup } from '@/infra/api'
 import { meAtom, viewerSure } from '@/infra/atoms/auth-atoms'
 import { isOwnExplore, loadExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
 import { lastWho, type OwnGroup } from '@/infra/last-who'
@@ -12,7 +12,7 @@ import { olderThanOrRegrouped } from '@/infra/tab-return'
 
 export const EXPLORE = ['explore']
 
-export type Listed = Omit<TrendingGroup, 'score'>
+export type Listed = Omit<TrendingGroup, 'score'> & Pick<Server, 'adult'>
 export type Row = { group: Listed; rank?: number }
 type Place = { name: string; rank?: number }
 export type Held = { places: Place[]; joined: string[] }
@@ -24,7 +24,7 @@ function rowsOf(trending: readonly TrendingGroup[], others: readonly Server[] | 
   const mine = new Set(own.map((group) => group.name))
   const open = new Map<string, Listed>()
   const add = (group: Listed) => {
-    if (group.public !== false && !open.has(group.name)) open.set(group.name, group)
+    if (mayDiscover(group) && !open.has(group.name)) open.set(group.name, group)
   }
   const ranks = new Map(trending.map((group, at) => [group.name, at + 1]))
   const strange = (group: Listed) => joined.has(group.name) || (!group.mine && !mine.has(group.name))
@@ -73,7 +73,7 @@ export function useGroupLists({ trending, trendingFailed, words, seen, held }: K
   const own: readonly OwnGroup[] | undefined = visitor ? undefined : (data?.yours ?? who?.own?.yours)
 
   const rows = useMemo(() => rowsOf(trending ?? [], data?.discover, own ?? [], held), [trending, data, own, held])
-  const yours = useMemo(() => own && favoritesFirst(own.filter((group) => !held?.joined.includes(group.name))), [own, held])
+  const yours = useMemo(() => own && favoritesFirst(own.filter((group) => !held?.joined.includes(group.name) || !mayDiscover(group))), [own, held])
 
   const out = !!query.error && !data
   const known = !!data || rows.length > 0
