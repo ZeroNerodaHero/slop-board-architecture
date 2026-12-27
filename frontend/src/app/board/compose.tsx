@@ -103,6 +103,7 @@ import { WaveBars } from '@/shared-components/ChatAudioPlayer'
 import { barsOf, clockOf, soundStep } from '@/infra/chat-audio'
 import { moveKeyed } from '@/infra/media-row'
 import { shouldIgnore } from '@/infra/save-shortcut'
+import { tilePressedTwice } from '@/infra/double-press'
 import { HUMAN_GONE, HumanCheck, useHumanTokens } from '@/app/board/human'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
@@ -1180,7 +1181,7 @@ function BoardComposer({
                   type="button"
                   aria-label="remove"
                   className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-control bg-background/85 text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
-                  onClick={() => removeFile(item.key)}
+                  onClick={(e) => !tilePressedTwice(e.nativeEvent) && removeFile(item.key)}
                 >
                   <RiCloseLine aria-hidden size={14} />
                 </button>
@@ -1337,7 +1338,7 @@ function TileRemove({ onRemove, className }: { onRemove: () => void; className?:
         type="button"
         data-icon14=""
         aria-label="remove"
-        onClick={onRemove}
+        onClick={(e) => !tilePressedTwice(e.nativeEvent) && onRemove()}
         className={cn(
           'absolute right-0.5 top-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-control border border-transparent bg-background/85 text-textPrimary after:absolute after:-inset-[5px] hover:bg-decrease hover:text-background focus-visible:border-primaryBlue focus-visible:outline-none',
           className

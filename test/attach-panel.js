@@ -40,6 +40,7 @@ function answer(p) {
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/boards') return { boards: [board], totals: { threads: 1, posts: 40, images: 0, archived: 0 }, at: NOW };
+  if (p === '/api/boards/g/threads') return { board, threads: [], next: null };
   if (p === '/api/boards/g/threads/t1-g') return { board, thread: { subject: 'a thread', archived: false, closed: false, posts, hasMoreAfter: false } };
   if (p.endsWith('/mine')) return { postIds: [] };
   if (p === '/api/groups') return [group];
@@ -341,6 +342,35 @@ const inChat = {
   }
 };
 
+const TRAYS = {
+  'group chat': { path: '/groups/slop', file: '#chat-picture-file', tray: '#chat-picture-panel', ready: (page) => page.locator('#chat-picture').waitFor() },
+  'friend chat': { path: '/profile/mira', file: '#friend-chat-picture-file', tray: '#friend-chat-picture-panel', ready: friend },
+  reply: { path: '/board/g/t1-g', file: '#reply-image-file', tray: '#reply-tray', ready: (page) => page.locator('#reply-attach').waitFor() },
+  'new thread': { path: '/board/g', file: '#thread-image-file', tray: '#thread-tray', ready: (page) => page.locator('#board-new-thread').click() }
+};
+const middle = async (cross) => {
+  await cross.scrollIntoViewIfNeeded();
+  const { x, y, width, height } = await cross.boundingBox();
+  return [x + width / 2, y + height / 2];
+};
+const twice = async (page, { file, tray }, size) => {
+  const shown = () => page.locator(`${tray} img`).evaluateAll((all) => all.map((one) => one.src));
+  const crosses = page.locator(`${tray} button[aria-label^="remove"]`);
+  const press = (at) => (size.phone ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+  await page.setInputFiles(file, pictures(4));
+  await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 4, tray);
+  await calm(page);
+  const was = await shown();
+  const first = await middle(crosses.first());
+  await press(first);
+  await press(first);
+  await wait(700);
+  const now = await shown();
+  expect(now.join() === was.slice(1).join(), `a double click on the first × left ${now.length} of 4 images`);
+  await press(await middle(crosses.first()));
+  await page.waitForFunction((s) => document.querySelectorAll(`${s} img`).length === 2, tray);
+};
+
 const inThread = {
   'an image and a file sit together, stay, and go in one comment': async (page, sent, size) => {
     await page.setInputFiles('#reply-image-file', [pictures(1)[0], NOTES]);
@@ -425,6 +455,16 @@ const JOBS = [
       await page.locator('#reply-attach').waitFor();
       await wait(400);
       await run(page, sent, size);
+    }
+  })),
+  ...Object.entries(TRAYS).map(([place, at]) => ({
+    name: `${place}: a double click on the × takes one image away`,
+    path: at.path,
+    run: async (page, size) => {
+      await at.ready(page, size.phone);
+      await page.locator(at.file).waitFor({ state: 'attached' });
+      await wait(400);
+      await twice(page, at, size);
     }
   }))
 ];
