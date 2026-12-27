@@ -54,6 +54,7 @@
     { "script": "group-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": 150 },
     { "script": "held-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "home-last-copy", "on": "build", "engines": ["chromium", "webkit"], "seconds": 265 },
+    { "script": "late-emotes", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "home-recent", "on": "build", "engines": ["chromium", "webkit"], "seconds": 25 },
     { "script": "home-return", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },

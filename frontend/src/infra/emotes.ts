@@ -60,6 +60,19 @@ const known = new Map<string, Emote | null>();
 const asking = new Set<string>();
 const waiting = new Set<string>();
 const listeners = new Set<() => void>();
+const redraws = new Set<() => void>();
+const missed = new Set<string>();
+const readers = new Map<string, number>();
+const stillRead = () => [...missed].filter((id) => readers.has(id));
+const lookAgain = askAgain(
+  () => {
+    const ids = stillRead();
+    missed.clear();
+    lookAgain.asking();
+    lookAll(ids);
+  },
+  () => stillRead().length > 0
+);
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let version = 0;
 const BATCH = 100;
@@ -79,37 +92,69 @@ export function knownEmote(id: string): Emote | null | undefined {
 
 function want(ids: readonly string[]) {
   let more = false;
-  for (const raw of ids) {
-    const id = raw.toLowerCase();
+  let owed = false;
+  for (const id of ids) {
     if (known.has(id) || asking.has(id) || waiting.has(id)) continue;
+    if (missed.has(id)) {
+      owed = true;
+      continue;
+    }
     waiting.add(id);
     more = true;
   }
-  if (!more || flushTimer) return;
-  flushTimer = setTimeout(flush, 16);
+  if (owed) lookAgain.returned();
+  if (more) flushTimer ??= setTimeout(flush, 16);
 }
 
 function flush() {
   flushTimer = null;
   const all = [...waiting];
   waiting.clear();
-  for (let i = 0; i < all.length; i += BATCH) {
-    const batch = all.slice(i, i + BATCH);
-    for (const id of batch) asking.add(id);
-    api
-      .emotes(batch)
-      .then(
-        (answer) => {
-          learn(answer.emotes);
-          for (const id of batch) if (!known.has(id)) known.set(id, null);
-        },
-        () => undefined
-      )
-      .finally(() => {
-        for (const id of batch) asking.delete(id);
-        changed();
-      });
+  lookAll(all);
+}
+
+function lookAll(ids: readonly string[]) {
+  for (let i = 0; i < ids.length; i += BATCH) void look(ids.slice(i, i + BATCH));
+}
+
+async function look(ids: readonly string[]): Promise<void> {
+  const link = linksOpened;
+  for (const id of ids) asking.add(id);
+  try {
+    const answer = await api.emotes(ids, lookAgain.missing());
+    learn(answer.emotes);
+    for (const id of ids) asking.delete(id);
+    const gone = ids.filter((id) => !known.has(id));
+    for (const id of gone) known.set(id, null);
+    if (gone.length > 0) for (const run of redraws) run();
+    if (missed.size > 0) lookAgain.returned();
+    else lookAgain.stop();
+    changed();
+  } catch (err) {
+    for (const id of ids) asking.delete(id);
+    if (lookAgain.missed(err)) {
+      for (const id of ids) missed.add(id);
+      if (link !== linksOpened) lookAgain.returned();
+    } else if (missed.size === 0) lookAgain.stop();
   }
+}
+
+function readEmotes(raw: readonly string[]): () => void {
+  const ids = raw.map((id) => id.toLowerCase());
+  for (const id of ids) readers.set(id, (readers.get(id) ?? 0) + 1);
+  want(ids);
+  return () => {
+    for (const id of ids) {
+      const left = (readers.get(id) ?? 0) - 1;
+      if (left > 0) readers.set(id, left);
+      else readers.delete(id);
+    }
+  };
+}
+
+export function beforeEmotesGo(run: () => void): () => void {
+  redraws.add(run);
+  return () => void redraws.delete(run);
 }
 
 function subscribe(listener: () => void) {
@@ -120,7 +165,7 @@ function subscribe(listener: () => void) {
 export function useEmotes(ids: readonly string[]): Map<string, Emote | null> {
   useSyncExternalStore(subscribe, () => version);
   const key = ids.join(',');
-  useEffect(() => want(ids), [key]);
+  useEffect(() => readEmotes(ids), [key]);
   const out = new Map<string, Emote | null>();
   for (const id of ids) {
     const at = known.get(id.toLowerCase());
@@ -160,6 +205,7 @@ store.sub(viewerUnsureAtom, () => {
 onEvents((event) => {
   if (event.type !== 'link' || event.phase !== 'open') return;
   linksOpened += 1;
+  lookAgain.returned();
   returned();
 });
 
