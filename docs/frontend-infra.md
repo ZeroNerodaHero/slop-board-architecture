@@ -82,7 +82,9 @@ for the lists of all boards is one ask to `/api/board-threads` and, if that fail
 list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
 Your friend requests (`use-asks.ts`), favorites (`favorites.ts`) and the posts of a thread that are yours
 (`useMine`) come back the same way while you are signed in, and your hidden words and boards
-(`useFilters`) in the round of the boards. Threads that have nothing on the page yet wait there for the
+(`useFilters`) and your own threads (`my-threads.ts`) in the round of the boards. React-query keeps the
+options of a query's last reader, so every reader of a key passes the same function and `meta`: one with
+`skipToken` or without `meta` ends the asks of all. Threads that have nothing on the page yet wait there for the
 words' answer, at most `FILTERS_WAIT_MS` (`afterWords` in `board/data.ts`). A visitor's do not, so an outage costs a signed out page nothing more; they are asked for
 on the next return to the tab. All but the friend requests pass `quietAgain(key)` or `quietly()` on
 instead of `loadOptions(key)`: a repeat is quiet, and a silent first ask gets no second one beside it.

@@ -47,7 +47,7 @@ function useRecentList(): MyThread[] | null {
   const who = useLastWho()
   const shownMe = me === undefined ? who?.name : me
   const { ready } = useEarlyFilters()
-  const boardsAsked = !useQuery({ ...boardsQuery, select: () => null }).isPending
+  const boardsAsked = useQuery({ ...boardsQuery, select: () => null }).isFetched
   const threads = useRecentThreads(boardsAsked)
   const asked = useThreadsAsked()
   if (shownMe === undefined || !ready || (shownMe !== null && threads.length === 0 && !asked)) return null

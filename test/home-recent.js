@@ -320,6 +320,15 @@ const TESTS = {
     await until(late, ({ tiles }) => tiles.length === 6, 'the tiles after a late login');
     expect((await still(late, 'a late login')).some(([, tiles, bones]) => tiles === 0 && bones === 10), 'the room was kept before the login was known');
   },
+  async comesBackAfterAnOutage(browser) {
+    for (const misses of [1, 4]) {
+      let asked = 0;
+      const page = await open(browser, { on: (p) => (p !== '/api/me/threads' ? undefined : (asked += 1) <= misses ? 502 : { opened: [], posted: many(3, (i) => been(i)) }) });
+      const now = await until(page, ({ tiles }) => tiles.length === 3, `the threads after ${misses} failed answers, without a return to the tab`);
+      expect(now.none === null && asked === misses + 1, `${now.none}, asked ${asked} times after ${misses} failed`);
+      await page.context().close();
+    }
+  },
   async asksAfterTheBoards(browser) {
     let answer;
     const held = new Promise((done) => (answer = done));

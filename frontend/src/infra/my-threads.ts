@@ -1,11 +1,13 @@
-import { skipToken, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
-import { request } from '@/infra/api'
-import { accountAtom, meAtom, myIdAtom, onNobody, viewerIs } from '@/infra/atoms/auth-atoms'
+import { request, type RequestOptions } from '@/infra/api'
+import { accountAtom, meAtom, myIdAtom, onNobody, viewerIs, viewerSure } from '@/infra/atoms/auth-atoms'
+import { comesBack, quietAgain } from '@/infra/first-load'
 import { forgetPicture } from '@/infra/kept-pictures'
 import { lastWho } from '@/infra/last-who'
+import { lastLogin } from '@/infra/login-mark'
 import { dropOnSignChange } from '@/infra/private-read'
 import { store } from '@/infra/store'
 
@@ -212,13 +214,17 @@ function join({ opened, posted }: Answer, asked: MyThread[], key: string) {
   write(key, { posted, opened: still })
 }
 
-async function ask(signal: AbortSignal): Promise<null> {
+async function ask(signal: AbortSignal, options: RequestOptions): Promise<null> {
   const key = keyNow()
   const account = store.get(accountAtom)
+  const login = lastLogin()
+  const changed = () => key !== keyNow() || account !== store.get(accountAtom) || login !== lastLogin() || !viewerSure()
   if (!key) return null
+  if (changed()) throw new Error('login changed')
   const asked = keptAt(key).opened
-  const answer = await request<Answer>('GET', `/api/me/threads?opened=${encodeURIComponent(asked.map(placeOf).join())}`, undefined, { signal })
-  if (key === keyNow() && account === store.get(accountAtom)) join(answer, asked, key)
+  const answer = await request<Answer>('GET', `/api/me/threads?opened=${encodeURIComponent(asked.map(placeOf).join())}`, undefined, { signal, ...options })
+  if (changed()) throw new Error('login changed')
+  join(answer, asked, key)
   return null
 }
 
@@ -236,12 +242,16 @@ function subscribe(run: () => void) {
   }
 }
 
+const queryOf = (me: string | null | undefined) => {
+  const queryKey = [QUERY, me ?? '']
+  return { queryKey, queryFn: ({ signal }: { signal: AbortSignal }) => ask(signal, quietAgain(queryKey)), meta: me ? comesBack('board') : undefined }
+}
+
 export function useMyThreads(shown: (one: MyThread) => boolean = anyone, on = true): MyThread[] {
   const me = useAtomValue(meAtom)
   const kept = useSyncExternalStore(subscribe, () => keptAt(keyShown()))
   useQuery({
-    queryKey: [QUERY, me ?? ''],
-    queryFn: ({ signal }) => ask(signal),
+    ...queryOf(me),
     enabled: () => on && viewerIs(me) && (me !== null || kept.opened.length > 0),
     refetchOnMount: 'always',
     refetchOnReconnect: 'always'
@@ -251,6 +261,6 @@ export function useMyThreads(shown: (one: MyThread) => boolean = anyone, on = tr
 
 export function useThreadsAsked(): boolean {
   const me = useAtomValue(meAtom)
-  const { isFetched, fetchStatus } = useQuery({ queryKey: [QUERY, me ?? ''], queryFn: skipToken })
+  const { isFetched, fetchStatus } = useQuery({ ...queryOf(me), enabled: false })
   return isFetched || fetchStatus === 'paused'
 }
