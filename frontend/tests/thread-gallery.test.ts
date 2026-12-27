@@ -82,6 +82,36 @@ test('a page that stands still after the step does not take the tail for a secon
     }
 })
 
+test('a second flick while the page stands still, or just after it wakes, steps again', () => {
+  for (const from of [400, 500, 640, 660, 720]) {
+    const wheel = busyPage([[50, 650]])
+    assert.deepEqual(wheel(FLICK.slice(0, Math.ceil(from / 16)), 16, 0), [1], `the first flick, then one at ${from} ms`)
+    assert.deepEqual(wheel(FLICK, 16, from), [1], `the second flick at ${from} ms`)
+  }
+})
+
+test('the tail of one flick through a long stall is one step', () => {
+  for (const merged of [true, false]) assert.deepEqual(busyPage([[50, 650]])(FLICK, 16, 0, merged), [1])
+})
+
+test('turning back while the page stands still steps back', () => {
+  const wheel = busyPage([[50, 650]])
+  assert.deepEqual(wheel(FLICK.slice(0, 25), 16, 0), [1])
+  assert.deepEqual(wheel(FLICK.map((delta) => -delta), 16, 400), [-1])
+})
+
+test('an event time that is missing or from another clock does not hold the wheel', () => {
+  for (const odd of [0, 1e12]) {
+    const notches = wheelSteps()
+    assert.deepEqual([100, 300, 500, 700].map((at) => notches(100, at, at === 300 ? odd : at)), [1, 1, 1, 1], `one notch at ${odd}`)
+    const all = wheelSteps()
+    assert.deepEqual([100, 300, 500].map((at) => all(100, at, odd)), [1, 1, 1], `every notch at ${odd}`)
+    const flicks = wheelSteps()
+    const flick = (from: number) => FLICK.map((delta, i) => flicks(delta, from + i * 16, i === 3 ? odd : from + i * 16)).filter(Boolean)
+    assert.deepEqual([...flick(100), ...flick(100 + FLICK.length * 16)], [1, 1], `a flick over a tail, its step at ${odd}`)
+  }
+})
+
 test('slow notches on a slow page are still a step each', () => {
   assert.deepEqual(busyPage([[1, 180], [201, 380]])([100, 100, 100], 200, 0), [1, 1, 1])
   assert.deepEqual(busyPage([])([100, 100, 100], 200, 0), [1, 1, 1])
