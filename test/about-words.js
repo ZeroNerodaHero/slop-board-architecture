@@ -2489,6 +2489,14 @@ for (const [what, md, act, box, want, html] of [
       [`a letter typed beside a link with ${what} in its words`, md, ['s'], `sees ${words} now`, md.replace('see', 'sees'), html.replace('see', 'sees')]
     ];
   }),
+  ...[
+    ['bold', '**', 'strong', 'b'],
+    ['struck', '~~', 's', 'Shift+x'],
+    ['italic', '*', 'em', 'i']
+  ].map(([look, mark, tag, key]) => {
+    const site = 'https://x.example/ab';
+    return [`a word made ${look} right behind an address and an address in brackets`, 'see', [` ${site}](${site})`, `ControlOrMeta+${key}`, 'word'], `see ${site}](${site})word`, `see ${site}]([${site})](${site}%29)${mark}word${mark}`, `<p>see <a href="${site}">${site}</a>](<a href="${site}%29">${site})</a><${tag}>word</${tag}></p>`];
+  }),
   ['a link typed with brackets in its words', 'see', [' [see [a] here](https://x.example/ab) now'], 'see [see [a] here](https://x.example/ab) now', 'see [see [a\\] here](https://x.example/ab) now', '<p>see <a href="https://x.example/ab">see [a] here</a> now</p>'],
   ...['see https://x.example/ab\\ now', 'see [https://x.example/ab\\\\](https://x.example/ab/) now'].map((md, i) => [`a letter typed beside a web address that ends in a backslash, save ${i + 2}`, md, ['s'], 'sees https://x.example/ab\\ now', 'sees [https://x.example/ab\\\\](https://x.example/ab/) now', '<p>sees <a href="https://x.example/ab/">https://x.example/ab\\</a> now</p>']),
   ['a file name typed', 'see', [' my_file_name here'], 'see my_file_name here', 'see my_file_name here', '<p>see my_file_name here</p>'],
