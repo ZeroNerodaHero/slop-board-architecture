@@ -115,6 +115,20 @@ const places = (page) =>
       return `${li.querySelector('a')?.id ?? 'create'} ${[x, y, width, height].map(Math.round).join(',')}`;
     })
   );
+const MANY = Array.from({ length: 300 }, (_, i) => `club_${String(i).padStart(3, '0')}`);
+const crowd = () => world({ groups: [...world().groups.slice(0, 3), ...MANY.map((name, i) => groupOf(name, 3000 + i, 900 - i))], trending: ['night_radio'] });
+const cards = (page) => page.locator('[id^="home-group-row-"]').count();
+const pane = (page) => page.evaluate(() => Math.round(document.querySelector('#home-page-2').scrollTop));
+const roll = (page, by) => page.evaluate((step) => document.querySelector('#home-page-2').scrollBy(0, step), by);
+const reach = async (page, name) => {
+  for (let i = 0; i < 80 && !(await page.locator(`#home-group-row-${name}`).count()); i++) {
+    await roll(page, 1200);
+    await wait(60);
+  }
+  await page.locator(`#home-group-row-${name}`).scrollIntoViewIfNeeded();
+  await wait(300);
+};
+const topOf = (page, name) => page.evaluate((at) => Math.round(document.querySelector(`#home-group-row-${at}`)?.getBoundingClientRect().top ?? -1e6), name);
 const shoot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 
 const CASES = {
@@ -323,6 +337,88 @@ const CASES = {
       await shoot(page, `empty-${width}-${shape}-${scheme}-${size}-${browser.engine}`);
       await context.close();
     }
+  },
+  'with 300 groups the home draws at most 60 cards while the tab is not touched': async (browser) => {
+    const { context, page, given } = await visit(browser, crowd(), { path: '/' });
+    await page.locator('#home-groups-yours #home-group-row-night_radio').waitFor({ state: 'attached' });
+    await page.locator('#home-group-row-club_020').waitFor({ state: 'attached' });
+    await wait(1500);
+    expect(given.asked.includes('GET /api/explore'), 'the groups were not asked for');
+    const drawn = await cards(page);
+    expect(drawn <= 60, `${drawn} cards`);
+    await context.close();
+  },
+  'scrolling brings all 300 in their order, without a stop at an end that is none': async (browser) => {
+    const { context, page } = await visit(browser, crowd());
+    await ready(page);
+    let least = Infinity;
+    for (let i = 0; i < 120 && (await discover(page)).length < MANY.length; i++) {
+      await roll(page, 400);
+      least = Math.min(least, await page.evaluate(() => ((el) => el.scrollHeight - el.scrollTop - el.clientHeight)(document.querySelector('#home-page-2'))));
+      await wait(40);
+    }
+    same(await discover(page), MANY, 'discover');
+    expect(least > 0, 'the list ended before its last group');
+    await context.close();
+  },
+  'far down the list the place is kept: another tab, a group and back, and a reload': async (browser) => {
+    const { context, page } = await visit(browser, crowd());
+    await ready(page);
+    await reach(page, 'club_230');
+    const was = [await pane(page), await topOf(page, 'club_230')];
+    expect(was[0] > 20_000, `only ${was[0]} down`);
+    const now = async () => [await pane(page), await topOf(page, 'club_230')];
+    await page.locator('#home-tab-0').tap();
+    await wait(600);
+    await page.locator('#home-tab-2').tap();
+    await wait(600);
+    same(await now(), was, 'after another tab');
+    await page.evaluate(() => {
+      window.__places = [];
+      const look = () => {
+        const el = document.querySelector('#home-page-2');
+        if (el && location.pathname === '/') window.__places.push(Math.round(el.scrollTop));
+        else window.__places.length = 0;
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    await page.locator('#home-group-row-club_230').click();
+    await page.waitForURL(/\/groups\/club_230/);
+    await page.goBack();
+    await page.locator('#home-group-row-club_230').waitFor();
+    await wait(600);
+    same(await now(), was, 'after a group and back');
+    same([...new Set(await page.evaluate(() => window.__places))], [was[0]], 'the places on the way back');
+    await page.reload();
+    await page.locator('#home-group-row-club_230').waitFor();
+    await comes(now, was, 'after a reload');
+    await context.close();
+  },
+  'a public group you leave is in its place far down the list at once, an adult or private one never': async (browser) => {
+    const given = crowd();
+    given.groups.push(groupOf('far_away', 2201, 701, { mine: true }), groupOf('grown_up', 2202, 699, { mine: true, adult: true }), groupOf('own_room', 2203, 697, { mine: true, public: false }));
+    const { context, page } = await visit(browser, given);
+    await ready(page);
+    given.held = 5000;
+    for (const name of ['far_away', 'grown_up', 'own_room']) {
+      const group = given.groups.find((one) => one.name === name);
+      Object.assign(group, { mine: false, members: group.members - 1 });
+      for (const ws of given.links) ws.send(JSON.stringify({ type: 'group', group: name, what: 'left', who: 'ann', by: 'leave', members: group.members }));
+      await page.locator(`#home-groups-yours #home-group-row-${name}`).waitFor({ state: 'detached', timeout: 1000 });
+    }
+    given.groups = given.groups.filter((group) => group.name !== 'grown_up');
+    const check = async (what) => {
+      await reach(page, 'club_240');
+      const list = await discover(page);
+      const at = list.indexOf('far_away');
+      expect(at > 195 && at < 205, `${what}: far_away is at ${at}`);
+      expect(!list.includes('grown_up') && !list.includes('own_room'), `${what}: a hidden group is in discover`);
+    };
+    await check('at once');
+    await wait(5000);
+    await check('after the answer');
+    await context.close();
   },
   'nothing to discover is one line, and at the limit the tile says so': async (browser) => {
     const { context, page } = await visit(browser, world({ groups: world().groups.slice(0, 1), trending: ['night_radio'], cap: 1 }));

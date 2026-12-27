@@ -1,11 +1,12 @@
 import { RiAddLine, RiGlobalLine, RiLockLine } from '@remixicon/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAtom, useAtomValue } from 'jotai'
-import { type ReactNode, type RefObject, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, type Ref, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { EmptyBand } from '@/app/explore/EmptyBand'
 import { EXPLORE, type Held, type Listed, type Row, useGroupLists } from '@/app/home/group-lists'
+import { keptTop } from '@/app/home/kept-top'
 import { Failed } from '@/app/home/phone-lists'
 import { type Explore, groupBanner, groupWords, type Trending } from '@/infra/api'
 import { authDialogAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
@@ -37,6 +38,8 @@ const FRAME = 'rounded-card border border-t-[3px] border-secondaryStroke bg-back
 const BLOCK = 'block rounded-control bg-backgroundTertiary'
 const BONES = 4
 const EAGER = 6
+const STEP = 40
+const LOWEST_ROW = 200
 
 const MakeGroup = lazyPart(
   () => import('@/shared-components/MakeGroupDialog').then((m) => ({ default: m.MakeGroupDialog })),
@@ -62,6 +65,19 @@ function useSeen(box: RefObject<HTMLElement | null>, letGo: (none: null) => void
     return () => watch.disconnect()
   }, [box, letGo])
   return seen
+}
+
+function useRoom(top: number) {
+  const [room, setRoom] = useState(() => STEP + 2 * Math.ceil(top / LOWEST_ROW))
+  const last = useCallback((el: HTMLLIElement) => {
+    const watch = new IntersectionObserver((all) => all.some((one) => one.isIntersecting) && setRoom((was) => was + STEP), {
+      root: el.closest('[role="tabpanel"]'),
+      rootMargin: '0px 0px 200% 0px'
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  return { room, last }
 }
 
 const ignore = () => undefined
@@ -141,7 +157,7 @@ function JoinButton({ group, title, onJoin }: { group: Listed; title: string; on
   )
 }
 
-function GroupCard({ group, rank, eager, shown, onJoin }: Row & { eager: boolean; shown: boolean; onJoin?: (name: string) => void }) {
+function GroupCard({ ref, group, rank, eager, shown, onJoin }: Row & { ref?: Ref<HTMLLIElement>; eager: boolean; shown: boolean; onJoin?: (name: string) => void }) {
   const { title, tag } = groupWords(group)
   const banner = groupBanner(group.name, group.banner, 'wide')
   const [broken, setBroken] = useState('')
@@ -152,7 +168,7 @@ function GroupCard({ group, rank, eager, shown, onJoin }: Row & { eager: boolean
   const label = [`${title}${tag ? ` #${tag}` : ''}`, rank && `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', kind, group.about]
   const ink = { color: `color-mix(in oklab, ${group.color} ${share}%, rgb(var(--text-primary)))` }
   return (
-    <li className={cn(FRAME, 'flex min-w-0 flex-col p-[3px]')} style={{ borderTopColor: group.color }}>
+    <li ref={ref} className={cn(FRAME, 'flex min-w-0 flex-col p-[3px]')} style={{ borderTopColor: group.color }}>
       <Link
         id={`home-group-row-${group.name}`}
         to={groupPath(group.name)}
@@ -299,7 +315,7 @@ function useMakeGroup({ sure, full }: { sure: boolean; full: boolean }, onLateEr
   }
 }
 
-export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhoneGroups>) {
+export function PhoneGroups({ groups, failed, retry, restore }: ReturnType<typeof usePhoneGroups> & { restore: boolean }) {
   const [joinError, setJoinError] = useAtom(joinErrorAtom)
   useEffect(() => () => setJoinError(''), [setJoinError])
   const box = useRef<HTMLDivElement>(null)
@@ -308,9 +324,12 @@ export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhon
   const shown = useSeen(box, setHeld)
   const lists = useGroupLists({ trending: groups, trendingFailed: failed, seen: shown, held })
   const { yours, discover } = lists
+  const { room, last } = useRoom(restore ? keptTop('groups') : 0)
   const make = useMakeGroup({ sure: lists.sure, full: !!lists.full }, setJoinError)
   const cards = (rows: Row[], onJoin?: (name: string) => void) =>
-    rows.map(({ group, rank }, at) => <GroupCard key={group.name} group={group} rank={rank} eager={at < EAGER} shown={shown} onJoin={onJoin} />)
+    rows.map(({ group, rank }, at) => (
+      <GroupCard key={group.name} ref={onJoin && at === room - 1 && discover.length > room ? last : undefined} group={group} rank={rank} eager={at < EAGER} shown={shown} onJoin={onJoin} />
+    ))
   return (
     <div ref={box} className="pt-2.5">
       <Part id="home-groups-yours-title" title="yours">
@@ -346,7 +365,7 @@ export function PhoneGroups({ groups, failed, retry }: ReturnType<typeof usePhon
           />
         ) : discover.length > 0 ? (
           <ul id="home-groups-list" aria-labelledby="home-groups-discover-title" className={DECK}>
-            {cards(discover, (name) => setHeld(lists.hold(name)))}
+            {cards(discover.slice(0, room), (name) => setHeld(lists.hold(name)))}
           </ul>
         ) : (
           <EmptyBand id="home-groups-empty" centered line="no more groups yet" />
