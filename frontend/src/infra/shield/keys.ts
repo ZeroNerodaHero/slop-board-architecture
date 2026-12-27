@@ -122,11 +122,18 @@ export const webCryptoSupport = (): Promise<Support> => {
   return support;
 };
 
+const importJwk = (crv: 'X25519' | 'Ed25519', secret: Uint8Array, pub: Uint8Array, usages: KeyUsage[]): Promise<CryptoKey> =>
+  crypto.subtle.importKey('jwk', { kty: 'OKP', crv, d: b64u.encode(secret), x: b64u.encode(pub) }, { name: crv }, false, usages);
+
 export const importX25519 = (xsk: Uint8Array): Promise<CryptoKey> =>
-  crypto.subtle.importKey('pkcs8', cat(PKCS8_X25519, xsk), { name: 'X25519' }, false, ['deriveBits']);
+  crypto.subtle
+    .importKey('pkcs8', cat(PKCS8_X25519, xsk), { name: 'X25519' }, false, ['deriveBits'])
+    .catch(() => importJwk('X25519', xsk, x25519.getPublicKey(xsk), ['deriveBits']));
 
 export const importEd25519 = (edSeed: Uint8Array): Promise<CryptoKey> =>
-  crypto.subtle.importKey('pkcs8', cat(PKCS8_ED25519, edSeed), { name: 'Ed25519' }, false, ['sign']);
+  crypto.subtle
+    .importKey('pkcs8', cat(PKCS8_ED25519, edSeed), { name: 'Ed25519' }, false, ['sign'])
+    .catch(() => importJwk('Ed25519', edSeed, ed25519.getPublicKey(edSeed), ['sign']));
 
 export const importAesGcm = (raw: Uint8Array, usages: KeyUsage[] = ['encrypt', 'decrypt']): Promise<CryptoKey> =>
   crypto.subtle.importKey('raw', raw as Bytes, { name: 'AES-GCM' }, false, usages);
