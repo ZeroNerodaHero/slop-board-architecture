@@ -33,10 +33,11 @@ const corrected = (el: Corrected): number => el.corrected ?? 0;
 
 const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
 
-export function correct(el: Corrected, by: number): void {
+export function correct(el: Corrected, by: number): boolean {
   const was = el.scrollTop;
   el.scrollTop += by;
   el.corrected = corrected(el) + el.scrollTop - was;
+  return el.scrollTop !== was;
 }
 
 export function backTo(el: HTMLElement, place: Place): void {
@@ -49,7 +50,7 @@ export function backTo(el: HTMLElement, place: Place): void {
   }
 }
 
-export type Resized = { place: Place; scroll: number; at: number };
+export type Resized = { place: Place; scroll: number };
 
 const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
 
@@ -61,13 +62,15 @@ export function offPlace(el: HTMLElement, { place, scroll }: Resized): number | 
   return null;
 }
 
-export const resizedNow = (el: HTMLElement, off = 0): Resized => ({ place: placeIn(el, off), scroll: byReader(el), at: performance.now() });
+export const resizedNow = (el: HTMLElement, off = 0): Resized => ({ place: placeIn(el, off), scroll: byReader(el) });
 
 const RESIZED_FRAMES = 6;
+const MOST_RESIZED_FRAMES = 30;
 
 export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void): () => void {
   let frame = 0;
   let left = RESIZED_FRAMES;
+  let most = MOST_RESIZED_FRAMES;
   const slip = () => {
     const off = offPlace(el, was);
     return off === null ? 0 : off - liftOf(list);
@@ -79,8 +82,8 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
     frame = requestAnimationFrame(() => {
       const off = slip();
       list.style.transform = '';
-      if (Math.abs(off) > 0.5) correct(el, off);
-      if (--left > 0) beforePaint.observe(list);
+      if (Math.abs(off) > 0.5 && correct(el, off)) left = Math.max(left, 2);
+      if (--left > 0 && --most > 0) beforePaint.observe(list);
       else done();
     });
   });
