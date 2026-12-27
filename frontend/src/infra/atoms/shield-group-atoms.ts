@@ -131,11 +131,7 @@ function hooksFor(group: string): SealHooks {
       groupCrypto()
         .then((m) => m.send(group, channel, text, reply, taken, key, as))
         .catch((err: unknown) => messageOf(err)),
-    older: async (channel, before) => {
-      const page = pageOf(await groupApi.lines(group, channel, { before, limit: PAGE }));
-      void openLines(group, page.lines, true);
-      return page;
-    },
+    older: (channel, before) => groupApi.lines(group, channel, { before, limit: PAGE }).then(pageOf),
     newest: (channel) => groupApi.lines(group, channel, { limit: PAGE }).then(pageOf),
     newer: (channel, after) => groupApi.lines(group, channel, { after, limit: PAGE }).then((page) => pageOf(page).lines),
     around: (channel, id) => groupApi.lines(group, channel, { around: id, limit: PAGE }).then(pageOf),

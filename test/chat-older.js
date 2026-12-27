@@ -17,6 +17,7 @@ const HASTY_MS = [150, 5];
 const OPEN_MS = 120000;
 const BUSY_MS = 400;
 const EDGE_PX = 6;
+const OLDER_AT_PX = 900;
 const HELD_MS = 70;
 const SLOWED = 6;
 const TICK_LOST = process.env.WEBKIT ? 24 : 16;
@@ -399,6 +400,16 @@ async function settled(page) {
   await comeToRest(page);
   await page.waitForFunction(() => !parseFloat(document.querySelector('#chat-lines [data-testid="virtuoso-item-list"]').style.marginTop));
   await comeToRest(page);
+}
+
+async function clearOfTheEdge(page) {
+  for (let turn = 0; turn < 8; turn++) {
+    const near = (await look(page)).rows.find(({ top }) => Math.abs(top) <= EDGE_PX);
+    if (!near) return;
+    await wheel(page, near.top - EDGE_PX - 3);
+    await settled(page);
+  }
+  throw new Error('a line still starts at the top edge');
 }
 
 async function landsInTurn(page, change) {
@@ -1026,6 +1037,27 @@ const LONG = {
       most = Math.max(most, Math.abs((await topOf(page, read)) - at), mostMoved(tops.slice(-30), at));
     }
     return stood(most);
+  },
+  'an older page that lands with no new line drawn above does not move the line being read': async ({ page, net }) => {
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    const asked = net.older.length;
+    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+    await settled(page);
+    const { first } = await heldBy(page);
+    await wheel(page, OLDER_AT_PX + 12 - (await look(page)).top);
+    await settled(page);
+    const now = await look(page);
+    expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+    const { read, at } = await lineInView(page);
+    await page.exposeFunction('landsToo', () => {
+      open();
+      return olderThan(page, first);
+    });
+    const { tops } = await lands(page, read, [[{ type: 'none' }]], 30, 60);
+    net.gate = null;
+    expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
+    return stood(mostMoved(tops, at));
   },
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
@@ -1877,6 +1909,7 @@ const SEALED = {
   'encrypted lines with link previews that open above the line being read do not move it': async ({ page, phrase }) => {
     await wheelUntil(page, atLine(page, 150));
     await settled(page);
+    await clearOfTheEdge(page);
     const { read, above, at } = await readLine(page);
     await page.exposeFunction('landsToo', () => unlocks(page, phrase));
     const { tops, heights } = await lands(page, read, [[{ type: 'none', id: above.findLast((id) => numberOf(id) % 3 === 0) }]]);

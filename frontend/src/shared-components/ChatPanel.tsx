@@ -80,9 +80,9 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, keepResized, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
-import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -559,6 +559,9 @@ const NEWER_PX = 1500;
 const NEWER_AGAIN_MS = 3100;
 const AIM_MS = 1300;
 const OVERWRITES_TURNS = /WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent);
+const TURN_ROOM_PX = 300;
+const LAND_LATE_MS = 2000;
+const LOOK_MS = 16;
 const STALL_MS = 100;
 const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
@@ -569,6 +572,17 @@ const MOSTLY = 0.9;
 const HANDS = ['wheel', 'touchstart', 'pointerdown'] as const;
 const TYPING = ['keydown', 'input'] as const;
 const ROWS = '[data-testid="virtuoso-item-list"]';
+
+const turnsFree = (el: HTMLElement): boolean => OVERWRITES_TURNS && el.scrollTop >= TURN_ROOM_PX && turning(el);
+
+function turnEnds(el: HTMLElement | null): Promise<void> | null {
+  if (!el || !turnsFree(el)) return null;
+  const until = performance.now() + LAND_LATE_MS;
+  return new Promise((done) => {
+    const look = () => (el.isConnected && turnsFree(el) && performance.now() < until ? setTimeout(look, LOOK_MS) : done());
+    look();
+  });
+}
 
 interface RowCtx {
   room: ChatRoom;
@@ -1014,11 +1028,16 @@ const ChatLog = memo(function ChatLog({
         room.setFollowing(false);
       };
       let stall = { top: -1, at: 0 };
+      let freeing: ReturnType<typeof setTimeout> | null = null;
       const unstall = (e: WheelEvent) => {
         if (e.deltaY >= 0 || e.ctrlKey || el.scrollTop <= 0) return;
         const now = performance.now();
         if (el.scrollTop !== stall.top) stall = { top: el.scrollTop, at: now };
-        else if (now - stall.at > STALL_MS) el.scrollTop -= 1;
+        else if (now - stall.at > STALL_MS && !freeing)
+          freeing = setTimeout(() => {
+            freeing = null;
+            if (el.scrollTop === stall.top && el.scrollTop > 0) el.scrollTop -= 1;
+          }, STALL_MS);
       };
       let held = true;
       let holdFrame = 0;
@@ -1099,6 +1118,7 @@ const ChatLog = memo(function ChatLog({
         for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
         cancelAnimationFrame(opening);
+        if (freeing) clearTimeout(freeing);
         el.removeEventListener('wheel', saveTurn, { capture: true });
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', turnBack);
@@ -1256,7 +1276,7 @@ const ChatLog = memo(function ChatLog({
     if (!el || !list) return;
     unshift.current?.stop();
     holding.current?.stop();
-    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null)) };
+    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el)) };
   }, []);
 
   const dropHeld = useCallback(() => {
@@ -1278,15 +1298,21 @@ const ChatLog = memo(function ChatLog({
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
-    const at = () => row.getBoundingClientRect().top;
+    const shown = () => row.getBoundingClientRect().top;
+    const at = () => shown() - liftOf(list);
     let was = at();
     let last = was;
     let top = el.scrollTop;
-    const spaceAbove = () => (parseFloat(list.style.paddingTop) || 0) + (parseFloat(list.style.marginTop) || 0);
+    const margin = () => parseFloat(list.style.marginTop) || 0;
+    const spaceAbove = () => (parseFloat(list.style.paddingTop) || 0) + margin();
     let above = spaceAbove();
+    const before = margin();
     const head = list.firstElementChild;
+    const numberOf = (one: Element | null) => one?.getAttribute('data-index');
+    const number = numberOf(head);
+    const landed = () => list.firstElementChild !== head || numberOf(head) !== number;
     const follow = () => {
-      if (!row.isConnected || list.firstElementChild !== head) return;
+      if (!row.isConnected || landed()) return;
       const now = at();
       const space = spaceAbove();
       const by = el.scrollTop - top - (space - above);
@@ -1298,7 +1324,12 @@ const ChatLog = memo(function ChatLog({
     let frame = 0;
     let put = false;
     const seen = new ResizeObserver(() => {
-      if (list.firstElementChild === head) return;
+      if (!landed()) {
+        const early = row.isConnected ? at() - was : 0;
+        const holds = Math.abs(early) > 0.5 && Math.abs(early) < (margin() - before) / 2;
+        list.style.transform = holds ? `translateY(${-early}px)` : '';
+        return;
+      }
       drawn.disconnect();
       seen.disconnect();
       cancelAnimationFrame(frame);
@@ -1312,18 +1343,19 @@ const ChatLog = memo(function ChatLog({
     });
     seen.observe(list);
     const drawn = new MutationObserver(() => {
-      if (list.firstElementChild === head) return;
+      if (!landed()) return;
       drawn.disconnect();
       seen.unobserve(list);
       seen.observe(list);
     });
-    drawn.observe(list, { childList: true });
+    drawn.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-index'] });
     const giveUp = (left: number) => {
       frame = requestAnimationFrame(() => {
         if (left > 0) return giveUp(left - 1);
         put = true;
         drawn.disconnect();
         seen.disconnect();
+        list.style.transform = '';
       });
     };
     giveUp(5);
@@ -1339,7 +1371,7 @@ const ChatLog = memo(function ChatLog({
     const off = () => {
       if (put || !row.isConnected) return 0;
       follow();
-      return at() - was;
+      return shown() - was;
     };
     const own = { off, stop };
     unshift.current = own;
@@ -1387,6 +1419,7 @@ const ChatLog = memo(function ChatLog({
     let left = CUT_FRAMES;
     let frame = 0;
     const beforePaint = new ResizeObserver(() => {
+      if (holding.current) return stop();
       if (!following.current && !aim.current && !handOn(el)) backTo(el, place);
     });
     const watch = () => {
@@ -1395,11 +1428,12 @@ const ChatLog = memo(function ChatLog({
       beforePaint.observe(list);
       frame = requestAnimationFrame(watch);
     };
-    watch();
-    return () => {
+    const stop = () => {
       beforePaint.disconnect();
       cancelAnimationFrame(frame);
     };
+    watch();
+    return stop;
   }, [pre]);
 
   const wasAway = useRef(away);
@@ -1419,7 +1453,7 @@ const ChatLog = memo(function ChatLog({
 
   useEffect(() => {
     const is = (hand: (el: HTMLElement) => boolean) => () => !!scroller.current && hand(scroller.current);
-    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), seen: () => seenRows(scroller.current), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
+    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), rests: () => (touch ? null : turnEnds(scroller.current)), seen: () => seenRows(scroller.current), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
   }, [room, touch]);
 
   const channel = useAtomValue(room.channelAtom);

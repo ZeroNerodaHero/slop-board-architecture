@@ -414,7 +414,8 @@ test('group: older shielded lines leave out one deleted on the way', async () =>
       asks.push('older')
       await gate
       return { lines: [line(1), line(2), line(3)], next: null }
-    }
+    },
+    open: () => undefined
   } as never
   chat.putSealed('talk', [line(4), line(5)], 's4')
   await during(

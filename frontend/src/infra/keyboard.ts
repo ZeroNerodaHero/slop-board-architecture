@@ -307,16 +307,17 @@ export function keepFocus(e: ReactPointerEvent) {
   if (e.pointerType !== 'mouse' && typedIn(document.activeElement)) e.preventDefault();
 }
 
-const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; scrolled: number; follows: () => boolean }>();
+const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; at: number; moved: number; turned: number; scrolled: number; follows: () => boolean }>();
 const HAND_MS = 600;
 const STILL_MS = 200;
+const TURN_MS = 800;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
 export const MEDIA_SIZED = 'chat-media-sized';
 
 export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () => void {
-  const hand = { touching: false, finger: false, at: -HAND_MS, moved: -HAND_MS, scrolled: -STILL_MS, follows: () => follows() && !left() };
+  const hand = { touching: false, finger: false, at: -HAND_MS, moved: -HAND_MS, turned: -TURN_MS, scrolled: -STILL_MS, follows: () => follows() && !left() };
   handled.set(el, hand);
   let byHand = false;
   let last = el.scrollTop;
@@ -359,6 +360,7 @@ export function watchScrollIntent(el: HTMLElement, follows: () => boolean): () =
   };
   const wheel = (e: WheelEvent) => {
     moves();
+    hand.turned = performance.now();
     if (e.deltaY < 0) hand.at = performance.now();
   };
   const key = (e: KeyboardEvent) => {
@@ -404,6 +406,11 @@ export function handOn(el: HTMLElement): boolean {
 export function glidesOn(el: HTMLElement): boolean {
   const hand = handled.get(el);
   return !!hand && performance.now() - hand.scrolled < STILL_MS;
+}
+
+export function turning(el: HTMLElement): boolean {
+  const hand = handled.get(el);
+  return !!hand && performance.now() - hand.turned < TURN_MS;
 }
 
 export function pressing(el: HTMLElement): boolean {

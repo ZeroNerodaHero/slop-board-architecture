@@ -257,6 +257,7 @@ export interface ShownList {
   glides: () => boolean;
   seen: () => Seen | null;
   draws?: (id: string) => boolean;
+  rests?: () => Promise<void> | null;
   touch: boolean;
 }
 
@@ -2553,13 +2554,16 @@ export class ChatRoom {
     try {
       if (cursor && this.seal) {
         const page = await this.seal.older(this.channel, cursor);
+        await this.list.rests?.();
         if (!same() || this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
         this.sealNext.set(this.channel, page.next);
         this.putAbove(late.redo(page.lines, this.channel));
+        this.seal?.open(page.lines);
         return;
       }
       const { checks } = this;
       const lines = await chatGet(edge.id ? `/chat/${chatPath(name)}/before?id=${encodeURIComponent(edge.id)}` : latestPath(name));
+      await this.list.rests?.();
       if (!same() || this.httpRoom() !== name) return;
       if (oldestOf(store.get(this.linesAtom)) !== edge.id || this.sealNext.get(this.channel)) return;
       const have = new Set(store.get(this.linesAtom).map((l) => l.id));
