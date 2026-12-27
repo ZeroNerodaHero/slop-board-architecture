@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+
+await import('./alias.ts');
+
+const SHEET = 'about-status-notice';
+const nothing = () => undefined;
+class Box {
+  id = SHEET;
+}
+const nodeOf = (name: string): Record<string, unknown> =>
+  Object.assign(new Box(), {
+    nodeType: 1,
+    nodeName: name.toUpperCase(),
+    tagName: name.toUpperCase(),
+    namespaceURI: 'http://www.w3.org/1999/xhtml',
+    ownerDocument: page,
+    ...Object.fromEntries(['addEventListener', 'removeEventListener', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing]))
+  });
+const page: Record<string, unknown> = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null };
+Object.assign(page, { documentElement: nodeOf('html'), body: nodeOf('body') });
+
+const heard = new EventTarget();
+const removeHeard = heard.removeEventListener.bind(heard);
+Object.assign(globalThis, {
+  window: globalThis,
+  document: page,
+  Element: Box,
+  HTMLElement: Box,
+  HTMLIFrameElement: class {},
+  matchMedia: () => ({ matches: true, addEventListener: nothing, removeEventListener: nothing }),
+  addEventListener: heard.addEventListener.bind(heard),
+  removeEventListener: (type: string, listener: () => void, how?: boolean) => removeHeard(type, listener, how ? { capture: true } : undefined)
+});
+
+const { createElement } = await import('react');
+const { flushSync } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+const { SAME_PRESS_MS } = await import('../src/infra/press-row.ts');
+const { useUnreadSheet } = await import('../src/shared-components/about/useUnreadSheet.ts');
+
+let now = 0;
+let keeps: ReturnType<typeof useUnreadSheet>;
+let root: ReturnType<typeof createRoot>;
+type Take = (hook: typeof keeps) => void;
+function Sheet({ up, take }: { up: boolean; take: Take }) {
+  take(useUnreadSheet(SHEET, true, up));
+  return null;
+}
+const take: Take = (hook) => void (keeps = hook);
+const draw = (up: boolean) => flushSync(() => root.render(createElement(Sheet, { up, take })));
+const tell = (type: string, about: object = {}) => {
+  const e = Object.assign(new Event(type, { cancelable: true }), about);
+  Object.defineProperty(e, 'target', { value: new Box() });
+  heard.dispatchEvent(e);
+  return e.defaultPrevented;
+};
+const down = () => tell('pointerdown', { clientX: 190, clientY: 90 });
+const enter = () => tell('keydown', { key: 'Enter', repeat: false });
+const ignoredTap = () => {
+  now += 100;
+  down();
+  assert.equal(keeps('press'), true, 'the tap is ignored');
+};
+
+beforeEach(() => {
+  now = 1000;
+  mock.method(performance, 'now', () => now);
+  root = createRoot(nodeOf('div') as unknown as Element);
+  draw(false);
+  draw(true);
+});
+afterEach(() => {
+  flushSync(() => root.unmount());
+  mock.restoreAll();
+});
+
+test('an ignored tap leaves the focus on the sheet, a tap that counts does not hold it', () => {
+  ignoredTap();
+  assert.equal(tell('mousedown'), true);
+  tell('click');
+  now += SAME_PRESS_MS + 1;
+  down();
+  assert.equal(tell('mousedown'), false);
+});
+
+for (const end of ['click', 'pointercancel']) {
+  test(`enter on ok counts after an ignored tap that ended in a ${end}`, () => {
+    ignoredTap();
+    tell(end);
+    now += SAME_PRESS_MS + 1;
+    assert.equal(enter(), false);
+    assert.equal(keeps('press'), false);
+  });
+}
