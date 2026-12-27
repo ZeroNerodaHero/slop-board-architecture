@@ -35,3 +35,9 @@ test('reading someone about page does not load the about editor', () => {
   assert.match(source('shared-components/about/editor-part.ts'), /const loadEditor = \(\) => import\('@\/shared-components\/about\/AboutEditor'\)/);
   assert.match(about, /<Suspense fallback=\{<EditorLoading /);
 });
+
+test('a friend added on any page does not pull the site search into every page', () => {
+  assert.doesNotMatch(source('infra/atoms/follow-atoms.ts'), /infra\/site-search'/);
+  assert.match(source('infra/atoms/follow-atoms.ts'), /import \{ markFoundPerson \} from '@\/infra\/found-marks'/);
+  assert.doesNotMatch(source('infra/found-marks.ts'), /import (?!type )[^;]*infra\/site-search'/);
+});
