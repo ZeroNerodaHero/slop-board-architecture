@@ -166,15 +166,15 @@ const EVERY_CHANNEL = '*';
 export const chatChannelAtom = atom('');
 export const chatShownAtom = atom('');
 
-let shownLines: Lines = () => null;
+let shownLines: Lines | undefined;
 
-export function chatShown(server: string, lines: Lines = () => null): () => void {
+export function chatShown(server: string, lines?: Lines): () => void {
   shownLines = lines;
   store.set(chatShownAtom, server);
   return () => store.set(chatShownAtom, '');
 }
 
-export const chatCovered = () => linesCovered(shownLines);
+export const chatCovered = () => shownLines !== undefined && linesCovered(shownLines, store.get(chatChannelAtom));
 
 export const CHAT_TIER = { burst: 3, window: 10_000, words: '3 lines in 10 seconds' };
 

@@ -28,8 +28,10 @@ function onScreen(el: HTMLElement): { -readonly [side in keyof Box]: number } | 
   return seen.right > seen.left && seen.bottom > seen.top ? seen : null;
 }
 
+const lastRow = (lines: HTMLElement): Element | undefined => [...lines.querySelectorAll('[data-id]')].at(-1);
+
 function newestRow(lines: HTMLElement): Box | null {
-  const row = [...lines.querySelectorAll('[data-id]')].at(-1)?.getBoundingClientRect();
+  const row = lastRow(lines)?.getBoundingClientRect();
   const { top, bottom } = lines.getBoundingClientRect();
   if (!row || row.bottom <= top) return null;
   const up = row.top < bottom ? 0 : row.bottom - bottom;
@@ -37,6 +39,12 @@ function newestRow(lines: HTMLElement): Box | null {
 }
 
 const hidden = (el: Element) => getComputedStyle(el).visibility !== 'visible';
+
+function notDrawn(lines: HTMLElement | null, channel: string): boolean {
+  if (lines?.dataset.channel !== channel) return true;
+  const row = lastRow(lines);
+  return row ? hidden(row) : !lines.querySelector('[data-no-lines]');
+}
 
 function layer(el: Element): number {
   let z = 0;
@@ -53,8 +61,9 @@ function above(cover: Element, lines: Element): boolean {
   return by > 0 || (by === 0 && (lines.compareDocumentPosition(cover) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
 }
 
-export function linesCovered(lines: Lines): boolean {
+export function linesCovered(lines: Lines, channel?: string): boolean {
   const el = lines();
+  if (channel !== undefined && notDrawn(el, channel)) return true;
   if (!el) return false;
   if (belowPage(el)) return true;
   const box = onScreen(el);
