@@ -61,6 +61,11 @@ test('a bare news address keeps the bracket behind it when a word follows', () =
   assert.equal(siteMarkdownToHtml(`(${words}`), `<p>(<a href="${words}">${words}</a></p>`)
 })
 
+test('a bare news address keeps a closing sign that an about page leaves out', () => {
+  assert.equal(siteMarkdownToHtml('[https://x.example/ab]'), '<p>[<a href="https://x.example/ab]">https://x.example/ab]</a></p>')
+  assert.equal(markdownToHtml('[https://x.example/ab]'), '<p>[<a href="https://x.example/ab">https://x.example/ab</a>]</p>')
+})
+
 test('about pages keep their own marks', () => {
   assert.equal(markdownToHtml('3. a'), '<ol><li>a</li></ol>')
   assert.equal(markdownToHtml('`x` [here](/board/tech)'), '<p>`x` here</p>')

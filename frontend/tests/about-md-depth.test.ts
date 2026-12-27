@@ -44,7 +44,7 @@ test('a hostile text is fast', () => {
 
 test('any two signs are read in one pass', () => {
   const long = (unit: string) => unit.repeat(Math.floor(20_000 / unit.length));
-  const signs = ['[', '](', '(', '&', '*', '.', ' ', 'http://'];
+  const signs = ['[', '](', '(', '&', '*', '.', ' ', 'http://', ']', '“', '”'];
   const quick = (md: string) => {
     const start = performance.now();
     markdownToHtml(md);

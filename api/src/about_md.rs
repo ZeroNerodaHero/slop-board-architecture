@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::about_files::{cut_to, http_url, sanitized, Cleaned, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
@@ -188,6 +190,8 @@ fn push_href(out: &mut String, href: &str) {
 const PUNCT: &str = "\\`*_{}[]()#+-.!~>|<&\"'";
 
 const DEPTH_MAX: usize = 32;
+const PAIRS_MAX: usize = 4;
+const LINK_MAX: usize = 500;
 const LINK_BYTES_MAX: usize = 2000;
 const NONE: u32 = u32::MAX;
 
@@ -227,22 +231,26 @@ fn brace_spots(s: &str) -> Spots {
     })
 }
 
+fn pair_spots(s: &str) -> Spots {
+    spots(s, |bytes, i, next| match bytes[i] {
+        b')' => i as u32,
+        0..=b' ' => NONE,
+        b'(' if next[i + 1] == NONE => NONE,
+        b'(' => next[next[i + 1] as usize + 1],
+        _ => next[i + 1],
+    })
+}
+
 pub(crate) struct LinkEnds {
     first: Spots,
-    pair: Spots,
+    pair: OnceCell<Spots>,
 }
 
 impl LinkEnds {
     pub(crate) fn new(s: &str) -> Self {
         LinkEnds {
             first: spots(s, |bytes, i, next| if bytes[i] == b')' { i as u32 } else { next[i + 1] }),
-            pair: spots(s, |bytes, i, next| match bytes[i] {
-                b')' => i as u32,
-                0..=b' ' => NONE,
-                b'(' if next[i + 1] == NONE => NONE,
-                b'(' => next[next[i + 1] as usize + 1],
-                _ => next[i + 1],
-            }),
+            pair: OnceCell::new(),
         }
     }
 
@@ -250,7 +258,7 @@ impl LinkEnds {
         let first = at(&self.first, from)?;
         let mut end = first;
         for _ in s[from..first].matches('(') {
-            match at(&self.pair, end + 1) {
+            match at(self.pair.get_or_init(|| pair_spots(s)), end + 1) {
                 Some(next) => end = next,
                 None => return Some(first),
             }
@@ -280,11 +288,12 @@ struct Scan<'a> {
     marks: [Option<Spots>; 4],
     stars: [Option<Spots>; 2],
     brace: Option<Spots>,
-    ends: Option<LinkEnds>,
-    addresses: Option<Spots>,
-    before: usize,
-    opened: Option<Spots>,
+    ends: OnceCell<LinkEnds>,
+    addresses: OnceCell<Spots>,
+    outer: Option<(&'a Scan<'a>, usize)>,
+    opened: [OnceCell<Vec<i32>>; PAIRS.len()],
     word: Option<usize>,
+    sign: Option<usize>,
     word_ends: Option<Spots>,
 }
 
@@ -293,20 +302,95 @@ fn target_end(s: &str, ends: &LinkEnds, addresses: &Spots, from: usize) -> Optio
     ends.of(s, from)
 }
 
-fn opened_spots(s: &str, ends: &LinkEnds, addresses: &Spots, before: usize) -> Spots {
+const PAIRS: [(char, &str); 19] = [
+    ('(', ")"),
+    ('[', "]"),
+    ('{', "}"),
+    ('„', "“”"),
+    ('‚', "‘’"),
+    ('«', "»"),
+    ('»', "«"),
+    ('‹', "›"),
+    ('›', "‹"),
+    ('“', "”"),
+    ('‘', "’"),
+    ('「', "」"),
+    ('『', "』"),
+    ('【', "】"),
+    ('《', "》"),
+    ('〈', "〉"),
+    ('（', "）"),
+    ('［', "］"),
+    ('｛', "｝"),
+];
+const BALANCED: std::ops::Range<usize> = 5..9;
+
+#[derive(Clone, Copy)]
+enum Sign {
+    Open,
+    OpenQuote,
+    Close(usize),
+    EitherQuote(usize),
+    CloseQuote(&'static str),
+    End,
+}
+
+fn sign_of(c: char) -> Option<Sign> {
+    Some(match c {
+        '(' | '[' | '{' => Sign::Open,
+        ')' => Sign::Close(0),
+        ']' => Sign::Close(1),
+        '}' => Sign::Close(2),
+        '“' => Sign::EitherQuote(3),
+        '‘' => Sign::EitherQuote(4),
+        '»' => Sign::EitherQuote(5),
+        '«' => Sign::EitherQuote(6),
+        '›' => Sign::EitherQuote(7),
+        '‹' => Sign::EitherQuote(8),
+        '„' | '‚' | '「' | '『' | '【' | '《' | '〈' | '（' | '［' | '｛' => Sign::OpenQuote,
+        '”' => Sign::CloseQuote("“„"),
+        '’' => Sign::CloseQuote("‘‚"),
+        '」' => Sign::CloseQuote("「"),
+        '』' => Sign::CloseQuote("『"),
+        '】' => Sign::CloseQuote("【"),
+        '》' => Sign::CloseQuote("《"),
+        '〉' => Sign::CloseQuote("〈"),
+        '）' => Sign::CloseQuote("（"),
+        '］' => Sign::CloseQuote("［"),
+        '｝' => Sign::CloseQuote("｛"),
+        '…' | '。' | '、' | '，' | '．' | '！' | '？' | '：' | '；' => Sign::End,
+        _ => return None,
+    })
+}
+
+fn opened_spots(s: &str, ends: &LinkEnds, addresses: &Spots, kind: usize, before: i32) -> Vec<i32> {
     let bytes = s.as_bytes();
-    let mut open = before as u32;
-    let mut out = vec![open];
-    let mut target: Option<(usize, u32)> = None;
+    let (opens, closes) = PAIRS[kind];
+    let least = if BALANCED.contains(&kind) { i32::MIN } else { 0 };
+    let mut open = before;
+    let mut out = Vec::with_capacity(s.len() + 1);
+    out.push(open);
+    let mut target: Option<(usize, i32)> = None;
+    let near = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+    let step = |i: usize| {
+        let b = bytes[i];
+        if opens.is_ascii() {
+            return i32::from(b == opens as u8) - i32::from(b == closes.as_bytes()[0]);
+        }
+        let mut after = if b.is_ascii() || !s.is_char_boundary(i) { "" } else { &s[i..] }.chars();
+        match after.next() {
+            Some(c) if c == opens && near(after.next()) => 1,
+            Some(c) if closes.contains(c) && near(s[..i].chars().next_back()) => -1,
+            _ => 0,
+        }
+    };
     for (i, b) in bytes.iter().enumerate() {
         if *b == b'(' && i > 0 && bytes[i - 1] == b']' && target.is_none_or(|(close, _)| i > close) {
             target = target_end(s, ends, addresses, i + 1).map(|close| (close, open));
         }
-        open = match (target, b) {
-            (Some((close, outside)), _) if i == close => outside,
-            (_, b'(') => open + 1,
-            (_, b')') => open.saturating_sub(1),
-            _ => open,
+        open = match target {
+            Some((close, outside)) if i == close => outside,
+            _ => least.max(open.saturating_add(step(i))),
         };
         out.push(open);
     }
@@ -386,30 +470,99 @@ fn word_ends(s: &str) -> Spots {
 
 impl<'a> Scan<'a> {
     fn new(s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, addresses: None, before: 0, opened: None, word: None, word_ends: None }
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: OnceCell::new(), addresses: OnceCell::new(), outer: None, opened: Default::default(), word: None, sign: None, word_ends: None }
     }
 
-    fn inner(&mut self, from: usize, to: usize, links: bool) -> String {
+    fn inner(&self, from: usize, to: usize, links: bool) -> String {
+        self.inner_at(from, to, links, from)
+    }
+
+    fn inner_at(&self, from: usize, to: usize, links: bool, at: usize) -> String {
         let mut scan = Scan::new(&self.s[from..to], links, self.depth + 1);
-        if links {
-            scan.before = self.opened_at(from);
-        }
+        scan.outer = Some((self, at));
         scan.html()
     }
 
-    fn opened_at(&mut self, i: usize) -> usize {
-        let (s, before) = (self.s, self.before);
-        let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
-        let addresses = self.addresses.get_or_insert_with(|| address_spots(s));
-        self.opened.get_or_insert_with(|| opened_spots(s, ends, addresses, before))[i] as usize
+    fn opened_at(&self, i: usize, kind: usize) -> i32 {
+        let opened = self.opened[kind].get_or_init(|| {
+            let before = self.outer.map_or(0, |(scan, at)| scan.opened_at(at, kind));
+            opened_spots(self.s, self.link_ends(), self.address_starts(), kind, before)
+        });
+        opened[i]
     }
 
-    fn outer_close(&mut self, i: usize) -> Option<usize> {
-        if self.opened_at(i) == 0 {
-            return None;
-        }
+    fn link_ends(&self) -> &LinkEnds {
+        self.ends.get_or_init(|| LinkEnds::new(self.s))
+    }
+
+    fn address_starts(&self) -> &Spots {
+        self.addresses.get_or_init(|| address_spots(self.s))
+    }
+
+    fn sign_at(&mut self, i: usize) -> usize {
         let s = self.s;
-        at(&self.ends.get_or_insert_with(|| LinkEnds::new(s)).pair, i)
+        match self.sign.filter(|at| i <= *at) {
+            Some(at) => at,
+            None => *self.sign.insert(s.as_bytes()[i..].iter().position(|b| !b.is_ascii() || b"()[]{}".contains(b)).map_or(s.len(), |at| i + at)),
+        }
+    }
+
+    fn address_stop(&mut self, i: usize) -> usize {
+        let (s, word) = (self.s, self.word_at(i));
+        let first = self.sign_at(i);
+        if first >= word || first - i > LINK_MAX {
+            return word;
+        }
+        let mut open: Vec<(char, usize)> = Vec::new();
+        let mut stop = word;
+        let mut idle = true;
+        for (at, c) in s[first..word].char_indices().take(LINK_MAX + 1 - (first - i)).map(|(at, c)| (first + at, c)) {
+            if open.len() == PAIRS_MAX {
+                break;
+            }
+            let Some(sign) = sign_of(c) else { continue };
+            let skipped = std::mem::take(&mut idle);
+            let from = open.iter().rposition(|(opener, _)| match sign {
+                Sign::Close(kind) | Sign::EitherQuote(kind) => *opener == PAIRS[kind].0,
+                Sign::CloseQuote(opens) => opens.contains(*opener),
+                _ => false,
+            });
+            let own = |from: &usize| matches!(sign, Sign::Close(_)) || open[*from].1 + open[*from].0.len_utf8() < at;
+            if let Some(from) = from.filter(own) {
+                open.truncate(from);
+                continue;
+            }
+            match sign {
+                Sign::Close(kind) | Sign::EitherQuote(kind) if self.opened_at(i, kind) > 0 => {
+                    stop = at;
+                    break;
+                }
+                Sign::CloseQuote(opens) if PAIRS.iter().enumerate().any(|(kind, (open, _))| opens.contains(*open) && self.opened_at(i, kind) > 0) => {
+                    stop = at;
+                    break;
+                }
+                Sign::Close(_) => {
+                    if skipped {
+                        self.sign = Some(at + 1);
+                    }
+                    idle = skipped;
+                }
+                Sign::Open => open.push((c, word)),
+                Sign::OpenQuote | Sign::EitherQuote(_) => open.push((c, at)),
+                Sign::CloseQuote(_) | Sign::End => match open.last_mut() {
+                    Some((_, first)) => *first = at.min(*first),
+                    None => {
+                        stop = at;
+                        break;
+                    }
+                },
+            }
+        }
+        stop = open.iter().map(|(_, first)| *first).fold(stop, usize::min);
+        if stop < word && s[stop..].starts_with([')', ']', '}']) {
+            stop = s[..stop].trim_end_matches('\\').len();
+        }
+        stop
     }
 
     fn mark_close(&mut self, from: usize, mark: usize) -> Option<usize> {
@@ -483,7 +636,7 @@ impl<'a> Scan<'a> {
         if s[start..end].trim().is_empty() {
             return None;
         }
-        Some((format!("<span data-size=\"{size}\">{}</span>", self.inner(start, end, self.links)), end + 1))
+        Some((format!("<span data-size=\"{size}\">{}</span>", self.inner_at(start, end, self.links, i)), end + 1))
     }
 
     fn bracket_link(&mut self, i: usize) -> Option<(String, usize)> {
@@ -492,9 +645,7 @@ impl<'a> Scan<'a> {
         if !s[close + 1..].starts_with('(') {
             return None;
         }
-        let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
-        let addresses = self.addresses.get_or_insert_with(|| address_spots(s));
-        let end = target_end(s, ends, addresses, close + 2)?;
+        let end = target_end(s, self.link_ends(), self.address_starts(), close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {
@@ -529,8 +680,7 @@ impl<'a> Scan<'a> {
         if word_char(s[..i].chars().next_back()) {
             return None;
         }
-        let word = self.word_at(i);
-        let stop = self.outer_close(i).map_or(word, |outer| outer.min(word));
+        let stop = self.address_stop(i);
         let mut end = i.max(self.word_ends.get_or_insert_with(|| word_ends(s))[stop] as usize);
         if end - i > LINK_BYTES_MAX {
             return None;
@@ -543,8 +693,11 @@ impl<'a> Scan<'a> {
                 _ => {}
             }
         }
-        if let Some((at, _)) = s[end..word].match_indices(')').take(open).last() {
+        if let Some((at, _)) = s[end..stop].match_indices(')').take(open).last() {
             end += at + 1;
+        }
+        if i + s[i..].find("//")? + 2 >= end {
+            return None;
         }
         let href = http_url(&s[i..end])?;
         let mut out = String::from("<a href=\"");
@@ -803,7 +956,7 @@ mod tests {
     #[test]
     fn any_two_signs_are_read_in_one_pass() {
         let long = |unit: &str| unit.repeat(20_000 / unit.len());
-        let signs = ["[", "](", "(", "&", "*", ".", " ", "http://"];
+        let signs = ["[", "](", "(", "&", "*", ".", " ", "http://", "]", "“", "”"];
         let quick = |md: &str| {
             let start = std::time::Instant::now();
             std::hint::black_box(to_html(md));

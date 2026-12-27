@@ -1099,7 +1099,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
         .replace(/[\t\n\r]+/g, ' ')
         .replace(SIGNS_IN_TEXT, (sign) => TYPED_AS[sign] ?? sign)
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
-      out += sized ? text.replace(/(?<!\\)\{/g, TYPED_CURL).replace(/\}/g, '\\}') : text;
+      out += sized ? text.replace(/(?<!\\)\{/g, '\\{').replace(/\}/g, '\\}') : text;
       continue;
     }
     if (n.tag === 'br') {
@@ -1140,13 +1140,12 @@ function starred(line: string, leans: RegExp, bolds: RegExp): string {
 const asTyped = (s: string) => s.replace(TYPED_SIGNS, (sign) => SIGN_OF[sign] ?? sign).replaceAll(WORDS_COLON, ':');
 
 function eachSign(line: string, put: (found: string) => string): string {
-  const { outerClose } = addressFinder(line);
+  const { addressStop } = addressFinder(asTyped(line));
   const signs = new RegExp(ADDRESS_OR_SIGN);
   let out = '';
   let from = 0;
   for (let hit = signs.exec(line); hit; hit = signs.exec(line)) {
-    const outer = hit[0].startsWith('http') ? outerClose(hit.index) : -1;
-    const end = outer < 0 ? signs.lastIndex : Math.min(outer, signs.lastIndex);
+    const end = hit[0].startsWith('http') ? Math.min(addressStop(hit.index), signs.lastIndex) : signs.lastIndex;
     out += line.slice(from, hit.index) + put(line.slice(hit.index, end));
     from = end;
     signs.lastIndex = end;
@@ -1366,13 +1365,20 @@ function endingAlone(line: string, links: readonly OwnLink[]): OwnLink[] {
   });
 }
 
+function openBrackets(line: string, drawn: string): string {
+  let close = line.lastIndexOf(']');
+  while (close > 0 && line[close + 1] === '(') close = line.lastIndexOf(']', close - 1);
+  const open = line.replace(SLASHED_SIGN, (slashed, sign, at: number) => (sign === '[' && at < close ? sign : slashed));
+  return open !== line && inline(open) === drawn ? open : line;
+}
+
 function bareAddresses(line: string): string {
   if (line.search(OWN_ADDRESS) < 0) return line;
   const links = ownAddresses(line);
   if (!links.length) return line;
   const drawn = inline(line);
   const all = withBare(line, links);
-  if (inline(all) === drawn) return all;
+  if (inline(all) === drawn) return openBrackets(all, drawn);
   let out = line;
   let bare: OwnLink[] = [];
   let draws = 0;
@@ -1389,7 +1395,7 @@ function bareAddresses(line: string): string {
     }
   };
   shorten(endingAlone(line, links));
-  return out;
+  return bare.length ? openBrackets(out, drawn) : out;
 }
 
 let lastLines = new Map<string, string>();
