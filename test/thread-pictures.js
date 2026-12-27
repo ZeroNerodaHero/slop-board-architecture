@@ -350,8 +350,10 @@ const TESTS = {
     await wait(400);
     state.asked = [];
     await start(page, '1 / 50');
-    await wait(600);
-    const small = state.asked.filter((id) => id.endsWith('?thumb=160'));
+    const smallOnes = () => state.asked.filter((id) => id.endsWith('?thumb=160'));
+    for (const end = Date.now() + 8000; smallOnes().length < 10 && Date.now() < end; ) await wait(50);
+    await wait(500);
+    const small = smallOnes();
     expect(small.length === new Set(small).size && small.length === 10, `small ones: ${small}`);
     expect(small.every((id) => Number(id.match(/\d+/)[0]) <= 10), `too far away: ${small}`);
     expect(state.asked.filter((id) => !id.includes('?')).every((id) => ['pic1', 'pic2'].includes(id)), `whole ones: ${state.asked}`);
