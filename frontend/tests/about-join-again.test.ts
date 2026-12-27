@@ -291,6 +291,36 @@ for (const [what, plain, marked] of [
     assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), marked);
   });
 
+for (const [what, steps] of [
+  [
+    'an undo, a redo and an undo',
+    () => {
+      undo([0, 0]);
+      redo([0, 0]);
+      undo([0, 0]);
+    }
+  ],
+  [
+    'a letter and two undos',
+    () => {
+      pick([0, 19]);
+      press('insertText', 'x');
+      assert.equal(text(), `${LOVE}x`);
+      undo([0, 0]);
+      undo([0, 0]);
+    }
+  ]
+] as const)
+  test(`a break taken back by a pick, then ${what}, keeps the space when it is taken back again`, () => {
+    enter(LOVE);
+    const split = html();
+    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+    steps();
+    assert.equal(html(), split);
+    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+    assert.equal(text(), LOVE);
+  });
+
 test('a letter after the undo and the redo of a break taken back keeps one space', () => {
   enter(LOVE);
   over('deleteContentBackward', [0, 7], [1, 0]);

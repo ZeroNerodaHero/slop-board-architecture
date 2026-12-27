@@ -247,13 +247,15 @@ export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
 export function refindSpace(root: HTMLElement, lost: Lost) {
   const gone = [...lost].filter(([line]) => !root.contains(line));
   if (!gone.length) return;
-  for (const [line] of gone) lost.delete(line);
-  const own = new Set(lost.keys());
   const rows = linesOf(root).map((line) => ({ line, above: line.previousElementSibling, words: wordRows(line).trimStart() }));
-  for (const [, was] of gone) {
+  const moves = gone.flatMap(([old, was]) => {
     const [found, ...more] = rows.filter(({ above, words }) => above && words === was.words && wordRows(above) === was.over);
-    if (!found?.above || more.length || own.has(found.line)) continue;
-    lost.set(found.line, { ...was, above: found.above, over: wordRows(found.above) });
+    return found?.above && !more.length && !lost.has(found.line) ? [{ old, was, line: found.line, above: found.above }] : [];
+  });
+  for (const { old, was, line, above } of moves) {
+    if (moves.some((move) => move.old !== old && move.line === line)) continue;
+    lost.delete(old);
+    lost.set(line, { ...was, above, over: wordRows(above) });
   }
 }
 
