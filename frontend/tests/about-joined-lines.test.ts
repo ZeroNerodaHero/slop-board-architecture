@@ -453,6 +453,12 @@ test('typed link code whose brackets are not in one look stays as typed', () => 
   assert.equal(line('<strong>[see</strong> [a] here](https://x.example/ab)'), '**[see** [a] here](https://x.example/ab)');
 });
 
+test('typed link code that is struck from its middle on stays as typed', () => {
+  const words = '[a <s>b](https://x.example/ab)</s>';
+  assert.equal(line(words), '\\[a ~~b](https://x.example/ab)~~');
+  assert.equal(inline(line(words)).replace(/<a [^>]*>|<\/a>/g, ''), words);
+});
+
 test('a bracket of another link or of an address is not the start of a typed link', () => {
   const site = 'https://x.example/';
   const link = `<a href="${site}q">k</a>`;
@@ -487,6 +493,30 @@ test('a web address that ends in a backslash and a bracket settles behind an ope
   const second = line(inline(line('[ https://x.example/ab\\]')));
   assert.equal(inline(second), '[ <a href="https://x.example/ab/]">https://x.example/ab\\]</a>');
   assert.equal(line(inline(second)), second);
+});
+
+test('a curly bracket behind a typed backslash is left as it is in an address', () => {
+  assert.equal(line('https://x.example/ab\\{lg|'), 'https://x.example/ab\\{lg|');
+});
+
+test('a curly bracket that has its backslash gets no second one in large words', () => {
+  const words = '<span data-size="lg">{lg|{</span>';
+  assert.equal(line(words), '{lg|\\{lg|\\{}');
+  assert.equal(inline(line(words)), words);
+});
+
+test('the last sign after a typed backslash and a bracket needs no backslash', () => {
+  const words = '*\\{_\\{_';
+  assert.equal(line(words), '\\*\\\\\\{\\_\\\\\\{_');
+  assert.equal(inline(line(words)), words);
+});
+
+test('only the mark that breaks the line is written as a code in the address', () => {
+  const link = (end: string) => `<a href="https://x.example/${end}">k</a>`;
+  assert.equal(line(`<s>${link('a*b~~c')}</s>`), '~~[k](https://x.example/a*b%7E%7Ec)~~');
+  assert.equal(line(`<s>${link('a~b~~c')}</s>`), '~~[k](https://x.example/a~b%7E%7Ec)~~');
+  assert.equal(line(`<u>${link('a*b__c')}</u>`), '__[k](https://x.example/a*b%5F%5Fc)__');
+  assert.equal(line(`<em>${link('a*b~~c')}</em>`), '*[k](https://x.example/a%2Ab~~c)*');
 });
 
 test('a bracket inside a web address stays in the address', () => {
