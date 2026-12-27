@@ -22,6 +22,19 @@ What moves on the site, what it costs, and the rules that keep it cheap. `fronte
 - An endless animation of `transform` or `opacity` runs beside the page's own work. But React listens for `animationiteration` on every root and portal, and while anybody listens the browser wakes the page at the end of every loop: 40 times a second for five mood faces. Nothing here uses that event, so `infra/loop-ends.ts` drops the listener before React starts. An `onAnimationIteration` would never be called.
 - `infra/draw-loop.ts` is for what a script draws: `drawWhileSeen(el, draw)`. `draw` says whether the picture changed. After 15 draws without a change it looks 16 times a second instead of 30, and out of sight it stops.
 
+## moving pictures behind a window
+
+A gif or a moving webp costs more behind a window than without one: the window blurs and dims the page, so every new frame of every picture makes the browser blur the page again. So they hold still while a window, a drawer or a sheet covers the page, and go on when it closes. The code is `infra/held-pictures.ts` (when), `infra/still-frame.ts` (how) and `infra/moving-pictures.ts` (which pictures move).
+
+- **When.** The same rule as for endless animations: `html:has(dialog:modal, [data-drawer-open], [data-sheet-open])`. That rule also starts `page-covered`, an empty and paused animation, so `animationstart` and `animationcancel` say when the page is covered and nothing watches the page the rest of the time. With one window over another, only what is inside the top one moves.
+- **Which.** Pictures and backgrounds in sight, by an `IntersectionObserver`. A still picture is left alone and remembered, so a page of still pictures gets nothing. Chromium reads the first 64 bytes out of its cache (`only-if-cached`, never the network; a gif up to its second frame). WebKit compares the frame on screen with the first one, at most three times.
+- **How.** The picture wears a still copy of itself as `content` (`background-image` for a background), one after the other. A copy has at most 1.5 million pixels, is decoded before it is worn, so nothing flashes, and is thrown away when the window closes.
+- **WebKit** holds the frame on screen, because `createImageBitmap` of an `<img>` gives that one. A picture that is not drawn rests by itself, so it goes on from there.
+- **Chromium** holds the first frame: canvas, bitmap, WebGL and video frame all give only that one. A picture whose first frame is one plain colour or empty keeps moving, or it would look like a hole. Afterwards a picture goes on where it would have been without the window. An svg filter with the picture as its `feImage` shows the frame on screen, but it flickers between two frames as soon as another picture on the page moves, and large ones were drawn by half. Do not try it again.
+- **Other browsers** keep moving.
+
+`test/held-pictures.js` checks it on a thread, a board and an about page, on a computer and a phone, in both engines.
+
 ## what stays laid out, and why
 
 | what | why |
