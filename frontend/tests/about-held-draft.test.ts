@@ -19,13 +19,19 @@ type Desks = typeof import('../src/infra/about-desk.ts');
 type Desk = InstanceType<Desks['AboutDesk']>;
 
 const disk = new Map<string, string>();
+let room = Infinity;
+const used = () => [...disk].reduce((sum, [key, text]) => sum + key.length + text.length, 0);
 const localStorage = {
   get length() {
     return disk.size;
   },
   key: (i: number) => [...disk.keys()][i] ?? null,
   getItem: (key: string) => disk.get(key) ?? null,
-  setItem: (key: string, value: string) => void disk.set(key, value),
+  setItem: (key: string, value: string) => {
+    const had = disk.get(key);
+    if (used() - (had === undefined ? 0 : key.length + had.length) + key.length + value.length > room) throw new DOMException('full', 'QuotaExceededError');
+    disk.set(key, value);
+  },
   removeItem: (key: string) => void disk.delete(key)
 };
 const block = (id: string, row: number): AboutBlock =>
@@ -172,6 +178,7 @@ const undoTo = (e: { desk: Desk; shows: () => string | null }) => {
 
 beforeEach(() => {
   disk.clear();
+  room = Infinity;
   live = doc('a');
   draft = doc('a', 'old');
   mark(`start-${++made}`);
@@ -598,6 +605,106 @@ test('the dot of words that gave way stays until that was told', async () => {
   await settle();
   assert.deepEqual([await dots(tab), await (await visit()).desks.draftWaits('ann')], [[false, false], false]);
 });
+
+const LOST = 'about-edit:id-ann:pressed';
+const KEPT = 'about-edit:id-ann:3';
+const opens = async (tab: Awaited<ReturnType<typeof visit>>) => {
+  const e = await tab.open();
+  const got = [e.shows(), e.desk.tells, e.desk.past.map((snap) => idsOf(snap)).join('|')];
+  e.close();
+  await settle();
+  return [...got, ...(await dots(tab))];
+};
+const TOLD = ['a,theirs', true, 'a,old,mine', false, false];
+const QUIET = ['a,theirs', false, 'a,old,mine', false, false];
+async function gaveWay() {
+  await keptFromBefore();
+  publishedElsewhere('a', 'theirs');
+}
+
+test('storage full to the byte: words that gave way are told once, and the dot goes', async () => {
+  await gaveWay();
+  room = used();
+  assert.deepEqual(await dots(await visit()), [true, true]);
+  assert.deepEqual([await opens(await visit()), copies()], [TOLD, [LOST]]);
+  for (let i = 0; i < 3; i++) assert.deepEqual(await opens(await visit()), QUIET);
+  assert.ok(used() <= room);
+});
+
+test('storage full to the byte after the words were moved: they are told once', async () => {
+  await gaveWay();
+  await (await visit()).desks.openDesk('ann');
+  assert.deepEqual([copies(), JSON.parse(disk.get(LOST)!).untold], [[LOST], true]);
+  room = used();
+  assert.deepEqual(await opens(await visit()), TOLD);
+  assert.deepEqual(await opens(await visit()), QUIET);
+});
+
+test('no storage at all: within one page words that gave way are told once and undo keeps them', async () => {
+  room = -1;
+  const tab = await leftUnsaved();
+  publishedElsewhere('a', 'theirs');
+  saves = publishes = 'ok';
+  assert.deepEqual(await opens(tab), TOLD);
+  for (let i = 0; i < 3; i++) assert.deepEqual(await opens(tab), QUIET);
+  assert.equal(disk.size, 0);
+  await tab.auth.logout();
+  who = { id: 'id-ann', name: 'ann' };
+  await tab.auth.reloadMe();
+  assert.deepEqual(await opens(tab), ['a,theirs', false, '', false, false]);
+});
+
+test('a failed move keeps the words: the device has them as before, and the page tells them once', async () => {
+  await gaveWay();
+  const before = disk.get(KEPT);
+  room = -1;
+  const tab = await visit();
+  assert.deepEqual(await opens(tab), TOLD);
+  assert.deepEqual(await opens(tab), QUIET);
+  assert.deepEqual([copies(), disk.get(KEPT) === before], [[KEPT], true]);
+  assert.deepEqual(await opens(await visit()), TOLD);
+  room = Infinity;
+  assert.deepEqual([await opens(await visit()), copies()], [TOLD, [LOST]]);
+  assert.deepEqual(await opens(await visit()), QUIET);
+});
+
+test('a moved copy that does not fit even in the room of the old one leaves the old one there', async () => {
+  await gaveWay();
+  const { unsure: _unsure, reset: _reset, ...slim } = JSON.parse(disk.get(KEPT)!) as Record<string, unknown>;
+  const before = JSON.stringify(slim);
+  disk.set(KEPT, before);
+  room = used();
+  const tab = await visit();
+  await tab.desks.openDesk('ann');
+  assert.deepEqual([copies(), disk.get(KEPT) === before, await dots(tab)], [[KEPT], true, [true, true]]);
+  assert.deepEqual(await opens(tab), TOLD);
+  assert.deepEqual(await opens(tab), QUIET);
+  assert.ok([...disk.values()].some((text) => text.includes('mine')));
+});
+
+for (const how of ['logs out', 'saves them again', 'logs in as somebody else'] as const)
+  test(`words the device could not move go from it too when the person ${how}`, async () => {
+    await gaveWay();
+    room = -1;
+    const tab = await visit();
+    assert.deepEqual(await opens(tab), TOLD);
+    assert.deepEqual(copies(), [KEPT]);
+    if (how === 'logs out') await tab.auth.logout();
+    if (how === 'logs in as somebody else') {
+      who = { id: 'id-bob', name: 'ann' };
+      await tab.auth.reloadMe();
+      assert.deepEqual(await opens(tab), ['a,theirs', false, '', false, false]);
+    }
+    if (how === 'saves them again') {
+      const e = await tab.open();
+      undoTo(e);
+      await settle(5);
+      assert.equal(idsOf(draft), 'a,old,mine');
+      e.close();
+      await settle();
+    }
+    assert.deepEqual(copies(), []);
+  });
 
 test('no dot for words the server has and for words typed and taken back', async () => {
   await keptFromBefore();

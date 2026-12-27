@@ -67,6 +67,7 @@ export function hashed(text: string): string {
 const keyOf = (id: string) => `${PREFIX}${id}:${VERSION}`;
 
 const inTab = new Map<string, { text: string; left: string | null }>();
+const MOVED = '';
 
 const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -97,11 +98,14 @@ function textIn(key: string): string | null {
   return stored;
 }
 
+const movedKeys = () => [...inTab.keys()].filter((key) => textIn(key) === MOVED);
+
 function drop(key: string): void {
   inTab.delete(key);
   try {
     localStorage.removeItem(key);
   } catch {}
+  if (key.endsWith(LOST)) movedKeys().forEach(drop);
 }
 
 function put(key: string, text: string, leave = false): boolean {
@@ -392,20 +396,40 @@ export function noteUnsure({ key, unsure }: KeptCopy): void {
   if (raw && !unsure) put(key, JSON.stringify({ ...raw, unsure: true }), true);
 }
 
+function putInRoomOf(old: string, key: string, text: string): boolean {
+  const stored = onDevice(old);
+  if (stored === null) return false;
+  try {
+    localStorage.setItem(old, stored);
+    localStorage.removeItem(old);
+  } catch {
+    return false;
+  }
+  if (put(key, text, true)) return true;
+  try {
+    localStorage.setItem(old, stored);
+  } catch {}
+  return false;
+}
+
+function putLost(key: string, text: string): void {
+  if (put(key, text, true) || movedKeys().some((old) => putInRoomOf(old, key, text))) movedKeys().forEach(drop);
+}
+
 export function keepLost(id: string, { key, at }: KeptCopy, untold = false): void {
   const raw = rawIn(key);
   const lost = PREFIX + id + LOST;
   if (key === lost || !raw) return;
-  try {
-    localStorage.setItem(lost, JSON.stringify({ ...raw, ...madeOn(raw), at, v: VERSION, untold }));
-    drop(key);
-  } catch {}
+  const left = onDevice(key);
+  if (left === null) inTab.delete(key);
+  else inTab.set(key, { text: MOVED, left });
+  putLost(lost, JSON.stringify({ ...raw, ...madeOn(raw), at, v: VERSION, reset: raw.reset || undefined, unsure: undefined, untold: untold || undefined }));
 }
 
 export function noteTold(id: string): void {
   const key = PREFIX + id + LOST;
   const raw = rawIn(key);
-  if (raw?.untold) put(key, JSON.stringify({ ...raw, untold: false }), true);
+  if (raw?.untold) putLost(key, JSON.stringify({ ...raw, untold: undefined }));
 }
 
 export function dropCopies(copies: KeptCopy[]): void {
