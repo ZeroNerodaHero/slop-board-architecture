@@ -1,16 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
 import { atom, useAtom, useAtomValue } from 'jotai'
-import { type MouseEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { boardsQuery } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { useEarlyFilters } from '@/app/board/prefs'
-import { FavoriteFailed, TileStar } from '@/app/board/star-button'
+import { FavoriteFailed } from '@/app/board/star-button'
 import { boardHue } from '@/app/home/board-hue'
 import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { end, NONE_TAKEN, type Slot, slotsOf, take } from '@/app/home/kept-places'
 import { quoteLines, RECENT_GAP, RECENT_ROWS, recentCols, TILE_REM, tileRem } from '@/app/home/recent-rows'
 import { useWidth } from '@/app/home/side'
+import { Drain, FavoriteRow, useTileFavorite } from '@/app/home/tile-favorite'
 import { Marked } from '@/app/search/Marked'
 import { textOf } from '@/app/search/found-text'
 import { useFavoriteThreads, useRecentThreads } from '@/app/search/SearchResults'
@@ -22,6 +24,7 @@ import { KEPT_TEXT, type MyThread, placeOf, useThreadsAsked } from '@/infra/my-t
 import { storedAtom } from '@/infra/stored-atom'
 import { unreadLabel } from '@/infra/unread'
 import { Button } from '@/shared-components/Button'
+import { useLongPress } from '@/shared-components/ChatLineParts'
 import { NEW_LINE, OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
 import { Bone } from '@/shared-components/Skeleton'
 import { ThreadPreviewCard } from '@/shared-components/ThreadPreviewCard'
@@ -31,10 +34,11 @@ import { HIDE_BARS } from '@/utils/hide-bars'
 import { roveTabs } from '@/utils/tabs'
 
 const TILE =
-  'relative block h-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue'
+  'relative block h-full overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary outline-none hover:border-primaryBlue focus-visible:border-primaryBlue group-data-[shown]/tip:border-primaryBlue [-webkit-touch-callout:none] [@media(hover:none)]:select-none [@media(hover:none)]:[-webkit-user-drag:none]'
 const TAG =
   'pointer-events-none absolute left-1 max-w-[calc(100%-0.5rem)] truncate rounded-control bg-[var(--board-fill)] px-1 font-code text-[0.625rem] font-semibold leading-4 text-[var(--board-ink)] bubble:px-1.5'
 
+const EDGE = 'inset-x-0 top-0 h-[3px] border-b'
 const QUOTE = ['', 'line-clamp-1', 'line-clamp-2', 'line-clamp-3']
 const LOW_MARK = '[&_[data-play-mark]]:top-[calc((100%-1.125rem)/2)]'
 
@@ -84,20 +88,27 @@ interface TileProps {
   starred: boolean
   kept: boolean
   unread?: number
-  onStar?: (e: MouseEvent<HTMLButtonElement>) => void
+  onTake?: () => void
+  onEnd?: () => void
 }
 
-function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: TileProps) {
+function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onTake, onEnd }: TileProps) {
   const { board, hue, subject, archived, thumb = null, video = false, no } = thread
   const low = tile < TILE_REM
+  const tileRef = useRef<HTMLLIElement>(null)
+  const row = useRef<HTMLButtonElement>(null)
+  const { open: pressed, close, ref: link, handlers } = useLongPress<HTMLAnchorElement>()
+  const [keys, setKeys] = useState(false)
+  const favorite = useTileFavorite({ tile: tileRef, row, thread, on: starred, finger: pressed, onTake, onEnd })
+  const gone = favorite.change?.on === false
   const name = subject || (no ? `no.${no}` : '')
   const words = (
-    <span data-quote="" className={cn('pointer-events-none absolute left-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1', starred && !kept ? 'right-8' : 'right-1.5')}>
+    <span data-quote="" className={cn('pointer-events-none absolute inset-x-1.5 text-[0.6875rem] leading-[0.875rem] text-textSecondary', low ? 'top-0.5' : 'top-1')}>
       <Marked text={textOf({ ...thread, line: null }) || name} words="" className={cn('[overflow-wrap:anywhere]', QUOTE[quoteLines(tile)])} />
     </span>
   )
   return (
-    <li className="group/tile relative min-w-0 snap-start">
+    <li ref={tileRef} className="relative min-w-0 snap-start">
       <ThreadPreviewCard
         thread={thread}
         no={no ?? null}
@@ -108,9 +119,23 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: 
         most={KEPT_TEXT}
         pictures={thumb === null ? [] : [{ src: thumb, video }]}
         place="below"
+        action={<FavoriteRow ref={row} favorite={favorite} tall={pressed} keys={keys && !favorite.change} />}
+        dim={gone}
+        open={pressed}
+        onHide={close}
       >
-        <Link to={`/board/${placeOf(thread)}`} aria-label={`/${board}/ ${name}${unread > 0 ? `, ${unreadLabel(unread)}` : ''}`} className={TILE} style={boardHue(hue)}>
-          <span className={cn('absolute inset-0', archived && 'opacity-55', low && LOW_MARK)}>
+        <Link
+          ref={link}
+          {...handlers}
+          to={`/board/${placeOf(thread)}`}
+          tabIndex={0}
+          onFocus={(e) => setKeys(e.currentTarget.matches(':focus-visible'))}
+          onPointerEnter={() => setKeys(false)}
+          aria-label={`/${board}/ ${name}${unread > 0 ? `, ${unreadLabel(unread)}` : ''}`}
+          className={TILE}
+          style={boardHue(hue)}
+        >
+          <span className={cn('absolute inset-0 motion-safe:transition-opacity motion-safe:duration-150', archived && 'opacity-55', gone && 'opacity-30', low && LOW_MARK)}>
             {thumb !== null ? (
               <BoardPicture srcs={[thumb]} round={round} near side={160} video={video} mark="sm" still spare={<LostPicture src={thumb}>{words}</LostPicture>} />
             ) : video ? (
@@ -123,9 +148,16 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onStar }: 
             /{board}/
           </span>
           <UnreadBadge count={unread} className={cn('right-1 top-auto', low ? 'bottom-0.5' : 'bottom-1')} />
+          {!kept && (
+            <span
+              aria-hidden
+              data-edge={starred ? 'on' : 'off'}
+              className={cn('pointer-events-none absolute origin-left border-black/55 bg-primaryBlue motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out', EDGE, !starred && 'scale-x-0')}
+            />
+          )}
+          {gone && <Drain favorite={favorite} className={cn('border-black/60 bg-textPrimary', EDGE)} />}
         </Link>
       </ThreadPreviewCard>
-      <TileStar thread={thread} on={starred} plain={kept} low={low} onPress={onStar} />
     </li>
   )
 }
@@ -178,37 +210,28 @@ export function ThreadTabs() {
   )
 }
 
+const EMPTY_TILE = { 'data-empty': '', 'aria-hidden': true, className: 'snap-start rounded-card border border-primaryStroke bg-backgroundSecondary/45' } as const
 const EMPTY: Record<Tab, string> = { recent: 'threads you open show here', favorites: 'star a thread to keep it here' }
-
-function useStarFocus(list: RefObject<HTMLElement | null>, threads: MyThread[] | null) {
-  const from = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    if (from.current === null || !list.current) return
-    const stars = list.current.querySelectorAll<HTMLElement>('[data-star]')
-    const next = stars[Math.min(from.current, stars.length - 1)] ?? document.getElementById('home-favorites-title')
-    from.current = null
-    next?.focus({ preventScroll: true })
-  }, [list, threads])
-  return (at: number) => (e: MouseEvent<HTMLButtonElement>) => {
-    from.current = document.activeElement === e.currentTarget ? at : null
-  }
-}
 
 export function ThreadTiles() {
   const tab = useAtomValue(shownTabAtom)
   const box = useRef<HTMLDivElement>(null)
-  const list = useRef<HTMLUListElement>(null)
   const recent = useRecentList()
   const favorites = useFavoriteThreads({ fresh: true, last: true })
   const kept = tab === 'favorites'
   const threads: (MyThread & { unread?: number })[] | null = kept ? (favorites.known ? favorites.threads : null) : recent
-  const pressed = useStarFocus(list, threads)
+  const me = useAtomValue(meAtom)
+  const view = `${me} ${tab}`
+  const [held, setHeld] = useState({ view, taken: NONE_TAKEN })
+  if (held.view !== view) setHeld({ view, taken: NONE_TAKEN })
+  const slots: Slot<MyThread & { unread?: number }>[] | undefined = kept && threads ? slotsOf(favorites.threads, held.taken) : threads?.map((thread) => ({ place: placeOf(thread), thread }))
+  const none = slots?.every(({ thread }) => thread === null)
   const cols = recentCols(useWidth(box))
   const tile = useTileRem(box)
   const round = usePictureRound()
-  const rows = kept && threads ? Math.max(RECENT_ROWS, Math.ceil(threads.length / cols)) : RECENT_ROWS
+  const rows = kept && slots ? Math.max(RECENT_ROWS, Math.ceil(slots.length / cols)) : RECENT_ROWS
   const places = rows * cols
-  const shown = threads?.slice(0, places)
+  const shown = slots?.slice(0, places)
   const grid = { gap: RECENT_GAP, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gridAutoRows: `${tile}rem` }
   const height = `calc(${RECENT_ROWS * tile}rem + ${(RECENT_ROWS - 1) * RECENT_GAP}px)`
   const failed = kept && favorites.failed
@@ -216,21 +239,24 @@ export function ThreadTiles() {
     <div ref={box} id="home-threads" role="tabpanel" aria-labelledby={`home-${tab}-title`} className="relative">
       <div key={tab} data-tip-clip="" className={cn('overflow-x-hidden', rows > RECENT_ROWS ? cn('snap-y snap-mandatory overflow-y-auto', HIDE_BARS) : 'overflow-y-hidden')} style={{ height }}>
         {shown ? (
-          <ul ref={list} id={`home-${tab}-list`} aria-label={`${tab} threads`} aria-hidden={shown.length === 0 || undefined} className="grid" style={grid}>
-            {shown.map((thread, at) => (
+          <ul id={`home-${tab}-list`} aria-label={`${tab} threads`} aria-hidden={none || undefined} className="grid" style={grid}>
+            {shown.map(({ place, thread }) => thread === null ? (
+              <li key={place} {...EMPTY_TILE} />
+            ) : (
               <ThreadTile
-                key={placeOf(thread)}
+                key={place}
                 thread={thread}
                 round={round}
                 tile={tile}
-                starred={favorites.has(placeOf(thread))}
+                starred={favorites.has(place)}
                 kept={kept}
                 unread={kept ? thread.unread : 0}
-                onStar={kept ? pressed(at) : undefined}
+                onTake={kept ? () => setHeld((was) => ({ view, taken: take(was.taken, slotsOf(favorites.threads, was.taken), place) })) : undefined}
+                onEnd={kept ? () => setHeld((was) => (was.view === view ? { view, taken: end(was.taken, place) } : was)) : undefined}
               />
             ))}
             {Array.from({ length: places - shown.length }, (_, at) => (
-              <li key={`empty-${at}`} data-empty="" aria-hidden className="snap-start rounded-card border border-primaryStroke bg-backgroundSecondary/45" />
+              <li key={`empty-${at}`} {...EMPTY_TILE} />
             ))}
           </ul>
         ) : failed ? (
@@ -247,7 +273,7 @@ export function ThreadTiles() {
           </div>
         )}
       </div>
-      {shown?.length === 0 && (
+      {none && (
         <p id={`home-${tab}-none`} className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <span className="rounded-control bg-background px-3 py-1 text-sm text-textSecondary">{EMPTY[tab]}</span>
         </p>

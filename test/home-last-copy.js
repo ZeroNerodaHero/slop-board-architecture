@@ -258,7 +258,7 @@ const CHECKS = {
   },
   'favorites are in the first frame too, with their marks, and one that is gone leaves': async (one, page) => {
     if (one.width < 768) return;
-    const tiles = () => page.locator('#home-favorites-list > li:not([data-empty])').evaluateAll((all) => all.map((el) => `${el.querySelector('a').getAttribute('aria-label')} ${el.querySelector('[data-star]').getAttribute('aria-pressed')}`));
+    const tiles = () => page.locator('#home-favorites-list > li:not([data-empty])').evaluateAll((all) => all.map((el) => `${el.querySelector('a').getAttribute('aria-label')} ${el.querySelectorAll('[data-drain], button').length}`));
     await page.locator('#home-favorites-title').click();
     await page.waitForFunction(() => document.querySelectorAll('#home-favorites-list a').length === 14);
     const was = await tiles();

@@ -482,15 +482,20 @@ starred what, and there is no count of it. `src/infra/favorites.ts` holds the li
 - In an open thread the star (`#thread-star`) comes first, on a computer left of the counts and the pictures button, on a phone left of the pictures button. It is
   drawn together with that button when the posts are there. In a thread that had no picture then, a later first picture puts its
   button on the outer side, so the star does not move.
-- A tile of the home has it in a corner: on hover, on keyboard focus and where there is no hover, and always on a favorite.
+- A tile of the home has no star. The last row of its preview card (`FavoriteRow` in `src/app/home/tile-favorite.tsx`) adds the thread or
+  takes it off, and then says undo: 5 seconds after a removal, 3 after an add. The time stands still while the mouse or the keyboard
+  focus is on the tile or its card. In "recent" a favorite has a blue top edge.
+- The card can be reached: the mouse may cross other tiles on a straight way to it (`src/infra/aim.ts`), Down or Tab goes from the tile to
+  the row, Escape goes back, a long press opens it with a 44px row.
+- A thread taken off in "favorites" keeps its place until the time is over, then the place is empty. The tiles close up when the tab is
+  shown again (`src/app/home/kept-places.ts`). The api hears of it at once, and undo stars it again.
 - `setFavorite` answers at once: a wish lies over the saved list until the api has said yes. One request per thread is on its way at
   a time, and the last press wins. When saving fails the wish goes and `FavoriteFailed` opens a window with the words of the api.
 - Without a login it opens the sign in window. The thread is starred after signing in there, and forgotten when the window closes. A
   sign in that leaves the page (a wallet or provider in its own page) does not carry it over.
 - The list is asked again when a tab comes back to the front (`PRIVATE_READ`), so another tab and another device catch up there.
 - On the home "favorites" shows the same tiles in the same two rows, the last starred first. More than fit scroll inside their place
-  without a bar. The browser remembers which of the two was open (`home.threads`). After unstarring there with the keyboard the
-  focus goes to the next star.
+  without a bar. The browser remembers which of the two was open (`home.threads`).
 - A number on a favorite's tile counts the posts of others since it was last opened, 99+ at most. `useSeenFavorite` tells the api
   when the thread is open in a visible tab, and again for newer posts.
 

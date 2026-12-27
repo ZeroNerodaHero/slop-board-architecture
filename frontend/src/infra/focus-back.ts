@@ -40,7 +40,7 @@ function shift(low: number, high: number, from: number, to: number): number {
 }
 
 function barAt(el: Element, boxes: Element[], x: number, y: number): { bar: Element; box: Element | undefined } | null {
-  const hit = document.elementsFromPoint(x, y).find((one) => !one.closest('[role=menu], [role=tooltip]'));
+  const hit = document.elementsFromPoint(x, y).find((one) => !one.closest('[role=menu], [role=tooltip], [data-reach]'));
   if (!hit || el.contains(hit)) return null;
   let bar: Element | null = null;
   let sticks = false;

@@ -9,7 +9,7 @@ import { whyPictureGone } from '@/infra/kept-pictures';
 import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
 import { signPieces } from '@/shared-components/direction-marks';
-import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, pictureHeight, PICTURES_MOST, type Shown } from '@/shared-components/preview-size';
+import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, leastHeight, pictureHeight, PICTURES_MOST, type Shown } from '@/shared-components/preview-size';
 import { PreviewPicture } from '@/shared-components/PreviewPicture';
 import { previewBound } from '@/shared-components/text-bound';
 import { Tooltip, TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
@@ -17,6 +17,7 @@ import { cn } from '@/utils/cn';
 
 const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'] } satisfies Record<string, TooltipAt[]>;
 const LINES = 5;
+const ACTION_H = 45;
 
 type Place = keyof typeof SIDES;
 
@@ -38,13 +39,14 @@ function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElem
   return [...tile.querySelectorAll('img')].find((img) => img.getAttribute('src') === small && img.complete && img.naturalWidth > 0) ?? null;
 }
 
-function roomAt(tile: HTMLElement, place: Place): { width: number; maxHeight: number } {
+function roomAt(tile: HTMLElement, place: Place, extra: number): { width: number; maxHeight: number } {
   const { clientWidth, clientHeight } = document.documentElement;
-  const right = tile.firstElementChild?.getBoundingClientRect().right ?? 0;
+  const { right = 0, bottom = 0 } = tile.firstElementChild?.getBoundingClientRect() ?? {};
   if (place === 'beside') return { width: cardWidth(clientWidth - TIP_EDGE - TIP_GAP - right), maxHeight: clientHeight - 2 * TIP_EDGE };
   const top = tile.closest('[data-tip-clip]')?.getBoundingClientRect().top ?? 0;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return { width: CARD_W, maxHeight: heightUnder(top, clientHeight, TIP_EDGE, rem) };
+  const under = clientHeight - TIP_EDGE - bottom - TIP_GAP;
+  return { width: CARD_W, maxHeight: extra > 0 && under >= leastHeight(rem, extra) ? under : heightUnder(top, clientHeight, TIP_EDGE, rem, extra) };
 }
 
 function clampLines(el: HTMLElement | null, lines: number) {
@@ -71,8 +73,8 @@ function fitParts(el: HTMLElement, room: number, height: number, count: number) 
   el.style.maxHeight = `${room}px`;
 }
 
-function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place }) {
-  const [room] = useState(() => roomAt(tile, place));
+function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place, action, dim }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place; action?: ReactNode; dim: boolean }) {
+  const [room] = useState(() => roomAt(tile, place, action ? ACTION_H : 0));
   const [facts] = useState(() => {
     const card = knownCard(thread);
     const ink = hue ?? knownHue(thread.board);
@@ -88,7 +90,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
     if (card.current) fitParts(card.current, room.maxHeight, height, count);
   }, [room, height, count, title, quote, text]);
   return (
-    <span ref={card} data-preview="" className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
+    <span ref={card} data-preview="" data-line-menu={action ? '' : undefined} className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
       <Head item={facts} />
       {title && (
         <span data-part="title" className={cn(POST_TITLE, POST_TITLE_SMALL)}>
@@ -96,7 +98,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
         </span>
       )}
       {shown.length > 0 && (
-        <span data-part="pictures" className="block shrink-0 overflow-hidden" style={{ height }}>
+        <span data-part="pictures" className={cn('block shrink-0 overflow-hidden motion-safe:transition-opacity motion-safe:duration-150', dim && 'opacity-30')} style={{ height }}>
           <PictureRow count={shown.length} className="h-full">
             {shown.map((picture, at) => (
               <PreviewPicture
@@ -120,18 +122,23 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
           <Words lines={lines} breaks={bound.className} signs={bound.signs} />
         </span>
       )}
+      {action && (
+        <span data-part="action" className="-mx-2 -mb-2 mt-1 block shrink-0 border-t border-primaryStroke p-1 font-sans">
+          {action}
+        </span>
+      )}
     </span>
   );
 }
 
-export function ThreadPreviewCard({ place, off = false, children, ...post }: Preview & { place: Place; off?: boolean; children: ReactNode }) {
+export function ThreadPreviewCard({ place, off = false, action, dim = false, open, onHide, children, ...post }: Preview & { place: Place; off?: boolean; action?: ReactNode; dim?: boolean; open?: boolean; onHide?: () => void; children: ReactNode }) {
   const content = (tile: HTMLElement) => {
     const lead = drawnPicture(tile, post.pictures[0]?.src);
-    if (!lead && !post.title && !post.quote && opLines(post.text, post.most).length === 0) return null;
-    return <PreviewBody {...post} lead={lead} tile={tile} place={place} />;
+    if (!action && !lead && !post.title && !post.quote && opLines(post.text, post.most).length === 0) return null;
+    return <PreviewBody {...post} lead={lead} tile={tile} place={place} action={action} dim={dim} />;
   };
   return (
-    <Tooltip content={!off && content} sides={SIDES[place]} alone className="whitespace-normal border-0 p-0">
+    <Tooltip content={!off && content} sides={SIDES[place]} alone reach={action ? 'thread preview' : undefined} open={open} onHide={onHide} className="whitespace-normal border-0 p-0">
       {children}
     </Tooltip>
   );

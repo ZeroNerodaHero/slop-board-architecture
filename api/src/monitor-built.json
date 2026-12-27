@@ -193,15 +193,15 @@
       "group": "boards",
       "name": "favorite threads",
       "what": "Keeps a thread for you with a star, on your account.",
-      "where": "the star at the top of any thread, on a computer right of the counts; on the home page on a computer, the star on a small picture and \"favorites\" right of \"recent\"",
+      "where": "the star at the top of any thread, on a computer right of the counts; on the home page on a computer, the last line of the card over a small picture, and \"favorites\" right of \"recent\"",
       "link": "https://nodentity.xyz/",
       "date": "2026-12-26",
       "pr": 2162,
       "how": [
         "Press the star to keep a thread, press it again to let it go. You need to be signed in, and you can keep 100.",
-        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The mouse on one shows a card with its picture, its title and the start of its first comment. The star to take one off shows under the mouse.",
-        "On a phone the last 4 are above the recent threads when you open a search.",
-        "They are the same on every device, and only you see them."
+        "\"favorites\" on the home page shows them in place of the recent threads, the last starred first. A number says how many posts are new. The mouse on one shows a card with its picture, its title and the start of its first comment.",
+        "The last line of the card adds the thread or takes it off, with undo for 5 seconds. In \"recent\" a favorite has a blue top edge.",
+        "They are the same on every device, and only you see them. On a phone the last 4 are above the recent threads when you open a search."
       ],
       "also": [
         "star",

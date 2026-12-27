@@ -172,7 +172,7 @@ const cardOf = (page) =>
       const at = el?.getBoundingClientRect();
       return at ? { left: at.left, top: at.top, right: at.right, bottom: at.bottom } : null;
     };
-    const tips = [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
+    const tips = [...document.querySelectorAll('[role=tooltip], [data-reach]')].filter((tip) => getComputedStyle(tip).visibility === 'visible');
     const card = tips[0]?.querySelector('[data-preview]');
     const part = (name) => card?.querySelector(`[data-part="${name}"]`) ?? null;
     const lines = part('words');
@@ -188,7 +188,8 @@ const cardOf = (page) =>
       cut: !!lines && lines.scrollHeight > lines.clientHeight + 2,
       rows: lines ? Math.round(lines.clientHeight / parseFloat(getComputedStyle(lines).lineHeight)) : 0,
       wordsBox: box(lines),
-      html: card?.querySelectorAll('img, a, button, script').length ?? 0,
+      html: card?.querySelectorAll('img, a, button:not([data-favorite-row]), script').length ?? 0,
+      row: part('action')?.textContent ?? null,
       play: !!card?.querySelector('[data-play-mark]'),
       pictures: [...(card?.querySelectorAll('[data-picture]') ?? [])].map((canvas) => {
         const dot = canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
@@ -378,7 +379,7 @@ const TESTS = {
     const edge = () => link.evaluate((el) => getComputedStyle(el).borderColor);
     const rest = await edge();
     await link.hover();
-    const tip = page.getByRole('tooltip');
+    const tip = page.locator('[data-reach]');
     await tip.waitFor();
     const card = await cardOf(page);
     expect(card.words === `${kept[8].subject}\n${kept[8].text}` && within(card.box, card.window) && near(card.box.right - card.box.left, 300), JSON.stringify(card));
@@ -412,8 +413,8 @@ const TESTS = {
         await cardWhen(page, ({ count }) => count === 0, `${at}: no card with the mouse away`);
         await page.mouse.move((box.left + box.right) / 2, box.top + box.height * 0.6);
         if (i === 3) {
-          await wait(700);
-          expect((await cardOf(page)).count === 0, `${at}: a card without a word`);
+          const bare = await cardWhen(page, ({ count }) => count === 1, `${at}: the card of a thread without a word`);
+          expect(bare.words === '' && bare.row === 'add to favorites', `${at}: ${JSON.stringify(bare)}`);
           continue;
         }
         const words = kept[i].subject || kept[i].text;
@@ -431,16 +432,11 @@ const TESTS = {
       }
       const { box: first } = tiles[0];
       const { box: next } = tiles[1];
-      const star = await page.locator('#home-recent-list [data-star]').nth(1).boundingBox();
       await page.mouse.move(first.left + 20, first.bottom - 10);
       await cardWhen(page, ({ count, words }) => count === 1 && words.startsWith(kept[0].subject), `${at}: the first card`);
       await page.mouse.move(next.left + 20, next.bottom - 10);
       const passed = await cardWhen(page, ({ count, words }) => count === 1 && words === 'only a comment', `${at}: on to the next tile`);
       expect(passed.count === 1, `${at}: ${passed.count} cards`);
-      await page.mouse.move(star.x + star.width / 2, star.y + star.height / 2);
-      await cardWhen(page, ({ count, words }) => count === 1 && words === 'favorite', `${at}: only the word of the star`);
-      await page.mouse.move(next.left + 20, next.bottom - 10);
-      await cardWhen(page, ({ count, words }) => count === 1 && words === 'only a comment', `${at}: back on the tile`);
       await page.keyboard.press('Escape');
       await cardWhen(page, ({ count }) => count === 0, `${at}: escape closes the card under the mouse`);
       const asked = page.asked.slice(before).filter((p) => !OWN_TIME.test(p));
@@ -517,6 +513,8 @@ const TESTS = {
       expect(sizes.length === 1, `${at}: the card changed its size or place: ${sizes.join(' | ')}`);
       await shoot(page, `${engine}-card-${at}`);
       for (const [i, count] of [[1, 1], [2, 1], [3, 1], [4, 1], [5, 0], [6, 0], [7, 0], [8, 1], [9, 0]]) {
+        await park(page);
+        await cardWhen(page, ({ count: up }) => up === 0, `${at}: no card with the mouse away`);
         await over(i);
         const card = await cardWhen(page, ({ count: up, title, pictures }) => up === 1 && title === kept[i].subject && pictures.length === count, `${at}: the card of tile ${i} with ${count} pictures`);
         expect(within(card.box, card.window) && [tiles[i].box, ...tabs].every((other) => apart(card.box, other)), `${at}: card ${i} is outside or covers its tile or a tab: ${JSON.stringify([card.box, tiles[i].box, tabs])}`);
@@ -533,6 +531,8 @@ const TESTS = {
         }
       }
       const before = sharp().length;
+      await park(page);
+      await cardWhen(page, ({ count }) => count === 0, `${at}: no card at the end`);
       await over(0);
       const again = await cardWhen(page, ({ title }) => title === kept[0].subject, `${at}: the first card again`);
       expect(again.pictures[0].side === 320, `${at}: the sharper picture is kept: ${again.pictures[0].side}`);
