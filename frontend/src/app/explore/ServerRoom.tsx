@@ -189,9 +189,7 @@ const roomColumns = (membersOpen: boolean) =>
     ? 'lg:grid-cols-[176px_minmax(0,1fr)_224px] xl:grid-cols-[220px_minmax(0,1fr)_224px]'
     : 'lg:grid-cols-[176px_minmax(0,1fr)_56px] xl:grid-cols-[220px_minmax(0,1fr)_56px]';
 
-const ROOM_CHAT_CONTAINER = '[&:has(#group-pins)]:[container-type:inline-size]';
-
-const pinsWidth = (membersOpen: boolean) => cn('w-[max(20rem,80cqw)] max-w-[calc(100vw-2rem)]', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100cqw_-_168px)))]');
+const pinsWidth = (membersOpen: boolean) => cn('w-[max(20rem,80%)] max-w-[calc(100vw-2rem)] lg:col-start-2 lg:col-end-3', !membersOpen && 'lg:w-[max(20rem,calc(0.8*(100%_-_168px)))]');
 
 const ROOM_HEIGHT =
   'h-[calc(100dvh-var(--title-row,4rem)-var(--banner-h,0px)-14px)] max-md:h-[calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px))] min-h-[420px] max-md:min-h-[min(320px,calc(var(--vvh,100dvh)-var(--title-row,4rem)-var(--banner-h,0px)))]';
@@ -359,7 +357,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
   }, [open]);
 
   return (
-    <span ref={boxRef} className="relative flex shrink-0">
+    <span ref={boxRef} className="shrink-0">
       <Tooltip content={open ? null : 'pinned messages'}>
         <button
           type="button"
@@ -379,126 +377,128 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
         </button>
       </Tooltip>
       {open && (
-        <div
-          id="group-pins"
-          role="region"
-          aria-label="pinned messages"
-          className={cn(
-            'absolute right-0 top-full z-30 mt-1 flex max-h-96 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm',
-            pinsWidth(membersOpen)
-          )}
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-primaryStroke px-3 py-1.5">
-            <span className="font-semibold">pinned messages</span>
-            <button
-              type="button"
-              id="group-pins-close"
-              aria-label="close"
-              onClick={() => setOpen(false)}
-              className="flex h-6 w-6 items-center justify-center text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
-            >
-              <RiCloseLine aria-hidden size={16} />
-            </button>
-          </div>
-          {error ? (
-            <p id="group-pins-error" className="px-3 py-2 text-decrease">
-              {error}
-            </p>
-          ) : list === null ? (
-            <p className="px-3 py-2 text-textTertiary">loading…</p>
-          ) : list.length === 0 ? (
-            <p id="group-pins-empty" className="px-3 py-2 text-textTertiary">
-              nothing pinned yet
-            </p>
-          ) : (
-            <ul id="group-pins-list" className="flex min-h-0 flex-col overflow-y-auto overscroll-contain py-1">
-              {list.map((pin) => {
-                const pictures = pin.images ?? [];
-                return (
-                  <li
-                    key={pin.id}
-                    data-id={pin.id}
-                    className="relative flex items-start gap-2 px-3 py-1.5 transition-colors duration-150 focus-within:bg-backgroundTertiary hover:bg-backgroundTertiary"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <Tooltip content={pin.pinned_by ? `pinned by ${pin.pinned_by}` : null}>
-                        <button
-                          type="button"
-                          data-pin-open={pin.id}
-                          onClick={() => jump(pin.id)}
-                          className="w-full text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
-                        >
-                          <span className="mr-1.5 text-xs tabular-nums text-textTertiary">{when(pin.at)}</span>
-                          <span className="font-semibold text-primaryBlue">{pin.from}</span>
-                          {pin.text && (
-                            <span className="text-textSecondary">
-                              : <BoundText text={pin.text} />
-                            </span>
-                          )}
-                        </button>
-                      </Tooltip>
-                      <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
-                        {usesRow(pictures, pin.video) ? (
-                          <div data-pin-pictures={pin.id} data-pin-video={pin.video ? pin.id : undefined} className="relative z-10">
-                            <ChatMedia ids={pictures} sizes={pin.sizes} video={pin.video} small />
-                          </div>
-                        ) : (
-                          <>
-                            {pictures.length > 0 && (
-                              <div data-pin-pictures={pin.id} className="relative z-10">
-                                <ChatImages ids={pictures} sizes={pin.sizes} small />
-                              </div>
-                            )}
-                            {pin.video && (
-                              <div data-pin-video={pin.id} className="relative z-10">
-                                <ChatVideoPlayer video={pin.video} small />
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </MediaGallery>
-                      {pin.audio && (
-                        <div data-pin-audio={pin.id} className="relative z-10">
-                          <ChatAudioPlayer audio={pin.audio} small />
-                        </div>
-                      )}
-                      {pin.embed && (
-                        <div data-pin-embed={pin.id} className="relative z-10">
-                          <LinkEmbed embed={pin.embed} text={pin.text} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <Tooltip content="jump to message">
-                        <button
-                          type="button"
-                          data-pin-jump={pin.id}
-                          aria-label="jump to message"
-                          onClick={() => jump(pin.id)}
-                          className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
-                        >
-                          <RiArrowRightUpLine aria-hidden size={14} />
-                        </button>
-                      </Tooltip>
-                      {canPin && (
-                        <Tooltip content="unpin">
+        <div className="flex justify-end">
+          <div
+            id="group-pins"
+            role="region"
+            aria-label="pinned messages"
+            className={cn(
+              'absolute z-30 mt-1 flex max-h-96 flex-col overflow-hidden rounded-panel border border-primaryStroke bg-backgroundSecondary text-sm',
+              pinsWidth(membersOpen)
+            )}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-primaryStroke px-3 py-1.5">
+              <span className="font-semibold">pinned messages</span>
+              <button
+                type="button"
+                id="group-pins-close"
+                aria-label="close"
+                onClick={() => setOpen(false)}
+                className="flex h-6 w-6 items-center justify-center text-textTertiary hover:text-textPrimary focus-visible:text-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
+              >
+                <RiCloseLine aria-hidden size={16} />
+              </button>
+            </div>
+            {error ? (
+              <p id="group-pins-error" className="px-3 py-2 text-decrease">
+                {error}
+              </p>
+            ) : list === null ? (
+              <p className="px-3 py-2 text-textTertiary">loading…</p>
+            ) : list.length === 0 ? (
+              <p id="group-pins-empty" className="px-3 py-2 text-textTertiary">
+                nothing pinned yet
+              </p>
+            ) : (
+              <ul id="group-pins-list" className="flex min-h-0 flex-col overflow-y-auto overscroll-contain py-1">
+                {list.map((pin) => {
+                  const pictures = pin.images ?? [];
+                  return (
+                    <li
+                      key={pin.id}
+                      data-id={pin.id}
+                      className="relative flex items-start gap-2 px-3 py-1.5 transition-colors duration-150 focus-within:bg-backgroundTertiary hover:bg-backgroundTertiary"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <Tooltip content={pin.pinned_by ? `pinned by ${pin.pinned_by}` : null}>
                           <button
                             type="button"
-                            data-pin-unpin={pin.id}
-                            aria-label="unpin"
-                            onClick={() => togglePin(server, channel, pin.id, false)}
-                            className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
+                            data-pin-open={pin.id}
+                            onClick={() => jump(pin.id)}
+                            className="w-full text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
                           >
-                            <RiUnpinLine aria-hidden size={14} />
+                            <span className="mr-1.5 text-xs tabular-nums text-textTertiary">{when(pin.at)}</span>
+                            <span className="font-semibold text-primaryBlue">{pin.from}</span>
+                            {pin.text && (
+                              <span className="text-textSecondary">
+                                : <BoundText text={pin.text} />
+                              </span>
+                            )}
                           </button>
                         </Tooltip>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+                        <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
+                          {usesRow(pictures, pin.video) ? (
+                            <div data-pin-pictures={pin.id} data-pin-video={pin.video ? pin.id : undefined} className="relative z-10">
+                              <ChatMedia ids={pictures} sizes={pin.sizes} video={pin.video} small />
+                            </div>
+                          ) : (
+                            <>
+                              {pictures.length > 0 && (
+                                <div data-pin-pictures={pin.id} className="relative z-10">
+                                  <ChatImages ids={pictures} sizes={pin.sizes} small />
+                                </div>
+                              )}
+                              {pin.video && (
+                                <div data-pin-video={pin.id} className="relative z-10">
+                                  <ChatVideoPlayer video={pin.video} small />
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </MediaGallery>
+                        {pin.audio && (
+                          <div data-pin-audio={pin.id} className="relative z-10">
+                            <ChatAudioPlayer audio={pin.audio} small />
+                          </div>
+                        )}
+                        {pin.embed && (
+                          <div data-pin-embed={pin.id} className="relative z-10">
+                            <LinkEmbed embed={pin.embed} text={pin.text} />
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 gap-1">
+                        <Tooltip content="jump to message">
+                          <button
+                            type="button"
+                            data-pin-jump={pin.id}
+                            aria-label="jump to message"
+                            onClick={() => jump(pin.id)}
+                            className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
+                          >
+                            <RiArrowRightUpLine aria-hidden size={14} />
+                          </button>
+                        </Tooltip>
+                        {canPin && (
+                          <Tooltip content="unpin">
+                            <button
+                              type="button"
+                              data-pin-unpin={pin.id}
+                              aria-label="unpin"
+                              onClick={() => togglePin(server, channel, pin.id, false)}
+                              className="relative z-10 flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke text-textTertiary hover:border-decrease hover:text-decrease focus-visible:border-primaryBlue focus-visible:outline-none max-md:h-11 max-md:w-11"
+                            >
+                              <RiUnpinLine aria-hidden size={14} />
+                            </button>
+                          </Tooltip>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
         </div>
       )}
     </span>
@@ -1132,7 +1132,7 @@ export function ServerPage({ server }: { server: string }) {
                     <VoicePanel room={room} onAdd={onAddVoice} addFull={voiceFull} onEdit={setEditing} onOpen={openVoice} />
                   </div>
                 )}
-                <div className={cn('min-w-0', ROOM_CHAT_CONTAINER, mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
+                <div className={cn('min-w-0', mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
                   {voiceView.view ? (
                     <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
                   ) : (
@@ -1146,7 +1146,7 @@ export function ServerPage({ server }: { server: string }) {
                       lineMenu={lineHooks.lineMenu}
                       embedMod={lineHooks.embedMod}
                       emptyWords={room.public !== false || mine || room.admin ? undefined : 'members only. join to read.'}
-                      className={cn('h-full', mobile && 'min-h-0 flex-1', ROOM_CHAT_MOBILE)}
+                      className={cn('h-full', mobile ? 'min-h-0 flex-1' : 'static', ROOM_CHAT_MOBILE)}
                     />
                   )}
                 </div>
