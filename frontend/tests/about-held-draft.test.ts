@@ -153,7 +153,7 @@ async function visit() {
       else desk.stop(out.status);
       return out.close;
     };
-    const it = { desk, close, inBlock, set, publish, said, hands, placed: (_: { file: number; video?: boolean }): void => undefined, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+    const it = { desk, close, inBlock, set, publish, said, hands, placed: (() => undefined) as (part: { file: number; video?: boolean }) => void, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
     return it;
   };
   const hold = async () => {

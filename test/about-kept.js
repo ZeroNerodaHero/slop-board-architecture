@@ -1266,6 +1266,8 @@ const typesThroughDone = (words) => async ({ api, open }) => {
   api.picture = true;
   const page = await open();
   let answer;
+  let saved = 0;
+  page.on('request', (r) => r.method() === 'PUT' && r.url().endsWith('/about-blocks') && (saved = Math.max(0, ...r.postDataJSON().blocks.map((b) => b.file ?? 0))));
   api.upload = new Promise((done) => (answer = done));
   await dropPicture(page);
   await until(() => api.uploads === 1, 'the upload on its way');
@@ -1278,10 +1280,10 @@ const typesThroughDone = (words) => async ({ api, open }) => {
   answer();
   await page.keyboard.type(words.slice(14), { delay: 40 });
   await freed(page);
-  await until(() => api.md === `start${words}`, 'every letter saved');
+  await until(() => api.md === `start${words}` && saved > 0, 'every letter and the picture saved');
   await wait(1200);
   same(await framesOf(page), ['editor block text'], 'what was on the screen in every frame');
-  same([(await seen(page)).text, api.live, api.published, await wordOf(page), await told(page).then(({ sheet, strip }) => [sheet, strip])], [`start${words}`, 'start', [], 'publish', ['', '']], 'the block, public, publishes, the button and notices');
+  same([(await seen(page)).text, api.live, api.published, await wordOf(page), await told(page).then(({ sheet, strip }) => [sheet, strip])], [`start${words}`, 'start', [], words ? 'publish' : 'done', ['', '']], 'the block, public, publishes, the button and notices');
 };
 const picksInBlock = async (at) => {
   const { api } = at;
