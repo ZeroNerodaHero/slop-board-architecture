@@ -7111,6 +7111,13 @@
   ],
   "removed": [
     {
+      "id": "thread-title-list",
+      "name": "arrow beside the thread subject and its list window",
+      "what": "In a narrower window the subject of an open thread opened a window with the board's threads. The subject is plain text now, and the board's name before it goes back to the board.",
+      "date": "2026-12-26",
+      "pr": 2340
+    },
+    {
       "id": "about-add-button",
       "name": "add button in the about editor on a phone",
       "what": "The wide button above the grid. Tap a dot, or hold and drag over dots, to add a block.",
