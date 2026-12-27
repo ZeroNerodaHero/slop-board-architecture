@@ -11,7 +11,7 @@ const expect = (good, what) => {
 };
 const same = (a, b, what) => expect(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 const COLORS = ['#2f6b4f', '#35508f', '#a8483f', '#5a4a7a', '#8a6a2f'];
-const groupOf = (name, tag, members, more = {}) => ({ name, slug: name, title: name, tag, badge: 'club', color: COLORS[tag % 5], text_color: null, about: 'we talk about small things', icon: null, banner: null, public: true, members, mine: false, owner: false, created_at: 1765000000, channels: [], muted: [], ...more });
+const groupOf = (name, tag, members, more = {}) => ({ name, slug: name, title: name, tag, badge: 'club', color: COLORS[tag % 5], text_color: null, about: 'we talk about small things', icon: null, banner: null, public: true, adult: false, members, mine: false, owner: false, created_at: 1765000000, channels: [], muted: [], ...more });
 const world = (more = {}) => ({
   me: 'ann',
   groups: [
