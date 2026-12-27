@@ -1703,3 +1703,47 @@ test('back in the editor while a publish is out, and typed: it stays', async () 
   await settle(20);
   assert.deepEqual([closedOn(back.said), back.shows(), e.desk.finishing, idsOf(live), idsOf(draft)], [[], 'a,mine,more', false, 'a,mine', 'a,mine,more']);
 });
+
+test('the words of a reload are published and nothing is touched: the editor closes', async () => {
+  mark(`start-page-${++made}`);
+  const first = await (await visit()).open();
+  saves = 'down';
+  first.set('a', 'mine');
+  await settle(5);
+  first.close();
+  await settle(5);
+  saves = 'ok';
+  const e = await (await visit()).open();
+  shut.push(e.close);
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft)], ['a,mine', 'a,mine'], 'the kept words are back');
+  assert.equal(await e.publish(), true);
+  assert.deepEqual([closedOn(e.said), idsOf(live)], [['closed on a,mine'], 'a,mine']);
+});
+
+test('back in the editor with a block open, another device saves before the late answer: its draft is shown with the notice', async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  e.set('a', 'mine');
+  await settle(5);
+  answers = [];
+  const late = answers;
+  const pressed = e.publish();
+  await settle(5);
+  assert.equal(late.length, 1);
+  e.close();
+  elsewhere('a', 'theirs');
+  const back = tab.show(tab.desks.heldDesk('ann')!);
+  shut.push(back.close);
+  back.hands.busy = true;
+  await back.desk.check();
+  assert.equal(back.shows(), 'a,mine');
+  answers = 'ok';
+  await release(late);
+  assert.equal(await pressed, true);
+  await settle(20);
+  assert.deepEqual([closedOn(back.said), back.shows(), back.desk.tells, idsOf(draft), idsOf(live)], [[], 'a,theirs', true, 'a,theirs', 'a,mine']);
+  undoTo(back);
+  await settle(5);
+  assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
+});

@@ -626,7 +626,7 @@ export class AboutDesk {
     this.endPress();
     this.goes = goes;
     this.nthPress = ++presses;
-    this.givenAtPress = given;
+    this.givenAtPress = given = Math.max(given, this.edited.nth);
     if (goes) {
       lastPress.set(this.name, this.nthPress);
       out.set(this.name, this);
@@ -674,6 +674,7 @@ export class AboutDesk {
     this.isLive(page);
     this.watch?.landed?.(page);
     this.tell();
+    this.giveWay();
   }
 
   private isLive(page: AboutPage): void {
