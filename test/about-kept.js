@@ -995,7 +995,11 @@ const told = (page) =>
     const bar = document.querySelector('#about-draft');
     return { sheet: sheet?.open ? sheet.innerText.replace(/\s+/g, ' ').trim() : '', strip: document.querySelector('#about-not-published')?.textContent ?? '', bar: bar?.textContent ?? '' };
   });
-const pressThen = async ({ api, open }, refusal) => {
+const byKey = async (page) => {
+  await page.locator('#about-done').focus();
+  await page.keyboard.press('Enter');
+};
+const pressThen = async ({ api, open }, refusal, press = (page) => page.locator('#about-done').click()) => {
   const page = await open();
   await type(page, ' mine');
   await until(() => api.md === 'start mine', 'the words saved');
@@ -1005,7 +1009,7 @@ const pressThen = async ({ api, open }, refusal) => {
   let answer;
   api.refusing = new Promise((done) => (answer = done));
   [api.refuses, api.why] = refusal;
-  await page.locator('#about-done').click();
+  await press(page);
   await until(() => api.published.length === 1, 'the press sent');
   return { page, answer };
 };
@@ -1167,6 +1171,49 @@ const escapeTwice = (page) =>
     await wait(200);
     await page.keyboard.press('Escape');
   });
+const focusAt = (page) => page.evaluate(() => (document.activeElement === document.body ? 'nowhere' : document.activeElement.id));
+const SENTENCE = ['a friend ', 'of mine ', 'from school'];
+const typesElsewhere = (refusal, stays) => async (at) => {
+  const { api, phone } = at;
+  const { page, answer } = await pressThen(at, refusal);
+  if (phone) await page.setViewportSize(WIDE);
+  const search = page.locator('#friends-search');
+  await search.click();
+  await page.keyboard.type(SENTENCE[0], { delay: 30 });
+  answer();
+  await page.keyboard.type(SENTENCE[1], { delay: 30 });
+  if (stays) await until(async () => (await told(page)).bar.startsWith('not published'), 'the refusal');
+  else await closed(page);
+  await wait(300);
+  await page.keyboard.type(SENTENCE[2], { delay: 30 });
+  await wait(500);
+  same([await search.inputValue(), await focusAt(page)], [SENTENCE.join(''), 'friends-search'], 'the search and the focus');
+  same([await page.locator('#about-editor').count(), api.md, api.published.length], [stays ? 1 : 0, 'start mine', 1], 'the editor, the draft and the publishes');
+};
+const restsElsewhere = (field) => async (at) => {
+  const { page, answer } = await pressThen(at, [false, '']);
+  await page.locator(field).focus();
+  answer();
+  await closed(page);
+  await wait(500);
+  same(await focusAt(page), field.slice(1), 'the focus');
+};
+const bellRings = async (at) => {
+  const { page, answer } = await pressThen(at, [false, ''], byKey);
+  await page.locator('#notifications').focus();
+  answer();
+  await closed(page);
+  await page.keyboard.press('Enter');
+  await page.locator('#notifications-panel').waitFor({ timeout: 3000 });
+  same(await page.locator('#about-editor').count(), 0, 'the editor');
+};
+const comesBack = (leave, press) => async (at) => {
+  const { page, answer } = await pressThen(at, [false, ''], press);
+  await leave(page);
+  answer();
+  await closed(page);
+  await until(async () => (await focusAt(page)) === 'about-edit', 'the focus on edit about');
+};
 const holds = async (page, key, ms) => {
   await page.keyboard.down(key);
   await wait(300);
@@ -1610,6 +1657,15 @@ const CASES = {
   'words typed after a publish that landed late are a draft and not published goes': Object.assign(landsLateThenWords, { views: ['computer'] }),
   'not published stays while the page is really not public': neverLands,
   'a publish that never answers says no answer': Object.assign(noAnswer, { views: ['computer'] }),
+  'a sentence typed in the friends search while a publish lands is whole': typesElsewhere([false, '']),
+  'a sentence typed in the friends search while a publish is refused is whole': typesElsewhere([503, 'down'], true),
+  'a sentence typed in the friends search while a publish is cut is whole': typesElsewhere(['cut', ''], true),
+  'a publish that lands leaves the focus on the link back': Object.assign(restsElsewhere('#phone-back'), { views: ['phone'] }),
+  'a publish that lands leaves the focus on the bell': Object.assign(restsElsewhere('#notifications'), { views: ['computer'] }),
+  'enter on the bell right after a publish lands opens it': Object.assign(bellRings, { views: ['computer'] }),
+  'a publish pressed by key brings the focus to edit about': comesBack(() => undefined, byKey),
+  'a publish that lands with the focus on a block brings it to edit about': comesBack((page) => page.locator('#about-editor [data-block] [role="button"]').first().focus()),
+  'a publish that lands with the focus nowhere brings it to edit about': comesBack((page) => page.evaluate(() => document.activeElement.blur())),
   'a retry after a plain failed save does not publish': plainRetry,
   'a retry after a failed press on done does not publish': doneRetry,
   ...Object.fromEntries(Object.entries(DROPS).map(([name, run]) => [`${name} drops the wish of a failed press on publish`, failedPress(run)])),

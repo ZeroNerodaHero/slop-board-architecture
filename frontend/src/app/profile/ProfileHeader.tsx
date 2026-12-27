@@ -8,6 +8,7 @@ import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
+import { focusFromNowhere } from '@/infra/focus-back';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Button } from '@/shared-components/Button';
@@ -191,7 +192,7 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
 function EditButton({ state, opening, pending, onEdit, focus }: { state: ProfileHeaderProps['state']; opening: boolean; pending: boolean; onEdit: () => void; focus: boolean }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (focus) ref.current?.focus({ preventScroll: true });
+    if (focus) focusFromNowhere(ref.current);
   }, [focus]);
   if (state === 'gone') return null;
   if (state === 'loading') return <Bone className="h-9 w-[118px] shrink-0" />;

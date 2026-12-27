@@ -6,6 +6,7 @@ import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { ActionsRoom, PhoneProfileActions } from '@/app/profile/PhoneProfileActions';
 import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
 import { backWords, type PhoneBack } from '@/infra/back-trail';
+import { focusFromNowhere } from '@/infra/focus-back';
 import { EditAboutIcon } from '@/shared-components/EditAboutIcon';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
@@ -104,7 +105,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
 function EditButton({ pending, ready, opening, wasEditing, onEdit }: { pending: boolean; ready: boolean; opening: boolean; wasEditing: boolean; onEdit: () => void }) {
   const ref = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (wasEditing) ref.current?.focus({ preventScroll: true });
+    if (wasEditing) focusFromNowhere(ref.current);
   }, [wasEditing]);
   return (
     <EditAboutIcon
