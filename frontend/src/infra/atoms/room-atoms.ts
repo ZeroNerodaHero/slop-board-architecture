@@ -2,11 +2,24 @@ import { learnSlugs } from '@/infra/group-slugs';
 import { atom } from 'jotai';
 import { selectAtom } from 'jotai/utils';
 
-import { api, type Channel, type GroupLines, type GroupRole, type GroupRoom, isVoice, messageOf, type Server, statusOf, type Told } from '@/infra/api';
+import {
+  api,
+  ApiError,
+  type Channel,
+  channelChanged,
+  type GroupLines,
+  type GroupRole,
+  type GroupRoom,
+  isVoice,
+  messageOf,
+  type Server,
+  statusOf,
+  type Told
+} from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { accountAtom, mayRecover, meAtom, onOwnRename, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
-import { type AskedAt, type ChatLine, findServerChat, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
+import { type AskedAt, type ChatLine, findServerChat, keepChannelBook, linesAskedNow, serverChat, warmServerChat } from '@/infra/atoms/chat-atoms';
 import { renameCallChannel } from '@/infra/atoms/voice-pip-atoms';
 import { voiceCallAtom } from '@/infra/atoms/voice-state';
 import { eventsPhaseAtom, holdPresence, onEvents, releasePresence, unwatchPresence, watchPresence } from '@/infra/events';
@@ -353,6 +366,43 @@ export async function editChannel(server: string, from: string, edit: { name?: s
   const now = store.get(roomAtom) ?? room;
   if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withAbout(now, done.name, done.about));
 }
+
+export function channelUid(server: string, channel: string): string | undefined {
+  const room = store.get(roomAtom);
+  return room?.name === server ? room.channels?.find((c) => c.name === channel)?.uid : undefined;
+}
+
+export async function deleteChannel(server: string, channel: string, uid?: string): Promise<void> {
+  try {
+    await api.deleteChannel(server, channel, uid);
+  } catch (err) {
+    if (err instanceof ApiError && channelChanged(err.data) && open === server) void loadRoom();
+    throw err;
+  }
+}
+
+async function channelsAgain(server: string): Promise<Channel[]> {
+  if (open === server) await loadRoom();
+  const room = store.get(roomAtom);
+  return (room?.name === server ? room : await api.group(server, 1)).channels ?? [];
+}
+
+let readingAgain: { server: string; channels: Promise<Channel[]> } | null = null;
+
+async function channelNow(server: string, uid: string): Promise<string | undefined> {
+  if (readingAgain?.server !== server) {
+    const reading = { server, channels: channelsAgain(server) };
+    readingAgain = reading;
+    const done = () => {
+      if (readingAgain === reading) readingAgain = null;
+    };
+    reading.channels.then(done, done);
+  }
+  const channels = await readingAgain!.channels.catch((): Channel[] => []);
+  return channels.find((c) => c.uid === uid)?.name;
+}
+
+keepChannelBook({ uidOf: channelUid, nameNow: channelNow });
 
 function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRole[] {
   return withoutKept(roles, to).map((role) => (role.channels?.includes(from) ? { ...role, channels: role.channels.map((c) => (c === from ? to : c)).sort() } : role));

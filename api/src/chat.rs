@@ -1160,7 +1160,7 @@ async fn handle(s: ChatState, name: String, server: String, ip: String, headers:
                     let _ = send(&mut socket, &VPN_FRAME).await;
                     continue;
                 }
-                if let Err(why) = accept(&s, &name, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), &Saved::default()).await {
+                if let Err(why) = accept(&s, &name, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), None, &Saved::default()).await {
                     let _ = send(&mut socket, &why.frame()).await;
                     continue;
                 }
@@ -1584,30 +1584,42 @@ pub(crate) struct Say {
     pub(crate) video: Option<String>,
     pub(crate) audio: Option<String>,
     pub(crate) reply: Option<String>,
+    pub(crate) meant: Option<Uuid>,
 }
 
 pub(crate) async fn accept_once(s: &ChatState, room: &str, server: &str, w: &Who, say: Say, key: Option<&str>) -> Result<Said, Refused> {
     let key = send_once::key_of(Some(w.user_id), "chat", send_once::clean(key)?);
     let (at, place, me) = (s.clone(), room.to_owned(), w.user_id);
-    let find = move |made| said_before(at.clone(), place.clone(), me, made);
+    let find = move |made| said_before(at.clone(), place.clone(), me, say.meant, made);
     let (at, place, server, w) = (s.clone(), room.to_owned(), server.to_owned(), w.clone());
-    let write = |saved| async move { accept(&at, &place, &server, &w, &say.text, &say.images, (say.video.as_deref(), say.audio.as_deref()), say.reply.as_deref(), &saved).await };
+    let write = |saved| async move { accept(&at, &place, &server, &w, &say.text, &say.images, (say.video.as_deref(), say.audio.as_deref()), say.reply.as_deref(), say.meant, &saved).await };
     send_once::once(&s.redis, key, find, write).await
 }
 
-async fn said_before(s: ChatState, room: String, me: Uuid, made: serde_json::Value) -> Result<Option<Said>, Refused> {
+async fn said_before(s: ChatState, room: String, me: Uuid, meant: Option<Uuid>, made: serde_json::Value) -> Result<Option<Said>, Refused> {
     let Some(id) = made.as_str().filter(|id| is_stream_id(id)) else { return Ok(None) };
-    match history::line_at(&s.db, &mut s.redis.clone(), &room, id).await {
-        Ok(line) => Ok(line.filter(|line| face_key(line) == Some(me)).map(|line| Said { id: Some(line.id), censored: None, again: true })),
-        Err(_) => Err("chat is busy, try again".into()),
+    let said = match history::line_at(&s.db, &mut s.redis.clone(), &room, id).await {
+        Ok(line) => line.filter(|line| face_key(line) == Some(me)).map(|line| Said { id: Some(line.id), censored: None, again: true }),
+        Err(_) => return Err("chat is busy, try again".into()),
+    };
+    if said.is_none() && meant.is_some() {
+        match crate::notify::channel_uid(&s.db, room.split_once('/').unwrap_or_default()).await {
+            Ok(now) if now == meant => {}
+            Ok(_) => return Err(crate::groups::CHANNEL_CHANGED.into()),
+            Err(_) => return Err("chat is busy, try again".into()),
+        }
     }
+    Ok(said)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>, saved: &Saved) -> Result<Said, Refused> {
+pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, text: &str, images: &[String], (video, audio): (Option<&str>, Option<&str>), reply: Option<&str>, meant: Option<Uuid>, saved: &Saved) -> Result<Said, Refused> {
     let id = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let (shielded, cooldowns, automod, place) = say_standing(&s.db, server, channel, id, s.is_admin(Some(w))).await?;
+    if meant.is_some() && meant != place.as_ref().map(|(uid, _)| *uid) {
+        return Err(crate::groups::CHANNEL_CHANGED.into());
+    }
     let Some((channel_uid, lines_key)) = place else { return Err("chat is busy, try again".into()) };
     if shielded {
         return Err(crate::shield_groups::SHIELDED.into());
@@ -2271,7 +2283,7 @@ async fn handle_server(s: ChatState, server: String, ip: String, headers: Header
                             continue;
                         }
                         let room = format!("{server}/{channel}");
-                        if let Err(why) = accept(&s, &room, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), &Saved::default()).await {
+                        if let Err(why) = accept(&s, &room, &server, w, &text, &images, (video.as_deref(), audio.as_deref()), reply.as_deref(), None, &Saved::default()).await {
                             let _ = send(&mut socket, &why.frame()).await;
                             continue;
                         }
@@ -4918,17 +4930,17 @@ mod tests {
         };
         let warns = || sqlx::query_scalar::<_, i64>("SELECT count(*) FROM group_automod_warns WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user);
 
-        let said = accept(&s, &room, &group, &w, "hello N1GG3R and my ass", &[], (None, None), None, &Saved::default()).await.ok().unwrap();
+        let said = accept(&s, &room, &group, &w, "hello N1GG3R and my ass", &[], (None, None), None, None, &Saved::default()).await.ok().unwrap();
         assert!(said.id.is_some());
         assert_eq!(said.censored.as_deref(), Some("hello N*GG*R and my *ss"));
         assert_eq!(last_text(&mut r).await, "hello N*GG*R and my *ss");
-        let clean = accept(&s, &room, &group, &w, "hello there", &[], (None, None), None, &Saved::default()).await.ok().unwrap();
+        let clean = accept(&s, &room, &group, &w, "hello there", &[], (None, None), None, None, &Saved::default()).await.ok().unwrap();
         assert_eq!(clean.censored, None);
         assert_eq!(last_text(&mut r).await, "hello there");
         assert_eq!(warns().fetch_one(&pool).await.unwrap(), 0, "censor mode never warns");
 
         sqlx::query("UPDATE group_automod SET mode = 'block', version = 2 WHERE group_name = $1").bind(&group).execute(&pool).await.unwrap();
-        match accept(&s, &room, &group, &w, "hello nigger", &[], (None, None), None, &Saved::default()).await {
+        match accept(&s, &room, &group, &w, "hello nigger", &[], (None, None), None, None, &Saved::default()).await {
             Err(Refused::Words(words)) => assert_eq!(words, "that word isn't allowed here (warn 1/3)"),
             _ => panic!("block mode refuses"),
         }
@@ -6555,6 +6567,52 @@ mod tests {
         assert_eq!(with_old, 4, "a page with no key says each line");
         assert_eq!(deleted["type"], "ack");
         assert_ne!(deleted["id"], first["id"], "a deleted line can be said again");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_line_is_said_in_the_channel_it_was_written_for_or_nowhere() {
+        use serde_json::json;
+
+        let (desk, other) = (Desk::open("rca").await, Desk::open("rcb").await);
+        for channel in ["old", "side"] {
+            assert_eq!(desk.add(channel, "text").await, 201);
+        }
+        let (bob, cookie) = talker(&desk.rig.pool, &desk.server, "rcm").await;
+        let (eve, eves) = talker(&desk.rig.pool, &desk.server, "rce").await;
+        let uid_of = async |server: &str, channel: &str| crate::notify::channel_uid(&desk.rig.pool, (server, channel)).await.unwrap().unwrap();
+        let (mine, foreign) = (uid_of(&desk.server, "old").await, uid_of(&other.server, "general").await);
+        let line = |text: &str, uid: serde_json::Value, key: Uuid| json!({ "type": "say", "text": text, "uid": uid, "key": key });
+        let say = async |channel: &str, line: serde_json::Value| rt_ask(&desk.rig, &desk.room(channel), &cookie, line).await;
+        let [first, second, third] = [(); 3].map(|()| Uuid::from_u128(rand::random()));
+
+        let same = say("old", line("first", json!(mine), first)).await;
+        assert_eq!(desk.rename("old", "fresh").await, 200);
+        let vacant = say("old", line("second", json!(mine), second)).await;
+        assert_eq!(desk.rename("side", "old").await, 200);
+        sqlx::query("UPDATE channels SET cooldown = 60 WHERE server = $1 AND name = 'old'").bind(&desk.server).execute(&desk.rig.pool).await.unwrap();
+        let taken = say("old", line("second", json!(mine), second)).await;
+        let foreigner = rt_ask(&desk.rig, &desk.room("old"), &eves, line("second", json!(foreign), second)).await;
+        let broken = rt_ask(&desk.rig, &desk.room("old"), &eves, line("second", json!("' OR 1=1"), second)).await;
+        let cooled: bool = desk.rig.redis.clone().exists(format!("cdc:{}:{bob}", desk.room("old"))).await.unwrap();
+        let nothing = desk.stream("old").await;
+        let followed = say("fresh", line("second", json!(mine), second)).await;
+        let lost_answer = say("old", line("first", json!(mine), first)).await;
+        let found = say("fresh", line("first", json!(mine), first)).await;
+        let old_page = rt_ask(&desk.rig, &desk.room("old"), &eves, json!({ "type": "say", "text": "third", "key": third })).await;
+        let kept = (desk.stream("fresh").await, desk.stream("old").await);
+        other.close().await;
+        desk.close_with(&[bob, eve]).await;
+
+        assert_eq!((&same["type"], &vacant["type"], &vacant["code"]), (&json!("ack"), &json!("nack"), &json!("channel_changed")), "{same} {vacant}");
+        for refused in [&taken, &foreigner, &broken, &lost_answer] {
+            assert_eq!(*refused, json!({ "type": "nack", "rid": "r", "error": "that channel has changed", "code": "channel_changed" }));
+        }
+        assert_eq!((cooled, nothing), (false, vec![]), "a refused line costs nothing and is nowhere");
+        assert_eq!((&followed["type"], followed.get("again")), (&json!("ack"), None), "{followed}");
+        assert_eq!((&found["id"], &found["again"]), (&same["id"], &json!(true)), "the line whose answer was lost is not said twice");
+        assert_eq!(old_page["type"], "ack", "{old_page}");
+        assert_eq!(kept, (vec!["first".to_owned(), "second".to_owned()], vec!["third".to_owned()]));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

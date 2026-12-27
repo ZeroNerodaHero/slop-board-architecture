@@ -8,7 +8,7 @@ import { accountAtom, idOfThisLogin, meAtom, onViewerChange, refusedForMs, sameA
 import { chatChannelAtom, chatCovered, chatShownAtom } from '@/infra/atoms/chat-atoms';
 import { dmSheetAtom, newestFrom, onDmReadLost, readsAll, viewingDm } from '@/infra/atoms/dm-atoms';
 import { awaitsLostPress, catchUpFollowing } from '@/infra/atoms/follow-atoms';
-import { onMissedRename, roomAtom, roomInDoubtAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
+import { channelUid, onMissedRename, roomAtom, roomInDoubtAtom, roomOwedAtom } from '@/infra/atoms/room-atoms';
 import { linkTookOver, onEvents } from '@/infra/events';
 import type { GroupChange, NotificationKind, NotificationWords } from '@/infra/frames';
 import { lookAgain } from '@/infra/lines-covered';
@@ -326,9 +326,11 @@ const readOnceUncovered = lookAgain(readViewed);
 interface RoomRead {
   upTo: number;
   ids: Set<number>;
+  uid?: string;
 }
 
-const both = (older: RoomRead, newer: RoomRead): RoomRead => ({ upTo: Math.max(older.upTo, newer.upTo), ids: new Set([...older.ids, ...newer.ids]) });
+const both = (older: RoomRead, newer: RoomRead): RoomRead =>
+  older.uid && newer.uid && older.uid !== newer.uid ? newer : { upTo: Math.max(older.upTo, newer.upTo), ids: new Set([...older.ids, ...newer.ids]), uid: newer.uid ?? older.uid };
 const roomReads = readPace<RoomRead>(sendRoomRead, both);
 interface RoomGoing {
   room: string;
@@ -378,7 +380,8 @@ function endDoubt() {
 
 function markRoomRead(room: string, ids: number[]) {
   if (store.get(roomInDoubtAtom)) return void doubted.push({ room, ids });
-  roomReads.mark(room, { upTo: Math.max(...ids), ids: new Set(ids) });
+  const { server, channel } = roomOf({ kind: 'chat', channel: room })!;
+  roomReads.mark(room, { upTo: Math.max(...ids), ids: new Set(ids), uid: channelUid(server, channel) });
 }
 
 function sendRoomRead(room: string, mark: RoomRead): Promise<void> {
@@ -391,7 +394,7 @@ function sendRoomRead(room: string, mark: RoomRead): Promise<void> {
   if (roomTried === going) roomAgain.asking();
   const same = sameAccount();
   const { server, channel } = roomOf({ kind: 'chat', channel: room })!;
-  return api.readChannel(server, channel, read.upTo).then(
+  return api.readChannel(server, channel, read.upTo, read.uid).then(
     () => {
       if (!same()) return;
       if (going.read !== read) {

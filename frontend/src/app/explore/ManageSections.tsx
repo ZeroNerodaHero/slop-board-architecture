@@ -52,7 +52,7 @@ import {
 import { AltChip } from '@/shared-components/FlagChip';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
+import { deleteChannel, loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, setChannelOrder, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -1438,7 +1438,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const [draft, setDraft] = useState<ChannelDraft | null>(null);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [sure, setSure] = useState<string | null>(null);
+  const [sure, setSure] = useState<Channel | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
   const typedAt = useRef<Caret | null>(null);
@@ -1534,14 +1534,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     await persist(false);
   }
 
-  const sureItem = sure === null ? undefined : byName.get(sure);
-  const sureVoice = sureItem !== undefined && isVoice(sureItem);
+  const sureVoice = sure !== null && isVoice(sure);
 
-  async function remove(name: string) {
+  async function remove({ name, uid }: Channel) {
     const here = samePage();
     const same = sameAccount();
     await run(async () => {
-      await api.deleteChannel(server, name);
+      await deleteChannel(server, name, uid);
       if (name === channel && same() && here()) navigate(groupPath(server));
     }, 'deleted');
   }
@@ -1569,7 +1568,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
               </span>
               <SeersMark roles={shown} hidden={!everyone} />
               {canDelete && (
-                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm" onClick={() => setSure(name)}>
+                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm" onClick={() => setSure(item)}>
                   <RiDeleteBinLine aria-hidden size={14} />
                   delete
                 </Button>
@@ -1811,17 +1810,17 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         )}
         {sure && (
           <ConfirmDialog
-            id={`manage-channel-delete-${sure}`}
-            title={`delete ${sureVoice ? '' : '#'}${sure}?`}
+            id={`manage-channel-delete-${sure.name}`}
+            title={`delete ${sureVoice ? '' : '#'}${sure.name}?`}
             heroIcon={RiDeleteBinLine}
             heroDanger
             message="the channel goes."
             yes="yes, delete"
             onYes={() => {
-              const name = sure;
+              const gone = sure;
               setSure(null);
               setDraft(null);
-              void remove(name);
+              void remove(gone);
             }}
             onNo={() => setSure(null)}
           />
