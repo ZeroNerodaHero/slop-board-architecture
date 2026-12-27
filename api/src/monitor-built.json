@@ -4220,7 +4220,7 @@
       "pr": 1430,
       "how": [
         "\"yours\" starts with \"create group\", then your favorites and your other groups. Private ones have a lock.",
-        "\"discover\" has the public groups you are not in, trending ones first.",
+        "\"discover\" has the public groups you are not in, trending ones first. One you leave is there at once.",
         "Pressing the card opens the group, and \"join\" is its own button.",
         "A joined card stays in its place and is under \"yours\" the next time."
       ],

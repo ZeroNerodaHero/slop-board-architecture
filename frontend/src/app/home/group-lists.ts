@@ -5,7 +5,7 @@ import { useMemo } from 'react'
 import { favoritesFirst, sortGroups } from '@/app/home/arrange'
 import { groupMatches, type Server, type TrendingGroup } from '@/infra/api'
 import { meAtom, viewerSure } from '@/infra/atoms/auth-atoms'
-import { isVisitorsExplore, loadExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
+import { isOwnExplore, loadExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
 import { lastWho, type OwnGroup } from '@/infra/last-who'
 import { TAB_LONG } from '@/infra/query-client'
 import { olderThanOrRegrouped } from '@/infra/tab-return'
@@ -62,12 +62,12 @@ export function useGroupLists({ trending, trendingFailed, words, seen, held }: K
   const query = useQuery({
     queryKey: EXPLORE,
     queryFn: loadExplore,
-    enabled: ({ state }) => viewerSure() && (wanted || (!!me && (state.data === undefined || isVisitorsExplore(state.dataUpdatedAt)))),
+    enabled: ({ state }) => viewerSure() && (wanted || (!!me && (!state.data || !isOwnExplore(state.data)))),
     staleTime: SERVERS_FRESH_MS,
     refetchOnWindowFocus: olderThanOrRegrouped(SERVERS_FRESH_MS),
     ...TAB_LONG
   })
-  const data = isVisitorsExplore(query.dataUpdatedAt) ? undefined : query.data
+  const data = query.data && isOwnExplore(query.data) ? query.data : undefined
   const who = data ? undefined : lastWho()
   const visitor = me === null || (me === undefined && who?.name === null)
   const own: readonly OwnGroup[] | undefined = visitor ? undefined : (data?.yours ?? who?.own?.yours)

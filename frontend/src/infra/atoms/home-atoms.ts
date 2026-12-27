@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 
 import { api, type Explore, type Trending } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import { isOwnExplore } from '@/infra/atoms/groups-atoms';
 import { loadOptions } from '@/infra/first-load';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { useLastCopy } from '@/infra/last-copy';
@@ -46,7 +47,7 @@ function tellJoined() {
 
 function tellOwn() {
   const found = queryClient.getQueryData<Explore>([EXPLORE]);
-  if (found && store.get(meAtom)) tellWho({ own: { yours: found.yours, cap: found.groups_per_owner } });
+  if (found && isOwnExplore(found) && store.get(meAtom)) tellWho({ own: { yours: found.yours, cap: found.groups_per_owner } });
 }
 
 queryClient.getQueryCache().subscribe((event) => {

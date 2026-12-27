@@ -12,6 +12,7 @@ import { hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
 import { keepStay, stillRead } from '@/infra/first-load';
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
+import { forgetOwn } from '@/infra/last-who';
 import { lastLogin } from '@/infra/login-mark';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
@@ -260,7 +261,8 @@ function askExplore(slow = new Set<() => void>(), again = false): Promise<Explor
       letGo();
     })
     .then(
-      (found) => {
+      (answered) => {
+        const found: Explore = { ...answered, whose: viewer };
         if (overtaken()) {
           if (known === exploreKnown() && viewerSure() && store.get(meAtom) && store.get(myServersAtom) === undefined) showServers(withPresses(found, askedAt), 0);
           return newest();
@@ -295,11 +297,8 @@ store.sub(roomAtom, () => {
   if (store.get(roomAtom)) exploreStirs += 1;
 });
 
-let visitorsAt = 0;
-onViewerChange((was) => {
-  visitorsAt = was === null ? (queryClient.getQueryState(EXPLORE)?.dataUpdatedAt ?? 0) : 0;
-});
-export const isVisitorsExplore = (updatedAt: number): boolean => !!store.get(meAtom) && updatedAt === visitorsAt;
+export const exploreViewer = (): number => exploreViewers;
+export const isOwnExplore = (found: Explore): boolean => found.whose === exploreViewers;
 
 resetOnSignChange({ queryKey: EXPLORE });
 
@@ -481,13 +480,41 @@ function askServers(retry: boolean): Promise<void> {
   });
 }
 
-function dropServer(name: string) {
+function placed(list: Server[], group: Server): Server[] {
+  const at = list.findIndex((one) => (one.created_at ?? 0) > (group.created_at ?? 0));
+  return at < 0 ? [...list, group] : [...list.slice(0, at), group, ...list.slice(at)];
+}
+
+function dropServer(name: string, left: Server | null = null) {
   const others = <T extends { name: string }>(list: T[]): T[] => (list.some((g) => g.name === name) ? list.filter((g) => g.name !== name) : list);
   const mine = store.get(myServersAtom);
   if (mine) store.set(myServersAtom, others(mine));
   const shared = store.get(publicServersAtom);
   if (shared) store.set(publicServersAtom, others(shared));
-  queryClient.setQueryData<Explore>(EXPLORE, (found) => found && { ...found, yours: others(found.yours), discover: others(found.discover) });
+  queryClient.setQueryData<Explore>(
+    EXPLORE,
+    (found) => found && { ...found, yours: others(found.yours), discover: left ? placed(others(found.discover), left) : others(found.discover) }
+  );
+  forgetOwn(name);
+}
+
+function leaveServer(name: string, told?: number) {
+  const found = queryClient.getQueryData<Explore>(EXPLORE);
+  const was = found && isOwnExplore(found) ? [...found.yours, ...found.discover].find((group) => group.name === name) : undefined;
+  const members = told ?? (was ? was.members - Number(was.mine) : 0);
+  const stays = !!was && was.public !== false && !was.adult && members > 0;
+  dropServer(name, stays ? { ...was, members, mine: false, owner: false, favorite: false, can_channels: false, joined_at: undefined, muted: undefined } : null);
+}
+
+export function leftServer(name: string) {
+  const found = queryClient.getQueryData<Explore>(EXPLORE);
+  const inside = [store.get(myServersAtom), found?.yours, found?.discover].some((list) => list?.some((group) => group.name === name && group.mine));
+  if (inside) leaveServer(name);
+}
+
+function remark(name: string, marks: Partial<Pick<Server, 'public' | 'adult'>>) {
+  const mark = (list: Server[]): Server[] => (list.some((group) => group.name === name) ? list.map((group) => (group.name === name ? { ...group, ...marks } : group)) : list);
+  queryClient.setQueryData<Explore>(EXPLORE, (found) => found && { ...found, yours: mark(found.yours), discover: mark(found.discover) });
 }
 
 onEvents((event) => {
@@ -500,11 +527,13 @@ onEvents((event) => {
     hearGroup(event.group, 'deleted');
   } else if ((gone || event.what === 'joined') && event.who === me) {
     exploreEdited();
-    if (gone) dropServer(event.group);
+    if (event.what === 'left') leaveServer(event.group, event.members);
+    else if (gone) dropServer(event.group);
     hearGroup(event.group, gone ? 'left' : 'joined');
     void loadServers();
     void queryClient.invalidateQueries({ queryKey: EXPLORE });
-  }
+  } else if (event.what === 'access') remark(event.group, { public: event.public });
+  else if (event.what === 'adult') remark(event.group, { adult: event.adult });
 });
 
 onEvents((event) => {
@@ -633,7 +662,9 @@ export function leaveGroup(name: string): Promise<boolean> {
   return act(
     'left',
     async () => {
+      const same = sameAccount();
       await api.leaveGroup(name);
+      if (same()) leftServer(name);
       void queryClient.invalidateQueries({ queryKey: ['trending'] });
     },
     true

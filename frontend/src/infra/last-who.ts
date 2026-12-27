@@ -105,6 +105,13 @@ export function tellWho(more: Told) {
   if (store.get(meAtom) !== undefined) copy.changed();
 }
 
+export function forgetOwn(group: string) {
+  const has = (own?: OwnGroups) => !!own?.yours.some(({ name }) => name === group);
+  const without = (own: OwnGroups): OwnGroups => ({ ...own, yours: own.yours.filter(({ name }) => name !== group) });
+  if (told.own && has(told.own)) tellWho({ own: without(told.own) });
+  if (lastWho()) copy.patch((who) => (who.own && has(who.own) ? { ...who, own: without(who.own) } : who));
+}
+
 store.sub(meAtom, () => {
   if (store.get(meAtom) !== undefined) copy.changed();
 });

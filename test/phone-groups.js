@@ -28,6 +28,7 @@ const world = (more = {}) => ({
   down: null,
   held: 0,
   asked: [],
+  links: [],
   ...more
 });
 
@@ -41,7 +42,10 @@ async function visit(browser, given = world(), { width = 390, height = 844, shap
     },
     { 'settings.shape': shape, 'settings.theme': scheme === 'dark' ? null : { kind: 'preset', name: scheme } }
   );
-  await context.routeWebSocket(/.*/, (ws) => ws.send(JSON.stringify({ type: 'ready' })));
+  await context.routeWebSocket(/.*/, (ws) => {
+    given.links.push(ws);
+    ws.send(JSON.stringify({ type: 'ready' }));
+  });
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
@@ -194,6 +198,28 @@ const CASES = {
     await page.reload();
     await ready(page);
     expect((await yours(page)).includes('map_makers') && !(await discover(page)).includes('map_makers'), 'the joined group is not in yours');
+    await context.close();
+  },
+  'a public group you leave is in discover at once, a private one is gone, and the answer moves nothing': async (browser) => {
+    const { context, page, given } = await visit(browser);
+    await ready(page);
+    const leave = async (name) => {
+      const group = given.groups.find((one) => one.name === name);
+      Object.assign(group, { mine: false, owner: false, favorite: false, members: group.members - 1 });
+      given.held = 1500;
+      given.asked.length = 0;
+      for (const ws of given.links) ws.send(JSON.stringify({ type: 'group', group: name, what: 'left', who: 'ann', by: 'leave', members: group.members }));
+      await page.locator(`#home-groups-yours #home-group-row-${name}`).waitFor({ state: 'detached', timeout: 1000 });
+      const early = await places(page);
+      await wait(2500);
+      expect(given.asked.includes('GET /api/explore'), 'no answer came after the leave');
+      same(await places(page), early, `the cards after the answer for ${name}`);
+      given.held = 0;
+    };
+    await leave(LONG);
+    same([await yours(page), await discover(page)], [['night_radio', 'secret_garden'], ['tea', 'paper_boats', LONG, 'quiet_club', 'map_makers']], 'after leaving a public group');
+    await leave('secret_garden');
+    same([await yours(page), (await discover(page)).length], [['night_radio'], 5], 'after leaving a private group');
     await context.close();
   },
   'a search goes over both parts': async (browser) => {
