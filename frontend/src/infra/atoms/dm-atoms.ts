@@ -904,7 +904,7 @@ async function fetchThread(name: string, quiet = false, latest = false, again = 
         start: away ? !!prev?.start : prev?.missed && !apartNow && !only ? prev.start || start : start,
         failed: false,
         heard: Math.max(prev?.heard ?? 0, lines.at(-1)?.id ?? 0),
-        seam: early ? prev?.seam : undefined,
+        seam: early ? (prev?.seam ?? lines.at(-1)?.id) : undefined,
         doubt,
         ...stateOf(prev)
       };

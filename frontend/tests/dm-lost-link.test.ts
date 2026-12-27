@@ -12,6 +12,7 @@ let sealed = new Set<number>()
 let asked: string[] = []
 let refuses: (page: string) => boolean = () => false
 let gate: Promise<void> | null = null
+let first: Promise<void> | null = null
 let deletes: Promise<void> | null = null
 let up = true
 
@@ -87,7 +88,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   asked.push(what)
   const lines = (from === null ? mail.filter((n) => n < Number(before ?? Infinity)).slice(-50) : mail.filter((n) => n > from).slice(0, 50)).map((n) => ({ ...lineAt(n, thread[1]), reactions: facesOf(n) }))
   const fails = refuses(what)
-  if (what !== 'newest') await gate
+  if (what === 'newest') await first
+  else await gate
   if (fails) return Response.json({ error: 'no' }, { status: 503 })
   return Response.json({ name: thread[1], friends: true, lines })
 }) as typeof fetch
@@ -151,6 +153,24 @@ function held() {
 function heldPage() {
   const land = held()
   return { land, others: () => (gate = null) }
+}
+
+async function firstHeld() {
+  let free: () => void = () => undefined
+  first = new Promise((done) => (free = done))
+  openDm(person('bob'))
+  await rest()
+  assert.deepEqual(asked, ['newest'])
+  return async () => {
+    first = null
+    free()
+    await rest()
+  }
+}
+
+const deletedMeanwhile = () => {
+  gone(ALL - 48)
+  mail.push(...range(ALL + 1, ALL + 5))
 }
 
 function deleting(id: number) {
@@ -224,6 +244,7 @@ beforeEach(async () => {
   worn = new Map()
   sealed = new Set()
   gate = null
+  first = null
   deletes = null
   refuses = () => false
   up = true
@@ -309,6 +330,54 @@ test('a chat that holds the newest page only asks for nothing more', async () =>
   assert.deepEqual(asked, ['newest'])
   assert.deepEqual(ids(), range(ALL - 49, ALL))
 })
+
+test('a first answer asked for before the link was lost keeps no message deleted meanwhile', async () => {
+  const land = await firstHeld()
+  await linkLost(deletedMeanwhile)
+  await land()
+  await pass(10_000)
+  assert.ok(!line(ALL - 48), 'the deleted message is gone')
+  assert.deepEqual(ids(), mail.filter((n) => n >= ALL - 49))
+  assert.deepEqual(asked, ['newest', 'newest', String(ALL - 44)])
+})
+
+for (const [what, lost, asks] of [
+  ['after a lost link with nothing new', true, ['newest', 'newest']],
+  ['with no link lost', false, ['newest']]
+] as const)
+  test(`a first answer that comes late ${what} asks for no older lines`, async () => {
+    const land = await firstHeld()
+    if (lost) await linkLost()
+    await land()
+    await pass(30_000)
+    assert.deepEqual(ids(), range(ALL - 49, ALL))
+    assert.deepEqual(asked, asks)
+  })
+
+for (const [what, checks, fails] of [
+  ['a first answer from before a lost link', false, false],
+  ['the check after a late first answer', true, false],
+  ['the failing check after a late first answer', true, true]
+] as const)
+  for (const next of ['eve', 'ann', null])
+    test(`${what} never reaches ${next === null ? 'a page signed out' : next === 'ann' ? 'the same account signed in again' : 'the next account'}`, async () => {
+      const landFirst = await firstHeld()
+      const landCheck = held()
+      refuses = (one) => fails && one !== 'newest'
+      await linkLost(deletedMeanwhile)
+      if (checks) await landFirst()
+      assert.deepEqual(pages(), checks ? [String(ALL - 44)] : [])
+      closeAllDms()
+      store.set(accountAtom, store.get(accountAtom) + 1)
+      store.set(meAtom, null)
+      if (next) store.set(meAtom, next)
+      await landFirst()
+      await landCheck()
+      await pass(60_000)
+      assert.deepEqual(store.get(dmThreadsAtom), {})
+      assert.equal(pages().length, checks ? 1 : 0)
+      assert.equal(store.get(dmNoticeAtom), null)
+    })
 
 test('a link that comes and goes does not ask for the same pages over and over', async () => {
   await opened(3, [ALL - 125, ALL - 115])
