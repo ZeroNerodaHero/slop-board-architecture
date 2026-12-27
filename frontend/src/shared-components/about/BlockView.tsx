@@ -34,7 +34,7 @@ import { cheapPieces } from './cheap-drawing.ts';
 import { plainWeight, tooDear } from './drawing-cost.ts';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
-import { RichText } from './RichText';
+import { type Full, RichText } from './RichText';
 import { useRoom } from './room';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;
@@ -45,6 +45,7 @@ export interface Inline {
   editable: boolean;
   bar: boolean;
   onPatch: (part: Partial<AboutBlock>) => void;
+  onFull?: (what: Full | null) => void;
 }
 
 const LONG_TITLE = 28;
@@ -400,6 +401,7 @@ function Rich({ b, ink, className }: { b: AboutBlock; ink: Inline; className?: s
       editable={ink.editable}
       bar={ink.bar}
       onChange={(md) => ink.onPatch({ md })}
+      onFull={ink.onFull}
       className={className}
       kit="marks"
     />

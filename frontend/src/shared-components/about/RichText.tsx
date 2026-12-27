@@ -150,10 +150,17 @@ function dropHeads(heads: Element[]) {
   for (const el of heads) el.setAttribute('data-head', '0');
 }
 
-function resize(root: HTMLElement, level: number): boolean {
+function resize(root: HTMLElement, level: number, full: () => void): boolean {
   const before = root.innerHTML;
-  return applySize(root, levelSize(level)) && root.innerHTML !== before && sizedCount(root) <= SPANS_MAX && htmlToMarkdown(root.innerHTML).length <= MD_MAX;
+  if (!applySize(root, levelSize(level)) || root.innerHTML === before || sizedCount(root) > SPANS_MAX) return false;
+  if (htmlToMarkdown(root.innerHTML).length <= MD_MAX) return true;
+  full();
+  return false;
 }
+
+export type Full = 'words' | 'look';
+
+const leavesOut = (words: string, cut: string) => words !== cut && (!cut || words.slice(cut.length).trim() !== '');
 
 function takeBack(root: HTMLElement, html: string, further: boolean) {
   const restore = keptSpot(root);
@@ -542,6 +549,7 @@ export function RichText({
   editable,
   bar,
   onChange,
+  onFull,
   className,
   kit = 'full'
 }: {
@@ -552,6 +560,7 @@ export function RichText({
   editable: boolean;
   bar: boolean;
   onChange: (md: string) => void;
+  onFull?: (what: Full | null) => void;
   className?: string;
   kit?: Kit;
 }) {
@@ -584,7 +593,18 @@ export function RichText({
   const [spot, setSpot] = useState<Spot | null>(null);
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > Math.max(MD_MAX, htmlToMarkdown(good.current).length);
-  const emit = (later = false, further = false) => {
+  const told = useRef<{ what: Full; size: number } | null>(null);
+  const tellFull = (what: Full, again = false) => {
+    if (!again && told.current?.what === what) return;
+    told.current = { what, size: last.current?.length ?? 0 };
+    onFull?.(what);
+  };
+  const hasRoom = () => {
+    if (!told.current) return;
+    told.current = null;
+    onFull?.(null);
+  };
+  const emit = (later = false, further = false, what: Full = 'look') => {
     const el = ref.current;
     if (!el || undoing.current || inserting.current) return;
     let next = htmlToMarkdown(el.innerHTML);
@@ -593,7 +613,7 @@ export function RichText({
     } else {
       if (tooLong(next)) {
         if (later) {
-          setTimeout(() => emit(false, further));
+          setTimeout(() => emit(false, further, what));
           return;
         }
         undoing.current = true;
@@ -603,7 +623,9 @@ export function RichText({
           undoing.current = false;
         }
         next = htmlToMarkdown(el.innerHTML);
-      }
+        tellFull(what);
+        if (told.current) told.current.size = next.length;
+      } else if (told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
       good.current = el.innerHTML;
       if (next.length > MD_MAX) return;
     }
@@ -627,7 +649,7 @@ export function RichText({
     } finally {
       inserting.current = nested;
       if (ref.current) keepSizes(ref.current, { pasted: true });
-      emit(later);
+      emit(later, false, 'words');
     }
   };
   const finishStep = () => {
@@ -654,7 +676,7 @@ export function RichText({
       latest.current();
     })).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
-    if (ownStep(el, () => resize(el, level))) emit();
+    if (ownStep(el, () => resize(el, level, () => tellFull('look')))) emit();
   };
   const markTyped = (el: HTMLElement) => {
     const mark = typedMark(kit);
@@ -708,6 +730,7 @@ export function RichText({
     lost.current.clear();
     steps.current?.forget();
     pastes.forget();
+    hasRoom();
     el.innerHTML = html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
@@ -761,6 +784,7 @@ export function RichText({
       if (over && e.inputType === 'insertText' && cut && !cut.includes('\n') && whole(() => joinPicked(el, picks.current, over, cut))) {
         e.preventDefault();
         if (KIT_KEYS[kit].includes(cut) && markTyped(el)) emit();
+        if (cut !== data) tellFull('words');
         return;
       }
       if (cut === data) {
@@ -770,9 +794,12 @@ export function RichText({
         return;
       }
       e.preventDefault();
-      if (!cut) return;
-      window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
-      insert(cut, true);
+      if (cut) {
+        window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
+        insert(cut, true);
+      }
+      const typed = breaks || e.inputType === 'insertText';
+      if (typed || leavesOut(data, cut)) tellFull('words', !typed);
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
@@ -829,6 +856,7 @@ export function RichText({
           if (native.inputType.startsWith('history')) {
             keepInText();
             putSizesOn();
+            if (!undoing.current) hasRoom();
           }
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
@@ -861,7 +889,7 @@ export function RichText({
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertText') followTip(picks.current, good.current, e.currentTarget);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
-          emit(true, native.inputType === 'historyUndo');
+          emit(true, native.inputType === 'historyUndo', native.inputType.startsWith('insert') ? 'words' : 'look');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;
@@ -876,9 +904,16 @@ export function RichText({
           const el = e.currentTarget;
           const pick = held.current;
           held.current = null;
+          let over = false;
           try {
-            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) inLine.current = null;
-            if (tooLong(htmlToMarkdown(el.innerHTML))) cutCommit(el, e.data);
+            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) {
+              inLine.current = null;
+              over = fitGap(e.data, pick.gap) !== e.data;
+            }
+            if (tooLong(htmlToMarkdown(el.innerHTML))) {
+              over = true;
+              cutCommit(el, e.data);
+            }
           } finally {
             composing.current = false;
           }
@@ -892,7 +927,8 @@ export function RichText({
           const { current: letter } = first;
           if (letter && letter !== e.data && e.data)
             composed.current = [...composed.current.slice(1 - IN_LINE_MAX), { first: letter, words: e.data, was: start.current, done: seenHtml(el.innerHTML) }];
-          emit(true);
+          emit(true, false, 'words');
+          if (over) tellFull('words');
         }}
         onBlur={finishStep}
         onKeyUp={finishStep}
@@ -938,7 +974,10 @@ export function RichText({
             document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
           else {
             const heads = new Set(headsIn(el));
-            insert(fitText(el, spot, text.replace(/\r\n?/g, '\n')));
+            const words = text.replace(/\r\n?/g, '\n');
+            const cut = fitText(el, spot, words);
+            insert(cut);
+            if (leavesOut(words, cut)) tellFull('words', true);
             if (text && KIT_KEYS[kit].includes(text) && markTyped(el)) emit();
             const added = headsIn(el).filter((head) => !heads.has(head));
             if (!added.length) return;

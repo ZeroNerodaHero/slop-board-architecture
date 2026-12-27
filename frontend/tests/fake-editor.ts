@@ -551,11 +551,12 @@ let after: Spot[] = [[0, 0]];
 export const box = () => host.children[0] as FakeElement;
 export const html = () => box().innerHTML;
 export const text = () => shown.md;
+export const told: (string | null)[] = [];
 
 export function show(md: string, editable = true) {
   shown = { md, editable };
   const onChange = (next: string) => (shown = { ...shown, md: next });
-  flushSync(() => root.render(createElement(RichText, { id: 'box', label: 'text', placeholder: '', bar: false, kit: 'marks', md, editable, onChange })));
+  flushSync(() => root.render(createElement(RichText, { id: 'box', label: 'text', placeholder: '', bar: false, kit: 'marks', md, editable, onChange, onFull: (what: string | null) => told.push(what) })));
 }
 
 export function open(md: string) {
@@ -564,6 +565,7 @@ export function open(md: string) {
   [past, ahead] = [[], []];
   selection.range = null;
   show(md);
+  told.length = 0;
 }
 
 const linesOf = () => box().querySelectorAll('p,li,blockquote');
@@ -736,6 +738,11 @@ export function press(inputType: string, data: string | null = null, over?: [Spo
 
 export function pasteAs(words: string, left: string) {
   pastes.push(left);
+  fire('paste', { clipboardData: { getData: (type: string) => (type === 'text/plain' ? words : '') } });
+  show(text());
+}
+
+export function paste(words: string) {
   fire('paste', { clipboardData: { getData: (type: string) => (type === 'text/plain' ? words : '') } });
   show(text());
 }
