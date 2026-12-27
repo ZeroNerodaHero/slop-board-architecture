@@ -18,10 +18,12 @@ build="$(sed -n 's/.*"build":"\([^"]*\)".*/\1/p' "$dist/version.json" 2>/dev/nul
 if [ -n "$build" ] && printf '%s' "${BUILD_VERSION:-}" | grep -Eqx 'v[1-9][0-9]{0,6}'; then
   printf '{"build":"%s","version":"%s"}\n' "$build" "$BUILD_VERSION" > "$tmp/version.json"
 fi
-(cd "$tmp" && find . -type f -path './assets/*' && find . -type f ! -path './assets/*' ! -path ./index.html) | {
+files="$(cd "$tmp" && find . -type f -path './assets/*' && find . -type f ! -path './assets/*' ! -path ./index.html)"
+printf '%s\n' "$files" | {
   dir=
   set --
   while read -r f; do
+    [ -n "$f" ] || continue
     if [ "${f%/*}" != "$dir" ] || [ $# -ge 200 ]; then
       [ $# -eq 0 ] || mv -f "$@" "$dir/"
       set --
@@ -51,7 +53,7 @@ find . -path "./${tmp##*/}" -prune -o -path ./.releases -prune -o -type f -print
   index($0, "assets/") != 1 || (listed && !($0 in keep))
 ' "$tmp/keep" - | while IFS= read -r f; do
   case "$f" in
-    [-$blank]* | *[$blank]) ;;
+    [$blank]* | *[$blank] | -?*) ;;
     assets/*) printf '%s\0' "$f" ;;
     *) [ -e "$dist/$f" ] || printf '%s\0' "$f" ;;
   esac

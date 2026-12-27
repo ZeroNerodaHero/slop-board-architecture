@@ -217,3 +217,25 @@ test('assets land before any page that names them, and index.html lands last', (
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a file list that breaks off publishes nothing', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pages-'));
+  try {
+    const srv = join(root, 'srv');
+    mkdirSync(srv);
+    publish(srv, build(root, 'b1', ['index-b1.js']));
+    const dist = build(root, 'b2', ['index-b2.js']);
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'find'), '#!/bin/sh\n/usr/bin/find "$@"\nexit 1\n');
+    chmodSync(join(bin, 'find'), 0o755);
+    assert.throws(() => publish(srv, dist, undefined, undefined, `${bin}:${process.env.PATH}`));
+    assert.match(readFileSync(join(srv, 'index.html'), 'utf8'), /index-b1/);
+    assert.deepEqual(assets(srv), ['index-b1.js']);
+    publish(srv, dist);
+    assert.match(readFileSync(join(srv, 'index.html'), 'utf8'), /index-b2/);
+    assert.equal(existsSync(join(srv, 'only-b2.txt')), true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
