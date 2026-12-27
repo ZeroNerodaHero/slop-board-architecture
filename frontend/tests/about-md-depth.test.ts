@@ -41,3 +41,16 @@ test('a hostile text is fast', () => {
     assert.ok(took < 100, `${took} ms for ${md.slice(0, 20)}`);
   }
 });
+
+test('any two signs are read in one pass', () => {
+  const long = (unit: string) => unit.repeat(Math.floor(20_000 / unit.length));
+  const signs = ['[', '](', '(', '&', '*', '.', ' ', 'http://'];
+  const quick = (md: string) => {
+    const start = performance.now();
+    markdownToHtml(md);
+    return performance.now() - start < 50;
+  };
+  for (const a of signs)
+    for (const b of signs)
+      for (const md of [`${long(a)}](${long(b)})`, `(${long(a)}${long(b)})`, `${long(a + b).repeat(2)})`]) assert.ok(quick(md) || quick(md) || quick(md), `${a} and ${b}`);
+});

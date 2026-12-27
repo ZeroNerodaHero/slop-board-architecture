@@ -106,7 +106,7 @@ interface Scan {
   depth: number;
   opened: number;
   spots: Map<string, Spots>;
-  word: [number, number];
+  word: number;
 }
 
 function spotAt(scan: Scan, i: number, key: string, make: (s: string) => Spots): number {
@@ -283,17 +283,29 @@ function addressEnd(scan: Scan, from: number): number {
   return end;
 }
 
-function likeAddress(words: string): boolean {
-  const word = words.replace(/^[ \t\n\r\f]+/, '').split(' ', 1)[0] ?? '';
-  if (word.startsWith('/')) return true;
-  const colon = word.indexOf(':');
-  const sign = word.indexOf('&');
-  return /^[^0-9]/.test(word) && ((colon > 0 && colon < word.length - 1) || (sign >= 0 && word.includes(';', sign)));
+function addressSpots(s: string): Spots {
+  let close = s.length;
+  let space = s.length;
+  let colon = s.length;
+  let semi = s.length;
+  let sign = s.length;
+  return spots(s, (i, next) => {
+    const c = s[i] ?? '';
+    if (c === ')') close = i;
+    else if (c === ' ') space = i;
+    else if (c === ':') colon = i;
+    else if (c === ';') semi = i;
+    else if (c === '&') sign = semi;
+    if (' \t\n\r\f'.includes(c)) return next[i + 1]!;
+    if (c === '/') return i;
+    if (c === ')' || (c >= '0' && c <= '9')) return -1;
+    const end = Math.min(close, space);
+    return (colon > i && colon + 1 < end) || sign < end ? i : -1;
+  });
 }
 
 function targetEnd(scan: Scan, from: number): number {
-  const first = spotAt(scan, from, ')', parenSpots);
-  return first >= 0 && (scan.site || likeAddress(scan.s.slice(from, first))) ? addressEnd(scan, from) : -1;
+  return scan.site || spotAt(scan, from, 'address', addressSpots) >= 0 ? addressEnd(scan, from) : -1;
 }
 
 export interface Bracket {
@@ -322,30 +334,26 @@ function bracketLink(scan: Scan, i: number): [string, number] | null {
   return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
 }
 
-function wordsEnd(s: string, from: number, to: number): number {
-  let end = to;
-  while (end > from && ".,;:!?)'*_~".includes(s[end - 1] ?? '')) end -= 1;
-  return end;
+function wordEnds(s: string): Spots {
+  const out = new Int32Array(s.length + 1);
+  for (let i = 0; i < s.length; i += 1) out[i + 1] = ".,;:!?)'*_~".includes(s[i] ?? '') ? out[i]! : i + 1;
+  return out;
 }
 
-function wordEnd(scan: Scan, i: number): number {
-  if (i < scan.word[0]) return scan.word[1];
-  const rest = scan.s.slice(i);
-  let end = rest.search(scan.site ? /[\s<>"]/u : /[\s<>"]|\]\(/u);
-  if (end < 0) end = rest.length;
-  scan.word = [i + end, wordsEnd(scan.s, i, i + end)];
-  return scan.word[1];
+function wordAt(scan: Scan, i: number): number {
+  if (i >= scan.word) {
+    const stop = scan.s.slice(i).search(scan.site ? /[\s<>"]/u : /[\s<>"]|\]\(/u);
+    scan.word = stop < 0 ? scan.s.length : i + stop;
+  }
+  return scan.word;
 }
 
 function bareEnd(scan: Scan, i: number): number {
   const { s } = scan;
-  let end = wordEnd(scan, i);
-  let stop = scan.word[0];
+  const word = wordAt(scan, i);
   const outer = outerClose(scan, i);
-  if (outer >= 0 && outer < stop) {
-    stop = outer;
-    end = wordsEnd(s, i, stop);
-  }
+  const stop = outer < 0 ? word : Math.min(outer, word);
+  let end = Math.max(i, spotAt(scan, stop, 'end', wordEnds));
   if (end - i > LINK_MAX) return end;
   let open = 0;
   for (let at = i; at < end; at += 1) {
@@ -406,7 +414,7 @@ function markAt(scan: Scan, i: number, c: string): [string, number] | null {
   return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
 }
 
-const newScan = (s: string, links: boolean, site: boolean, depth: number, opened = 0): Scan => ({ s, links, site, depth, opened, spots: new Map(), word: [0, 0] });
+const newScan = (s: string, links: boolean, site: boolean, depth: number, opened = 0): Scan => ({ s, links, site, depth, opened, spots: new Map(), word: 0 });
 
 export function markFinder(s: string, depth = 0): (i: number) => [string, number] | null {
   const scan = newScan(s, true, false, depth);

@@ -193,7 +193,7 @@ const NONE: u32 = u32::MAX;
 
 type Spots = Vec<u32>;
 
-fn spots(s: &str, step: impl Fn(&[u8], usize, &[u32]) -> u32) -> Spots {
+fn spots(s: &str, mut step: impl FnMut(&[u8], usize, &[u32]) -> u32) -> Spots {
     let bytes = s.as_bytes();
     let mut out = vec![NONE; bytes.len() + 2];
     for i in (0..bytes.len()).rev() {
@@ -281,28 +281,26 @@ struct Scan<'a> {
     stars: [Option<Spots>; 2],
     brace: Option<Spots>,
     ends: Option<LinkEnds>,
+    addresses: Option<Spots>,
     before: usize,
     opened: Option<Spots>,
-    word: Option<(usize, usize)>,
+    word: Option<usize>,
+    word_ends: Option<Spots>,
 }
 
-fn target_end(s: &str, ends: &LinkEnds, from: usize) -> Option<usize> {
-    let first = at(&ends.first, from)?;
-    if like_address(&s[from..first]) {
-        ends.of(s, from)
-    } else {
-        None
-    }
+fn target_end(s: &str, ends: &LinkEnds, addresses: &Spots, from: usize) -> Option<usize> {
+    at(addresses, from)?;
+    ends.of(s, from)
 }
 
-fn opened_spots(s: &str, ends: &LinkEnds, before: usize) -> Spots {
+fn opened_spots(s: &str, ends: &LinkEnds, addresses: &Spots, before: usize) -> Spots {
     let bytes = s.as_bytes();
     let mut open = before as u32;
     let mut out = vec![open];
     let mut target: Option<(usize, u32)> = None;
     for (i, b) in bytes.iter().enumerate() {
         if *b == b'(' && i > 0 && bytes[i - 1] == b']' && target.is_none_or(|(close, _)| i > close) {
-            target = target_end(s, ends, i + 1).map(|close| (close, open));
+            target = target_end(s, ends, addresses, i + 1).map(|close| (close, open));
         }
         open = match (target, b) {
             (Some((close, outside)), _) if i == close => outside,
@@ -339,23 +337,56 @@ fn padded(inner: &str) -> bool {
     first.is_none_or(char::is_whitespace) || last.is_none_or(char::is_whitespace)
 }
 
-fn like_address(words: &str) -> bool {
-    let word = words.trim_start_matches([' ', '\t', '\n', '\r', '\u{c}']).split(' ').next().unwrap_or_default();
-    if word.starts_with('/') {
-        return true;
+fn word_stop(chars: impl Iterator<Item = char>) -> usize {
+    let mut chars = chars.peekable();
+    let mut stop = 0;
+    while let Some(c) = chars.next() {
+        if c.is_whitespace() || matches!(c, '<' | '>' | '"') || (c == ']' && chars.peek() == Some(&'(')) {
+            break;
+        }
+        stop += c.len_utf8();
     }
-    let scheme = word.find(':').is_some_and(|colon| colon > 0 && colon + 1 < word.len());
-    let sign = word.split_once('&').is_some_and(|(_, rest)| rest.contains(';'));
-    !word.starts_with(|c: char| c.is_ascii_digit()) && (scheme || sign)
+    stop
 }
 
-fn words_end(words: &str) -> usize {
-    words.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '\'', '*', '_', '~']).len()
+fn address_spots(s: &str) -> Spots {
+    let (mut close, mut space, mut colon, mut sign) = (s.len(), s.len(), s.len(), s.len());
+    let mut semi = s.len();
+    spots(s, |bytes, i, next| {
+        match bytes[i] {
+            b')' => close = i,
+            b' ' => space = i,
+            b':' => colon = i,
+            b';' => semi = i,
+            b'&' => sign = semi,
+            _ => {}
+        }
+        let end = close.min(space);
+        match bytes[i] {
+            b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => next[i + 1],
+            b'/' => i as u32,
+            b')' | b'0'..=b'9' => NONE,
+            _ if (colon > i && colon + 1 < end) || sign < end => i as u32,
+            _ => NONE,
+        }
+    })
+}
+
+fn word_ends(s: &str) -> Spots {
+    let mut end = 0;
+    let mut out = vec![end];
+    for (i, b) in s.bytes().enumerate() {
+        if !b".,;:!?)'*_~".contains(&b) {
+            end = i as u32 + 1;
+        }
+        out.push(end);
+    }
+    out
 }
 
 impl<'a> Scan<'a> {
     fn new(s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, before: 0, opened: None, word: None }
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: None, addresses: None, before: 0, opened: None, word: None, word_ends: None }
     }
 
     fn inner(&mut self, from: usize, to: usize, links: bool) -> String {
@@ -369,7 +400,8 @@ impl<'a> Scan<'a> {
     fn opened_at(&mut self, i: usize) -> usize {
         let (s, before) = (self.s, self.before);
         let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
-        self.opened.get_or_insert_with(|| opened_spots(s, ends, before))[i] as usize
+        let addresses = self.addresses.get_or_insert_with(|| address_spots(s));
+        self.opened.get_or_insert_with(|| opened_spots(s, ends, addresses, before))[i] as usize
     }
 
     fn outer_close(&mut self, i: usize) -> Option<usize> {
@@ -461,7 +493,8 @@ impl<'a> Scan<'a> {
             return None;
         }
         let ends = self.ends.get_or_insert_with(|| LinkEnds::new(s));
-        let end = target_end(s, ends, close + 2)?;
+        let addresses = self.addresses.get_or_insert_with(|| address_spots(s));
+        let end = target_end(s, ends, addresses, close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {
@@ -481,15 +514,11 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn word_end(&mut self, i: usize) -> (usize, usize) {
-        if let Some(word) = self.word.filter(|(stop, _)| i < *stop) {
-            return word;
+    fn word_at(&mut self, i: usize) -> usize {
+        match self.word.filter(|stop| i < *stop) {
+            Some(stop) => stop,
+            None => *self.word.insert(i + word_stop(self.s[i..].chars())),
         }
-        let rest = &self.s[i..];
-        let stop = rest.find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"').unwrap_or(rest.len());
-        let stop = rest[..stop].find("](").unwrap_or(stop);
-        let end = words_end(&rest[..stop]);
-        *self.word.insert((i + stop, i + end))
     }
 
     fn bare_link(&mut self, i: usize) -> Option<(String, usize)> {
@@ -500,11 +529,9 @@ impl<'a> Scan<'a> {
         if word_char(s[..i].chars().next_back()) {
             return None;
         }
-        let (mut stop, mut end) = self.word_end(i);
-        if let Some(outer) = self.outer_close(i).filter(|outer| *outer < stop) {
-            stop = outer;
-            end = i + words_end(&s[i..stop]);
-        }
+        let word = self.word_at(i);
+        let stop = self.outer_close(i).map_or(word, |outer| outer.min(word));
+        let mut end = i.max(self.word_ends.get_or_insert_with(|| word_ends(s))[stop] as usize);
         if end - i > LINK_BYTES_MAX {
             return None;
         }
@@ -759,6 +786,34 @@ mod tests {
         assert!(!texts[10].cut && !texts[11].cut);
         let served: usize = texts.iter().map(bytes_of).sum();
         assert!((PAGE_HTML_MAX - 40..=PAGE_HTML_MAX).contains(&served), "{served}");
+    }
+
+    #[test]
+    fn the_end_of_a_web_address_is_found_in_one_pass() {
+        let address = "https://a.example";
+        for behind in ["](x2) and more", " and more", "<b> and more", "\"and more", ""] {
+            let text = format!("{address}{behind}");
+            let mut read = 0;
+            assert_eq!(word_stop(text.chars().inspect(|_| read += 1)), address.len(), "{text}");
+            assert!(read <= address.len() + 2, "{read} for {text}");
+        }
+        assert_eq!(word_stop("a]b)é".chars()), 6);
+    }
+
+    #[test]
+    fn any_two_signs_are_read_in_one_pass() {
+        let long = |unit: &str| unit.repeat(20_000 / unit.len());
+        let signs = ["[", "](", "(", "&", "*", ".", " ", "http://"];
+        let quick = |md: &str| {
+            let start = std::time::Instant::now();
+            std::hint::black_box(to_html(md));
+            start.elapsed() < std::time::Duration::from_millis(100)
+        };
+        for (a, b) in signs.iter().flat_map(|a| signs.map(|b| (*a, b))) {
+            for md in [format!("{}]({})", long(a), long(b)), format!("({}{})", long(a), long(b)), format!("{0}{0})", long(&format!("{a}{b}")))] {
+                assert!((0..3).any(|_| quick(&md)), "{a} and {b}");
+            }
+        }
     }
 
     #[test]
