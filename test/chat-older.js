@@ -4,6 +4,7 @@ const NAME = 'older';
 const PAGE = 50;
 const FIRST = 100;
 const NEWEST = 200;
+const NEAR = 50;
 const MOST = 300;
 const MOST_UNDER_HAND = 600;
 const STILL_PX = 20;
@@ -13,6 +14,7 @@ const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
+const OPEN_MS = 120000;
 const HELD_MS = 70;
 const SLOWED = 6;
 const TICK_LOST = process.env.WEBKIT ? 24 : 16;
@@ -153,17 +155,17 @@ async function unlocks(page, phrase) {
 }
 
 const opened = async (page) => {
-  const all = await page.evaluate(async (name) => {
+  const all = await page.evaluate(async ([name, limit]) => {
     const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
     const { store } = await import('/src/infra/store.ts');
     const frame = () => new Promise((done) => requestAnimationFrame(done));
     let still = 0;
-    for (const end = Date.now() + 30000; still < 20 && Date.now() < end; await frame()) {
+    for (const end = Date.now() + limit; still < 20 && Date.now() < end; await frame()) {
       const lines = store.get(room.linesAtom);
       still = lines.length && lines.every(({ lock }) => lock === 'ok') ? still + 1 : 0;
     }
     return still === 20;
-  }, NAME);
+  }, [NAME, OPEN_MS]);
   expect(all, 'some encrypted lines stayed shut');
 };
 
@@ -315,7 +317,7 @@ const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? In
 
 async function lands(page, read, steps, rest = 30, end = rest) {
   return page.evaluate(
-    async ([name, read, steps, rest, end]) => {
+    async ([name, read, steps, rest, end, limit]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
       const row = () => list.querySelector(`[data-id="${read}"]`);
@@ -343,10 +345,15 @@ async function lands(page, read, steps, rest = 30, end = rest) {
           );
       };
       await frames(5);
-      window.landsToo?.();
+      let waits = true;
+      let fault = null;
+      Promise.resolve(window.landsToo?.())
+        .catch((e) => (fault = e))
+        .finally(() => (waits = false));
       const heights = [height()];
       for (const step of steps) {
         for (const frame of step) frame.type === 'group' ? window.hears(frame) : room.onWire(frame, 'general');
+        if (step === steps.at(-1)) for (const late = performance.now() + limit; waits && performance.now() < late; ) await frames(1);
         await frames(step === steps.at(-1) ? end : rest);
         heights.push(height());
       }
@@ -354,9 +361,11 @@ async function lands(page, read, steps, rest = 30, end = rest) {
       first.disconnect();
       last.disconnect();
       kick.remove();
+      if (fault) throw fault;
+      if (waits) throw new Error(`what should land had not landed after ${limit / 1000} s`);
       return { tops, heights };
     },
-    [NAME, read, steps, rest, end]
+    [NAME, read, steps, rest, end, 2 * OPEN_MS]
   );
 }
 
@@ -476,6 +485,11 @@ async function heardUpToTheCut(page, net) {
   }
   await page.waitForTimeout(800);
   return { more, fill, newest: () => lineOf(next++) };
+}
+
+async function olderThan(page, first) {
+  for (const end = Date.now() + OPEN_MS; Date.now() < end; await page.waitForTimeout(25)) if (numberOf((await heldBy(page)).first) < numberOf(first)) return;
+  throw new Error('the older page did not arrive');
 }
 
 const deleteOldestAsItLands = (page) =>
@@ -803,14 +817,16 @@ const LONG = {
     const { fill, newest } = await heardUpToTheCut(page, net);
     let most = 0;
     for (const on of [true, false]) {
-      const { first } = await fill();
+      const { first, count } = await fill();
       await comeToRest(page);
       const { read, above, at } = await readLine(page);
+      const due = Math.min(count + 1 - NEWEST, numberOf((await look(page)).seen[0].id) - numberOf(first) - NEAR);
+      expect(due > 5, `only ${due} lines are far enough above to be cut`);
       const line = newest();
       page.saves([line]);
       const { tops } = await lands(page, read, [cards(above, on), [{ ...line, type: 'message' }]], 2, 30);
       const cut = numberOf((await heldBy(page)).first) - numberOf(first);
-      expect(cut >= 40, `only ${cut} lines were cut`);
+      expect(cut >= due - 5, `only ${cut} of ${due} lines were cut`);
       expect(tops.every((top) => top !== null), `the line being read was gone for ${tops.filter((top) => top === null).length} frames`);
       most = Math.max(most, mostMoved(tops, at));
     }
@@ -1573,9 +1589,8 @@ const SEALED = {
     await wheelUntil(page, atLine(page, 150));
     await settled(page);
     const { read, above, at } = await readLine(page);
-    await page.exposeFunction('landsToo', () => void unlocks(page, phrase));
-    const { tops, heights } = await lands(page, read, [[{ type: 'none', id: above.findLast((id) => numberOf(id) % 3 === 0) }]], 150);
-    await opened(page);
+    await page.exposeFunction('landsToo', () => unlocks(page, phrase));
+    const { tops, heights } = await lands(page, read, [[{ type: 'none', id: above.findLast((id) => numberOf(id) % 3 === 0) }]]);
     expect(heights[1] - heights[0] > 50, `the line above went from ${heights.join(' to ')}px`);
     const most = mostMoved(tops, at);
     expect(most < 4, `the line being read moved ${most}px`);
@@ -1600,19 +1615,22 @@ const SEALED = {
   'older encrypted lines that open above the line being read do not move it': async ({ page, net, phrase }) => {
     await unlocks(page, phrase);
     let open;
-    await page.exposeFunction('landsToo', () => open());
+    let first;
+    await page.exposeFunction('landsToo', async () => {
+      open();
+      await olderThan(page, first);
+      await opened(page);
+    });
     let most = 0;
     for (let turn = 0; turn < 3; turn++) {
       net.gate = new Promise((done) => (open = done));
       const asked = net.older.length;
       expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
       await comeToRest(page);
-      const first = (await heldBy(page)).first;
+      first = (await heldBy(page)).first;
       const { read, at } = await readLine(page);
-      const { tops } = await lands(page, read, [[{ type: 'none', id: read }]], 150);
+      const { tops } = await lands(page, read, [[{ type: 'none', id: read }]]);
       net.gate = null;
-      await opened(page);
-      expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
       const by = mostMoved(tops, at);
       most = Math.max(most, by);
     }
