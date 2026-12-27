@@ -45,6 +45,7 @@ let onPublish: 'ok' | 'down' | 'cut' | 'answer lost';
 let who: { id: string | null; name: string | null };
 let whoDown = false;
 let calls: string[];
+let failing = false;
 let made = 0;
 
 const says = (body: unknown, status = 200) => Response.json(body, { status });
@@ -67,7 +68,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
   if (what === 'live') return says(pageOf(live));
   const wait = what === 'read' ? reads : what === 'save' ? saves : publishes;
   if (Array.isArray(wait)) await new Promise<void>((go) => wait.push(go));
-  if (wait === 'down' || (what === 'publish' && onPublish === 'down')) {
+  if (failing || wait === 'down' || (what === 'publish' && onPublish === 'down')) {
     calls.push(`${what} down`);
     return down();
   }
@@ -180,6 +181,7 @@ beforeEach(() => {
   onPublish = 'ok';
   who = { id: 'id-ann', name: 'ann' };
   whoDown = false;
+  failing = false;
   calls = [];
 });
 afterEach(async () => {
@@ -537,6 +539,112 @@ test('while the draft cannot be read the words stay on the device, and the notic
   const again = await tab.open();
   assert.deepEqual([again.shows(), again.desk.tells, again.desk.past.length], ['a,theirs', true, 1]);
 });
+
+async function keptFromBefore() {
+  live = doc('a', 'old');
+  draft = null;
+  mark(`start-${++made}`);
+  const tab = await visit();
+  const e = await tab.open();
+  saves = publishes = 'down';
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  assert.equal(await e.publish(), false);
+  e.close();
+  await settle(5);
+  saves = publishes = 'ok';
+  assert.deepEqual([draft, copies()], [null, ['about-edit:id-ann:3']]);
+}
+const dots = async (tab: Awaited<ReturnType<typeof visit>>) => [await tab.desks.draftWaits('ann'), tab.desks.heldWaits('ann')];
+
+test('words the server never had show the dot after a reload, until they are published', async () => {
+  await keptFromBefore();
+  const tab = await visit();
+  assert.equal(tab.desks.heldWaits('ann'), null);
+  assert.deepEqual(await dots(tab), [true, true]);
+  const e = await tab.open();
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft)], ['a,old,mine', 'a,old,mine']);
+  assert.equal(await e.publish(), true);
+  e.close();
+  await settle();
+  assert.deepEqual([await dots(tab), await (await visit()).desks.draftWaits('ann'), copies()], [[false, false], false, []]);
+});
+
+test('the dot of words kept here goes with a discard', async () => {
+  await keptFromBefore();
+  const e = await (await visit()).open();
+  await settle(5);
+  const { page, ...read } = await e.desk.readLive();
+  e.desk.edit(page.blocks, 16, true, read);
+  await settle(5);
+  e.close();
+  await settle();
+  assert.deepEqual([idsOf(draft), copies()], ['a,old', []]);
+  draft = null;
+  assert.equal(await (await visit()).desks.draftWaits('ann'), false);
+});
+
+test('the dot of words that gave way stays until that was told', async () => {
+  await keptFromBefore();
+  publishedElsewhere('a', 'theirs');
+  const tab = await visit();
+  assert.deepEqual(await dots(tab), [true, true]);
+  await tab.desks.openDesk('ann');
+  assert.deepEqual(await dots(tab), [true, true]);
+  const told = await tab.open();
+  assert.equal(told.desk.tells, true);
+  told.close();
+  await settle();
+  assert.deepEqual([await dots(tab), await (await visit()).desks.draftWaits('ann')], [[false, false], false]);
+});
+
+test('no dot for words the server has and for words typed and taken back', async () => {
+  await keptFromBefore();
+  publishedElsewhere('a', 'old', 'mine');
+  assert.deepEqual(await dots(await visit()), [false, false]);
+  disk.clear();
+  await keptFromBefore();
+  const kept = JSON.parse(disk.get('about-edit:id-ann:3')!) as { whole: string[] };
+  live = doc('a', 'cleaned');
+  mark(kept.whole[0]!);
+  assert.deepEqual(await dots(await visit()), [false, false]);
+  disk.clear();
+  await keptFromBefore();
+  const again = JSON.parse(disk.get('about-edit:id-ann:3')!) as Record<string, unknown>;
+  disk.set('about-edit:id-ann:3', JSON.stringify({ ...again, blocks: doc('a', 'old').blocks }));
+  assert.deepEqual(await dots(await visit()), [false, false]);
+});
+
+test('while the draft cannot be read the dot shows for words kept here, and nothing is said without them', async () => {
+  failing = true;
+  await assert.rejects((await visit()).desks.draftWaits('ann'));
+  failing = false;
+  await keptFromBefore();
+  failing = true;
+  assert.equal(await (await visit()).desks.draftWaits('ann'), true);
+});
+
+for (const when of ['before', 'while the draft is read', 'while the read fails'] as const)
+  test(`the dot never shows for another account that logs in ${when}`, async () => {
+    await keptFromBefore();
+    const tab = await visit();
+    const late: (() => void)[] = [];
+    const bob = async () => {
+      who = { id: 'id-bob', name: 'ann' };
+      await tab.auth.reloadMe();
+      assert.equal(tab.auth.idOfThisLogin(), 'id-bob');
+    };
+    if (when === 'before') await bob();
+    else reads = late;
+    const asked = tab.desks.draftWaits('ann').catch(() => null);
+    await settle(5);
+    if (when !== 'before') await bob();
+    failing = when === 'while the read fails';
+    late.forEach((go) => go());
+    assert.notEqual(await asked, true);
+    assert.notEqual(tab.desks.heldWaits('ann'), true);
+  });
 
 test('closed before the save is heard, nothing changed elsewhere: the next visit saves the words', async () => {
   const tab = await opened();
