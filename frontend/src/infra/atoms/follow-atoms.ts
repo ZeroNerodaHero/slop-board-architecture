@@ -46,6 +46,7 @@ export interface SearchAnswer {
 export const searchResultsAtom = atom<SearchAnswer>({ hits: [], settled: true });
 
 const TRIES = 5;
+const TRIES_ON_RETURN = 2;
 const CATCH_UP_MS = 1_000;
 
 const SEARCH_WAIT_MS = 200;
@@ -88,12 +89,14 @@ let silentAsk: Stay | null = null;
 const followingAgain = askAgain(
   () => void askFollowing(),
   () => !!store.get(meAtom) && viewerSure(),
-  TRIES
+  TRIES,
+  TRIES_ON_RETURN
 );
 const searchAgain = askAgain(
   () => void search(cleanSearch(store.get(searchQueryAtom))),
   () => cleanSearch(store.get(searchQueryAtom)) !== '',
-  TRIES
+  TRIES,
+  TRIES_ON_RETURN
 );
 
 function askNow() {
