@@ -1778,7 +1778,7 @@ export function AboutEditor({
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
   const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
-  const sheetSays = !compact || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
+  const sheetSays = !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
   const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
   const unpublished = told !== '' && told === refusal;

@@ -132,7 +132,90 @@ const keptFromBefore = async (at) => {
   Object.assign(at.api, { save: null, publish: null });
 };
 
+const closeSheets = async (at) => {
+  await at.notice.waitFor();
+  expect((await at.notice.textContent()).includes('undo brings yours back'), 'the notice does not name undo');
+  await wait(500);
+  expect(!(await at.tab.locator('#about-status-notice').count()), 'two sheets at once');
+  await at.shot(at.tab, 'told');
+  await at.press('#about-newer-draft-ok');
+  await at.notice.waitFor({ state: 'detached' });
+  await wait(1200);
+  if (await at.tab.locator('#about-status-notice-ok').count()) await at.press('#about-status-notice-ok');
+  await at.tab.locator('#about-status-notice').waitFor({ state: 'detached' });
+  await wait(400);
+};
+const savedElsewhere = (how, next) => async (at) => {
+  const { api, tab } = at;
+  const typed = next === 'a typed word';
+  const page = how === 'down' ? 'public' : 'old words mine|second';
+  const isSafe = (when) => expect(wordsOf(api.draft)?.includes('THEIRS') && wordsOf(api.live) === page, `${when}: the draft is ${wordsOf(api.draft)}, public is ${wordsOf(api.live)}`);
+  const shut = async () => {
+    if (await tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
+    await tab.locator('#about-block-modal').waitFor({ state: 'detached' });
+  };
+  await at.edit();
+  await at.write(' mine');
+  await until(() => wordsOf(api.draft)?.includes('mine'), 'the words are saved');
+  await shut();
+  api.publish = how === 'late' ? null : how;
+  const answer = at.hold(how === 'down' ? 'publishes' : 'answers');
+  await wait(700);
+  await at.press('#about-done');
+  await until(() => (how === 'down' ? api.sent === 1 : wordsOf(api.live) === page), 'the publish is out');
+  await leave(at);
+  at.elsewhere('old words', 'second', 'THEIRS');
+  const read = typed ? () => undefined : at.holdRead();
+  await back(at);
+  await at.edit();
+  expect((await at.shows()).includes('mine') && !(await at.shows()).includes('THEIRS'), 'the editor does not open with the own words');
+  if (typed) {
+    await at.write(' more');
+    await shut();
+  }
+  await wait(1000);
+  isSafe('while it is out');
+  answer();
+  if (how === 'late') {
+    await tab.locator('#about-editor').waitFor({ state: 'detached' });
+    read();
+    await wait(1500);
+    isSafe('after the publish');
+    await until(() => dot(at), 'the dot');
+    await at.edit();
+    await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
+    isSafe('in the next editor');
+    if (!typed) return expect(!(await at.notice.count()), 'a notice although nothing was lost');
+  } else if (!typed) {
+    await until(async () => (await at.says()).includes('not published'), 'the reason');
+    if (at.phone) await wait(1200);
+    if (at.phone) await at.press('#about-status-notice-ok');
+    await wait(1200);
+    api.publish = null;
+    await at.press('#about-done');
+    await wait(1500);
+    isSafe('before the read');
+    read();
+  }
+  await until(async () => (await at.shows()).includes('THEIRS'), 'the newer draft is on the grid');
+  isSafe('after the read');
+  await closeSheets(at);
+  isSafe('after the notice');
+  api.publish = null;
+  await at.press('#about-undo');
+  await until(() => wordsOf(api.draft)?.startsWith(typed ? 'old words mine more' : 'old words mine'), 'undo saves the own words');
+  expect((await at.shows()).includes('mine'), 'undo does not show the own words');
+  await wait(700);
+  await at.press('#about-done');
+  await until(() => wordsOf(api.live) === (typed ? 'old words mine more|second' : 'old words mine|second') && api.draft === null, 'they are published');
+};
+
 runAll({
+  ...Object.fromEntries(
+    [['answer lost', 'no answer'], ['down', 'refused'], ['late', 'went through late']].flatMap(([how, ends]) =>
+      ['publish again', 'a typed word'].map((next) => [`back while it is out, another device saved, ${ends}, ${next}: its words stay`, savedElsewhere(how, next)])
+    )
+  ),
   'words the server never had: the dot shows after a reload, until they are published': async (at) => {
     await keptFromBefore(at);
     await go(at.tab, '/profile/ann');
