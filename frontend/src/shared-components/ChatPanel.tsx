@@ -752,8 +752,12 @@ const ChatLog = memo(function ChatLog({
   const [pre, setPre] = useState({ firstId, restore: false, cut: false, index: FIRST_INDEX });
   const paused = useAtomValue(room.pausedAtom);
   const [drawn, setDrawn] = useState(lines);
-  if (lines !== drawn) setDrawn(lines);
-  const shift = lines !== drawn && resized.current ? shiftToStay(drawn, lines, resized.current.place[0]?.id) : null;
+  const [stays, setStays] = useState<string | undefined>(undefined);
+  const shift = lines === drawn ? null : shiftToStay(drawn, lines, stays);
+  if (lines !== drawn) {
+    setDrawn(lines);
+    setStays(undefined);
+  }
   if (shift !== null) {
     if (shift !== 0 || firstId !== pre.firstId) setPre({ firstId, restore: shift < 0, cut: false, index: pre.index + shift });
   } else if (firstId !== pre.firstId) {
@@ -1352,6 +1356,7 @@ const ChatLog = memo(function ChatLog({
         if (following.current || aim.current) dropHeld();
         const off = () => (el && holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
         resized.current = el && !following.current && !aim.current ? resizedNow(el, off(), store.get(room.resizedAtom).edge) : null;
+        setStays(resized.current?.place[0]?.id);
       }),
     [room, dropHeld]
   );
@@ -1490,7 +1495,8 @@ const ChatLog = memo(function ChatLog({
       computeItemKey={(_, line) => line.id}
       increaseViewportBy={{ top: OLDER_PX, bottom: 900 }}
       itemContent={(index, kept) => {
-        const i = index - pre.index;
+        const near = index - pre.index;
+        const i = lines[near]?.id === kept.id ? near : lines.findIndex(({ id }) => id === kept.id);
         if (!lines[i]) return <div className="invisible">{rowNode([kept], 0, ctx)}</div>;
         return <div style={{ paddingTop: rowTopPad(lines, i, ctx.shape) }}>{rowNode(lines, i, ctx)}</div>;
       }}

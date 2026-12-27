@@ -450,6 +450,33 @@ const stood = (most) => {
 
 const drawnAbove = async (page) => (await lineInView(page)).above;
 
+const goAsPageLands = (page, ids, late) =>
+  page.evaluate(
+    async ([name, ids, late]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const { store } = await import('/src/infra/store.ts');
+      const had = store.get(room.linesAtom)[0].id;
+      const go = () => ids.forEach((id) => room.onWire({ type: 'delete', id }, 'general'));
+      const say = (left) => (left ? requestAnimationFrame(() => say(left - 1)) : go());
+      if (late < 0) return requestAnimationFrame(go);
+      if (late === 'put') {
+        const list = document.querySelector('#chat-lines [data-testid=virtuoso-item-list]');
+        const put = new MutationObserver(() => {
+          if (!parseFloat(list.style.marginTop)) return;
+          put.disconnect();
+          go();
+        });
+        return put.observe(list, { attributes: true, attributeFilter: ['style'] });
+      }
+      const stop = store.sub(room.linesAtom, () => {
+        if (store.get(room.linesAtom)[0].id === had) return;
+        stop();
+        queueMicrotask(() => say(late));
+      });
+    },
+    [NAME, ids, late]
+  );
+
 const isHead = (id) => numberOf(id) % 2 === 0;
 
 async function readsOn(page, net, dy, late = 0, still = STILL_PX) {
@@ -979,7 +1006,7 @@ const LONG = {
   },
   'lines deleted as an older page lands do not move the line being read': async ({ page, net }) => {
     let most = 0;
-    for (const [late, count] of [[0, 1], [1, 1], [0, 8], [2, 8], [-1, 8]]) {
+    for (const [late, count] of [[0, 1], [1, 1], ['put', 1], [0, 8], [2, 8], [-1, 8]]) {
       let open;
       net.gate = new Promise((done) => (open = done));
       const asked = net.older.length;
@@ -988,22 +1015,7 @@ const LONG = {
       const { read, at, above } = await lineInView(page);
       const ids = above.slice(-count);
       const { first } = await heldBy(page);
-      await page.evaluate(
-        async ([name, ids, late]) => {
-          const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
-          const { store } = await import('/src/infra/store.ts');
-          const had = store.get(room.linesAtom)[0].id;
-          const go = () => ids.forEach((id) => room.onWire({ type: 'delete', id }, 'general'));
-          const say = (left) => (left ? requestAnimationFrame(() => say(left - 1)) : go());
-          if (late < 0) return requestAnimationFrame(go);
-          const stop = store.sub(room.linesAtom, () => {
-            if (store.get(room.linesAtom)[0].id === had) return;
-            stop();
-            queueMicrotask(() => say(late));
-          });
-        },
-        [NAME, ids, late]
-      );
+      await goAsPageLands(page, ids, late);
       const watch = lands(page, read, [[{ type: 'none' }]], 60);
       open();
       const { tops } = await watch;

@@ -68,3 +68,47 @@ test('rows go when the list got shorter or its rows smaller', async () => {
     assert.notDeepEqual(rows(), before, name);
   }
 });
+
+const landing = async (source: string) => {
+  const parts = 'export { Lo as assemble, Y as part, N as say, et as now, X as hear, Yt as rows, It as place, Pt as sizes, At as started, ur as upward, Ze as pauses };';
+  const text = `${source}\n${parts}`.replace(/from "(react[^"]*)"/g, (_, name) => `from "${import.meta.resolve(name)}"`);
+  const list = await import(`data:text/javascript;base64,${Buffer.from(text).toString('base64')}`);
+  const [{ listState }, place, sizes, { didMount }, , { recalcInProgress }] = list.assemble(list.part((all: unknown) => all, [list.rows, list.place, list.sizes, list.started, list.upward, list.pauses]));
+  const scrolls: number[] = [];
+  const say = (name: string, value: unknown) => list.say(place[name] ?? sizes[name], value);
+  say('firstItemIndex', 1000);
+  say('totalCount', 150);
+  say('sizeRanges', [{ startIndex: 0, endIndex: 149, size: 40 }]);
+  say('viewportHeight', 600);
+  list.say(didMount, true);
+  say('scrollTop', 800);
+  list.hear(place.scrollBy, ({ top }: { top: number }) => scrolls.push(top));
+  return {
+    say,
+    scrolls,
+    paused: () => list.now(recalcInProgress) as boolean,
+    space: () => list.now(place.deviation) as number,
+    rows: () => list.now(listState).items.map((row: { index: number }) => row.index) as number[]
+  };
+};
+
+for (const [when, scrolled] of [['after the list went down by its height', true], ['before the list went down by its height', false]] as const)
+  test(`a line that goes as an older page is put in, ${when}, leaves the drawn rows and takes its height off`, async () => {
+    const frames: (() => void)[] = [];
+    Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => frames.push(run) });
+    const { say, scrolls, paused, space, rows } = await landing(repairVirtuoso(list));
+    const before = rows();
+    say('totalCount', 200);
+    say('firstItemIndex', 950);
+    if (scrolled) say('deviationCommitted', space());
+    assert.deepEqual([paused(), space(), scrolls], [true, 2000, scrolled ? [2000] : []]);
+    say('totalCount', 199);
+    say('firstItemIndex', 951);
+    assert.equal(paused(), true);
+    assert.deepEqual(rows(), before);
+    assert.equal(space(), 1960);
+    if (!scrolled) say('deviationCommitted', space());
+    assert.equal(scrolls.reduce((sum, by) => sum + by, 0), 1960);
+    while (frames.length > 0) frames.shift()!();
+    assert.deepEqual([paused(), space()], [false, 0]);
+  });
