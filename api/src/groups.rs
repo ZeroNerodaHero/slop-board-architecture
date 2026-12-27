@@ -1259,6 +1259,8 @@ struct ServerView {
     joined_at: Option<i64>,
     created_at: i64,
     favorite: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    adult: bool,
     channels: Vec<ChannelView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     muted: Vec<String>,
@@ -1282,6 +1284,7 @@ struct ExploreRow {
     joined_at: Option<i64>,
     created_at: i64,
     favorite: bool,
+    adult: bool,
     channel: Option<String>,
     channel_about: Option<String>,
     can_edit: bool,
@@ -1313,6 +1316,7 @@ impl<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> for ExploreRow {
             joined_at: row.try_get("joined_at")?,
             created_at: row.try_get("created_at")?,
             favorite: row.try_get("favorite")?,
+            adult: row.try_get("adult")?,
             channel: row.try_get("channel")?,
             channel_about: row.try_get("channel_about")?,
             can_edit: row.try_get("can_edit")?,
@@ -1350,6 +1354,7 @@ async fn explore_rows(db: &PgPool, user: Option<Uuid>, admin: bool) -> Result<Ve
                 (EXTRACT(EPOCH FROM (SELECT jm.joined_at FROM memberships jm WHERE jm.group_name = g.name AND jm.user_id = $1)))::bigint AS joined_at,
                 (EXTRACT(EPOCH FROM g.created_at))::bigint AS created_at,
                 EXISTS (SELECT 1 FROM user_group_favorites f WHERE f.group_name = g.name AND f.user_id = $1) AS favorite,
+                g.adult_content AS adult,
                 c.name AS channel, c.about AS channel_about,
                 COALESCE(c.name IS NOT NULL AND (
                     c.created_by_id = $1 OR $2
@@ -1405,6 +1410,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 joined_at: row.joined_at,
                 created_at: row.created_at,
                 favorite: row.favorite,
+                adult: row.adult,
                 channels: Vec::new(),
                 muted
             });
@@ -3376,7 +3382,7 @@ mod tests {
             }
         }
         let mine = explore_rows(&pool, Some(member), false).await.unwrap();
-        assert!(mine.iter().any(|r| r.name == nsfw && r.mine), "a member keeps it in yours");
+        assert!(mine.iter().any(|r| r.name == nsfw && r.mine && r.adult), "a member keeps it in yours, marked");
         assert!(listed(&pool, Some(member)).await.unwrap().iter().any(|r| r.0 == nsfw && r.6));
         assert_eq!(crate::group_mod::server(&pool, &nsfw).await.unwrap(), nsfw, "the address opens it");
         assert!(add_member(&pool, stranger, &nsfw).await.unwrap().joined, "anyone with the address joins");

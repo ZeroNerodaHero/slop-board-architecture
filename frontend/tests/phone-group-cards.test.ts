@@ -100,6 +100,16 @@ Object.assign(globalThis, {
   document: Object.assign(page, { documentElement: { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }, body: nodeOf('body'), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, visibilityState: 'visible' })
 })
 
+const port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: () => void; start: () => void; close: () => void } = { onmessage: null, postMessage: nothing, start: nothing, close: nothing }
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  SharedWorker: class {
+    port = port
+    addEventListener = nothing
+  }
+})
+const hear = (name: string, what: string, data: object = {}) => port.onmessage?.({ data: { kind: 'frame', frame: { type: 'group', group: name, what, ...data } } })
+
 const calls: string[] = []
 let pending = false
 let joining: Promise<void> | null = null
@@ -135,9 +145,12 @@ const { MemoryRouter, useLocation } = await import('react-router-dom')
 const { authDialogAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
+const { startEvents } = await import('../src/infra/events.ts')
+const { exploreViewer, leftServer } = await import('../src/infra/atoms/groups-atoms.ts')
 const { trendingQuery } = await import('../src/infra/atoms/home-atoms.ts')
 const { WindowKeeper } = await import('../src/shared-components/WindowKeeper.tsx')
 const { PhoneGroups, usePhoneGroups } = await import('../src/app/home/phone-groups.tsx')
+const { useGroupLists } = await import('../src/app/home/group-lists.ts')
 
 const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, tag: 7, badge: 'tag', color: '#3fb950', text_color: null, about: 'words', members: 3, public: true, mine, icon: null, banner: null, score: mine ? 0 : 4 })
 const groups = [group('mine', true), group('open', false)]
@@ -172,8 +185,15 @@ function Live() {
   return createElement(Held, usePhoneGroups())
 }
 
+const drawn: { me: string | null | undefined; names: string[] }[] = []
+function Seen() {
+  const { yours, discover } = useGroupLists({ trending: groups, trendingFailed: false, words: '', seen: true, held: null })
+  drawn.push({ me: store.get(meAtom), names: [...yours, ...discover.map((row) => row.group)].map((one) => one.name) })
+  return null
+}
+
 const EXPLORE = ['explore']
-const seed = () => queryClient.setQueryData(EXPLORE, { yours: own, discover: more, groups_per_owner: cap })
+const seed = () => queryClient.setQueryData(EXPLORE, { yours: own, discover: more, groups_per_owner: cap, whose: exploreViewer() })
 
 const open = new Set<() => void>()
 afterEach(() => {
@@ -185,7 +205,7 @@ function mount(live = false, seeded = true) {
   if (seeded) seed()
   const box = nodeOf('div')
   const root = createRoot(box as unknown as Element)
-  const parts = [createElement(Where, { key: 'where' }), live ? createElement(Live, { key: 'groups' }) : createElement(Held, { key: 'groups', groups, failed: false, retry: nothing })]
+  const parts = [createElement(Where, { key: 'where' }), createElement(Seen, { key: 'seen' }), live ? createElement(Live, { key: 'groups' }) : createElement(Held, { key: 'groups', groups, failed: false, retry: nothing })]
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(WindowKeeper, null, parts))))))
   const cards = cardsOf(box)
   const tap = (target: FakeNode) => {
@@ -205,6 +225,7 @@ async function until(ok: () => boolean) {
 
 beforeEach(() => {
   calls.length = 0
+  drawn.length = 0
   pending = false
   listDown = false
   searchDown = false
@@ -626,5 +647,140 @@ test('while the groups are asked for both parts are bones, and a failure of your
   tap(inside(byId(box, 'home-groups-yours-failed')!).find((node) => node.nodeName === 'BUTTON')!)
   await until(() => yours(box)!.length === 1)
   assert.deepEqual([yours(box), discover(box)], [['mine'], ['open']])
+  close()
+})
+
+const secret = { ...group('ann-secret', true), public: false, about: 'only for ann' }
+const seenBy = (who: string | null) => new Set(drawn.filter((one) => one.me === who).flatMap((one) => one.names))
+
+for (const next of ['bob', null] as const)
+  for (const late of [false, true])
+    test(`no draw for ${next ?? 'a visitor'} holds a group of who was there before${late ? ', not even when their answer lands after the change' : ''}`, async () => {
+      flushSync(() => store.set(meAtom, 'ann'))
+      own = [secret, group('ann-open', true)]
+      let first = nothing as () => void
+      if (late) held = new Promise((done) => (first = done))
+      const { box, close } = mount(true, !late)
+      await settle()
+      if (!late) assert.ok(seenBy('ann').has('ann-secret'))
+      let second = nothing as () => void
+      const before = held
+      held = new Promise((done) => (second = done))
+      own = next ? [group('bob-own', true)] : []
+      store.set(meAtom, next)
+      assert.equal(drawn.at(-1)!.me, 'ann')
+      for (let i = 0; i < 500 && drawn.at(-1)!.me !== next; i++) await new Promise((done) => setImmediate(done))
+      assert.equal(drawn.at(-1)!.me, next)
+      assert.doesNotMatch(words(box), /ann-secret|only for ann/)
+      if (before) {
+        first()
+        await settle()
+      }
+      assert.doesNotMatch(words(box), /ann-secret|only for ann/)
+      second()
+      await until(() => !!discover(box)?.length && (!next || yours(box)!.length === 1))
+      await settle()
+      assert.deepEqual(yours(box), next ? ['bob-own'] : [])
+      assert.deepEqual([...seenBy(next)].filter((name) => name.startsWith('ann')), [])
+      close()
+    })
+
+test('an answer that carries another person is never drawn, whoever put it there', () => {
+  flushSync(() => store.set(meAtom, 'ann'))
+  const anns = { yours: [secret], discover: more, groups_per_owner: cap, whose: exploreViewer() }
+  flushSync(() => store.set(meAtom, 'bob'))
+  drawn.length = 0
+  for (const wrong of [anns, { ...anns, whose: undefined }]) {
+    held = new Promise(nothing)
+    queryClient.setQueryData(EXPLORE, wrong)
+    const { box, close } = mount(true, false)
+    assert.doesNotMatch(words(box), /ann-secret|only for ann/)
+    assert.ok(byId(box, 'home-groups-loading'))
+    close()
+  }
+  assert.deepEqual([...seenBy('bob')], ['open'])
+})
+
+startEvents()
+port.onmessage?.({ data: { kind: 'phase', phase: 'open' } })
+const cards = (box: FakeNode, id: string) => cardsOf(byId(box, id)!).map((card) => ({ says: part(card, 'A')!.marks['aria-label'], join: words(part(card, 'BUTTON') ?? nodeOf('i')) }))
+const waits = () => {
+  let land = nothing as () => void
+  held = new Promise((done) => (land = done))
+  return () => land()
+}
+
+for (const [how, tell] of [
+  ['left', () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
+  ['kicked from', () => hear('club', 'left', { who: store.get(meAtom), by: 'kick', members: 40 })],
+  ['left without a live link', () => leftServer('club')]
+] as const)
+  test(`a public group you ${how === 'kicked from' ? 'are kicked from' : how} is in discover at once, and the answer moves nothing`, async () => {
+    const club = { ...group('club', true), members: 41, owner: true, favorite: true, created_at: 2, joined_at: 5 }
+    own = [group('mine', true), club]
+    more = [group('open', false), { ...group('older', false), members: 40, created_at: 1 }, { ...group('newer', false), members: 40, created_at: 3 }, { ...group('big', false), members: 90, created_at: 4 }]
+    const land = waits()
+    const { box, close } = mount()
+    await settle()
+    const before = asked
+    flushSync(tell)
+    await until(() => yours(box)!.length === 1)
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open', 'big', 'older', 'club', 'newer']])
+    const now = cards(box, 'home-groups-list')
+    assert.deepEqual(now[3], { says: 'club #0007, 40 members, open group, words', join: 'join' })
+    if (how === 'left without a live link') assert.equal(asked, before)
+    own = [group('mine', true)]
+    more = [more[0], more[1], { ...club, members: 40, mine: false, owner: false, favorite: false, joined_at: undefined }, more[2], more[3]]
+    land()
+    held = null
+    void queryClient.invalidateQueries({ queryKey: EXPLORE })
+    await settle()
+    await settle()
+    assert.deepEqual(cards(box, 'home-groups-list'), now)
+    assert.deepEqual(yours(box), ['mine'])
+    close()
+  })
+
+for (const [why, marks, tell] of [
+  ['private', { public: false }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
+  ['adult', { adult: true }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 })],
+  ['emptied', { members: 1 }, () => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 0 })],
+  ['emptied without a live link', { members: 1 }, () => leftServer('club')],
+  ['deleted', {}, () => hear('club', 'deleted')],
+  ['banned', {}, () => hear('club', 'banned', { who: store.get(meAtom), reason: '', members: 40 })],
+  ['left and then banned', {}, () => ['left', 'banned'].forEach((what) => hear('club', what, { who: store.get(meAtom), by: 'kick', reason: '', members: 40 }))],
+  ['made private just before', {}, () => (hear('club', 'access', { public: false }), hear('club', 'left', { who: store.get(meAtom), by: 'kick', members: 40 }))],
+  ['made adult just before', {}, () => (hear('club', 'adult', { adult: true }), hear('club', 'left', { who: store.get(meAtom), by: 'kick', members: 40 }))]
+] as const)
+  test(`a group you are out of is in neither list: ${why}`, async () => {
+    own = [group('mine', true), { ...group('club', true), members: 41, ...marks }]
+    const land = waits()
+    const { box, close } = mount()
+    assert.deepEqual(yours(box), ['mine', 'club'])
+    flushSync(tell)
+    await until(() => yours(box)!.length === 1)
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open']])
+    own = [group('mine', true)]
+    land()
+    await settle()
+    close()
+  })
+
+test('somebody else who leaves moves nothing, and hearing twice that you left keeps the card', async () => {
+  own = [group('mine', true), { ...group('club', true), members: 41 }]
+  const land = waits()
+  const { box, close } = mount()
+  flushSync(() => hear('club', 'left', { who: 'zed', by: 'leave', members: 40 }))
+  await settle()
+  assert.deepEqual([yours(box), discover(box)], [['mine', 'club'], ['open']])
+  for (let i = 0; i < 2; i++) {
+    flushSync(() => hear('club', 'left', { who: store.get(meAtom), by: 'leave', members: 40 }))
+    leftServer('club')
+    await settle()
+    assert.deepEqual([yours(box), discover(box)], [['mine'], ['open', 'club']])
+  }
+  assert.match(cards(box, 'home-groups-list')[1]!.says!, /40 members/)
+  land()
+  await settle()
   close()
 })

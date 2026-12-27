@@ -73,6 +73,7 @@ import {
 } from '@/infra/api';
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
+import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
@@ -831,6 +832,7 @@ export function ServerPage({ server }: { server: string }) {
       reconnectChat();
       void loadMyEmotes();
       if (!same()) return;
+      leftServer(server);
       if (lastOne && here.current) {
         navigate('/groups');
         return;

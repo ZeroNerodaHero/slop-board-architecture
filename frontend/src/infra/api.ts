@@ -321,6 +321,7 @@ export interface Server {
   joined_at?: number | null;
   created_at?: number;
   favorite?: boolean;
+  adult?: boolean;
   channels: Channel[];
   muted?: string[];
 }
@@ -544,6 +545,7 @@ export interface Explore {
   yours: Server[];
   discover: Server[];
   groups_per_owner?: number;
+  whose?: number;
 }
 
 export function mayMakeGroup(found: Explore): boolean {
