@@ -54,7 +54,7 @@ async function visit(browser, given = world(), { width = 390, height = 844, shap
     if (given.down?.test(p)) return json({ error: 'down' }, 500);
     const mine = (group) => !!given.me && group.mine;
     const shown = given.groups.map((group) => ({ ...group, mine: mine(group), owner: mine(group) && group.owner }));
-    if (p === '/api/me') return given.me ? json({ id: `id-${given.me}`, name: given.me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ error: 'not logged in' }, 401);
+    if (p === '/api/me') return given.me ? json({ id: `id-${given.me}`, name: given.me, renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ id: null, name: null, renamed_at: null, has_password: null, held: [], oauth_verified: null });
     if (p === '/api/login') {
       given.me = route.request().postDataJSON().name;
       return json({ name: given.me });
@@ -182,8 +182,11 @@ const CASES = {
   'a join stays in place, and the group is in yours the next time': async (browser) => {
     const { context, page, given } = await visit(browser);
     await ready(page);
+    const join = page.locator('#home-groups-list li', { has: page.locator('#home-group-row-map_makers') }).getByRole('button');
+    await join.scrollIntoViewIfNeeded();
+    await wait(200);
     const was = await places(page);
-    await page.locator('#home-groups-list li', { has: page.locator('#home-group-row-map_makers') }).getByRole('button').tap();
+    await join.tap();
     await page.locator('#home-groups-list [data-joined]').waitFor();
     await wait(800);
     same(await places(page), was, 'the cards');
@@ -237,6 +240,7 @@ const CASES = {
     await shoot(page, `failed-${browser.engine}`);
     given.down = null;
     await page.locator('#home-groups-yours-failed button').tap();
+    await page.locator('#home-group-row-night_radio').waitFor();
     await ready(page);
     same((await yours(page)).length, 3, 'yours after a second try');
     given.down = /trending/;
