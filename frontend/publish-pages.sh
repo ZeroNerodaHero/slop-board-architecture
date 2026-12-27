@@ -18,10 +18,26 @@ build="$(sed -n 's/.*"build":"\([^"]*\)".*/\1/p' "$dist/version.json" 2>/dev/nul
 if [ -n "$build" ] && printf '%s' "${BUILD_VERSION:-}" | grep -Eqx 'v[1-9][0-9]{0,6}'; then
   printf '{"build":"%s","version":"%s"}\n' "$build" "$BUILD_VERSION" > "$tmp/version.json"
 fi
-(cd "$tmp" && find . -type f ! -path ./index.html) | while read -r f; do
-  mkdir -p "$(dirname "$f")"
-  mv -f "$tmp/$f" "$f"
-done
+files="$(cd "$tmp" && find . -type f -path './assets/*' && find . -type f ! -path './assets/*' ! -path ./index.html)"
+printf '%s\n' "$files" | {
+  dir=
+  set --
+  while read -r f; do
+    [ -n "$f" ] || continue
+    if [ "${f%/*}" != "$dir" ] || [ $# -ge 200 ]; then
+      [ $# -eq 0 ] || mv -f "$@" "$dir/"
+      set --
+      dir="${f%/*}"
+      mkdir -p "$dir"
+    fi
+    if [ -d "$f" ]; then
+      mv -f "$tmp/$f" "$f"
+    else
+      set -- "$@" "$tmp/$f"
+    fi
+  done
+  [ $# -eq 0 ] || mv -f "$@" "$dir/"
+}
 mv -f "$tmp/index.html" index.html
 last="$(ls "$releases" | sed -n 's/^\([0-9][0-9]*\)-.*/\1/p' | sort -n | tail -1)"
 seq=$(( ${last:-0} + 1 ))
@@ -31,10 +47,15 @@ ls "$releases" | sort -t- -k1,1nr | awk -v keep="$keep_releases" 'NR > keep' | w
   rm -f "$releases/$r"
 done
 cat "$tmp/current" "$releases"/* | sort -u > "$tmp/keep"
-find . -path "./${tmp##*/}" -prune -o -path ./.releases -prune -o -type f -print | sed 's#^\./##' | while read -r f; do
+blank="$(printf ' \t')"
+find . -path "./${tmp##*/}" -prune -o -path ./.releases -prune -o -type f -print | sed 's#^\./##' | awk '
+  FILENAME == ARGV[1] { if (index($0, "assets/") == 1) { keep[$0]; listed = 1 } next }
+  index($0, "assets/") != 1 || (listed && !($0 in keep))
+' "$tmp/keep" - | while IFS= read -r f; do
   case "$f" in
-    assets/*) grep -qxF "$f" "$tmp/keep" || rm -f "$f" ;;
-    *) [ -e "$dist/$f" ] || rm -f "$f" ;;
+    [$blank]* | *[$blank] | -?*) ;;
+    assets/*) printf '%s\0' "$f" ;;
+    *) [ -e "$dist/$f" ] || printf '%s\0' "$f" ;;
   esac
-done
+done | xargs -0 rm -f
 echo "pages published: $(find "$srv/assets" -type f | wc -l) assets, last $(ls "$releases" | wc -l) releases kept"
