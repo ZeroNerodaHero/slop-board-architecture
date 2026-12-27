@@ -4113,13 +4113,14 @@
       "id": "phone-groups-search",
       "group": "search",
       "name": "search groups on a phone",
-      "what": "Finds a public group from the phone home page.",
+      "what": "Finds one of your groups or a public one from the phone home page.",
       "where": "home page on a phone, the groups tab, \"search groups\"",
       "link": "https://nodentity.xyz/?view=groups",
       "date": "2026-12-24",
       "pr": 1662,
       "how": [
-        "It looks in all public groups, not only the trending ones.",
+        "It looks in your groups, private ones too, and in all public groups.",
+        "Matches stand under \"yours\" and \"discover\".",
         "You can type up to 100 characters.",
         "It says \"no groups found\" when nothing fits."
       ],
@@ -4213,17 +4214,20 @@
       "id": "phone-groups-cards",
       "group": "phone",
       "name": "phone group cards",
-      "what": "Shows groups as cards with a join button.",
+      "what": "Shows your groups first, then groups you can join.",
       "where": "home page on a phone, \"groups\"",
       "date": "2026-12-23",
       "pr": 1430,
       "how": [
-        "Each card has the banner, the picture and how many members there are.",
+        "\"yours\" starts with \"create group\", then your favorites and your other groups. Private ones have a lock.",
+        "\"discover\" has the public groups you are not in, trending ones first.",
         "Pressing the card opens the group, and \"join\" is its own button.",
-        "A search box at the top finds groups by name."
+        "A joined card stays in its place and is under \"yours\" the next time."
       ],
       "also": [
         "trading cards",
+        "create group on a phone",
+        "discover",
         "group search",
         "trending groups"
       ]

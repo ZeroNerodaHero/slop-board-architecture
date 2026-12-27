@@ -32,6 +32,7 @@ const { groupsCopy } = await import('../src/infra/last-groups.ts')
 const { newsCopy } = await import('../src/app/home/last-news.ts')
 const { hasPasswordAtom, forgetMe, loadMe, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
+await import('../src/infra/atoms/home-atoms.ts')
 const { lastWho, tellWho } = await import('../src/infra/last-who.ts')
 const { store } = await import('../src/infra/store.ts')
 await import('../src/infra/favorites.ts')
@@ -131,6 +132,24 @@ test('favorites are kept with the account, the long tail only by place, and leav
   forgetMe()
   hide()
   assert.equal(texts.has('last:who'), false)
+})
+
+test('your groups are kept with the account, slim and private ones too, and leave with it', async () => {
+  tellLogin('in')
+  store.set(meAtom, undefined)
+  answer('id-1', 'ann')
+  await loadMe()
+  const own = (i: number) => ({ name: `g${i}`, slug: `g${i}`, title: 'group', tag: 1, badge: 'club', color: '#fff', text_color: null, about: 'about', icon: null, banner: 3, public: i !== 1, members: 3, mine: true, owner: i === 0, favorite: i === 2, channels: [{ name: 'general' }], muted: ['general'] })
+  queryClient.setQueryData(['explore'], { yours: Array.from({ length: 60 }, (_, i) => own(i)), discover: [], groups_per_owner: 2 })
+  hide()
+  const mine = kept('who').own
+  assert.deepEqual([mine.yours.length, mine.cap, mine.yours[0].owner, mine.yours[1].public, mine.yours[2].favorite], [40, 2, true, false, true])
+  assert.ok(mine.yours.every((one: Record<string, unknown>) => one.channels === undefined && one.muted === undefined && one.mine === true))
+  tellLogin('out')
+  forgetMe()
+  hide()
+  assert.equal(texts.has('last:who'), false)
+  assert.equal(lastWho(), undefined)
 })
 
 test('a question that failed never turns the kept account into a guest', async () => {
