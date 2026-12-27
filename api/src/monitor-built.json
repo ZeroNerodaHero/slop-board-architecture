@@ -2688,7 +2688,7 @@
         "Up to 20 text and 4 voice channels.",
         "You can add, rename, reorder by dragging and delete them. The last voice channel stays.",
         "Owners and roles with the channels power can do it.",
-        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them, and people in it stay in it, also when several are renamed at once. Someone who is just leaving gets the page they pressed. If a change fails after you closed the window, the group's page says so."
+        "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them, and people in it stay in it, also when several are renamed at once or their connection was gone. Someone who is just leaving gets the page they pressed. If a change fails after you closed the window, the group's page says so."
       ],
       "also": [
         "rooms",

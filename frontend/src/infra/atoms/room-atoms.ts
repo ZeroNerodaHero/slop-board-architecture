@@ -19,6 +19,7 @@ import {
   type ChannelRename,
   type EarlyChannel,
   isOutside,
+  missedRenames,
   mustAsk,
   replayChanges,
   replayMembers,
@@ -47,6 +48,7 @@ export const roomOwedAtom = atom((get) => {
   const chat = room && findServerChat(room.name);
   return !!chat && get(chat.owedAtom).size > 0;
 });
+export const roomInDoubtAtom = atom(false);
 export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
 
 export interface RoleColors {
@@ -109,6 +111,7 @@ export function enterRoom(server: string): void {
   open = server;
   attempt++;
   unheard = null;
+  store.set(roomInDoubtAtom, false);
   dropTold();
   roomAgain.stop();
   linesAgain.stop();
@@ -200,8 +203,10 @@ function askMissed(): void {
   const topic = groupTopic(open);
   const end = (all: boolean) => {
     dropTold();
-    if (all && told.to === (store.get(meAtom) ?? null)) roomNeeded = Math.min(roomNeeded, roomLanded);
-    else void loadRoom([], false, told.id);
+    if (all && told.to === (store.get(meAtom) ?? null)) {
+      roomNeeded = Math.min(roomNeeded, roomLanded);
+      store.set(roomInDoubtAtom, false);
+    } else void loadRoom([], false, told.id);
   };
   const unlisten = listenTopic(topic, (frame) => {
     if (frame.type === 'told' && frame.id === told.id) end(frame.all === true && frame.to === told.to);
@@ -234,6 +239,7 @@ export function leaveRoom(): void {
   open = '';
   attempt++;
   unheard = null;
+  store.set(roomInDoubtAtom, false);
   dropTold();
   roomAgain.stop();
   linesAgain.stop();
@@ -394,12 +400,39 @@ function hearRename(room: GroupRoom, from: string, to: string, uid?: string): vo
   if (from === to || (rename === lastRename && !has(from))) return;
   lastRename = rename;
   crossLoads(room.name);
-  if (!takenByAnother(room.channels, from, uid)) renameMark(room.name, from, to);
-  if (has(from)) applyRename(room, from, to);
+  const behind = takenByAnother(room.channels, to, uid);
+  if (!behind && !takenByAnother(room.channels, from, uid)) renameMark(room.name, from, to);
+  if (has(from) && !behind) applyRename(room, from, to);
   else if (has(to) || uid) {
     if (has(to)) findServerChat(room.name)?.followChannel();
     if ([...loads].every((load) => load.slow || load.stale())) void loadRoom();
   }
+}
+
+type MissedRename = (server: string, from: string, to: string) => void;
+const missedRename = new Set<MissedRename>();
+
+export function onMissedRename(run: MissedRename): void {
+  missedRename.add(run);
+}
+
+function followMissed(was: GroupRoom, now: Channel[]): string[] | null {
+  const chat = findServerChat(was.name);
+  const steps = missedRenames(was.channels ?? [], now, chat ? store.get(chat.channelAtom) : '');
+  if (steps.length === 0) return null;
+  const moving = new Set(steps.map(({ from }) => from));
+  const gone = (was.channels ?? []).filter((c) => !moving.has(c.name) && steps.some(({ to }) => to === c.name));
+  for (const { name } of gone) {
+    dropMark(was.name, name);
+    chat?.emptyChannel(name);
+  }
+  chat?.late.cross();
+  for (const { from, to } of steps) {
+    renameMark(was.name, from, to);
+    for (const run of missedRename) run(was.name, from, to);
+    applyRename(store.get(roomAtom) ?? was, from, to);
+  }
+  return gone.map((c) => c.name);
 }
 
 const reads = (room: GroupRoom): boolean => room.public !== false || room.mine || !!room.admin;
@@ -495,6 +528,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
   roomAgain.asking();
   const limit = setTimeout(() => {
     load.slow = true;
+    if (!stale()) store.set(roomInDoubtAtom, false);
     if (!stale() && ask > refreshMissed.ask) refreshMissed = { ask, err: null };
     if (!stale() && !othersRun() && roomLanded < roomNeeded) roomAgain.missed(null);
   }, SLOW_MS);
@@ -504,12 +538,14 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     if (stale()) return;
     const owed = !!findServerChat(server) && store.get(serverChat(server).owedAtom).has('room');
     if ((missed || load.slow || owed) && (login !== lastLogin() || !viewerSure())) return void (load.slow || roomAgain.missed(null));
-    const before = store.get(roomAtom);
+    let before = store.get(roomAtom);
     if (load.crossed) return load.slow ? undefined : loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
     unheard = got.told && shutAt !== null ? { told: got.told, shutAt } : null;
     if (!newerMissed()) roomAgain.stop();
     const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null, early);
+    const taken = before?.name === server ? followMissed(before, replayed.channels ?? []) : null;
+    if (taken) before = store.get(roomAtom);
     if (before?.name === server) for (const c of before.channels ?? []) if (takenByAnother(replayed.channels, c.name, c.uid)) dropMark(server, c.name);
     const room = withOwnMarks(replayed, askedAt);
     rosterAsk++;
@@ -529,7 +565,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     if (waits) findServerChat(server)?.settleWaits(memberWaits(room), room.channels ?? [], waits);
     const remade = findServerChat(server)?.emptyRemade(room.channels ?? []) ?? [];
     if (before && before.name === server) {
-      reconcileChannels(server, before.channels ?? [], room.channels ?? [], remade);
+      reconcileChannels(server, before.channels ?? [], room.channels ?? [], [...remade, ...(taken ?? [])], taken !== null);
       if (again) pickUpLines(server);
       else if (joined) void loadLines();
       else if (closed) putLinesAway(room);
@@ -538,10 +574,12 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
       if (missed) linesAfterMiss(room);
     }
     if (ask > owedFrom) oweNothing();
+    store.set(roomInDoubtAtom, false);
     if (before ? asks.has('roster') : asks.size > 0) void loadRoom();
     else if (linkReturned) askMissed();
   } catch (err) {
     if (stale() || (load.slow && mayRecover(err))) return;
+    store.set(roomInDoubtAtom, false);
     if (statusOf(err) === 404) roomLanded = ask;
     store.set(roomErrorAtom, statusOf(err) === 404 ? 'no such group' : messageOf(err));
     if (store.get(roomAtom) && saysGone(err)) store.set(roomGoneAtom, true);
@@ -567,7 +605,7 @@ onOwnRename(() => {
   void loadLines();
 });
 
-function reconcileChannels(server: string, was: Channel[], now: Channel[], remade: string[]): void {
+function reconcileChannels(server: string, was: Channel[], now: Channel[], remade: string[], moved: boolean): void {
   const had = new Set(was.map((c) => c.name));
   const has = new Set(now.map((c) => c.name));
   const came = now.filter((c) => !had.has(c.name));
@@ -577,7 +615,7 @@ function reconcileChannels(server: string, was: Channel[], now: Channel[], remad
   if (went.length > 0) chat?.reconnect();
   else if (came.some((c) => !isVoice(c))) chat?.followChannel();
   chat?.awaitChannels([...came.filter((c) => !isVoice(c)).map((c) => c.name), ...remade]);
-  if (came.length > 0 || remade.length > 0) void loadLines();
+  if (came.length > 0 || remade.length > 0 || moved) void loadLines();
 }
 
 let lineAsk = 0;
@@ -808,8 +846,10 @@ onEvents((event) => {
   if (event.type === 'group') {
     if (event.group === open) apply(event);
   } else if (event.type === 'link' && event.phase === 'open') {
-    if (store.get(roomAtom)) askMissed();
-    else {
+    if (store.get(roomAtom)) {
+      store.set(roomInDoubtAtom, true);
+      askMissed();
+    } else {
       linkReturned = true;
       roomNeeded = roomAsk + 1;
       roomAgain.returned();

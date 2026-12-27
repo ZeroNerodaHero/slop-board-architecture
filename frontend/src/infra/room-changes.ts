@@ -64,6 +64,29 @@ export function takeFreed(change: GroupChange, early: EarlyChannel[]): GroupChan
   return waiting.filter(({ behind }) => behind === uid).map(({ made }) => made);
 }
 
+const ASIDE = '~';
+
+export function missedRenames(was: Channel[], now: Channel[], shown: string): ChannelRename[] {
+  const names = new Map(now.map((c) => [c.uid, c.name]));
+  const steps: ChannelRename[] = [];
+  let left = was.flatMap(({ uid, name }) => {
+    const to = uid && names.get(uid);
+    return to && to !== name ? [{ from: name, to }] : [];
+  });
+  while (left.length > 0) {
+    const held = new Set(left.map(({ from }) => from));
+    const free = left.filter(({ to }) => !held.has(to));
+    steps.push(...free);
+    left = left.filter(({ to }) => held.has(to));
+    if (free.length > 0) continue;
+    const aside = left.find(({ from }) => from !== shown);
+    if (!aside) break;
+    steps.push({ from: aside.from, to: ASIDE });
+    left = left.map((one) => (one === aside ? { from: ASIDE, to: one.to } : one));
+  }
+  return steps;
+}
+
 export function withAbout(room: GroupRoom, channel: string, about: string): GroupRoom {
   const channels = room.channels ?? [];
   if (!channels.some((c) => c.name === channel && c.about !== about)) return room;

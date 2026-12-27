@@ -298,9 +298,10 @@ test('a renamed channel and a new one under its old name keep their own lines', 
     channels[1]!.name = 'jokes'
     add('memes', 'new one')
   })
-  assert.deepEqual(texts(), ['new one'])
-  chat().showChannel('jokes')
+  assert.equal(store.get(chat().channelAtom), 'jokes')
   assert.deepEqual(texts(), ['old one', 'old two', 'old three'])
+  chat().showChannel('memes')
+  assert.deepEqual(texts(), ['new one'])
 })
 
 const madeLive = async (name: string, sendsUid = true) => {
