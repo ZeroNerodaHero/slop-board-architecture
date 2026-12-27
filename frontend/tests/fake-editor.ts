@@ -570,7 +570,7 @@ const linesOf = () => box().querySelectorAll('p,li,blockquote');
 
 function pointAt([line, letters]: Spot): Point {
   if (line < 0) return [box(), letters];
-  const at = linesOf()[line] ?? linesOf().at(-1)!;
+  const at = linesOf()[line]!;
   let left = letters;
   for (const node of at.all) {
     if (!(node instanceof FakeText)) continue;
@@ -685,11 +685,9 @@ function breakLine() {
 export const engine = { chrome: false, past: [0, 0], styles: false };
 
 function breakInside() {
-  const { startContainer: node, startOffset: offset } = clear();
-  const inside = node instanceof FakeText && offset < node.length;
-  if (inside) node.splitText(offset);
+  const { startContainer: node } = clear();
   const mark = node.parentElement!;
-  const end = mark.nodeName === 'A' && !inside ? mark : node;
+  const end = mark.nodeName === 'A' ? mark : node;
   const next = end.nextSibling ?? mark.nextSibling;
   end.after(new FakeElement('br'));
   if (next instanceof FakeText) next.data = next.data.replace(/^ (?=.)/, '\u00a0');
@@ -720,7 +718,7 @@ function command(name: string, value: string) {
   else if (name === 'insertLineBreak') edit(breakInside);
   else if (name === 'delete') edit(clear);
   else return false;
-  if (!['undo', 'redo'].includes(name)) input(name, name === 'insertText' ? value : null);
+  if (!['undo', 'redo'].includes(name)) input(name);
   return true;
 }
 
