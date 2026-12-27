@@ -361,7 +361,7 @@ function bareEnd(scan: Scan, i: number): number {
     if (c === PAREN) open += 1;
     else if (c === PAREN_END && open > 0) open -= 1;
   }
-  for (let at = end; open > 0 && at < stop; at += 1) {
+  for (let at = end; open > 0 && at < word; at += 1) {
     if (s.charCodeAt(at) !== PAREN_END) continue;
     open -= 1;
     end = at + 1;
