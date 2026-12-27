@@ -801,6 +801,7 @@ test('discard on the held draft does not drop a newer one', async () => {
 async function leftWhilePublishing(...words: string[]) {
   const tab = await visit();
   const e = await tab.open();
+  shut.push(() => e.desk.finish());
   if (words.length > 0) e.set(...words);
   await settle(5);
   publishes = [];

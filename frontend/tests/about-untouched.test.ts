@@ -180,12 +180,13 @@ const { createElement } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { MemoryRouter, Route, Routes } = await import('react-router-dom');
-const { meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
+const { loadMe, meAtom, myIdAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { store } = await import('../src/infra/store.ts');
 const { AboutDesk, heldDesk, SAVE_WAIT_MS } = await import('../src/infra/about-desk.ts');
 const { forgetHeld, heldDraft, heldPage, holdLive, OTHERS_MAX, readPage } = await import('../src/infra/about-held.ts');
 const { ProfilePage } = await import('../src/app/profile/ProfilePage.tsx');
-await import('../src/shared-components/about/AboutEditor.tsx');
+const { EditorPart } = await import('../src/shared-components/about/editor-part.ts');
+await Promise.all([loadMe(), EditorPart.load()]);
 
 let desk: InstanceType<typeof AboutDesk>;
 let watch: DeskWatch | null = null;
