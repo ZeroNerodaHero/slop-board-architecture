@@ -746,3 +746,30 @@ test('an older page keeps the place of someone who left the newest line again', 
   await late
   assert.equal(room.takeScrollPlan(), 'keep')
 })
+
+test('a page waits for a turning wheel, and its encrypted lines are opened once they are in the chat', async () => {
+  const room = enter(800)
+  let still = () => undefined as void
+  const wheel = new Promise<void>((done) => (still = done))
+  const leave = reads(room, () => 800, () => 820, { rests: () => wheel })
+  room.setFollowing(false)
+  let landed = false
+  const plain = room.loadOlder().then(() => (landed = true))
+  await rest(20)
+  assert.equal(landed, false)
+  assert.equal(shown(room)[0], 800)
+  still()
+  await plain
+  assert.equal(shown(room)[0], 750)
+  leave()
+
+  const sealed = enterSealed()
+  const there: boolean[] = []
+  Object.assign(sealed.seal!, { open: (lines: { id: string }[]) => there.push(...lines.map(({ id }) => store.get(sealed.linesAtom).some((one) => one.id === id))) })
+  const away = sealed.watchList({ ...noHand, rests: () => rest(20) as Promise<void>, seen: () => ({ first: seal(850).id, last: seal(870).id }) })
+  sealed.setFollowing(false)
+  await sealed.loadOlder()
+  assert.equal(there.length, 50)
+  assert.ok(there.every(Boolean), 'lines were opened before they were in the chat')
+  away()
+})

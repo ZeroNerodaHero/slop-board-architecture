@@ -2558,6 +2558,7 @@ export class ChatRoom {
         if (!same() || this.httpRoom() !== name || this.sealNext.get(this.channel) !== cursor) return;
         this.sealNext.set(this.channel, page.next);
         this.putAbove(late.redo(page.lines, this.channel));
+        this.seal?.open(page.lines);
         return;
       }
       const { checks } = this;

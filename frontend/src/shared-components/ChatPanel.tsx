@@ -1028,11 +1028,16 @@ const ChatLog = memo(function ChatLog({
         room.setFollowing(false);
       };
       let stall = { top: -1, at: 0 };
+      let freeing: ReturnType<typeof setTimeout> | null = null;
       const unstall = (e: WheelEvent) => {
         if (e.deltaY >= 0 || e.ctrlKey || el.scrollTop <= 0) return;
         const now = performance.now();
         if (el.scrollTop !== stall.top) stall = { top: el.scrollTop, at: now };
-        else if (now - stall.at > STALL_MS) el.scrollTop -= 1;
+        else if (now - stall.at > STALL_MS && !freeing)
+          freeing = setTimeout(() => {
+            freeing = null;
+            if (el.scrollTop === stall.top && el.scrollTop > 0) el.scrollTop -= 1;
+          }, STALL_MS);
       };
       let held = true;
       let holdFrame = 0;
@@ -1113,6 +1118,7 @@ const ChatLog = memo(function ChatLog({
         for (const type of TYPING) window.removeEventListener(type, letGo, true);
         cancelAnimationFrame(holdFrame);
         cancelAnimationFrame(opening);
+        if (freeing) clearTimeout(freeing);
         el.removeEventListener('wheel', saveTurn, { capture: true });
         el.removeEventListener('wheel', grab);
         el.removeEventListener('wheel', turnBack);
