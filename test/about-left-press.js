@@ -67,7 +67,63 @@ const refusedAway = (how, why) => async (at) => {
   await saysNothing(at, 'after it was closed');
 };
 
+const loginAs = async (at, who, path) => {
+  at.api.who = who;
+  await at.tab.evaluate(() => {
+    localStorage.setItem('login-mark', `${Date.now()}.x 0`);
+    dispatchEvent(new StorageEvent('storage', { key: 'login-mark', newValue: localStorage.getItem('login-mark') }));
+  });
+  await wait(1200);
+  await go(at.tab, path);
+  await at.tab.locator('#profile-page').waitFor();
+};
+const keptFromBefore = async (at) => {
+  Object.assign(at.api, { live: at.api.draft, draft: null, version: 'publicversion-1' });
+  await at.tab.reload();
+  await at.tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(500);
+  expect(!(await dot(at)), 'a dot before anything was typed');
+  Object.assign(at.api, { save: 'down', publish: 'down' });
+  await at.edit();
+  await at.write(' mine');
+  await until(() => at.tab.locator('#about-retry-save').count(), 'retry');
+  if (await at.tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
+  await at.press('#about-retry-save');
+  await wait(500);
+  await leave(at);
+  await wait(1000);
+  Object.assign(at.api, { save: null, publish: null });
+};
+
 runAll({
+  'words the server never had: the dot shows after a reload, until they are published': async (at) => {
+    await keptFromBefore(at);
+    await go(at.tab, '/profile/ann');
+    await at.tab.reload();
+    await at.tab.locator('#about-edit:not([disabled])').waitFor();
+    await until(() => dot(at), 'the dot');
+    await at.shot(at.tab, 'dot');
+    expect(at.api.draft === null && !wordsOf(at.api.live).includes('mine'), 'something was sent');
+    await saysNothing(at, 'after the reload');
+    await at.edit();
+    await until(() => wordsOf(at.api.draft)?.includes('mine'), 'the words are saved');
+    await at.press('#about-done');
+    await until(() => wordsOf(at.api.live).includes('mine'), 'the words are published');
+    await at.tab.locator('#about-editor').waitFor({ state: 'detached' });
+    await wait(700);
+    expect(!(await dot(at)), 'the dot stays after the publish');
+    await at.tab.reload();
+    await at.tab.locator('#about-edit:not([disabled])').waitFor();
+    await wait(1000);
+    expect(!(await dot(at)), 'the dot is back after a reload');
+  },
+  'words the server never had: another account sees no dot': async (at) => {
+    await keptFromBefore(at);
+    await loginAs(at, { id: '00000000-0000-0000-0000-000000000003', name: 'ann' }, '/profile/ann');
+    await at.tab.locator('#about-edit:not([disabled])').waitFor();
+    await wait(1000);
+    expect(!(await dot(at)), 'a dot for another account');
+  },
   'refused while away: the profile says why, once': refusedAway('down', /^down for a moment$/),
   'no answer while away: the profile says why, once': refusedAway('gone', /./),
   'refused while away: it stays until it is closed': async (at) => {
@@ -206,16 +262,7 @@ runAll({
     const answer = await pressAndLeave(at);
     answer();
     await wait(800);
-    const as = async (who, path) => {
-      at.api.who = who;
-      await at.tab.evaluate(() => {
-        localStorage.setItem('login-mark', `${Date.now()}.x 0`);
-        dispatchEvent(new StorageEvent('storage', { key: 'login-mark', newValue: localStorage.getItem('login-mark') }));
-      });
-      await wait(1200);
-      await go(at.tab, path);
-      await at.tab.locator('#profile-page').waitFor();
-    };
+    const as = (who, path) => loginAs(at, who, path);
     const { who } = at.api;
     await as({ id: '00000000-0000-0000-0000-000000000002', name: 'bob' }, '/profile/ann');
     expect(!(await at.tab.locator('#about-edit').count()), 'the login did not change');

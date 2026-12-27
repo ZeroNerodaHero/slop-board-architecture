@@ -44,7 +44,7 @@ async function open(browser, engine, phone, shot) {
     const down = () => json({ error: 'down for a moment' }, 503);
     const drawn = (doc) => ({ ...doc, blocks: doc.blocks.map((b) => ({ ...b, html: `<p>${b.md}</p>` })) });
     const whole = (doc) => ({ pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...drawn(doc) });
-    const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: UID });
+    const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id });
     if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
     if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
     if (p.endsWith('/presets')) return json({ slots: [null, null, null] });

@@ -1412,6 +1412,32 @@ export function deskHold(): DeskHold {
   };
 }
 
+function judged(id: string | null, kept: KeptCopy[], draft: AboutPage, written: Written | null) {
+  const settledHere = id !== null && isOwn(sentFrom(id), draft.version ?? '');
+  const isNewerHere = (edit: KeptCopy) => {
+    const order = foundIn({ ...edit, unsure: false }, draft, written);
+    return order === 'newer' || (order === 'unsure' && savedAfter(id!, draft.version!, edit));
+  };
+  const outdone = (edit: KeptCopy) => edit.lost || (settledHere && isNewerHere(edit));
+  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written)]));
+  const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
+  const gone = id === null ? [] : [...savedPast(id), ...past];
+  for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');
+  const wentElsewhere = (edit: KeptCopy) => hasWords(edit) && (edit.lost ? edit.untold : edit.unread || !(outdone(edit) || (edit.mark && gone.includes(edit.mark))));
+  return { found, past, wentElsewhere };
+}
+
+const isUnsaved = (edit: KeptCopy) => !edit.reset && hasWords(edit) && (!edit.lost || edit.untold);
+
+function keptWaits(name: string, draft: AboutPage | null, written: Written | null = null): boolean {
+  const id = store.get(meAtom) === name ? idOfThisLogin() : null;
+  if (id === null || (draft?.owner && draft.owner !== id)) return false;
+  const kept = keptOf(id, name);
+  if (!draft || !kept.some(isUnsaved)) return kept.some(isUnsaved);
+  const { found, wentElsewhere } = judged(id, kept, draft, written);
+  return kept.some((edit) => isUnsaved(edit) && found.get(edit) !== 'same' && printOf(edit) !== printOf(draft) && (found.get(edit) !== 'newer' || wentElsewhere(edit)));
+}
+
 const lineDone = (name: string) => Promise.race([lines.get(name), new Promise((done) => setTimeout(done, LINE_WAIT_MS))]);
 
 const uploading = (name: string) => [...carried.values()].some((run) => run.desk.name === name);
@@ -1421,14 +1447,21 @@ const isOut = (name: string) => out.get(name)?.isOut() === true;
 export function heldWaits(name: string): boolean | null {
   if (isOut(name)) return false;
   const draft = heldDraft(name);
-  return draft && (Boolean(draft.changed) || newest.get(name)?.waits() === true);
+  return draft && (Boolean(draft.changed) || newest.get(name)?.waits() === true || keptWaits(name, draft));
 }
 
 export async function draftWaits(name: string): Promise<boolean> {
   while (isOut(name)) await out.get(name)!.whenPressEnds();
   if (lines.has(name)) await lineDone(name);
-  const { changed } = (await readDraft(name)).draft;
-  return Boolean(changed) || newest.get(name)?.waits() === true;
+  const read = await readDraft(name).catch((err: unknown) => {
+    if (keptWaits(name, null)) return null;
+    throw err;
+  });
+  if (!read) return true;
+  const { draft, written } = read;
+  if (draft.changed || newest.get(name)?.waits() === true) return true;
+  if (idOfThisLogin() === null && anyKept()) await Promise.race([refreshMeInfo(), new Promise((done) => setTimeout(done, ID_WAIT_MS))]);
+  return keptWaits(name, draft, written);
 }
 
 const outAlone = (name: string): AboutDesk | null => {
@@ -1488,16 +1521,7 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const moved = madeOf(kept) !== madeOf(before);
   const late = running || lines.has(name);
   if (mine && kept.length === 0 && (moved || (loose && late))) return readDesk(name, wanted);
-  const settledHere = id !== null && isOwn(sentFrom(id), draft.version ?? '');
-  const isNewerHere = (edit: KeptCopy) => {
-    const order = foundIn({ ...edit, unsure: false }, draft, written);
-    return order === 'newer' || (order === 'unsure' && savedAfter(id!, draft.version!, edit));
-  };
-  const outdone = (edit: KeptCopy) => edit.lost || (settledHere && isNewerHere(edit));
-  const found = new Map<KeptCopy, Found>(kept.map((edit) => [edit, outdone(edit) ? 'newer' : foundIn(edit, draft, written)]));
-  const past = kept.flatMap((edit) => (found.get(edit) === 'same' ? (edit.past ?? []) : []));
-  const gone = id === null ? [] : [...savedPast(id), ...past];
-  for (const edit of kept) if (edit.mark && gone.includes(edit.mark) && found.get(edit) === 'unsure' && printOf(edit) !== printOf(draft)) found.set(edit, 'newer');
+  const { found, past, wentElsewhere } = judged(id, kept, draft, written);
   const latest = kept[0] && found.get(kept[0]);
   if (latest && latest !== 'ours' && latest !== 'same' && (moved || late)) return readDesk(name, wanted);
   if (id !== null) noteSavedPast(id, [...past, ...marksOf(kept.filter((edit) => found.get(edit) === 'same'))]);
@@ -1506,7 +1530,6 @@ async function readDesk(name: string, wanted: () => boolean = () => true): Promi
   const aside = kept.filter((edit) => !ours && found.get(edit) === 'unsure');
   if (!draft.version) aside.forEach(unprint);
   kept.filter((edit) => found.get(edit) === 'unsure').forEach(noteUnsure);
-  const wentElsewhere = (edit: KeptCopy) => hasWords(edit) && (edit.lost ? edit.untold : edit.unread || !(outdone(edit) || (edit.mark && gone.includes(edit.mark))));
   const isOffered = (edit: KeptCopy) => edit.lost || (edit.pressed && !edit.unread) || wentElsewhere(edit);
   const pressOf = ({ pressed: press, nth }: KeptCopy) => press?.nth ?? nth;
   const offers = kept.filter((edit) => isOffered(edit) && !edit.reset && found.get(edit) === 'newer' && printOf(edit) !== printOf(draft)).sort((a, b) => pressOf(b) - pressOf(a));
