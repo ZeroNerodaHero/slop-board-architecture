@@ -100,6 +100,10 @@ class FakeElement {
   scrollTo({ top }: { top: number }) {
     this.scrollTop = top
   }
+  scrollBy(_: number, by: number) {
+    this.scrollTop += by
+  }
+  getAttribute = (name: string) => this.attributes[name] ?? null
   setAttribute = (name: string, value: unknown) => void (this.attributes[name] = String(value))
   removeAttribute = (name: string) => void delete this.attributes[name]
   addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] ??= []).push(run)
@@ -183,6 +187,10 @@ Object.assign(globalThis, {
   requestAnimationFrame: (run: () => void) => (frames.set(++frameId, run), frameId),
   cancelAnimationFrame: (id: number) => frames.delete(id),
   HTMLIFrameElement: class {},
+  getComputedStyle: () => ({ transform: 'none' }),
+  DOMMatrixReadOnly: class {
+    m42 = 0
+  },
   HTMLElement: FakeElement,
   Element: FakeElement,
   MutationObserver: class {
