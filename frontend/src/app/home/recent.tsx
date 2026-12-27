@@ -120,6 +120,7 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onTake, on
         pictures={thumb === null ? [] : [{ src: thumb, video }]}
         place="below"
         action={<FavoriteRow ref={row} favorite={favorite} tall={pressed} keys={keys && !favorite.change} />}
+        dim={gone}
         open={pressed}
         onHide={close}
       >

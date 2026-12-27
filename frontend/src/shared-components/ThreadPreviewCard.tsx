@@ -73,7 +73,7 @@ function fitParts(el: HTMLElement, room: number, height: number, count: number) 
   el.style.maxHeight = `${room}px`;
 }
 
-function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place, action }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place; action?: ReactNode }) {
+function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictures, lead, tile, place, action, dim }: Preview & { lead: HTMLImageElement | null; tile: HTMLElement; place: Place; action?: ReactNode; dim: boolean }) {
   const [room] = useState(() => roomAt(tile, place, action ? ACTION_H : 0));
   const [facts] = useState(() => {
     const card = knownCard(thread);
@@ -98,7 +98,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
         </span>
       )}
       {shown.length > 0 && (
-        <span data-part="pictures" className="block shrink-0 overflow-hidden" style={{ height }}>
+        <span data-part="pictures" className={cn('block shrink-0 overflow-hidden motion-safe:transition-opacity motion-safe:duration-150', dim && 'opacity-30')} style={{ height }}>
           <PictureRow count={shown.length} className="h-full">
             {shown.map((picture, at) => (
               <PreviewPicture
@@ -131,11 +131,11 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
   );
 }
 
-export function ThreadPreviewCard({ place, off = false, action, open, onHide, children, ...post }: Preview & { place: Place; off?: boolean; action?: ReactNode; open?: boolean; onHide?: () => void; children: ReactNode }) {
+export function ThreadPreviewCard({ place, off = false, action, dim = false, open, onHide, children, ...post }: Preview & { place: Place; off?: boolean; action?: ReactNode; dim?: boolean; open?: boolean; onHide?: () => void; children: ReactNode }) {
   const content = (tile: HTMLElement) => {
     const lead = drawnPicture(tile, post.pictures[0]?.src);
     if (!action && !lead && !post.title && !post.quote && opLines(post.text, post.most).length === 0) return null;
-    return <PreviewBody {...post} lead={lead} tile={tile} place={place} action={action} />;
+    return <PreviewBody {...post} lead={lead} tile={tile} place={place} action={action} dim={dim} />;
   };
   return (
     <Tooltip content={!off && content} sides={SIDES[place]} alone reach={action ? 'thread preview' : undefined} open={open} onHide={onHide} className="whitespace-normal border-0 p-0">
