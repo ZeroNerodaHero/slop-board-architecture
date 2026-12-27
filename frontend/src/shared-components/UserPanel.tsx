@@ -60,6 +60,8 @@ const Friends = lazyPart(() => import('@/shared-components/Friends').then((m) =>
 
 export const loadFriends = () => (window.matchMedia(MOBILE_QUERY).matches ? loadPhoneFriends() : Friends.load());
 
+const drawerPlace = (nth: number) => (store.get(dmOpenAtom) ? 0 : nth);
+
 function SettingsOpener() {
   return (
     <Tooltip content="settings">
@@ -382,6 +384,7 @@ export function UserPanel() {
         open={friendsOpen}
         covered={(chatting && sheetUp) || (newsOver && newsUp)}
         stacked={newsOver}
+        backPlace={drawerPlace}
         onOpenChange={(to) => store.set(friendsOpenAtom, to)}
         label="your account"
         strip

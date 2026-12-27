@@ -133,7 +133,7 @@ import { useEmoteComplete } from '@/shared-components/EmoteComplete';
 import { useMentionComplete } from '@/shared-components/MentionComplete';
 import { LineInUse } from '@/shared-components/line-in-use';
 import { LinkedText } from '@/shared-components/LinkedText';
-import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
+import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack, useSheetPlace } from '@/shared-components/MobileSheet';
 import { panelClassName } from '@/shared-components/Panel';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
@@ -150,8 +150,8 @@ import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { type RetryFocus, useRetryFocus } from '@/shared-components/useRetryFocus';
-import { behindBox, useLooseEscape } from '@/shared-components/useLooseEscape';
-import { useStackedWindow } from '@/shared-components/useStackedWindow';
+import { behindBox, closesFirst, closesLast, useLooseEscape } from '@/shared-components/useLooseEscape';
+import { useStackLayer, useStackPlace } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 import { Mascot, useMascotColor } from '@/shared-components/Mascot';
 import { MoodGrid } from '@/shared-components/MoodGrid';
@@ -166,6 +166,7 @@ import { ShieldAsk, ShieldToggle } from '@/shared-components/shield/ShieldToggle
 import { type Held, heldPlace, movedBy, showSpot, type Spot, spotIn } from '@/infra/keep-place';
 import { cantGrab } from '@/infra/modal-guard';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { nextSheet } from '@/infra/sheet-back';
 import { signPieces } from '@/shared-components/direction-marks';
 
 type DmFailed = FailedLine<DmLine>;
@@ -272,7 +273,7 @@ const CORNERS = [
 ] as const;
 
 const tabId = (name: string) => `friend-chat-tab-${name}`;
-const tipShown = () => !!document.querySelector('[role="tooltip"]');
+const tipShown = () => !!document.querySelector('[role="tooltip"]:not(#notifications-tip)');
 
 const RING = 'border-backgroundSecondary';
 
@@ -488,7 +489,13 @@ function sheetHeight(full: boolean, drag: number): string {
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
+const OVER_DRAWER = 0.5;
+const backPlace = (nth: number) => {
+  if (!closesFirst('dm')) return nextSheet();
+  return closesLast('dm') ? OVER_DRAWER : nth;
+};
+
+function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
@@ -530,16 +537,16 @@ function useSheet(active: boolean, full: boolean, onDismiss: () => void, onFull:
     return () => window.clearTimeout(done);
   }, [sizing]);
 
-  useSheetBack(() => setLeaving(true), active, true);
+  useSheetBack(() => setLeaving(true), active, true, place);
 
   useEffect(() => {
     if (!active) return;
-    let tipped = false;
+    let held = false;
     const look = () => {
-      tipped = tipShown();
+      held = tipShown() || closesFirst('dm');
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e) && !tipped && !document.querySelector('dialog:modal')) setLeaving(true);
+      if (e.key === 'Escape' && !shouldIgnore(e) && !held && !document.querySelector('dialog:modal')) setLeaving(true);
     };
     window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
@@ -602,7 +609,7 @@ type Sheet = ReturnType<typeof useSheet>;
 function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; label: string; with?: string; children: ReactNode }) {
   const { drag, full, sizing, up, grip, tap } = sheet;
   const layer = useRef<HTMLDivElement | null>(null);
-  useStackedWindow(layer, 'dm');
+  useStackLayer(layer, 'dm');
   const box = useRef<HTMLElement | null>(null);
   const [opener] = useState(() => document.activeElement);
   const [keyed] = useState(() => !!document.activeElement?.matches(':focus-visible'));
@@ -611,7 +618,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
     return () => store.set(dmSheetAtom, false);
   }, []);
   useEffect(() => {
-    box.current?.focus({ preventScroll: true });
+    if (!closesFirst('dm')) box.current?.focus({ preventScroll: true });
     return () => {
       const now = document.activeElement;
       if (now && now !== document.body) return;
@@ -994,7 +1001,10 @@ export function FriendChat() {
   const mobile = useIsMobile();
   const chats = useChats();
   const newest = chats[0];
+  useStackPlace('dm', open);
+  const place = useSheetPlace(open, backPlace);
   const sheet = useSheet(
+    place,
     mobile && open,
     dms.some((d) => d.name === active),
     hideDms,
@@ -1005,7 +1015,7 @@ export function FriendChat() {
   const [listed, setListed] = useState(false);
   if (listed && !open) setListed(false);
   if (!listed && open && active === null) setListed(true);
-  useSheetBack(pickDm, mobile && open && listed && active !== null, true);
+  useSheetBack(pickDm, mobile && open && listed && active !== null, true, place);
   const { pathname } = useLocation();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [searching, setSearching] = useState(false);
@@ -1019,7 +1029,7 @@ export function FriendChat() {
   });
   useLayoutEffect(() => (open ? dmsShown(() => log.current) : undefined), [open]);
   const ref = useRef<HTMLElement | null>(null);
-  useStackedWindow(ref, 'dm', open && !mobile);
+  useStackLayer(ref, 'dm', open && !mobile);
   useLayoutEffect(() => {
     if (!open || mobile) return;
     const opener = document.activeElement;
@@ -2358,6 +2368,7 @@ export function FriendChat() {
                     onKeyDown={(e) => {
                       if (mentions.box.onKeyDown(e)) return;
                       if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent)) {
+                        if (closesFirst('dm')) return;
                         e.stopPropagation();
                         if (replyTo) setReply(null);
                         else if (picked) e.preventDefault();
@@ -2432,7 +2443,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !document.querySelector('dialog:modal')) hideDms();
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !closesFirst('dm') && !document.querySelector('dialog:modal')) hideDms();
       }}
       style={style}
       className={panelClassName(

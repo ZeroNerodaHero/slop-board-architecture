@@ -145,15 +145,17 @@ export function SheetGrab({ onDismiss, onLetGo, tall = false, busy = false, clas
   );
 }
 
-export function useSheetPlace(open: boolean): RefObject<SheetPlace> {
+export function useSheetPlace(open: boolean, onPhone?: (nth: number) => number): RefObject<SheetPlace> {
   const mobile = useIsMobile();
   const place = useRef<SheetPlace>({ nth: 0, turned: false });
   useLayoutEffect(() => {
     if (open) place.current = { nth: nextSheet(), turned: false };
   }, [open]);
   useLayoutEffect(() => {
-    if (open && !mobile) place.current.turned = true;
-  }, [open, mobile]);
+    if (!open) return;
+    if (!mobile) place.current.turned = true;
+    else if (onPhone) place.current.nth = onPhone(place.current.nth);
+  }, [open, mobile, onPhone]);
   return place;
 }
 

@@ -16,7 +16,7 @@ import { useSheetBack } from '@/shared-components/MobileSheet';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { useLooseEscape } from '@/shared-components/useLooseEscape';
+import { closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
 
@@ -219,7 +219,7 @@ export function AboutPreview({
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape') {
-      if (e.defaultPrevented || (e.target instanceof Node && !e.currentTarget.contains(e.target))) return;
+      if (e.defaultPrevented || closesFirst('about-preview') || (e.target instanceof Node && !e.currentTarget.contains(e.target))) return;
       e.preventDefault();
       e.stopPropagation();
       onClose();

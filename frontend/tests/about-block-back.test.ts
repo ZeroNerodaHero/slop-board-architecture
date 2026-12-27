@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 import type { AboutBlock } from '../src/infra/about-blocks.ts';
-import { dropWindow, raiseWindow } from '../src/infra/window-stack.ts';
+import { dropWindow, raiseWindow, stackOrder } from '../src/infra/window-stack.ts';
 
 const STUBS: Record<string, string> = {
   'about/BlockView.tsx': 'export const BlockView = () => null;',
@@ -63,6 +63,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     ...Object.fromEntries(['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
     querySelector: (what: string) => (inner.open && what === '[aria-expanded="true"]' ? nodeOf('button') : null),
     querySelectorAll: () => [],
+    closest: () => null,
     contains: () => caret.inside
   });
 const page: Record<string, unknown> = {
@@ -75,6 +76,7 @@ const page: Record<string, unknown> = {
   createElementNS: (_: string, name: string) => nodeOf(name),
   createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
   querySelector: () => null,
+  querySelectorAll: () => [],
   getElementById: () => null
 };
 Object.assign(page, { documentElement: nodeOf('html'), body: nodeOf('body') });
@@ -111,10 +113,12 @@ Object.defineProperty(globalThis, 'history', {
   }
 });
 
-const { createElement } = await import('react');
+const { createElement, useRef } = await import('react');
 const { flushSync } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 const { BlockModal } = await import('../src/shared-components/about/BlockModal.tsx');
+const { closesFirst } = await import('../src/shared-components/useLooseEscape.ts');
+const { useStackLayer, useStackPlace } = await import('../src/shared-components/useStackedWindow.ts');
 
 const b = { id: 'one', kind: 'text', col: 1, row: 1, w: 4, h: 2, phone: 'full', fill: 'none', font: 'geist', align: 'left', valign: 'top', pad: 1, href: '', md: 'words' } as unknown as AboutBlock;
 const host = createRoot(nodeOf('div') as unknown as HTMLElement);
@@ -227,17 +231,96 @@ for (const onPhone of [false, true])
     page.activeElement = null;
   });
 
+const lying = (what: string, zIndex: string) => {
+  page.querySelectorAll = (asked: string) => (asked.split(', ').includes(what) ? [Object.assign(nodeOf('div'), { style: { zIndex }, matches: (one: string) => one === what })] : []);
+};
+const focusAt = (what: string, around = false) => {
+  page.activeElement = Object.assign(nodeOf('button'), { closest: (asked: string) => (asked.split(', ').includes(what) ? Object.assign(nodeOf('div'), { contains: () => around }) : null) });
+};
+
+test('escape closes an open block over a chat, whatever behind it has the focus', async () => {
+  for (const what of ['#notifications', '#friend-chat', '#about-canvas [data-block]']) {
+    raiseWindow('dm');
+    await start(false);
+    focusAt(what);
+    await escape();
+    assert.equal(closed, 1, what);
+    closed = 0;
+  }
+  await start(false);
+  focusAt('#about-block-modal', true);
+  await escape();
+  assert.equal(closed, 0);
+  focusAt('#somewhere-else');
+  await escape();
+  assert.equal(closed, 0);
+  dropWindow('dm');
+  page.activeElement = null;
+});
+
+test('a chat sheet under an open block leaves the escape to the block, one over it does not', async () => {
+  raiseWindow('dm');
+  await start(true);
+  page.activeElement = page.body;
+  lying('[data-sheet-open]', '51');
+  await escape();
+  assert.equal(closed, 0);
+  lying('[data-sheet-open]', '50');
+  await escape();
+  assert.equal(closed, 1);
+  await start(true);
+  page.activeElement = page.body;
+  lying('[data-drawer-open]', '');
+  await escape();
+  assert.equal(closed, 2);
+  page.querySelectorAll = () => [];
+  dropWindow('dm');
+  page.activeElement = null;
+});
+
+test('a window that changes its shape keeps its place, one that opens again comes to the front', async () => {
+  const Shape = ({ open, small }: { open: boolean; small: boolean }) => {
+    const ref = useRef<HTMLElement | null>(null);
+    const sheet = useRef<HTMLDivElement | null>(null);
+    useStackPlace('dm', open);
+    useStackLayer(ref, 'dm', open && !small);
+    useStackLayer(sheet, 'dm', open && small);
+    return open ? createElement(small ? 'div' : 'section', { ref: small ? sheet : ref } as object) : null;
+  };
+  const show = (open: boolean, small: boolean) => flushSync(() => host.render(createElement(Shape, { open, small })));
+  show(true, false);
+  raiseWindow('notifications');
+  show(true, true);
+  assert.deepEqual(stackOrder(), ['dm', 'notifications']);
+  show(true, false);
+  assert.deepEqual(stackOrder(), ['dm', 'notifications']);
+  show(false, false);
+  assert.deepEqual(stackOrder(), ['notifications']);
+  show(true, true);
+  assert.deepEqual(stackOrder(), ['notifications', 'dm']);
+  show(false, true);
+  dropWindow('notifications');
+});
+
+test('a window waits for the ones over it that escape closes', () => {
+  for (const id of ['dm', 'voice', 'notifications', 'perf'] as const) raiseWindow(id);
+  assert.deepEqual((['dm', 'voice', 'notifications', 'perf'] as const).map(closesFirst), [true, true, false, false]);
+  raiseWindow('dm');
+  assert.deepEqual((['dm', 'notifications'] as const).map(closesFirst), [false, true]);
+  for (const id of ['dm', 'voice', 'notifications', 'perf'] as const) dropWindow(id);
+});
+
 test('escape stays with what lies over an open block, or has the focus', async () => {
   await start(false);
   page.activeElement = nodeOf('input');
   await escape();
   page.activeElement = page.body;
   for (const over of ['dialog:modal', '[data-drawer-open]', '[data-sheet-open]', '[data-emote-sheet]']) {
-    page.querySelector = (what: string) => (what.split(', ').includes(over) ? nodeOf('div') : null);
+    lying(over, '');
     await escape();
     assert.equal(closed, 0, over);
   }
-  page.querySelector = () => null;
+  page.querySelectorAll = () => [];
   inner.open = true;
   await escape();
   inner.open = false;

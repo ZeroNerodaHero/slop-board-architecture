@@ -10,7 +10,7 @@ A floating or draggable window is anything that sits over the page on its own: t
 
 Every one of them:
 
-- registers with the shared stack in `frontend/src/infra/window-stack.ts` through `useStackedWindow(ref, id, on)` from `frontend/src/shared-components/useStackedWindow.ts` (debug windows get it through `useDialogBox`);
+- registers with the shared stack in `frontend/src/infra/window-stack.ts` through `useStackedWindow(ref, id, on)` from `frontend/src/shared-components/useStackedWindow.ts` (debug windows get it through `useDialogBox`; a window drawn by another element on a phone, like the DM window, takes `useStackPlace(id, open)` once and `useStackLayer(ref, id, on)` per element, so a turn keeps its place);
 - comes to the front on `pointerdown` anywhere inside it, and when it opens;
 - never carries a `z-*` class or a `zIndex` of its own. The stack paints `z-index` as `STACK_BASE + position`.
 

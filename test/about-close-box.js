@@ -400,6 +400,127 @@ async function newsFirst(browser, turned, { modal, open: opens }) {
   }
 }
 
+const inFront = (page, what) =>
+  page.evaluate((over) => {
+    const el = document.querySelector(over);
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }, what);
+const BELL_WAYS = {
+  escape: (page) => page.keyboard.press('Escape'),
+  'the bell': (page) => page.locator('#notifications').click(),
+  'its x': (page) => page.locator('#notifications-close').click()
+};
+const CLOSED_FIRST = {
+  notifications: { modal: NEWS, open: newsOver },
+  box: OPENED.box,
+  preview: {
+    modal: OPENED.preview.modal,
+    open: async (page) => {
+      if (!(await page.locator('#about-preview').isVisible())) await page.locator('#about-more').evaluate((more) => more.click());
+      await page.locator('#about-preview').focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#about-preview-modal .about-md').first().waitFor();
+    }
+  }
+};
+
+async function closesOne(page, how, over, under) {
+  const leave = how === 'back' ? () => page.evaluate(() => history.back()) : () => page.keyboard.press('Escape');
+  await leave();
+  await gone(page, over);
+  await page.waitForTimeout(400);
+  expect(await page.locator(under).isVisible(), `one ${how} closed ${over} and ${under}`);
+  await leave();
+  await page.locator(under).waitFor({ state: 'detached', timeout: 5000 }).catch(() => {
+    throw new Error(`after ${over} the next ${how} leaves ${under} open`);
+  });
+  expect(await page.locator('#about-canvas').isVisible(), 'the editor closed too');
+}
+
+async function chatAfterBell(browser) {
+  const { context, page } = await chatPage(browser);
+  try {
+    const stuck = [];
+    for (const [what, leave] of Object.entries(BELL_WAYS)) {
+      await chatOver(page);
+      await page.locator('#notifications').click();
+      await page.locator(NEWS).waitFor();
+      await leave(page);
+      await gone(page, NEWS);
+      await page.waitForTimeout(600);
+      expect(await page.locator(CHAT).isVisible(), `${what} closed the notifications and the chat`);
+      const on = await focused(page);
+      await page.keyboard.press('Escape');
+      try {
+        await gone(page, CHAT);
+      } catch {
+        stuck.push(`after ${what} (focus ${on}) the chat stays open`);
+        await page.locator('#friend-chat-close').click();
+        await gone(page, CHAT);
+      }
+      if (what === 'escape' && !stuck.length) expect((await focused(page)) === 'notifications', 'the bell lost the focus');
+    }
+    expect(stuck.length === 0, stuck.join('; '));
+  } finally {
+    await context.close();
+  }
+}
+
+async function newsBeforeChat(browser) {
+  const { context, page } = await chatPage(browser);
+  try {
+    await chatOver(page);
+    await newsOver(page);
+    const inChat = () => page.evaluate((chat) => !!document.activeElement.closest(chat), CHAT);
+    for (let i = 0; i < 60 && !(await inChat()); i += 1) await page.keyboard.press(ENGINE === 'webkit' ? 'Alt+Tab' : 'Tab');
+    expect(await inChat(), 'the tab key does not reach the chat');
+    await page.keyboard.press('Escape');
+    await gone(page, NEWS);
+    expect(await page.locator(CHAT).isVisible(), 'one escape closed the notifications and the chat');
+    await page.locator('#friend-chat-text').focus();
+    await page.keyboard.press('Escape');
+    await gone(page, CHAT);
+    await newsOver(page);
+    await page.locator('#you').focus();
+    await page.locator('#user-panel[data-open=true]').waitFor();
+    await page.locator('#settings').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#user-modal').waitFor();
+    await closesOne(page, 'escape', '#user-modal', NEWS);
+  } finally {
+    await context.close();
+  }
+}
+
+async function overChat(browser, turned, { modal, open: opens }, how, panel = false) {
+  const { context, page } = await chatPage(browser, turned);
+  const { width, height } = page.viewportSize();
+  try {
+    if (turned) {
+      await page.setViewportSize({ width: height, height: width });
+      await page.locator('#about-more').waitFor({ state: 'detached' });
+    }
+    await chatOver(page);
+    await opens(page);
+    if (panel) {
+      await page.keyboard.press('Tab');
+      await page.locator('#you').focus();
+      await page.locator('#user-panel[data-open=true]').waitFor();
+    }
+    if (turned) {
+      await page.setViewportSize({ width, height });
+      if (panel) await page.locator('[data-drawer-open]').waitFor();
+      await page.locator('#friend-chat[data-size]').waitFor();
+      await page.waitForTimeout(400);
+    }
+    expect(await inFront(page, modal), `the chat covers ${modal}`);
+    await closesOne(page, how, modal, CHAT);
+  } finally {
+    await context.close();
+  }
+}
+
 async function drawerFirst(browser, phone, { modal, open: opens }) {
   const { context, page } = await open(browser, phone, 5, 503);
   try {
@@ -474,6 +595,18 @@ async function drawerFirst(browser, phone, { modal, open: opens }) {
       ...Object.entries(OPENED).map(([what, how]) => [`escape with the account drawer over the ${what} closes the drawer, then the ${what}`, () => drawerFirst(browser, phone, how)]),
       ...(phone ? [] : [['', null], ...Object.entries(OPENED)].map(([what, how]) => [`escape closes a chat${what && ` over the ${what}`} wherever the last press in it was${what && `, then the ${what}`}`, () => chatFirst(browser, how)])),
       ...(phone ? [] : [['', null], ['box', OPENED.box]].map(([what, how]) => [`escape leaves a chat${what && ` over the ${what}`} open while a picture or a voice note in it is not sent`, () => allUnsent(browser, how)])),
+      ...(phone
+        ? []
+        : [
+            ['escape closes a chat after the bell was opened and closed', () => chatAfterBell(browser)],
+            ['escape with the focus in the chat under the notifications closes them, then the chat, and settings over them close alone', () => newsBeforeChat(browser)]
+          ]),
+      ...(phone ? ['escape', 'back'] : ['escape']).flatMap((how) =>
+        Object.entries(CLOSED_FIRST).map(([what, over]) => [`${how} with the ${what} over a chat${phone ? ', turned,' : ''} closes what lies on top, then the chat`, () => overChat(browser, phone, over, how)])
+      ),
+      ...(phone ? ['escape', 'back'] : []).flatMap((how) =>
+        Object.entries(CLOSED_FIRST).map(([what, over]) => [`${how} with the ${what} over a chat, turned with the account panel open, closes what lies on top, then the chat`, () => overChat(browser, true, over, how, true)])
+      ),
       ...Object.entries(OPENED).map(([what, how]) => [`the notifications over the ${what}${phone ? ' lie on top after a turn and' : ''} close first, then the ${what}`, () => newsFirst(browser, phone, how)])
     ];
     for (const [what, run] of keys) {

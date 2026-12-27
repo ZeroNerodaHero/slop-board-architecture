@@ -14,7 +14,7 @@ export function NotificationsBell({ className }: { className?: string }) {
   const open = useAtomValue(notificationsOpenAtom);
   const unread = useAtomValue(unreadNotificationsAtom);
   return (
-    <Tooltip content={open ? null : unread > 0 ? `notifications: ${unread} new` : 'notifications'}>
+    <Tooltip id="notifications-tip" content={open ? null : unread > 0 ? `notifications: ${unread} new` : 'notifications'}>
       <button
         id="notifications"
         type="button"
