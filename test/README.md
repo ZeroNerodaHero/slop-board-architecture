@@ -20,6 +20,7 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 playwright's webkit on a mac puts every edit since the last undo into one undo step, also on an empty page and after a pause of six seconds. only the first page of a fresh browser starts with a step of its own, and a new window size can part the steps too.
 - it cannot prove how much one undo takes back in safari, nor that two edits are two steps. one undo that takes too much there is no fault of the page.
 - it can prove what one edit's undo gives back: press undo and redo after each edit, then the next edit is a step of its own. without that, compare only the text after all undos and after all redos.
+- the chat box keeps undo steps of its own (`ChatTextBox.tsx`), so its cases prove single steps in webkit too. the about editor uses the browser's.
 
 ## after every merge
 

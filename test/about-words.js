@@ -466,6 +466,7 @@ const UNDO = 'ControlOrMeta+z';
 const REDO = 'ControlOrMeta+Shift+z';
 const TWO = '{lg|one}\n\n{lg|two}';
 const LEFT = ['ArrowLeft', 'ArrowLeft', 'ArrowLeft'];
+const APART = ENGINE === 'webkit' ? [UNDO, REDO] : [];
 for (const [what, md, at, keys, want] of [
   ['backspace, undo and a letter keep both lines', TWO, ['two', 0], ['Backspace', UNDO], '{lg|one}\n\n{lg|xtwo}'],
   ['delete, undo and a letter keep both lines', TWO, ['one'], ['Delete', UNDO], '{lg|onex}\n\n{lg|two}'],
@@ -493,7 +494,7 @@ for (const [what, md, at, keys, want] of [
       ]
     : []),
   ['delete, undo, redo and a letter go in at the join', TWO, ['one'], ['Delete', UNDO, REDO], '{lg|onextwo}'],
-  ['two joins, two undos and two redos keep every letter', `${TWO}\n\n{lg|six}`, ['six', 0], ['Backspace', ...LEFT, 'Backspace', UNDO, UNDO, REDO, REDO], '{lg|onextwosix}'],
+  ['two joins, two undos and two redos keep every letter', `${TWO}\n\n{lg|six}`, ['six', 0], ['Backspace', ...APART, ...LEFT, 'Backspace', ...APART, UNDO, UNDO, REDO, REDO], '{lg|onextwosix}'],
   ['two enters, two backspaces, undo and redo', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'Backspace', UNDO, REDO], '{lg|onex} **two**'],
   ['two enters, a letter and its backspace join with the space', '{lg|one} **two**', ['one'], ['Enter', 'Enter', 'Backspace', 'q', 'Backspace', 'Backspace'], '{lg|onex} **two**'],
   ['enter and delete keep the space', '{lg|one} **two**', ['one'], ['Enter', 'ArrowLeft', 'Delete'], '{lg|onex} **two**'],
@@ -914,7 +915,7 @@ for (const phone of [false, true])
 
 for (const [what, md, keys, want] of [
   ...(ENGINE === 'chromium' ? [['a letter and undo leave the caret on the second line', '**one two**\n\n**six ten**', ['q', UNDO], '**one two**\n\n**xsix ten**']] : []),
-  ['a letter, two undos and enter', 'one two\n\n**six ten**', ['q', UNDO, UNDO, 'Enter'], 'one two\n\n**xsix ten**'],
+  ['a letter, two undos and enter', 'one two\n\n**six ten**', [...APART, 'q', ...APART, UNDO, UNDO, 'Enter'], 'one two\n\n**xsix ten**'],
   ['a second line that starts plain keeps the look of the first', '~~one two~~\n\nsix **ten**', [], '~~one two~~\n\n~~x~~six **ten**']
 ])
   CASES.push([
