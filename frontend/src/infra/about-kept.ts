@@ -47,7 +47,7 @@ export type Source = Writer & Pick<KeptEdit, 'source'>;
 export type Seen = Pick<KeptEdit, 'by' | 'nth' | 'mark'>;
 
 export type MadeOn = Pick<KeptEdit, 'base' | 'opened' | 'own' | 'sent' | 'whole' | 'prints'>;
-export type KeptCopy = KeptEdit & { key: string; dated: boolean; numbered: boolean; timed: boolean; lost: boolean };
+export type KeptCopy = KeptEdit & { key: string; dated: boolean; numbered: boolean; timed: boolean; lost: boolean; untold: boolean };
 
 type Raw = Record<string, unknown>;
 
@@ -316,7 +316,7 @@ function editIn(key: string): KeptCopy | null {
   const mark = !isMs(raw.at) || newForm ? undefined : hashed(JSON.stringify([raw.by, raw.at, raw.cols, raw.blocks]));
   const pressed = isRaw(raw.pressed) && isMs(raw.pressed.at) ? { at: raw.pressed.at, nth: nthOf(raw.pressed), typed: spanOf(raw.pressed.typed) } : undefined;
   const past = words(raw.past) ? raw.past : undefined;
-  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), numbered: Number.isSafeInteger(raw.nth), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, unread: raw.unread === true, ...made };
+  return { key, mark, past, pressed, lost: key.startsWith(PREFIX) && key.endsWith(LOST), untold: raw.untold === true, dated: Number.isSafeInteger(raw.nth) || isTime(raw.at), numbered: Number.isSafeInteger(raw.nth), timed: isMs(raw.at), typed: spanOf(raw.typed), source: sourceOf(raw.source), by: raw.by, at, nth: nthOf(raw, at), blocks, cols: raw.cols, reset: raw.reset === true, unsure: raw.unsure === true, unread: raw.unread === true, ...made };
 }
 
 export function keptOf(id: string, name: string): KeptCopy[] {
@@ -339,7 +339,7 @@ export const lastMarks = (marks: string[]) => [...new Set([...marks].reverse())]
 export const marksOf = (copies: Seen[]) => copies.flatMap(({ mark }) => mark ?? []);
 
 export function lyingBeside(id: string, but: Seen[] = []): string[] {
-  const lying = keptOf(id, '').filter((edit) => !but.some((one) => one.by === edit.by && one.nth === edit.nth)).reverse();
+  const lying = keptOf(id, '').filter((edit) => !edit.untold && !but.some((one) => one.by === edit.by && one.nth === edit.nth)).reverse();
   return lastMarks([...lying.flatMap(({ past }) => past ?? []), ...marksOf(lying)]);
 }
 
@@ -379,7 +379,7 @@ export function dropKept(id: string, by: string, from?: Source): void {
 }
 
 export function dropSeen(id: string, seen: Seen[]): void {
-  dropCopies(keptOf(id, '').filter((edit) => seen.some((one) => one.by === edit.by && one.nth === edit.nth)));
+  dropCopies(keptOf(id, '').filter((edit) => !edit.untold && seen.some((one) => one.by === edit.by && one.nth === edit.nth)));
 }
 
 export function unprint({ key }: KeptCopy): void {
@@ -392,14 +392,20 @@ export function noteUnsure({ key, unsure }: KeptCopy): void {
   if (raw && !unsure) put(key, JSON.stringify({ ...raw, unsure: true }), true);
 }
 
-export function keepLost(id: string, { key }: KeptCopy): void {
-  const text = textIn(key);
+export function keepLost(id: string, { key, at }: KeptCopy, untold = false): void {
+  const raw = rawIn(key);
   const lost = PREFIX + id + LOST;
-  if (key === lost || text === null) return;
+  if (key === lost || !raw) return;
   try {
-    localStorage.setItem(lost, text);
+    localStorage.setItem(lost, JSON.stringify({ ...raw, ...madeOn(raw), at, v: VERSION, untold }));
     drop(key);
   } catch {}
+}
+
+export function noteTold(id: string): void {
+  const key = PREFIX + id + LOST;
+  const raw = rawIn(key);
+  if (raw?.untold) put(key, JSON.stringify({ ...raw, untold: false }), true);
 }
 
 export function dropCopies(copies: KeptCopy[]): void {
@@ -413,7 +419,7 @@ export function writeKept(id: string, edit: KeptEdit, from?: Source, asks = fals
   const source = same ? (from.source ?? { by: from.by, at: from.at, nth: from.nth }) : undefined;
   const text = JSON.stringify({ v: VERSION, out: loggedOut(), ...edit, source });
   const stored = put(keyOf(id), text, still);
-  const over = (old: KeptCopy) => old.key !== keyOf(id) && old.nth <= edit.nth && (cameFrom(old, from) ? stored || !still : !asks && old.base.startsWith('p:'));
+  const over = (old: KeptCopy) => old.key !== keyOf(id) && !old.untold && old.nth <= edit.nth && (cameFrom(old, from) ? stored || !still : !asks && old.base.startsWith('p:'));
   dropCopies(keptOf(id, '').filter(over));
   return stored || put(keyOf(id), text, still);
 }

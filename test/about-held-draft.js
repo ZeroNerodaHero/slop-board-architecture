@@ -35,7 +35,61 @@ const yesAfter = (what) => async (at) => {
   expect(!at.api.log.length, `the editor sent ${at.api.log}`);
 };
 
+const go = (tab, path) =>
+  tab.evaluate((to) => {
+    history.pushState(null, '', to);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+const gaveWay = ({ other, pressed, reload }) => async (at) => {
+  const { api, tab } = at;
+  Object.assign(api, { save: 'down', publish: 'down' });
+  await at.edit();
+  await at.write(' mine');
+  await until(() => tab.locator('#about-retry-save').count(), 'retry');
+  if (await tab.locator('#about-block-modal').count()) await at.press('#about-modal-close');
+  if (pressed) {
+    await at.press('#about-retry-save');
+    await wait(500);
+  }
+  await go(tab, '/no-such-page');
+  await tab.locator('#profile-page').waitFor({ state: 'detached' });
+  await wait(400);
+  at.elsewhere('old words', 'second', 'THEIRS');
+  if (other === 'publishes') Object.assign(api, { live: api.draft, draft: null });
+  const theirs = () => wordsOf(other === 'publishes' ? api.live : api.draft);
+  Object.assign(api, { save: null, publish: null, log: [] });
+  await go(tab, new URL(at.home).pathname);
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  if (reload) await tab.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(400);
+  await at.edit();
+  await at.notice.waitFor();
+  expect((await at.shows()).includes('THEIRS'), 'the newer draft is not on the grid');
+  expect(!api.log.length, `the editor sent ${api.log}`);
+  if (reload) {
+    await tab.reload();
+    await at.edit();
+    await wait(800);
+    expect(!(await at.notice.count()), 'the same words are told twice');
+    expect((await at.shows()).includes('THEIRS'), 'the newer draft left the grid');
+    await at.press('#about-undo');
+    await until(() => wordsOf(api.draft)?.includes('mine'), 'undo saves the words after a reload');
+  } else await at.undo();
+  expect(other !== 'publishes' || theirs().includes('THEIRS'), 'something went public');
+  await tab.reload();
+  await at.edit();
+  await wait(500);
+  expect(!(await at.notice.count()), 'saved words are told again');
+  expect((await at.shows()).includes('mine'), 'the words are gone again');
+};
+
 const CASES = {
+  'typed while saves fail and left, another device saves': gaveWay({ other: 'saves' }),
+  'typed while saves fail and left, another device publishes': gaveWay({ other: 'publishes' }),
+  'retry pressed while saves fail and left, another device saves': gaveWay({ other: 'saves', pressed: true }),
+  'typed while saves fail and left, another device publishes, with reloads': gaveWay({ other: 'publishes', reload: true }),
+  'retry pressed while saves fail and left, another device saves, with reloads': gaveWay({ other: 'saves', pressed: true, reload: true }),
   'discard asked before a newer draft arrives, yes after': yesAfter('discard'),
   'remove all asked before a newer draft arrives, yes after': yesAfter('remove-all'),
   'discard pressed while the read is held, a newer draft elsewhere': async (at) => {
