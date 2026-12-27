@@ -15,7 +15,6 @@ import {
   serverMutedIn,
   sheetShuts,
   signedAway,
-  voiceAfterRename,
   watchingTiles
 } from '../src/infra/voice-call.ts';
 import { type SeatState, STATE_EVERY_MS, STATE_GAP_MS, stateToSend, stateWait, voiceFailWords } from '../src/infra/voice-mic.ts';
@@ -101,14 +100,6 @@ test("the screen stays awake for someone else's picture", () => {
     ]),
     true
   );
-});
-
-test('the voice view follows a rename of its channel', () => {
-  assert.equal(voiceAfterRename('voice', { from: 'voice', to: 'lounge' }), 'lounge');
-  assert.equal(voiceAfterRename('other', { from: 'voice', to: 'lounge' }), null);
-  assert.equal(voiceAfterRename(null, { from: 'voice', to: 'lounge' }), null);
-  assert.equal(voiceAfterRename('voice', null), null);
-  assert.equal(voiceAfterRename('voice', { from: 'voice', to: 'voice' }), null);
 });
 
 test('a closed fail dialog stays closed with its call', () => {

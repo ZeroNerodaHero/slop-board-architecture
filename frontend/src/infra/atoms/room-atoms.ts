@@ -16,6 +16,7 @@ import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
+  type ChannelRename,
   type EarlyChannel,
   isOutside,
   mustAsk,
@@ -46,7 +47,7 @@ export const roomOwedAtom = atom((get) => {
   const chat = room && findServerChat(room.name);
   return !!chat && get(chat.owedAtom).size > 0;
 });
-export const channelRenamedAtom = atom<{ from: string; to: string } | null>(null);
+export const channelRenamesAtom = atom<{ server: string; renames: ChannelRename[] } | null>(null);
 
 export interface RoleColors {
   server: string | null;
@@ -122,7 +123,7 @@ export function enterRoom(server: string): void {
   store.set(roomAtom, null);
   store.set(roomErrorAtom, '');
   store.set(roomGoneAtom, false);
-  store.set(channelRenamedAtom, null);
+  store.set(channelRenamesAtom, null);
   watchPresence(groupTopic(server));
   void loadRoom();
   void loadLines();
@@ -241,7 +242,7 @@ export function leaveRoom(): void {
   store.set(roomAtom, null);
   store.set(roomErrorAtom, '');
   store.set(roomGoneAtom, false);
-  store.set(channelRenamedAtom, null);
+  store.set(channelRenamesAtom, null);
 }
 
 export function reloadRoom(): Promise<void> {
@@ -351,10 +352,9 @@ function withKeptRenamed(roles: GroupRole[], from: string, to: string): GroupRol
   return withoutKept(roles, to).map((role) => (role.channels?.includes(from) ? { ...role, channels: role.channels.map((c) => (c === from ? to : c)).sort() } : role));
 }
 
-function tellRenamed(from: string, to: string): void {
-  const last = store.get(channelRenamedAtom);
-  const first = last?.to === from ? last.from : from;
-  store.set(channelRenamedAtom, first === to ? null : { from: first, to });
+function tellRenamed(server: string, from: string, to: string): void {
+  const told = store.get(channelRenamesAtom);
+  store.set(channelRenamesAtom, { server, renames: [...(told?.server === server ? told.renames : []), { from, to }] });
 }
 
 function applyRename(room: GroupRoom, from: string, to: string): void {
@@ -372,7 +372,7 @@ function applyRename(room: GroupRoom, from: string, to: string): void {
   chat?.moveChannelLines(from, to);
   if (!channels.some((c) => c.name === from && isVoice(c))) chat?.followChannel();
   renameCallChannel(room.name, from, to);
-  tellRenamed(from, to);
+  tellRenamed(room.name, from, to);
 }
 
 function crossLoads(server: string): void {
@@ -383,7 +383,7 @@ function crossLoads(server: string): void {
 function hearRenameEarly(from: string, to: string): void {
   crossLoads(open);
   renameMark(open, from, to);
-  tellRenamed(from, to);
+  tellRenamed(open, from, to);
   findServerChat(open)?.followChannel();
   void loadLines();
 }
