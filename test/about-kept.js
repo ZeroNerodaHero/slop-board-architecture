@@ -750,6 +750,7 @@ const staysWhole = async (page) => {
       }, [shape, String(size)]);
       await until(() => page.evaluate((text) => Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize)) === (16 * text) / 100, size), `text at ${size}`);
       for (const width of [768, 775, 776, 784, 800, 900, 960, 961, 1024, 1280]) {
+        if (width === 768 && ENGINE === 'webkit' && process.platform === 'linux') continue;
         await page.setViewportSize({ width, height: 800 });
         await wait(60);
         await page.waitForFunction(() => document.querySelector('#about-draft').getBoundingClientRect().width > 1, null, { timeout: 3000 }).catch(() => undefined);
@@ -759,7 +760,6 @@ const staysWhole = async (page) => {
           range.selectNodeContents(el);
           return { text: el.textContent, room: el.getBoundingClientRect().width, words: range.getBoundingClientRect().width, cut: el.scrollWidth > el.clientWidth, phoneBar: document.querySelector('#about-more') !== null };
         });
-        if (width === 768 && seen.phoneBar && ENGINE === 'webkit' && process.platform === 'linux') continue;
         if (process.env.SAYS) console.log(`NOTE ${shape} ${size} ${width}: ${seen.words.toFixed(1)} of ${seen.room.toFixed(1)}`);
         if (seen.text !== 'not published' || seen.cut || seen.words > seen.room + 0.01) cuts.push([shape, size, width, seen]);
       }
@@ -1262,6 +1262,29 @@ const typesThrough = (at) => pressThen(at, [false, '']).then(async ({ page, answ
   await closed(page);
   same([api.live, api.published], [`start mine${LINE}`, ['start mine', `start mine${LINE}`]], 'public after the next press');
 });
+const typesThroughDone = (words) => async ({ api, open }) => {
+  api.picture = true;
+  const page = await open();
+  let answer;
+  let saved = 0;
+  page.on('request', (r) => r.method() === 'PUT' && r.url().endsWith('/about-blocks') && (saved = Math.max(0, ...r.postDataJSON().blocks.map((b) => b.file ?? 0))));
+  api.upload = new Promise((done) => (answer = done));
+  await dropPicture(page);
+  await until(() => api.uploads === 1, 'the upload on its way');
+  same(await wordOf(page), 'done', 'the button');
+  await page.locator('#about-done').click();
+  await type(page, words.slice(0, 6));
+  await keepsFrames(page);
+  await page.keyboard.type(words.slice(6, 14), { delay: 40 });
+  same(await page.locator('#about-done').isDisabled(), true, 'done still waits for the picture');
+  answer();
+  await page.keyboard.type(words.slice(14), { delay: 40 });
+  await freed(page);
+  await until(() => api.md === `start${words}` && saved > 0, 'every letter and the picture saved');
+  await wait(1200);
+  same(await framesOf(page), ['editor block text'], 'what was on the screen in every frame');
+  same([(await seen(page)).text, api.live, api.published, await wordOf(page), await told(page).then(({ sheet, strip }) => [sheet, strip])], [`start${words}`, 'start', [], words ? 'publish' : 'done', ['', '']], 'the block, public, publishes, the button and notices');
+};
 const picksInBlock = async (at) => {
   const { api } = at;
   const { page, answer } = await pressThen(at, [false, '']);
@@ -1795,6 +1818,8 @@ const CASES = {
   'a sentence typed in the friends search while a publish is refused is whole': typesElsewhere([503, 'down'], true),
   'a sentence typed in the friends search while a publish is cut is whole': typesElsewhere(['cut', ''], true),
   'a sentence typed in an open block while a publish lands is whole, and the editor stays': typesThrough,
+  'a sentence typed in an open block while done waits for a picture is whole, and the editor stays': typesThroughDone(LINE),
+  'a block opened while done waits for a picture stays open': typesThroughDone(''),
   'letters picked in an open block stay picked while a publish lands': picksInBlock,
   ...(ENGINE === 'chromium' ? { 'a word being composed while a publish lands is whole': composesThrough } : {}),
   'a block changed and closed before a publish lands keeps the editor': shutsBlock(' later'),

@@ -3516,7 +3516,7 @@
       "pr": 547,
       "how": [
         "It publishes what was on your screen when you pressed. You can type on meanwhile. If you change the page or have a block open, the editor stays, and what is new is a draft.",
-        "The button says \"done\" when there is nothing new. A double tap on \"edit about\" never publishes, and one on \"done\" does not open the editor again.",
+        "The button says \"done\" when there is nothing new. If it waits for a picture and you type on, the editor stays open. A double tap on \"edit about\" never publishes, and one on \"done\" does not open the editor again.",
         "If it fails it says \"not published\" and why, or \"retry\", which saves and then publishes. Point at the reason to read all of it. If you left the page meanwhile, your own profile says so until you press ok, also after a double tap.",
         "A page too long to show whole says \"too long\" by the button, and can still be published."
       ],
