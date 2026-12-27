@@ -11,6 +11,7 @@ const SMALL = 24;
 const NEAR = 8;
 const LOOKS_MS = [0, 150, 450];
 const TRIES = 2;
+const BREATH_MS = 20;
 const ROOM = 2_000_000;
 const LEAST_ROOM = 330_000;
 const BACK_ON_PAGE_MS = 1000;
@@ -39,6 +40,9 @@ export function wear(el: HTMLElement, styles: Styles): Undo {
     for (const [name, was, now] of worn) if (el.style.getPropertyValue(name) === now) el.style.setProperty(name, was);
   };
 }
+
+const pixels = (img: HTMLImageElement) => img.naturalWidth * img.naturalHeight;
+const isHeavy = (size: number) => WEBKIT && size > MOST_PIXELS;
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
@@ -70,29 +74,40 @@ export function isPlain(pixels: string): boolean {
 }
 
 async function leftFirstFrame(img: HTMLImageElement, wanted: () => boolean): Promise<boolean | null> {
-  const first = marks(img);
+  const heavy = isHeavy(pixels(img));
+  let first = heavy ? undefined : marks(img);
+  const moved = async () => {
+    first ??= marks(img);
+    return (await marksNow(img)) !== first;
+  };
   for (const ms of LOOKS_MS) {
     await wait(ms);
     if (!wanted()) return null;
-    if ((await marksNow(img)) !== first) return true;
+    if (await (heavy ? inTurn(pixels(img), async () => wanted() && (await moved())) : moved())) return true;
   }
-  return false;
+  return wanted() ? false : null;
 }
 
+type Take = { canvas: HTMLCanvasElement; seen: string; smaller: boolean };
 type Copy = { url: string; seen: string; smaller: boolean };
 
-async function copyOf(img: HTMLImageElement): Promise<Copy> {
+async function takeOf(img: HTMLImageElement): Promise<Take> {
   const now = await createImageBitmap(img);
   const scale = Math.min(1, Math.sqrt(MOST_PIXELS / (now.width * now.height)));
   const canvas = drawn(now, Math.round(now.width * scale), Math.round(now.height * scale));
-  const seen = marks(now);
   now.close();
-  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done));
-  canvas.width = 0;
+  return { canvas, seen: marks(canvas), smaller: scale < 1 };
+}
+
+const free = (take: Take | null) => take && (take.canvas.width = 0);
+
+async function copyOf(take: Take): Promise<Copy> {
+  const blob = await new Promise<Blob | null>((done) => take.canvas.toBlob(done));
+  free(take);
   if (!blob) throw new Error('no copy');
   const url = URL.createObjectURL(blob);
   await loaded(url);
-  return { url, seen, smaller: scale < 1 };
+  return { url, seen: take.seen, smaller: take.smaller };
 }
 
 async function withCachedFile<T>(src: string, use: (img: HTMLImageElement) => Promise<T>): Promise<T> {
@@ -123,11 +138,12 @@ async function onceOnPage(src: string, wanted: () => boolean): Promise<HTMLImage
 let taken = 0;
 let waiting: (() => void)[] = [];
 
-async function inTurn<T>(pixels: number, work: () => Promise<T>): Promise<T> {
-  const room = Math.min(ROOM, Math.max(pixels, LEAST_ROOM));
+async function inTurn<T>(size: number, work: () => Promise<T>): Promise<T> {
+  const room = Math.min(ROOM, Math.max(size, LEAST_ROOM));
   while (taken + room > ROOM) await new Promise<void>((go) => waiting.push(go));
   taken += room;
   try {
+    if (isHeavy(size)) await wait(BREATH_MS);
     return await work();
   } finally {
     taken -= room;
@@ -136,8 +152,6 @@ async function inTurn<T>(pixels: number, work: () => Promise<T>): Promise<T> {
     for (const go of next) go();
   }
 }
-
-const pixels = (img: HTMLImageElement) => img.naturalWidth * img.naturalHeight;
 
 const drop = ({ url }: Copy) => URL.revokeObjectURL(url);
 
@@ -152,21 +166,29 @@ function put(el: HTMLElement, copy: Copy): Undo {
 }
 
 async function wearCopy(el: HTMLElement, img: HTMLImageElement, wanted: () => boolean): Promise<Undo | null> {
-  for (let left = TRIES; left > 0 && wanted(); left -= 1) {
-    const copy = await copyOf(img);
-    const empty = !WEBKIT && isPlain(copy.seen);
-    const late = WEBKIT && !empty && wanted() && (await marksNow(img)) !== copy.seen;
-    if (empty || !wanted() || (late && left > 1)) {
+  const heavy = isHeavy(pixels(img));
+  let next = wanted() ? await takeOf(img) : null;
+  for (let left = heavy ? 1 : TRIES; next && wanted(); left -= 1) {
+    const copy = await copyOf(next);
+    if (!WEBKIT && isPlain(copy.seen)) {
       drop(copy);
-      if (empty) return null;
+      return null;
+    }
+    if (heavy) await wait(BREATH_MS);
+    next = WEBKIT && wanted() ? await takeOf(img) : null;
+    const late = next && next.seen !== copy.seen ? next : null;
+    if (!late || !wanted()) free(next);
+    if (!wanted() || (late && left > 1)) {
+      drop(copy);
       continue;
     }
     const worn = [put(el, copy)];
     let on = true;
     const catchUp = async () => {
-      const rested = on ? await copyOf(img) : null;
-      if (!rested) return;
-      if (on && rested.seen !== copy.seen) worn.unshift(put(el, rested));
+      if (!late) return;
+      if (!on) return free(late);
+      const rested = await copyOf(late);
+      if (on) worn.unshift(put(el, rested));
       else drop(rested);
     };
     if (late) inTurn(pixels(img), catchUp).catch(() => undefined);
