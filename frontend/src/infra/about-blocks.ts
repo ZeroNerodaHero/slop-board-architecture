@@ -996,11 +996,17 @@ const TYPED_OPEN = '\ufdd8';
 const TYPED_CLOSE = '\ufdd9';
 const TYPED_CURL = '\ufdda';
 const ADDRESS_STAR = '\ufddb';
+const ADDRESS_WAVE = '\ufddc';
+const ADDRESS_BAR = '\ufddd';
+const ADDRESS_AS: Record<string, string> = { '*': ADDRESS_STAR, '~': ADDRESS_WAVE, _: ADDRESS_BAR };
+const ADDRESS_OF: Record<string, [string, string]> = { [ADDRESS_STAR]: ['*', '%2A'], [ADDRESS_WAVE]: ['~', '%7E'], [ADDRESS_BAR]: ['_', '%5F'] };
 const TYPED_AS: Record<string, string> = { '*': TYPED_STAR, '\\': TYPED_SLASH, _: TYPED_BAR, '~': TYPED_WAVE, '[': TYPED_OPEN, ']': TYPED_CLOSE, '{': TYPED_CURL };
 const SIGN_OF: Record<string, string> = Object.fromEntries(Object.entries(TYPED_AS).map(([sign, typed]) => [typed, sign]));
-const OWN_SIGNS = /[\ufdd0-\ufddb]/g;
+const OWN_SIGNS = /[\ufdd0-\ufddd]/g;
 const STAR_SIGNS = /[\ufdd0-\ufdd3]/g;
 const TYPED_SIGNS = /[\ufdd4-\ufdda]/g;
+const ADDRESS_SIGNS = /[\ufddb-\ufddd]/g;
+const ADDRESS_MARKS = /\*|~~+|__+/g;
 const TYPED_LINES = /[\ufdd6-\ufdda]/g;
 const SIGNS_IN_TEXT = /\\(?=[\\`*_{}[\]()#+\-.!~>|<&"']|\s*$)|(?<=\\)[[\]{]|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=[~\s]|^)~|~(?=[~\s]|$)/gu;
 const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdda]|\([^()\s\ufdd4-\ufdda]*\))+\)|https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdda]/g;
@@ -1111,7 +1117,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
       const words = inner.trim();
-      out += href && words ? wrapMark('[', holdsBlock(n) ? words : inner, `](${pairedAddress(href).replaceAll('*', ADDRESS_STAR)})`) : inner;
+      out += href && words ? wrapMark('[', holdsBlock(n) ? words : inner, `](${pairedAddress(href).replace(ADDRESS_MARKS, (marks) => (ADDRESS_AS[marks[0] ?? ''] ?? '').repeat(marks.length))})`) : inner;
     } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
     else out += inner;
   }
@@ -1174,13 +1180,18 @@ function plainSigns(signed: string): string {
 const linksIn = (line: string) => inline(line).split('<a ').length;
 
 function writtenLine(line: string): string {
-  const now = plainSigns(line.replaceAll(ADDRESS_STAR, '*'));
-  if (!line.includes(ADDRESS_STAR)) return now;
-  const meant = starred(line.replaceAll(ADDRESS_STAR, 'x'), LEANS_MEET, BOLDS_MEET);
+  const withHex = (signs: string) => plainSigns(line.replace(ADDRESS_SIGNS, (sign) => ADDRESS_OF[sign]?.[signs.includes(sign) ? 1 : 0] ?? sign));
+  const now = withHex('');
+  if (line.search(ADDRESS_SIGNS) < 0) return now;
+  const meant = starred(line.replace(ADDRESS_SIGNS, 'x'), LEANS_MEET, BOLDS_MEET);
   const want = asTyped(readBack(meant));
   if (readBack(now) === want) return now;
-  const kept = plainSigns(line.replaceAll(ADDRESS_STAR, '%2A'));
-  return readBack(kept) === want && linksIn(kept) === linksIn(meant) ? kept : now;
+  const links = linksIn(meant);
+  for (const signs of [ADDRESS_STAR, ADDRESS_WAVE, ADDRESS_BAR, ADDRESS_STAR + ADDRESS_WAVE + ADDRESS_BAR]) {
+    const kept = withHex(signs);
+    if (readBack(kept) === want && linksIn(kept) === links) return kept;
+  }
+  return now;
 }
 
 type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };

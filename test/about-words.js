@@ -1200,6 +1200,26 @@ CASES.push([
   }
 ]);
 
+for (const phone of [false, true])
+  for (const [md, at, pick, want, html] of [
+    ...['a~~b', 'a~~b~~c'].map((end) => {
+      const to = `https://x.example/${end.replaceAll('~', '%7E')}`;
+      return [`see [my page](https://x.example/${end}) now`, ['now'], ['ControlOrMeta+a'], `~~see [my page](${to}) now~~`, `<p><s>see <a href="${to}">my page</a> now</s></p>`];
+    }),
+    ['see [page](https://x.example/a~~b) now', ['page', 0], Array(4).fill('Shift+ArrowRight'), 'see [~~page~~](https://x.example/a~~b) now', '<p>see <a href="https://x.example/a~~b"><s>page</s></a> now</p>']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${at[0]} struck in ${md} leaves the link a link`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret(...at);
+          await presses(box.page, ...pick, 'ControlOrMeta+Shift+x');
+          return want;
+        });
+        expect(page === html, `the page has ${page}`);
+      }
+    ]);
+
 const SIGNED = [
   ['one two', 'two', [], ' **sun*', '*', 'one two **sun**x'],
   ['one two', 'two', [], ' *sun', '*', 'one two *sun*x'],
