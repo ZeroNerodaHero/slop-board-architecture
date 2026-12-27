@@ -1318,3 +1318,191 @@ for (const what of ['words', 'a discard'] as const)
       await settle(5);
       assert.deepEqual([idsOf(draft), back.shows(), idsOf(live), back.desk.unsaved], ['a,theirs', 'a,theirs', 'a', false]);
     });
+
+const neverClosed = async (...words: string[]) => {
+  const tab = await visit();
+  const e = await tab.open();
+  shut.push(e.close);
+  if (words.length > 0) {
+    e.set(...words);
+    await settle(5);
+    assert.equal(idsOf(draft), words.join());
+  }
+  assert.equal(e.desk.unread, false);
+  await settle(5);
+  return { tab, e };
+};
+const typedOn = async (e: Awaited<ReturnType<typeof neverClosed>>['e'], ...words: string[]) => {
+  e.set(...words);
+  await settle(5);
+};
+
+for (const [how, other] of [['saved', elsewhere], ['published', publishedElsewhere]] as const)
+  for (const next of ['a typed word', 'a publish', 'a second publish'] as const)
+    for (const read of ['answers', 'fails and then recovers'] as const)
+      test(`an editor that never closed, another device ${how}, the read ${read}: ${next} shows its draft with the notice, and undo has the words`, async () => {
+        const { e } = await neverClosed('a', 'mine');
+        if (next === 'a second publish') {
+          publishes = [];
+          const held = publishes;
+          const pressed = e.publish();
+          await settle(5);
+          assert.equal(held.length, 1);
+          other('a', 'theirs');
+          publishes = 'ok';
+          await release(held);
+          assert.equal(await pressed, false);
+          assert.deepEqual([e.said.at(-1), e.shows()], ['not published: the draft changed since', 'a,mine']);
+        } else other('a', 'theirs');
+        const page = how === 'saved' ? 'a' : 'a,theirs';
+        await settle(5);
+        if (read !== 'answers') reads = 'down';
+        const own = next === 'a typed word' ? 'a,mine,more' : 'a,mine';
+        if (next === 'a typed word') await typedOn(e, 'a', 'mine', 'more');
+        else assert.equal(await e.publish(), false);
+        if (read !== 'answers') {
+          assert.deepEqual([e.shows(), e.desk.unsaved, e.desk.tells, idsOf(draft ?? live), idsOf(live)], [own, true, false, 'a,theirs', page]);
+          assert.ok([...disk.values()].some((text) => text.includes('mine')), 'the words are on the device');
+          reads = 'ok';
+          assert.equal(await e.publish(), false);
+        }
+        await settle(5);
+        assert.deepEqual([e.shows(), e.desk.tells, e.desk.unsaved, e.desk.sending, idsOf(draft ?? live), idsOf(live)], ['a,theirs', true, false, false, 'a,theirs', page]);
+        assert.equal(e.said.filter((one) => one === 'newer, yours kept').length, 1);
+        undoTo(e);
+        await settle(5);
+        assert.deepEqual([e.shows(), idsOf(draft), idsOf(live)], [own, own, page]);
+        assert.equal(await e.publish(), true);
+        assert.equal(idsOf(live), own);
+      });
+
+test('an editor that never closed, the read fails: it is asked again by itself and the newer draft comes', async (t) => {
+  t.mock.method(Math, 'random', () => 0);
+  const { e } = await neverClosed();
+  elsewhere('a', 'theirs');
+  await settle(5);
+  reads = 'down';
+  await typedOn(e, 'a', 'mine');
+  assert.deepEqual([e.shows(), e.desk.unsaved], ['a,mine', true]);
+  reads = 'ok';
+  await looksFor(() => e.desk.tells);
+  assert.deepEqual([e.shows(), e.desk.tells, idsOf(draft)], ['a,theirs', true, 'a,theirs']);
+});
+
+for (const next of ['a typed word', 'a publish'] as const)
+  test(`an editor that never closed, the draft is unchanged: ${next} goes on as ever`, async () => {
+    const { e } = await neverClosed('a', 'mine');
+    calls = [];
+    if (next === 'a typed word') await typedOn(e, 'a', 'mine', 'more');
+    else assert.equal(await e.publish(), true);
+    assert.deepEqual(calls, next === 'a typed word' ? ['save a,mine,more'] : ['save a,mine', 'publish a,mine']);
+    assert.deepEqual([idsOf(draft ?? live), e.desk.tells, e.said.filter((one) => one.startsWith('newer'))], [next === 'a typed word' ? 'a,mine,more' : 'a,mine', false, []]);
+  });
+
+test('an editor that never closed, another device has the words this one had: they are known, and typing goes on', async () => {
+  const { e } = await neverClosed('a', 'mine');
+  elsewhere('a', 'mine');
+  await settle(5);
+  await typedOn(e, 'a', 'mine', 'more');
+  assert.deepEqual([idsOf(draft), e.shows(), e.desk.tells, e.said], ['a,mine,more', 'a,mine,more', false, []]);
+});
+
+test('an editor that never closed and typed nothing: a publish shows the newer draft and names no undo', async () => {
+  const { e } = await neverClosed();
+  elsewhere('a', 'theirs');
+  await settle(5);
+  assert.equal(await e.publish(), false);
+  assert.deepEqual([e.shows(), e.desk.tells, e.desk.past.length, idsOf(draft), idsOf(live)], ['a,theirs', false, 0, 'a,theirs', 'a']);
+  assert.ok(e.said.includes('newer'));
+  assert.equal(await e.publish(), true);
+  assert.equal(idsOf(live), 'a,theirs');
+});
+
+test('an editor that never closed gives way again to a draft that is newer still', async () => {
+  const { e } = await neverClosed('a', 'mine');
+  for (const theirs of ['first', 'second']) {
+    elsewhere('a', theirs);
+    await settle(5);
+    await typedOn(e, 'a', 'mine', theirs, 'more');
+    assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], [`a,${theirs}`, `a,${theirs}`, true]);
+    e.desk.told();
+    undoTo(e);
+    await settle(5);
+    assert.equal(idsOf(draft), `a,mine,${theirs},more`);
+  }
+});
+
+test('an editor that never closed, more is typed while the newer draft is read: it waits, and undo has every word', async () => {
+  const { e } = await neverClosed('a', 'mine');
+  elsewhere('a', 'theirs');
+  await settle(5);
+  reads = [];
+  const held = reads;
+  await typedOn(e, 'a', 'mine', 'mo');
+  e.desk.remember(true);
+  e.desk.edit(doc('a', 'mine', 'more').blocks, 16, false);
+  reads = 'ok';
+  await release(held);
+  assert.deepEqual([e.shows(), idsOf(draft)], ['a,mine,more', 'a,theirs']);
+  await settle(800);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], ['a,theirs', 'a,theirs', true]);
+  undoTo(e);
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,mine,more');
+});
+
+test('an editor that never closed, discard: a newer draft is shown and not thrown away', async () => {
+  const { e } = await neverClosed('a', 'mine');
+  elsewhere('a', 'theirs');
+  assert.equal(e.desk.givesWayTo(await e.desk.readLive(true)), true);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells], ['a,theirs', 'a,theirs', true]);
+  assert.equal(e.desk.givesWayTo(await e.desk.readLive(true)), false);
+  undoTo(e);
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,mine');
+});
+
+for (const read of ['answers', 'fails'] as const)
+  test(`the editor is left right after a typed word, the read ${read}: the newer draft stays and the next visit tells the words`, async () => {
+    const { e } = await neverClosed('a', 'mine');
+    elsewhere('a', 'theirs');
+    await settle(5);
+    if (read === 'fails') reads = 'down';
+    e.desk.remember(true);
+    e.desk.edit(doc('a', 'mine', 'more').blocks, 16, false);
+    e.close();
+    await settle(20);
+    assert.equal(idsOf(draft), 'a,theirs');
+    reads = 'ok';
+    const again = await (await visit()).open();
+    assert.deepEqual([again.shows(), again.desk.tells], ['a,theirs', true]);
+    undoTo(again);
+    await settle(5);
+    assert.equal(idsOf(draft), 'a,mine,more');
+    again.close();
+  });
+
+for (const when of ['before the read answers', 'after the read failed'] as const)
+  test(`an editor that never closed, another account logs in ${when}: it never sees or sends the words`, async () => {
+    const { tab, e } = await neverClosed('a', 'mine');
+    elsewhere('a', 'theirs');
+    await settle(5);
+    const held: (() => void)[] = [];
+    reads = when === 'before the read answers' ? held : 'down';
+    await typedOn(e, 'a', 'mine', 'private');
+    who = { id: 'id-bob', name: 'ann' };
+    await tab.auth.reloadMe();
+    assert.equal(tab.auth.idOfThisLogin(), 'id-bob');
+    draft = doc('b');
+    mark('of-bob-1');
+    calls = [];
+    reads = 'ok';
+    await release(held);
+    e.close();
+    await settle(20);
+    assert.deepEqual([idsOf(draft), calls.filter((call) => call.startsWith('save') || call.startsWith('publish')), e.desk.tells], ['b', [], false]);
+    const other = await (await visit()).open();
+    assert.deepEqual([other.shows(), other.desk.tells, other.desk.past.length], ['b', false, 0]);
+    assert.equal([...disk.values()].some((text) => text.includes('private') || text.includes('mine')), false);
+    other.close();
+  });
