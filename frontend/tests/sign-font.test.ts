@@ -100,6 +100,29 @@ test('a row whose signs change their font again and again is drawn as ever until
   }
 });
 
+const SANTA = 0x1f385;
+const FAST = rows([
+  [0x1f525, 0x1ab0, DOVE], [SANTA, 0x1ab0, DOVE, SANTA], [DOVE, 0xfe0f, 0x1ab0, DOVE], [0x1f525, 0x1dd0, DOVE], [0x1f525, 0x0897, DOVE], [0x1f525, 0x11a01, DOVE],
+  [0x1f170, 0x20d7, DOVE, SANTA], [0x1f170, 0xfe20, DOVE, HEART, SANTA], [0x1f170, 0x1dc4, DOVE, SANTA], [0x1f202, 0x20d7, DOVE, SANTA],
+  [0x1f44d, 0x1f3fb, 0xfe0e, 0x2708], [0x1f468, 0x200d, 0x1f469, 0x200d, 0x1f467, 0xfe0e, 0x2708], [0x1f575, 0xfe0f, 0x200d, 0x2642, 0xfe0f, 0xfe0e, 0x2708], [0x1f3f3, 0xfe0f, 0x200d, 0x1f308, 0xfe0e, 0x2708], [DOVE, 0xfe0f, 0xfe0e, 0x2708], [DOVE, 0xfe0e, 0x2708, 0xfe0e]
+]);
+const STILL = rows([[0x1f525, 0x1dc4, DOVE], [0x1f525, 0x1ab0, SANTA, DOVE], [0x1f525, 0x1ab0, 0xa, DOVE], [0x1f170, 0x301, DOVE, SANTA], [SANTA, DOVE, 0x1f170, 0x20d7, SANTA], [0x1f44d, 0x1f3fb, 0xfe0e, DOVE], [DOVE, 0xfe0e, 0x2708], [DOVE, 0xfe0e, 0x2708, 0xfe0e, 0x20]]);
+const OWN = [[0x1ecd, 0x301], [0x1f00, 0x301], [0xa641, 0x301], [0x304b, 0x3099], [0x306f, 0x309a], [0x31f7, 0x309a], [0xf56, 0xf66, 0xf92, 0xfb2, 0xf74, 0xf56], [0x1000, 0x1082], [0x1230, 0x135f], [0x1820, 0x1885], [0x750, 0x64e], [0xfb2a, 0x5b8]].map((codes) => of(...codes, 0x20, DOVE, SANTA, HEART));
+
+test('a row that draws fast keeps its look and takes nothing from the time of the page', () => {
+  for (const row of FAST) {
+    visit();
+    for (let i = 0; i < 20; i += 1) assert.notEqual(signsIn(`${i} ${row.repeat(200)}`), 'parts', row);
+    assert.notEqual(signsIn(PARTED[0]!.repeat(40)), 'parts', row);
+  }
+  for (const row of STILL) assert.equal(signsIn(row.repeat(400)), 'parts', row);
+});
+
+test('letters with marks of their own alphabet count like other letters, those with a mark of another keep their look', () => {
+  for (const row of OWN) assert.equal(signsIn(row.repeat(400)), 'parts', row);
+  for (const row of rows([[0x1ecd, 0x5b0], [0x304b, 0x301], [0xf56, 0x301], [0x1000, 0x3099], [0x750, 0x5b0]])) assert.equal(signsIn(`${row} ${of(DOVE, SANTA, HEART)}`.repeat(400)), 'late', row);
+});
+
 test('texts of one page share the time, each keeps its look, and a quick row is never in parts', () => {
   const text = (i: number) => `${i} ${PARTED[0]!.repeat(40)}`;
   const looks = Array.from({ length: 20 }, (_, i) => signsIn(text(i)));

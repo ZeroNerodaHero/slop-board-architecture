@@ -570,7 +570,8 @@ a box of its own, so no word moves.
   not of the signs: a row in one stretch is quick, however long, and is never in parts. A stretch with a mark of one alphabet on a sign costs nothing, one of a
   sign shown as text costs `TEXT_LOOK`, also in a short text (`mayTurn`). A text with a loose tone after anything but a sign or a new
   line, or with a joiner or a mark that is not on a letter, is never in parts (`oddlyJoined`), unless each of them sits on a sign: one joiner, or
-  marks of one kind on an emoji, none of them a frame around it (`sitsOnSign`), and all marks are of one kind. A mark of another alphabet on a letter keeps a text out as well. A text with more than `SIGNS_MOST` stretches takes from the time of the page
+  marks of one kind on an emoji, none of them a frame around it (`sitsOnSign`), and all marks are of one kind. A mark of another alphabet on a letter keeps a text out as well. Letters with marks
+  of their own alphabet count like other letters (`OWN_ALPHABET`). A row that draws fast keeps its look and costs nothing (`NO_FONT`, `MARKED_SQUARE`, `TEXT_AFTER_TEXT`). A text with more than `SIGNS_MOST` stretches takes from the time of the page
   (`PAGE_MS` in each `PAGE_WHILE`) once for each place where it is drawn new, copies too, and keeps its look there until the text changes or leaves the page. Over that, it is drawn like a `named` text, with the marks on its signs
   and the hearts that the browser colours in small boxes of their own (`signParts`, `wrapSigns` for html). A sign can look plain or coloured where it was the
   other before, so the same text can look a little different on a page with many of them. This is the only case where a pixel may change. A text once in parts
