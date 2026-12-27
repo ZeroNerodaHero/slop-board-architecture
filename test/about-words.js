@@ -2683,6 +2683,26 @@ for (const phone of [false, true])
       }
     ]);
 
+for (const phone of [false, true])
+  for (const [md, mark, end, open, close, before, site, behind] of [
+    ['see', '', '', '<p>', '</p>', '“', 'https://x.example/ab', '” end'],
+    ['see', '', '', '<p>', '</p>', '[', 'https://x.example/a[1]', '] end'],
+    ['# see', '**', '**', '<p><strong>', '</strong></p>', '«', 'https://x.example/ab', '»'],
+    ['- see', '- ', '', '<ul><li>', '</li></ul>', '{', 'https://x.example/ab', '} end'],
+    ['see', '', '', '<p>', '</p>', '', 'https://x.example/ab', '，end']
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: the closing sign of ${before}${site}${behind} typed after ${md} is not in the link`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret('see');
+          await box.page.keyboard.type(` ${before}${site}${behind}`, { delay: 25 });
+          return `${mark}see ${before}${site}${behind}${end}`;
+        });
+        expect(page === `${open}see ${before}<a href="${site}">${site}</a>${behind}${close}`, `the page has ${page}`);
+      }
+    ]);
+
 const UNDONE = ENGINE === 'chromium' ? [UNDO, 'ArrowRight'] : [UNDO];
 const FIXED = ['Backspace', 'q', 'Space', 'Backspace', ...UNDONE];
 const shownIn = (page, field) =>

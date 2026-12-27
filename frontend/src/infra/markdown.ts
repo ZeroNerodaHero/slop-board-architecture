@@ -43,6 +43,7 @@ export function escapeAll(s: string): string {
 const PUNCT = '\\`*_{}[]()#+-.!~>|<&"\'';
 
 const DEPTH_MAX = 32;
+const PAIRS_MAX = 4;
 const STAR = 42;
 const SLASH = 92;
 const TICK = 96;
@@ -51,6 +52,7 @@ const OPEN = 123;
 const CLOSE = 125;
 const PAREN = 40;
 const PAREN_END = 41;
+const BRACKET_END = 93;
 const SPACE = 32;
 
 type Spots = Int32Array;
@@ -99,14 +101,20 @@ function starSpots(s: string, strong: boolean): Spots {
   });
 }
 
+interface Outer {
+  scan: Scan;
+  at: number;
+}
+
 interface Scan {
   s: string;
   links: boolean;
   site: boolean;
   depth: number;
-  opened: number;
+  outer: Outer | null;
   spots: Map<string, Spots>;
   word: number;
+  sign: number;
 }
 
 function spotAt(scan: Scan, i: number, key: string, make: (s: string) => Spots): number {
@@ -119,8 +127,8 @@ function findClose(scan: Scan, from: number, mark: string): number {
   return spotAt(scan, from, mark, (s) => markSpots(s, mark));
 }
 
-function innerHtml(scan: Scan, from: number, to: number, links = scan.links): string {
-  return marked(newScan(scan.s.slice(from, to), links, scan.site, scan.depth + 1, scan.links ? openedAt(scan, from) : 0));
+function innerHtml(scan: Scan, from: number, to: number, links = scan.links, at = from): string {
+  return marked(newScan(scan.s.slice(from, to), links, scan.site, scan.depth + 1, { scan, at }));
 }
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -232,7 +240,7 @@ function sized(scan: Scan, i: number): [string, number] | null {
   const start = i + size.length + 2;
   const end = spotAt(scan, start, '}', braceSpots);
   if (end < 0 || !s.slice(start, end).trim()) return null;
-  return [`<span data-size="${size}">${innerHtml(scan, start, end)}</span>`, end + 1];
+  return [`<span data-size="${size}">${innerHtml(scan, start, end, scan.links, i)}</span>`, end + 1];
 }
 
 function parenSpots(s: string): Spots {
@@ -250,27 +258,105 @@ function pairSpots(s: string): Spots {
   });
 }
 
-function openedSpots(scan: Scan): Spots {
-  const { s, opened } = scan;
-  const out = new Int32Array(s.length + 1).fill(opened);
+function openedSpots(scan: Scan, opens: string, before: number): Spots {
+  const { s } = scan;
+  const typed = TYPED_OPENS.includes(opens);
+  const closes = [...PARTNERS.keys()].filter((c) => PARTNERS.get(c)?.includes(opens)).join('');
+  const least = closes === QUOTE_PAIRS[opens] ? -Infinity : 0;
+  const [first, second] = [closes.charCodeAt(0), closes.charCodeAt(1)];
+  const open = opens.charCodeAt(0);
+  const beside = (i: number) => typed || !/\s/u.test(s[i] ?? ' ');
+  const out = new Int32Array(s.length + 1).fill(before);
   let close = -1;
-  let before = 0;
+  let outside = 0;
   for (let i = 0; i < s.length; i += 1) {
     const c = s.charCodeAt(i);
-    const open = out[i]!;
-    if (c === PAREN && i > close && s[i - 1] === ']') {
+    const now = out[i]!;
+    if (c === PAREN && i > close && s.charCodeAt(i - 1) === BRACKET_END) {
       close = targetEnd(scan, i + 1);
-      before = open;
+      outside = now;
     }
-    out[i + 1] = i === close ? before : c === PAREN ? open + 1 : c === PAREN_END ? Math.max(0, open - 1) : open;
+    if (i === close) out[i + 1] = outside;
+    else if (c === open && beside(i + 1)) out[i + 1] = now + 1;
+    else if ((c === first || c === second) && beside(i - 1)) out[i + 1] = Math.max(least, now - 1);
+    else out[i + 1] = now;
   }
   return out;
 }
 
-const openedAt = (scan: Scan, i: number) => spotAt(scan, i, '(', () => openedSpots(scan));
+function openedAt(scan: Scan, i: number, opens: string): number {
+  return spotAt(scan, i, opens, () => openedSpots(scan, opens, scan.outer ? openedAt(scan.outer.scan, scan.outer.at, opens) : 0));
+}
 
-function outerClose(scan: Scan, i: number): number {
-  return !scan.site && openedAt(scan, i) > 0 ? spotAt(scan, i, '()', pairSpots) : -1;
+const TYPED_PAIRS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+const QUOTE_PAIRS: Record<string, string> = {
+  '”': '“„',
+  '“': '„',
+  '’': '‘‚',
+  '‘': '‚',
+  '»': '«',
+  '«': '»',
+  '›': '‹',
+  '‹': '›',
+  '」': '「',
+  '』': '『',
+  '】': '【',
+  '》': '《',
+  '〉': '〈',
+  '）': '（',
+  '］': '［',
+  '｝': '｛'
+};
+const TYPED_OPENS = '([{';
+const QUOTE_OPENS = Object.values(QUOTE_PAIRS).join('');
+const ENDS = '…。、，．！？：；';
+const PARTNERS = new Map([...[...TYPED_OPENS, ...QUOTE_OPENS, ...ENDS].map((c): [string, string] => [c, '']), ...Object.entries({ ...TYPED_PAIRS, ...QUOTE_PAIRS })]);
+const PLAIN = Array.from({ length: 128 }, (_, code) => !PARTNERS.has(String.fromCharCode(code)));
+const SIGN = new RegExp(`[${[...PARTNERS.keys()].map((c) => `\\${c}`).join('')}]`);
+
+function signAt(scan: Scan, i: number): number {
+  if (i > scan.sign) {
+    const next = scan.s.slice(i).search(SIGN);
+    scan.sign = next < 0 ? scan.s.length : i + next;
+  }
+  return scan.sign;
+}
+
+function addressStop(scan: Scan, i: number): number {
+  const { s } = scan;
+  const word = wordAt(scan, i);
+  if (scan.site) return word;
+  const last = Math.min(word, i + LINK_MAX + 1);
+  const open: { sign: string; stop: number }[] = [];
+  let stop = word;
+  let idle = true;
+  for (let at = signAt(scan, i); at < last && stop === word && open.length < PAIRS_MAX; at += 1) {
+    if (PLAIN[s.charCodeAt(at)]) continue;
+    const c = s[at] ?? '';
+    const partners = PARTNERS.get(c);
+    if (partners === undefined) continue;
+    let from = partners ? open.length - 1 : -1;
+    while (from >= 0 && !partners.includes(open[from]!.sign)) from -= 1;
+    const skipped: boolean = idle;
+    idle = false;
+    if (from >= 0 && !(c in QUOTE_PAIRS && open[from]!.stop === at - 1)) {
+      open.length = from;
+      continue;
+    }
+    const either = QUOTE_OPENS.includes(c);
+    const typed = c in TYPED_PAIRS;
+    if (partners && [...partners].some((opens) => openedAt(scan, i, opens) > 0)) stop = at;
+    else if (typed) {
+      if (skipped) scan.sign = at + 1;
+      idle = skipped;
+    } else if (TYPED_OPENS.includes(c)) open.push({ sign: c, stop: word });
+    else if (either) open.push({ sign: c, stop: at });
+    else if (!open.length) stop = at;
+    else open[open.length - 1]!.stop = Math.min(open[open.length - 1]!.stop, at);
+  }
+  stop = open.reduce((least, sign) => Math.min(least, sign.stop), stop);
+  if (stop < word && (s[stop] ?? '') in TYPED_PAIRS) while (s[stop - 1] === '\\') stop -= 1;
+  return stop;
 }
 
 function addressEnd(scan: Scan, from: number): number {
@@ -350,9 +436,7 @@ function wordAt(scan: Scan, i: number): number {
 
 function bareEnd(scan: Scan, i: number): number {
   const { s } = scan;
-  const word = wordAt(scan, i);
-  const outer = outerClose(scan, i);
-  const stop = outer < 0 ? word : Math.min(outer, word);
+  const stop = addressStop(scan, i);
   let end = Math.max(i, spotAt(scan, stop, 'end', wordEnds));
   if (end - i > LINK_MAX) return end;
   let open = 0;
@@ -361,7 +445,7 @@ function bareEnd(scan: Scan, i: number): number {
     if (c === PAREN) open += 1;
     else if (c === PAREN_END && open > 0) open -= 1;
   }
-  for (let at = end; open > 0 && at < word; at += 1) {
+  for (let at = end; open > 0 && at < stop; at += 1) {
     if (s.charCodeAt(at) !== PAREN_END) continue;
     open -= 1;
     end = at + 1;
@@ -374,6 +458,7 @@ function bareLink(scan: Scan, i: number): [string, number] | null {
   if (!s.startsWith('https://', i) && !s.startsWith('http://', i)) return null;
   if (isWord(s[i - 1])) return null;
   const end = bareEnd(scan, i);
+  if (s.indexOf('//', i) + 2 >= end) return null;
   const words = s.slice(i, end);
   const href = httpUrl(words);
   if (!href) return null;
@@ -414,7 +499,7 @@ function markAt(scan: Scan, i: number, c: string): [string, number] | null {
   return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
 }
 
-const newScan = (s: string, links: boolean, site: boolean, depth: number, opened = 0): Scan => ({ s, links, site, depth, opened, spots: new Map(), word: 0 });
+const newScan = (s: string, links: boolean, site: boolean, depth: number, outer: Outer | null = null): Scan => ({ s, links, site, depth, outer, spots: new Map(), word: 0, sign: -1 });
 
 export function markFinder(s: string, depth = 0): (i: number) => [string, number] | null {
   const scan = newScan(s, true, false, depth);
@@ -426,7 +511,7 @@ export function addressFinder(s: string) {
   return {
     bracket: (i: number) => bracketAt(scan, i),
     behind: (close: number) => addressBehind(scan, close),
-    outerClose: (i: number) => outerClose(scan, i),
+    addressStop: (i: number) => addressStop(scan, i),
     bareEnd: (i: number) => bareLink(scan, i)?.[1] ?? i,
     pairedClose: (i: number) => {
       const close = findClose(scan, i + 1, ']');

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { htmlToMarkdown } from '../src/infra/about-blocks.ts';
+import { boldHeadsHtml, htmlToMarkdown } from '../src/infra/about-blocks.ts';
 import { composedLine, drawnLine, isHalfComposed, joinedLine, pickedLine, seenHtml } from '../src/infra/about-lines.ts';
 import { inline, markdownToHtml } from '../src/infra/markdown.ts';
 
@@ -601,7 +601,7 @@ test('a bracket before a link whose words end in a backslash stays outside it', 
 
 test('a web address that ends in a backslash and a bracket settles behind an open bracket', () => {
   const second = line(inline(line('[ https://x.example/ab\\]')));
-  assert.equal(inline(second), '[ <a href="https://x.example/ab/]">https://x.example/ab\\]</a>');
+  assert.equal(inline(second), '[ <a href="https://x.example/ab">https://x.example/ab</a>\\]');
   assert.equal(line(inline(second)), second);
 });
 
@@ -771,4 +771,35 @@ test('the first letter of a composed word left in its place is half an undo', ()
   assert.equal(isHalfComposed(half, done, composed), false);
   assert.equal(isHalfComposed('<p>a</p><p>日本b</p>', '<p>anb</p>', composed), false);
   assert.equal(isHalfComposed('<p>hey</p>', '<p>h</p>', [{ first: 'h', words: 'hey' }]), true);
+});
+
+test('a sign that closes around a web address stays out of the link, and the saved line stays the same', () => {
+  const to = 'https://x.example/ab';
+  const link = `<a href="${to}">${to}</a>`;
+  const around = ['“”', '‘’', '«»', '‹›', '[]', '{}', '「」', '（）', '„“', '»«'].map((pair) => [...pair]);
+  const behind = ['…', '。', '、', '，', '’s', '”'].map((sign) => ['', sign]);
+  const boxes = [
+    ['<p>', '</p>'],
+    ['<h2>', '</h2>'],
+    ['<ul><li>', '</li></ul>'],
+    ['<p><strong>', '</strong></p>'],
+    ['<p><span data-size="lg">', '</span></p>']
+  ];
+  for (const [open, close] of [...around, ...behind])
+    for (const after of [' end', 'end', ''])
+      for (const [start, end] of boxes) {
+        const words = (address: string) => `${start}see ${open}${address}${close}${after}${end}`;
+        const saved = htmlToMarkdown(words(to));
+        assert.equal(markdownToHtml(saved), words(link));
+        let again = saved;
+        for (let i = 0; i < 3; i += 1) again = htmlToMarkdown(boldHeadsHtml(again));
+        assert.equal(again, saved);
+      }
+});
+
+test('a web address in square brackets keeps its own pair and gains no backslash', () => {
+  const words = '[https://x.example/a[1]] [see https://x.example/ab now]';
+  assert.equal(line(words), words);
+  assert.equal(line(inline(words)), words);
+  assert.equal(line(inline('\\[https://x.example/ab')), '\\[https://x.example/ab');
 });
