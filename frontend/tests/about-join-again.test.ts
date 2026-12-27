@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { beyond, box, engine, happen, html, open, pageOf, pick, picked, press, redo, rewrite, type Spot, takeOut, text, undo } from './fake-editor.ts';
+import { beyond, box, compose, engine, happen, html, open, pageOf, paste, pick, picked, press, redo, rewrite, type Spot, takeOut, text, told, undo } from './fake-editor.ts';
 
-const { keepSplit } = await import('../src/infra/about-lines.ts');
+const { MD_MAX } = await import('../src/infra/about-blocks.ts');
+const { dropsSpace, keepSplit } = await import('../src/infra/about-lines.ts');
 
 const THREE = 'alpha words\n\nbeta words\n\ngamma words';
 const TEXTS = [THREE, '- alpha\n- beta\n- gamma', '> alpha\n\n> beta\n\n> gamma', '{lg|alpha}\n\n{lg|beta}\n\n{lg|gamma}'];
@@ -121,6 +122,163 @@ test('a line put between the two takes no space', () => {
   pick([2, 0]);
   press('deleteContentBackward');
   assert.equal(text(), 'we **love**\n\nfoosummer days');
+});
+
+const over = (inputType: string, from: Spot, to: Spot, data: string | null = null) => {
+  pick(from, to);
+  return press(inputType, data);
+};
+
+for (const [md, typed] of [
+  [LOVE, 'we **lovex** summer days'],
+  [`we [love]${A} summer days`, `we [love]${A}x summer days`],
+  ['we **love** *summer* days', 'we **lovex** *summer* days'],
+  ['- we {lg|love} summer days\n- tea', '- we {lg|lovex} summer days\n- tea']
+] as const)
+  for (const left of [0, 1])
+    for (const [inputType, data] of [
+      ['deleteContentBackward', null],
+      ['deleteContentForward', null],
+      ['deleteWordBackward', null],
+      ['deleteByCut', null],
+      ['insertText', 'x']
+    ] as const)
+      test(`${inputType} over the break${left ? ' and a letter' : ''} after enter keeps the space in ${JSON.stringify(md)}`, () => {
+        enter(md);
+        if (left) turn(1, `k${md.includes('*summer') ? 'summer' : 'summer days'}${md.includes('*summer') ? ' days' : ''}`, 1);
+        assert.equal(over(inputType, [0, 7], [1, left], data), false);
+        assert.equal(text(), data ? typed : md);
+      });
+
+test('a pick that takes the place of the space leaves no space', () => {
+  enter(LOVE);
+  turn(1, 'ksummer days', 1);
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 2]), true);
+});
+
+test('a pick over the break leaves a letter in front of the space', () => {
+  enter(LOVE);
+  turn(1, 'ksummer days', 1);
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+  assert.equal(text(), 'we **love**k summer days');
+});
+
+test('a pick over the break and the letters before it keeps the space', () => {
+  enter(LOVE);
+  assert.equal(over('deleteContentBackward', [0, 6], [1, 0]), false);
+  assert.equal(text(), 'we **lov** summer days');
+});
+
+test('a pick over the break behind a typed space puts no second one', () => {
+  enter(LOVE);
+  turn(1, 'nsummer days', 1);
+  turn(1, 'n summer days', 2);
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), true);
+});
+
+test('plain words are left to the browser, which shows their space', () => {
+  open('we love summer days');
+  pick([0, 7]);
+  press('insertParagraph');
+  box().children[1]!.innerHTML = '&nbsp;summer days';
+  pick([1, 0]);
+  happen('input', { inputType: 'insertText', data: null });
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), true);
+});
+
+for (const [words, want] of [
+  ['pp', 'we **lovepp** summer days'],
+  ['a\nb', 'we **lovea b** summer days']
+] as const)
+  test(`${JSON.stringify(words)} pasted over the break after enter keeps the space`, () => {
+    enter(LOVE);
+    turn(1, 'ksummer days', 1);
+    turn(1, 'summer days', 0, 'deleteContentBackward');
+    pick([0, 7], [1, 0]);
+    paste(words);
+    assert.equal(text(), want);
+  });
+
+test('a typed space behind a picked letter stays where it was typed', () => {
+  enter(LOVE);
+  turn(1, 'asummer days', 1);
+  turn(1, 'a summer days', 2);
+  turn(1, 'a bsummer days', 3);
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 1]), false);
+  assert.equal(text(), 'we **love** b summer days');
+});
+
+test('a break behind a mark typed by hand keeps the space', () => {
+  open(LOVE);
+  rewrite((h) => h.replace('</strong>', '</strong>\u200b'));
+  pick([0, 8]);
+  press('insertParagraph');
+  assert.equal(over('deleteContentBackward', [0, 8], [1, 0]), false);
+  assert.equal(text(), LOVE);
+});
+
+test('words over the picked break in a full text leave room for the space', () => {
+  open(`${'a'.repeat(MD_MAX - LOVE.length - 5)}\n\n${LOVE}`);
+  pick([1, 7]);
+  press('insertParagraph');
+  turn(2, 'ksummer days', 1);
+  turn(2, 'summer days', 0, 'deleteContentBackward');
+  pick([1, 7], [2, 0]);
+  paste('bcdefgh');
+  assert.equal(text().length, MD_MAX);
+  assert.deepEqual(told, ['words']);
+  assert.ok(text().endsWith('we **lovebcd** summer days'), text().slice(-40));
+});
+
+test('enter over the picked break leaves no space to come back later', () => {
+  open(`above\n\n${LOVE}`);
+  pick([1, 7]);
+  press('insertParagraph');
+  over('insertParagraph', [1, 7], [2, 0]);
+  over('deleteContentBackward', [1, 7], [2, 0]);
+  assert.equal(text(), `above\n\n${LOVE}`);
+  const native = over('deleteContentBackward', [0, 5], [1, 8]);
+  assert.equal(text(), native ? `above\n\n${LOVE}` : 'abovesummer days');
+});
+
+test('a word composed over the break after enter keeps the space', () => {
+  enter(LOVE);
+  pick([0, 7], [1, 0]);
+  compose('日本', '<p>we <strong>love日本</strong>summer days</p>', [0, 9]);
+  assert.equal(text(), 'we **love日本** summer days');
+});
+
+test('undo of a break taken back by a pick puts the caret behind it, redo keeps the space', () => {
+  enter(LOVE);
+  const split = html();
+  over('deleteContentBackward', [0, 7], [1, 0]);
+  undo([0, 0]);
+  assert.equal(html(), split);
+  assert.deepEqual(picked(), caretAt(1));
+  redo([0, 0]);
+  assert.equal(text(), LOVE);
+  assert.deepEqual(picked(), [
+    [0, 7],
+    [0, 7]
+  ]);
+});
+
+test('two enters, a letter and two picks keep the space', () => {
+  enter(LOVE);
+  pick([1, 0]);
+  press('insertParagraph');
+  turn(2, 'ksummer days', 1);
+  pick([1, 0], [2, 1]);
+  assert.equal(takeOut('deleteContentBackward', [1, 0], [2, 1]), true);
+  assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+  assert.equal(text(), LOVE);
+});
+
+test('a space the browser drops at enter is seen from the two rows', () => {
+  const split = (first: string, second: string, whole: string) => ({ first, second, whole, after: 0 });
+  assert.equal(dropsSpace(split('<strong>we love</strong>', '<strong><em>summer</em></strong>', '<strong>we love <em>summer</em></strong>')), true);
+  assert.equal(dropsSpace(split('we love', ' summer', 'we love summer')), false);
+  assert.equal(dropsSpace(split('we lo', 've', 'we love')), false);
 });
 
 test('a join undone, redone and done again many times leaves the text as it was', () => {
