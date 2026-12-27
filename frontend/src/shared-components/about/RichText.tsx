@@ -44,6 +44,7 @@ import {
   type Picked,
   pickOver,
   placeCaret,
+  refindSpace,
   roomIn,
   spaceBack,
   spacedBreak,
@@ -879,6 +880,7 @@ export function RichText({
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
           const moved = kept.current !== null && moveSpace(e.currentTarget, kept.current, lost.current);
+          if (native.inputType === 'historyUndo' || native.inputType === 'historyRedo') refindSpace(e.currentTarget, lost.current);
           if (!kept.current) followSpace(e.currentTarget, lost.current);
           kept.current = null;
           if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);

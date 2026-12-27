@@ -244,6 +244,26 @@ export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
   if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), at: 0, to: 0, bare, above, over: wordRows(above) });
 }
 
+type Space = Left & { at: number; over: string };
+
+const sameSpace = (a: Space, b: Space) => a.words === b.words && a.to === b.to && a.at === b.at && a.bare === b.bare && a.over === b.over;
+
+export function refindSpace(root: HTMLElement, lost: Lost) {
+  const gone = [...lost].filter(([line]) => !root.contains(line));
+  if (!gone.length) return;
+  const rows = linesOf(root).map((line) => ({ line, above: line.previousElementSibling, words: wordRows(line).trimStart() }));
+  const moves = gone.flatMap(([old, was]) => {
+    const [found, ...more] = rows.filter(({ above, words }) => above && words === was.words && wordRows(above) === was.over);
+    return found?.above && !more.length && !lost.has(found.line) ? [{ old, was, line: found.line, above: found.above }] : [];
+  });
+  for (const { line, was, above } of moves) {
+    const tied = moves.filter((move) => move.line === line);
+    if (!tied.every((move) => sameSpace(move.was, was))) continue;
+    for (const { old } of tied) lost.delete(old);
+    lost.set(line, { ...was, above, over: wordRows(above) });
+  }
+}
+
 export function followSpace(root: HTMLElement, lost: Lost) {
   const caret = lost.size > 0 ? spotIn(root)?.cloneRange() : null;
   const line = caret ? lineAt(root, caret.endContainer) : null;
