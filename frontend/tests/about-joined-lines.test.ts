@@ -471,6 +471,20 @@ test('a word glued behind an address in brackets keeps its look after another ad
   }
 });
 
+test('a word glued behind an address without a square bracket keeps its look', () => {
+  const site = 'https://x.example/ab';
+  const looks = ['<em>word</em>', '<strong>word</strong>', '<strong><em>word</em></strong>', '<s>word</s>', '<u>word</u>', '<em>one</em><strong>two</strong>'];
+  for (const before of [site, `(${site})`, `(${site}),`, `(${site}).`, `(see ${site}.)`, `${site}.`])
+    for (const look of looks) {
+      const words = `${before}${look}`;
+      let html = words;
+      for (let save = 0; save < 3; save++) {
+        html = inline(line(html));
+        assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
+      }
+    }
+});
+
 test('a bracket of another link or of an address is not the start of a typed link', () => {
   const site = 'https://x.example/';
   const link = `<a href="${site}q">k</a>`;

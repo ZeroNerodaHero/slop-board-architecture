@@ -1307,7 +1307,7 @@ function meantBy(line: string): string {
 
 function writtenLine(signed: string): string {
   const now = writtenSigns(signed);
-  if (!/https?:/.test(signed) || asTyped(signed).search(/[*\]]|~~|__/) < 0) return now;
+  if (!/https?:/.test(signed) || asTyped(signed).search(/[*\]\ufdd0-\ufdd3]|~~|__/) < 0) return now;
   const shown = readBack(now);
   const linked = typedLinks(signed, true);
   const want = meantBy(linked);
