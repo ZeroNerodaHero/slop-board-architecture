@@ -282,6 +282,22 @@ test('a rename heard before the group has loaded is not lost', async () => {
   assert.equal(unread(), 1)
 })
 
+test('two renames the page has not followed yet are told as one', async () => {
+  await enter()
+  await rename()
+  await rename('fresh', 'fresher')
+  assert.deepEqual(store.get(channelRenamedAtom), { from: 'old', to: 'fresher' })
+  await rename('general', 'lobby')
+  assert.deepEqual(store.get(channelRenamedAtom), { from: 'general', to: 'lobby' })
+})
+
+test('a rename there and back leaves nothing to follow', async () => {
+  await enter()
+  await rename()
+  await rename('fresh', 'old')
+  assert.equal(store.get(channelRenamedAtom), null)
+})
+
 const inCall = async () => {
   store.set(voiceCallAtom, { ...IDLE, phase: 'connected', server: 'club', channel: 'talk' })
   await settle()
