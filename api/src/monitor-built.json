@@ -2551,7 +2551,8 @@
       "pr": 666,
       "how": [
         "Once every 180 days.",
-        "The link changes with the name, and old links keep working."
+        "The link changes with the name, and old links keep working.",
+        "People in the group keep their place in the chat, what they are typing and any open window."
       ],
       "also": [
         "change group name",

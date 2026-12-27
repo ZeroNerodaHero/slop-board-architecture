@@ -24,14 +24,14 @@ const lineOf = (channel, uid, i) => ({ id: `${NOW + i}-0`, from: 'bob', text: `[
 
 const saidLine = (channel, uid, text, i) => ({ ...lineOf(channel, uid, 1001 + i), from: 'ann', text });
 
-function answer(path, club, said = []) {
+function answer(path, club, said = [], count = 2) {
   const texts = club.channels.filter((one) => one.kind !== 'voice');
   if (path === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (path.includes('/rt/ticket')) return { ticket: 'a'.repeat(32), ttl: 30 };
   if (path === '/api/groups/club') return club;
   if (path === '/api/groups/band') return { ...roomOf(), name: 'band', slug: 'band', title: 'band', tag: 200 };
   if (path === '/api/groups/band/messages') return answer('/api/groups/club/messages', roomOf());
-  if (path === '/api/groups/club/messages') return Object.fromEntries(texts.map(({ name, uid }) => [name, [lineOf(name, uid, 1), lineOf(name, uid, 2), ...said.flatMap(([to, text], i) => (to === uid ? [saidLine(name, uid, text, i)] : []))]]));
+  if (path === '/api/groups/club/messages') return Object.fromEntries(texts.map(({ name, uid }) => [name, [...Array.from({ length: count }, (_, i) => lineOf(name, uid, i + 1)), ...said.flatMap(([to, text], i) => (to === uid ? [saidLine(name, uid, text, i)] : []))]]));
   if (path === '/api/groups' || path === '/api/following' || path === '/api/dms') return [];
   if (path === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
   if (path === '/api/news') return { posts: [] };
@@ -40,9 +40,9 @@ function answer(path, club, said = []) {
   return null;
 }
 
-async function open(browser, wide, from) {
+async function open(browser, { wide = true, from = OLD, count, club }) {
   const context = await browser.newContext({ viewport: wide ? { width: 1280, height: 800 } : { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  const net = { waiting: [], sockets: [], club: roomOf(), said: [] };
+  const net = { waiting: [], sockets: [], asked: [], club: { ...roomOf(), ...club }, said: [] };
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -65,8 +65,10 @@ async function open(browser, wide, from) {
   });
   await context.route((url) => url.host !== new URL(BASE).host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, async (route) => {
-    if (net.unread && new URL(route.request().url()).pathname === '/api/groups/club') await new Promise((go) => net.unread.push(go));
-    const body = answer(new URL(route.request().url()).pathname, net.club, net.said);
+    const path = new URL(route.request().url()).pathname;
+    net.asked.push(path);
+    if (net.unread && path === '/api/groups/club') await new Promise((go) => net.unread.push(go));
+    const body = answer(path, net.club, net.said, count);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   await context.route((url) => CODE.test(url.pathname), async (route) => {
@@ -76,6 +78,10 @@ async function open(browser, wide, from) {
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   const at = { context, page, net, wide };
+  const titled = (slug) => {
+    net.club = { ...net.club, slug, title: slug };
+    return { what: 'title', title: slug, renamed_at: NOW / 1000, slug };
+  };
   at.hear = async (change) => {
     net.sockets.at(-1).send(JSON.stringify({ type: 'group', group: 'club', ...change }));
     await wait(400);
@@ -86,6 +92,7 @@ async function open(browser, wide, from) {
   };
   at.renames = async (...pairs) => {
     const frames = pairs.map(([channel, name]) => {
+      if (channel === 'club') return JSON.stringify({ type: 'group', group: 'club', ...titled(name) });
       const { uid } = net.club.channels.find((one) => one.name === channel);
       net.club = { ...net.club, channels: net.club.channels.map((one) => (one.name === channel ? { ...one, name } : one)) };
       return JSON.stringify({ type: 'group', group: 'club', what: 'channel_renamed', channel, name, uid });
@@ -98,6 +105,7 @@ async function open(browser, wide, from) {
     net.shut = true;
     await net.sockets.at(-1).close();
     const heard = pairs.map(([channel, name]) => {
+      if (channel === 'club') return { type: 'group', group: 'club', ...titled(name) };
       const { uid } = net.club.channels.find((one) => one.name === channel);
       net.club = { ...net.club, channels: net.club.channels.map((one) => (one.name === channel ? { ...one, name } : one)) };
       return { type: 'group', group: 'club', what: 'channel_renamed', channel, name, uid };
@@ -108,10 +116,7 @@ async function open(browser, wide, from) {
     await wait(1500);
     return heard;
   };
-  at.renameGroup = (slug) => {
-    net.club = { ...net.club, slug, title: slug };
-    return at.hear({ what: 'title', title: slug, renamed_at: NOW / 1000, slug });
-  };
+  at.renameGroup = (slug) => at.hear(titled(slug));
   at.without = (channel, change) => {
     net.club = { ...net.club, channels: net.club.channels.filter((one) => one.name !== channel) };
     return at.hear(change);
@@ -140,7 +145,7 @@ async function open(browser, wide, from) {
   await page.locator('#chat-lines [data-id], #voice-room').first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(600);
-  same(await at.path(), from, 'the address at the start');
+  if (!club?.slug) same(await at.path(), from, 'the address at the start');
   return at;
 }
 
@@ -189,6 +194,7 @@ const awayThenHeard = (...pairs) => async (at) => {
   await wait(800);
 };
 const TAKEN = [['old', 'fresh'], ['side', 'old']];
+const CREW = ['club', 'crew'];
 const DEN = '/groups/club/old?voice=talk';
 const inVoice = (want, heard, leaves) => async (at) => {
   if (leaves) await at.leave();
@@ -203,6 +209,56 @@ const inVoice = (want, heard, leaves) => async (at) => {
 const saysOnly = (channel) => async (at) => {
   const lines = await at.page.locator('#chat-lines [data-id]').allInnerTexts();
   same(lines.length > 0 && lines.every((line) => line.includes(`uid-${channel} `)), true, `only lines of ${channel}`);
+};
+const place = (at) =>
+  at.page.evaluate(() => {
+    const box = document.querySelector('#chat-lines');
+    const list = [box, ...box.querySelectorAll('*')].find((one) => one.scrollHeight > one.clientHeight + 5 && /auto|scroll/.test(getComputedStyle(one).overflowY));
+    const { top } = list.getBoundingClientRect();
+    const first = [...box.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().bottom > top + 1);
+    return { line: first.dataset.id, y: Math.round(first.getBoundingClientRect().top - top), away: list.scrollHeight - list.clientHeight - list.scrollTop > 200 };
+  });
+const watch = (at) =>
+  at.page.evaluate(() => {
+    window.fewest = Infinity;
+    const look = () => {
+      window.fewest = Math.min(window.fewest, document.querySelectorAll('#chat-lines [data-id]').length);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+const keeps = (want, heard, opens) => async (at) => {
+  const { page, net } = at;
+  const box = page.locator('#chat-text');
+  await box.click();
+  await page.keyboard.type('half a');
+  await page.locator('#chat-lines').hover();
+  for (let i = 0; i < 6; i += 1) {
+    await page.mouse.wheel(0, -300);
+    await wait(80);
+  }
+  await wait(900);
+  if (opens) await opens(at);
+  const was = await place(at);
+  same(was.away, true, 'reading back at the start');
+  const window = await page.evaluate(() => {
+    window.held = [document.querySelector('#chat-lines'), document.activeElement, document.querySelector('#group-manage, #group-pins')];
+    return Boolean(window.held[2]);
+  });
+  same(window, Boolean(opens), 'the open window at the start');
+  await watch(at);
+  const asked = net.asked.length;
+  const sockets = net.sockets.length;
+  await heard(at);
+  await wait(600);
+  same(await at.path(), want, 'the new address');
+  same(await place(at), was, 'the place in the chat');
+  same(await page.evaluate(() => [window.fewest > 0, window.held[0].isConnected, document.activeElement === window.held[1], !window.held[2] || window.held[2].isConnected]), [true, true, true, true], 'the lines, the chat, the cursor and the window');
+  const gap = want.endsWith('/old') ? null : '/api/groups/club/messages';
+  same([net.asked.slice(asked).filter((path) => path !== gap), net.sockets.length], [[], sockets], 'what was asked again');
+  if (opens) return;
+  await page.keyboard.type(' word');
+  same((await box.innerText()).trim(), 'half a word', 'the typed words');
 };
 const both = (...runs) => async (at) => {
   for (const run of runs) await run(at);
@@ -265,6 +321,21 @@ const CASES = {
     }
   },
   'back in the group before the next page came': { run: returned('/groups/crew/old', group) },
+  'the old address of a renamed group': {
+    club: { slug: 'crew', title: 'crew' },
+    run: async (at) => {
+      same([await at.path(), await at.entries(), (await at.lines()) > 0], ['/groups/crew/old', [2, 0], true], 'the new address');
+    }
+  },
+  'back in the renamed group, the lines never go': {
+    run: async (at) => {
+      await at.leave();
+      await group(at);
+      await watch(at);
+      await at.back();
+      same([await at.path(), await at.page.evaluate(() => window.fewest)], ['/groups/crew/old', 2], 'the fewest lines on screen');
+    }
+  },
   'a rename while you stay': { run: stays(FRESH, once) },
   'a rename while you stay on a phone': { wide: false, run: stays(FRESH, once) },
   'two renames while you stay': { run: stays(FRESH, twice) },
@@ -323,6 +394,8 @@ const CASES = {
   'the old name is taken while the connection is gone': { run: both(stays(FRESH, away(...TAKEN)), saysOnly('old')) },
   'the old name is taken while the connection is gone on a phone': { wide: false, run: both(stays(FRESH, away(...TAKEN)), saysOnly('old')) },
   'your channel takes a name while the connection is gone': { from: '/groups/club/side', run: both(stays(OLD, away(...TAKEN)), saysOnly('side')) },
+  'a group rename while the connection is gone': { run: stays('/groups/crew/old', away(CREW)) },
+  'a group and a channel renamed while the connection is gone': { run: both(stays('/groups/crew/fresh', away(CREW, ['old', 'fresh'])), saysOnly('old')) },
   'a rename while the connection is gone, heard after all': { run: both(stays(FRESH, awayThenHeard(...TAKEN)), saysOnly('old')) },
   'a swap while the connection is gone, heard after all': { run: both(stays('/groups/club/side', awayThenHeard(['old', 'tmp'], ['side', 'old'], ['tmp', 'side'])), saysOnly('old')) },
   'voice channels swap names while the connection is gone': { from: '/groups/club?voice=talk', run: inVoice('/groups/club?voice=den2', away(...CALLS)) },
@@ -373,6 +446,29 @@ const CASES = {
       await once(at);
     })
   },
+  'a group rename while you read back and write': { count: 48, run: keeps('/groups/crew/old', group) },
+  'a group rename while you read back and write on a phone': { wide: false, count: 48, run: keeps('/groups/crew/old', group) },
+  'a channel rename while you read back and write': { count: 48, run: keeps(FRESH, once) },
+  'a group rename while the pins are open': { count: 48, run: keeps('/groups/crew/old', group, (at) => at.page.locator('#group-pins-open').click()) },
+  'a group rename while manage group is open': { club: { owner: true }, count: 48, run: keeps('/groups/crew/old', group, (at) => at.page.locator('#group-manage-open').click()) },
+  'a group rename while the drawer is open on a phone': {
+    wide: false,
+    run: async (at) => {
+      const seen = () => at.page.locator('#group-drawer').evaluate((one) => one.getBoundingClientRect().x < innerWidth);
+      await at.page.locator('#group-drawer-open').click();
+      await wait(600);
+      same(await seen(), true, 'the drawer at the start');
+      await group(at);
+      await wait(600);
+      same([await at.path(), await seen()], ['/groups/crew/old', true], 'the drawer after the rename');
+      await at.back();
+      same([await at.path(), await seen()], ['/groups/crew/old', false], 'one back');
+    }
+  },
+  'a group and a channel renamed at once while you stay': { count: 48, run: keeps('/groups/crew/fresh', atOnce(CREW, ['old', 'fresh'])) },
+  'a channel and a group renamed at once while you stay': { count: 48, run: keeps('/groups/crew/fresh', atOnce(['old', 'fresh'], CREW)) },
+  'a group and a voice channel renamed at once while you stay': { from: '/groups/club?voice=talk', run: inVoice('/groups/crew?voice=loud', atOnce(CREW, ['talk', 'loud'])) },
+  'a group renamed twice at once while you stay': { count: 48, run: keeps('/groups/band2/old', atOnce(CREW, ['club', 'band2'])) },
   'a voice channel rename while you stay': { from: '/groups/club?voice=talk', run: stays('/groups/club?voice=loud', (at) => at.rename('talk', 'loud')) },
   ...Object.fromEntries(
     ['/groups/club/old/', '/groups/club/%6Fld', '/groups/club/%20old', '/groups/club/OLD', '/groups/%63lub/old', '/groups/club/old?a=%2F&b=%C3%BC'].flatMap((from) => [
@@ -390,11 +486,11 @@ const CASES = {
     await Promise.all(
       Array.from({ length: LANES }, async () => {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const [name, { wide = true, from = OLD, run }] = job;
+          const [name, one] = job;
           let at;
           try {
-            at = await open(browser, wide, from);
-            await run(at);
+            at = await open(browser, one);
+            await one.run(at);
             console.log(`PASS  ${engine}: ${name}`);
           } catch (e) {
             failed += 1;

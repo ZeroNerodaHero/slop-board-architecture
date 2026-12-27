@@ -12,6 +12,7 @@ import { dmCallAtom, dmRingAtom } from '@/infra/atoms/dm-call-atoms';
 import { closeInspector, closeTimings, inspectorOpenAtom, timingsOpenAtom } from '@/infra/atoms/inspector-atoms';
 import { closeNotifications, notificationsOpenAtom } from '@/infra/atoms/notification-atoms';
 import { closeProfilePopup, profilePopupAtom } from '@/infra/atoms/profile-popup-atoms';
+import { channelRenamesAtom } from '@/infra/atoms/room-atoms';
 import { panelSideAtom, perfModeAtom } from '@/infra/atoms/settings-atoms';
 import { closeShieldSetup, closeUnlockSheet, logoutToastAtom, shieldSetupAtom, unlockSheetAtom } from '@/infra/atoms/shield-state';
 import { closeUserModal, userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
@@ -315,8 +316,14 @@ function ServerRoute() {
   const key = keyIn(slugs, asked);
   const canonical = slugIn(slugs, key);
   useDesktopScrollSnap();
-  if (canonical !== asked && isAt(pathname)) return <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />;
-  return <ServerPage key={key} server={key} />;
+  const told = useAtomValue(channelRenamesAtom);
+  const moved = canonical !== asked && isAt(pathname) && told?.server !== key;
+  return (
+    <>
+      {moved && <Navigate to={`${pathIn(slugs, key, channel)}${search}${hash}`} replace />}
+      <ServerPage key={key} server={key} />
+    </>
+  );
 }
 
 watchSheetPages();
