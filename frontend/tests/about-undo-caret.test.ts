@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { box, joinSteps, open, pick, picked, press, text, undo, type Spot } from './fake-editor.ts';
+import { box, composeHere, html, joinSteps, open, pick, picked, press, redo, text, undo, type Spot } from './fake-editor.ts';
 
 const UNDONE: [name: string, md: string, at: Spot, beside: number][] = [
   ['the only line', 'one two', [0, 7], 1],
@@ -45,6 +45,57 @@ test('a caret the undo leaves in a line, before the lines or beside a break with
     assert.deepEqual(picked(), [
       [-1, 1],
       [-1, 1]
+    ]);
+  }
+});
+
+const INSIDE: [name: string, md: string, from: Spot, to?: Spot][] = [
+  ['the middle of a line', 'one two', [0, 3]],
+  ['the middle of a word', 'one two', [0, 5]],
+  ['the middle of a bold line', '**one two**', [0, 3]],
+  ['the middle of a list line', '- one\n- two six\n\nend', [1, 3]],
+  ['the middle of a quote', '> one two', [0, 3]],
+  ['letters picked in a line', 'one two', [0, 2], [0, 5]],
+  ['a pick from one line into the next', 'one\n\ntwo', [0, 1], [1, 1]]
+];
+
+for (const [name, md, from, to = from] of INSIDE)
+  test(`undo of enter and letters over ${name} puts the caret or the pick back`, () => {
+    open(md);
+    const was = html();
+    pick(from, to);
+    press('insertParagraph');
+    const line = from[0] + 1;
+    pick([line, 0]);
+    press('insertText', 'x');
+    joinSteps();
+    press('insertText', 'y');
+    joinSteps();
+    for (let time = 0; time < 2; time += 1) {
+      undo([0, 0]);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [from, to]);
+      redo([line, 2]);
+      assert.deepEqual(picked(), [
+        [line, 2],
+        [line, 2]
+      ]);
+    }
+  });
+
+test('undo of enter and a composed word puts the caret back in the middle of the line', () => {
+  for (const steps of [['n', 'に', '日本'], ['n', '']]) {
+    open('one two');
+    pick([0, 3]);
+    press('insertParagraph');
+    pick([1, 0]);
+    composeHere(...steps);
+    joinSteps();
+    undo([0, 0], [0, 2]);
+    assert.equal(text(), 'one two');
+    assert.deepEqual(picked(), [
+      [0, 3],
+      [0, 3]
     ]);
   }
 });

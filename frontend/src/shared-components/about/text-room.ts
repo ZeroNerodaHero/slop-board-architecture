@@ -327,6 +327,11 @@ export function keepLook(root: HTMLElement) {
   if (looks.some(([command]) => broken || !document.queryCommandState(command))) window.getSelection()?.collapse(word, 0);
 }
 
+export function looksNew(root: HTMLElement): boolean {
+  const at = spotIn(root);
+  return at !== null && ARMED.some(([command, , tags, style]) => document.queryCommandState(command) !== (closest(at.startContainer, `${tags},[style*="${style}"]`, root) !== null));
+}
+
 export function markedLink(root: HTMLElement): HTMLElement | null {
   const at = spotIn(root)?.cloneRange();
   if (!at?.collapsed) return null;
