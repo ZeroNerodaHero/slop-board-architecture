@@ -1349,7 +1349,7 @@ lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid
 changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
 
-`async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: who made the channel, who made the server,
+`async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: refused with 409 when `?uid=` is not the uid the name has now. Who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does
 the server's last voice channel. For a voice channel the group's row is held first (`hold_keeps`), so two deletes sent at once take turns
 and the later one counts what is left. A text channel's delete holds only its own channel, so no one leaving, kicked or given a role waits for it. Its kept lines stay under its key, which no channel has then (docs/chat.md), and `deleted_channels` keeps that key (set_aside.rs `channel_deleted`). Its inbox rows go there too (notify.rs `drop_room`). The `unchannel` fact (`channel`, `uid`) goes to who saw the channel, read from the
@@ -1368,7 +1368,8 @@ a member's: a mute outlives a leave, so joining again finds the channel as it wa
 bell again. 204, also when it was not muted. 401 for nobody, 404 `no such channel`, also for one the login does not see.
 
 `async fn read_channel`: `PUT /api/groups/:group/channels/:channel/read`: the login has the channel on screen, so
-what was said in it is not news any more: its `chat` rows for the room are read, up to row `id` when the body names one. 204. A
+what was said in it is not news any more: its `chat` rows for the room are read, up to row `id` when the body names one. A `uid` in the body
+means the channel with that uid, whatever its name is now; one that is not in this group, or not seen by the login, reads nothing. 204. A
 `chat_read` fact tells the login's other devices when anything was still unread. A channel the
 login does not see is 204 too, and changes nothing.
 

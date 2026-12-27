@@ -1754,7 +1754,19 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     Ok(Json(view(now_about)))
 }
 
-async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
+pub(crate) const CHANNEL_CHANGED: &str = "that channel has changed";
+pub(crate) const CHANNEL_CHANGED_CODE: &str = "channel_changed";
+
+#[derive(Default, Deserialize)]
+struct Meant {
+    uid: Option<String>,
+}
+
+pub(crate) fn meant(uid: Option<&str>) -> Option<Uuid> {
+    uid.map(|uid| Uuid::parse_str(uid).unwrap_or_default())
+}
+
+async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Query(asked): Query<Meant>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
@@ -1766,6 +1778,9 @@ async fn delete_channel(State(s): State<AppState>, Path((group, channel)): Path<
     let Some((made_channel, home, uid, kind)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
+    if meant(asked.uid.as_deref()).is_some_and(|meant| meant != uid) {
+        return Err(ApiError::new(StatusCode::CONFLICT, CHANNEL_CHANGED).code(CHANNEL_CHANGED_CODE));
+    }
     if home {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "the home channel stays"));
     }
@@ -1881,14 +1896,27 @@ async fn unmute_channel(State(s): State<AppState>, Path((group, channel)): Path<
 #[derive(Deserialize)]
 struct ReadBody {
     id: i64,
+    #[serde(default)]
+    uid: Option<String>,
 }
 
 async fn read_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, body: Result<Option<Json<ReadBody>>, JsonRejection>) -> Result<StatusCode, ApiError> {
     let me = me.ok_or_else(not_logged_in)?;
-    let (server, channel) = channel_names(&group, &channel)?;
-    let upto = body?.map(|Json(body)| body.id);
+    let (server, mut channel) = channel_names(&group, &channel)?;
+    let admin = s.admins.iter().any(|a| a.id == me.id);
+    let body = body?.map(|Json(body)| body);
+    let upto = body.as_ref().map(|body| body.id);
+    let meant = meant(body.and_then(|body| body.uid).as_deref());
+    if let Some(uid) = meant {
+        let now: Option<String> = sqlx::query_scalar("SELECT name FROM channels WHERE uid = $1 AND server = $2").bind(uid).bind(&server).fetch_optional(&s.db).await?;
+        let Some(now) = now else { return Ok(StatusCode::NO_CONTENT) };
+        if now != channel && !may_see(&s.db, &server, &now, Some(me.id), admin).await? {
+            return Ok(StatusCode::NO_CONTENT);
+        }
+        channel = now;
+    }
     let room = notify::room_of(&server, &channel);
-    let changed = notify::channel_read(&s.db, me.id, s.admins.iter().any(|a| a.id == me.id), &room, upto).await?;
+    let changed = notify::channel_read(&s.db, me.id, admin, &room, meant, upto).await?;
     if changed || upto.is_some() {
         presence::publish_chat_read(&mut s.redis.clone(), &me.name, &room, upto).await;
     }
@@ -2279,7 +2307,7 @@ mod tests {
         let wait = std::time::Duration::from_millis(400);
         let mut held = pool.begin().await.unwrap();
         sqlx::query("SELECT 1 FROM channels WHERE server = $1 FOR UPDATE").bind(&group).execute(&mut *held).await.unwrap();
-        let cut = tokio::time::timeout(wait, delete_channel(State(s.clone()), Path((group.clone(), "extra".into())), me())).await.is_err();
+        let cut = tokio::time::timeout(wait, delete_channel(State(s.clone()), Path((group.clone(), "extra".into())), Query(Meant::default()), me())).await.is_err();
         held.commit().await.unwrap();
         let channel = told(&s, &group, "unchannel").await;
 
@@ -2360,7 +2388,7 @@ mod tests {
         }
 
         async fn deletes(&self, channel: &str) {
-            delete_channel(State(self.s.clone()), Path((self.group.clone(), channel.into())), self.me()).await.ok().unwrap();
+            delete_channel(State(self.s.clone()), Path((self.group.clone(), channel.into())), Query(Meant::default()), self.me()).await.ok().unwrap();
         }
 
         async fn renames(&self, from: &str, to: &str) {
@@ -2533,7 +2561,7 @@ mod tests {
         let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM notifications WHERE user_id = $1 ORDER BY id").bind(it.friend.id).fetch_all(&it.s.db).await.unwrap();
         let read = async |body: Option<i64>| {
             let place = Path((it.group.clone(), "memes".to_owned()));
-            let status = read_channel(State(it.s.clone()), place, Me(Some(it.friend.clone())), Ok(body.map(|id| Json(ReadBody { id })))).await.ok().unwrap();
+            let status = read_channel(State(it.s.clone()), place, Me(Some(it.friend.clone())), Ok(body.map(|id| Json(ReadBody { id, uid: None })))).await.ok().unwrap();
             assert_eq!(status, StatusCode::NO_CONTENT);
             sqlx::query_scalar::<_, i64>("SELECT id FROM notifications WHERE user_id = $1 AND read_at IS NULL ORDER BY id").bind(it.friend.id).fetch_all(&it.s.db).await.unwrap()
         };
@@ -2552,10 +2580,63 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_read_mark_and_a_delete_go_by_the_uid_when_the_name_moved() {
+        let it = Inbox::new("inm").await;
+        it.adds("side").await;
+        let uid_of = async |server: &str, channel: &str| notify::channel_uid(&it.s.db, (server, channel)).await.unwrap().unwrap().to_string();
+        let mine = uid_of(&it.group, "memes").await;
+        let away = format!("{}x", it.group);
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'INX', '#5865f2')").bind(&away).execute(&it.s.db).await.unwrap();
+        sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'memes')").bind(&away).execute(&it.s.db).await.unwrap();
+        let foreign = uid_of(&away, "memes").await;
+        it.says("side", "not looked at").await;
+        it.says("memes", "looked at").await;
+        it.renames("memes", "fresh").await;
+        it.renames("side", "memes").await;
+        let newest: i64 = sqlx::query_scalar("SELECT max(id) FROM notifications WHERE user_id = $1").bind(it.friend.id).fetch_one(&it.s.db).await.unwrap();
+        let read = async |uid: Option<&str>| {
+            let body = Json(ReadBody { id: newest, uid: uid.map(str::to_owned) });
+            let status = read_channel(State(it.s.clone()), Path((it.group.clone(), "memes".to_owned())), Me(Some(it.friend.clone())), Ok(Some(body))).await.ok().unwrap();
+            assert_eq!(status, StatusCode::NO_CONTENT);
+            sqlx::query_scalar::<_, String>("SELECT split_part(channel, '/', 2) FROM notifications WHERE user_id = $1 AND read_at IS NULL ORDER BY id").bind(it.friend.id).fetch_all(&it.s.db).await.unwrap()
+        };
+        let mut ears = crate::events::tests::Ears::of(&[&it.friend.name]).await;
+        ears.heard("chat_read").await;
+        let nobodys = [read(Some(&foreign)).await, read(Some("nonsense")).await];
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'few', '#5865f2') RETURNING id").bind(&it.group).fetch_one(&it.s.db).await.unwrap();
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'fresh', $2)").bind(&it.group).bind(role).execute(&it.s.db).await.unwrap();
+        let hidden = read(Some(&mine)).await;
+        let quiet = ears.heard("chat_read").await[0].len();
+        sqlx::query("DELETE FROM channel_roles WHERE role_id = $1").bind(role).execute(&it.s.db).await.unwrap();
+        let moved = read(Some(&mine)).await;
+        let by_name = read(None).await;
+
+        let delete = async |channel: &str, uid: Option<&str>| {
+            let asked = Query(Meant { uid: uid.map(str::to_owned) });
+            match delete_channel(State(it.s.clone()), Path((it.group.clone(), channel.to_owned())), asked, it.me()).await {
+                Ok(status) => (status, String::new()),
+                Err(e) => (e.status(), e.message().to_owned()),
+            }
+        };
+        let refused = [delete("memes", Some(&mine)).await, delete("memes", Some(&foreign)).await, delete("memes", Some("nonsense")).await];
+        let there: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE server = $1 AND name IN ('memes', 'fresh')").bind(&it.group).fetch_one(&it.s.db).await.unwrap();
+        let gone = (delete("fresh", Some(&mine)).await.0, delete("memes", None).await.0);
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&away).execute(&it.s.db).await.unwrap();
+        it.end().await;
+
+        let both = vec!["memes".to_owned(), "fresh".to_owned()];
+        assert_eq!((nobodys, hidden, quiet), ([both.clone(), both.clone()], both, 0));
+        assert_eq!((moved, by_name), (vec!["memes".to_owned()], vec![]));
+        assert_eq!(refused, [(); 3].map(|()| (StatusCode::CONFLICT, CHANNEL_CHANGED.to_owned())));
+        assert_eq!((there, gone), (2, (StatusCode::NO_CONTENT, StatusCode::NO_CONTENT)));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_deleted_channel_leaves_no_inbox_row_and_a_new_one_starts_clean() {
         let it = Inbox::new("inb").await;
         it.says("memes", "first").await;
-        notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), None).await.unwrap();
+        notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), None, None).await.unwrap();
         it.says("memes", "old words").await;
         it.says("general", "stays").await;
         assert_eq!(it.names("memes", &it.friend).await, vec![it.friend.id]);
@@ -2979,7 +3060,7 @@ mod tests {
             if round % 3 == 2 {
                 let it = it.clone();
                 going.push(tokio::spawn(async move {
-                    notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), Some(upto)).await.unwrap();
+                    notify::channel_read(&it.s.db, it.friend.id, false, &notify::room_of(&it.group, "memes"), None, Some(upto)).await.unwrap();
                 }));
             }
             for one in going {
@@ -3104,7 +3185,7 @@ mod tests {
                         let it = it.clone();
                         tokio::spawn(async move {
                             let room = notify::room_of(&it.group, "memes");
-                            if whole { notify::inbox_read(&it.s.db, it.friend.id, false, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room, None).await }.map(|_| ()).map_err(|e| e.to_string())
+                            if whole { notify::inbox_read(&it.s.db, it.friend.id, false, high).await } else { notify::channel_read(&it.s.db, it.friend.id, false, &room, None, None).await }.map(|_| ()).map_err(|e| e.to_string())
                         })
                     };
                     let goes = || {
@@ -3112,7 +3193,7 @@ mod tests {
                         tokio::spawn(async move {
                             let at = Path((it.group.clone(), "memes".to_owned()));
                             match way {
-                                "delete" => delete_channel(State(it.s.clone()), at, it.me()).await.map(|_| ()),
+                                "delete" => delete_channel(State(it.s.clone()), at, Query(Meant::default()), it.me()).await.map(|_| ()),
                                 _ => edit_channel(State(it.s.clone()), at, it.me(), Ok(Json(ChannelEdit { name: Some(format!("jokes{}", low)), about: None }))).await.map(|_| ()),
                             }
                             .map_err(|e| e.message().to_owned())
@@ -3320,7 +3401,7 @@ mod tests {
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
         let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5 }))).await.unwrap_err();
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
-        let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), me()).await.unwrap_err();
+        let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), Query(Meant::default()), me()).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::NOT_FOUND);
         sqlx::query("DELETE FROM users WHERE id = $1").bind(who).execute(&pool).await.unwrap();
     }

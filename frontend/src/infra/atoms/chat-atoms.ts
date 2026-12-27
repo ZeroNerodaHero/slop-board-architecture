@@ -1,6 +1,6 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
-import { api, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, statusOf, textInPieces } from '@/infra/api';
+import { api, channelChanged, type GroupBadge, type GroupLines, linesInTime, messageOf, type PinnedLine, statusOf, textInPieces } from '@/infra/api';
 import { askAgain } from '@/infra/ask-again';
 import { accountAtom, idOfThisLogin, mayRecover, meAtom, openAuthDialog, signOutIfGone, untilViewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
@@ -17,7 +17,7 @@ import type { ChatVideo } from '@/infra/chat-video';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
-import { channelOf, chatTopicOf, compareIds, isLineId, type RtFrame, type Subbed } from '@/infra/rt/wire';
+import { type Answer, type Ask, channelOf, chatTopicOf, compareIds, isLineId, type RtFrame, type Subbed } from '@/infra/rt/wire';
 import { store } from '@/infra/store';
 import { noticeVpn, VPN_WORDS } from '@/infra/vpn';
 import { whileHidden } from '@/infra/while-hidden';
@@ -208,12 +208,24 @@ type Wire = {
 } & Partial<ChatLine>;
 
 type Box = { text: string; reply: ChatLine | null } & Attached;
+interface ChannelBook {
+  uidOf: (server: string, channel: string) => string | undefined;
+  nameNow: (server: string, uid: string) => Promise<string | undefined>;
+}
+
+let book: ChannelBook | null = null;
+
+export function keepChannelBook(kept: ChannelBook) {
+  book = kept;
+}
+
 type InFlight = { key: string; sending: SendKey } & Omit<BoxedLine, 'key'> & Box;
 
 interface Pressed extends Marked {
   who: string;
   asking: boolean;
   channel: string;
+  uid?: string;
   turn: number;
   text: string;
   reply: ChatLine | null;
@@ -395,6 +407,7 @@ export class ChatRoom {
   private back: BoxedLine | null = null;
   private since = 0;
   private sealedOut = new Set<InFlight>();
+  private moving = new Set<InFlight>();
   private pressed: Pressed | null = null;
   private stillShown: (Marked & { text: string })[] = [];
   private carried: Pressed[] = [];
@@ -959,6 +972,7 @@ export class ChatRoom {
       who,
       asking: me === undefined,
       channel: this.channel,
+      uid: book?.uidOf(this.server, this.channel),
       turn: this.back?.turn ?? nextTurn(),
       text: box.text,
       reply: box.reply,
@@ -1122,15 +1136,17 @@ export class ChatRoom {
     if (video) say.video = video.id;
     if (audio) say.audio = audio.id;
     if (reply) say.reply = reply.id;
+    if (out.uid) say.uid = out.uid;
     const key = `pending-${++this.sent}`;
     const topic = this.placeOf(out.channel);
     rtPerfSay(key, undefined, topic);
     const sent = this.takeBox(key, out, box);
     const { sending } = sent;
-    const left = !this.rt;
+    let left = !this.rt;
     const release = out.topic;
     out.topic = null;
-    void rtAsk({ ...say, type: 'say', topic, key: sending.key, as: sent.who }).then((answer) => {
+    const ask = { ...say, type: 'say' as const, topic, key: sending.key, as: sent.who };
+    const answered = (answer: Answer) => {
       release?.();
       rtPerfAnswer(key, answer.type === 'ack');
       if (answer.type === 'ack') {
@@ -1152,6 +1168,12 @@ export class ChatRoom {
       if (lost) this.restore(lost, answer.error);
       if (sent.place !== this.placeOf(this.channel) && chatErrorAction(answer.error) === 'hang-up') this.showNotice(answer.error);
       else this.onError(answer.error, answer.wait, typeof this.me === 'string' ? this.me : null, sent);
+    };
+    void rtAsk(ask).then(async (answer) => {
+      if (!out.uid || !channelChanged(answer) || !(left || this.inFlight.includes(sent))) return answered(answer);
+      const after = await this.followSent(sent, ask, out.uid, answer);
+      left = after.left;
+      answered(after.answer);
     });
     if (left) return;
     const line: ChatLine = {
@@ -1175,6 +1197,25 @@ export class ChatRoom {
     store.set(this.pendingAtom, [...store.get(this.pendingAtom), line]);
     this.inFlight.push(sent);
     setTimeout(() => this.drawPending(key), HELD_BACK_MS);
+  }
+
+  private async followSent(sent: InFlight, ask: Ask, uid: string, refused: Answer): Promise<{ answer: Answer; left: boolean }> {
+    this.inFlight = this.inFlight.filter((one) => one !== sent);
+    this.moving.add(sent);
+    const release = acquireTopic(this.every);
+    try {
+      const name = await book?.nameNow(this.server, uid);
+      if (name) await this.opened();
+      const left = !this.rt || this.me !== sent.who;
+      this.moving.delete(sent);
+      if (left) this.dropPending(sent.key);
+      else this.inFlight.push(sent);
+      if (!name) return { answer: refused, left };
+      sent.place = this.placeOf(name);
+      return { answer: await rtAsk({ ...ask, topic: sent.place }), left };
+    } finally {
+      release();
+    }
   }
 
   private get every(): string {
@@ -2272,7 +2313,7 @@ export class ChatRoom {
     const [was, place] = [this.placeOf(from), this.placeOf(to)];
     moveFailed(was, place);
     store.set(this.waitsAtom, movedWait(store.get(this.waitsAtom), was, place));
-    for (const sent of [...this.inFlight, ...this.sealedOut]) if (sent.place === was) sent.place = place;
+    for (const sent of [...this.inFlight, ...this.sealedOut, ...this.moving]) if (sent.place === was) sent.place = place;
     for (const out of [...this.carried, ...this.parked, this.pressed]) if (out?.channel === from) out.channel = to;
     if (this.back?.place === was) {
       const key = takeKey(this.key, signOf(this.back.who, was, this.box()));

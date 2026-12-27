@@ -40,7 +40,7 @@ function answer(path, club) {
 
 async function open(browser, wide, from) {
   const context = await browser.newContext({ viewport: wide ? { width: 1280, height: 800 } : { width: 390, height: 844 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  const net = { waiting: [], sockets: [], club: roomOf() };
+  const net = { waiting: [], sockets: [], club: roomOf(), said: [] };
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -52,10 +52,18 @@ async function open(browser, wide, from) {
       const frame = JSON.parse(String(raw));
       if (frame.type === 'hello') ws.send(JSON.stringify({ type: 'ready', v: 1, beat: 25000 }));
       if (frame.type === 'sub') ws.send(JSON.stringify({ type: 'subbed', rev: frame.rev, topics: frame.topics, refused: [], evicted: [] }));
+      if (frame.type !== 'say') return;
+      const there = net.club.channels.find((one) => one.name === frame.topic.split('/')[1]);
+      if (!there || (frame.uid && frame.uid !== there.uid)) return ws.send(JSON.stringify({ type: 'nack', rid: frame.rid, error: 'that channel has changed', code: 'channel_changed' }));
+      net.said.push([there.uid, frame.text]);
+      const id = `${NOW + 1000 + net.said.length}-0`;
+      ws.send(JSON.stringify({ type: 'ack', rid: frame.rid, id }));
+      ws.send(JSON.stringify({ type: 'message', topic: `chat:club/${there.name}`, ...lineOf(there.name, there.uid, 1000 + net.said.length), id, from: 'ann', text: frame.text }));
     });
   });
   await context.route((url) => url.host !== new URL(BASE).host, (route) => route.fulfill({ status: 404, body: '' }));
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, async (route) => {
+    if (net.unread && new URL(route.request().url()).pathname === '/api/groups/club') await new Promise((go) => net.unread.push(go));
     const body = answer(new URL(route.request().url()).pathname, net.club);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
@@ -328,6 +336,24 @@ const CASES = {
       same(before.includes('half a message'), true, 'the message before');
       await stays(FRESH, away(...TAKEN))(at);
       same(await said(), before, 'the message after');
+    }
+  },
+  'a message sent before the group is read again, after the old name is taken': {
+    run: async (at) => {
+      at.net.unread = [];
+      await at.missed(...TAKEN);
+      await at.page.locator('#chat-text').click();
+      await at.page.keyboard.type('for the first one');
+      await at.page.keyboard.press('Enter');
+      await wait(300);
+      same([await at.path(), at.net.said], [OLD, []], 'before the group is read again');
+      const { unread } = at.net;
+      at.net.unread = null;
+      for (const go of unread) go();
+      await wait(1000);
+      const box = await at.page.locator('#chat-text').evaluate((one) => (one.value ?? one.textContent).trim());
+      const shown = await at.page.locator('#chat-lines').innerText();
+      same([await at.path(), at.net.said, box, shown.includes('for the first one')], [FRESH, [['uid-old', 'for the first one']], '', true], 'the message');
     }
   },
   'a channel hidden from you while the connection is gone': {

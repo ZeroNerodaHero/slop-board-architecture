@@ -282,6 +282,8 @@ enum In {
         reply: Option<String>,
         #[serde(default)]
         key: Option<String>,
+        #[serde(default)]
+        uid: Option<String>,
         #[serde(default, rename = "as")]
         wrote_as: Option<String>,
     },
@@ -623,6 +625,7 @@ fn code_of(error: &str) -> Option<&'static str> {
     match error {
         crate::vpn::WORDS => Some(crate::vpn::CODE),
         crate::auth::WRITER_CHANGED => Some(crate::auth::WRITER_CHANGED_CODE),
+        crate::groups::CHANNEL_CHANGED | NOT_JOINED => Some(crate::groups::CHANNEL_CHANGED_CODE),
         _ => None,
     }
 }
@@ -839,8 +842,8 @@ impl Conn {
                     self.apply(socket, sub).await?;
                 }
             }
-            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key, wrote_as }) => {
-                let answer = self.say(&topic, text, image, images, (video, audio), reply, key, wrote_as).await;
+            Ok(In::Say { rid, topic, text, image, images, video, audio, reply, key, uid, wrote_as }) => {
+                let answer = self.say((&topic, uid.as_deref()), text, image, images, (video, audio), reply, key, wrote_as).await;
                 self.answer(socket, &rid, answer).await?;
             }
             Ok(In::React { rid, topic, id, emoji, on, wrote_as }) => {
@@ -1133,7 +1136,7 @@ impl Conn {
     #[allow(clippy::too_many_arguments)]
     async fn say(
         &mut self,
-        topic: &str,
+        (topic, uid): (&str, Option<&str>),
         text: String,
         image: Option<String>,
         images: Vec<String>,
@@ -1156,7 +1159,7 @@ impl Conn {
         if self.vpn.check(&self.s, Some(who.user_id), &self.ip, chat::VPN_GROUP_ROUTE, Some(&r.server)).await.blocked() {
             return Err((crate::vpn::WORDS, None));
         }
-        let said = chat::accept_once(&self.s, &r.room, &r.server, who, chat::Say { text, images, video, audio, reply }, key.as_deref()).await.map_err(|why| why.parts())?;
+        let said = chat::accept_once(&self.s, &r.room, &r.server, who, chat::Say { text, images, video, audio, reply, meant: crate::groups::meant(uid) }, key.as_deref()).await.map_err(|why| why.parts())?;
         crate::ip_bans::seen(&self.s.db, &self.s.redis, who.user_id, &self.ip);
         Ok(said)
     }

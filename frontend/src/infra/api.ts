@@ -39,6 +39,10 @@ export class ApiError extends Error {
   }
 }
 
+export function channelChanged(data: unknown): boolean {
+  return !!data && typeof data === 'object' && 'code' in data && data.code === 'channel_changed';
+}
+
 export class CutShort extends ApiError {
   constructor(message: string) {
     super(message, CUT_SHORT);
@@ -965,7 +969,8 @@ export const api = {
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
   editChannel: (server: string, channel: string, edit: { name?: string; about?: string }) =>
     request<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
-  deleteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`),
+  deleteChannel: (server: string, channel: string, uid?: string) =>
+    request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
   setChannelCooldown: (server: string, channel: string, seconds: number) =>
     request<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds }),
   setChannelRoles: (server: string, channel: string, roles: string[]) =>
@@ -978,7 +983,8 @@ export const api = {
   unpinLine: (server: string, channel: string, id: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins/${encodeURIComponent(id)}`),
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
-  readChannel: (server: string, channel: string, id: number) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id }, { keepalive: true, untilSilent: true }),
+  readChannel: (server: string, channel: string, id: number, uid?: string) =>
+    request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id, uid }, { keepalive: true, untilSilent: true }),
   saveGroupName: (name: string, title: string) =>
     request<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
   setGroupBadge: (name: string, badge: string) =>

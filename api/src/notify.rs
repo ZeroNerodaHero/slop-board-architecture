@@ -874,7 +874,7 @@ async fn mention_targets(db: &PgPool, (server, channel): (&str, &str), actor: Uu
     sqlx::query_scalar(&sql).bind(names).bind(actor).bind(server).bind(channel).bind(admins).fetch_all(db).await
 }
 
-async fn channel_uid(db: &PgPool, (server, channel): (&str, &str)) -> Result<Option<Uuid>, sqlx::Error> {
+pub(crate) async fn channel_uid(db: &PgPool, (server, channel): (&str, &str)) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(server).bind(channel).fetch_optional(db).await
 }
 
@@ -980,10 +980,11 @@ fn seen_channel_sql(user: &str, admin: &str) -> String {
     )
 }
 
-pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &str, upto: Option<i64>) -> Result<bool, sqlx::Error> {
+pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &str, meant: Option<Uuid>, upto: Option<i64>) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "UPDATE notifications SET read_at = now() WHERE id IN (
             SELECT n.id FROM notifications n WHERE n.user_id = $1 AND n.kind IN ('chat', 'mention') AND n.channel = $2 AND n.read_at IS NULL AND n.id <= COALESCE($4, n.id) AND {}
+            AND ($5::uuid IS NULL OR EXISTS (SELECT 1 FROM channels c WHERE c.uid = $5 AND c.server || '/' || c.name = $2))
             ORDER BY n.id FOR NO KEY UPDATE OF n
          )",
         seen_channel_sql("$1", "$3")
@@ -993,6 +994,7 @@ pub(crate) async fn channel_read(db: &PgPool, reader: Uuid, admin: bool, room: &
         .bind(room)
         .bind(admin)
         .bind(upto)
+        .bind(meant)
         .execute(db)
         .await?;
     Ok(done.rows_affected() > 0)
@@ -1621,7 +1623,7 @@ mod tests {
         assert_eq!(admitted, vec![blind], "a site admin sees every channel");
         assert!(mention_targets(&pool, (&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
 
-        assert!(channel_read(&pool, sees, false, &room, None).await.unwrap(), "reading the channel reads its mention");
+        assert!(channel_read(&pool, sees, false, &room, None, None).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
         assert_eq!(item_ids(&pool, sees, false).await.len(), 1);
 
