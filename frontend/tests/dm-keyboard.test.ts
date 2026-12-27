@@ -52,8 +52,10 @@ test('a new call replacing an old one keeps focus on the card', () => {
 
 test('escape that hides a tooltip does not also close the dm window or sheet', () => {
   const tip = readFileSync(join(root, 'Tooltip.tsx'), 'utf8');
-  assert.doesNotMatch(tip, /preventDefault/);
-  assert.match(chat, /const tipShown = \(\) => !!document\.querySelector\('\[role="tooltip"\]:not\(#notifications-tip\)'\);/);
+  const escapes = tip.split("=== 'Escape'").slice(1);
+  assert.ok(escapes.length >= 2);
+  for (const after of escapes) assert.doesNotMatch(after.slice(0, 160), /preventDefault|stopPropagation/);
+  assert.match(chat, /const tipShown = \(\) => !!document\.querySelector\('\[role="tooltip"\]:not\(#notifications-tip\), \[data-reach\]'\);/);
   assert.match(chat, /held = tipShown\(\) \|\| closesFirst\('dm'\);/);
   assert.match(chat, /window\.addEventListener\('keydown', look, true\);/);
   assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\) && !held && !document\.querySelector\('dialog:modal'\)\) setLeaving\(true\);/);

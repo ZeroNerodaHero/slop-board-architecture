@@ -90,6 +90,9 @@ export default {
         'strip-wait': {
           from: { opacity: '0' }
         },
+        drain: {
+          to: { transform: 'scaleX(0)' }
+        },
         'feed-in': {
           '0%': { opacity: '0', transform: 'translateY(-100%)', backgroundColor: 'rgb(var(--increase) / 0.14)' },
           '25%': { opacity: '1', transform: 'none', backgroundColor: 'rgb(var(--increase) / 0.14)' }
@@ -106,6 +109,7 @@ export default {
         'attach-in': `attach-in 120ms ${EASE_OUT}`,
         'strip-in': `strip-in 200ms ${EASE_OUT}`,
         'strip-wait': 'strip-wait 150ms ease-out 300ms backwards',
+        drain: 'drain 1s linear both',
         'feed-in': `feed-in 900ms ${EASE_OUT}`
       }
     }

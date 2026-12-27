@@ -1,6 +1,7 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 
+import { watchAim } from '@/infra/aim';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
@@ -17,9 +18,10 @@ const TIP = `pointer-events-none fixed left-0 top-0 z-[70] whitespace-nowrap mot
 const TIP_DELAY_MS = 400;
 const TIP_SKIP_MS = 300;
 const CARD_LINGER_MS = 250;
+const AIM_MS = 60;
 const warm = { until: 0 };
 const typed = { last: false };
-const lone: { hide: (() => void) | null } = { hide: null };
+const lone: { hide: (() => void) | null; aiming: (() => boolean) | null } = { hide: null, aiming: null };
 
 if (typeof document !== 'undefined') {
   document.addEventListener(
@@ -48,6 +50,8 @@ interface TooltipProps {
   beside?: boolean;
   sides?: TooltipAt[];
   alone?: boolean;
+  reach?: string;
+  onHide?: () => void;
   children: ReactNode;
 }
 
@@ -74,7 +78,12 @@ function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
 }
 
-export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, children }: TooltipProps) {
+const behindDialog = (el: HTMLElement | null) => {
+  const dialog = document.querySelector('dialog:modal');
+  return !!dialog && !dialog.contains(el);
+};
+
+export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, reach, onHide, children }: TooltipProps) {
   const at = asked ?? 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
@@ -89,33 +98,65 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
   const body = !shown || !host ? null : typeof content === 'function' ? anchor && content(anchor) : content;
   const drawn = !!body;
   const wait = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const backing = useRef(false);
+  const hidden = useRef(onHide);
+  const stays = beside || reach !== undefined;
 
   const hold = () => {
     if (wait.current) clearTimeout(wait.current);
     wait.current = null;
   };
 
+  const after = (ms: number, run: () => void) => {
+    wait.current = setTimeout(() => {
+      if (lone.aiming?.()) {
+        after(AIM_MS, run);
+        return;
+      }
+      wait.current = null;
+      run();
+    }, ms);
+  };
+
   const later = (show: () => void) => {
     hold();
-    if (performance.now() < warm.until) {
-      setPassing(true);
+    const quick = performance.now() < warm.until || lone.aiming !== null;
+    const run = () => {
+      setPassing(quick);
       show();
-      return;
-    }
-    wait.current = setTimeout(() => {
-      wait.current = null;
-      setPassing(false);
-      show();
-    }, TIP_DELAY_MS);
+    };
+    if (quick && lone.aiming === null) run();
+    else after(quick ? AIM_MS : TIP_DELAY_MS, run);
   };
 
   const linger = () => {
     hold();
     warm.until = performance.now() + TIP_SKIP_MS;
-    wait.current = setTimeout(() => {
-      wait.current = null;
-      setHover(false);
-    }, CARD_LINGER_MS);
+    after(CARD_LINGER_MS, () => setHover(false));
+  };
+
+  const back = () => {
+    const from = wrapper.current?.querySelector<HTMLElement>('a, button');
+    if (!from) return;
+    backing.current = true;
+    from.focus({ preventScroll: true });
+    backing.current = false;
+  };
+
+  const inTip = (at: EventTarget | null) => at instanceof Node && !!tip.current?.contains(at);
+
+  const enter = (e: ReactKeyboardEvent<HTMLElement>) => {
+    const from = e.currentTarget;
+    flushSync(() => {
+      setHost(hostOf(from));
+      setAnchor(from);
+      setFocus(true);
+    });
+    const to = tip.current?.querySelector<HTMLElement>('button');
+    if (!to) return;
+    e.preventDefault();
+    hold();
+    to.focus({ preventScroll: true });
   };
 
   useEffect(
@@ -126,8 +167,14 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
   );
 
   useLayoutEffect(() => {
-    if (open && wrapper.current) setHost(hostOf(wrapper.current));
+    if (!open || !wrapper.current) return;
+    setHost(hostOf(wrapper.current));
+    setAnchor(wrapper.current);
   }, [open]);
+
+  useEffect(() => {
+    hidden.current = onHide;
+  }, [onHide]);
 
   useEffect(() => {
     if (!shown) return;
@@ -140,20 +187,28 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
     if (!shown || !alone) return;
     const hide = () => {
       hold();
+      if (inTip(document.activeElement)) back();
       setHover(false);
       setFocus(false);
+      hidden.current?.();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e)) hide();
+      if (e.key === 'Escape' && !shouldIgnore(e) && !(reach !== undefined && behindDialog(tip.current))) hide();
     };
     lone.hide?.();
     lone.hide = hide;
+    const aim = reach === undefined ? null : watchAim(() => tip.current);
+    lone.aiming = aim && aim.aiming;
     document.addEventListener('keydown', onKey, true);
     return () => {
-      if (lone.hide === hide) lone.hide = null;
+      aim?.stop();
+      if (lone.hide === hide) {
+        lone.hide = null;
+        lone.aiming = null;
+      }
       document.removeEventListener('keydown', onKey, true);
     };
-  }, [shown, alone]);
+  }, [shown, alone, reach]);
 
   useEffect(() => {
     press.current = pressed;
@@ -244,7 +299,8 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
     <>
       <span
         ref={wrapper}
-        className="contents"
+        data-shown={drawn ? '' : undefined}
+        className={cn('contents', reach !== undefined && 'group/tip')}
         onPointerEnter={(e) => {
           if (e.pointerType === 'touch' || press.current !== 'idle') return;
           setHost(hostOf(e.currentTarget));
@@ -264,7 +320,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         }
         onPointerLeave={() => {
           hold();
-          if (beside && shown) {
+          if (stays && shown) {
             linger();
             return;
           }
@@ -272,13 +328,15 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
           setHover(false);
         }}
         onFocus={(e) => {
+          if (backing.current) return;
           setHost(hostOf(e.currentTarget));
           setAnchor(e.currentTarget);
           if (typed.last && e.target instanceof Element && e.target.matches(':focus-visible')) later(() => setFocus(true));
           else setFocus(false);
         }}
-        onBlur={() => {
+        onBlur={(e) => {
           hold();
+          if (inTip(e.relatedTarget)) return;
           setFocus(false);
         }}
         onKeyDown={(e) => {
@@ -287,6 +345,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
             setHover(false);
             setFocus(false);
           }
+          if (reach !== undefined && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowDown' || e.key === 'Tab')) enter(e);
         }}
       >
         {children}
@@ -297,10 +356,36 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
           <span
             ref={tip}
             id={id}
-            role="tooltip"
-            onPointerEnter={beside ? hold : undefined}
-            onPointerLeave={beside ? linger : undefined}
-            className={cn(TIP, beside && 'pointer-events-auto', sides && passing && 'motion-safe:transition-none', className)}
+            role={reach === undefined ? 'tooltip' : 'group'}
+            data-reach={reach === undefined ? undefined : ''}
+            aria-label={reach}
+            onPointerEnter={stays ? hold : undefined}
+            onPointerLeave={stays ? linger : undefined}
+            onFocus={
+              reach === undefined
+                ? undefined
+                : (e) => {
+                    if (e.target.matches(':focus-visible')) setFocus(true);
+                  }
+            }
+            onBlur={
+              reach === undefined
+                ? undefined
+                : (e) => {
+                    if (inTip(e.relatedTarget) || wrapper.current?.contains(e.relatedTarget) || !document.hasFocus() || behindDialog(tip.current)) return;
+                    setFocus(false);
+                  }
+            }
+            onKeyDown={
+              reach === undefined
+                ? undefined
+                : (e) => {
+                    if (e.key !== 'Tab' && e.key !== 'ArrowUp') return;
+                    if (e.key === 'ArrowUp' || e.shiftKey) e.preventDefault();
+                    back();
+                  }
+            }
+            className={cn(TIP, stays && 'pointer-events-auto', sides && passing && 'motion-safe:transition-none', className)}
           >
             {body}
           </span>,

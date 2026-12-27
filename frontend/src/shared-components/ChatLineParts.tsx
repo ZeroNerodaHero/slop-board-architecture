@@ -14,6 +14,7 @@ export function useLongPress<T extends HTMLElement = HTMLParagraphElement>() {
   const line = useRef<T | null>(null);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const opened = useRef(0);
+  const holding = useRef(false);
   const cancel = () => {
     if (press.current) clearTimeout(press.current.timer);
     press.current = null;
@@ -31,11 +32,13 @@ export function useLongPress<T extends HTMLElement = HTMLParagraphElement>() {
   useEffect(() => cancel, []);
   return {
     open,
+    close: () => setOpen(false),
     ref: line,
     handlers: {
       onPointerDown: (e: ReactPointerEvent<T>) => {
         if (e.pointerType !== 'touch') return;
         cancel();
+        holding.current = false;
         const { clientX: x, clientY: y } = e;
         press.current = {
           x,
@@ -43,6 +46,7 @@ export function useLongPress<T extends HTMLElement = HTMLParagraphElement>() {
           timer: setTimeout(() => {
             press.current = null;
             opened.current = Date.now();
+            holding.current = true;
             closeOpenBar?.();
             closeOpenBar = () => setOpen(false);
             setOpen(true);
@@ -53,7 +57,11 @@ export function useLongPress<T extends HTMLElement = HTMLParagraphElement>() {
         const p = press.current;
         if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > PRESS_SLOP_PX) cancel();
       },
-      onPointerUp: cancel,
+      onPointerUp: () => {
+        if (holding.current) opened.current = Date.now();
+        holding.current = false;
+        cancel();
+      },
       onClickCapture: (e: ReactMouseEvent<T>) => {
         if (Date.now() - opened.current > GHOST_CLICK_MS) return;
         opened.current = 0;

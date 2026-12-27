@@ -153,8 +153,7 @@ const look = (page) =>
       empty: list?.querySelectorAll('[data-empty]').length ?? 0,
       roll: list && [list.parentElement.scrollHeight - list.parentElement.clientHeight, list.parentElement.offsetWidth - list.parentElement.clientWidth, list.parentElement.scrollTop],
       tiles: [...(list?.querySelectorAll(':scope > li:not([data-empty])') ?? [])].map((tile) => {
-        const own = tile.querySelector('[data-star]');
-        return { slug: tile.querySelector('a').getAttribute('href').split('/').at(-1), box: box(tile.querySelector('a')), star: box(own), on: own.getAttribute('aria-pressed') === 'true', seen: Number(getComputedStyle(own).opacity), unread: tile.querySelector('[data-unread]')?.dataset.unread ?? null, badge: box(tile.querySelector('[data-unread]')) };
+        return { slug: tile.querySelector('a').getAttribute('href').split('/').at(-1), box: box(tile.querySelector('a')), buttons: tile.querySelectorAll('button').length, edge: tile.querySelector('[data-edge]')?.dataset.edge === 'on', gone: !!tile.querySelector('[data-drain]'), unread: tile.querySelector('[data-unread]')?.dataset.unread ?? null, badge: box(tile.querySelector('[data-unread]')) };
       }),
       star: box(star),
       ring: star && getComputedStyle(star).outlineStyle !== 'none',
@@ -180,6 +179,34 @@ const until = async (page, good, what) => {
 };
 const slugs = ({ tiles }) => tiles.map(({ slug }) => slug).join(' ');
 const near = (a, b, by = 1) => Math.abs(a - b) <= by;
+const apart = (a, b) => a.left >= b.right - 0.5 || a.right <= b.left + 0.5 || a.top >= b.bottom - 0.5 || a.bottom <= b.top + 0.5;
+const same = (a, b) => ['left', 'top', 'right', 'bottom'].every((side) => near(a[side], b[side], 0.5));
+const over = (page, { box }) => page.mouse.move(box.left + 12, box.bottom - 9);
+const slide = async (page, from, to) => {
+  const [x, y] = [from.left + 12, from.bottom - 9];
+  const [dx, dy] = [(to.left + to.right) / 2 - x, (to.top + to.bottom) / 2 - y];
+  for (let i = 1; i <= 24; i++) {
+    await page.mouse.move(x + (dx * i) / 24, y + (dy * i) / 24);
+    await wait(12);
+  }
+};
+const rowOf = (page) =>
+  page.evaluate(() => {
+    const row = document.querySelector('[data-reach] [data-favorite-row]');
+    const card = row?.closest('[data-reach]');
+    if (!row || getComputedStyle(card).visibility !== 'visible') return null;
+    return { words: row.textContent, name: row.getAttribute('aria-label'), hovered: row.matches(':hover'), box: row.getBoundingClientRect().toJSON(), card: card.getBoundingClientRect().toJSON() };
+  });
+const rowWhen = async (page, good, what) => {
+  let now;
+  for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
+    now = await rowOf(page);
+    try {
+      if (good(now)) return now;
+    } catch {}
+  }
+  throw new Error(`${what}: ${JSON.stringify(now)}`);
+};
 const shoot = async (page, name) => {
   if (!SHOTS) return;
   await wait(400);
@@ -214,8 +241,6 @@ const TESTS = {
       expect(before.tiles.every(({ box }, i) => near(box.left, after.tiles[i].box.left, 0.5) && near(box.top, after.tiles[i].box.top, 0.5) && near(box.width, after.tiles[i].box.width, 0.5)), `${shape}: the tiles have other places`);
       expect(slugs(after) === many(12, (i) => `t${20 + i}`).join(' '), `last starred first: ${slugs(after)}`);
       expect(after.tiles[1].unread === '3' && after.tiles.filter(({ unread }) => unread).length === 1, 'new posts are counted on one tile');
-      const { star, badge } = after.tiles[1];
-      expect(badge.top >= star.bottom - 0.5 || badge.right <= star.left, `${shape}: the count is under the star`);
       expect(after.roll[0] > 20 && after.roll[1] === 0, `${shape}: scrolls without a bar: ${after.roll}`);
       await shoot(page, `${engine}-home-favorites-${shape}`);
       await page.reload();
@@ -230,7 +255,7 @@ const TESTS = {
     const page = await visit(await start(browser, world({ kept: opened(10) })));
     const now = await until(page, ({ tiles }) => tiles.length === 10, 'tiles');
     await page.locator('#home-recent-list a').nth(4).hover();
-    const tip = page.getByRole('tooltip');
+    const tip = page.locator('[data-reach]');
     await tip.waitFor();
     await page.mouse.move((now.favorites.left + now.favorites.right) / 2, (now.favorites.top + now.favorites.bottom) / 2);
     await tip.waitFor({ state: 'detached', timeout: 1000 });
@@ -245,7 +270,7 @@ const TESTS = {
     const now = await until(page, ({ tiles }) => tiles.length === 14, 'the favorites');
     await wait(500);
     const before = state.asked.length;
-    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]')].map((part) => part.textContent).join('') : tip.textContent, pictures: tip.querySelectorAll('[data-picture]').length, box: tip.getBoundingClientRect().toJSON() })));
+    const tips = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip], [data-reach]')].filter((tip) => getComputedStyle(tip).visibility === 'visible').map((tip) => ({ words: tip.querySelector('[data-preview]') ? [...tip.querySelectorAll('[data-part]:not([data-part=action])')].map((part) => part.textContent).join('') : tip.textContent, pictures: tip.querySelectorAll('[data-picture]').length, box: tip.getBoundingClientRect().toJSON() })));
     const one = async (good, what) => {
       let seen;
       for (const end = Date.now() + 6000; Date.now() < end; await wait(40)) {
@@ -254,9 +279,10 @@ const TESTS = {
       }
       throw new Error(`${what}: ${JSON.stringify(seen)}`);
     };
-    const apart = (a, b) => a.left >= b.right - 0.5 || a.right <= b.left + 0.5 || a.top >= b.bottom - 0.5 || a.bottom <= b.top + 0.5;
     for (const i of [0, 1, 4, 5, 9]) {
       const { box } = now.tiles[i];
+      await page.mouse.move(1000, 6);
+      await one((seen) => seen.length === 0, 'no card with the mouse away');
       await page.mouse.move(box.left + 10, box.bottom - 8);
       const text = i === 1 ? 'no title here' : `${state.watches[i].subject}${words.trim()}`;
       const card = await one((seen) => seen.length === 1 && seen[0].words === text, `the card of favorite ${i}`);
@@ -264,9 +290,6 @@ const TESTS = {
       expect([box, now.recent, now.favorites].every((other) => apart(card.box, other)), `card ${i} covers its tile or a tab: ${JSON.stringify([card.box, box])}`);
       if (i === 0) await shoot(page, `${engine}-home-favorites-preview`);
     }
-    const { star } = now.tiles[9];
-    await page.mouse.move((star.left + star.right) / 2, (star.top + star.bottom) / 2);
-    await one((seen) => seen.length === 1 && seen[0].words === 'unfavorite', 'only the word of the star');
     const asked = state.asked.slice(before).filter((ask) => !/ \/api\/(groups\/trending|anon-requests)$/.test(ask));
     expect(asked.every((ask) => /^GET \/api\/chat-images\/pic\d+\?thumb=320$/.test(ask)) && new Set(asked).size === asked.length, `a hover asked for ${asked}`);
     await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
@@ -276,7 +299,9 @@ const TESTS = {
     await page.mouse.move(1000, 6);
     await page.locator('#home-recent-title').click();
     await until(page, ({ tiles }) => tiles.length === 3, 'recent');
-    await page.locator('#home-threads [data-star]').nth(1).click();
+    await page.locator('#home-recent-list a').nth(1).hover();
+    await page.locator('[data-favorite-row]').click();
+    await park(page);
     await page.locator('#home-favorites-title').click();
     await until(page, ({ tiles }) => tiles.length === 15, 'one more favorite');
     await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
@@ -288,136 +313,204 @@ const TESTS = {
     await page.mouse.move(now.tiles[0].box.left + 10, now.tiles[0].box.bottom - 8);
     await one((seen) => seen.length === 1 && seen[0].words === `${state.kept[1].subject}${state.kept[1].text}`, 'the card when the list cannot be read');
   },
-  async starOnTiles(browser, engine) {
+  async rowInTheCard(browser, engine) {
     const state = world({ kept: opened(8) });
-    const page = await visit(await start(browser, state));
-    await page.mouse.move(1000, 6);
+    const page = await visit(await start(browser, state, { shape: 'bubble', scale: SHOTS ? 2 : 1 }));
     const rest = await until(page, ({ tiles }) => tiles.length === 8, 'tiles');
-    expect(rest.tiles.every(({ seen, on }) => seen === 0 && !on), 'no star without the pointer');
-    const star = (i) => page.locator('#home-threads [data-star]').nth(i);
-    await page.locator('#home-recent-list a').nth(2).hover();
-    await until(page, ({ tiles }) => tiles[2].seen === 1 && tiles[3].seen === 0, 'a star under the pointer');
-    await star(2).click();
-    await until(page, ({ tiles }) => tiles[2].on, 'it is a favorite');
-    await page.mouse.move(1000, 6);
-    await wait(200);
-    const stays = await look(page);
-    expect(stays.tiles[2].seen === 1 && stays.tiles[0].seen === 0 && page.url() === `${BASE}/`, 'the star of a favorite stays, and no thread opened');
-    const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
-    await star(4).focus();
-    await page.keyboard.press(tab);
-    const reached = await until(page, ({ tiles }) => tiles[5].seen === 1, 'a star at keyboard focus');
-    expect(reached.focus === 't5' && (await page.evaluate(() => document.activeElement.tagName)) === 'A', `tab goes to the picture: ${reached.focus}`);
-    await page.keyboard.press(tab);
-    await page.keyboard.press('Enter');
-    await until(page, ({ tiles }) => tiles[5].on, 'the keyboard stars');
-    expect(writes(state) === `PUT ${placeOf(state.kept[2])}, PUT ${placeOf(state.kept[5])}`, writes(state));
-    await page.locator('#home-favorites-title').click();
-    await page.mouse.move(1000, 6);
-    const kept = await until(page, ({ tiles }) => tiles.length === 2 && tiles.every(({ seen }) => seen === 0), 'both are favorites, with no star at rest');
-    await page.locator('#home-favorites-list a').nth(1).hover();
-    await until(page, ({ tiles }) => tiles[1].seen === 1 && tiles[0].seen === 0, 'a star under the pointer in the favorites');
-    await shoot(page, `${engine}-favorites-hover`);
-    await page.mouse.move(1000, 6);
-    expect(slugs(kept) === 't5 t2' && kept.empty === 8, `${slugs(kept)} and ${kept.empty} empty tiles`);
-    await star(0).focus();
-    await page.keyboard.press('Enter');
-    await until(page, (now) => slugs(now) === 't2' && now.focus === 't2', 'the focus goes to the next star');
-    await page.keyboard.press('Enter');
-    await until(page, ({ none, focus }) => none === 'star a thread to keep it here' && focus === 'home-favorites-title', 'none is left');
+    expect(rest.tiles.every(({ buttons, edge }) => buttons === 0 && !edge), 'nothing to press on a tile');
+    await over(page, rest.tiles[2]);
+    const first = await rowWhen(page, ({ words }) => words === 'add to favorites', 'the row of a thread that is no favorite');
+    expect([rest.recent, rest.favorites, rest.tiles[2].box].every((other) => apart(first.card, other)), 'the card covers a tab or its tile');
+    await slide(page, rest.tiles[2].box, first.box);
+    expect((await rowOf(page))?.name === 'add to favorites', 'the card closed on the way to the row');
+    await page.mouse.down();
+    await page.mouse.up();
+    const added = await rowWhen(page, ({ words }) => words === 'added· undo', 'it says so in place');
+    expect(same(added.box, first.box) && same(added.card, first.card) && added.name === 'undo', `the row moved: ${JSON.stringify([first, added])}`);
+    expect((await until(page, ({ tiles }) => tiles[2].edge, 'the edge of a favorite')).tiles.filter(({ edge }) => edge).length === 1 && page.url() === `${BASE}/`, 'one edge, and no thread opened');
+    await shoot(page, `${engine}-added`);
+    await page.mouse.down();
+    await page.mouse.up();
+    await rowWhen(page, ({ words }) => words === 'add to favorites', 'undo');
+    await until(page, ({ tiles }) => !tiles[2].edge, 'no edge');
+    await page.mouse.down();
+    await page.mouse.up();
+    await rowWhen(page, ({ words }) => words === 'added· undo', 'added again');
+    await park(page);
+    await rowWhen(page, (row) => !row, 'the card closes when the mouse leaves');
+    await wait(3300);
+    const after = await until(page, ({ tiles }) => tiles[2].edge, 'the edge stays');
+    expect(after.tiles.every(({ box }, i) => same(box, rest.tiles[i].box)), 'a tile moved');
+    await over(page, after.tiles[2]);
+    await rowWhen(page, ({ words, name }) => words === 'in favorites· remove' && name === 'remove from favorites', 'the row of a favorite');
+    const place = placeOf(state.kept[2]);
+    expect(writes(state) === `PUT ${place}, DELETE ${place}, PUT ${place}`, writes(state));
   },
-  async onlyTheStar(browser, engine) {
-    for (const [shape, scheme, height] of [['block', 'dark', 900], ['bubble', 'light', 900], ['soft', 'dark', 640]]) {
-      const state = world({ kept: opened(8) });
-      state.watches = [{ ...state.kept[1], at: NOW, unread: 0 }];
-      const page = await visit(await start(browser, state, { shape, scheme, height, scale: SHOTS ? 2 : 1 }));
-      await until(page, ({ tiles }) => tiles.length === 8 && tiles[1].on, 'one favorite among the recent threads');
-      const star = (i) => page.locator('#home-threads [data-star]').nth(i);
-      const drawn = async (i) => {
-        await wait(250);
-        return star(i).evaluate((el) => {
-          const clear = (color) => color === 'transparent' || /[,/] ?0\)$/.test(color);
-          const own = getComputedStyle(el);
-          const icon = getComputedStyle(el.querySelector('svg'));
-          const at = el.getBoundingClientRect();
-          return {
-            around: !clear(own.backgroundColor) || !clear(own.borderTopColor) || (own.outlineStyle !== 'none' && !clear(own.outlineColor)) || own.boxShadow !== 'none',
-            look: `${own.color} ${own.filter}`,
-            edge: icon.stroke !== 'none' && !clear(icon.stroke),
-            seen: own.opacity === '1',
-            at: [at.left, at.top, at.width, at.height].join()
-          };
-        });
-      };
-      for (const i of [1, 2]) {
-        const rest = await drawn(i);
-        expect(rest.seen === (i === 1) && !rest.around && rest.edge, `${shape}: star ${i} at rest: ${JSON.stringify(rest)}`);
-        const { box } = (await look(page)).tiles[i];
-        await page.mouse.move(box.left + 10, box.bottom - 8);
-        const tile = await drawn(i);
-        expect(tile.seen && !tile.around && tile.at === rest.at, `${shape}: star ${i} with the mouse on the tile: ${JSON.stringify([rest, tile])}`);
-        await star(i).hover();
-        const own = await drawn(i);
-        expect(own.seen && !own.around && own.at === rest.at && own.look !== tile.look, `${shape}: star ${i} with the mouse on it: ${JSON.stringify([tile, own])}`);
-        await shoot(page, `${engine}-star-${i}-${shape}`);
-        await park(page);
+  async takenOff(browser, engine) {
+    const state = world({ watches: starred(20, 12, (i) => [3, 0, 120][i] ?? 0) });
+    const page = await visit(await start(browser, state, { tab: 'favorites', shape: 'bubble', scale: SHOTS ? 2 : 1 }));
+    const rest = await until(page, ({ tiles }) => tiles.length === 12, 'the favorites');
+    const stand = (now) => now.tiles.every(({ slug, box }) => same(box, rest.tiles.find((one) => one.slug === slug).box));
+    await over(page, rest.tiles[2]);
+    const row = await rowWhen(page, ({ words }) => words === 'in favorites· remove', 'the row of a favorite');
+    await slide(page, rest.tiles[2].box, row.box);
+    const press = async () => {
+      await page.mouse.down();
+      await page.mouse.up();
+    };
+    await press();
+    const removed = await rowWhen(page, ({ words }) => words === 'removed· undo', 'it says so in place');
+    expect(same(removed.box, row.box), 'the row moved');
+    const gone = await until(page, ({ tiles }) => tiles[2].gone, 'the tile waits');
+    expect(gone.tiles.length === 12 && stand(gone) && gone.tiles[2].unread === '120', 'the tile keeps its place and its number');
+    await shoot(page, `${engine}-removed`);
+    await wait(5600);
+    expect((await rowOf(page))?.words === 'removed· undo' && (await look(page)).tiles.length === 12, 'the time stands still under the mouse');
+    await press();
+    await rowWhen(page, ({ words }) => words === 'in favorites· remove', 'undo');
+    const back = await look(page);
+    expect(slugs(back) === slugs(rest) && back.tiles[2].unread === '120' && !back.tiles[2].gone && stand(back), 'as before');
+    await press();
+    await rowWhen(page, ({ words }) => words === 'removed· undo', 'off again');
+    await park(page);
+    await wait(3000);
+    expect((await look(page)).tiles[2].gone, 'it waits five seconds');
+    const left = await until(page, ({ tiles }) => tiles.length === 11, 'it leaves');
+    expect(stand(left) && left.empty === rest.empty + 1, 'the others stay where they are');
+    await page.locator('#home-recent-title').click();
+    await page.locator('#home-favorites-title').click();
+    const closed = await until(page, ({ tiles }) => tiles.length === 11, 'the favorites again');
+    expect(same(closed.tiles[2].box, rest.tiles[2].box), 'the row of tiles closes when the tab is shown again');
+  },
+  async withTheKeyboard(browser, engine) {
+    const state = world({ watches: starred(20, 4, () => 2) });
+    const page = await visit(await start(browser, state, { tab: 'favorites', shape: 'bubble', scale: SHOTS ? 2 : 1 }));
+    await until(page, ({ tiles }) => tiles.length === 4, 'the favorites');
+    const at = () => page.evaluate(() => (document.activeElement.matches('[data-favorite-row]') ? `row ${document.activeElement.getAttribute('aria-label')}` : (document.activeElement.getAttribute('href')?.split('/').at(-1) ?? document.activeElement.id)));
+    const is = async (what) => {
+      const now = await at();
+      expect(now === what, `the focus is on "${now}", not on "${what}"`);
+    };
+    await page.locator('#home-favorites-title').focus();
+    await page.keyboard.press('Tab');
+    await is('t20');
+    await rowWhen(page, ({ words }) => words === 'in favorites· remove↓', 'the card at keyboard focus');
+    await page.keyboard.press('ArrowDown');
+    await is('row remove from favorites');
+    await wait(300);
+    await shoot(page, `${engine}-row-focus`);
+    await page.keyboard.press('Escape');
+    await is('t20');
+    await wait(700);
+    expect(!(await rowOf(page)), 'escape closes the card, and it stays closed');
+    await page.keyboard.press('Tab');
+    await is('row remove from favorites');
+    await page.keyboard.press('Shift+Tab');
+    await is('t20');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await is('t21');
+    await page.keyboard.press('Tab');
+    await is('row remove from favorites');
+    await page.keyboard.press('Enter');
+    await rowWhen(page, ({ words }) => words === 'removed· undo', 'the keyboard takes it off');
+    await is('row undo');
+    await wait(5400);
+    await is('row undo');
+    await page.keyboard.press('Space');
+    await is('row remove from favorites');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await is('t22');
+    const left = await until(page, ({ tiles }) => tiles.length === 3, 'it leaves');
+    expect(left.focus === 't22' && slugs(left) === 't20 t22 t23', `${left.focus} ${slugs(left)}`);
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/t22');
+  },
+  async onTheWayToTheRow(browser) {
+    for (const [width, height, count] of [[1440, 900, 10], [1280, 720, 10], [1280, 620, 10], [800, 560, 6]]) {
+      const page = await visit(await start(browser, world({ watches: starred(20, count) }), { tab: 'favorites', width, height }));
+      const now = await until(page, ({ tiles }) => tiles.length === count, 'the favorites');
+      for (const [i, one] of now.tiles.entries()) {
+        await page.mouse.move(width * 0.7, 6);
+        await rowWhen(page, (row) => !row, `${width}x${height}: no card with the mouse away`);
+        await over(page, one);
+        const row = await rowWhen(page, (seen) => seen, `${width}x${height}: the card of ${one.slug}`);
+        expect(row.box.bottom <= height && [now.recent, now.favorites, one.box].every((other) => apart(row.card, other)), `${width}x${height}: card ${i} is cut or covers something: ${JSON.stringify(row)}`);
+        const shown = await page.locator('[data-reach]').textContent();
+        await slide(page, one.box, row.box);
+        await wait(200);
+        const there = await page.locator('[data-reach]').textContent({ timeout: 200 }).catch(() => null);
+        expect(there === shown && (await rowOf(page)).hovered, `${width}x${height}: on the way from tile ${i} the card became ${there}`);
       }
-      await star(1).focus();
-      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
-      await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab');
-      const reached = await drawn(2);
-      expect(reached.seen && reached.around && (await star(2).evaluate((el) => el === document.activeElement)), `${shape}: a ring for the keyboard: ${JSON.stringify(reached)}`);
       await page.context().close();
     }
   },
-  async noStarLeft(browser, engine) {
-    const state = world({ kept: opened(6), watches: starred(20, 4) });
-    const page = await visit(await start(browser, state));
-    await until(page, ({ tiles }) => tiles.length === 6, 'tiles');
-    const star = (i) => page.locator('#home-threads [data-star]').nth(i);
-    const away = async (what) => {
-      await page.mouse.move(1000, 6);
-      await wait(250);
-      const now = await look(page);
-      expect(now.tiles.every(({ seen }) => seen === 0), `${what}: a star stays on ${now.tiles.filter(({ seen }) => seen).map(({ slug }) => slug)}`);
-      expect(!now.tiles.some(({ slug }) => slug === now.focus), `${what}: the focus is on ${now.focus}`);
-    };
-    await page.locator('#home-recent-list a').nth(1).hover();
-    await star(1).click();
-    await until(page, ({ tiles }) => tiles[1].on, 'on with the mouse');
-    await star(1).click();
-    await until(page, ({ tiles }) => !tiles[1].on, 'off with the mouse');
-    await away('recent, on and off');
-    await page.locator('#home-favorites-title').click();
-    await until(page, ({ tiles }) => tiles.length === 4, 'the favorites');
-    await page.locator('#home-favorites-list a').nth(1).hover();
-    await star(1).click();
-    await until(page, (now) => slugs(now) === 't20 t22 t23', 'one taken off with the mouse');
-    await away('favorites, one taken off');
-    await page.locator('#home-favorites-list a').nth(0).hover();
-    await star(0).hover();
-    await page.mouse.down();
-    await page.mouse.move(1000, 6);
-    await page.mouse.up();
-    await wait(250);
-    const dropped = await look(page);
-    expect(slugs(dropped) === 't20 t22 t23' && dropped.tiles.every(({ seen }) => seen === 0), `a press let go elsewhere: ${JSON.stringify(dropped.tiles)}`);
-    await star(0).focus();
-    await page.keyboard.press('Space');
-    await until(page, (now) => slugs(now) === 't22 t23' && now.focus === 't22' && now.tiles[0].seen === 1, 'the keyboard goes on to the next star');
-    await star(0).evaluate((el) => el.click());
-    await until(page, (now) => slugs(now) === 't23' && now.focus === 't23' && now.tiles[0].seen === 1, 'a screen reader too');
-    await page.keyboard.press('Enter');
-    await until(page, ({ none, focus }) => none !== null && focus === 'home-favorites-title', 'none is left');
-    await page.context().close();
+  async withAFinger(browser, engine) {
     const { defaultBrowserType, ...tablet } = playwright.devices['iPad Pro 11 landscape'];
-    const touched = world({ kept: opened(3) });
-    const context = await start({ newContext: (options) => browser.newContext({ ...options, ...tablet }) }, touched);
-    const touch = await visit(context);
-    await until(touch, ({ tiles }) => tiles.length === 3, 'tiles on a touch screen');
-    await touch.locator('#home-threads [data-star]').nth(0).tap();
-    const tapped = await until(touch, ({ tiles }) => tiles[0].on, 'on with a finger');
-    expect(!tapped.tiles.some(({ slug }) => slug === tapped.focus), `the focus after a finger is on ${tapped.focus}`);
+    const state = world({ kept: opened(5) });
+    const context = await start({ newContext: (options) => browser.newContext({ ...options, ...tablet }) }, state, { shape: 'bubble' });
+    const page = await visit(context);
+    await until(page, ({ tiles }) => tiles.length === 5, 'tiles on a touch screen');
+    const link = page.locator('#home-recent-list a').nth(1);
+    const send = (type, dx = 0) =>
+      link.evaluate((el, [name, by]) => {
+        const at = el.getBoundingClientRect();
+        const init = { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 5, isPrimary: true, clientX: at.left + 20 + by, clientY: at.top + 20 };
+        return el.dispatchEvent(name === 'click' ? new MouseEvent('click', { ...init, detail: 1 }) : new PointerEvent(name, init));
+      }, [type, dx]);
+    await send('pointerdown');
+    await send('pointermove', 14);
+    await wait(700);
+    expect(!(await rowOf(page)), 'a finger that moves opens nothing');
+    await send('pointerup');
+    await send('pointerdown');
+    await wait(200);
+    await send('pointerup');
+    await wait(500);
+    expect(!(await rowOf(page)), 'a short press opens no card');
+    await send('pointerdown');
+    const row = await rowWhen(page, (seen) => seen, 'a long press opens the card');
+    expect(row.box.bottom - row.box.top >= 44, `the row is ${row.box.bottom - row.box.top} high`);
+    await wait(900);
+    await send('pointerup');
+    await send('click');
+    await wait(100);
+    expect(page.url() === `${BASE}/` && (await rowOf(page)), 'the finger that let go opened the thread');
+    await page.locator('[data-favorite-row]').tap();
+    await rowWhen(page, ({ words }) => words === 'added· undo', 'a tap adds it');
+    await shoot(page, `${engine}-finger`);
+    await rowWhen(page, ({ words }) => words === 'in favorites· remove', 'then it is a favorite');
+    await page.touchscreen.tap(900, 8);
+    await rowWhen(page, (seen) => !seen, 'a tap beside it closes the card');
+    expect(writes(state) === `PUT ${placeOf(state.kept[1])}`, writes(state));
+  },
+  async rowNotSaved(browser) {
+    const state = world({ watches: starred(20, 3), on: (p, method) => (method === 'DELETE' ? { status: 409, body: { error: 'not now' } } : undefined) });
+    const page = await visit(await start(browser, state, { tab: 'favorites' }));
+    const rest = await until(page, ({ tiles }) => tiles.length === 3, 'the favorites');
+    await page.locator('#home-favorites-list a').nth(1).focus();
+    await page.keyboard.press('Shift');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await until(page, ({ failed }) => failed?.includes('not now'), 'the words of the api');
+    await page.keyboard.press('Escape');
+    const back = await until(page, ({ failed }) => !failed, 'it closes');
+    expect(slugs(back) === slugs(rest) && !back.tiles.some(({ gone }) => gone), 'the tile is a favorite again');
+    expect(await page.evaluate(() => document.activeElement.matches('[data-favorite-row]')), 'the focus is on the row again');
+    await wait(5500);
+    expect((await look(page)).tiles.length === 3, 'it stays');
+    await page.context().close();
+    const guest = world({ me: null, kept: opened(3) });
+    const context = await start(browser, guest);
+    await context.addInitScript((kept) => localStorage.setItem('threads:mine:guest', JSON.stringify({ opened: kept, posted: [] })), guest.kept);
+    const visitor = await visit(context);
+    const now = await until(visitor, ({ tiles }) => tiles.length > 0, 'the threads of a visitor');
+    await over(visitor, now.tiles[0]);
+    await rowWhen(visitor, ({ words }) => words === 'add to favorites', 'the row for a visitor');
+    await visitor.locator('[data-favorite-row]').click();
+    await until(visitor, ({ login }) => login, 'the sign in window');
+    expect(writes(guest) === '', writes(guest));
   },
   async emptyAndFailed(browser, engine) {
     const state = world({ kept: opened(3) });

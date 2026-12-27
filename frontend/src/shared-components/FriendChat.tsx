@@ -273,7 +273,7 @@ const CORNERS = [
 ] as const;
 
 const tabId = (name: string) => `friend-chat-tab-${name}`;
-const tipShown = () => !!document.querySelector('[role="tooltip"]:not(#notifications-tip)');
+const tipShown = () => !!document.querySelector('[role="tooltip"]:not(#notifications-tip), [data-reach]');
 
 const RING = 'border-backgroundSecondary';
 

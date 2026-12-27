@@ -53,9 +53,13 @@ export function cardWidth(room: number): number {
   return Math.max(CARD_LEAST_W, Math.min(CARD_W, Math.floor(room)));
 }
 
-export function heightUnder(top: number, bottom: number, edge: number, rem: number): number {
+export function leastHeight(rem: number, extra = 0): number {
+  return ROOM_REM * rem + extra;
+}
+
+export function heightUnder(top: number, bottom: number, edge: number, rem: number, extra = 0): number {
   const under = bottom - edge - Math.max(edge, top);
-  return under < ROOM_REM * rem ? bottom - 2 * edge : under;
+  return under < leastHeight(rem, extra) ? bottom - 2 * edge : under;
 }
 
 export function hasSharper({ width, height }: Sides): boolean {
