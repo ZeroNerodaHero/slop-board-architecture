@@ -432,7 +432,7 @@ function caretSpot(root: HTMLElement): Place | undefined {
   return at ? spotOf(root, at.startContainer, at.startOffset) : undefined;
 }
 
-function followStep(root: HTMLElement, picks: Pick[], ahead: Pick[], old: string, back: boolean): 'whole' | 'half' | null {
+function followStep(root: HTMLElement, picks: Pick[], ahead: Pick[], old: string, back: boolean): 'whole' | 'half' | 'past' | null {
   const step = stepTo(picks, ahead, old, root.innerHTML, back);
   if (!step || step === 'half') return step;
   const below = back && !step.to.from && !inChromium() && !spotIn(root)?.collapsed ? picks.at(-1) : undefined;
@@ -444,8 +444,7 @@ function followStep(root: HTMLElement, picks: Pick[], ahead: Pick[], old: string
     pickSpots(root, start, end);
     return 'whole';
   }
-  if (back && step.passed.some((p) => p.from)) window.getSelection()?.collapseToStart();
-  return null;
+  return back && step.passed.some((p) => p.from) ? 'past' : null;
 }
 
 function sameSpot(root: HTMLElement, change: () => boolean) {
@@ -794,7 +793,8 @@ export function RichText({
             requestAnimationFrame(finishStep);
             return;
           }
-          if (back && !stepped) dropPick(e.currentTarget, splits.current, taken.current);
+          if (back && stepped !== 'whole') dropPick(e.currentTarget, splits.current, taken.current);
+          if (stepped === 'past') window.getSelection()?.collapseToStart();
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';

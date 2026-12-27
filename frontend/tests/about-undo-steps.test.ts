@@ -191,3 +191,20 @@ test('a thousand letters typed after enter over the break keep its step', () => 
   undo(...GARBAGE);
   assert.equal(shown(), WAS);
 });
+
+test('an undo that takes a deleted line break and a word after it puts the caret where the break was deleted', () => {
+  open('summer days\n\n> winter nights');
+  const was = html();
+  pick([1, 0]);
+  assert.equal(takeOut('deleteContentBackward', [0, 11], [1, 0]), true);
+  assert.notEqual(html(), was);
+  pick([0, 5]);
+  composeHere(...JAPANESE);
+  joinSteps();
+  undo([0, 11], [1, 0]);
+  assert.equal(html(), was);
+  assert.deepEqual(picked(), [
+    [1, 0],
+    [1, 0]
+  ]);
+});
