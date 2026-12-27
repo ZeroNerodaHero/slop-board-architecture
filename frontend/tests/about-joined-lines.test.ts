@@ -215,6 +215,17 @@ test('an underscore that no backslash can help leaves the stars beside it right'
   assert.equal(line('<u><strong>_*</strong> https://x.example/_a_</u> one'), '__**_\\*** https://x.example/_a___ one');
 });
 
+test('a lone tilde beside the marks of struck words is a tilde', () => {
+  assert.equal(line('see <s>~</s>'), 'see ~~\\~~~');
+  assert.equal(inline('see ~~\\~~~'), 'see <s>~</s>');
+});
+
+test('a line that no backslash makes right keeps the ones of its stars', () => {
+  const md = line('*~~<strong>https://x.example/a~~b*</strong>');
+  assert.equal(md, '\\*~~**https://x.example/a~~b***');
+  assert.ok(inline(md).startsWith('*') && !inline(md).includes('<em>'), inline(md));
+});
+
 test('a full text of typed underscores is written in a moment', () => {
   const before = performance.now();
   for (const html of ['_'.repeat(9900), '_a_ '.repeat(2400), '~~a~~ '.repeat(1600)]) {
