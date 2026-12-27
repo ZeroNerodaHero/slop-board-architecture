@@ -1437,7 +1437,10 @@ const dropAll = async (ctx, names) => {
     await q.fill('#role-name', 'staffers');
     await q.click('#role-save');
     await q.waitForSelector('#group-roles li[data-role="staffers"]', { timeout: 10000 });
-    const staffersId = (await body(await manager.get(`/api/groups/${madeName}`))).roles.find((r) => r.name === 'staffers').id;
+    const staffed = await body(await manager.get(`/api/groups/${madeName}`));
+    const staffersId = staffed.roles.find((r) => r.name === 'staffers').id;
+    const highlightsUid = staffed.channels.find((c) => c.name === 'highlights').uid;
+    expect(UUID.test(highlightsUid), `the channel's uid is ${highlightsUid}`);
     await q.click('#manage-tab-channels');
     const puts = [];
     const countPuts = (r) => {
@@ -1456,7 +1459,7 @@ const dropAll = async (ctx, names) => {
     expect(puts.length === 0, `picking told the api before save: ${puts.join(', ')}`);
     await q.click('#channel-save');
     await closed();
-    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId] })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
+    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
     await q.waitForSelector('#group-channels [aria-label="only staffers"]', { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
     const keptRoom = await body(await manager.get(`/api/groups/${madeName}`));
