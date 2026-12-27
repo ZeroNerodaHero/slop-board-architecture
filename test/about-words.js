@@ -2577,7 +2577,7 @@ for (const phone of [false, true])
     ]);
 
 (async () => {
-  const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
+  const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
   let failed = 0;
   const lane = async (_, i) => {

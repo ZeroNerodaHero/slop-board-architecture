@@ -1,4 +1,4 @@
-const { chromium, webkit } = require('./browser');
+const { fullChromium: chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
 const PAGE = 50;
@@ -1737,7 +1737,7 @@ const FAR = {
 };
 
 (async () => {
-  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch();
   const runs = [];
   for (const [cases, count, hasty, far] of [
     [CASES, 262],

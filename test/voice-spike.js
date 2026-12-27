@@ -1,4 +1,4 @@
-const { chromium } = require('./browser');
+const { fullChromium: chromium } = require('./browser');
 const VOICE_URL = process.env.VOICE_URL || 'ws://127.0.0.1:7881/ws';
 const ROOM = 'spike/lounge';
 const HEALTH_URL = new URL('/health', VOICE_URL.replace(/^ws/, 'http')).href;
@@ -88,7 +88,7 @@ window.state = () => ({ connection: pc && pc.connectionState, negotiationneeded:
 
 const people = {};
 async function open(user) {
-  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome', args: ARGS });
+  const browser = await chromium.launch({ args: ARGS });
   const page = await (await browser.newContext()).newPage();
   await page.goto(HEALTH_URL);
   await page.setContent(PAGE);

@@ -227,7 +227,7 @@ async function run(browser, shape, phone, nth) {
 }
 
 (async () => {
-  const browser = await playwright[ENGINE].launch(process.env.CHROMIUM && ENGINE === 'chromium' ? { executablePath: process.env.CHROMIUM } : {});
+  const browser = await playwright[ENGINE].launch();
   let failed = 0;
   let nth = 0;
   try {

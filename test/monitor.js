@@ -1,4 +1,4 @@
-const { chromium, request } = require('./browser');
+const { fullChromium: chromium, request } = require('./browser');
 const { execSync } = require('child_process');
 const path = require('path');
 const { modTab, pageSurvivesOddAnswers, loginGate, machineRowAndSidebar, architectureEveryMachine, deploysTab, deploysThousand, cardsStayFixed, sensorsPanel, hoverLightsEvents, archZoomPan, signIn, signedIn } = require('./monitor-page');
@@ -87,7 +87,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     await api.dispose();
     api = await request.newContext({ ignoreHTTPSErrors: true, extraHTTPHeaders: { cookie } });
   };
-  const kept = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  const kept = await chromium.launch();
   const signedPage = async (browser) => (await signedIn(browser, MON)).newPage();
 
   await step('the monitor starts from the nodentity-api image already here, on the stack network', async () => {
@@ -183,7 +183,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     expect(rows.some((r) => r.kind === 'db') && rows.some((r) => r.kind === 'redis'), `kinds: ${[...new Set(rows.map((r) => r.kind))]}`);
     const detail = await (await api.get(`${MON}/api/monitor/timings/series?target=local&range=1h&key=${encodeURIComponent(route.key)}`)).json();
     expect(detail.t.length >= 1 && detail.p95.length === detail.t.length, `detail: ${JSON.stringify(detail).slice(0, 200)}`);
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       const page = await signedPage(browser);
       await page.goto(`${MON}/#box=local&tab=endpoints&q=users`, { waitUntil: 'domcontentloaded' });
@@ -215,7 +215,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
     expect(g.edges.some((e) => e.to === apiNode.id && e.port === 4000), 'no edge into api:4000');
     expect(!/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(body), 'an ip address in the architecture');
     expect((await api.get(`${MON}/api/monitor/architecture?target=nobody`)).status() === 404, 'an unknown box is not a 404');
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       const page = await signedPage(browser);
       await page.goto(`${MON}/#tab=containers&view=arch`, { waitUntil: 'domcontentloaded' });
@@ -230,7 +230,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the page shows both boxes with their status', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       const page = await signedPage(browser);
       await page.goto(MON, { waitUntil: 'domcontentloaded' });
@@ -260,7 +260,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the page is a sign-in form, every data route is 401 without a session, and sign-in, expiry and sign-out work', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await loginGate(browser, MON);
     } finally {
@@ -269,7 +269,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the host tab has a row of machines above the graphs, containers shows every machine whatever is picked, and the host sidebar resizes and keeps its width', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await machineRowAndSidebar(browser, MON);
     } finally {
@@ -278,7 +278,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the architecture is a tree from fleet down every machine or feature to its containers, tags them, folds a group, and filters by machine, tag and container without removing any', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await architectureEveryMachine(browser, MON);
     } finally {
@@ -287,7 +287,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the architecture fits on first load, zooms around the cursor, pans by drag and two finger scroll, and keeps its view', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await archZoomPan(browser, MON);
     } finally {
@@ -296,7 +296,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the deploys tab lists every deploy with its commit, pr, CT time and who, marks the current one, and says per machine which builds are still on disk', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await deploysTab(browser, MON);
     } finally {
@@ -305,7 +305,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the deploys tab holds 1000 deploys: the newest 100, all on a toggle, tags mapped across the whole list', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await deploysThousand(browser, MON);
     } finally {
@@ -314,7 +314,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the endpoint cards stay fixed while the search narrows only the table, and a card click picks and clears', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await cardsStayFixed(browser, MON);
     } finally {
@@ -323,7 +323,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('a box with sensors gets a temp panel after load and a temp stat, half-size panels fit six across, a box without shows neither', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await sensorsPanel(browser, MON);
     } finally {
@@ -332,7 +332,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('a hover on a host graph lights the box\'s events within a minute and scrolls only the sidebar', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await hoverLightsEvents(browser, MON);
     } finally {
@@ -341,7 +341,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the page keeps drawing through odd answers and reloads once for a new build', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await pageSurvivesOddAnswers(browser, MON);
     } finally {
@@ -350,7 +350,7 @@ async function stateWhen(api, ready, what, ms = 40000) {
   });
 
   await step('the mod tab reads and writes through admin, with confirms and notices in modals', async () => {
-    const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+    const browser = await chromium.launch();
     try {
       return await modTab(browser, MON);
     } finally {

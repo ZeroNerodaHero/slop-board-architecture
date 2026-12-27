@@ -309,7 +309,7 @@ Full deploy (builds `pages`, `api`, `voice`): pick `PUBLIC_IP` (arg > `$PUBLIC_I
 
 ## tests
 
-`./scripts/test.sh [https://ip]` at the repo root drives the installed Google Chrome through Playwright (`test/`, `npm install` on first run) with a fake camera and mic, so no prompt and nothing recorded. Needs node and Chrome on the machine running the tests; with a url that is any machine, without one it is the server itself (the local-only `monitor` starts a compose project, and `auth` and `errors` read redis and the database the same way). With no url it targets the local stack from `.env` and starts it if `/api/health` is down.
+`./scripts/test.sh [https://ip]` at the repo root drives Playwright's own Chromium (`test/`, `npm install` and the browser's download on first run) with a fake camera and mic, so no prompt and nothing recorded. Needs node on the machine running the tests, never its Chrome; with a url that is any machine, without one it is the server itself (the local-only `monitor` starts a compose project, and `auth` and `errors` read redis and the database the same way). With no url it targets the local stack from `.env` and starts it if `/api/health` is down.
 
 The suites are the files in `test/` (`test/README.md`): `follows.js`, `dms.js`, `notifications.js`, `auth.js`, `groups.js`, `presence.js`, `errors.js`, `socials.js`, `voice.js` and the rest.
 
