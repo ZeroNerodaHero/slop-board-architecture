@@ -1,0 +1,307 @@
+const { expect, runAll, until, wait, wordsOf } = require('./about-mock');
+
+const REST = ' and we go to the sea at ten';
+const LINE = 'we all go to the sea  ok';
+const DELAY = { delay: 110 };
+const SEARCH = '#friends-search';
+const CHAT = '#friend-chat-text';
+
+const same = (got, wanted, what) => expect(JSON.stringify(got) === JSON.stringify(wanted), `${what}: ${JSON.stringify(got)}, not ${JSON.stringify(wanted)}`);
+const box = ({ tab }) => tab.locator('#about-block-modal [contenteditable="true"]');
+const boxWords = async (at) => (await box(at).innerText()).replace(/\u00a0/g, ' ').trim();
+const shut = async (at) => {
+  await at.press('#about-modal-close');
+  await at.tab.locator('#about-block-modal').waitFor({ state: 'detached' });
+};
+const focus = ({ tab }) => tab.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
+const inNotice = ({ tab }, id) => tab.evaluate((one) => document.getElementById(one)?.contains(document.activeElement) === true, id);
+const go = ({ tab }, path) =>
+  tab.evaluate((to) => {
+    history.pushState(null, '', to);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+
+const otherTypes = async (at, words) => {
+  const other = await at.device();
+  await other.edit();
+  await other.write(words);
+  await until(() => wordsOf(at.api.draft)?.includes(words), 'the other device saves');
+};
+
+const isGiven = async (at, own, theirs) => {
+  await at.notice.waitFor();
+  await until(async () => (await at.shows()).includes(theirs.trim()), 'the newer draft is on the grid');
+  await wait(1200);
+  expect(await at.notice.count(), 'the notice is gone unread');
+  expect(wordsOf(at.api.draft).includes(theirs), `the newer draft is lost: ${wordsOf(at.api.draft)}`);
+  await at.press('#about-newer-draft-ok');
+  await at.notice.waitFor({ state: 'detached' });
+  await wait(400);
+  await at.press('#about-undo');
+  await until(() => wordsOf(at.api.draft) === own, `undo saves the own words, the draft is ${wordsOf(at.api.draft)}`);
+  await wait(400);
+  await at.press('#about-redo');
+  await until(() => wordsOf(at.api.draft).includes(theirs), 'redo brings the newer draft');
+};
+
+const sentence = ({ pause, first }) => async (at) => {
+  const { api, tab } = at;
+  if (first === 'other') await Promise.all([at.edit(), wait(0)]);
+  else await at.edit();
+  if (first === 'own') {
+    await at.write(' first words');
+    await until(() => wordsOf(api.draft).includes('first words'), 'the first words are saved');
+    await otherTypes(at, ' THEIRS');
+    await tab.keyboard.type(' more', DELAY);
+  } else {
+    await otherTypes(at, ' THEIRS');
+    await at.write(' first words');
+  }
+  await wait(pause);
+  await tab.keyboard.type(REST, DELAY);
+  await wait(1500);
+  const own = `old words first words${first === 'own' ? ' more' : ''}${REST}`;
+  same([await boxWords(at), await at.notice.count(), await tab.evaluate(() => document.activeElement?.isContentEditable)], [own, 0, true], 'the block, notices and the cursor');
+  expect(wordsOf(api.draft).includes('THEIRS'), `the newer draft is lost: ${wordsOf(api.draft)}`);
+  await shut(at);
+  await isGiven(at, `${own}|second`, ' THEIRS');
+};
+
+const openChat = async (at) => {
+  const { tab } = at;
+  const size = tab.viewportSize();
+  if (at.phone) await tab.setViewportSize({ width: size.height, height: size.width });
+  if (at.phone) await wait(700);
+  await tab.locator('#user-panel').waitFor({ state: 'attached' });
+  await tab.keyboard.press('Tab');
+  await tab.locator('#you').focus();
+  await wait(300);
+  await tab.locator('#friend-chat-pal').first().focus();
+  await tab.keyboard.press('Enter');
+  await tab.locator(CHAT).waitFor();
+  await wait(300);
+  if (at.phone) await tab.setViewportSize(size);
+  await wait(700);
+};
+const openSettings = async ({ tab }) => {
+  await tab.keyboard.press('Tab');
+  await tab.locator('#you').focus();
+  await wait(300);
+  await tab.locator('#settings').first().focus();
+  await tab.keyboard.press('Enter');
+  await tab.locator('#tab-security').click();
+  await tab.locator('#sec-new').waitFor();
+  await wait(500);
+};
+const FIELDS = {
+  window: { sel: '#sec-new', open: openSettings },
+  search: { sel: SEARCH, open: async () => undefined },
+  chat: { sel: CHAT, open: openChat }
+};
+const LANDS = {
+  newer: {
+    id: 'about-newer-draft',
+    lands: async (at) => {
+      await at.edit();
+      const let_ = at.holdRead();
+      at.elsewhere('old words THEIRS', 'second');
+      await at.write(' mine');
+      await shut(at);
+      await until(() => at.api.log.includes('save 409'), 'the save is refused');
+      return let_;
+    }
+  },
+  unsent: {
+    id: 'about-unsent-notice',
+    lands: async (at) => {
+      const { api, tab } = at;
+      await at.edit();
+      const let_ = at.hold('publishes');
+      api.publish = 'down';
+      await at.press('#about-done');
+      await until(() => api.sent > 0, 'the publish is out');
+      await go(at, '/no-such-page');
+      await tab.locator('#profile-page').waitFor({ state: 'detached' });
+      await go(at, new URL(at.home).pathname);
+      await tab.locator('#about-edit:not([disabled])').waitFor();
+      await wait(500);
+      return let_;
+    }
+  },
+  reason: {
+    id: 'about-status-notice',
+    lands: async (at) => {
+      await at.edit();
+      const let_ = at.hold('publishes');
+      at.api.publish = 'down';
+      await at.press('#about-done');
+      await until(() => at.api.sent > 0, 'the publish is out');
+      return let_;
+    }
+  }
+};
+const valueOf = ({ tab }, sel) => tab.locator(sel).first().evaluate((el) => (el.value ?? el.innerText).replace(/\u200b|\n/g, '').replace(/\u00a0/g, ' '));
+
+const typesIn = (field, what, type) => async (at) => {
+  const { sel, open } = FIELDS[field];
+  const { id, lands } = LANDS[what];
+  const { tab } = at;
+  const land = await lands(at);
+  await open(at);
+  await tab.locator(sel).first().click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await type(at, land, sel);
+  const notice = tab.locator(`#${id}`);
+  await notice.waitFor();
+  return { notice, id, sel };
+};
+const wholeLine = async ({ tab }, land) => {
+  await tab.keyboard.type(LINE.slice(0, 5), DELAY);
+  setTimeout(land, 130);
+  await tab.keyboard.type(LINE.slice(5), DELAY);
+};
+const stays = async (at, { notice, id, sel }, line = LINE) => {
+  await wait(700);
+  same([await valueOf(at, sel), await notice.count(), `#${await focus(at)}`], [line, 1, sel], 'the words, the notice and the cursor');
+  const said = await at.tab.evaluate(() => [...document.querySelectorAll('[role=alert]')].map((el) => el.textContent).join(' '));
+  expect(/newer draft|not published/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
+};
+
+const typing = (field, what) => async (at) => {
+  const up = await typesIn(field, what, wholeLine)(at);
+  await stays(at, up);
+  await at.shot(at.tab, 'typed');
+  await at.press(`#${up.id}-ok`);
+  await up.notice.waitFor({ state: 'detached' });
+  same([await valueOf(at, up.sel), `#${await focus(at)}`], [LINE, up.sel], 'the words and the cursor after ok');
+  await at.tab.keyboard.type(' go');
+  same(await valueOf(at, up.sel), `${LINE} go`, 'typing goes on after ok');
+};
+const composing = (field, what) => async (at) => {
+  const up = await typesIn(field, what, async ({ tab, context }, land) => {
+    const cdp = await context.newCDPSession(tab);
+    const step = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await step('に');
+    await wait(150);
+    land();
+    for (const text of ['にほ', 'にほん', 'にほんご']) {
+      await wait(300);
+      await step(text);
+    }
+    await cdp.send('Input.insertText', { text: '日本語' });
+  })(at);
+  await stays(at, up, '日本語');
+};
+const closes = (how) => async (at) => {
+  const up = await typesIn('chat', 'newer', wholeLine)(at);
+  const { tab } = at;
+  await tab.keyboard.press('Escape');
+  await wait(300);
+  same([await up.notice.count(), await tab.locator(CHAT).count(), await valueOf(at, CHAT)], [1, 1, LINE], 'the notice, the chat and its words after an escape right behind a letter');
+  if (how === 'rest') {
+    await tab.locator(CHAT).focus().catch(() => undefined);
+    await wait(700);
+    await tab.keyboard.press('Escape');
+  } else {
+    expect(await inNotice(at, up.id), 'the notice has the focus once the typing is over');
+    await wait(700);
+    await tab.keyboard.press(how);
+  }
+  await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  same([await tab.locator(CHAT).count(), await valueOf(at, CHAT), `#${await focus(at)}`], [1, LINE, CHAT], 'the chat, its words and the cursor');
+};
+
+const pressedBeside = async (at) => {
+  const up = await typesIn('chat', 'newer', wholeLine)(at);
+  const { tab, phone } = at;
+  await stays(at, up);
+  await (phone ? tab.touchscreen.tap(195, 60) : tab.mouse.click(300, 60));
+  await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  same([await tab.locator(CHAT).count(), await valueOf(at, CHAT), `#${await focus(at)}`], [1, LINE, CHAT], 'the chat, its words and the cursor');
+  await tab.keyboard.type(' go');
+  same(await valueOf(at, CHAT), `${LINE} go`, 'typing goes on');
+};
+const leftField = async (at) => {
+  const up = await typesIn('chat', 'newer', wholeLine)(at);
+  await stays(at, up);
+  await at.tab.evaluate(() => document.activeElement.blur());
+  await until(() => inNotice(at, up.id), 'the notice takes the focus');
+  await at.tab.keyboard.press('Enter');
+  await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+  same([await at.tab.locator(CHAT).count(), await valueOf(at, CHAT)], [1, LINE], 'the chat and its words');
+};
+
+const CASES = {
+  'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
+  'a long pause in the middle of a sentence, another device saved before it': sentence({ pause: 2500 }),
+  'a pause in the middle of a sentence, another device saves after the first words': sentence({ pause: 1000, first: 'own' }),
+  'a sentence with a pause and a reload in the open block': async (at) => {
+    await at.edit();
+    await otherTypes(at, ' THEIRS');
+    await at.write(' first words');
+    await wait(1000);
+    await at.tab.keyboard.type(REST, DELAY);
+    await wait(1000);
+    await at.reload();
+    await at.tab.locator('#about-edit:not([disabled])').waitFor();
+    await at.edit();
+    await isGiven(at, `old words first words${REST}|second`, ' THEIRS');
+  },
+  'a block closed and opened again, another device saved before it': async (at) => {
+    await at.edit();
+    await otherTypes(at, ' THEIRS');
+    await at.write(' first words');
+    await shut(at);
+    await wait(350);
+    if (await at.notice.count()) return isGiven(at, 'old words first words|second', ' THEIRS');
+    await at.write('');
+    await wait(250);
+    await at.tab.keyboard.type(REST, DELAY);
+    await wait(1500);
+    same([await boxWords(at), await at.notice.count()], [`old words first words${REST}`, 0], 'the block and notices');
+    await shut(at);
+    await isGiven(at, `old words first words${REST}|second`, ' THEIRS');
+  },
+  'computer only: typing in the friends search, a newer draft': typing('search', 'newer'),
+  'computer only: typing in the friends search, a refused publish': typing('search', 'unsent'),
+  'typing in a private chat, a newer draft': typing('chat', 'newer'),
+  'typing in a private chat, a refused publish': typing('chat', 'unsent'),
+  'phone only: typing in a private chat, the reason of a refused publish': typing('chat', 'reason'),
+  'computer only: a word composed in the friends search, a newer draft': composing('search', 'newer'),
+  'a word composed in a private chat, a newer draft': composing('chat', 'newer'),
+  'computer only: typing in the settings window, a newer draft': typing('window', 'newer'),
+  'a press beside the notice while typing closes only the notice': pressedBeside,
+  'the field is left: the notice takes the focus, enter closes it': leftField,
+  'phone only: back while typing closes only the notice': async (at) => {
+    const up = await typesIn('chat', 'newer', wholeLine)(at);
+    await stays(at, up);
+    await at.tab.goBack();
+    await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+    await wait(300);
+    same([await at.tab.locator(CHAT).count(), await valueOf(at, CHAT), `#${await focus(at)}`], [1, LINE, CHAT], 'the chat, its words and the cursor');
+  },
+  'computer only: escape after typing in a chat, then escape': closes('Escape'),
+  'computer only: escape after typing in a chat, then enter': closes('Enter'),
+  'computer only: escape once nobody types any more': closes('rest'),
+  'computer only: the block picker is open, one escape closes the notice, the next the picker': async (at) => {
+    const { tab } = at;
+    const land = await LANDS.newer.lands(at);
+    await tab.locator('#about-canvas [data-cell]').first().focus();
+    await tab.keyboard.press('Enter');
+    const picker = tab.locator('#about-cell-picker');
+    await picker.waitFor();
+    land();
+    await at.notice.waitFor();
+    await wait(800);
+    await tab.keyboard.press('Escape');
+    await at.notice.waitFor({ state: 'detached', timeout: 3000 });
+    await wait(700);
+    expect(await picker.count(), 'the escape closed the picker as well');
+    await tab.keyboard.press('Escape');
+    await picker.waitFor({ state: 'detached', timeout: 3000 });
+  }
+};
+
+runAll(CASES, { friends: true });

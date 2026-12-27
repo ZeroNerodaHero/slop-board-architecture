@@ -2,6 +2,7 @@ import { type RemixiconComponentType, RiCloseLine, RiLoader4Line } from '@remixi
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { canStandBeside, noticeHost, standBeside } from '@/infra/notice-focus';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -45,14 +46,15 @@ interface ConfirmDialogProps {
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
+  const [host, setHost] = useState<Element | null>(null);
+  const byItself = props.keeps !== undefined;
   useLayoutEffect(() => {
-    setHost(anchor.current?.ownerDocument.body ?? null);
-  }, []);
+    setHost(byItself ? noticeHost() : (anchor.current?.ownerDocument.body ?? null));
+  }, [byItself]);
   return (
     <>
       <span ref={anchor} hidden />
-      {host && createPortal(<ConfirmBox {...props} />, host)}
+      {host && createPortal(<ConfirmBox {...props} onMove={() => setHost(noticeHost())} />, host)}
     </>
   );
 }
@@ -83,9 +85,10 @@ function ConfirmBox({
   dirty = true,
   keeps,
   onGone,
+  onMove,
   onYes,
   onNo
-}: ConfirmDialogProps) {
+}: ConfirmDialogProps & { onMove: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const yesRef = useSaveShortcut({ dirty, busy, enabled: !!onSave && stayOpen && !alone, press: false, save: () => onSave?.() });
   const held = useWindowHold(busy);
@@ -98,20 +101,49 @@ function ConfirmBox({
   const [slow, setSlow] = useState(false);
   const [refused, setRefused] = useState(0);
   const pressedBackdrop = useRef(false);
+  const room = useRef<HTMLDivElement | null>(null);
+  const beside = useRef<(() => void) | null>(null);
+  const [unfocused, setUnfocused] = useState(false);
   const [closedError, setClosedError] = useState('');
   if (!error && closedError) setClosedError('');
+
+  const besideNoMore = () => {
+    beside.current?.();
+    beside.current = null;
+  };
+  const closeNow = useRef<() => void>(() => undefined);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
     gone.current = false;
-    dialog.showModal();
-    (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
+    const front = () => {
+      dialog.showModal();
+      (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus();
+    };
+    const stand = (at: HTMLElement) => {
+      dialog.setAttribute('open', '');
+      setUnfocused(true);
+      beside.current = standBeside(at, {
+        close: () => closeNow.current(),
+        front: () => {
+          if (at.parentElement !== noticeHost()) return onMove();
+          besideNoMore();
+          dialog.removeAttribute('open');
+          setUnfocused(false);
+          front();
+        }
+      });
+    };
+    if (canStandBeside(room.current)) stand(room.current);
+    else front();
     return () => {
       if (!dialog.open) return;
+      const unread = beside.current !== null;
+      besideNoMore();
       gone.current = true;
       dialog.close();
-      (onGone ?? onNo)();
+      if (!unread) (onGone ?? onNo)();
     };
   }, []);
 
@@ -126,8 +158,13 @@ function ConfirmBox({
   );
 
   const close = () => {
-    if (!held) dialogRef.current?.close();
+    if (held) return;
+    besideNoMore();
+    dialogRef.current?.close();
   };
+  useLayoutEffect(() => {
+    closeNow.current = close;
+  });
   const pressed = () => {
     if (!keeps?.('press')) close();
   };
@@ -159,7 +196,7 @@ function ConfirmBox({
     if (pressedBackdrop.current && e.target === e.currentTarget) pressed();
   };
 
-  return (
+  const box = (
     <dialog
       ref={dialogRef}
       id={id}
@@ -295,5 +332,28 @@ function ConfirmBox({
         </div>
       )}
     </dialog>
+  );
+  if (!keeps) return box;
+  return (
+    <div
+      ref={room}
+      id={`${id}-room`}
+      data-notice-room=""
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) pressedBackdrop.current = true;
+      }}
+      onClick={(e) => {
+        if (pressedBackdrop.current && e.target === e.currentTarget) pressed();
+      }}
+    >
+      {box}
+      <p id={`${id}-said`} role="alert" className="sr-only">
+        {unfocused && (
+          <>
+            {title} {message}
+          </>
+        )}
+      </p>
+    </div>
   );
 }

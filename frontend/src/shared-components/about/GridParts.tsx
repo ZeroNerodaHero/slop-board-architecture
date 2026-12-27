@@ -32,6 +32,7 @@ import { createPortal } from 'react-dom';
 
 import { ADD_KINDS, type BlockKind, cellPx, gapFor, kindWord, PICK_COLS, PICK_GRID, type Rect, reach, spareFade, type Edge } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { openModals } from '@/infra/window-escape';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -408,12 +409,13 @@ export function CellPicker({
   }, [host]);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    const under = () => openModals().some((modal) => !modal.contains(ref.current));
     const outside = (e: globalThis.PointerEvent) => {
-      if (e.target instanceof Node && ref.current?.contains(e.target)) return;
+      if ((e.target instanceof Node && ref.current?.contains(e.target)) || under()) return;
       latest.current.onClose(false);
     };
     const escape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e) || under()) return;
       e.preventDefault();
       latest.current.onClose(true);
     };

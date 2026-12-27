@@ -52,7 +52,7 @@ function layer(el: Element): number {
   return z;
 }
 
-const blocksPage = (cover: Element) => cover.closest('dialog:modal') !== null;
+const blocksPage = (cover: Element) => cover.closest('dialog:modal, [data-notice-room][popover]') !== null;
 
 function above(cover: Element, lines: Element): boolean {
   if (cover.contains(lines)) return false;

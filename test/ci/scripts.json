@@ -2,7 +2,7 @@
   "shards": { "pages": 8, "monitor": 2, "mac": 1, "stack": 3, "shield": 1 },
   "lanes": { "monitor": 3 },
   "helpers": {
-    "about-mock": "the page and the api of about-held-draft and about-left-press",
+    "about-mock": "the page and the api of about-held-draft, about-left-press and notice-typing",
     "copy-check": "part of dms",
     "monitor-fake": "the server monitor-mock starts",
     "monitor-page": "its checks run inside monitor-mock"
@@ -127,6 +127,7 @@
     { "script": "errors", "on": "stack", "engines": ["chromium"], "seconds": 5 },
     { "script": "follows", "on": "stack", "engines": ["chromium"], "seconds": 10 },
     { "script": "groups", "on": "stack", "engines": ["chromium"], "seconds": 125 },
+    { "script": "notice-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75, "env": { "LANES": "4" } },
     { "script": "notifications", "on": "stack", "engines": ["chromium"], "seconds": 100 },
     { "script": "presence", "on": "stack", "engines": ["chromium"], "seconds": 40 },
     { "script": "rt", "on": "stack", "engines": ["api"], "seconds": 20, "env": { "RT_SLOW": "1" } },

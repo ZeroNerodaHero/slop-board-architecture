@@ -19,7 +19,7 @@ export const unsentAtom = atom<Unsent | null>(null);
 
 export type Snap = { blocks: AboutBlock[]; cols: number };
 export type FilePart = Pick<AboutBlock, 'file' | 'video'>;
-export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void };
+export type DeskWatch = { changed: () => void; saved: () => void; place: (id: string, part: FilePart) => void; stopped: (why: string) => void; landed?: (page: AboutPage) => void; letGo?: (typed: boolean) => void; replaced?: () => void; writing?: () => boolean; unfinished?: (press: Unfinished) => void; closed?: (live: AboutPage | null, left: boolean) => void };
 export type Unfinished = { login: string; moved: boolean };
 export type Carry = <T>(send: (seen: () => void) => Promise<T>) => Promise<T>;
 type Carried = { from: Edited; desk: AboutDesk; id: string; was: number | undefined; seen: number; failed: boolean; dropped: boolean; ended: boolean; part: FilePart | null; quit: () => void; done: Promise<void> };
@@ -429,14 +429,35 @@ export class AboutDesk {
   }
 
   private giveWay(): void {
-    if (this.newer && this.unread && this.isShown() && !this.finishing && !this.dirty && !lines.has(this.name) && this.mine()) this.take(this.newer.draft);
+    if (this.newer && this.unread && this.isShown() && !this.finishing && !this.dirty && !lines.has(this.name) && this.mine() && !this.inWords()) this.take(this.newer.draft);
+  }
+
+  private hasOwnWords(): boolean {
+    return this.returned || PRINT + printOf(this.now()) !== this.opened;
+  }
+
+  private inWords(): boolean {
+    return this.watch?.writing?.() === true && this.hasOwnWords();
+  }
+
+  holdsBack(): boolean {
+    return this.newer !== null && this.unread && this.isShown() && this.inWords();
+  }
+
+  wordsEnd(): void {
+    if (!this.newer || !this.unread) return;
+    void this.check().then(
+      () => {
+        if (this.newer && this.isShown() && !this.holdsBack() && !this.finishing && !this.dirty && !this.sending) void this.put(false);
+      },
+      () => this.giveWay()
+    );
   }
 
   private take(draft: AboutPage): void {
-    const isTyped = () => this.returned || PRINT + printOf(this.now()) !== this.opened;
-    this.watch?.letGo?.(isTyped());
+    this.watch?.letGo?.(this.hasOwnWords());
     const words = this.now();
-    const typed = isTyped();
+    const typed = this.hasOwnWords();
     const id = this.keeper();
     const copy = () => (id === null ? undefined : keptOf(id, this.name).find((edit) => edit.by === this.by));
     if (this.returned && !copy()) this.keep(false);
@@ -1019,7 +1040,7 @@ export class AboutDesk {
     this.markPassed();
     this.newer = read;
     if (!this.isShown() || !this.mine()) throw movedOn();
-    if (!this.dirty || this.finishing) this.take(read.draft);
+    if ((!this.dirty || this.finishing) && !this.inWords()) this.take(read.draft);
     throw new GaveWay();
   }
 
@@ -1131,7 +1152,7 @@ export class AboutDesk {
   async flush(again = false): Promise<boolean> {
     if (this.gave() || (again && !this.mine())) return false;
     const press = this.press();
-    if (this.unsaved) this.dirty = true;
+    if (this.unsaved || (this.newer && this.unread)) this.dirty = true;
     this.pressedAt = press;
     if (this.onPress) this.onPress.saved = false;
     if (!this.pressedScreen() && (again || this.dirty || this.sending)) {
@@ -1342,7 +1363,7 @@ export class AboutDesk {
   }
 
   waits(): boolean {
-    return this.own() && !this.passed && (this.sending || this.unsaved);
+    return this.own() && !this.passed && (this.sending || this.unsaved || this.holdsBack());
   }
 
   loose(): boolean {

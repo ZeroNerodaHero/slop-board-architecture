@@ -185,6 +185,8 @@ Object.assign(globalThis, {
   CSS: { escape: (text: string) => text },
   getComputedStyle: () => ({ overflowY: '' }),
   HTMLIFrameElement: class {},
+  HTMLTextAreaElement: class {},
+  HTMLInputElement: class {},
   HTMLElement: Node,
   Element: Node,
   Node,

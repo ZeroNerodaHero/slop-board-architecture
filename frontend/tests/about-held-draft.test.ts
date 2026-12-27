@@ -127,7 +127,12 @@ async function visit() {
   const unsent = () => store.get(desks.unsentAtom);
   const show = (desk: Desk) => {
     const said: string[] = [];
-    const close = desk.open({ changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
+    let writes = false;
+    const inBlock = (on: boolean) => {
+      writes = on;
+      if (!on) desk.wordsEnd();
+    };
+    const close = desk.open({ writing: () => writes, changed: () => undefined, saved: () => undefined, place: () => undefined, stopped: (why) => void said.push(why), replaced: () => void said.push(desk.tells ? 'newer, yours kept' : 'newer'), landed: () => void said.push('landed'), closed: (page) => void said.push(`closed on ${idsOf(page)}`) });
     const set = (...ids: string[]) => {
       desk.remember(true);
       desk.edit(doc(...ids).blocks, 16, true);
@@ -147,7 +152,7 @@ async function visit() {
       else desk.stop(out.status);
       return out.close;
     };
-    return { desk, close, set, publish, said, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
+    return { desk, close, inBlock, set, publish, said, shows: () => idsOf({ blocks: desk.latest.current, cols: 16 }) };
   };
   const hold = async () => {
     await desks.openDesk('ann');
@@ -1506,3 +1511,94 @@ for (const when of ['before the read answers', 'after the read failed'] as const
     assert.equal([...disk.values()].some((text) => text.includes('private') || text.includes('mine')), false);
     other.close();
   });
+
+const writingOver = async () => {
+  const { e } = await neverClosed('a', 'mine');
+  e.inBlock(true);
+  elsewhere('a', 'theirs');
+  await settle(5);
+  await typedOn(e, 'a', 'mine', 'more');
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells, e.desk.holdsBack(), e.desk.waits(), e.said], ['a,mine,more', 'a,theirs', false, true, true, []]);
+  return e;
+};
+const givenBack = async (e: Awaited<ReturnType<typeof writingOver>>, own: string, theirs: string) => {
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells, e.desk.holdsBack(), e.said.filter((one) => one.startsWith('newer'))], [theirs, theirs, true, false, ['newer, yours kept']]);
+  undoTo(e);
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft)], [own, own]);
+};
+
+test('a newer draft waits for the end of the block somebody types in, and undo has every word', async () => {
+  const e = await writingOver();
+  await typedOn(e, 'a', 'mine', 'more', 'still');
+  assert.deepEqual([e.shows(), idsOf(draft)], ['a,mine,more,still', 'a,theirs']);
+  e.inBlock(false);
+  await givenBack(e, 'a,mine,more,still', 'a,theirs');
+});
+
+test('the block ends within the wait before a save: the newer draft comes after it', async () => {
+  const e = await writingOver();
+  e.desk.remember(true);
+  e.desk.edit(doc('a', 'mine', 'last').blocks, 16, false);
+  e.inBlock(false);
+  await settle(5);
+  assert.equal(e.shows(), 'a,mine,last');
+  await settle(800);
+  await givenBack(e, 'a,mine,last', 'a,theirs');
+});
+
+test('the draft shown after the block is the newest one there is', async () => {
+  const e = await writingOver();
+  elsewhere('a', 'newest');
+  await settle(5);
+  e.inBlock(false);
+  await givenBack(e, 'a,mine,more', 'a,newest');
+});
+
+test('the read after the block fails: the newer draft known by then comes', async () => {
+  const e = await writingOver();
+  reads = 'down';
+  e.inBlock(false);
+  await settle(5);
+  assert.deepEqual([e.shows(), e.desk.tells], ['a,theirs', true]);
+  reads = 'ok';
+  await givenBack(e, 'a,mine,more', 'a,theirs');
+});
+
+test('the other device goes back to the words of this one: the block is saved over them', async () => {
+  const e = await writingOver();
+  elsewhere('a', 'mine');
+  await settle(5);
+  e.inBlock(false);
+  await settle(5);
+  assert.deepEqual([e.shows(), idsOf(draft), e.desk.tells, e.desk.holdsBack()], ['a,mine,more', 'a,mine,more', false, false]);
+});
+
+test('a publish that was out while somebody types leaves the words in the block and publishes nothing', async () => {
+  const e = await writingOver();
+  assert.equal(await e.publish(), false);
+  assert.deepEqual([e.shows(), idsOf(draft), idsOf(live)], ['a,mine,more', 'a,theirs', 'a']);
+  e.inBlock(false);
+  await givenBack(e, 'a,mine,more', 'a,theirs');
+  assert.equal(idsOf(live), 'a');
+});
+
+test('a reload with the block still open tells the words and has them one undo away', async () => {
+  const e = await writingOver();
+  e.close();
+  const again = await (await visit()).open();
+  assert.deepEqual([again.shows(), again.desk.tells], ['a,theirs', true]);
+  undoTo(again);
+  await settle(5);
+  assert.equal(idsOf(draft), 'a,mine,more');
+});
+
+test('an open block nobody typed in takes the newer draft at once', async () => {
+  const tab = await opened();
+  elsewhere('a', 'theirs');
+  const e = tab.press();
+  e.inBlock(true);
+  await e.desk.check();
+  assert.deepEqual([e.shows(), e.said], ['a,theirs', ['newer']]);
+});
