@@ -559,7 +559,6 @@ const NEWER_AGAIN_MS = 3100;
 const AIM_MS = 1300;
 const OVERWRITES_TURNS = /WebKit/i.test(navigator.userAgent) && !/Chrom|Android/i.test(navigator.userAgent);
 const STALL_MS = 100;
-const RESIZE_MS = 250;
 const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
 const REST_MS = 200;
@@ -1261,7 +1260,7 @@ const ChatLog = memo(function ChatLog({
   useLayoutEffect(() => {
     const was = resized.current;
     resized.current = null;
-    if (was && performance.now() - was.at <= RESIZE_MS) holdResized(was);
+    if (was && !following.current && !aim.current) holdResized(was);
   }, [lines, holdResized]);
 
   useLayoutEffect(() => {

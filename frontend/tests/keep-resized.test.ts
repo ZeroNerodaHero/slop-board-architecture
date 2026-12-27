@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+await import('./alias.ts');
+const { keepResized, resizedNow } = await import('../src/infra/keep-place.ts');
+
+function chat() {
+  const frames = new Map<number, () => void>();
+  const watchers = new Set<() => void>();
+  let last = 0;
+  const world = { grown: 0, margin: 18, scroll: 500, stuck: false, done: 0, painted: [] as number[] };
+  const lifted = () => Number(/translateY\((-?[\d.]+)px\)/.exec(list.style.transform)?.[1] ?? 0);
+  const list = { style: { transform: '' } };
+  const row = { dataset: { id: 'read' }, getBoundingClientRect: () => ({ top: 582 + world.grown + world.margin - world.scroll + lifted() }) };
+  const el = {
+    corrected: 0,
+    get scrollTop() {
+      return world.scroll;
+    },
+    set scrollTop(to: number) {
+      if (!world.stuck) world.scroll = to;
+    },
+    getBoundingClientRect: () => ({ top: 0, height: 400 }),
+    querySelectorAll: () => [row],
+    querySelector: () => row
+  };
+  const requestAnimationFrame = (run: () => void) => {
+    frames.set((last += 1), run);
+    return last;
+  };
+  Object.assign(globalThis, {
+    CSS: { escape: String },
+    getComputedStyle: () => ({ transform: '' }),
+    DOMMatrixReadOnly: class {
+      m42 = lifted();
+    },
+    ResizeObserver: class {
+      run: () => void;
+      constructor(run: () => void) {
+        this.run = run;
+      }
+      observe() {
+        watchers.add(this.run);
+      }
+      disconnect() {
+        watchers.delete(this.run);
+      }
+    },
+    requestAnimationFrame,
+    cancelAnimationFrame: (id: number) => frames.delete(id)
+  });
+  const frame = (before?: () => void, after?: () => void) => {
+    const due = [...frames.values()];
+    frames.clear();
+    before?.();
+    for (const run of due) run();
+    after?.();
+    for (const run of watchers) run();
+    world.painted.push(row.getBoundingClientRect().top);
+  };
+  const grows = () => {
+    const was = resizedNow(el as unknown as HTMLElement);
+    world.grown = 26;
+    keepResized(el as unknown as HTMLElement, list as unknown as HTMLElement, was, () => (world.done += 1));
+  };
+  const listMovesUp = () => {
+    world.scroll -= 18;
+    el.corrected -= 18;
+  };
+  const offsetGoes = () => (world.margin -= 18);
+  return { world, frame, grows, frames, watchers, listMovesUp, offsetGoes };
+}
+
+test('a line that grows above the text leaves the text in place, and the watch ends after six frames', () => {
+  const { world, frame, grows, frames, watchers } = chat();
+  grows();
+  for (let n = 0; n < 7; n++) frame();
+  assert.deepEqual(new Set(world.painted), new Set([100]));
+  assert.equal(world.done, 1);
+  assert.equal(frames.size + watchers.size, 0);
+});
+
+for (const at of [1, 3, 5, 6])
+  test(`the list half through a step of its own in frame ${at} of the watch does not leave the text off its place`, () => {
+    const { world, frame, grows, frames, watchers, listMovesUp, offsetGoes } = chat();
+    grows();
+    for (let n = 0; n < 20; n++) frame(...(n === at ? [listMovesUp, offsetGoes] : []));
+    assert.deepEqual(new Set(world.painted), new Set([100]));
+    assert.equal(world.done, 1);
+    assert.equal(frames.size + watchers.size, 0);
+  });
+
+test('the watch ends when the text cannot be moved, and when something else never stops moving it', () => {
+  const stuck = chat();
+  stuck.world.stuck = true;
+  stuck.grows();
+  for (let n = 0; n < 7; n++) stuck.frame();
+  assert.equal(stuck.world.done, 1);
+  const pushed = chat();
+  pushed.grows();
+  for (let n = 0; n < 40; n++) pushed.frame(() => (pushed.world.scroll += 5));
+  assert.equal(pushed.world.done, 1);
+  assert.equal(pushed.frames.size + pushed.watchers.size, 0);
+});

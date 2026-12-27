@@ -15,6 +15,8 @@ const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const OPEN_MS = 120000;
+const BUSY_MS = 400;
+const EDGE_PX = 6;
 const HELD_MS = 70;
 const SLOWED = 6;
 const TICK_LOST = process.env.WEBKIT ? 24 : 16;
@@ -308,21 +310,29 @@ const watchPaint = (page) =>
 
 async function readLine(page) {
   const { rows } = await look(page);
-  const read = rows.find(({ top }) => top >= 0).id;
+  const read = rows.find(({ top }) => top >= -EDGE_PX).id;
   const above = rows.slice(0, rows.findIndex(({ id }) => id === read)).slice(-3).map(({ id }) => id);
   return { read, above, at: await topOf(page, read) };
 }
 
 const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
 
-async function lands(page, read, steps, rest = 30, end = rest) {
+async function lands(page, read, steps, rest = 30, end = rest, grows = 0) {
   return page.evaluate(
-    async ([name, read, steps, rest, end, limit]) => {
+    async ([name, read, steps, rest, end, limit, grows]) => {
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
       const row = () => list.querySelector(`[data-id="${read}"]`);
-      const changed = steps.at(-1).at(-1).id;
-      const height = () => list.querySelector(`[data-id="${changed}"]`)?.getBoundingClientRect().height;
+      const ids = steps.flat().flatMap(({ id }) => id ?? []);
+      const heightOf = (id) => list.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect().height;
+      const height = () => heightOf(ids.at(-1));
+      const bare = ids.map(heightOf);
+      const drawn = () => ids.every((id, i) => (heightOf(id) - bare[i]) * grows > 15);
+      const act = (frame) => {
+        if (frame.type === 'group') window.hears(frame);
+        else if (frame.type === 'busy') for (const until = performance.now() + frame.ms; performance.now() < until; );
+        else room.onWire(frame, 'general');
+      };
       const tops = [];
       const kick = document.createElement('div');
       kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
@@ -352,8 +362,9 @@ async function lands(page, read, steps, rest = 30, end = rest) {
         .finally(() => (waits = false));
       const heights = [height()];
       for (const step of steps) {
-        for (const frame of step) frame.type === 'group' ? window.hears(frame) : room.onWire(frame, 'general');
+        step.forEach(act);
         if (step === steps.at(-1)) for (const late = performance.now() + limit; waits && performance.now() < late; ) await frames(1);
+        if (grows && step === steps.at(-1)) for (const late = performance.now() + limit; !drawn() && performance.now() < late; ) await frames(1);
         await frames(step === steps.at(-1) ? end : rest);
         heights.push(height());
       }
@@ -365,7 +376,7 @@ async function lands(page, read, steps, rest = 30, end = rest) {
       if (waits) throw new Error(`what should land had not landed after ${limit / 1000} s`);
       return { tops, heights };
     },
-    [NAME, read, steps, rest, end, 2 * OPEN_MS]
+    [NAME, read, steps, rest, end, 2 * OPEN_MS, grows]
   );
 }
 
@@ -394,7 +405,7 @@ async function landsInTurn(page, change) {
   for (const rest of [1, 2])
     for (const on of [true, false]) {
       const at = await topOf(page, read);
-      const { tops, heights } = await lands(page, read, above.map((id, n) => [change(id, on, n)]), rest);
+      const { tops, heights } = await lands(page, read, above.map((id, n) => [change(id, on, n)]), rest, rest, on ? 1 : -1);
       expect(on ? heights.at(-1) - heights[0] > 15 : heights[0] - heights.at(-1) > 15, `the line above is ${heights.join(', then ')}px tall`);
       expect(tops.length > 30, `only ${tops.length} frames were seen`);
       most = Math.max(most, mostMoved(tops, at));
@@ -673,6 +684,20 @@ const CASES = {
     return `${most.toFixed(1)}px, the line above was ${talls.join(', ')}px tall`;
   },
   'reactions in frames right after each other above the line being read do not move it': ({ page }) => landsInTurn(page, (id, on) => reacts(id, KINDS[0], on)),
+  'a reaction drawn long after it came does not move the line being read': async ({ page }) => {
+    await wheelUntil(page, atLine(page, 150));
+    await settled(page);
+    const { read, above } = await readLine(page);
+    let most = 0;
+    for (const on of [true, false]) {
+      const at = await topOf(page, read);
+      const { tops, heights } = await lands(page, read, [[reacts(above.at(-1), KINDS[0], on), { type: 'busy', ms: BUSY_MS }]], 30, 30, on ? 1 : -1);
+      expect(Math.abs(heights.at(-1) - heights[0]) > 15, `the line above is ${heights.join(', then ')}px tall`);
+      most = Math.max(most, mostMoved(tops, at));
+    }
+    expect(most < 4, `the line being read moved ${most}px`);
+    return `${most.toFixed(1)}px`;
+  },
   'link previews in frames right after each other above the line being read do not move it': ({ page }) => landsInTurn(page, previews),
   'link previews that land with an older page do not move the line being read': async ({ page, net }) => {
     let open;
