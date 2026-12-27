@@ -1324,10 +1324,11 @@ if (ENGINE === 'chromium')
     ['summer days\n\n{lg|winter nights}', JAPANESE, 'ab'],
     ['**summer days**\n\n{lg|winter nights}', JAPANESE, ''],
     ['{lg|summer days}\n\nwinter nights', JAPANESE, ''],
+    ['{lg|summer days}\n\nwinter nights', JAPANESE, ['!', 'Backspace']],
     ['{lg|summer days}\n\nwinter nights', ['h', 'he', 'hey'], 'ab']
   ])
     CASES.push([
-      `undo after enter over a break and composing ${steps.at(-1)}${after && ` and ${after}`} shows only lines that were there in ${JSON.stringify(md)}`,
+      `undo after enter over a break and composing ${steps.at(-1)}${after.length > 0 ? ` and ${after}` : ''} shows only lines that were there in ${JSON.stringify(md)}`,
       async (browser, user) => {
         await edit(browser, user, false, md, async ({ page, caret }) => {
           const lines = () => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent).join('|'));
@@ -1337,7 +1338,7 @@ if (ENGINE === 'chromium')
           await (await compose(page, steps)).send('Input.insertText', { text: steps.at(-1) });
           shown.push(await lines());
           for (const letter of after) {
-            await page.keyboard.type(letter);
+            await page.keyboard.press(letter);
             shown.push(await lines());
           }
           for (const key of [...shown.map(() => UNDO), ...shown.map(() => REDO), ...shown.map(() => UNDO)]) {
@@ -2202,6 +2203,60 @@ const pasteWords = (page, text) =>
     },
     [INK, text]
   );
+const LATIN = ['a', 'an', 'and'];
+const pickLetter = (page, words) =>
+  page.locator(INK).evaluate((el, line) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode() && !walk.currentNode.data.includes(line));
+    const end = walk.currentNode.data.indexOf(line) + line.length;
+    getSelection().setBaseAndExtent(walk.currentNode, end - 1, walk.currentNode, end);
+  }, words);
+const wrote = (steps) => async (page) => commit(await compose(page, steps), steps.at(-1));
+const pasted = (words) => (page) => pasteWords(page, words);
+if (ENGINE === 'chromium')
+  for (const [what, md, at, before, letter, over, last] of [
+    ['日本 composed over a typed n', 'tea moon', 'moon', [' ', 'n'], 'moon n', wrote(JAPANESE), 'tea moon 日本'],
+    ['日本 composed over a typed k', 'tea moon', 'moon', [' ', 'k'], 'moon k', wrote(JAPANESE), 'tea moon 日本'],
+    ['한 composed over a typed ㅎ', 'tea moon', 'moon', [' ', 'ㅎ'], 'moon ㅎ', wrote(KOREAN), 'tea moon 한'],
+    ['and composed over a typed a', 'tea moon', 'moon', [' ', 'a'], 'moon a', wrote(LATIN), 'tea moon and'],
+    ['and composed over a large a', '{lg|tea moon}', 'moon', [' ', 'a'], 'moon a', wrote(LATIN), '{lg|tea moon and}'],
+    ['茶 composed over c after typed letters', 'vitamin c today', 'today', [' ', 'o', 'k'], 'vitamin c', wrote(['c', 'ch', 'cha', '茶']), 'vitamin 茶 today ok'],
+    ['日本 composed over n after a paste of two lines', 'tea n moon', 'moon', [pasted('\naa\nbb')], 'tea n', wrote(JAPANESE), 'tea 日本 moon\n\naa\n\nbb'],
+    ['日本 composed over n after two backspaces', 'tea n moon', 'moon', ['Backspace', 'Backspace'], 'tea n', wrote(JAPANESE), 'tea 日本 mo'],
+    ['日本 composed over n as the first edit', 'tea n moon', 'moon', [], 'tea n', wrote(JAPANESE), 'tea 日本 moon'],
+    ['日本 pasted over n after 日本 was composed', 'tea n moon', 'moon', [wrote(JAPANESE)], 'tea n', pasted('日本'), 'tea 日本 moon日本'],
+    ['日本 pasted over n where 日本 was composed and undone', 'tea n moon', 'moon', ['!', (page) => pickLetter(page, 'tea n'), wrote(JAPANESE), UNDO], 'tea n', pasted('日本'), 'tea 日本 moon!']
+  ])
+    CASES.push([
+      `undo of ${what} takes one step`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, md, async ({ page, caret }) => {
+          const seen = [plain(await wordsIn(page))];
+          const act = async (step) => {
+            if (step.length === 1 && typeof step === 'string') await page.keyboard.type(step);
+            else if (typeof step === 'string') await page.keyboard.press(step);
+            else await step(page);
+            await page.waitForTimeout(60);
+            return plain(await wordsIn(page));
+          };
+          await caret(at);
+          for (const step of before) seen.push(await act(step));
+          const kept = seen.at(-1);
+          await pickLetter(page, letter);
+          const done = await act(over);
+          expect(done !== kept, `nothing was written over ${letter}`);
+          for (let time = 0; time < 2; time += 1) {
+            const undone = await act(UNDO);
+            expect(undone === kept, `one undo shows ${undone}, not ${kept}`);
+            const further = await act(UNDO);
+            expect(seen.includes(further) && (seen[0] === kept || further !== kept), `the undo after it shows ${further}`);
+            for (let i = 0; i < before.length && plain(await wordsIn(page)) !== kept; i += 1) await act(REDO);
+            const again = await act(REDO);
+            expect(again === done, `redo shows ${again}, not ${done}`);
+          }
+          return last;
+        }))
+    ]);
 for (const [what, md, act, box, want, html] of [
   ...(ENGINE === 'chromium'
     ? [

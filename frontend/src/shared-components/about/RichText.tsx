@@ -442,6 +442,18 @@ function noteInLine(root: HTMLElement, picks: Pick[], spot: ReturnType<typeof sp
   if (old[IN_LINE_MAX] && old[0]) picks.splice(picks.indexOf(old[0]), 1);
 }
 
+type Word = Composed & { was: string; done: string; undone?: boolean };
+
+function halfWord(words: readonly Word[], before: string, now: string, back: boolean): boolean {
+  const there = words.find((w) => w.undone && w.done === now);
+  if (there) there.undone = false;
+  const word = back ? words.findLast((w) => !w.undone && w.done === before) : undefined;
+  if (!word) return false;
+  const half = word.was !== now && isHalfComposed(before, now, [word]);
+  word.undone = half || word.was === now;
+  return half;
+}
+
 function splitAgain(root: HTMLElement, picks: Pick[], old: string): boolean {
   if (!picks.length) return false;
   const before = seenHtml(old);
@@ -561,7 +573,8 @@ export function RichText({
   const inLine = useRef<ReturnType<typeof spotInLine>>(null);
   const entered = useRef<ReturnType<typeof spotInLine>>(null);
   const first = useRef('');
-  const composed = useRef<Composed[]>([]);
+  const start = useRef('');
+  const composed = useRef<Word[]>([]);
   const halves = useRef<string[]>([]);
   const inserting = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
@@ -625,10 +638,10 @@ export function RichText({
     if (!half.current) emit();
   };
   const stepComposed = (html: string, back: boolean) => {
-    if (!back) return halves.current.includes(seenHtml(html));
-    if (!isHalfComposed(good.current, html, composed.current)) return false;
-    halves.current.push(seenHtml(html));
-    return true;
+    const now = seenHtml(html);
+    const raw = halfWord(composed.current, seenHtml(good.current), now, back);
+    if (raw) halves.current.push(now);
+    return raw || (!back && halves.current.includes(now));
   };
   const putSizesOn = () => {
     const el = ref.current;
@@ -825,7 +838,10 @@ export function RichText({
           followSpace(e.currentTarget, lost.current);
           if (native.inputType === 'insertParagraph') noteSpace(e.currentTarget, lost.current);
           const back = native.inputType === 'historyUndo';
-          if (!native.inputType.startsWith('history')) halves.current = [];
+          if (!native.inputType.startsWith('history')) {
+            halves.current = [];
+            composed.current = composed.current.filter((w) => !w.undone);
+          }
           if (!native.inputType.startsWith('history')) picks.current.splice(0, Infinity, ...picks.current.filter((p) => !p.undone));
           if (native.inputType === 'insertParagraph') {
             if (!splitAgain(e.currentTarget, picks.current, good.current)) noteInLine(e.currentTarget, picks.current, entered.current);
@@ -851,6 +867,7 @@ export function RichText({
           whole(() => (cut.current = cutBreak(el, picks.current)) !== null);
           composing.current = true;
           first.current = '';
+          start.current = seenHtml(el.innerHTML);
           held.current = heldPick(el);
           inLine.current = cut.current ? null : spotInLine(el, looksNew(el));
         }}
@@ -872,7 +889,8 @@ export function RichText({
           noteInLine(el, picks.current, inLine.current);
           inLine.current = null;
           const { current: letter } = first;
-          if (letter && letter !== e.data && e.data && !composed.current.some((c) => c.first === letter && c.words === e.data)) composed.current.push({ first: letter, words: e.data });
+          if (letter && letter !== e.data && e.data)
+            composed.current = [...composed.current.slice(1 - IN_LINE_MAX), { first: letter, words: e.data, was: start.current, done: seenHtml(el.innerHTML) }];
           emit(true);
         }}
         onBlur={finishStep}
