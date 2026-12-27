@@ -481,7 +481,8 @@ const newLine = async (page, net) => {
 const LOOK_MS = 200;
 const lineRests = ({ below, id }) => {
   const box = document.querySelector('#chat-lines');
-  const row = [...box.querySelectorAll('[data-id]')].at(-1);
+  const row = [...(box?.querySelectorAll('[data-id]') ?? [])].at(-1);
+  if (!row) return false;
   const { top, bottom } = row.getBoundingClientRect();
   const place = `${row.dataset.id} ${top}`;
   window.__rested = place === window.__restPlace ? window.__rested + 1 : 0;
@@ -560,7 +561,141 @@ const COVERS = {
 const groupUnread = (page, name) => page.evaluate((id) => Number(document.querySelector(id).ariaLabel.match(/(\d+) unread/)?.[1] ?? 0), `#sidebar-group-${name}`);
 const focused = (page) => page.evaluate(() => ({ id: document.activeElement.id, ring: document.activeElement.matches(':focus-visible') }));
 
+const LONG_CHAT = 40;
+const longGroups = (memes = []) => {
+  const own = withGroups();
+  own['/api/groups/club/messages'] = { general: Array.from({ length: LONG_CHAT }, (_, i) => word(NOW - (60 - i) * 60000, 'general', `words ${i} in club`)), memes };
+  return own;
+};
+const wheelUntil = async (page, far, there, arg) => {
+  await page.mouse.move(640, 60);
+  const end = Date.now() + 20000;
+  for (let done = false; !done; ) {
+    expect(Date.now() < end, 'the page does not scroll');
+    await page.mouse.wheel(0, far);
+    done = await page.waitForFunction(there, arg, { timeout: 2000 }).then(() => true, () => false);
+  }
+};
+const pageUp = async (page) => {
+  await page.waitForFunction(() => document.documentElement.scrollHeight > innerHeight);
+  await wheelUntil(page, -3000, () => scrollY === 0);
+};
+const toFriend = async (page) => {
+  await page.locator('#friend-pal2').click();
+  await page.waitForFunction(() => !document.querySelector('#chat-lines'));
+};
+const toAddress = (page, path) =>
+  page.evaluate((to) => {
+    history.pushState({}, '', to);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, path);
+const longChatShows = (page) => page.getByText('words 39 in club').first().waitFor();
+const RETURNS = {
+  'with the back button': {
+    leave: async (page) => {
+      await longChatShows(page);
+      await wait(1000);
+      await pageUp(page);
+      await toFriend(page);
+    },
+    come: (page) => page.goBack()
+  },
+  'with the back button while its lines are slow': {
+    slow: true,
+    leave: (page) => RETURNS['with the back button'].leave(page),
+    come: (page) => page.goBack()
+  },
+  'with the forward button': {
+    from: '/news',
+    leave: async (page) => {
+      await page.locator('#sidebar-group-club').click();
+      await longChatShows(page);
+      await wait(1000);
+      await pageUp(page);
+      await page.goBack();
+      await page.waitForFunction(() => !document.querySelector('#chat-lines'));
+    },
+    come: (page) => page.goForward()
+  },
+  'by its address inside the page': { from: '/news', leave: () => undefined, come: (page) => toAddress(page, '/groups/club') },
+  'from an empty channel of it': {
+    from: '/groups/club/memes',
+    leave: async (page) => {
+      await page.getByText('nothing yet. say something.').first().waitFor();
+      await wait(1000);
+    },
+    come: async (page) => {
+      await pageUp(page);
+      await toAddress(page, '/groups/club');
+    }
+  },
+  'from a short channel of it': {
+    from: '/groups/club/memes',
+    memes: [word(NOW - 90000, 'memes', 'a joke')],
+    leave: async (page) => {
+      await page.getByText('a joke').first().waitFor();
+      await wait(1000);
+    },
+    come: async (page) => {
+      await pageUp(page);
+      await toAddress(page, '/groups/club');
+    }
+  }
+};
+
 const CASES = {
+  ...Object.fromEntries(
+    Object.entries(RETURNS).map(([way, { from = '/groups/club', memes, slow, leave, come }]) => [
+      `a group line below the screen of a computer stays unread when you come to the group ${way}`,
+      async (start) => {
+        const own = longGroups(memes);
+        const { page, net, context } = await start(from, [], undefined, false, own, { wide: true });
+        await leave(page);
+        await newLine(page, net);
+        const line = word(NOW, 'general', 'more words');
+        own['/api/groups/club/messages'].general.push(line);
+        tell(net, { type: 'message', topic: 'chat:club/general', ...line });
+        if (slow)
+          await context.route('**/api/groups/club/messages*', async (route) => {
+            await wait(1000);
+            await route.fallback();
+          });
+        const before = await groupUnread(page, 'club');
+        expect(before > 0, 'a new message waits');
+        const reads = readsOf(page);
+        await come(page);
+        await page.waitForFunction(lineRests, { below: true, id: line.id });
+        await wait(3 * LOOK_MS);
+        same(reads.filter((one) => one === 'club/general'), [], 'marked read below the screen');
+        same(await groupUnread(page, 'club'), before, 'the unread number while the line is below the screen');
+        await wheelUntil(page, 3000, lineRests, { below: false, id: line.id });
+        await settled(() => reads.filter((one) => one === 'club/general').length, 1, 'the times marked read once the line shows');
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      ['with the back button', (page) => page.goBack()],
+      ['by the sidebar', (page) => page.locator('#sidebar-group-club').click()]
+    ].map(([way, come]) => [
+      `a group line that shows when you come to the group ${way} is read`,
+      async (start) => {
+        const own = longGroups();
+        const { page, net } = await start('/news', [], undefined, false, own, { wide: true });
+        await page.locator('#sidebar-group-club').click();
+        await longChatShows(page);
+        await wait(1000);
+        await toFriend(page);
+        await newLine(page, net);
+        const line = word(NOW, 'general', 'more words');
+        own['/api/groups/club/messages'].general.push(line);
+        const reads = readsOf(page);
+        await come(page);
+        await page.waitForFunction(lineRests, { below: false, id: line.id });
+        await settled(() => reads, ['club/general'], 'the channels marked read');
+      }
+    ])
+  ),
   'notifications open over the account sheet, and closing them shows it as it was': async (start, engine) => {
     const { page } = await start('/news');
     const was = await scrolledAndFolded(page);
