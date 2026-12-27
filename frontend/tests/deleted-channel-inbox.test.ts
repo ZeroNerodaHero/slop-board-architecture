@@ -112,7 +112,7 @@ test('the rows of a deleted channel leave an open page and its unread numbers', 
 test('a line told after its row was already removed does not come back', () => {
   removed('ann', 4)
   line(4, 'cats/memes')
-  assert.deepEqual(shown(), [3, 2, 1])
+  assert.deepEqual(shown(), [3, 2])
   line(5, 'cats/memes')
   assert.deepEqual(shown(), [5, 3, 2])
 })
@@ -126,6 +126,62 @@ test('an answer asked for before the channel went does not bring its rows back',
   for (const go of held) go()
   await asked
   assert.deepEqual(shown(), [3])
+})
+
+test('a line told after its row was removed takes along the row it had replaced', () => {
+  hear({ type: 'notify_read', name: 'ann', id: 1 })
+  line(4, 'cats/memes')
+  line(5, 'cats/general')
+  line(6, 'dogs/memes')
+  removed('ann', 7)
+  assert.deepEqual(shown(), [6, 5, 4, 2, 1])
+  line(7, 'cats/memes')
+  assert.deepEqual(shown(), [6, 5, 2, 1], 'only the unread line of that channel goes, not a mention or a read one')
+  assert.equal(store.get(inbox.unreadNotificationsAtom), 3)
+  assert.equal(badge(), 2)
+  line(8, 'cats/memes')
+  line(7, 'cats/memes')
+  assert.deepEqual(shown(), [8, 6, 5, 2, 1], 'a newer line stays')
+})
+
+test('an answer asked for before does not bring the replaced row back', async () => {
+  for (const failing of [false, true]) {
+    await signIn('ann')
+    held = []
+    down = failing
+    const asked = inbox.loadNotifications()
+    await settle()
+    const waiting = held
+    held = null
+    down = false
+    removed('ann', 4)
+    line(4, 'cats/memes')
+    assert.deepEqual(shown(), [3, 2])
+    for (const go of waiting) go()
+    await asked
+    assert.deepEqual(shown(), [3, 2], failing ? 'the answer failed' : 'the answer came')
+  }
+})
+
+test('a replaced row of one account hides nothing from the next', async () => {
+  rows.ben = [row(3, 'cats/memes'), row(2, 'cats/general')]
+  held = []
+  const late = inbox.loadNotifications()
+  await settle()
+  const waiting = held
+  held = null
+  removed('ann', 4)
+  line(4, 'cats/memes')
+  store.set(meAtom, null)
+  inbox.forgetNotifications()
+  assert.deepEqual(shown(), [])
+  await signIn('ben')
+  assert.deepEqual(shown(), [3, 2])
+  for (const go of waiting) go()
+  await late
+  assert.deepEqual(shown(), [3, 2], "ann's late answer")
+  hear({ type: 'notification', to: 'ann', ...row(4, 'cats/memes') })
+  assert.deepEqual(shown(), [3, 2], 'news for ann')
 })
 
 test('signing out and switching accounts never mixes inboxes', async () => {

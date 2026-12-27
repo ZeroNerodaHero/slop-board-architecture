@@ -41,7 +41,7 @@ export const notifySettingsLoadedAtom = atom(false);
 export const notifySettingsNoteAtom = atom('');
 export const notificationsFailedAtom = atom(false);
 
-let asking: { me: string; promise: Promise<void>; crossed: boolean; again: boolean; reads: ((n: Notification) => boolean)[] } | null = null;
+let asking: { me: string; promise: Promise<void>; crossed: boolean; again: boolean; reads: ((n: Notification) => boolean)[]; drops: ((n: Notification) => boolean)[] } | null = null;
 
 let settingsGen = 0;
 
@@ -109,10 +109,11 @@ function askNotifications(): Promise<void> {
       }
       const remembered = pending;
       const removed = removedDuring;
+      const { drops } = asking;
       pending = [];
       removedDuring = new Set();
       const had = store.get(notificationsAtom);
-      const list = foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id));
+      const list = foldIn(items.map(sealedRow), remembered).filter((n) => !removed.has(n.id) && !drops.some((hit) => hit(n)));
       store.set(notificationsAtom, list);
       store.set(notificationsFailedAtom, false);
       listAgain.stop();
@@ -132,7 +133,7 @@ function askNotifications(): Promise<void> {
       asking = null;
       pending = [];
     });
-  asking = { me, promise, crossed: false, again: false, reads: [] };
+  asking = { me, promise, crossed: false, again: false, reads: [], drops: [] };
   return promise;
 }
 
@@ -598,9 +599,12 @@ function arrived(frame: { to?: string; to_id?: string; id: number } & Notificati
   }
   if (frame.kind === 'friend_ask') asksChanged();
   if (frame.kind === 'follow') followsChanged();
-  if (goneIds.has(frame.id)) return;
-  const list = store.get(notificationsAtom);
   const row = rowOf(frame);
+  if (goneIds.has(row.id)) {
+    dropWhere(replacedBy(row));
+    return;
+  }
+  const list = store.get(notificationsAtom);
   if (row.kind === 'dm') newestAtNotice.set(row.actor || row.name, newestFrom(row.name));
   if (row.read && row.channel && roomOf(row)) markRoomRead(row.channel, [row.id]);
   if (list === undefined) {
@@ -647,6 +651,11 @@ function sameThread(row: Notification): (n: Notification) => boolean {
 function overtaken(list: readonly Notification[], row: Notification): boolean {
   const same = sameThread(row);
   return list.some((n) => n.id > row.id && same(n));
+}
+
+function replacedBy(row: Notification): (n: Notification) => boolean {
+  const same = sameThread(row);
+  return (n) => !n.read && n.id < row.id && same(n);
 }
 
 function clipped(rows: Notification[]): Notification[] {
@@ -721,6 +730,17 @@ function readWhere(hit: (n: Notification) => boolean) {
   pending = mark(pending);
   const list = store.get(notificationsAtom);
   if (list) store.set(notificationsAtom, mark(list));
+}
+
+function dropWhere(hit: (n: Notification) => boolean) {
+  asking?.drops.push(hit);
+  pending = pending.filter((n) => !hit(n));
+  const list = store.get(notificationsAtom);
+  if (!list?.some(hit)) return;
+  store.set(
+    notificationsAtom,
+    list.filter((n) => !hit(n))
+  );
 }
 
 function dmReadElsewhere(frame: { name: string; peer: string; peer_id?: string; id: number }) {
