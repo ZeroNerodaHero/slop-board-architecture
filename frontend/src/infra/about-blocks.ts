@@ -1011,7 +1011,7 @@ const ADDRESS_SIGNS = /[\ufddb-\ufddd]/g;
 const ADDRESS_MARKS = /\*|~~+|__+/g;
 const TYPED_LINES = /[\ufdd6-\ufdda]/g;
 const SIGNS_IN_TEXT = /\\(?=[\\`*_{}[\]()#+\-.!~>|<&"']|\s*$)|(?<=\\)[[\]{]|\*|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=[~\s]|^)~|~(?=[~\s]|$)/gu;
-const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdda]|\([^()\s\ufdd4-\ufdda]*\))+\)|https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdda]/g;
+const ADDRESS_OR_SIGN = /\]\((?:[^()\s\ufdd4-\ufdda]|\([^()\s\ufdd4-\ufdda]*\))+\)|(?<!(?![\u{10000}-\u{10ffff}])[\p{L}\p{N}])https?:\/\/(?:(?!\]\()[^\s<>"])+|[\ufdd4-\ufdda]/gu;
 const LEANS_MEET = /(?<![\ufdd1\ufdd3])\ufdd1\ufdd0(?![\ufdd0\ufdd2])/g;
 const LEANS_MEET_ALONE = /(?<![*\ufdd1\ufdd3\ufdd4])\ufdd1\ufdd0(?![\ufdd0\ufdd2\ufdd4])/g;
 const LEANING = /\ufdd0[^\ufdd0\ufdd1]*\ufdd1/g;
@@ -1139,6 +1139,21 @@ function starred(line: string, leans: RegExp, bolds: RegExp): string {
 
 const asTyped = (s: string) => s.replace(TYPED_SIGNS, (sign) => SIGN_OF[sign] ?? sign).replaceAll(WORDS_COLON, ':');
 
+function eachSign(line: string, put: (found: string) => string): string {
+  const { outerClose } = addressFinder(line);
+  const signs = new RegExp(ADDRESS_OR_SIGN);
+  let out = '';
+  let from = 0;
+  for (let hit = signs.exec(line); hit; hit = signs.exec(line)) {
+    const outer = hit[0].startsWith('http') ? outerClose(hit.index) : -1;
+    const end = outer < 0 ? signs.lastIndex : Math.min(outer, signs.lastIndex);
+    out += line.slice(from, hit.index) + put(line.slice(hit.index, end));
+    from = end;
+    signs.lastIndex = end;
+  }
+  return out + line.slice(from);
+}
+
 const readBack = (line: string) => inline(line).replace(/<\/?a\b[^>]*>|<\/em><em>|<\/strong><strong>/g, '');
 
 const signsIn = (html: string) => html.match(TYPED_SIGNS)?.length ?? 0;
@@ -1155,7 +1170,7 @@ function slashed(line: string): string | null {
   let last = -1;
   for (let step = 2; ; step *= 2) {
     let sign = 0;
-    const now = whole.replace(ADDRESS_OR_SIGN, (found) => {
+    const now = eachSign(whole, (found) => {
       const slash = found.length === 1 && kept[sign] ? '\\' : '';
       sign += signsIn(found);
       return slash + asTyped(found);
@@ -1176,7 +1191,7 @@ function slashed(line: string): string | null {
 }
 
 function plainSigns(signed: string): string {
-  const line = signed.replace(ADDRESS_OR_SIGN, (found) => (found.length > 1 ? found.replace(TYPED_LINES, asTyped) : found));
+  const line = eachSign(signed, (found) => (found.length > 1 ? found.replace(TYPED_LINES, asTyped) : found));
   const starsOnly = line.replace(TYPED_LINES, asTyped);
   const stars = slashed(starsOnly) ?? asTyped(starred(starsOnly, LEANS_MEET_ALONE, BOLDS_MEET_ALONE));
   if (starsOnly === line || readBack(stars) === asTyped(readBack(starred(line, LEANS_MEET, BOLDS_MEET)))) return stars;

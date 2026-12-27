@@ -104,6 +104,7 @@ interface Scan {
   links: boolean;
   site: boolean;
   depth: number;
+  opened: number;
   spots: Map<string, Spots>;
   word: [number, number];
 }
@@ -119,7 +120,7 @@ function findClose(scan: Scan, from: number, mark: string): number {
 }
 
 function innerHtml(scan: Scan, from: number, to: number, links = scan.links): string {
-  return inline(scan.s.slice(from, to), links, scan.depth + 1, scan.site);
+  return marked(newScan(scan.s.slice(from, to), links, scan.site, scan.depth + 1, scan.links ? openedAt(scan, from) : 0));
 }
 
 const WORD = /[\p{L}\p{N}]/u;
@@ -249,6 +250,29 @@ function pairSpots(s: string): Spots {
   });
 }
 
+function openedSpots(scan: Scan): Spots {
+  const { s, opened } = scan;
+  const out = new Int32Array(s.length + 1).fill(opened);
+  let close = -1;
+  let before = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    const open = out[i]!;
+    if (c === PAREN && i > close && s[i - 1] === ']') {
+      close = targetEnd(scan, i + 1);
+      before = open;
+    }
+    out[i + 1] = i === close ? before : c === PAREN ? open + 1 : c === PAREN_END ? Math.max(0, open - 1) : open;
+  }
+  return out;
+}
+
+const openedAt = (scan: Scan, i: number) => spotAt(scan, i, '(', () => openedSpots(scan));
+
+function outerClose(scan: Scan, i: number): number {
+  return !scan.site && openedAt(scan, i) > 0 ? spotAt(scan, i, '()', pairSpots) : -1;
+}
+
 function addressEnd(scan: Scan, from: number): number {
   const first = spotAt(scan, from, ')', parenSpots);
   let end = first;
@@ -267,6 +291,11 @@ function likeAddress(words: string): boolean {
   return /^[^0-9]/.test(word) && ((colon > 0 && colon < word.length - 1) || (sign >= 0 && word.includes(';', sign)));
 }
 
+function targetEnd(scan: Scan, from: number): number {
+  const first = spotAt(scan, from, ')', parenSpots);
+  return first >= 0 && (scan.site || likeAddress(scan.s.slice(from, first))) ? addressEnd(scan, from) : -1;
+}
+
 export interface Bracket {
   close: number;
   end: number;
@@ -276,9 +305,8 @@ export interface Bracket {
 function addressBehind(scan: Scan, close: number): Bracket | null {
   const { s } = scan;
   if (close < 0 || s[close + 1] !== '(') return null;
-  const first = spotAt(scan, close + 2, ')', parenSpots);
-  if (first < 0 || !(scan.site || likeAddress(s.slice(close + 2, first)))) return null;
-  const end = addressEnd(scan, close + 2);
+  const end = targetEnd(scan, close + 2);
+  if (end < 0) return null;
   const target = s.slice(close + 2, end).trim();
   return { close, end, href: scan.links ? (httpUrl(target) ?? (scan.site ? sitePath(target) : null)) : null };
 }
@@ -294,20 +322,30 @@ function bracketLink(scan: Scan, i: number): [string, number] | null {
   return [`<a href="${escapeAll(href)}">${label || escapeAll(href)}</a>`, end + 1];
 }
 
+function wordsEnd(s: string, from: number, to: number): number {
+  let end = to;
+  while (end > from && ".,;:!?)'*_~".includes(s[end - 1] ?? '')) end -= 1;
+  return end;
+}
+
 function wordEnd(scan: Scan, i: number): number {
   if (i < scan.word[0]) return scan.word[1];
   const rest = scan.s.slice(i);
   let end = rest.search(scan.site ? /[\s<>"]/u : /[\s<>"]|\]\(/u);
   if (end < 0) end = rest.length;
-  const stop = i + end;
-  while (end > 0 && ".,;:!?)'*_~".includes(rest[end - 1] ?? '')) end -= 1;
-  scan.word = [stop, i + end];
-  return i + end;
+  scan.word = [i + end, wordsEnd(scan.s, i, i + end)];
+  return scan.word[1];
 }
 
 function bareEnd(scan: Scan, i: number): number {
   const { s } = scan;
   let end = wordEnd(scan, i);
+  let stop = scan.word[0];
+  const outer = outerClose(scan, i);
+  if (outer >= 0 && outer < stop) {
+    stop = outer;
+    end = wordsEnd(s, i, stop);
+  }
   if (end - i > LINK_MAX) return end;
   let open = 0;
   for (let at = i; at < end; at += 1) {
@@ -315,7 +353,7 @@ function bareEnd(scan: Scan, i: number): number {
     if (c === PAREN) open += 1;
     else if (c === PAREN_END && open > 0) open -= 1;
   }
-  for (let at = end; open > 0 && at < scan.word[0]; at += 1) {
+  for (let at = end; open > 0 && at < stop; at += 1) {
     if (s.charCodeAt(at) !== PAREN_END) continue;
     open -= 1;
     end = at + 1;
@@ -368,7 +406,7 @@ function markAt(scan: Scan, i: number, c: string): [string, number] | null {
   return c === '*' || c === '_' || c === '~' ? emphasis(scan, i) : null;
 }
 
-const newScan = (s: string, links: boolean, site: boolean, depth: number): Scan => ({ s, links, site, depth, spots: new Map(), word: [0, 0] });
+const newScan = (s: string, links: boolean, site: boolean, depth: number, opened = 0): Scan => ({ s, links, site, depth, opened, spots: new Map(), word: [0, 0] });
 
 export function markFinder(s: string, depth = 0): (i: number) => [string, number] | null {
   const scan = newScan(s, true, false, depth);
@@ -380,6 +418,7 @@ export function addressFinder(s: string) {
   return {
     bracket: (i: number) => bracketAt(scan, i),
     behind: (close: number) => addressBehind(scan, close),
+    outerClose: (i: number) => outerClose(scan, i),
     bareEnd: (i: number) => bareLink(scan, i)?.[1] ?? i,
     pairedClose: (i: number) => {
       const close = findClose(scan, i + 1, ']');
@@ -389,7 +428,11 @@ export function addressFinder(s: string) {
 }
 
 export function inline(s: string, links = true, depth = 0, site = false): string {
-  const scan = newScan(s, links, site, depth);
+  return marked(newScan(s, links, site, depth));
+}
+
+function marked(scan: Scan): string {
+  const { s } = scan;
   let out = '';
   let i = 0;
   while (i < s.length) {
