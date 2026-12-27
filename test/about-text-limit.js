@@ -193,6 +193,38 @@ const draws = async (at, text, most) => {
   expect(now.text === text && now.lines <= most, `it draws ${JSON.stringify(now)}`);
 };
 
+const needs = ({ page }) =>
+  page.locator(notice).evaluate((e, text) => {
+    const probe = e.cloneNode(false);
+    probe.removeAttribute('id');
+    probe.removeAttribute('role');
+    probe.textContent = text;
+    Object.assign(probe.style, { position: 'fixed', visibility: 'hidden', width: `${e.getBoundingClientRect().width}px` });
+    e.parentElement.append(probe);
+    const lines = Math.round(probe.offsetHeight / parseFloat(getComputedStyle(probe).lineHeight));
+    probe.remove();
+    return lines;
+  }, CUT);
+
+const narrow = async (at, lines) => {
+  await at.page.locator(notice).evaluate((e, text) => document.fonts.load(getComputedStyle(e).font, text).then(() => undefined), CUT);
+  let width = 325;
+  let now = 0;
+  while (now < lines && width > 200) {
+    width -= 5;
+    await at.page.setViewportSize({ width, height: 640 });
+    await wait(200);
+    now = await needs(at);
+  }
+  expect(now === lines, `the full words need ${now} lines at ${width} px, not ${lines}`);
+  return width;
+};
+
+const roomy = async (at) => {
+  const now = await needs(at);
+  expect(now <= 2, `the full words need ${now} lines where there should be room`);
+};
+
 const textSize = async (at, size) => {
   await at.page.evaluate((n) => localStorage.setItem('settings.textSize', String(n)), size);
   await enter(at);
@@ -317,6 +349,7 @@ const tests = {
     await textSize(at, 125);
     await edit(at, FIRST);
     await listen(at);
+    const width = await narrow(at, 3);
     await paste(at, FIRST, paths(12000));
     await says(at, CUT);
     await draws(at, FULL, 1);
@@ -332,12 +365,14 @@ const tests = {
       await wait(200);
       return at.page.evaluate(() => window.turns);
     };
-    expect((await sweep(320, 480)) === 1, 'the words went back and forth as the window grew');
+    expect((await sweep(width, 480)) === 1, 'the words went back and forth as the window grew');
+    await roomy(at);
     await draws(at, CUT, 2);
-    expect((await sweep(480, 320)) === 2, 'the words went back and forth as the window shrank');
+    expect((await sweep(480, width)) === 2, 'the words went back and forth as the window shrank');
     await draws(at, FULL, 1);
     await at.page.setViewportSize({ width: 640, height: 320 });
     await wait(200);
+    await roomy(at);
     await draws(at, CUT, 2);
     await says(at, CUT);
   }],
@@ -345,6 +380,7 @@ const tests = {
     await at.page.setViewportSize({ width: 320, height: 640 });
     await edit(at, FIRST);
     await listen(at);
+    await narrow(at, 2);
     await paste(at, FIRST, paths(12000));
     await says(at, CUT);
     await draws(at, CUT, 2);
