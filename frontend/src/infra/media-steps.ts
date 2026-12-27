@@ -10,6 +10,8 @@ const FLICK = 0.4;
 const EDGE_PX = 24;
 const LISTEN_MS = 20;
 const HEARD_MS = 40;
+const FLOW_MS = 20;
+const SAME_CLOCK_MS = 10_000;
 
 export type Step = -1 | 1;
 
@@ -42,13 +44,16 @@ export function wheelSteps(): (delta: number, now: number, made?: number) => Ste
   let lastMade = -Infinity;
   let opened = 0;
   let stepped = 0;
+  let steppedMade = 0;
   let sum = 0;
   let low = 0;
   let done = false;
   return (delta, now, made = now) => {
     const size = Math.abs(delta);
     const notched = size >= ROLL_PX && size === opened && made - lastMade > QUIET_MS;
-    const settled = now - stepped > RENEW_MS;
+    const flowing = made >= lastMade && made - lastMade <= FLOW_MS;
+    const sameClock = steppedMade > 0 && made >= steppedMade && made - steppedMade < SAME_CLOCK_MS;
+    const settled = (flowing && sameClock ? made - steppedMade : now - stepped) > RENEW_MS;
     const renewed = done && size >= ROLL_PX && (sum * delta < 0 || (settled && size > low * 2));
     if (now - last > QUIET_MS || notched || renewed) {
       sum = 0;
@@ -66,6 +71,7 @@ export function wheelSteps(): (delta: number, now: number, made?: number) => Ste
     done = true;
     opened = notch ? size : 0;
     stepped = now;
+    steppedMade = made;
     low = size;
     return sum > 0 ? 1 : -1;
   };
