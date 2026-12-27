@@ -480,6 +480,7 @@ test('a word glued behind an address without a square bracket keeps its look', (
       let html = words;
       for (let save = 0; save < 3; save++) {
         html = inline(line(html));
+        assert.match(html, /<a href="https:\/\/x\.example\/ab(?:%29)?[.,]?(?:%29)?">/, words);
         assert.equal(html.replace(/<a [^>]*>|<\/a>/g, ''), words);
       }
     }
