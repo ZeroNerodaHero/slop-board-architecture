@@ -5,6 +5,8 @@ export function tab(entries: State[], at = entries.length - 1) {
   const queue: number[] = [];
   const list = [...entries];
   const urls = list.map(() => 'http://site.test/');
+  const touched = list.map(() => true);
+  let touch = true;
   let index = at;
   const address = (url?: string | null) => new URL(url || urls[index]!, urls[index]).href;
   const history = {
@@ -18,6 +20,8 @@ export function tab(entries: State[], at = entries.length - 1) {
       const to = address(url);
       list.splice(index + 1);
       urls.splice(index + 1);
+      touched.splice(index + 1);
+      touched.push(touch);
       list.push(state);
       urls.push(to);
       index++;
@@ -58,5 +62,11 @@ export function tab(entries: State[], at = entries.length - 1) {
       await new Promise((done) => setTimeout(done, 1));
     }
   };
-  return { window, history, settle, unload: () => void pops.splice(0), where: () => index, list, path: () => window.location.pathname + window.location.search };
+  const pressBack = () => {
+    let to = index;
+    while (to > 0 && !touched[to]) to -= 1;
+    queue.push(to - 1 - index);
+  };
+  const untouched = () => void (touch = false);
+  return { window, history, settle, pressBack, untouched, unload: () => void pops.splice(0), where: () => index, list, path: () => window.location.pathname + window.location.search };
 }

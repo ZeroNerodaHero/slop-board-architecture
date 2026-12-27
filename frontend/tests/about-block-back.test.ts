@@ -46,7 +46,7 @@ const deaf = (what: string, run: Run) => void heard.get(what)?.delete(run);
 const tell = (what: string, e?: unknown) => [...(heard.get(what) ?? [])].forEach((run) => run(e));
 let entries: State[] = [];
 let index = 1;
-let steps = 0;
+let steps: number[] = [];
 let phone = true;
 class Box {}
 const caret = { inside: false, on: true };
@@ -109,7 +109,11 @@ Object.defineProperty(globalThis, 'history', {
       entries = [...entries.slice(0, index + 1), state];
       index += 1;
     },
-    back: () => void (steps += 1)
+    replaceState(state: State) {
+      entries[index] = state;
+    },
+    back: () => void steps.push(-1),
+    forward: () => void steps.push(1)
   }
 });
 
@@ -135,15 +139,16 @@ const settle = async () => {
   for (let i = 0; i < 4; i += 1) {
     flushSync(nothing);
     await new Promise((done) => setTimeout(done, 2));
-    for (; steps > 0; steps -= 1) {
-      if (index === 0) continue;
-      index -= 1;
+    while (steps.length > 0) {
+      const to = index + steps.shift()!;
+      if (to < 0 || to >= entries.length) continue;
+      index = to;
       tell('popstate');
     }
   }
 };
 const back = async () => {
-  steps += 1;
+  steps.push(-1);
   await settle();
 };
 const start = async (onPhone: boolean) => {

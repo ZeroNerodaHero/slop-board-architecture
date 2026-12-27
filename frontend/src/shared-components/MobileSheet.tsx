@@ -171,7 +171,8 @@ export function useSheetBack(dismiss: () => void | false, up = true, low = false
   const place = held ?? own;
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    return holdBack({ dismiss: () => latest.current(), low, ...place.current });
+    const letGo = holdBack({ dismiss: () => latest.current(), low, ...place.current });
+    return () => letGo(!window.matchMedia(MOBILE_QUERY).matches);
   }, [up, mobile, low, place]);
 }
 

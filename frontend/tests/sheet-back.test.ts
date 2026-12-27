@@ -131,7 +131,7 @@ test('a marked entry with nothing behind it becomes a plain one', async () => {
 test('the site installs it at the start, and every sheet goes through it', () => {
   const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
   assert.match(read('main.tsx'), /^installSheetBack\(\);$/m);
-  assert.match(read('shared-components/MobileSheet.tsx'), /return holdBack\(/);
+  assert.match(read('shared-components/MobileSheet.tsx'), /const letGo = holdBack\(/);
 });
 
 test('back closes the about preview through the same code', () => {
@@ -421,4 +421,132 @@ test('a window that will not close yet stays the first that back closes, and the
   assert.equal(on.where(), 1);
   await back();
   assert.equal(on.where(), 0);
+});
+
+const presses = async (on: ReturnType<typeof tab>, times = 1) => {
+  for (let i = 0; i < times; i += 1) {
+    on.pressBack();
+    await on.settle();
+  }
+};
+
+test('the fake browser skips an entry nobody touched for, and the page it was written on', async () => {
+  const on = tab([page('people'), page('profile')]);
+  on.untouched();
+  on.history.pushState(sheet('profile'), '');
+  await presses(on);
+  assert.equal(on.where(), 0);
+});
+
+test('two windows opened with a touch close with one back each, however long nobody touches the page', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack } = await boot(on);
+  const closed: string[] = [];
+  for (const name of ['drawer', 'window']) holdBack({ dismiss: () => void closed.push(name) });
+  on.untouched();
+  await presses(on);
+  assert.deepEqual([closed, on.where()], [['window'], 2]);
+  await presses(on);
+  assert.deepEqual([closed, on.where()], [['window', 'drawer'], 1]);
+  await presses(on);
+  assert.equal(on.where(), 0);
+});
+
+for (const how of ['there and back', 'back before the step is done'])
+  test(`a window that lets go for a turn and holds again without a touch closes with one back: ${how}`, async () => {
+    const on = tab([page('people'), page('profile')]);
+    const { holdBack } = await boot(on);
+    let shut = 0;
+    const entry = { dismiss: () => void (shut += 1) };
+    let letGo = holdBack(entry);
+    on.untouched();
+    for (let i = 0; i < 3; i += 1) {
+      letGo(true);
+      await new Promise((done) => setTimeout(done, 1));
+      if (how === 'there and back') {
+        await on.settle();
+        assert.equal(on.where(), 1);
+      }
+      letGo = holdBack(entry);
+      await on.settle();
+      assert.deepEqual([shut, on.where(), on.list.length], [0, 2, 3]);
+    }
+    await presses(on);
+    assert.deepEqual([shut, on.where()], [1, 1]);
+  });
+
+test('a page that moves on while the phone is turned is the page after it, and back closes the window over it', async () => {
+  const { holdBack, on, router, at } = await visit('/news', '/groups/club/talk');
+  let shut = 0;
+  const entry = { dismiss: () => void (shut += 1) };
+  const letGo = holdBack(entry);
+  on.untouched();
+  letGo(true);
+  await on.settle();
+  await router.navigate('/groups/club/calm', { replace: true });
+  holdBack(entry);
+  await on.settle();
+  assert.deepEqual([at(), on.path()], ['/groups/club/calm', '/groups/club/calm']);
+  await presses(on);
+  assert.deepEqual([shut, at(), on.path()], [1, '/groups/club/calm', '/groups/club/calm']);
+  await presses(on);
+  assert.equal(at(), '/news');
+});
+
+test('a window that closes while the page steps on to its entry leaves the page as it was', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack } = await boot(on);
+  const letGo = holdBack({ dismiss: () => undefined });
+  letGo(true);
+  await on.settle();
+  holdBack({ dismiss: () => undefined })();
+  await on.settle();
+  assert.equal(on.where(), 1);
+  assert.deepEqual(on.history.state, page('profile'));
+});
+
+for (const replace of [false, true])
+  test(`a page ${replace ? 'replaced' : 'opened'} while the page steps on to the entry of a window waits for it`, async () => {
+    const { holdBack, on, router, at, back } = await visit('/news', '/groups/club');
+    const letGo = holdBack({ dismiss: () => undefined });
+    letGo(true);
+    await on.settle();
+    const drop = holdBack({ dismiss: () => undefined });
+    void router.navigate('/people', { replace });
+    drop();
+    await on.settle();
+    assert.deepEqual([at(), on.path()], ['/people', '/people']);
+    assert.equal(await back(), replace ? '/news' : '/groups/club');
+  });
+
+test('a page opened while the phone is turned leaves no old entry to step on to', async () => {
+  const { holdBack, on, router, at, back } = await visit('/news', '/groups/club');
+  const entry = { dismiss: () => undefined };
+  holdBack(entry)(true);
+  await on.settle();
+  await router.navigate('/people');
+  holdBack(entry);
+  await on.settle();
+  assert.equal(at(), '/people');
+  assert.equal(await back(), '/people');
+  assert.equal(await back(), '/groups/club');
+});
+
+test('a step on that never lands writes the entry after one second', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack } = await boot(on);
+  const closed: string[] = [];
+  for (const name of ['drawer', 'window']) holdBack({ dismiss: () => void closed.push(name) });
+  on.history.forward = () => 0;
+  on.history.back();
+  const landed = on.settle();
+  for (let i = 0; i < 5; i += 1) {
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+  }
+  await landed;
+  assert.deepEqual([closed, on.where()], [['window'], 1]);
+  t.mock.timers.tick(1000);
+  assert.deepEqual([on.where(), on.history.state], [2, sheet('profile')]);
 });
