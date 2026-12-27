@@ -136,7 +136,48 @@ const neverClosed = ({ other, next, read }) => async (at) => {
   await until(() => wordsOf(api.live) === (typed ? 'old words mine more|second' : 'old words mine|second') && api.draft === null, 'they are published');
 };
 
+const cutShort = ({ other, save, end }) => async (at) => {
+  const { api, tab } = at;
+  await at.edit();
+  if (other) at.elsewhere('old words', 'second', 'THEIRS');
+  if (other === 'publishes') Object.assign(api, { live: api.draft, draft: null });
+  const page = wordsOf(api.live);
+  await wait(300);
+  api.save = save ?? null;
+  await at.write(' mine');
+  if (save) await until(() => tab.locator('#about-retry-save').count(), 'retry');
+  if (end === 'reload') await tab.reload();
+  else await tab.goto('about:blank');
+  await wait(300);
+  Object.assign(api, { save: null, log: [] });
+  if (end !== 'reload') await tab.goto(at.home);
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await at.press('#about-edit');
+  if (!other) {
+    await until(async () => (await at.shows()).includes('mine'), 'the word is on the grid');
+    await until(() => wordsOf(api.draft) === 'old words mine|second', 'the word is saved');
+    await wait(1200);
+    expect(!(await at.notice.count()) && !(await tab.locator('#about-retry-save').count()), `a notice or a retry with one device, the editor says ${await at.says()}`);
+    return;
+  }
+  await at.notice.waitFor();
+  expect((await at.shows()).includes('THEIRS'), 'the newer draft is not on the grid');
+  await wait(1000);
+  expect(!api.log.length, `the editor sent ${api.log}`);
+  expect(wordsOf(api.draft ?? api.live) === 'old words|second|THEIRS' && wordsOf(api.live) === page, `the draft is ${wordsOf(api.draft)}, public is ${wordsOf(api.live)}`);
+  await at.undo();
+  await until(() => wordsOf(api.draft) === 'old words mine|second', 'undo saves the word');
+  expect(wordsOf(api.live) === page, 'something went public');
+};
+
 const CASES = {
+  'typed in an old editor and reloaded at once, another device had saved': cutShort({ other: 'saves', end: 'reload' }),
+  'typed in an old editor and left at once, another device had saved': cutShort({ other: 'saves', end: 'left' }),
+  'typed in an old editor while saves fail and reloaded, another device had saved': cutShort({ other: 'saves', save: 'down', end: 'reload' }),
+  'typed in an old editor while saves fail and left, another device had published': cutShort({ other: 'publishes', save: 'down', end: 'left' }),
+  'typed in an old editor with no network and reloaded, another device had saved': cutShort({ other: 'saves', save: 'gone', end: 'reload' }),
+  'typed and reloaded at once with no other device': cutShort({ end: 'reload' }),
+  'typed with no network and left with no other device': cutShort({ save: 'gone', end: 'left' }),
   'the editor stays open, another device saves, a typed word': neverClosed({ other: 'saves', next: 'types' }),
   'the editor stays open, another device publishes, a typed word': neverClosed({ other: 'publishes', next: 'types' }),
   'the editor stays open, another device saves, a typed word, the read fails first': neverClosed({ other: 'saves', next: 'types', read: 'fails' }),

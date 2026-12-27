@@ -241,6 +241,29 @@ const alone = (form) => async ({ api, open }) => {
   same([api.sent, api.md], [[], 'theirs'], 'sent without a press');
 };
 
+const pressedOverShown = async ({ api, open, edit }) => {
+  let page = await open();
+  api.up = false;
+  await type(page, ' mine');
+  await until(() => api.tried > 0, 'the save sent');
+  await page.close();
+  api.shift = -60_000;
+  api.save('theirs', 'theirs001');
+  api.up = true;
+  page = await open();
+  same(await seen(page), { text: 'start mine', retry: true }, 'the undecided text shows');
+  api.up = false;
+  const { tried } = api;
+  await page.locator('#about-retry-save').click();
+  await until(() => api.tried > tried, 'the press sent');
+  await wait(300);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  api.up = true;
+  await edit(page);
+  await until(() => api.md === 'start mine', 'the pressed text saved');
+  same([await seen(page), await page.locator('#about-newer-draft').count()], [{ text: 'start mine', retry: false }, 0], 'the next visit shows');
+};
+
 async function undecided({ api, open }) {
   let page = await open();
   api.up = false;
@@ -284,12 +307,8 @@ const pressed = (end, later) => async ({ api, open, edit }) => {
   if (end === 'reload') await edit(page);
   else page = await open();
   await wait(600);
-  if (!later) {
-    await until(() => api.md === 'start mine', 'the pressed text saved');
-    same(await seen(page), { text: 'start mine', retry: false }, 'the next visit shows');
-    return;
-  }
-  same([await seen(page), api.sent, api.md], [{ text: 'later', retry: false }, [], 'later'], 'a later draft stays');
+  const other = later ? 'later' : 'theirs';
+  same([await seen(page), api.sent, api.md], [{ text: other, retry: false }, [], other], 'the draft of the other device stays');
   await page.locator('#about-newer-draft', { hasText: 'undo brings yours back' }).waitFor();
   await page.locator('#about-newer-draft-ok').click();
   await page.locator('#about-undo').click();
@@ -1709,8 +1728,9 @@ const CASES = {
   ...Object.fromEntries(Object.entries({ ...OLDER, ...SHARED }).map(([name, at]) => [`an older text that was not saved past is offered, ${name}`, alone(at)])),
   'sixty letters typed in one go keep the texts of two older pages known': manyLetters,
   'a text found undecidable stays on retry once the server clock is put right': undecided,
-  'a press on retry without network holds after a reload': pressed('reload'),
-  'a press on retry without network holds after a close': pressed('close'),
+  'a press on retry without network gives way to a draft never shown here, after a reload': pressed('reload'),
+  'a press on retry without network gives way to a draft never shown here, after a close': pressed('close'),
+  'a press on retry without network over a draft undo could show holds after a reload': pressedOverShown,
   'what another device saves after the press stays, undo has the pressed text': pressed('close', true)
 };
 

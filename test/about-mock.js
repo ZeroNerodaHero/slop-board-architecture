@@ -55,6 +55,7 @@ async function open(browser, engine, phone, shot) {
       if (what === 'publish' && api.publish === 'gone') return route.abort().catch(() => undefined);
       if (what === 'publish' && api.publish === 'down') return down();
       if (what === 'save' && api.save === 'down') return down();
+      if (what === 'save' && api.save === 'gone') return route.abort().catch(() => undefined);
       const { cols, blocks, stamp, over } = req.postDataJSON();
       const passes = !over || over.includes(api.version) || stamp === api.version;
       api.log.push(`${what} ${passes ? 200 : 409}`);
