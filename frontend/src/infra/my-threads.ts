@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { request, type RequestOptions } from '@/infra/api'
-import { accountAtom, meAtom, myIdAtom, onNobody, viewerIs, viewerSure } from '@/infra/atoms/auth-atoms'
+import { accountAtom, meAtom, myIdAtom, onNobody, refreshMeInfo, viewerIs, viewerSure } from '@/infra/atoms/auth-atoms'
 import { comesBack, quietAgain } from '@/infra/first-load'
 import { forgetPicture } from '@/infra/kept-pictures'
 import { lastWho } from '@/infra/last-who'
@@ -215,12 +215,12 @@ function join({ opened, posted }: Answer, asked: MyThread[], key: string) {
 }
 
 async function ask(signal: AbortSignal, options: RequestOptions): Promise<null> {
-  const key = keyNow()
   const account = store.get(accountAtom)
   const login = lastLogin()
+  if (!keyNow() && viewerSure()) await refreshMeInfo()
+  const key = keyNow()
   const changed = () => key !== keyNow() || account !== store.get(accountAtom) || login !== lastLogin() || !viewerSure()
-  if (!key) return null
-  if (changed()) throw new Error('login changed')
+  if (!key || changed()) throw new Error('login changed')
   const asked = keptAt(key).opened
   const answer = await request<Answer>('GET', `/api/me/threads?opened=${encodeURIComponent(asked.map(placeOf).join())}`, undefined, { signal, ...options })
   if (changed()) throw new Error('login changed')
