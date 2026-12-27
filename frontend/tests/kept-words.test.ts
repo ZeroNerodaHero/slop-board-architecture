@@ -14,7 +14,7 @@ await setStage([], '/', /nothing\.tsx$/)
 stage.answer = () => says(200, { id: 'id-1', name: 'ann' })
 
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
-const { useKeptWords } = await import('../src/infra/kept-words.ts')
+const { dropWords, useKeptWords } = await import('../src/infra/kept-words.ts')
 const { readKept, writeKept } = await import('../src/infra/session-kept.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -96,3 +96,24 @@ test('what a tab kept is marked as left after a log out somewhere else', () => {
     assert.deepEqual(readKept('one'), { list: [], left: false })
   }
 })
+
+test('dropped words leave nothing in the tab, and those of another list stay', async () => {
+  const { end } = await open()
+  await type('slop')
+  dropWords('home-groups')
+  assert.deepEqual(readKept('kept-words').list, [['list', 'slop']])
+  dropWords('list')
+  assert.deepEqual(readKept('kept-words').list, [])
+  end()
+})
+
+for (const [when, out, left] of [['the same login', '', [['groups', 'club']]], ['a login that ended', 'long ago', []]] as const)
+  test(`words an older page kept for the phone home are gone from the tab, ${when}`, async () => {
+    tellLogin('in')
+    writeKept('kept-words', [['home-groups', 'den'], ['groups', 'club']])
+    if (out) session.set('kept-words', JSON.stringify({ ...JSON.parse(session.get('kept-words')!), out }))
+    const again = (await import(`../src/infra/kept-words.ts?${when.length}`)) as typeof import('../src/infra/kept-words.ts')
+    again.dropWords('home-groups')
+    assert.deepEqual(readKept('kept-words').list, left)
+    assert.doesNotMatch(session.get('kept-words')!, /den/)
+  })

@@ -21,7 +21,6 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
   ref?: Ref<HTMLInputElement>;
   chips?: ReactNode;
   bare?: boolean;
-  named?: boolean;
   folded?: boolean;
   mirrored?: boolean;
   onClear?: () => void;
@@ -29,7 +28,7 @@ interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, '
   inputClassName?: string;
 }
 
-export function SearchInput({ id, label, value, ref, chips, bare, named, folded, mirrored, onClear, className, inputClassName, onKeyDown, ...input }: SearchInputProps) {
+export function SearchInput({ id, label, value, ref, chips, bare, folded, mirrored, onClear, className, inputClassName, onKeyDown, ...input }: SearchInputProps) {
   const focus = () => document.getElementById(id)?.focus();
   return (
     <div
@@ -55,7 +54,7 @@ export function SearchInput({ id, label, value, ref, chips, bare, named, folded,
         id={id}
         type="search"
         value={value}
-        placeholder={bare ? undefined : named ? label : 'search'}
+        placeholder={bare ? undefined : 'search'}
         className={cn(
           'h-6 min-w-[4rem] flex-1 bg-transparent px-0 leading-snug text-textPrimary outline-none placeholder:text-textTertiary [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none',
           mirrored && 'pl-2',

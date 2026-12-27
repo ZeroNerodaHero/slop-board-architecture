@@ -32,7 +32,7 @@ const world = (more = {}) => ({
   ...more
 });
 
-async function visit(browser, given = world(), { width = 390, height = 844, shape = 'soft', scheme = 'dark', path = '/?view=groups' } = {}) {
+async function visit(browser, given = world(), { width = 390, height = 844, shape = 'soft', scheme = 'dark', size = 100, path = '/?view=groups' } = {}) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: SHOTS ? 2 : 1, colorScheme: scheme, hasTouch: true, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(
     (looks) => {
@@ -40,7 +40,7 @@ async function visit(browser, given = world(), { width = 390, height = 844, shap
       delete window.RTCPeerConnection;
       for (const [key, value] of Object.entries(looks)) if (value) localStorage.setItem(key, JSON.stringify(value));
     },
-    { 'settings.shape': shape, 'settings.theme': scheme === 'dark' ? null : { kind: 'preset', name: scheme } }
+    { 'settings.shape': shape, 'settings.textSize': size === 100 ? null : size, 'settings.theme': scheme === 'dark' ? null : { kind: 'preset', name: scheme } }
   );
   await context.routeWebSocket(/.*/, (ws) => {
     given.links.push(ws);
@@ -229,21 +229,6 @@ const CASES = {
     same([await yours(page), (await discover(page)).length], [['night_radio'], 5], 'after leaving a private group');
     await context.close();
   },
-  'a search goes over both parts': async (browser) => {
-    const { context, page } = await visit(browser);
-    await ready(page);
-    const field = page.locator('#home-groups-search');
-    const found = async (text) => {
-      await field.fill(text);
-      return page.evaluate(() => [...document.querySelectorAll('#home-page-2 h2, #home-page-2 a, #home-page-2 li button')].map((el) => (el.tagName === 'H2' ? `(${el.textContent})` : el.id.replace('home-group-row-', ''))).filter(Boolean));
-    };
-    same(await found('garden'), ['(yours)', LONG, 'secret_garden'], 'garden');
-    same(await found('club'), ['(yours)', LONG, 'night_radio', 'secret_garden', '(discover)', 'tea', 'paper_boats', 'quiet_club', 'map_makers'], 'club');
-    same(await found('boats'), ['(discover)', 'paper_boats'], 'boats');
-    same(await found('zebra'), [], 'zebra');
-    expect((await page.locator('#home-page-2').innerText()).includes('no groups found'), 'no line for nothing found');
-    await context.close();
-  },
   'what was seen last is there at once, moves nothing, is asked for once and goes with a log out': async (browser) => {
     const { context, page, given } = await visit(browser);
     await ready(page);
@@ -281,6 +266,63 @@ const CASES = {
     await ready(page);
     await comes(async () => (await discover(page)).length, 4, 'discover without ranks');
     await context.close();
+  },
+  'yours starts at the top, with no search box in the tab and nothing left of words typed before': async (browser) => {
+    const { context, page } = await visit(browser);
+    await ready(page);
+    await page.evaluate(() => sessionStorage.setItem('kept-words', JSON.stringify({ out: (localStorage.getItem('login-mark') ?? '').split(' ')[1] ?? '', list: [['home-groups', 'zebra']] })));
+    await page.reload();
+    await ready(page);
+    same(await page.locator('#home-page-2 input').count(), 0, 'boxes to type in');
+    same(await page.evaluate(() => Math.round(document.querySelector('#home-groups-yours-title').getBoundingClientRect().top - document.querySelector('#home-page-2').getBoundingClientRect().top)), 10, 'the space over yours');
+    same([(await yours(page)).length, (await discover(page)).length], [3, 4], 'the cards');
+    expect(!(await page.evaluate(() => JSON.stringify({ ...sessionStorage }))).includes('zebra'), 'the old words are still kept');
+    await context.close();
+  },
+  'the loading blocks stand where the cards come, in the same size': async (browser) => {
+    for (const [width, shape, size] of [[390, 'bubble', 100], [320, 'block', 125]]) {
+      const { context, page } = await visit(browser, world({ held: 2500 }), { width, shape, size });
+      await page.locator('#home-groups-loading').waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const boxes = (within) => page.evaluate((sel) => [...document.querySelectorAll(sel)].map((li) => [li.getBoundingClientRect()].map(({ x, y, width, height }) => [x, y, width, height].map(Math.round).join())[0]), within);
+      const bones = [await boxes('#home-groups-yours > li'), await boxes('#home-groups-loading li')];
+      await shoot(page, `loading-${width}-${shape}-${browser.engine}`);
+      await ready(page);
+      const cards = [await boxes('#home-groups-yours > li'), await boxes('#home-groups-list > li')];
+      same(bones[0], cards[0].slice(0, 2), `yours at ${width}`);
+      const sizes = (list) => list.map((one) => one.split(',').slice(2).join());
+      same(sizes(bones[1]), sizes(cards[1]), `discover at ${width}`);
+      await context.close();
+    }
+  },
+  'the empty band is as wide as the cards, with nothing cut, in every width, shape and text size': async (browser) => {
+    for (const [width, shape, scheme, size] of [[320, 'block', 'dark', 125], [320, 'bubble', 'light', 100], [390, 'bubble', 'dark', 100], [430, 'block', 'light', 125], [430, 'bubble', 'dark', 125]]) {
+      const { context, page } = await visit(browser, world({ groups: world().groups.slice(0, 3), trending: ['night_radio'] }), { width, shape, scheme, size });
+      await ready(page);
+      const found = await page.evaluate(() => {
+        const box = (el) => el.getBoundingClientRect();
+        const band = document.querySelector('#home-groups-empty');
+        const deck = box(document.querySelector('#home-groups-yours'));
+        const own = box(band);
+        const inner = [...band.querySelectorAll('canvas, p')].map(box);
+        const words = inner.pop();
+        const fan = { left: Math.min(...inner.map((one) => one.left)), right: Math.max(...inner.map((one) => one.right)), bottom: Math.max(...inner.map((one) => one.bottom)) };
+        const off = (one) => Math.abs((one.left + one.right - own.left - own.right) / 2);
+        const area = document.querySelector('#home-page-2');
+        return {
+          sides: [own.left - deck.left, own.right - deck.right].map(Math.round),
+          cut: [...inner, words].filter((one) => one.left < own.left + 1 || one.right > own.right - 1 || one.top < own.top + 1 || one.bottom > own.bottom - 1).length,
+          drawn: inner.length,
+          over: fan.bottom > words.top,
+          aside: off(fan) > 3 || off(words) > 1,
+          wide: area.scrollWidth - area.clientWidth
+        };
+      });
+      same(found, { sides: [0, 0], cut: 0, drawn: 3, over: false, aside: false, wide: 0 }, `${width} ${shape} ${size}`);
+      await page.locator('#home-groups-empty').scrollIntoViewIfNeeded();
+      await shoot(page, `empty-${width}-${shape}-${scheme}-${size}-${browser.engine}`);
+      await context.close();
+    }
   },
   'nothing to discover is one line, and at the limit the tile says so': async (browser) => {
     const { context, page } = await visit(browser, world({ groups: world().groups.slice(0, 1), trending: ['night_radio'], cap: 1 }));

@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai'
 import { useMemo } from 'react'
 
 import { favoritesFirst, sortGroups } from '@/app/home/arrange'
-import { groupMatches, mayDiscover, type Server, type TrendingGroup } from '@/infra/api'
+import { mayDiscover, type Server, type TrendingGroup } from '@/infra/api'
 import { meAtom, viewerSure } from '@/infra/atoms/auth-atoms'
 import { isOwnExplore, loadExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
 import { lastWho, type OwnGroup } from '@/infra/last-who'
@@ -50,19 +50,16 @@ function rowsOf(trending: readonly TrendingGroup[], others: readonly Server[] | 
 interface Known {
   trending: TrendingGroup[] | undefined
   trendingFailed: boolean
-  words: string
   seen: boolean
   held: Held | null
 }
 
-export function useGroupLists({ trending, trendingFailed, words, seen, held }: Known) {
-  const q = words.trim().toLowerCase()
+export function useGroupLists({ trending, trendingFailed, seen, held }: Known) {
   const me = useAtomValue(meAtom)
-  const wanted = seen || q !== ''
   const query = useQuery({
     queryKey: EXPLORE,
     queryFn: loadExplore,
-    enabled: ({ state }) => viewerSure() && (wanted || (!!me && (!state.data || !isOwnExplore(state.data)))),
+    enabled: ({ state }) => viewerSure() && (seen || (!!me && (!state.data || !isOwnExplore(state.data)))),
     staleTime: SERVERS_FRESH_MS,
     refetchOnWindowFocus: olderThanOrRegrouped(SERVERS_FRESH_MS),
     ...TAB_LONG
@@ -78,23 +75,18 @@ export function useGroupLists({ trending, trendingFailed, words, seen, held }: K
   const out = !!query.error && !data
   const known = !!data || rows.length > 0
   const yoursWait = !visitor && !yours && !out
-  const found = { yours: (yours ?? []).filter((group) => groupMatches(group, q)), discover: rows.filter(({ group }) => groupMatches(group, q)) }
-  const none = found.yours.length === 0 && found.discover.length === 0
   const made = own?.filter((group) => group.owner).length ?? 0
   const cap = data ? (data.groups_per_owner ?? 1) : who?.own?.cap
 
   return {
-    q,
-    ...found,
+    yours: yours ?? [],
+    discover: rows,
     visitor,
     yoursWait,
     yoursFailed: !visitor && !yours && out,
     yoursBones: Math.max(1, Math.min(BONES, who?.joined.length ?? 1)),
     discoverWaits: yoursWait || (!trending && !trendingFailed) || (!known && !out),
     discoverFailed: !known && out,
-    looking: q !== '' && none && !data && !out,
-    broken: q !== '' && out,
-    missed: q !== '' && none && !!data,
     full: !visitor && cap !== undefined && made >= cap ? { made, cap } : null,
     sure: !!data || out,
     again: () => void query.refetch(),

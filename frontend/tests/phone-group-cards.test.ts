@@ -48,6 +48,7 @@ function nodeOf(name: string, nodeType = 1): FakeNode {
     kids: [],
     marks: {},
     heard: [],
+    getContext: () => null,
     focus: nothing,
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -140,7 +141,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
-const { createElement, useLayoutEffect, useState } = await import('react')
+const { createElement, useLayoutEffect } = await import('react')
 const { flushSync } = await import('react-dom')
 const { createRoot } = await import('react-dom/client')
 const { MemoryRouter, useLocation } = await import('react-router-dom')
@@ -178,18 +179,13 @@ const yours = (box: FakeNode) => listed(box, 'home-groups-yours')
 const discover = (box: FakeNode) => listed(box, 'home-groups-list')
 const byId = (box: FakeNode, id: string) => inside(box).find((node) => node.marks.id === id)
 
-type Loaded = ReturnType<typeof usePhoneGroups>
-function Held(loaded: Loaded) {
-  const [text, onText] = useState('')
-  return createElement(PhoneGroups, { ...loaded, text, onText })
-}
 function Live() {
-  return createElement(Held, usePhoneGroups())
+  return createElement(PhoneGroups, usePhoneGroups())
 }
 
 const drawn: { me: string | null | undefined; names: string[] }[] = []
 function Seen() {
-  const { yours, discover } = useGroupLists({ trending: groups, trendingFailed: false, words: '', seen: true, held: null })
+  const { yours, discover } = useGroupLists({ trending: groups, trendingFailed: false, seen: true, held: null })
   drawn.push({ me: store.get(meAtom), names: [...yours, ...discover.map((row) => row.group)].map((one) => one.name) })
   return null
 }
@@ -207,7 +203,7 @@ function mount(live = false, seeded = true) {
   if (seeded) seed()
   const box = nodeOf('div')
   const root = createRoot(box as unknown as Element)
-  const parts = [createElement(Where, { key: 'where' }), createElement(Seen, { key: 'seen' }), live ? createElement(Live, { key: 'groups' }) : createElement(Held, { key: 'groups', groups, failed: false, retry: nothing })]
+  const parts = [createElement(Where, { key: 'where' }), createElement(Seen, { key: 'seen' }), live ? createElement(Live, { key: 'groups' }) : createElement(PhoneGroups, { key: 'groups', groups, failed: false, retry: nothing })]
   flushSync(() => root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Provider, { store }, createElement(MemoryRouter, null, createElement(WindowKeeper, null, parts))))))
   const cards = cardsOf(box)
   const tap = (target: FakeNode) => {
@@ -393,80 +389,10 @@ test('the card says its rank and its own line', () => {
   close()
 })
 
-const names = (box: FakeNode) => cardsOf(box).map((card) => part(card, 'A')!.marks['aria-label']!.split(',')[0]!)
-const field = (box: FakeNode) => inside(box).find((node) => node.nodeName === 'INPUT')!
-function type(box: FakeNode, text: string) {
-  const key = Object.keys(field(box)).find((name) => name.startsWith('__reactProps'))!
-  flushSync(() => (field(box)[key] as { onChange: (event: unknown) => void }).onChange({ target: { value: text } }))
-}
-
-test('a search box stands where the heading was', () => {
+test('the tab has no search box of its own', () => {
   const { box, close } = mount()
-  assert.equal(field(box).marks.placeholder ?? field(box).placeholder, 'search groups')
-  assert.doesNotMatch(words(box), /trending|this week|\d joined/)
-  close()
-})
-
-test('typing keeps the groups that match by name, number or line, and clearing brings all back', async () => {
-  const cats = { ...group('cats', false), tag: 42, about: 'whiskers' }
-  more = [group('open', false), cats]
-  queryClient.setQueryData(trendingQuery.queryKey, { updated_at: 1, groups: [...groups, cats] })
-  const { box, close } = mount(true)
-  for (const text of ['CAT', '0042', '#0042', ' whisk ']) {
-    type(box, text)
-    assert.deepEqual(names(box), ['cats #0042'], text)
-    assert.match(words(box), /no\.3/)
-  }
-  type(box, '')
-  assert.deepEqual(names(box), ['mine #0007', 'open #0007', 'cats #0042'])
-  close()
-})
-
-test('a search finds a public group the list left out, once, and no private one', async () => {
-  more = [group('open', false), group('opener', false), { ...group('open-secret', false), public: false }]
-  const { box, close } = mount(false, false)
-  type(box, 'open')
-  await until(() => names(box).length === 2)
-  assert.deepEqual(names(box), ['open #0007', 'opener #0007'])
-  type(box, '')
-  assert.deepEqual(names(box), ['mine #0007', 'open #0007', 'opener #0007'])
-  close()
-})
-
-test('no match says so only once every group was looked at', async () => {
-  const { box, close } = mount(false, false)
-  type(box, 'zebra')
-  assert.doesNotMatch(words(box), /no groups/)
-  await until(() => /no groups found/.test(words(box)))
-  assert.match(words(box), /no groups found/)
-  assert.deepEqual(names(box), [])
-  close()
-})
-
-test('a search that did not load offers another try', async () => {
-  searchDown = true
-  const { box, close } = mount(false, false)
-  type(box, 'zebra')
-  await until(() => /groups did not load/.test(words(box)))
-  assert.match(words(box), /groups did not load/)
-  assert.doesNotMatch(words(box), /no groups found/)
-  close()
-})
-
-test('a search that did not load keeps the cards that match and offers another try under them', async () => {
-  searchDown = true
-  const { box, close } = mount(false, false)
-  type(box, 'open')
-  assert.deepEqual(names(box), ['open #0007'])
-  assert.doesNotMatch(words(box), /groups did not load/)
-  await until(() => /groups did not load/.test(words(box)))
-  assert.deepEqual(names(box), ['open #0007'])
-  assert.match(words(box), /open.*groups did not load/)
-  assert.doesNotMatch(words(box), /no groups found/)
-  type(box, '')
-  assert.deepEqual(names(box), ['open #0007'])
-  assert.ok(byId(box, 'home-groups-yours-failed'))
-  assert.equal(byId(box, 'home-groups-search-failed'), undefined)
+  assert.deepEqual(inside(box).filter((node) => node.nodeName === 'INPUT'), [])
+  assert.match(words(box), /^yourscreate group/)
   close()
 })
 
@@ -515,9 +441,12 @@ test('discover has the trending groups first with their numbers, then the others
   close()
 })
 
-test('nothing left to discover says so in one line', () => {
+test('nothing left to discover is the band of the groups page with one line and no button', () => {
   more = []
   const { box, close } = mount()
+  const band = byId(box, 'home-groups-empty')!
+  assert.equal(inside(band).filter((node) => node.nodeName === 'CANVAS').length, 3)
+  assert.deepEqual(inside(band).filter((node) => node.nodeName === 'BUTTON'), [])
   assert.match(words(box), /discoverno more groups yet$/)
   close()
 })
@@ -614,25 +543,6 @@ test('what a visitor saw is never taken for the groups of who logs in', async ()
   close()
 })
 
-test('a search goes over both parts, and hides the create tile and a part with no match', () => {
-  own = [group('mine', true), { ...group('opal', true), public: false }]
-  const { box, close } = mount()
-  type(box, 'op')
-  assert.deepEqual([yours(box), discover(box)], [['opal'], ['open']])
-  assert.equal(byId(box, 'home-groups-create'), undefined)
-  type(box, 'opal')
-  assert.deepEqual([yours(box), discover(box)], [['opal'], null])
-  assert.doesNotMatch(words(box), /discover/)
-  type(box, 'open')
-  assert.deepEqual([yours(box), discover(box)], [null, ['open']])
-  assert.doesNotMatch(words(box), /yours/)
-  type(box, 'zebra')
-  assert.equal(words(box), 'search groupsno groups found')
-  type(box, '')
-  assert.ok(byId(box, 'home-groups-create'))
-  close()
-})
-
 test('while the groups are asked for both parts are bones, and a failure of yours leaves discover', async () => {
   let land = nothing as () => void
   held = new Promise((done) => (land = done))
@@ -641,6 +551,15 @@ test('while the groups are asked for both parts are bones, and a failure of your
   assert.ok(byId(box, 'home-groups-create'))
   assert.equal(byId(box, 'home-groups-yours')!.marks['aria-busy'], 'true')
   assert.ok(byId(box, 'home-groups-loading'))
+  const bones = (id: string) => inside(byId(box, id)!).filter((node) => node.nodeName === 'LI' && node.marks['data-bone'])
+  assert.deepEqual([bones('home-groups-yours').length, bones('home-groups-loading').length], [1, 4])
+  const heightOf = (card: FakeNode) => /(?:^| )(h-\[calc\S+)/.exec(card.marks.class ?? '')?.[1]
+  assert.equal(heightOf(bones('home-groups-yours')[0]!), heightOf(inside(byId(box, 'home-groups-create')!)[0]!))
+  for (const bone of [...bones('home-groups-yours'), ...bones('home-groups-loading')]) {
+    assert.equal(bone.marks['aria-hidden'], 'true')
+    assert.equal(inside(bone).filter((node) => /animate-pulse/.test(node.marks.class ?? '')).length, 1)
+    assert.equal(inside(bone).filter((node) => /motion-reduce:animate-none/.test(node.marks.class ?? '')).length, 1)
+  }
   assert.deepEqual([yours(box), discover(box)], [[], null])
   searchDown = true
   land()

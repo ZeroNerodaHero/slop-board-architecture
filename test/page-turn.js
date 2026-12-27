@@ -419,35 +419,31 @@ const CASES = {
       await thereAndBack(page, sizes, keeps(page, '#admin-janny-name', 'fo3'));
     }
   },
-  'the phone home keeps the group search': {
-    path: '/?view=groups',
-    only: 'phone turned',
-    run: async ({ page }, [from, to]) => {
-      await page.locator('#home-groups-search').fill('den');
-      const found = () => page.evaluate(() => [...document.querySelectorAll('#home-groups-list > li a')].map((a) => a.id).join());
-      await keeps(page, '#home-groups-search', 'den')('before the turn');
-      await page.locator('#home-group-row-den').waitFor();
-      same(await found(), 'home-group-row-den', 'found before the turn');
-      await turn(page, to);
-      await turn(page, from);
-      await keeps(page, '#home-groups-search', 'den')('after two turns');
-      same(await found(), 'home-group-row-den', 'found after two turns');
+  'the groups page keeps its search': {
+    path: '/groups',
+    run: async ({ page }, sizes) => {
+      await page.locator('#public a').first().waitFor();
+      await page.locator('#groups-search').fill('den');
+      await page.waitForFunction(() => document.querySelectorAll('#public li').length === 1);
+      await thereAndBack(page, sizes, async (when) => {
+        await keeps(page, '#groups-search', 'den')(when);
+        same(await page.evaluate(() => [...document.querySelectorAll('#public li a')].map((a) => a.getAttribute('href')).join()), '/groups/den', `found ${when}`);
+      });
     }
   },
-  'the group search of the phone home leaves with the account': {
-    path: '/?view=groups',
-    only: 'phone turned',
+  'the search of the groups page leaves with the account': {
+    path: '/groups',
     run: async (at, [from, to]) => {
       const { page } = at;
-      await page.locator('#home-groups-search').fill('den');
+      await page.locator('#groups-search').fill('den');
       await turn(page, to);
       await logInElsewhere(at, 'ann');
       await turn(page, from);
-      await keeps(page, '#home-groups-search', 'den')('for the same account');
+      await keeps(page, '#groups-search', 'den')('for the same account');
       await turn(page, to);
       await logInElsewhere(at, 'bob');
       await turn(page, from);
-      await keeps(page, '#home-groups-search', '')('for another account');
+      await keeps(page, '#groups-search', '')('for another account');
     }
   }
 };
