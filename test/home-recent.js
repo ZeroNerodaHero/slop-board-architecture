@@ -329,6 +329,37 @@ const TESTS = {
       await page.context().close();
     }
   },
+  async signedInOnHome(browser) {
+    let name = null;
+    const answers = (p) => {
+      if (p.endsWith('/free')) return { free: false };
+      if (p === '/api/logout') return { ok: !(name = null) };
+      if (p === '/api/me') return name ? { id: `id-${name}`, name, renamed_at: null, has_password: true, held: [], oauth_verified: true } : undefined;
+      if (p === '/api/me/threads') return { opened: [], posted: name ? [been(0, { slug: `of-${name}` })] : [] };
+      return p === '/api/login' ? { name } : undefined;
+    };
+    const page = await open(browser, { me: null, seen: { me: null, words: [] }, on: answers });
+    const panel = async () => {
+      await page.mouse.move(30, 300);
+      await page.waitForFunction(() => document.querySelector('#user-panel')?.dataset.open === 'true');
+    };
+    for (const who of ['ann', 'bob']) {
+      await panel();
+      await page.locator('#login-link').click();
+      await page.locator('#auth-name').fill(who);
+      await page.locator('#auth-password').fill('a-password-1!');
+      name = who;
+      await page.locator('#auth-submit').click();
+      await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+      await park(page);
+      expect(hrefs(await until(page, ({ tiles }) => tiles.length > 0, `the threads of ${who} after the login, without a reload`)) === `of-${who}`, `${who} sees the threads of another`);
+      await panel();
+      await page.locator('#logout').click();
+      await page.locator('#login-link').waitFor();
+      await park(page);
+      await until(page, ({ tiles, none }) => tiles.length === 0 && none !== null, `nothing of ${who} after the logout`);
+    }
+  },
   async asksAfterTheBoards(browser) {
     let answer;
     const held = new Promise((done) => (answer = done));
