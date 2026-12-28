@@ -1,3 +1,7 @@
+import { fitInsert } from './composer-state.ts';
+
+export { fitInsert } from './composer-state.ts';
+
 export type ComposerPiece = { kind: 'text'; text: string } | { kind: 'emote'; name: string; id: string };
 
 export interface ComposerSnap {
@@ -75,16 +79,6 @@ export function emoteEndingAt(pieces: readonly ComposerPiece[], offset: number):
 
 export function emoteStartingAt(pieces: readonly ComposerPiece[], offset: number): { start: number; end: number } | null {
   return emoteSpans(pieces).find((s) => s.start === offset) ?? null;
-}
-
-export function fitInsert(value: string, start: number, end: number, text: string, max?: number): string {
-  if (max === undefined || max < 0) return text;
-  const room = Math.max(0, max - (value.length - (end - start)));
-  if (text.length <= room) return text;
-  let cut = text.slice(0, room);
-  const last = cut.charCodeAt(cut.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
-  return cut;
 }
 
 export function replaceText(value: string, start: number, end: number, text: string, max?: number): ComposerSnap {

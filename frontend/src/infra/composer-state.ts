@@ -25,6 +25,16 @@ export function clampWords(text: string, max = MAX_WORDS): string {
   return words.length <= max ? words.join(' ') : words.slice(0, max).join(' ');
 }
 
+export function fitInsert(value: string, start: number, end: number, text: string, max?: number): string {
+  if (max === undefined || max < 0) return text;
+  const room = Math.max(0, max - (value.length - (end - start)));
+  if (text.length <= room) return text;
+  let cut = text.slice(0, room);
+  const last = cut.charCodeAt(cut.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
+  return cut;
+}
+
 export function flashLive(flash: ComposerFlash | null, now: number): boolean {
   return !!flash && now - flash.at < FLASH_MS;
 }

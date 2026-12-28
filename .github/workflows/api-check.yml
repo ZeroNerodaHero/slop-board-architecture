@@ -11,7 +11,7 @@ on:
       - 'frontend/tests/video-link-cases.json'
       - 'frontend/tests/about-md-cases.json'
       - 'frontend/tests/shield-vectors.json'
-      - 'frontend/src/infra/about-blocks.ts'
+      - 'frontend/src/infra/about-shape.ts'
       - 'frontend/src/shared-components/reaction-list.ts'
       - 'frontend/Caddyfile'
       - 'docker-compose.yml'
