@@ -8,8 +8,9 @@ const WHAT = {
   images: "the stack's images did not load",
   stack: 'the stack did not come up'
 };
-const file = `browser-results/${process.env.SHARD}.why`;
+const OUT = process.env.OUT || 'browser-results';
+const file = `${OUT}/${process.env.SHARD}.why`;
 const broken = Object.entries(JSON.parse(process.env.STEPS)).find(([id, step]) => WHAT[id] && step.outcome !== 'success' && step.outcome !== 'skipped');
 
-mkdirSync('browser-results', { recursive: true });
+mkdirSync(OUT, { recursive: true });
 if (!existsSync(file)) writeFileSync(file, broken ? WHAT[broken[0]] : 'its machine was not ready');

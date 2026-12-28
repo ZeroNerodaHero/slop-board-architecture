@@ -36,7 +36,7 @@ for (const pool of pools.filter((one) => !list.lanes[one])) {
 }
 
 test('the jobs know their own limit and hand on their results when they are cut', () => {
-  for (const job of [flow.jobs.pages, flow.jobs.stack]) {
+  for (const job of [flow.jobs.pages, flow.jobs['mac-again'], flow.jobs.stack]) {
     assert.equal(job['timeout-minutes'], list.job?.minutes);
     assert.match(job.steps[0].run, /^echo "JOB_STARTED=\$\(date \+%s\)" >> "\$GITHUB_ENV"$/);
     const upload = job.steps.find((step) => step.with?.path === 'browser-results');

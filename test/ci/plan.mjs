@@ -49,6 +49,17 @@ export function shardsOf(pool, only) {
   return shards.map((shard, i) => ({ name: `${pool} ${i + 1}`, pool, ids: shard.map((task) => task.id).join(' ') }));
 }
 
+export const again = (shard) => ({ ...shard, name: `${shard.name}, second try` });
+
+export function secondTries(macs) {
+  const left = {};
+  for (let ran = 0; ran < 2 ** macs.length - 1; ran++) {
+    const did = macs.map((_, i) => Boolean(ran & (2 ** i)));
+    left['ran' + did.map((yes, i) => (yes ? i + 1 : '')).join('')] = macs.filter((_, i) => !did[i]).map(again);
+  }
+  return left;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const only = new RegExp(process.env.SCRIPTS || '');
   if (!tasks.some((task) => only.test(task.id))) {
@@ -61,7 +72,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const mine = shard.ids.split(' ').map((id) => tasks.find((task) => task.id === id));
     console.log(`${shard.name}: ${mine.length} scripts, ${mine.reduce((sum, task) => sum + task.seconds, 0)} s, ${needOf(mine)} of ${ROOM} s with a second try of the two longest`);
   }
-  const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\n`;
+  const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\nsecond=${JSON.stringify(secondTries(pages.filter((shard) => shard.pool === 'mac')))}\n`;
   console.log(out);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, out);
 }
