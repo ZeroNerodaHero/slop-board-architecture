@@ -2996,6 +2996,39 @@ for (const phone of [false, true])
           expect(typedIn(page).startsWith(`we love${words}y summer days`), `the page has ${page}`);
         }
       ]);
+const RED = '**red** **green** blue days';
+const RED_THREE = `- [red]${LINK} *green* {lg|blue} days\n- tea`;
+const PICK_BACK = [BREAK_BACK, 'Backspace'];
+for (const [md, behind, taken, keys, box, want] of [
+  [RED, ['red', 'green'], ['green', 'blue'], PICK_BACK, 'red green blue days', '**red** **greenx** blue days'],
+  [RED, ['red', 'green'], ['green', 'blue'], [BREAK_BACK, 'q'], 'redq greenq blue days', '**redq** **greenqx** blue days'],
+  [RED, ['green', 'red'], ['green', 'blue'], ['ArrowLeft', 'Delete'], 'red green blue days', '**red** **greenx** blue days'],
+  [RED_THREE, ['red', 'green', 'blue'], ['green', 'blue', 'days'], PICK_BACK, 'red green blue days', `- [red]${LINK} *green* {lg|bluex} days\n- tea`],
+  [RED_THREE, ['red', 'green', 'blue'], ['blue', 'green', 'days'], PICK_BACK, 'red green blue days', `- [red]${LINK} *green* {lg|bluex} days\n- tea`],
+  [RED_THREE, ['red', 'green', 'blue'], ['blue', 'days', 'green'], ['Backspace'], 'red green blue days', `- [red]${LINK}x *green* {lg|blue} days\n- tea`],
+  ['**red** green days', ['red', 'gre'], ['gre', 'en'], PICK_BACK, 'red green days', '**red** grexen days']
+])
+  for (const phone of [false, true])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: enter behind ${behind.join(', ')}, then ${keys.join(', ')} before ${taken.join(', ')} keep every space in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          for (const word of behind) {
+            await caret(word);
+            await page.keyboard.press('Enter');
+          }
+          for (const word of taken) {
+            await caret(word, 0);
+            await presses(page, ...keys);
+          }
+          const now = (await page.locator(INK).innerText()).replace(/\u00a0/g, ' ').split('\n')[0];
+          expect(now === box, `the box shows ${JSON.stringify(now)}`);
+          await page.keyboard.type('x');
+          return want;
+        });
+        expect(page.length > 0 && typedIn(page).replace('x', '').startsWith(box), `the page has ${page}`);
+      }
+    ]);
 CASES.push([
   'enter, two lines pasted over the picked break keep the space behind them',
   async (browser, user) => {

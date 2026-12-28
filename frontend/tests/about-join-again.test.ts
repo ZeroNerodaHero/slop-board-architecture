@@ -192,6 +192,185 @@ for (const [md, typed] of [
         assert.equal(text(), data ? typed : md);
       });
 
+const COLOURS = ['red', 'green', 'blue', 'days'];
+
+const lineWith = (word: string) => {
+  const rows = box()
+    .querySelectorAll('p,li,h2,blockquote')
+    .map((line) => line.textContent);
+  const line = rows.findIndex((row) => row.includes(word));
+  return { line, at: rows[line]!.indexOf(word), end: rows[line - 1]?.length ?? 0 };
+};
+
+const TAKES = {
+  'a pick and backspace': (line, end) => over('deleteContentBackward', [line - 1, end], [line, 0]),
+  'a pick and delete': (line, end) => over('deleteContentForward', [line - 1, end], [line, 0]),
+  'a pick and a letter': (line, end) => over('insertText', [line - 1, end], [line, 0], 'x'),
+  'option and backspace': (line, end) => over('deleteWordBackward', [line - 1, end], [line, 0]),
+  'cmd and backspace': (line) => over('deleteSoftLineBackward', [line, 0], [line, 0]),
+  backspace: (line) => over('deleteContentBackward', [line, 0], [line, 0]),
+  'delete from the line above': (line, end) => over('deleteContentForward', [line - 1, end], [line - 1, end])
+} as const satisfies Record<string, (line: number, end: number) => boolean>;
+
+const breakBehind = (...words: string[]) => {
+  for (const word of words) {
+    const { line, at } = lineWith(word);
+    pick([line, at + word.length]);
+    press('insertParagraph');
+  }
+};
+
+const joinBefore = (word: string, how: keyof typeof TAKES) => {
+  const { line, end } = lineWith(word);
+  assert.equal(TAKES[how](line, end), false, `${how} before ${word}`);
+};
+
+for (const [md, typed] of [
+  ['**red** **green** **blue** days', (x: string[]) => `**red${x[0]}** **green${x[1]}** **blue${x[2]}** days`],
+  ['*red* ~~green~~ {lg|blue} days', (x: string[]) => `*red${x[0]}* ~~green${x[1]}~~ {lg|blue${x[2]}} days`],
+  [`- [red]${A} **green** *blue* days\n- tea`, (x: string[]) => `- [red]${A}${x[0]} **green${x[1]}** *blue${x[2]}* days\n- tea`]
+] as const)
+  for (const how of Object.keys(TAKES) as (keyof typeof TAKES)[])
+    for (const made of [
+      ['red', 'green', 'blue'],
+      ['blue', 'green', 'red'],
+      ['green', 'red', 'blue']
+    ])
+      for (const taken of [
+        ['green', 'blue'],
+        ['blue', 'green'],
+        ['green', 'blue', 'days'],
+        ['days', 'blue', 'green'],
+        ['blue', 'green', 'days'],
+        ['blue', 'days', 'green']
+      ])
+        test(`breaks behind ${made.join(', ')} taken back before ${taken.join(', ')} with ${how} keep every space in ${JSON.stringify(md)}`, () => {
+          open(md);
+          breakBehind(...made.filter((word) => taken.includes(COLOURS[COLOURS.indexOf(word) + 1]!)));
+          for (const word of taken) joinBefore(word, how);
+          assert.equal(text(), typed(COLOURS.slice(1).map((word) => (how === 'a pick and a letter' && taken.includes(word) ? 'x' : ''))));
+        });
+
+const RED_GREEN = '**red** **green** blue days';
+const words = () => text().replace(/\*/g, '');
+
+const nativeJoin = (word: string, letters = 0) => {
+  const { line, at, end } = lineWith(word);
+  pick([line - 1, end], [line, at + letters]);
+  assert.equal(takeOut('deleteContentBackward', [line - 1, end], [line, at + letters]), true);
+};
+
+test('a second enter in front of the marked word keeps the space behind it', () => {
+  open(LOVE);
+  breakBehind('love');
+  pick([0, 3]);
+  press('insertParagraph');
+  joinBefore('summer', 'a pick and backspace');
+  assert.equal(text(), 'we\n\n**love** summer days');
+});
+
+test('a second enter inside the word below puts no space there', () => {
+  open('**red** green blue');
+  breakBehind('red', 'gre');
+  joinBefore('gre', 'a pick and backspace');
+  nativeJoin('en');
+  assert.equal(text(), '**red** green blue');
+});
+
+test('two lines that had no space between them get none, the break below gives its own back', () => {
+  open('**red**\n\n**green** blue days');
+  breakBehind('green');
+  nativeJoin('green');
+  assert.equal(words(), 'redgreen\n\nblue days');
+  joinBefore('blue', 'a pick and backspace');
+  assert.equal(words(), 'redgreen blue days');
+});
+
+test('a space taken away with a letter behind it does not come back with the next break', () => {
+  open(RED_GREEN);
+  breakBehind('red', 'green');
+  nativeJoin('green', 1);
+  joinBefore('blue', 'a pick and backspace');
+  assert.equal(words(), 'redreen blue days');
+});
+
+const typeAnd = () => {
+  open('**red** green blue days');
+  breakBehind('red');
+  turn(1, 'andgreen blue days', 3);
+  press('insertParagraph');
+};
+
+test('letters typed after enter and a second enter behind them keep the space in front of the next word, whichever break goes first', () => {
+  for (const order of [
+    ['and', 'green'],
+    ['green', 'and']
+  ]) {
+    typeAnd();
+    for (const word of order) joinBefore(word, 'backspace');
+    assert.equal(words(), 'redand green blue days');
+  }
+});
+
+test('a letter behind a line parted at the space takes no space with it', () => {
+  typeAnd();
+  pick([1, 3]);
+  press('insertText', 's');
+  joinBefore('ands', 'backspace');
+  assert.equal(words(), 'redands\n\ngreen blue days');
+});
+
+test('both words above the break deleted and a letter typed there keep the space below', () => {
+  open(RED_GREEN);
+  breakBehind('red', 'green');
+  pick([0, 0], [1, 6]);
+  assert.equal(takeOut('deleteContentBackward', [0, 0], [1, 6]), true);
+  press('insertText', 'x');
+  joinBefore('blue', 'backspace');
+  assert.equal(words(), 'x blue days');
+});
+
+test('a line typed between two others takes no space, also when it ends like the one above', () => {
+  open(LOVE);
+  breakBehind('love', 'love');
+  turn(2, 'summer days', 0);
+  pick([1, 0]);
+  press('insertText', 'love');
+  pick([2, 0]);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.equal(words(), 'we love\n\nlovesummer days');
+});
+
+for (const [what, steps] of [
+  ['the upper one, an undo, the upper and the lower', ['green', undo, 'green', 'blue']],
+  ['the upper one, an undo, the lower and the upper', ['green', undo, 'blue', 'green']],
+  ['the lower one, an undo, the upper and the lower', ['blue', undo, 'green', 'blue']],
+  ['both, two undos and both', ['green', 'blue', undo, undo, 'green', 'blue']],
+  ['the upper one, an undo, a redo and the lower', ['green', undo, redo, 'blue']]
+] as const)
+  test(`two breaks behind marked words, taken back: ${what}, keep every space`, () => {
+    open(RED_GREEN);
+    breakBehind('red', 'green');
+    for (const step of steps)
+      if (typeof step === 'string') joinBefore(step, 'a pick and backspace');
+      else step([0, 0]);
+    assert.equal(text(), RED_GREEN);
+  });
+
+for (const [what, second, word] of [
+  ['above', [0, 2], 'green'],
+  ['below', [1, 6], 'green']
+] as const)
+  test(`a second enter ${what} the break and its undo keep the space`, () => {
+    open(RED_GREEN);
+    breakBehind('red');
+    pick([...second]);
+    press('insertParagraph');
+    undo([...second]);
+    joinBefore(word, 'a pick and backspace');
+    assert.equal(text(), RED_GREEN);
+  });
+
 test('a pick that takes the place of the space leaves no space', () => {
   enter(LOVE);
   turn(1, 'ksummer days', 1);

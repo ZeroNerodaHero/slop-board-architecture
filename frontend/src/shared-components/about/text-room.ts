@@ -233,11 +233,11 @@ export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement;
 
 export type Left = { words: string; to: number; bare: boolean; headless: boolean };
 
-type Space = Left & { at: number; above: Element | null; over: string };
+type Space = Left & { at: number; above: Element | null; over: string; near: boolean };
 
 export type Lost = Map<HTMLElement, Space>;
 
-type Seen = { rows: number; spaces: { spot: number; held: boolean; space: Omit<Space, 'words' | 'above'> }[] };
+type Seen = { rows: number; spaces: { spot: number; held: boolean; space: Omit<Space, 'words' | 'above' | 'near'> }[] };
 
 export type Times = { at: number; seen: Seen[] };
 
@@ -251,7 +251,7 @@ export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
   const words = line ? wordRows(line) : '';
   const above = line?.previousElementSibling ?? null;
   const bare = !dropped && line !== null && nodeAt(line, 1)[0].parentNode === line;
-  if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), at: 0, to: 0, bare, headless: false, above, over: wordRows(above) });
+  if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), at: 0, to: 0, bare, headless: false, above, over: wordRows(above), near: true });
 }
 
 const rowsShot = (html: string) => shotOf(seenRows(html));
@@ -273,6 +273,12 @@ export function keepSpaces(root: HTMLElement, html: string, lost: Lost, times: T
   if (!known) times.at = times.seen.length - 1;
 }
 
+function sharedStart(a: string, b: string): number {
+  let same = 0;
+  while (same < Math.min(a.length, b.length) && a[same] === b[same]) same += 1;
+  return same;
+}
+
 export function followSpace(root: HTMLElement, lost: Lost) {
   const caret = lost.size > 0 ? spotIn(root)?.cloneRange() : null;
   const line = caret ? lineAt(root, caret.endContainer) : null;
@@ -284,14 +290,43 @@ export function followSpace(root: HTMLElement, lost: Lost) {
   const typed = Math.max(0, Math.min(plainRows(partOf(line, caret, true)).length, row.length) - (row.length - now.length));
   const old = was.words.length - (now.length - typed);
   const same = old >= 0 && was.words.endsWith(now.slice(typed));
-  let start = 0;
-  while (start < Math.min(old, typed) && was.words[start] === now[start]) start += 1;
-  if (!same || (old > was.to && start < was.to)) was.to = -1;
+  const alike = sharedStart(was.words, now);
+  const start = Math.min(old, typed, alike);
+  if (!same) was.to = alike > was.to ? was.to : -1;
+  else if (old > was.to && start < was.to) was.to = -1;
   else if (old > was.to) was.headless = start > was.to ? was.headless : typed === start;
   else if (was.headless && start === was.to) was.headless = typed === start;
   else was.to += typed - old;
   was.at = row === now ? was.to : 0;
   was.words = now;
+}
+
+function caretInside(root: HTMLElement, line: Element): boolean {
+  const caret = spotIn(root)?.cloneRange();
+  caret?.collapse(false);
+  return caret !== undefined && line instanceof HTMLElement && line.contains(caret.startContainer) && !atEdge(line, caret, false);
+}
+
+export function followLines(root: HTMLElement, lost: Lost) {
+  for (const [line, was] of lost) {
+    const above = root.contains(line) ? line.previousElementSibling : null;
+    if (!above) continue;
+    const row = wordRows(line);
+    const words = row.trimStart();
+    if (words !== was.words && sharedStart(was.words, words) <= was.to) {
+      lost.delete(line);
+      continue;
+    }
+    if (words !== was.words) Object.assign(was, { words, at: row === words ? was.to : 0 });
+    if (above === was.above) {
+      was.near = true;
+      continue;
+    }
+    const over = wordRows(above);
+    const same = over !== '' && over === was.over;
+    was.near = same || (was.near && (!root.contains(was.above) || (over !== '' && caretInside(root, above))));
+    if (was.near) Object.assign(was, { above, over });
+  }
 }
 
 export function refindSpaces(root: HTMLElement, html: string, lost: Lost, times: Times, back: boolean) {
@@ -310,7 +345,7 @@ export function refindSpaces(root: HTMLElement, html: string, lost: Lost, times:
   for (const { spot, held, space } of found.spaces) {
     const line = lines[spot];
     const unsure = same.some(({ spaces }) => spaces.some((other) => other.spot === spot && other.space.to !== space.to));
-    if (line && !unsure) lost.set(line, { ...space, words: wordRows(line).trimStart(), above: held ? line.previousElementSibling : null });
+    if (line && !unsure) lost.set(line, { ...space, words: wordRows(line).trimStart(), above: held ? line.previousElementSibling : null, near: held });
   }
 }
 
@@ -355,7 +390,7 @@ export function keptSpace(root: HTMLElement, spot: Spot, lost: Lost, apart = fal
   if (!first || !last || (first === last && !apart)) return null;
   const at = document.createRange();
   at.setStart(spot.startContainer, spot.startOffset);
-  if ((first === last || !apart) && /[^ \n\u200b]/.test(plainRows(partOf(first, at, true)))) return null;
+  if (!apart && /[^ \n\u200b]/.test(plainRows(partOf(first, at, true)))) return null;
   at.setStart(spot.endContainer, spot.endOffset);
   const was = heldSpace(last, lost);
   const now = wordRows(last);
@@ -374,7 +409,7 @@ export function moveSpace(root: HTMLElement, kept: Left, lost: Lost): boolean {
   const anew = kept.headless && kept.to === 0 && typed > 0;
   const to = anew ? 0 : typed + kept.to;
   if (!line || !above || !words.endsWith(kept.words)) return false;
-  lost.set(line, { ...kept, headless: kept.headless && !anew, words, at: row === words ? to : 0, to, above, over: wordRows(above) });
+  lost.set(line, { ...kept, headless: kept.headless && !anew, words, at: row === words ? to : 0, to, above, over: wordRows(above), near: true });
   return true;
 }
 
