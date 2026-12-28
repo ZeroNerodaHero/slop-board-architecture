@@ -30,6 +30,7 @@ interface Hold extends Partial<SheetPlace> {
 }
 
 const stack: Hold[] = [];
+const coming = new Set<() => void>();
 let opened = 0;
 let listening = false;
 let watching = false;
@@ -81,6 +82,7 @@ function onArrive() {
   const step = stepping;
   stepping = null;
   window.clearTimeout(step?.late);
+  if (stack.length > 0 && !marked() && !closing && !leaving) for (const join of coming) join();
   if (step && marked()) {
     window.history.replaceState({ ...step.state, [KEY]: true }, '', step.url);
     return note();
@@ -223,13 +225,15 @@ function isOver(one: Hold, other: Hold): boolean {
   return (one.nth ?? 0) > (other.nth ?? 0);
 }
 
-export function holdBack(entry: Hold): (turned?: boolean) => void {
-  listen();
+function put(entry: Hold): void {
   entry.nth ??= nextSheet();
   const above = stack.findIndex((other) => isOver(other, entry));
   stack.splice(above < 0 ? stack.length : above, 0, entry);
-  mark(parked);
-  parked = false;
+}
+
+type LetGo = (turned?: boolean) => void;
+
+function letGoOf(entry: Hold): LetGo {
   return (turned = false) => {
     const at = stack.indexOf(entry);
     if (at < 0) return;
@@ -241,5 +245,36 @@ export function holdBack(entry: Hold): (turned?: boolean) => void {
       parked = turned;
       window.history.back();
     }, 0);
+  };
+}
+
+export function holdBack(entry: Hold): LetGo {
+  listen();
+  put(entry);
+  mark(parked);
+  parked = false;
+  return letGoOf(entry);
+}
+
+export function sheetComes(make: () => Hold): { hold: () => LetGo; drop: () => void } {
+  let joined: Hold | null = null;
+  let held = false;
+  const join = () => {
+    coming.delete(join);
+    joined = make();
+    put(joined);
+  };
+  coming.add(join);
+  return {
+    hold: () => {
+      held = true;
+      coming.delete(join);
+      return joined ? letGoOf(joined) : holdBack(make());
+    },
+    drop: () => {
+      coming.delete(join);
+      if (joined && !held) letGoOf(joined)();
+      joined = null;
+    }
   };
 }

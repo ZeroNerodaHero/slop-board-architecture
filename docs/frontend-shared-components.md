@@ -669,6 +669,11 @@ the first sheet. After a back that closes the top one of several, and after a tu
 forward onto that same entry instead of writing a new one; what the page's address became meanwhile is put on it before
 the router reads it. If that step does not land within a second, the entry is written as before.
 `history.back()` in a script never skips, so only the browser's own back shows this.
+A window drawn once its code file came holds its place a moment after it shows, when react runs its effects. It says so in the
+same step that draws it (`sheetComes`), and a back that lands in between counts it in first, so that back closes the
+window just drawn. Before, react let it hold in the middle of that step back: it wrote a new entry over the step, and the
+press did nothing. This counts only over a sheet that is up already: with none, the page has no sheet entry yet and that
+back leaves it.
 The last sheet to close steps back off its entry, and the browser takes that step a moment later. A page opened in that
 moment would be stepped off again, so `movesAfterSheets(router)` lets `router.navigate` wait for the step (one second at
 most). A replace does not wait: it is put right on the step back, as above. With no step on its way the router moves

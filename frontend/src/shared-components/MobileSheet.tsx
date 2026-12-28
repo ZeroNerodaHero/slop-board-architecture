@@ -1,8 +1,8 @@
-import { type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
+import { type PointerEvent as ReactPointerEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
-import { holdBack, type Low, nextSheet, type SheetPlace } from '@/infra/sheet-back';
+import { type Low, nextSheet, sheetComes, type SheetPlace } from '@/infra/sheet-back';
 import { cn } from '@/utils/cn';
 
 export const SHEET_SNAP = 0.3;
@@ -167,11 +167,25 @@ export function useSheetBack(dismiss: () => void | false, up = true, low: Low = 
   });
   const own = useSheetPlace(up);
   const place = held ?? own;
+  const make = useCallback(() => ({ dismiss: () => latest.current(), low, ...place.current }), [low, place]);
+  const sheet = useRef<ReturnType<typeof sheetComes> | null>(null);
+  const holds = useRef(false);
+  useLayoutEffect(() => {
+    if (holds.current || !up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
+    const mine = sheetComes(make);
+    sheet.current = mine;
+    return mine.drop;
+  }, [up, mobile, make]);
   useEffect(() => {
     if (!up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
-    const letGo = holdBack({ dismiss: () => latest.current(), low, ...place.current });
-    return () => letGo(!window.matchMedia(MOBILE_QUERY).matches);
-  }, [up, mobile, low, place]);
+    const letGo = (sheet.current ?? sheetComes(make)).hold();
+    sheet.current = null;
+    holds.current = true;
+    return () => {
+      holds.current = false;
+      letGo(!window.matchMedia(MOBILE_QUERY).matches);
+    };
+  }, [up, mobile, make]);
 }
 
 export function focusOnOpen(dialog: HTMLDialogElement, selector: string) {
