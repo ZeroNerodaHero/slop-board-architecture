@@ -3146,7 +3146,7 @@ mod tests {
     #[ignore]
     async fn a_mention_landing_while_its_channel_goes_or_moves_leaves_no_stray_row() {
         use crate::auth::tests::until_waiting_on;
-        let it = std::sync::Arc::new(Inbox::new("inm").await);
+        let it = std::sync::Arc::new(Inbox::new("ing").await);
         let mut left = Vec::new();
         for sql in ["DELETE FROM channels WHERE server = $1 AND name = 'memes'", "UPDATE channels SET name = 'jokes' WHERE server = $1 AND name = 'memes'"] {
             sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'memes') ON CONFLICT DO NOTHING").bind(&it.group).execute(&it.s.db).await.unwrap();
