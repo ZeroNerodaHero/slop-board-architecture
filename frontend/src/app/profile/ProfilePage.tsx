@@ -150,6 +150,9 @@ function useEditor(name: string, mine: boolean, asked: boolean) {
     setFailed(null);
     setStage('shut');
   };
+  useEffect(() => {
+    if (!mine) held.set(null);
+  }, [mine, held]);
   const opening = stage === 'opening' && mine && failed === null;
   useEffect(() => {
     if (!opening) return;

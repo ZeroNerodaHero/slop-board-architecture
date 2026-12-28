@@ -670,6 +670,7 @@ export function weightOf(html: string): Weight {
   weights.set(html, weight);
   return weight;
 }
+export const dropWeights = (): void => weights.clear();
 
 export interface Limits {
   parts: number;
