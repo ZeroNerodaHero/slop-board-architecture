@@ -439,7 +439,8 @@ function keepBreak(root: HTMLElement, picks: Pick[], spot: Over): boolean {
     writeOver(root, picks, at, spot, html, () => placeCaret(linesOf(root)[next] ?? root, 0));
     return true;
   };
-  if (first !== last && first.tagName === last.tagName && first.nextElementSibling === last) return write(last, 0, after.innerHTML);
+  const below = first.nextElementSibling;
+  if (first !== last && below?.tagName === last.tagName && first.tagName === last.tagName && (below === last || first.matches(KINDS))) return write(below, 0, after.innerHTML);
   if (first.matches(KINDS)) return write(spot.startContainer, spot.startOffset, lineHtml(first, after.innerHTML));
   if (rest && !wordsOf(rest)) return false;
   end.setEnd(last, last.childNodes.length);
