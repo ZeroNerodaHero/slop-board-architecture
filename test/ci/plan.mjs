@@ -11,7 +11,7 @@ const unlisted = readdirSync(TESTS)
   .map((file) => ({ script: file.slice(0, -3), on: 'build', engines: ['chromium', 'webkit'], seconds: 120, unlisted: true }));
 
 export const tasks = [...list.runs, ...unlisted].flatMap((run) =>
-  run.engines.map((engine) => ({ ...run, seconds: run.seconds?.[engine] ?? run.seconds, engine, pool: poolOf(run, engine), id: [run.script, engine, run.variant].filter(Boolean).join(' ').replaceAll(' ', '-') }))
+  run.engines.map((engine) => ({ ...run, seconds: run.seconds?.[engine] ?? run.seconds, engine, pool: poolOf(run, engine), intel: Boolean(run.intel?.includes(engine)), id: [run.script, engine, run.variant].filter(Boolean).join(' ').replaceAll(' ', '-') }))
 );
 
 export const ROOM = list.job.minutes * 60 - list.job.start - list.job.spare;
@@ -49,6 +49,24 @@ export function shardsOf(pool, only) {
   return shards.map((shard, i) => ({ name: `${pool} ${i + 1}`, pool, ids: shard.map((task) => task.id).join(' ') }));
 }
 
+export const lateName = (name, task) => `${name}, second try${task.intel ? ' on intel' : ''}`;
+
+const again = (shard) => {
+  const mine = shard.ids.split(' ').map((id) => tasks.find((task) => task.id === id));
+  return [mine.filter((task) => !task.intel), mine.filter((task) => task.intel)]
+    .filter((part) => part.length)
+    .map((part) => ({ ...shard, name: lateName(shard.name, part[0]), runner: part[0].intel ? 'macos-15-intel' : 'macos-15', ids: part.map((task) => task.id).join(' ') }));
+};
+
+export function secondTries(macs) {
+  const left = {};
+  for (let ran = 0; ran < 2 ** macs.length - 1; ran++) {
+    const did = macs.map((_, i) => Boolean(ran & (2 ** i)));
+    left['ran' + did.map((yes, i) => (yes ? i + 1 : '')).join('')] = macs.filter((_, i) => !did[i]).flatMap(again);
+  }
+  return left;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const only = new RegExp(process.env.SCRIPTS || '');
   if (!tasks.some((task) => only.test(task.id))) {
@@ -61,7 +79,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const mine = shard.ids.split(' ').map((id) => tasks.find((task) => task.id === id));
     console.log(`${shard.name}: ${mine.length} scripts, ${mine.reduce((sum, task) => sum + task.seconds, 0)} s, ${needOf(mine)} of ${ROOM} s with a second try of the two longest`);
   }
-  const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\n`;
+  const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\nsecond=${JSON.stringify(secondTries(pages.filter((shard) => shard.pool === 'mac')))}\n`;
   console.log(out);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, out);
 }

@@ -11,7 +11,7 @@ import { passOver } from './passed-over.mjs';
 const HEAD = 'b'.repeat(40);
 const run = (id, status, conclusion = null) => ({ id, status, conclusion });
 
-async function pass({ runs, head = () => HEAD, rerun = () => {}, cancel = () => {} }) {
+async function pass({ runs, head = () => HEAD, rerun = () => {}, cancel = () => {}, reported = () => false }) {
   const calls = [];
   const said = [];
   let waited = 0;
@@ -19,6 +19,7 @@ async function pass({ runs, head = () => HEAD, rerun = () => {}, cancel = () => 
   const github = {
     head: async () => head(asked),
     runs: async () => runs(asked++),
+    reported: async (id) => reported(id),
     rerun: async (id) => (calls.push(`rerun ${id}`), rerun(calls.length)),
     cancel: async (id) => (calls.push(`cancel ${id}`), cancel())
   };
@@ -37,6 +38,11 @@ test('a newest merge that was dropped is started again before this run ends', as
   const got = await pass({ runs: () => [run('b', 'completed', 'cancelled')] });
   assert.deepEqual(got.calls, ['rerun b', 'cancel own']);
   assert.match(got.said[0], /The run for bbbbbbb was dropped/);
+});
+
+test('a newest merge whose first mac was cancelled but whose report is good is not started again', async () => {
+  const got = await pass({ runs: () => [run('b', 'completed', 'cancelled')], reported: (id) => id === 'b' });
+  assert.deepEqual([got.calls, got.said], [['cancel own'], ['The run for bbbbbbb covers this one.']]);
 });
 
 test('a newest merge whose run is not there yet is waited for', async () => {
@@ -79,6 +85,7 @@ echo "$*" >> "${dir}/calls"
 case "$*" in
   *commits/main*) echo ${HEAD} ;;
   *head_sha=${HEAD}*) echo '[{"id":"7","status":"completed","conclusion":"cancelled"}]' ;;
+  *runs/7/jobs*) echo 0 ;;
   "run cancel"*) kill -9 $PPID ;;
 esac
 `);
@@ -89,6 +96,7 @@ esac
   assert.equal(got.signal, 'SIGKILL');
   const calls = readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
   assert.match(calls[1], /^api repos\/o\/r\/actions\/workflows\/browser-scripts\.yml\/runs\?event=push&branch=main&head_sha=b{40} /);
-  assert.deepEqual(calls.slice(2), ['run rerun 7 --repo o/r', 'run cancel 5 --repo o/r']);
+  assert.match(calls[2], /^api repos\/o\/r\/actions\/runs\/7\/jobs\?per_page=100 /);
+  assert.deepEqual(calls.slice(3), ['run rerun 7 --repo o/r', 'run cancel 5 --repo o/r']);
   assert.match(readFileSync(join(dir, 'summary'), 'utf8'), /started again/);
 });

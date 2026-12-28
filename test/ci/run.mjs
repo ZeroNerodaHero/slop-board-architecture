@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createWriteStream, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -94,6 +94,7 @@ async function next() {
     if (why) console.log(`${id}: ${result === 'unrun' ? 'not run, ' : ''}${why}`);
     if (result === 'fail' || result === 'unrun') failed += 1;
     writeFileSync(join(OUT, `${id}.json`), JSON.stringify({ id, result, why, tries }));
+    if (last && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'results=yes\n');
   }
 }
 

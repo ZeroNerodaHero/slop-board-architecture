@@ -26,6 +26,7 @@ jobs:
     outputs:
       pages: ${{ steps.plan.outputs.pages }}
       stack: ${{ steps.plan.outputs.stack }}
+      second: ${{ steps.plan.outputs.second }}
       newest: ${{ steps.newest.outputs.newest }}
     steps:
       - uses: actions/checkout@v4
@@ -157,7 +158,10 @@ jobs:
     name: ${{ matrix.shard.name }}
     runs-on: ${{ matrix.shard.pool == 'mac' && 'macos-15-intel' || 'ubuntu-24.04' }}
     timeout-minutes: 40
-    steps:
+    outputs:
+      mac_1: ${{ matrix.shard.name == 'mac 1' && steps.run.outputs.results && '1' || '' }}
+      mac_2: ${{ matrix.shard.name == 'mac 2' && steps.run.outputs.results && '2' || '' }}
+    steps: &pages-steps
       - run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v4
@@ -183,7 +187,7 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/Library/Caches/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('test/package-lock.json') }}
 
       - id: browsers
         run: bash test/ci/browsers.sh
@@ -221,6 +225,20 @@ jobs:
           name: results ${{ matrix.shard.name }}
           path: browser-results
           retention-days: 7
+
+  mac-again:
+    needs: [plan, frontend, pages]
+    if: ${{ !cancelled() && needs.frontend.result == 'success' && fromJSON(needs.plan.outputs.second)[format('ran{0}{1}', needs.pages.outputs.mac_1, needs.pages.outputs.mac_2)] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.second)[format('ran{0}{1}', needs.pages.outputs.mac_1, needs.pages.outputs.mac_2)] }}
+    name: ${{ matrix.shard.name }}
+    runs-on: ${{ matrix.shard.runner }}
+    timeout-minutes: 40
+    env:
+      OUT: browser-results/second
+    steps: *pages-steps
 
   stack:
     needs: [plan, images]
@@ -283,7 +301,7 @@ jobs:
           path: |
             ~/.cache/ms-playwright
             ~/Library/Caches/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('test/package-lock.json') }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('test/package-lock.json') }}
 
       - id: browsers
         run: bash test/ci/browsers.sh
@@ -332,10 +350,13 @@ jobs:
           retention-days: 7
 
   report:
-    needs: [plan, frontend, images, pages, stack]
+    needs: [plan, frontend, images, pages, mac-again, stack]
     if: ${{ !cancelled() && needs.plan.outputs.newest == 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -351,4 +372,5 @@ jobs:
 
       - env:
           NEEDS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
         run: node test/ci/report.mjs
