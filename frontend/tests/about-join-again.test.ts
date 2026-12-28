@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { beyond, box, compose, engine, happen, html, open, pageOf, paste, pick, picked, press, redo, rewrite, show, type Spot, takeOut, text, told, undo } from './fake-editor.ts';
+import { beyond, box, compose, composeHere, engine, happen, html, open, pageOf, paste, pick, picked, press, redo, rewrite, show, type Spot, takeOut, text, told, undo } from './fake-editor.ts';
 
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
 const { dropsSpace, keepSplit } = await import('../src/infra/about-lines.ts');
@@ -319,9 +319,9 @@ for (const [what, letters] of [
     }
   });
 
-for (const [what, plain, marked] of [
-  ['other words', 'we like\n\nwinter nights', false],
-  ['the same words', 'we love\n\nsummer days', true]
+for (const [what, plain] of [
+  ['other words', 'we like\n\nwinter nights'],
+  ['the same words', 'we love\n\nsummer days']
 ] as const)
   test(`plain lines with ${what} stay with the browser after the undo of a break behind a mark`, () => {
     open(`${LOVE}\n\n${plain}`);
@@ -330,7 +330,8 @@ for (const [what, plain, marked] of [
     assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
     undo([0, 0]);
     assert.equal(over('deleteContentBackward', [2, 7], [3, 0]), true);
-    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), marked);
+    assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
+    assert.equal(text(), `${LOVE}\n\n${plain}`);
   });
 
 for (const [what, steps] of [
@@ -594,6 +595,199 @@ test('a line still in the box keeps its own space at an undo', () => {
   happen('input', { inputType: 'historyUndo', data: null });
   assert.equal(over('deleteContentBackward', [0, 7], [1, 0]), false);
   assert.equal(text(), 'we **love** ksummer days');
+});
+
+const front = () => {
+  const all = box().querySelectorAll('p,li')[1]!.all.filter((node) => node.nodeName === '#text' && node.textContent);
+  window.getSelection()?.collapse(all[0] as unknown as Node, 0);
+};
+
+const swap = (letters: number, words = '') => {
+  assert.equal(takeOut('deleteContentForward', [1, 0], [1, letters + 1]), true);
+  front();
+  for (const letter of words) press('insertText', letter);
+};
+
+const LASTS = [
+  ['backspace', 'deleteContentBackward', [1, 0]],
+  ['delete from the line above', 'deleteContentForward', [0, 7]],
+  ['cmd and backspace', 'deleteHardLineBackward', [1, 0]],
+  ['the break picked and backspace', 'deleteContentBackward', [0, 7], [1, 0]],
+  ['the break picked and cut', 'deleteByCut', [0, 7], [1, 0]],
+  ['option and backspace', 'deleteWordBackward', [0, 7], [1, 0]],
+  ['a letter over the picked break', 'insertText', [0, 7], [1, 0]]
+] as [string, string, Spot, Spot?][];
+
+for (const [what, change, word] of [
+  ['its first letter deleted and typed anew', () => swap(1, 'S'), 'Summer'],
+  ['its first two letters deleted and typed anew', () => swap(2, 'SU'), 'SUmmer'],
+  ['its first letter deleted', () => swap(1), 'ummer'],
+  [
+    'its first letter deleted twice and typed anew',
+    () => {
+      swap(1, 'x');
+      pick([1, 1]);
+      takeOut('deleteContentBackward', [1, 0], [1, 1]);
+      front();
+      press('insertText', 'S');
+    },
+    'Summer'
+  ],
+  [
+    'its first letter deleted and undone',
+    () => {
+      swap(1);
+      undo([1, 0], [1, 2]);
+    },
+    'summer'
+  ],
+  [
+    'its first letter deleted, undone, redone and typed anew',
+    () => {
+      swap(1);
+      undo([1, 0], [1, 2]);
+      redo([1, 0]);
+      front();
+      press('insertText', 'S');
+    },
+    'Summer'
+  ],
+  ['a letter typed over its picked first one', () => turn(1, 'Summer days', 1), 'Summer'],
+  [
+    'letters pasted for its deleted first one',
+    () => {
+      swap(1);
+      paste('Su');
+    },
+    'Suummer'
+  ],
+  [
+    'a word composed for its deleted first letter',
+    () => {
+      swap(1);
+      composeHere('に', '日', '日本');
+    },
+    '日本ummer'
+  ]
+] as [string, () => void, string][])
+  for (const [last, inputType, from, to] of LASTS)
+    test(`${last} after enter and ${what} puts the space in front of the word`, () => {
+      enter(LOVE);
+      change();
+      const typed = inputType === 'insertText' ? 'x' : null;
+      const own = inputType.includes('Line') ? (pick([1, 0]), press(inputType, null, [[1, 0], [1, 0]])) : over(inputType, from, to ?? from, typed);
+      assert.equal(own, false);
+      assert.equal(text(), `we **love${typed ?? ''}** ${word} days`);
+    });
+
+test('a letter typed in front of a word whose first letter was typed anew stays before the space', () => {
+  enter(LOVE);
+  swap(1, 'S');
+  front();
+  press('insertText', 'k');
+  join();
+  assert.equal(text(), 'we **love**k Summer days');
+});
+
+test('the first letter typed anew behind a letter left there keeps the space between the two', () => {
+  enter(LOVE);
+  turn(1, 'ksummer days', 1);
+  pick([1, 1]);
+  assert.equal(takeOut('deleteContentForward', [1, 1], [1, 2]), true);
+  pick([1, 1]);
+  press('insertText', 'S');
+  join();
+  assert.equal(text(), 'we **love**k Summer days');
+});
+
+for (const back of [true, false])
+  test(`two lines with the words of a break taken back get no space from it after an undo, with ${back ? 'backspace' : 'a pick'}`, () => {
+    open('we **love** summer\n\nwe love\n\nsummer');
+    pick([0, 7]);
+    press('insertParagraph');
+    join();
+    press('insertText', 'k');
+    undo([0, 7]);
+    if (back) {
+      pick([2, 0]);
+      assert.equal(press('deleteContentBackward'), false);
+      assert.equal(text(), 'we **love** summer\n\nwe lovesummer');
+    } else assert.equal(over('deleteContentBackward', [1, 7], [2, 0]), true);
+  });
+
+for (const typed of ['S', 'SU'])
+  test(`${typed} typed over an empty line above a word with its first letter deleted keeps the word whole`, () => {
+    enter(LOVE);
+    pick([1, 0]);
+    press('insertParagraph');
+    turn(2, 'ummer days', 0, 'deleteContentForward');
+    pick([1, 0], [2, 0]);
+    for (const letter of typed) press('insertText', letter);
+    join();
+    assert.equal(text(), `we **love** ${typed}ummer days`);
+  });
+
+test('two lines of the opened text get no space after undos back past an enter in their words', () => {
+  open('we **love**\n\nsummer days');
+  join(false);
+  pick([0, 7]);
+  press('insertText', ' ');
+  pick([0, 7]);
+  press('insertParagraph');
+  swap(1, 's');
+  for (let i = 0; i < 5; i += 1) undo([0, 0]);
+  assert.equal(text(), 'we **love**\n\nsummer days');
+  join();
+  assert.equal(text(), 'we **love**summer days');
+});
+
+test('a word deleted with its space and typed anew keeps the space in front of it', () => {
+  enter(LOVE);
+  assert.equal(takeOut('deleteContentForward', [1, 0], [1, 8]), true);
+  front();
+  for (const letter of 'winter ') press('insertText', letter);
+  join();
+  assert.equal(text(), 'we **love** winter days');
+});
+
+for (const md of [LOVE, 'we love summer days'])
+  for (const [what, steps] of [
+    ['a letter and its undo', () => (press('insertText', 'k'), undo([1, 0]))],
+    [
+      'an undo and a redo',
+      () => {
+        undo([0, 7]);
+        redo([1, 0]);
+      }
+    ]
+  ] as [string, () => void][])
+    test(`a space the person deleted does not come back after enter, ${what} in ${JSON.stringify(md)}`, () => {
+      enter(md);
+      join();
+      assert.equal(text(), md);
+      const glued = md.replace(' summer', 'summer');
+      assert.equal(takeOut('deleteContentForward', [0, 7], [0, 8]), true);
+      assert.equal(text(), glued);
+      pick([0, 7]);
+      press('insertParagraph');
+      steps();
+      join();
+      assert.equal(text(), glued);
+    });
+
+test('an undo that leaves the lines in the box forgets a space they did not have then', () => {
+  open('we **love**\n\nsummer days');
+  const input = (inputType: string, words: string) => {
+    pick([1, 0]);
+    happen('beforeinput', { inputType, data: null, getTargetRanges: () => [] });
+    box().children[1]!.innerHTML = words;
+    pick([1, 0]);
+    happen('input', { inputType, data: null });
+  };
+  input('insertParagraph', ' summer days');
+  input('historyUndo', 'summer days');
+  join();
+  assert.equal(text(), 'we **love**summer days');
 });
 
 test('a space the browser drops at enter is seen from the two rows', () => {

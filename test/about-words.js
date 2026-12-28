@@ -824,6 +824,52 @@ for (const key of ['Backspace', 'Delete'])
       });
     }
   ]);
+const ANEW = [
+  ['we **love** summer days', (x) => `we **love${x}** Summer days`],
+  [`we [love]${LINK} summer days`, (x) => `we [love]${LINK}${x} Summer days`],
+  ['- we {lg|love} summer days\n- tea', (x) => `- we {lg|love${x}} Summer days\n- tea`],
+  ['we **love** *summer* days', (x) => `we **love${x}** *Summer* days`]
+];
+for (const phone of [false, true])
+  for (const [md, want] of phone ? [ANEW[0]] : ANEW)
+    for (const keys of [
+      ['Backspace'],
+      ['ArrowLeft', 'Delete'],
+      ['Shift+ArrowLeft', 'Backspace'],
+      ['Shift+ArrowLeft', 'x'],
+      ...(process.platform === 'darwin' ? [['Meta+Backspace']] : []),
+      ...(process.platform === 'darwin' && ENGINE === 'chromium' ? [['Alt+Backspace']] : [])
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: enter, the first letter typed anew and ${keys.join(', ')} keep the next word whole in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const typed = keys.includes('x') ? 'x' : '';
+          const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('love');
+            await pressAll(page, ['Enter', 'Delete', 'S', 'ArrowLeft', ...keys]);
+            const now = await page.locator(INK).innerText();
+            expect(now.replace(/\u00a0/g, ' ').startsWith(`we love${typed} Summer days`), `the box shows ${JSON.stringify(now)}`);
+            return want(typed);
+          });
+          expect(page.replace(/<[^>]*>/g, '').startsWith(`we love${typed} Summer days`), `the page has ${page}`);
+        }
+      ]);
+if (ENGINE === 'chromium')
+  for (const [what, md, keys, want] of [
+    ['enter, delete, undo and backspace over the break keep the next word whole', 'we **love** summer days', ['Enter', 'Delete', UNDO, ['summer', 0], 'Shift+ArrowLeft', 'Backspace'], 'we **love** summer days'],
+    ['two lines with the same words get no space after an undo', 'we **love** summer\n\nwe love\n\nsummer', ['Enter', 'Backspace', 'k', UNDO, ['we love'], 'Delete'], 'we **love** summer\n\nwe lovesummer'],
+    ['a deleted space does not come back after enter and an undo', 'we **love** summer days', ['Enter', 'Backspace', 'Delete', 'Enter', 'k', UNDO, 'Backspace'], 'we **love**summer days']
+  ])
+    CASES.push([
+      what,
+      async (browser, user) => {
+        await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret('love');
+          for (const key of keys) await (Array.isArray(key) ? caret(...key) : page.keyboard.press(key));
+          return want;
+        });
+      }
+    ]);
 const PICKED_LINKS = [
   [`see\n[**our shop**]${LINK} now`, 'a strong', `see\n\n[**r shop**]${LINK} now`],
   [`see\n[*our shop*]${LINK} now`, 'a em', `see\n\n[*r shop*]${LINK} now`],
