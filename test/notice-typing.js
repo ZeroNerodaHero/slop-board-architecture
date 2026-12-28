@@ -1467,6 +1467,46 @@ const linksSavedWhileTyping = async (at) => {
   await wait(1000);
   same([await valueOf(at, BIO), await focus(at), await count(at, 'socials-editor'), await linksShown(at)], ['good morning all of you', 'profile-bio', 0, 'sea'], 'the bio, the cursor, the links editor and the links');
 };
+const linksSavedWhileNaming = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await at.press('#profile-new-name');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('annie', DELAY);
+  server.waits.shift()(false);
+  await tab.keyboard.type('-by-the-sea', DELAY);
+  await wait(1000);
+  same([await valueOf(at, '#profile-new-name'), await focus(at), await count(at, 'socials-editor'), await linksShown(at)], ['annie-by-the-sea', 'profile-new-name', 0, 'sea'], 'the name, the cursor, the links editor and the links');
+};
+const linksCorrectedWhileTyping = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'se');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the first links are sent');
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  let kept = null;
+  await tab.route(/\/api\/users\/ann$/, async (route) => {
+    if (route.request().method() === 'PUT') kept = route.request().postDataJSON().bio;
+    return route.fallback();
+  });
+  await at.press(BIO);
+  await tab.keyboard.type('good mor', DELAY);
+  server.waits.shift()(true);
+  await tab.keyboard.type('ning all ', DELAY);
+  await until(() => server.waits.length, 'the correction is out');
+  server.waits.shift()(false);
+  await tab.keyboard.type('of you', DELAY);
+  await until(() => kept === 'good morning all of you', 'the whole status is saved');
+  await wait(500);
+  same([await valueOf(at, BIO), await focus(at), await count(at, 'socials-editor'), await linksShown(at), await notices(at)], ['good morning all of you', 'profile-bio', 0, 'sea', []], 'the status, the cursor, the links editor, the links and the notices');
+};
 const SHUTS_LINKS = {
   press: (at) => at.press('#socials-save'),
   enter: async ({ tab }) => {
@@ -2481,6 +2521,8 @@ const CASES = {
   'settings closed and opened again, two saves of the links, the older refused: the newest stay': linksTwice(true),
   'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
   'the links are saved while the status is typed: every letter stays': linksSavedWhileTyping,
+  'the links are saved while the name is typed: every letter stays': linksSavedWhileNaming,
+  'the links are corrected and saved again, then the status is typed: every letter stays and is saved': linksCorrectedWhileTyping,
   'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
   'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),
   'the links are saved by the save keys, nobody moves on: the focus is on edit links': linksShutAtRest('keys'),

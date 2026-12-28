@@ -14,10 +14,12 @@ console.error = (...args: unknown[]) => void warnings.push(args.map(String).join
 const WHO = { id: 'id-1', name: 'ann', renamed_at: null, has_password: false, held: [], oauth_verified: true };
 let me: typeof WHO | { id: string; name: string } = WHO;
 const sent: string[] = [];
+const puts: string[] = [];
 const held: ((refused: boolean) => void)[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (init?.method === 'PUT' || init?.method === 'POST') {
     const body = JSON.parse(String(init.body)) as Doc & { name: string };
+    puts.push(path);
     sent.push(path.endsWith('/socials') ? body.links.map((link) => link.label).join(' ') : path);
     if (await new Promise<boolean>((done) => held.push(done))) return text(503, { error: 'down for a moment' });
     if (path === '/api/name') {
@@ -47,6 +49,7 @@ const { MemoryRouter } = await import('react-router-dom');
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs } = await import('../src/infra/atoms/presence-atoms.ts');
+const { peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
 const { ProfileTab } = await import('../src/shared-components/user-modal/ProfileTab.tsx');
 const { ProfileNotices } = await import('../src/shared-components/ProfileNotices.tsx');
 
@@ -428,4 +431,55 @@ test('a second press on a link that is no address: said at once, and the answer 
   await answer();
   assert.deepEqual([sent, notices(), String(at('socials-url-0').props.value)], [['one'], ['link 1 is not a url'], 'javascript:alert(1)']);
   await press('socials-status-dialog-ok');
+});
+
+test('the card of the account has the links of the last save', async () => {
+  await open();
+  store.set(peeksAtom, { ann: { card: { name: 'ann', socials: doc('old') } } } as never);
+  const onCard = () => (store.get(peeksAtom).ann!.card!.socials as Doc).links.map((link) => link.label);
+  await saveLinks('on');
+  await saveAgain('one');
+  await draw(false);
+  assert.deepEqual(onCard(), ['old']);
+  await answer();
+  assert.deepEqual(onCard(), ['on']);
+  await answer();
+  assert.deepEqual(onCard(), ['one']);
+});
+
+test('a correction that waits is not sent, told or shown to the next account, and its links are sent though they are the same', async () => {
+  for (const refused of [false, true]) {
+    await open();
+    await saveLinks('on');
+    await saveAgain('one');
+    await draw(false);
+    me = { id: 'id-2', name: 'bob' };
+    await reloadMe();
+    await wait(100);
+    kept = doc('of bob');
+    await draw(true);
+    await wait(200);
+    await saveLinks('on');
+    assert.deepEqual(sent, ['on']);
+    await answer(refused);
+    assert.deepEqual([sent, notices(), puts.at(-1)], [['on', 'on'], [], '/api/users/bob/socials']);
+    await answer();
+    assert.deepEqual([listed(), notices(), held.length], [['on'], [], 0]);
+    await stage!.drop();
+    sent.length = 0;
+  }
+  stage = null;
+});
+
+test('a correction that waits through a rename is sent under the new name', async () => {
+  await open();
+  await saveLinks('on');
+  await saveAgain('one');
+  await rename();
+  held.splice(1, 1)[0]!(false);
+  await wait(300);
+  assert.equal(store.get(meAtom), 'annie');
+  await answer();
+  await answer();
+  assert.deepEqual([puts.at(-1), listed(), kept.links[0]!.label], ['/api/users/annie/socials', ['one'], 'one']);
 });
