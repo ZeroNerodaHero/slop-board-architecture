@@ -3212,7 +3212,7 @@
       "date": "2026-11-25",
       "pr": 349,
       "how": [
-        "Move the box, drag its corners, or zoom with the slider, the wheel or two fingers, up to 4 times.",
+        "Move the box, drag its corners, or zoom with the slider or the wheel, up to 4 times. Two fingers apart make the box bigger, together smaller.",
         "There are buttons to turn it a quarter, reset it, pick another picture, cancel or use.",
         "The arrow keys move the box too.",
         "Leaving the page closes it, and no picture is changed."

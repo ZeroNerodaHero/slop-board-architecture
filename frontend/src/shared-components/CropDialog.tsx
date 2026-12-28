@@ -163,11 +163,11 @@ function CropBox({ request }: { request: CropRequest }) {
       touched.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const pinching = pinch.current;
       const span = spanOf(touched);
-      if (pinching && span > 0) setRect(scaledRect(pinching.from, pinching.span / span, aspect, width, height));
+      if (pinching && span > 0) setRect(scaledRect(pinching.from, span / pinching.span, aspect, width, height));
     };
     const lift = (e: PointerEvent) => {
       if (!touched.delete(e.pointerId)) return;
-      if (touched.size < 2) pinch.current = null;
+      pinch.current = null;
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', lift);
