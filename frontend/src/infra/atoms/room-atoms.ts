@@ -7,11 +7,13 @@ import {
   ApiError,
   type Channel,
   channelChanged,
+  type ChannelSeers,
   type GroupLines,
   type GroupRole,
   type GroupRoom,
   isVoice,
   messageOf,
+  type SeersChange,
   type Server,
   statusOf,
   type Told
@@ -385,8 +387,8 @@ export async function deleteChannel(server: string, channel: string, uid?: strin
   await inTheMeant(server, api.deleteChannel(server, channel, uid));
 }
 
-export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string): Promise<{ roles: string[] }> {
-  return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid));
+export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string, change?: SeersChange): Promise<ChannelSeers> {
+  return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid, change));
 }
 
 async function channelsAgain(server: string): Promise<Channel[]> {

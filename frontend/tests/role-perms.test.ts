@@ -26,8 +26,8 @@ test('going back without a drill or a panel leaves things alone', () => {
 });
 
 test('an open role or owner renders only its editor, never the list', () => {
-  const owner = roles.slice(roles.indexOf('if (ownerDraft !== null) {'), roles.indexOf('if (open && openRole) {'));
-  const role = roles.slice(roles.indexOf('if (open && openRole) {'), roles.lastIndexOf('<Section title="roles"'));
+  const owner = roles.slice(roles.indexOf('if (ownerDraft !== null) {'), roles.indexOf('if (open && openRole && shown) {'));
+  const role = roles.slice(roles.indexOf('if (open && openRole && shown) {'), roles.lastIndexOf('<Section title="roles"'));
   for (const editor of [owner, role]) {
     assert.match(editor, /return \(\s*<>\s*\{slot\(/);
     assert.match(editor, /\{backButton\}/);

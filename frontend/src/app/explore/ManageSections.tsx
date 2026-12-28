@@ -45,10 +45,12 @@ import {
   homeChannel,
   isVoice,
   messageOf,
-  statusOf,
   type GroupRoom,
   type Page,
+  refusedForSure,
+  type RolePart,
   type RolePerms,
+  type SeersChange,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { AltChip } from '@/shared-components/FlagChip';
@@ -1428,9 +1430,13 @@ function cooldownOwed({ cooldown, was, tried }: ChannelDraft, item: Channel): bo
   return cooldown !== was.cooldown || mayHaveArrived(tried.cooldown, item.cooldown ?? 0, cooldown);
 }
 
-function refusedForSure(err: unknown): boolean {
-  const status = statusOf(err) ?? 0;
-  return status >= 400 && status < 500;
+function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | undefined {
+  if (roles.length === 0 && opened) return undefined;
+  const before = [was.roles, ...tried.seers.map((word) => (word === 'everyone' ? [] : word.split(' ')))];
+  return {
+    add: roles.filter((id) => !before.every((ids) => ids.includes(id))),
+    remove: [...new Set(before.flat())].filter((id) => !roles.includes(id))
+  };
 }
 
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
@@ -1560,14 +1566,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const seers = orders ? seersOwed(open, room, item) : null;
         if (seers === 'pick') throw new Error('pick everyone or a role');
         if (seers === 'send') {
-          const roles = await orTried(
-            setChannelRoles(server, open.from, open.roles, open.uid).then((done) => done.roles),
+          const { roles, hidden } = await orTried(
+            setChannelRoles(server, open.from, open.roles, open.uid, seersPart(open)).then((done) => ({ roles: done.roles, hidden: done.hidden === true })),
             (tried) => ({ ...tried, seers: [...tried.seers, seersWord(open.roles)] })
           );
           if (!same()) return;
           patchRoom(server, (now) => ({
             ...now,
-            channels: now.channels?.map((c) => (c.name === open.from ? { ...c, hidden: false } : c)),
+            channels: now.channels?.map((c) => (c.name === open.from ? { ...c, hidden } : c)),
             roles: keptBy(now.roles, open.from, roles)
           }));
         }
@@ -1921,13 +1927,52 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   );
 }
 
+type RoleField = 'name' | 'color' | 'cooldown' | keyof RolePerms;
+
+type RoleValue = string | number | boolean;
+
+interface RoleEdit {
+  value: RoleValue;
+  was: RoleValue;
+  tried: RoleValue[];
+}
+
+type RoleEdits = Partial<Record<RoleField, RoleEdit>>;
+
 interface RoleDraft {
   id: string;
-  name: string;
-  color: string;
-  perms: RolePerms;
-  cooldown: number;
+  edits: RoleEdits;
   fresh?: boolean;
+}
+
+type RoleShown = GroupRole & { cooldown: number };
+
+function roleValue(role: GroupRole, field: RoleField): RoleValue {
+  if (field === 'name' || field === 'color') return role[field];
+  return field === 'cooldown' ? (role.cooldown ?? 0) : role.perms[field] === true;
+}
+
+function rolePart(values: [RoleField, RoleValue][]): RolePart {
+  const part: Record<string, unknown> = {};
+  const perms: Record<string, unknown> = {};
+  for (const [field, value] of values) (field === 'name' || field === 'color' || field === 'cooldown' ? part : perms)[field] = value;
+  return Object.keys(perms).length > 0 ? { ...part, perms } : part;
+}
+
+function roleWith(role: GroupRole, values: [RoleField, RoleValue][]): RoleShown {
+  const { perms, ...part } = rolePart(values);
+  return { ...role, cooldown: role.cooldown ?? 0, ...part, perms: { ...role.perms, ...perms } };
+}
+
+function roleEdits(edits: RoleEdits): [RoleField, RoleEdit][] {
+  return Object.entries(edits) as [RoleField, RoleEdit][];
+}
+
+function roleOwed(edits: RoleEdits, live: GroupRole): [RoleField, RoleValue][] {
+  return roleEdits(edits)
+    .map(([field, edit]) => ({ ...edit, field, value: typeof edit.value === 'string' ? edit.value.trim() : edit.value }))
+    .filter(({ field, value, was, tried }) => value !== was || mayHaveArrived(tried, roleValue(live, field), value))
+    .map(({ field, value }) => [field, value]);
 }
 
 function freshRoleName(roles: GroupRole[]): string {
@@ -1949,16 +1994,12 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   const ownerRole = ownerRoleOf(room);
   const openRole = draft === null ? undefined : room.roles.find((role) => role.id === draft.id);
   const open = openRole ? draft : null;
+  const saving = useRef(new Set<string>());
   const editing = open !== null || ownerDraft !== null;
   const was = useRef(editing);
   const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
-  const roleDirty =
-    !!open &&
-    !!openRole &&
-    (open.name.trim() !== openRole.name ||
-      open.color.toLowerCase() !== openRole.color.toLowerCase() ||
-      open.cooldown !== (openRole.cooldown ?? 0) ||
-      POWERS.some((power) => (open.perms[power.key] === true) !== (openRole.perms[power.key] === true)));
+  const shown = open && openRole ? roleWith(openRole, roleEdits(open.edits).map(([field, edit]) => [field, edit.value])) : null;
+  const roleDirty = !!open && !!openRole && roleOwed(open.edits, openRole).length > 0;
   const saveRef = useSaveShortcut({
     dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty,
     enabled: editing,
@@ -1998,38 +2039,57 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         if (was.current) return;
         drill('role-add');
         setOwnerDraft(null);
-        setDraft({
-          id: made.id,
-          name: made.name,
-          color: made.color,
-          perms: made.perms,
-          cooldown: made.cooldown ?? 0,
-          fresh: true
-        });
+        setDraft({ id: made.id, edits: {}, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
     }
   }
 
-  async function persistRole(stay: boolean) {
-    if (!open || !open.name.trim()) return;
-    const seen = new Set((room.channels ?? []).map((item) => item.name));
-    const kept = (openRole?.channels ?? []).filter((name) => seen.has(name));
-    await run(async () => {
-      const saved = await api.saveRole(server, open.id, {
-        name: open.name.trim(),
-        color: open.color,
-        perms: open.perms,
-        channels: kept,
-        cooldown: open.cooldown
-      });
-      if (!stay) {
-        setDraft((now) => (now?.id === open.id ? null : now));
-        return;
-      }
-      patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
+  function change(field: RoleField, value: RoleValue) {
+    setDraft((now) => {
+      if (!now || !openRole) return now;
+      const before = now.edits[field] ?? { was: roleValue(openRole, field), tried: [] };
+      const { [field]: _, ...others } = now.edits;
+      const undone = field !== 'name' && value === before.was && before.tried.length === 0;
+      return { ...now, edits: undone ? others : { ...others, [field]: { ...before, value } } };
     });
+  }
+
+  async function persistRole(stay: boolean) {
+    if (!open || !openRole || !shown?.name.trim() || saving.current.has(open.id)) return;
+    const owed = roleOwed(open.edits, openRole);
+    const sent = new Map(owed);
+    const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) =>
+      setDraft((now) => {
+        if (now?.id !== open.id) return now;
+        const edits = roleEdits(now.edits).map(([field, one]) => [field, sent.has(field) ? edit(field, one) : one] as const);
+        return { ...now, edits: Object.fromEntries(edits.filter(([, one]) => one !== null)) };
+      });
+    saving.current.add(open.id);
+    inOpen((field, now) => ({ ...now, tried: [...now.tried, sent.get(field)!] }));
+    try {
+      await run(async () => {
+        if (owed.length > 0) {
+          const { name, color, perms, cooldown, channels = [] } = roleWith(openRole, owed);
+          const seen = new Set((room.channels ?? []).map((item) => item.name));
+          let saved: GroupRole;
+          try {
+            saved = roleWith(await api.saveRole(server, open.id, rolePart(owed), { name, color, perms, cooldown, channels: channels.filter((one) => seen.has(one)) }), []);
+          } catch (err) {
+            if (refusedForSure(err)) inOpen((_, now) => ({ ...now, tried: now.tried.slice(0, -1) }));
+            throw err;
+          }
+          if (stay) {
+            patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
+            inOpen((field, now) => (field !== 'name' && now.value === sent.get(field) ? null : { ...now, was: sent.get(field)!, tried: [] }));
+          }
+        }
+        if (!stay) setDraft((now) => (now?.id === open.id ? null : now));
+      });
+    } finally {
+      saving.current.delete(open.id);
+    }
   }
 
   async function persistOwner(stay: boolean) {
@@ -2163,17 +2223,17 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     );
   }
 
-  if (open && openRole) {
-    const mayWrite = reaches(room, openRole.perms) && reaches(room, open.perms);
-    const custom = !SWATCHES.includes(open.color.toLowerCase());
-    const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
+  if (open && openRole && shown) {
+    const mayWrite = reaches(room, openRole.perms) && reaches(room, shown.perms);
+    const custom = !SWATCHES.includes(shown.color.toLowerCase());
+    const cooldowns = COOLDOWNS.includes(shown.cooldown) ? COOLDOWNS : [...COOLDOWNS, shown.cooldown].sort((a, b) => a - b);
     return (
       <>
         {slot(
           <div id="role-head" className={ROLE_HEAD}>
             {backButton}
-            <h2 ref={open.fresh ? undefined : focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: open.color }}>
-              <span className="truncate">{open.name.trim() || openRole.name}</span>
+            <h2 ref={open.fresh ? undefined : focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: shown.color }}>
+              <span className="truncate">{shown.name.trim() || openRole.name}</span>
             </h2>
             <Button
               id="role-delete"
@@ -2196,8 +2256,8 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             <div className="flex items-center gap-2 slim:flex-wrap">
               <input
                 id="role-name"
-                value={open.name}
-                onChange={(e) => setDraft({ ...open, name: e.target.value })}
+                value={shown.name}
+                onChange={(e) => change('name', e.target.value)}
                 placeholder="role"
                 maxLength={32}
                 aria-label="role name"
@@ -2211,14 +2271,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
               />
               <div role="group" aria-label="colour" className="flex shrink-0 items-center gap-1">
                 {SWATCHES.map((swatch) => {
-                  const on = swatch === open.color.toLowerCase();
+                  const on = swatch === shown.color.toLowerCase();
                   return (
                     <Tooltip key={swatch} content={swatch}>
                       <button
                         type="button"
                         aria-label={swatch}
                         aria-pressed={on}
-                        onClick={() => setDraft({ ...open, color: swatch })}
+                        onClick={() => change('color', swatch)}
                         style={{ backgroundColor: swatch }}
                         className={cn(SWATCH, on ? SWATCH_ON : 'border-transparent')}
                       />
@@ -2232,14 +2292,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                       'relative flex cursor-pointer items-center justify-center text-textTertiary focus-within:outline focus-within:outline-1 focus-within:outline-primaryBlue',
                       custom ? SWATCH_ON : 'border-dashed border-secondaryStroke hover:text-textPrimary'
                     )}
-                    style={custom ? { backgroundColor: open.color } : undefined}
+                    style={custom ? { backgroundColor: shown.color } : undefined}
                   >
                     {!custom && <RiPaletteLine aria-hidden size={15} />}
                     <input
                       id="role-color"
                       type="color"
-                      value={open.color}
-                      onChange={(e) => setDraft({ ...open, color: e.target.value })}
+                      value={shown.color}
+                      onChange={(e) => change('color', e.target.value)}
                       aria-label="any colour"
                       className="absolute inset-0 h-full w-full cursor-pointer opacity-0 slim:-top-[7px] slim:h-10"
                     />
@@ -2254,7 +2314,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             </span>
             <div role="group" aria-labelledby="role-powers-label" className={TILE_GRID}>
               {POWERS.map((power, i) => {
-                const on = open.perms[power.key] === true;
+                const on = shown.perms[power.key] === true;
                 return (
                   <PowerTile
                     key={power.key}
@@ -2262,7 +2322,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                     id={`role-perm-${power.key}`}
                     on={on}
                     mine={room.perms[power.key] === true}
-                    onToggle={() => setDraft({ ...open, perms: { ...open.perms, [power.key]: !on } })}
+                    onToggle={() => change(power.key, !on)}
                     className={TILE_SPAN[i]}
                   />
                 );
@@ -2284,11 +2344,11 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                   key={seconds}
                   id={`role-cooldown-${seconds}`}
                   type="button"
-                  aria-pressed={open.cooldown === seconds}
-                  onClick={() => setDraft({ ...open, cooldown: seconds })}
+                  aria-pressed={shown.cooldown === seconds}
+                  onClick={() => change('cooldown', seconds)}
                   className={cn(
                     'py-1.5 text-sm font-semibold slim:min-h-10 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue',
-                    open.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
+                    shown.cooldown === seconds ? 'bg-primaryBlue/10 text-primaryBlue' : 'text-textTertiary hover:text-textPrimary'
                   )}
                 >
                   {cooldownWords(seconds)}
@@ -2296,7 +2356,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
               ))}
             </div>
           </div>
-          {footer('role-cancel', 'role-save', !!open.name.trim() && mayWrite)}
+          {footer('role-cancel', 'role-save', !!shown.name.trim() && mayWrite)}
         </form>
         {keeper}
       </>
@@ -2349,13 +2409,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                     onClick={() => {
                       drill(`role-row-${role.id}`);
                       setOwnerDraft(null);
-                      setDraft({
-                        id: role.id,
-                        name: role.name,
-                        color: role.color,
-                        perms: role.perms,
-                        cooldown: role.cooldown ?? 0
-                      });
+                      setDraft({ id: role.id, edits: {} });
                     }}
                   >
                     {body}

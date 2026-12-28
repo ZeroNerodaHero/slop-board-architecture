@@ -27,7 +27,7 @@ const DEFAULTS: Settings = Settings { mode: Mode::Censor, warns_before_timeout: 
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
-        .route("/api/groups/{group}/automod", get(get_automod).put(put_automod))
+        .route("/api/groups/{group}/automod", get(get_automod).put(put_automod).patch(change_automod))
         .route("/api/groups/{group}/automod/words", get(list_words).post(add_word))
         .route("/api/groups/{group}/automod/words/{normalized}", delete(remove_word))
 }
@@ -43,6 +43,29 @@ struct SettingsIn {
 }
 
 #[derive(Deserialize)]
+struct SettingsPart {
+    enabled: Option<bool>,
+    mode: Option<Mode>,
+    warns_before_timeout: Option<i32>,
+    window_minutes: Option<i32>,
+    timeout_seconds: Option<i32>,
+    warns_before_ban: Option<i32>,
+}
+
+impl From<SettingsIn> for SettingsPart {
+    fn from(all: SettingsIn) -> Self {
+        Self {
+            enabled: Some(all.enabled),
+            mode: Some(all.mode),
+            warns_before_timeout: Some(all.warns_before_timeout),
+            window_minutes: Some(all.window_minutes),
+            timeout_seconds: Some(all.timeout_seconds),
+            warns_before_ban: Some(all.warns_before_ban),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct WordIn {
     word: String,
 }
@@ -51,26 +74,21 @@ fn bad(words: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, words)
 }
 
-fn settings_of(body: &SettingsIn) -> Result<Settings, ApiError> {
-    if !(0..=MAX_WARNS).contains(&body.warns_before_timeout) {
+fn check_settings(body: &SettingsPart) -> Result<(), ApiError> {
+    let fits = |value: Option<i32>, range: std::ops::RangeInclusive<i32>| value.is_none_or(|value| range.contains(&value));
+    if !fits(body.warns_before_timeout, 0..=MAX_WARNS) {
         return Err(bad(format!("warns before timeout: 0 to {MAX_WARNS}")));
     }
-    if !(1..=MAX_WINDOW_MINUTES).contains(&body.window_minutes) {
+    if !fits(body.window_minutes, 1..=MAX_WINDOW_MINUTES) {
         return Err(bad(format!("window: 1 to {MAX_WINDOW_MINUTES} minutes")));
     }
-    if !(MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS).contains(&body.timeout_seconds) {
+    if !fits(body.timeout_seconds, MIN_TIMEOUT_SECS..=MAX_TIMEOUT_SECS) {
         return Err(bad(format!("timeout: {MIN_TIMEOUT_SECS} seconds to 28 days")));
     }
-    if !(0..=MAX_BAN_WARNS).contains(&body.warns_before_ban) {
+    if !fits(body.warns_before_ban, 0..=MAX_BAN_WARNS) {
         return Err(bad(format!("warns before ban: 0 to {MAX_BAN_WARNS}")));
     }
-    Ok(Settings {
-        mode: body.mode,
-        warns_before_timeout: body.warns_before_timeout,
-        window_minutes: body.window_minutes,
-        timeout_seconds: body.timeout_seconds,
-        warns_before_ban: body.warns_before_ban,
-    })
+    Ok(())
 }
 
 fn word_of(raw: &str) -> Result<(String, String), ApiError> {
@@ -101,6 +119,10 @@ fn word_json(word: &str, normalized: &str, created_at: DateTime<Utc>, nq: Option
 
 type SettingsRow = (bool, String, i32, i32, i32, i32, i64);
 
+fn settings_in((enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version): SettingsRow) -> (bool, Settings, i64) {
+    (enabled, Settings { mode: Mode::of(&mode), warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban }, version)
+}
+
 async fn settings_row(db: &sqlx::PgPool, group: &str) -> Result<(bool, Settings, i64), sqlx::Error> {
     let row: Option<SettingsRow> = sqlx::query_as(
         "SELECT enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version FROM group_automod WHERE group_name = $1",
@@ -108,12 +130,7 @@ async fn settings_row(db: &sqlx::PgPool, group: &str) -> Result<(bool, Settings,
     .bind(group)
     .fetch_optional(db)
     .await?;
-    Ok(match row {
-        Some((enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)) => {
-            (enabled, Settings { mode: Mode::of(&mode), warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban }, version)
-        }
-        None => (false, DEFAULTS, 0),
-    })
+    Ok(row.map_or((false, DEFAULTS, 0), settings_in))
 }
 
 async fn words_of(db: &sqlx::PgPool, group: &str) -> Result<Vec<(String, String)>, sqlx::Error> {
@@ -198,30 +215,47 @@ async fn get_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me
 async fn put_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<SettingsIn>, JsonRejection>) -> ApiResult {
     let (who, group) = moderator(&s, me, &group).await?;
     let Json(body) = body?;
-    let st = settings_of(&body)?;
+    save_settings(&s, &group, &who, &body.into()).await
+}
+
+async fn change_automod(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<SettingsPart>, JsonRejection>) -> ApiResult {
+    let (who, group) = moderator(&s, me, &group).await?;
+    let Json(body) = body?;
+    save_settings(&s, &group, &who, &body).await
+}
+
+async fn save_settings(s: &AppState, group: &str, who: &crate::auth::Account, body: &SettingsPart) -> ApiResult {
+    check_settings(body)?;
     let mut tx = s.db.begin().await?;
-    hold_keeps(&mut tx, &group).await?;
-    sqlx::query(
-        "INSERT INTO group_automod (group_name, enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
-         ON CONFLICT (group_name) DO UPDATE SET enabled = EXCLUDED.enabled, mode = EXCLUDED.mode,
-             warns_before_timeout = EXCLUDED.warns_before_timeout,
-             window_minutes = EXCLUDED.window_minutes, timeout_seconds = EXCLUDED.timeout_seconds,
-             warns_before_ban = EXCLUDED.warns_before_ban, version = group_automod.version + 1",
+    hold_keeps(&mut tx, group).await?;
+    let row: SettingsRow = sqlx::query_as(
+        "INSERT INTO group_automod AS now (group_name, enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)
+         VALUES ($1, COALESCE($2, false), COALESCE($3, $8), COALESCE($4, $9), COALESCE($5, $10), COALESCE($6, $11), COALESCE($7, $12), 1)
+         ON CONFLICT (group_name) DO UPDATE SET enabled = COALESCE($2, now.enabled), mode = COALESCE($3, now.mode),
+             warns_before_timeout = COALESCE($4, now.warns_before_timeout),
+             window_minutes = COALESCE($5, now.window_minutes), timeout_seconds = COALESCE($6, now.timeout_seconds),
+             warns_before_ban = COALESCE($7, now.warns_before_ban), version = now.version + 1
+         RETURNING enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version",
     )
-    .bind(&group)
+    .bind(group)
     .bind(body.enabled)
-    .bind(st.mode.as_str())
-    .bind(st.warns_before_timeout)
-    .bind(st.window_minutes)
-    .bind(st.timeout_seconds)
-    .bind(st.warns_before_ban)
-    .execute(&mut *tx)
+    .bind(body.mode.map(Mode::as_str))
+    .bind(body.warns_before_timeout)
+    .bind(body.window_minutes)
+    .bind(body.timeout_seconds)
+    .bind(body.warns_before_ban)
+    .bind(DEFAULTS.mode.as_str())
+    .bind(DEFAULTS.warns_before_timeout)
+    .bind(DEFAULTS.window_minutes)
+    .bind(DEFAULTS.timeout_seconds)
+    .bind(DEFAULTS.warns_before_ban)
+    .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
-    automod::forget(&group);
-    log::info!("{}: automod in {group} is {} ({})", who.name, if body.enabled { "on" } else { "off" }, st.mode.as_str());
-    Ok(Json(settings_json(body.enabled, &st)))
+    automod::forget(group);
+    let (enabled, st, _) = settings_in(row);
+    log::info!("{}: automod in {group} is {} ({})", who.name, if enabled { "on" } else { "off" }, st.mode.as_str());
+    Ok(Json(settings_json(enabled, &st)))
 }
 
 async fn add_word(
@@ -374,22 +408,22 @@ pub(crate) fn warn_words(count: i64, of: Option<i64>) -> &'static str {
 mod tests {
     use super::*;
 
-    fn body(t: i32, w: i32, secs: i32, b: i32) -> SettingsIn {
-        SettingsIn { enabled: true, mode: Mode::Censor, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b }
+    fn body(t: i32, w: i32, secs: i32, b: i32) -> SettingsPart {
+        SettingsIn { enabled: true, mode: Mode::Censor, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b }.into()
     }
 
     #[test]
     fn settings_hold_their_ranges() {
-        assert!(settings_of(&body(3, 10, 600, 0)).is_ok());
-        assert!(settings_of(&body(0, 1, 10, 50)).is_ok());
-        assert!(settings_of(&body(20, 1440, 2_419_200, 0)).is_ok());
-        assert!(settings_of(&body(21, 10, 600, 0)).is_err());
-        assert!(settings_of(&body(-1, 10, 600, 0)).is_err());
-        assert!(settings_of(&body(3, 0, 600, 0)).is_err());
-        assert!(settings_of(&body(3, 1441, 600, 0)).is_err());
-        assert!(settings_of(&body(3, 10, 9, 0)).is_err());
-        assert!(settings_of(&body(3, 10, 2_419_201, 0)).is_err());
-        assert!(settings_of(&body(3, 10, 600, 51)).is_err());
+        assert!(check_settings(&body(3, 10, 600, 0)).is_ok());
+        assert!(check_settings(&body(0, 1, 10, 50)).is_ok());
+        assert!(check_settings(&body(20, 1440, 2_419_200, 0)).is_ok());
+        assert!(check_settings(&body(21, 10, 600, 0)).is_err());
+        assert!(check_settings(&body(-1, 10, 600, 0)).is_err());
+        assert!(check_settings(&body(3, 0, 600, 0)).is_err());
+        assert!(check_settings(&body(3, 1441, 600, 0)).is_err());
+        assert!(check_settings(&body(3, 10, 9, 0)).is_err());
+        assert!(check_settings(&body(3, 10, 2_419_201, 0)).is_err());
+        assert!(check_settings(&body(3, 10, 600, 51)).is_err());
     }
 
     #[test]
@@ -536,7 +570,7 @@ mod tests {
     fn a_put_must_say_its_mode() {
         assert!(serde_json::from_value::<SettingsIn>(json!({ "enabled": true, "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).is_err());
         let block: SettingsIn = serde_json::from_value(json!({ "enabled": true, "mode": "block", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).unwrap();
-        assert_eq!(settings_of(&block).unwrap().mode, Mode::Block);
+        assert_eq!(SettingsPart::from(block).mode, Some(Mode::Block));
         assert!(serde_json::from_value::<SettingsIn>(json!({ "enabled": true, "mode": "mute", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 })).is_err());
         assert_eq!(settings_json(true, &DEFAULTS)["mode"], "censor");
     }

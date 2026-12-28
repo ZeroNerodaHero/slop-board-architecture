@@ -149,6 +149,9 @@ let slow: RegExp | null = null
 let refused: RegExp | null = null
 let refusal: object = { error: 'broke' }
 let lost: [RegExp, () => Response] | null = null
+let older = false
+const roleSaves: [string, object][] = []
+const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
 const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
@@ -157,13 +160,23 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
   if (lost?.[0].test(ask)) return lost[1]()
+  const roleId = /^(PUT|PATCH) .*\/roles\/(\w+)$/.exec(ask)?.[2]
+  if (roleId && older && init?.method === 'PATCH') return says(405, {})
+  if (roleId) {
+    const body = JSON.parse(String(init?.body))
+    roleSaves.push([init!.method!, body])
+    const was = room.roles.find((one) => one.id === roleId) ?? role(roleId)
+    return says(200, { ...was, ...body, id: roleId, perms: { ...was.perms, ...body.perms } })
+  }
   if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
   if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
-    const { roles, uid } = JSON.parse(String(init.body))
+    const { roles, uid, add, remove } = JSON.parse(String(init.body))
     seers.push(roles)
+    parts.push(add && { add, remove })
     meantFor = uid
     if (uid && uid !== room.channels.find((one) => ask.includes(`/${one.name}/`))?.uid) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
-    return says(200, { channel: ask.split('/').at(-2), roles: seers.at(-1) })
+    const had = room.roles.filter((one) => (one.channels as string[]).includes(ask.split('/').at(-2)!)).map((one) => one.id)
+    return says(200, { channel: ask.split('/').at(-2), roles: add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
   if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
@@ -218,6 +231,9 @@ beforeEach(() => {
   said.length = 0
   seers.length = 0
   puts.length = 0
+  roleSaves.length = 0
+  parts.length = 0
+  older = false
   uploads.length = 0
   owned = []
   cap = 2
@@ -537,7 +553,7 @@ test('a channel that is made late does not replace the one opened after it', asy
 })
 
 for (const [what, act] of [
-  ['saved', () => submit('role-name')],
+  ['saved', async () => (await press('role-cooldown-15'), await submit('role-name'))],
   ['deleted', () => press('role-delete')]
 ] as const)
   test(`a role that is ${what} late does not close the one opened after it`, async () => {
@@ -571,6 +587,7 @@ test('a saved channel or role still closes', async () => {
   assert.equal(has('channel-name'), false)
   await press('manage-tab-roles')
   await press('role-row-red')
+  await press('role-cooldown-15')
   await submit('role-name')
   await pass(300)
   assert.equal(has('role-name'), false)
@@ -670,7 +687,7 @@ const WORKS: [string, RegExp, () => Promise<void>][] = [
   ['not saved: broke', /\/cooldown$/, async () => (await inChannels(), await press('channel-open-one'), await press('channel-cooldown-15'), await submit('channel-name'))],
   ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('channel-open-one'), await press('channel-delete'), say('manage-channel-delete-one'), await settle())],
   ['not added: broke', /\/roles$/, async () => (await inRoles(), await press('role-add'))],
-  ['not saved: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await submit('role-name'))],
+  ['not saved: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-cooldown-15'), await submit('role-name'))],
   ['not deleted: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-delete'))],
   ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('room-delete-ask'), say('room-delete'), await settle())],
   ['not saved: broke', /\/about$/, async () => (await manage('/groups/slop', 'about'), type('group-about', 'words'), await submit('group-about'))]
@@ -761,8 +778,8 @@ const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
   ['a timeout is not lifted', 'not lifted', 'timeouts-error-dialog: ', /^DELETE .*\/timeout\/bob$/, async () => (await inTab('timeouts'), await press('timeouts-lift-bob'))],
   ['a name is not banned', 'not banned', 'bans-error-dialog: ', /^POST .*\/ban$/, async () => (await inTab('bans'), type('ban-name', 'dan'), await submit('ban-name'))],
   ['a name is not unbanned', 'not unbanned', 'bans-error-dialog: ', /^DELETE .*\/bans\/cat$/, async () => (await inTab('bans'), await press('bans-unban-cat'), await yesTo('unban-confirm'))],
-  ['the filter mode is not saved', 'not saved', 'automod-error-dialog: ', /^PUT .*\/automod$/, async () => (await inTab('automod'), await press('automod-mode-block'))],
-  ['the filter is not switched off', 'not saved', 'automod-error-dialog: ', /^PUT .*\/automod$/, async () => (await inTab('automod'), await press('automod-enabled'))],
+  ['the filter mode is not saved', 'not saved', 'automod-error-dialog: ', /^PATCH .*\/automod$/, async () => (await inTab('automod'), await press('automod-mode-block'))],
+  ['the filter is not switched off', 'not saved', 'automod-error-dialog: ', /^PATCH .*\/automod$/, async () => (await inTab('automod'), await press('automod-enabled'))],
   ['a filter word is not added', 'not added', 'automod-error-dialog: ', /^POST .*\/words$/, async () => (await inTab('automod'), type('automod-word', 'worse'), await submit('automod-word'))],
   ['a filter word is not removed', 'not removed', 'automod-error-dialog: ', /^DELETE .*\/words\/bad$/, async () => (await inTab('automod'), await press('automod-remove-bad'), await yesTo('automod-remove-confirm'))],
   ['a group picture is not saved', 'not saved', '', null, pickFor('manage-icon-pick')],
@@ -1215,6 +1232,36 @@ test('a role taken back after the save was heard has nothing left to pick', asyn
   assert.deepEqual([puts, has('channel-name')], [[], false])
 })
 
+test('who sees a channel is sent as what was added and taken away', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  await elsewhere({ roles: ['red', 'blue'] })
+  await press('channel-role-red')
+  await submit('channel-name')
+  await press('channel-open-one')
+  assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await saveKey()
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual([seers, parts], [[[], ['red'], []], [{ add: [], remove: ['red'] }, { add: ['red'], remove: ['blue'] }, undefined]])
+})
+
+test('who sees a channel is sent against every save that was not answered', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  lost = null
+  await submit('channel-name')
+  assert.deepEqual([seers, parts], [[['blue']], [{ add: ['blue'], remove: ['red'] }]])
+})
+
 test('a new channel that was changed elsewhere before its first save keeps that change', async () => {
   await inChannels()
   await press('manage-channel-add')
@@ -1546,3 +1593,153 @@ test('a channel save of several parts sends nothing more once the account has ch
     store.set(auth.meAtom, 'ann')
   }
 })
+
+type RoleBy = { name?: string; color?: string; cooldown?: number; perms?: Partial<typeof PERMS> }
+const roleBy = async ({ perms, ...part }: RoleBy) => {
+  room = { ...room, roles: room.roles.map((one) => (one.id === 'red' ? { ...one, ...part, perms: { ...one.perms, ...perms } } : one)) }
+  heard({ what: 'role', role: room.roles.find((one) => one.id === 'red'), channels_changed: false })
+  await settle()
+}
+const openRole = async () => {
+  await inRoles()
+  await press('role-row-red')
+}
+const litRole = (...ids: string[]) => ids.map((id) => propsAt(`role-${id}`)['aria-pressed'] as unknown as boolean)
+const ROLE_MINE: [string, () => unknown, object][] = [
+  ['name', () => type('role-name', ' crew '), { name: 'crew' }],
+  ['color', () => type('role-color', '#123456'), { color: '#123456' }],
+  ['cooldown', () => press('role-cooldown-15'), { cooldown: 15 }],
+  ['power', () => press('role-perm-ban'), { perms: { ban: false } }]
+]
+const ROLE_THEIRS: RoleBy = { name: 'theirs', color: '#abcdef', cooldown: 60, perms: { kick: false } }
+const without = (field: string): RoleBy => Object.fromEntries(Object.entries(ROLE_THEIRS).filter(([key]) => key !== field))
+
+for (const [field, change, sent] of ROLE_MINE)
+  for (const first of [true, false])
+    test(`saving a role sends only the ${field} you changed, ${first ? 'before' : 'after'} a change elsewhere`, async () => {
+      await openRole()
+      if (first) await change()
+      await roleBy(without(field))
+      if (!first) await change()
+      assert.equal(keys.save!.dirty, true)
+      await submit('role-name')
+      await pass(300)
+      assert.deepEqual([roleSaves, has('role-name')], [[['PATCH', sent]], false])
+    })
+
+test('an open role shows what was changed elsewhere, and has nothing to save', async () => {
+  await openRole()
+  await roleBy(ROLE_THEIRS)
+  assert.deepEqual([propsAt('role-name').value, propsAt('role-color').value, litRole('perm-kick', 'perm-ban', 'cooldown-60')], ['theirs', '#abcdef', [false, true, true]])
+  assert.equal(keys.save!.dirty, false)
+  await submit('role-name')
+  await pass(300)
+  assert.deepEqual([roleSaves, has('role-name')], [[], false])
+})
+
+test('a role choice taken back is not a change', async () => {
+  await openRole()
+  await press('role-perm-kick')
+  await press('role-perm-kick')
+  await press('role-cooldown-15')
+  await press('role-cooldown-0')
+  type('role-name', 'redd')
+  type('role-name', 'red')
+  await roleBy(ROLE_THEIRS)
+  assert.deepEqual([keys.save!.dirty, litRole('perm-kick', 'cooldown-60')], [false, [false, true]])
+  await submit('role-name')
+  assert.deepEqual(roleSaves, [])
+})
+
+test('a power pressed after it was changed elsewhere is sent', async () => {
+  await openRole()
+  await roleBy({ perms: { kick: false } })
+  await press('role-perm-kick')
+  await submit('role-name')
+  assert.deepEqual(roleSaves, [['PATCH', { perms: { kick: true } }]])
+})
+
+test('an older server gets the whole role as it is now', async () => {
+  older = true
+  room = { ...room, roles: [{ ...role('red'), channels: ['one'] as never }, role('blue')] }
+  await openRole()
+  await roleBy({ cooldown: 60, perms: { kick: false } })
+  type('role-name', 'crew')
+  await submit('role-name')
+  await pass(300)
+  assert.deepEqual([roleSaves, has('role-name')], [[['PUT', { name: 'crew', color: '#5865f2', perms: { ...PERMS, kick: false }, channels: ['one'], cooldown: 60 }]], false])
+})
+
+test('every save of a role that stays open sends only what changed since the one before', async () => {
+  await openRole()
+  type('role-name', 'crew ')
+  await press('role-perm-kick')
+  slow = /\/roles\/red$/
+  await saveKey()
+  await press('role-perm-kick')
+  await press('role-cooldown-15')
+  await saveKey()
+  await land()
+  assert.deepEqual([propsAt('role-name').value, litRole('perm-kick', 'cooldown-15'), keys.save!.dirty], ['crew ', [true, true], true])
+  await saveKey()
+  assert.equal(keys.save!.dirty, false)
+  await roleBy({ name: 'crew', cooldown: 60 })
+  await submit('role-name')
+  assert.deepEqual(roleSaves, [
+    ['PATCH', { name: 'crew', perms: { kick: false } }],
+    ['PATCH', { perms: { kick: true }, cooldown: 15 }]
+  ])
+})
+
+const ROLE_BACK: [string, () => unknown, object, () => unknown, object, RoleBy][] = [
+  ['name', () => type('role-name', 'crew'), { name: 'crew' }, () => type('role-name', 'red'), { name: 'red' }, { name: 'theirs' }],
+  ['cooldown', () => press('role-cooldown-15'), { cooldown: 15 }, () => press('role-cooldown-0'), { cooldown: 0 }, { cooldown: 60 }],
+  ['power', () => press('role-perm-kick'), { perms: { kick: false } }, () => press('role-perm-kick'), { perms: { kick: true } }, {}]
+]
+
+for (const [field, change, arrived, back, again, theirs] of ROLE_BACK) {
+  for (const [how, answer] of NO_ANSWER)
+    for (const heardAt of ['before', 'after', 'never'])
+      test(`role ${field}: taken back after ${how} is sent, the change is heard ${heardAt}`, async () => {
+        await openRole()
+        await change()
+        lost = [/\/roles\/red$/, answer]
+        await submit('role-name')
+        lost = null
+        assert.equal(has('role-name'), true)
+        if (heardAt === 'before') await roleBy(arrived)
+        await back()
+        if (heardAt === 'after') await roleBy(arrived)
+        assert.equal(keys.save!.dirty, true)
+        await submit('role-name')
+        await pass(300)
+        assert.deepEqual([roleSaves, has('role-name')], [[['PATCH', again]], false])
+      })
+
+  test(`role ${field}: taken back after a clear refusal is not sent`, async () => {
+    await openRole()
+    await change()
+    refused = /\/roles\/red$/
+    await submit('role-name')
+    refused = null
+    assert.equal(keys.save!.dirty, true)
+    await back()
+    assert.equal(keys.save!.dirty, false)
+    await submit('role-name')
+    assert.deepEqual(roleSaves, [])
+  })
+
+  if (Object.keys(theirs).length > 0)
+    test(`role ${field}: taken back after a save that did not arrive leaves what another owner changed`, async () => {
+      await openRole()
+      await change()
+      lost = [/\/roles\/red$/, NO_ANSWER[0]![1]]
+      await submit('role-name')
+      lost = null
+      await back()
+      await roleBy(theirs)
+      assert.equal(keys.save!.dirty, false)
+      await submit('role-name')
+      assert.deepEqual(roleSaves, [])
+    })
+}

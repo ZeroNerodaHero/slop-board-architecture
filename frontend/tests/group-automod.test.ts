@@ -19,7 +19,7 @@ test('the filter is a mod tab for anyone who kicks or bans', () => {
 });
 
 test('the api speaks the automod routes', () => {
-  for (const name of ['groupAutomod', 'putGroupAutomod', 'bannedWords', 'addBannedWord', 'removeBannedWord']) {
+  for (const name of ['groupAutomod', 'saveGroupAutomod', 'bannedWords', 'addBannedWord', 'removeBannedWord']) {
     assert.match(api, new RegExp(`\\b${name}: `), name);
   }
   assert.match(api, /\/automod\/words\/\$\{encodeURIComponent\(normalized\)\}/);
