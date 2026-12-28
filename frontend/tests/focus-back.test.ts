@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-const { focusBack } = await import('../src/infra/focus-back.ts');
+const { focusBack, focusFromNowhere } = await import('../src/infra/focus-back.ts');
 const { followsEnd, forgetScroll, noteScrollUp, userScrolling, watchScrollIntent } = await import('../src/infra/keyboard.ts');
 
 const WINDOW = 800;
@@ -392,4 +392,26 @@ test('a box nobody watches is left alone', () => {
 test('escape in the shared menu goes back through it', () => {
   const src = readFileSync(new URL('../src/shared-components/MenuButton.tsx', import.meta.url), 'utf8');
   assert.match(src, /if \(e\.key === 'Escape'\) \{[^}]*setOpen\(false\);\s*focusBack\(button\.current\);/);
+});
+
+test('from nowhere: a field somebody went on to keeps the focus, a window around the button gives it up', () => {
+  const { doc, box, at } = screen({ list: 500 });
+  const button = doc.elementsFromPoint(0, 0).at(-1) as unknown as HTMLElement;
+  const field = { contains: (one: unknown) => one === field };
+  for (const [from, to] of [
+    [null, button],
+    [doc.body, button],
+    [box, button],
+    [field, field]
+  ]) {
+    doc.activeElement = from;
+    focusFromNowhere(button);
+    assert.equal(doc.activeElement, to);
+  }
+  focusFromNowhere(null);
+  assert.equal(doc.activeElement, field);
+  assert.deepEqual(at.asked, [true, true, true]);
+  doc.activeElement = doc.body;
+  focusFromNowhere(button, { preventScroll: false });
+  assert.deepEqual(at.asked, [true, true, true, false]);
 });

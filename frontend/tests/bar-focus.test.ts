@@ -9,7 +9,7 @@ test('focus going back to a control in the bar on top never scrolls the page', (
   assert.match(read('shared-components/about/AboutSettings.tsx'), /gear\.current\?\.focus\(\{ preventScroll: true \}\)/);
   assert.match(read('app/profile/PhoneProfileBar.tsx'), /focusFromNowhere\(ref\.current\)/);
   assert.match(read('app/profile/ProfileHeader.tsx'), /focusFromNowhere\(ref\.current\)/);
-  assert.match(read('infra/focus-back.ts'), /if \(!at \|\| at === document\.body\) el\?\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(read('infra/focus-back.ts'), /function focusFromNowhere\(el: HTMLElement \| null, how: FocusOptions = \{ preventScroll: true \}\) \{\n[^}]*el\.focus\(how\);/);
 });
 
 test('a tap beside the notifications hands the focus to the bell without a ring', () => {

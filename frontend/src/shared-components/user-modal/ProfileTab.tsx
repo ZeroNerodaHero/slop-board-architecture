@@ -60,6 +60,7 @@ import {
 import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
 import { savedSocialsAtom, sendingSocialsAtom } from '@/infra/atoms/socials-atoms';
+import { focusFromNowhere } from '@/infra/focus-back';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -93,7 +94,7 @@ function Links({ me }: { me: string }) {
   const editRef = useRef<HTMLButtonElement | null>(null);
   const wasEditing = useRef(editing);
   useEffect(() => {
-    if (wasEditing.current && !editing) editRef.current?.focus();
+    if (wasEditing.current && !editing) focusFromNowhere(editRef.current, { preventScroll: false });
     wasEditing.current = editing;
   }, [editing]);
   useEffect(() => {
