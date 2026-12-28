@@ -995,7 +995,8 @@ lies still over the whole screen behind the panel and only its opacity changes, 
 nothing travels with the panel and there is no bar halfway. It is not a blur of the page, which would be made again on
 every frame of the slide (`motion.md`). Its colour is see-through to begin with, not black faded by opacity: Safari
 tints its bars by the colour and does not look at the opacity. It reaches under the panel's 1px border, so no light
-column shows where the two meet between two pixels. A tap on it shuts the drawer. While the drawer is open the page
+column shows where the two meet between two pixels. A tap on it shuts the drawer. A closed drawer with `strip` is
+drawn until its slide is over, so the shade fades out and does not go in one step. While the drawer is open the page
 under it (`#page`, router.tsx) is `inert`; the page is given back before the focus is, or the button that opened the
 drawer could not take it. Nobody reads a chat by 12% of its width, so an open drawer with `strip` counts as covering
 the whole page (`data-covers`, lines-covered.ts), however wide the strip is: a line that comes under it stays unread.

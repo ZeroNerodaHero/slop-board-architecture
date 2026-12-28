@@ -37,13 +37,14 @@ const group = {
 };
 const members = ['ann', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
-const posts = Array.from({ length: 30 }, (_, i) => ({ postId: 30 - i, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${i}`, images: [], audio: null, file: null, reply: null, at: NOW - (5.5 + i) * 3600000, closed: false, sunk: false }));
+const posts = Array.from({ length: 30 }, (_, i) => ({ postId: 30 - i, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${i}`, images: [], audio: null, file: null, reply: null, at: NOW - i * 1000, closed: false, sunk: false }));
+const lines = Array.from({ length: 20 }, (_, i) => ({ id: `m${10 + i}`, from: ['ann', 'pal1'][i % 2], text: `words number ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: 1765000000000 + i * 1000, images: [], channel: 'general', reactions: [] }));
 
 function answer(p) {
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (p === '/api/following') return ['fo3', ...Array.from({ length: 30 }, (_, i) => `pal${i}`)].map(person);
   if (p === '/api/groups/club') return room;
-  if (p === '/api/groups/club/messages') return { general: [] };
+  if (p === '/api/groups/club/messages') return { general: lines };
   if (p === '/api/groups/club/members') return { members, next: null };
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
   if (p.endsWith('/pins')) return { pins: [] };
@@ -311,7 +312,9 @@ const CASES = {
     }
   },
   'the page shows in the strip as it was, sharp and a little darker, and not through the sheet': async (start) => {
-    const { page } = await start('/');
+    const { page } = await start('/groups/club');
+    await page.getByText('words number 19').waitFor();
+    await wait(700);
     const clip = { x: 0, y: 0, width: 45, height: 842 };
     const bare = () => page.screenshot({ clip, animations: 'disabled' });
     let was = null;
@@ -342,7 +345,9 @@ const CASES = {
     expect(sheet.equals(after), 'the page shows through the sheet');
   },
   'the page is as it was once the sheet is closed': async (start) => {
-    const { page } = await start('/');
+    const { page } = await start('/groups/club');
+    await page.getByText('words number 19').waitFor();
+    await wait(700);
     const whole = () => page.screenshot({ animations: 'disabled' });
     const was = await whole();
     for (let i = 0; i < 3; i += 1) {
@@ -404,34 +409,39 @@ const CASES = {
       }
     ])
   ),
-  'the shade comes in with the sheet, over a page that stays still': async (start) => {
+  'the shade comes and goes with the sheet, over a page that stays still': async (start) => {
     const { page } = await start('/', true);
-    const read = await page.evaluate(async () => {
-      const drawer = document.querySelector('#user-drawer');
-      const shade = document.querySelector('[data-drawer-shade]');
-      const under = document.querySelector('#page');
-      const still = under.getBoundingClientRect();
-      const out = [];
-      document.querySelector('#user-drawer-open').click();
-      for (const end = performance.now() + 500; performance.now() < end; ) {
-        await new Promise(requestAnimationFrame);
-        const at = drawer.getBoundingClientRect();
-        const whole = shade.getBoundingClientRect();
-        const look = getComputedStyle(shade);
-        const now = under.getBoundingClientRect();
-        out.push({ left: at.left, strength: Number(look.opacity), back: look.backgroundColor, moves: shade.getAnimations().map((one) => one.transitionProperty).join(), whole: whole.left === 0 && whole.width === innerWidth && whole.height === innerHeight, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
-      }
-      return out;
-    });
-    const rest = read.at(-1);
-    const way = 390 - rest.left;
-    expect(Math.abs(rest.left - 46.8) < 0.6 && rest.strength === 1, `the sheet rests at ${rest.left} with the shade at ${rest.strength}`);
-    expect(read.every((f, i) => !i || (f.left <= read[i - 1].left + 0.6 && f.strength >= read[i - 1].strength - 0.01)), 'the sheet or the shade went back on its way');
-    const off = Math.max(...read.map((f) => Math.abs(f.strength - Math.min(1, (390 - f.left) / way))));
-    expect(off < 0.05, `the shade is ${off.toFixed(2)} off the way of the sheet`);
-    expect(read.every((f) => f.whole && f.back === BLACK), 'the shade moved or changed its colour');
-    expect(read.every((f) => f.moves === '' || f.moves === 'opacity'), `the shade moves ${[...new Set(read.map((f) => f.moves))].join(' ')}`);
-    expect(read.every((f) => !f.moved), 'the page under the sheet moved');
+    const film = (press) =>
+      page.evaluate(async (press) => {
+        const drawer = document.querySelector('#user-drawer');
+        const shade = document.querySelector('[data-drawer-shade]');
+        const under = document.querySelector('#page');
+        const still = under.getBoundingClientRect();
+        const out = [];
+        document.querySelector(press).click();
+        for (const end = performance.now() + 500; performance.now() < end; ) {
+          await new Promise(requestAnimationFrame);
+          const at = drawer.getBoundingClientRect();
+          const whole = shade.getBoundingClientRect();
+          const look = getComputedStyle(shade);
+          const now = under.getBoundingClientRect();
+          out.push({ left: at.left, strength: Number(look.opacity), back: look.backgroundColor, drawn: look.visibility === 'visible', moves: shade.getAnimations().map((one) => one.transitionProperty).join(), whole: whole.left === 0 && whole.width === innerWidth && whole.height === innerHeight, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        }
+        return out;
+      }, press);
+    for (const [press, way, left, strength] of [['#user-drawer-open', 1, 46.8, 1], ['#user-drawer-back', -1, 390, 0]]) {
+      const read = await film(press);
+      const rest = read.at(-1);
+      expect(Math.abs(rest.left - left) < 0.6 && rest.strength === strength, `the sheet rests at ${rest.left} with the shade at ${rest.strength}`);
+      expect(rest.drawn === (way > 0), 'the sheet is drawn when it is closed, or not when it is open');
+      expect(read.every((f, i) => !i || ((read[i - 1].left - f.left) * way > -0.6 && (f.strength - read[i - 1].strength) * way > -0.01)), 'the sheet or the shade went back on its way');
+      const off = Math.max(...read.map((f) => Math.abs(f.strength - (390 - f.left) / 343.2)));
+      expect(off < 0.05, `the shade is ${off.toFixed(2)} off the way of the sheet`);
+      expect(read.every((f) => f.drawn || f.strength < 0.02), 'the sheet was gone before its slide was over');
+      expect(read.every((f) => f.whole && f.back === BLACK), 'the shade moved or changed its colour');
+      expect(read.every((f) => f.moves === '' || f.moves === 'opacity'), `the shade moves ${[...new Set(read.map((f) => f.moves))].join(' ')}`);
+      expect(read.every((f) => !f.moved), 'the page under the sheet moved');
+    }
   },
   'the shade goes with the finger': async (start) => {
     const { page } = await start('/', true);

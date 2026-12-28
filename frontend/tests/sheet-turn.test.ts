@@ -49,6 +49,7 @@ const page: Record<string, unknown> = {
   createElement: nodeOf,
   createElementNS: (_: string, name: string) => nodeOf(name),
   createTextNode: () => ({ nodeType: 3, ownerDocument: page }),
+  getElementById: () => null,
   querySelector: () => null,
   querySelectorAll: () => []
 };
@@ -316,3 +317,26 @@ for (const [what, path, wanted] of written) {
     for (const line of wanted) assert.equal(lines(path).filter((one) => one === line).length, 1, `${path}: ${line}`);
   });
 }
+
+test('the account page that closes is drawn until its slide is over, every time', async () => {
+  const seen: boolean[] = [];
+  const root = createRoot(nodeOf('div') as never);
+  const draw = (open: boolean) => {
+    const props = { side: 'right' as const, stack: 'account' as const, strip: true, open, onOpenChange: nothing, label: 'you', children: (shown: boolean) => (seen.push(shown), null) };
+    flushSync(() => root.render(createElement(SwipeDrawer, props)));
+  };
+  const slide = () => new Promise((done) => setTimeout(done, 260));
+  draw(false);
+  await slide();
+  assert.equal(seen.at(-1), false);
+  for (let i = 0; i < 3; i += 1) {
+    draw(true);
+    await slide();
+    assert.equal(seen.at(-1), true);
+    draw(false);
+    assert.equal(seen.at(-1), true, `gone at once, close ${i + 1}`);
+    await slide();
+    assert.equal(seen.at(-1), false);
+  }
+  root.unmount();
+});

@@ -53,10 +53,10 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     if (open) setSliding(true);
   }
   useEffect(() => {
-    if (open) return;
+    if (open || !sliding) return;
     const done = window.setTimeout(() => setSliding(false), SLIDE_MS);
     return () => window.clearTimeout(done);
-  }, [open]);
+  }, [open, sliding]);
 
   useEffect(() => {
     if (!open) return;
@@ -163,7 +163,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     };
   }, [side]);
 
-  const shown = open || sliding;
+  const shown = open || (strip && sliding);
   const fraction = drag ?? (open ? 1 : 0);
   const offset = (side === 'left' ? fraction - 1 : 1 - fraction) * 100;
 
@@ -189,7 +189,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
         aria-modal={open && !covered}
         aria-label={label}
         tabIndex={-1}
-        inert={!shown || covered}
+        inert={!open || covered}
         className={cn(
           'absolute inset-y-0 flex flex-col bg-background pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-base text-textPrimary outline-none',
           strip ? 'w-[calc(100%-max(32px,12vw))]' : 'w-[90%]',
