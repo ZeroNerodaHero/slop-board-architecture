@@ -15,6 +15,7 @@ import { openUserModal } from '@/infra/atoms/user-modal-atoms';
 import { useLastWho } from '@/infra/last-who';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { isValidName } from '@/infra/names';
+import { givesBackTo } from '@/infra/notice-focus';
 import { usePageTurns } from '@/infra/page-turns';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -215,10 +216,15 @@ export function UserPanel() {
     const active = document.activeElement;
     if (!givenBack.current && active && active !== panel.current && panel.current?.contains(active) && active.matches(':focus-visible')) return;
     if (leaving.current !== null) window.clearTimeout(leaving.current);
-    leaving.current = window.setTimeout(() => {
+    const fold = () => {
+      if (givesBackTo(panel.current)) {
+        leaving.current = window.setTimeout(fold, LEAVE_GRACE_MS);
+        return;
+      }
       leaving.current = null;
       if (!window.matchMedia(MOBILE_QUERY).matches) store.set(friendsOpenAtom, false);
-    }, LEAVE_GRACE_MS);
+    };
+    leaving.current = window.setTimeout(fold, LEAVE_GRACE_MS);
   }
   function leave() {
     hovered.current = false;
@@ -391,7 +397,7 @@ export function UserPanel() {
       }}
       onMouseLeave={leave}
       onFocusCapture={(e) => {
-        givenBack.current = !hovered.current && (pointed.current || !e.target.matches(':focus-visible'));
+        givenBack.current = !hovered.current && !givesBackTo(e.target) && (pointed.current || !e.target.matches(':focus-visible'));
         if (!givenBack.current) stayOpen();
       }}
       onBlurCapture={(e) => {
@@ -399,7 +405,7 @@ export function UserPanel() {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !hovered.current) leaveSoon();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && friendsOpen && !shouldIgnore(e.nativeEvent)) {
+        if (e.key === 'Escape' && friendsOpen && e.currentTarget.contains(e.target as Node) && !shouldIgnore(e.nativeEvent)) {
           e.stopPropagation();
           parked.current = true;
           closeFriends();

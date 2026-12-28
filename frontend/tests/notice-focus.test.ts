@@ -9,6 +9,9 @@ class El extends EventTarget {
   disabled = false;
   type = 'text';
   id = '';
+  nodeType = 1;
+  nodeValue: string | null = null;
+  childNodes: El[] = [];
   parentElement: El | null = null;
   attrs = new Set<string>();
   setAttribute = (name: string) => void this.attrs.add(name);
@@ -23,19 +26,34 @@ class El extends EventTarget {
     return this.parentElement?.closest(asked) ?? null;
   }
 }
-class Input extends El {}
-class Area extends El {}
+class Input extends El {
+  selectionStart: number | null = 0;
+  selectionEnd: number | null = 0;
+  selectionDirection: string | null = 'none';
+  setSelectionRange = (selectionStart: number, selectionEnd: number, selectionDirection: string) => void Object.assign(this, { selectionStart, selectionEnd, selectionDirection });
+}
+class Area extends Input {}
 class Modal extends El {}
 
 let mutated: () => void = () => undefined;
 const heard = new EventTarget();
 const body = new El();
 const page = Object.assign(new EventTarget(), { body, activeElement: body as El | null });
+const selection = {
+  anchorNode: body as El,
+  anchorOffset: 0,
+  focusNode: body as El,
+  focusOffset: 0,
+  setBaseAndExtent: (anchorNode: El, anchorOffset: number, focusNode: El, focusOffset: number) => void Object.assign(selection, { anchorNode, anchorOffset, focusNode, focusOffset })
+};
+const picked = () => [selection.anchorNode, selection.anchorOffset, selection.focusNode, selection.focusOffset];
+Object.assign(heard, { getSelection: () => selection });
 Object.assign(globalThis, {
   window: heard,
   document: page,
   Element: El,
   HTMLElement: El,
+  Node: { TEXT_NODE: 3 },
   HTMLInputElement: Input,
   HTMLTextAreaElement: Area,
   CSS: { escape: (text: string) => text },
@@ -51,7 +69,7 @@ Object.assign(globalThis, {
   }
 });
 
-const { canStandBeside, isTypingKey, noticeHost, REST_MS, standBeside, takesFront, typingBeside } = await import('../src/infra/notice-focus.ts');
+const { canStandBeside, givesBackTo, isTypingKey, noticeHost, REST_MS, standBeside, takesFront, typingBeside } = await import('../src/infra/notice-focus.ts');
 
 let now = 0;
 let said: string[] = [];
@@ -297,7 +315,7 @@ const many = (names: string[], at: El = field()) => {
       went.push(`${name} front`);
       leaves(name);
       if (one.parentElement !== (noticeHost() as unknown as El)) return stands(name);
-      const dialog = Object.assign(new EventTarget(), { open: true, isConnected: true });
+      const dialog = Object.assign(new EventTarget(), { open: true, isConnected: true, contains: () => false });
       modals.set(name, dialog);
       takesFront(dialog as unknown as HTMLDialogElement);
       lies.set(name, () => void dialog.dispatchEvent(new Event('close')));
@@ -423,4 +441,93 @@ test('a window in front with a field of its own is typed in without the notices 
   closeModal('b', body);
   pass(200);
   assert.deepEqual(went, ['b front', 'a front']);
+});
+
+const front = () => {
+  const dialog = Object.assign(new El().in(body), { open: true, isConnected: true });
+  takesFront(dialog as unknown as HTMLDialogElement);
+  return dialog;
+};
+const closed = (dialog: El, focus: El) => {
+  page.activeElement = focus;
+  dialog.dispatchEvent(new Event('close'));
+};
+const words = (at: El) => Object.assign(new El().in(at), { nodeType: 3, nodeValue: 'one two six' });
+const inside = (at: El) => Object.assign(at, { isConnected: true, focus: () => void (page.activeElement = at) });
+
+for (const kind of ['input', 'area'] as const)
+  for (const [what, start, end, way] of [['caret', 4, 4, 'none'], ['pick', 2, 6, 'forward'], ['pick made backwards', 2, 6, 'backward']] as const)
+    test(`a notice that is closed gives the ${what} back to ${kind}`, () => {
+      const at = inside(field(kind)) as unknown as Input;
+      page.activeElement = at;
+      at.setSelectionRange(start, end, way);
+      const dialog = front();
+      at.setSelectionRange(0, 0, 'none');
+      closed(dialog, at);
+      assert.deepEqual([at.selectionStart, at.selectionEnd, at.selectionDirection], [start, end, way]);
+    });
+
+for (const [what, from, to] of [['caret', 4, 4], ['pick', 2, 6], ['pick made backwards', 6, 2]] as const)
+  test(`a notice that is closed gives the ${what} back to a block`, () => {
+    const at = inside(field('editable'));
+    const line = words(at);
+    page.activeElement = at;
+    selection.setBaseAndExtent(line, from, line, to);
+    const dialog = front();
+    selection.setBaseAndExtent(at, 0, at, 0);
+    closed(dialog, at);
+    assert.deepEqual(picked(), [line, from, line, to]);
+  });
+
+for (const [what, change] of [
+  ['painted again', (line: El) => void (line.parentElement = null)],
+  ['made shorter', (line: El) => void (line.nodeValue = 'one')]
+] as const)
+  test(`words that were ${what} meanwhile keep the place their box gave them`, () => {
+    const at = inside(field('editable'));
+    const line = words(at);
+    page.activeElement = at;
+    selection.setBaseAndExtent(line, 5, line, 5);
+    const dialog = front();
+    change(line);
+    const other = words(at);
+    selection.setBaseAndExtent(other, 2, other, 2);
+    closed(dialog, at);
+    assert.deepEqual(picked(), [other, 2, other, 2]);
+  });
+
+test('the field gets the focus when nothing else has it, and never from another field', () => {
+  const at = inside(field()) as unknown as Input;
+  const other = field();
+  for (const [then, wanted] of [[body, at], [other, other]] as const) {
+    page.activeElement = at;
+    at.setSelectionRange(4, 4, 'none');
+    const dialog = front();
+    at.setSelectionRange(0, 0, 'none');
+    closed(dialog, then);
+    assert.deepEqual([page.activeElement === wanted, at.selectionStart], [true, wanted === at ? 4 : 0]);
+  }
+});
+
+test('what holds the field knows that it comes back until the notice is closed or taken away', () => {
+  const panel = new El().in(body);
+  const at = inside(field().in(panel));
+  const owed = () => [panel, at, new El().in(body), null].map((one) => givesBackTo(one as unknown as Element | null));
+  page.activeElement = at;
+  assert.deepEqual(owed(), [false, false, false, false]);
+  const dialog = front();
+  assert.deepEqual(owed(), [true, true, false, false]);
+  closed(dialog, at);
+  assert.deepEqual(owed(), [false, false, false, false]);
+  const lost = front();
+  lost.isConnected = false;
+  assert.deepEqual(owed(), [false, false, false, false]);
+});
+
+test('a notice that comes to the front with nobody typing gives nothing back', () => {
+  page.activeElement = new El().in(body);
+  const dialog = front();
+  assert.equal(givesBackTo(body as unknown as Element), false);
+  closed(dialog, body);
+  assert.equal(page.activeElement, body);
 });
