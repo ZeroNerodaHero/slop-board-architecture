@@ -1467,6 +1467,90 @@ const linksSavedWhileTyping = async (at) => {
   await wait(1000);
   same([await valueOf(at, BIO), await focus(at), await count(at, 'socials-editor'), await linksShown(at)], ['good morning all of you', 'profile-bio', 0, 'sea'], 'the bio, the cursor, the links editor and the links');
 };
+const linksSavedWhileNaming = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await at.press('#profile-new-name');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('annie', DELAY);
+  server.waits.shift()(false);
+  await tab.keyboard.type('-by-the-sea', DELAY);
+  await wait(1000);
+  same([await valueOf(at, '#profile-new-name'), await focus(at), await count(at, 'socials-editor'), await linksShown(at)], ['annie-by-the-sea', 'profile-new-name', 0, 'sea'], 'the name, the cursor, the links editor and the links');
+};
+const correctsLinks = async (at, by = 'press') => {
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'se');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the first links are sent');
+  await at.press('#socials-label-0');
+  await at.tab.keyboard.press('End');
+  await at.tab.keyboard.type('a', DELAY);
+  await (by === 'keys' ? saveByKeys(at) : at.press('#socials-save'));
+  await wait(300);
+  same(server.puts, ['se'], 'the saves that are out at once');
+  return server;
+};
+const linksCorrected = ({ first = false, last = false, closed = false, by }) => async (at) => {
+  const server = await correctsLinks(at, by);
+  if (closed) await shutsSettings(at);
+  await server.answer(first);
+  same([server.puts, await notices(at)], [['se', 'sea'], []], 'the links that were sent and the notices after the first answer');
+  if (!closed) same(await valueOf(at, '#socials-label-0'), 'sea', 'the field after the first answer');
+  await server.answer(last);
+  const wanted = !last ? 'sea' : first ? 'hill' : 'se';
+  same([server.kept.links[0].label, (await notices(at)).length, server.puts.length], [wanted, last ? 1 : 0, 2], 'the server, the notices and the saves');
+  if (last) await at.press(closed ? '#links-refused-dialog-ok' : '#socials-status-dialog-ok');
+  if (last) await wait(600);
+  if (!closed && last) return same(await valueOf(at, '#socials-label-0'), 'sea', 'the field after the refusal');
+  if (closed) await openProfile(at);
+  await wait(400);
+  await at.shot(at.tab, 'corrected');
+  same([await linksShown(at), await notices(at)], [wanted, []], 'the links in settings and the notices');
+};
+const linksCorrectedWhileTyping = async (at) => {
+  const { tab } = at;
+  const server = await correctsLinks(at);
+  let kept = null;
+  await tab.route(/\/api\/users\/ann$/, async (route) => {
+    if (route.request().method() === 'PUT') kept = route.request().postDataJSON().bio;
+    return route.fallback();
+  });
+  await at.press(BIO);
+  await tab.keyboard.type('good mor', DELAY);
+  server.waits.shift()(true);
+  await tab.keyboard.type('ning all ', DELAY);
+  await until(() => server.waits.length, 'the correction is out');
+  server.waits.shift()(false);
+  await tab.keyboard.type('of you', DELAY);
+  await until(() => kept === 'good morning all of you', 'the whole status is saved');
+  await wait(500);
+  same([await valueOf(at, BIO), await focus(at), await count(at, 'socials-editor'), await linksShown(at), await notices(at)], ['good morning all of you', 'profile-bio', 0, 'sea', []], 'the status, the cursor, the links editor, the links and the notices');
+};
+const linksCorrectedThenLeft = async (at) => {
+  const server = await correctsLinks(at);
+  await shutsSettings(at);
+  await logsOut(at);
+  await server.answer(true);
+  await wait(600);
+  same([server.puts, await notices(at)], [['se'], []], 'what was sent and the notices once ann is gone');
+};
+const linksPressedTwice = async (at) => {
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await wait(600);
+  await at.press('#socials-save');
+  await server.answer();
+  same([server.puts, await count(at, 'socials-editor'), await linksShown(at), await notices(at)], [['sea'], 0, 'sea', []], 'the saves, the links editor, the links and the notices');
+};
 const SHUTS_LINKS = {
   press: (at) => at.press('#socials-save'),
   enter: async ({ tab }) => {
@@ -2457,6 +2541,17 @@ const CASES = {
   'settings closed and opened again, two saves of the links, the older refused: the newest stay': linksTwice(true),
   'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
   'the links are saved while the status is typed: every letter stays': linksSavedWhileTyping,
+  'the links are saved while the name is typed: every letter stays': linksSavedWhileNaming,
+  'links corrected and saved again before the answer: the correction is saved': linksCorrected({}),
+  'links corrected and saved again by the save keys before the answer: the correction is saved': linksCorrected({ by: 'keys' }),
+  'links corrected and saved again, the first save refused: the correction is saved, nobody is told': linksCorrected({ first: true }),
+  'links corrected and saved again, the correction refused: told once, the first ones are kept': linksCorrected({ last: true }),
+  'links corrected and saved again, settings closed: the correction is saved': linksCorrected({ closed: true }),
+  'links corrected and saved again, settings closed, the first save refused: the correction is saved, nobody is told': linksCorrected({ closed: true, first: true }),
+  'links corrected and saved again, settings closed, both refused: told once': linksCorrected({ closed: true, first: true, last: true }),
+  'links corrected and saved again, then the status is typed: every letter stays and is saved': linksCorrectedWhileTyping,
+  'links corrected and saved again, then logged out: the correction is not sent, nobody is told': linksCorrectedThenLeft,
+  'links saved twice unchanged before the answer: sent once': linksPressedTwice,
   'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
   'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),
   'the links are saved by the save keys, nobody moves on: the focus is on edit links': linksShutAtRest('keys'),
