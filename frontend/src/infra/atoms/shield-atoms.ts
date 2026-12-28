@@ -10,7 +10,7 @@ import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { onLockElsewhere, tellLock } from '@/infra/shield/lock-mark';
 import { deriveFromSeed, seedOf } from '@/infra/shield/keys';
 import { leftCleared } from '@/infra/shield/leave-mark';
-import { canLinkPhones, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
+import { canLinkPhones, forgetUnstored, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
 import { addPasskey, forgetPasskey, type PasskeyFailure, PasskeyError, unlockWithPasskey } from '@/infra/shield/passkey';
 import { normalize, validate } from '@/infra/shield/phrase';
 import type { Signer } from '@/infra/shield/primitives';
@@ -434,6 +434,7 @@ const lockHere = () => {
   pressed = true;
   signer = null;
   cacheKey = null;
+  forgetUnstored();
   forgetBooks();
   store.set(shieldStorageAtom, null);
   if (SHIELD_REMEMBER) store.set(shieldRememberedAtom, false);

@@ -1,5 +1,5 @@
 import { type Bytes, cat, L, random, uuid16 } from './codec.ts';
-import { get, put } from './db.ts';
+import { get, put, wipe as wipeStored } from './db.ts';
 import { type Derived, importAesGcm, importEd25519, importX25519, SEED_BYTES, webCryptoSupport } from './keys.ts';
 import { cryptoKeySigner, gcmOpen, gcmSeal, rawSigner, type Signer } from './primitives.ts';
 
@@ -66,16 +66,41 @@ export const setCanLinkPhones = async (on: boolean): Promise<void> => {
   }
   if (on) return;
   const record = await loadSelf();
-  if (record?.link) await put('self', 'self', withoutLink(record));
+  if (record?.link) await replace(record, withoutLink(record));
 };
 
 export const storeLink = async (seed: Uint8Array): Promise<void> => {
   const record = await loadSelf();
   if (!record || !canLinkPhones()) return;
-  await put('self', 'self', { ...record, link: await sealLink(seed, record.accountId) });
+  await replace(record, { ...record, link: await sealLink(seed, record.accountId) });
 };
 
-export const loadSelf = () => get<SelfRecord>('self', 'self');
+let unstored: SelfRecord | null = null;
+
+export const loadSelf = async (): Promise<SelfRecord | undefined> => unstored ?? get<SelfRecord>('self', 'self');
+
+const store = async (record: SelfRecord): Promise<void> => {
+  try {
+    await put('self', 'self', record);
+    unstored = null;
+  } catch {
+    unstored = record;
+  }
+};
+
+const replace = async (was: SelfRecord, now: SelfRecord): Promise<void> => {
+  if (was === unstored) unstored = now;
+  else await put('self', 'self', now);
+};
+
+export const forgetUnstored = (): void => {
+  unstored = null;
+};
+
+export const wipe = (owner?: string): Promise<boolean> => {
+  if (owner === undefined || unstored?.accountId === owner) forgetUnstored();
+  return wipeStored(owner);
+};
 
 export const keepSelf = async (k: Derived, accountId: string, createdMs: number, seed?: Uint8Array, linkable = canLinkPhones()): Promise<SelfRecord> => {
   const link = await linkFor(seed, accountId, linkable);
@@ -94,7 +119,7 @@ export const keepSelf = async (k: Derived, accountId: string, createdMs: number,
     secrets.fill(0);
     record = { id: 'self', accountId, kid: k.kid, xpk: k.xpk, edpk: k.edpk, createdMs, cache, x: null, ed: null, basic: { dk, iv, sealed }, link };
   }
-  await put('self', 'self', record);
+  await store(record);
   return record;
 };
 
@@ -108,5 +133,3 @@ export const signerOf = async (record: SelfRecord): Promise<Signer> => {
 };
 
 export const storageKind = (record: SelfRecord): 'device' | 'basic' => (record.basic ? 'basic' : 'device');
-
-export { wipe } from './db.ts';
