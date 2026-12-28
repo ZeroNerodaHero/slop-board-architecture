@@ -1792,6 +1792,7 @@ export function AboutEditor({
   const sheetSays = !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
   const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
+  const keepsPreset = useUnreadSheet('about-preset-error', true, presetError !== '');
   const unpublished = told !== '' && told === refusal;
   const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
@@ -2090,7 +2091,7 @@ export function AboutEditor({
           }}
         />
       )}
-      {presetError && <NoticeDialog id="about-preset-error" title={presetError} onClose={() => setPresetError('')} />}
+      {presetError && <NoticeDialog id="about-preset-error" title={presetError} keeps={keepsPreset} onClose={() => setPresetError('')} />}
       <input ref={pictureInput} id="about-picture-file" type="file" accept="image/*,video/mp4,video/webm" className="hidden" onChange={(e) => void onPicture(e)} />
     </div>
   );

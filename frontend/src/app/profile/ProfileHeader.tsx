@@ -10,11 +10,12 @@ import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { focusFromNowhere } from '@/infra/focus-back';
 import { store } from '@/infra/store';
+import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
-import { NoticeDialog, noticeParts } from '@/shared-components/NoticeDialog';
+import { TextNotice } from '@/shared-components/NoticeDialog';
 import { NotificationsBell } from '@/shared-components/NotificationsBell';
 import { HomeLink } from '@/shared-components/PageFrame';
 import { PresenceSquare, presenceStatus } from '@/shared-components/PresenceSquare';
@@ -57,6 +58,11 @@ function MyAvatarDialog({ name, avatar, onClose }: { name: string; avatar: numbe
   return <AvatarDialog name={name} version={card ? card.avatar : avatar} custom={custom} onClose={onClose} />;
 }
 
+function StatusRefused({ text, onClose }: { text: string; onClose: () => void }) {
+  const keeps = useUnreadSheet('profile-status-error', true, true);
+  return <TextNotice id="profile-status-error" text={text} keeps={keeps} onClose={onClose} />;
+}
+
 export function MyPicture({ name, avatar, phone = false }: { name: string; avatar: number | null; phone?: boolean }) {
   const presence = useAtomValue(myPresenceAtom);
   const choice = useAtomValue(presenceChoiceAtom);
@@ -65,7 +71,7 @@ export function MyPicture({ name, avatar, phone = false }: { name: string; avata
     await setPresenceChoice(name, next);
     if (store.get(meAtom) !== name) return;
     const notice = store.get(presenceChoiceNoteAtom);
-    show('notice', notice && <NoticeDialog id="profile-status-error" {...noticeParts(notice)} onClose={() => show('notice', null)} />);
+    show('notice', notice && <StatusRefused text={notice} onClose={() => show('notice', null)} />);
   };
   const items: MenuItem[] = [
     {
