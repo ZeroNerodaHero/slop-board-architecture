@@ -669,16 +669,31 @@ export function RichText({
     if (typed && enter?.still && enter.at && `${caretSpot(el)}` === `${[enter.at[0], enter.at[1] + typed.length]}`) oneStep(picks.current, picks.current.indexOf(enter));
     return html;
   };
-  const insert = (text: string, later = false) => {
+  const plainHeads = (el: HTMLElement, own: ReadonlySet<Element>): boolean => {
+    const added = headsIn(el).filter((head) => !own.has(head));
+    if (!added.length) return true;
+    const marks = added.map((head) => head.getAttribute('data-head') ?? '');
+    dropHeads(added);
+    const plain = htmlToMarkdown(el.innerHTML).length;
+    if (plain <= MD_MAX) return true;
+    for (const [i, head] of added.entries()) head.setAttribute('data-head', marks[i] ?? '');
+    if (plain > htmlToMarkdown(el.innerHTML).length) return false;
+    dropHeads(added);
+    return true;
+  };
+  const insert = (text: string, later = false, heads?: ReadonlySet<Element>): boolean => {
     const nested = inserting.current;
+    let fits = true;
     inserting.current = true;
     try {
       document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
       if (ref.current) keepSizes(ref.current, { pasted: true });
+      if (ref.current && heads) fits = plainHeads(ref.current, heads);
       emit(later, false, 'words', ref.current && !nested ? noteStep(ref.current) : undefined);
     }
+    return fits;
   };
   const finishStep = () => {
     const el = ref.current;
@@ -1006,28 +1021,25 @@ export function RichText({
           if (html && kit === 'full')
             document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
           else {
-            let heads = new Set(headsIn(el));
+            const heads = new Set(headsIn(el));
             const pasted = text.replace(/\r\n?/g, '\n');
             const words = fitText(el, spot, pasted, lost.current);
             const picked = words && !spot.collapsed ? pickOver(el, spot, lost.current) : null;
             const apart = words.includes('\n');
+            let fits = true;
             if (picked?.spaced && !apart) {
               whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, words));
-              heads = new Set(headsIn(el));
             } else {
               kept.current = spot.collapsed ? null : keptSpace(el, spot, lost.current, apart);
               const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
-              insert(spaced ? `${words} ` : words);
+              fits = insert(spaced ? `${words} ` : words, false, heads);
               const at = spaced ? spotIn(el) : null;
               const line = at && lineAt(el, at.startContainer);
               if (line) placeCaret(line, lineSpot(line, at) - 1);
             }
             if (leavesOut(pasted, words)) tellFull('words', true);
+            else if (!fits && !told.current) tellFull('look');
             if (text && KIT_KEYS[kit].includes(text) && markTyped(el)) emit();
-            const added = headsIn(el).filter((head) => !heads.has(head));
-            if (!added.length) return;
-            dropHeads(added);
-            emit();
           }
         }}
         className={cn(RICH, EMPTY_HINT, editable ? `${HINT_ON_LINE} pointer-events-auto cursor-text select-text` : signFace(face), className)}
