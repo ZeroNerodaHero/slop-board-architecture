@@ -1259,7 +1259,7 @@ const styledEnd = (line: string, i: number, end: number) => i + (line.slice(i, e
 
 function linkedAddresses(line: string): string {
   const { bareEnd } = addressFinder(spelled(line));
-  const { bareEnd: endAtLook } = addressFinder(spelled(line.replace(EVERY_LOOK_MARK, (mark) => ' '.repeat(mark.length))));
+  const { bareEnd: endAtLook, bareEndIn: endAtLookIn } = addressFinder(spelled(line.replace(EVERY_LOOK_MARK, (mark) => ' '.repeat(mark.length))));
   let out = '';
   let from = 0;
   line.split(LINK_EDGE).reduce((at, part, n) => {
@@ -1268,9 +1268,13 @@ function linkedAddresses(line: string): string {
         const i = at + index;
         if (i < from) continue;
         const plainEnd = bareEnd(i);
-        const end = endAtLook(i) > i ? endAtLook(i) : styledEnd(line, i, plainEnd);
+        const beforeLink = line.slice(i, plainEnd).split(LINK_EDGE, 1)[0] ?? '';
+        const stop = i + beforeLink.length;
+        const touchesLink = stop < plainEnd;
+        const lookEnd = touchesLink ? endAtLookIn(i, stop) : endAtLook(i);
+        const end = lookEnd > i ? lookEnd : styledEnd(line, i, stop);
         const words = line.slice(i, end);
-        if (!words || asTyped(line.slice(i, plainEnd + 2)).search(/[*\ufdd0-\ufdd3]|~~|__/) < 0) continue;
+        if (!words || (!touchesLink && asTyped(line.slice(i, plainEnd + 2)).search(/[*\ufdd0-\ufdd3]|~~|__/) < 0)) continue;
         out += line.slice(from, i).replace(/\\$/, TYPED_SLASH) + ownLink(end < plainEnd ? words.replace(/\\$/, TYPED_SLASH) : words, asTyped(words));
         from = end;
       }
@@ -1616,7 +1620,7 @@ function wholeAddress(run: HNode[], made: HEl[]): HNode[] {
   if (run.length < 2 || !text.includes('://')) return run;
   let length = 0;
   const starts = pieces.map((piece) => (length += piece.length) - piece.length);
-  const { bareEnd } = addressFinder(text);
+  const { bareEnd, bareEndIn } = addressFinder(text);
   const links: [number, number][] = [];
   for (const { index: from } of text.matchAll(/https?:\/\/\S*/g)) {
     const first = starts.findLastIndex((start) => start <= from);
@@ -1628,7 +1632,7 @@ function wholeAddress(run: HNode[], made: HEl[]): HNode[] {
       const next = starts[i + 1] ?? length;
       return next + 1 >= whole || typeof run[i + 1] !== 'string' || !JOINS_NEXT.test(text[next] ?? '');
     });
-    const end = stop === undefined ? whole : addressFinder(text.slice(0, stop)).bareEnd(from);
+    const end = stop === undefined ? whole : bareEndIn(from, stop);
     if (end > plain) links.push([from, end]);
   }
   return links.reduceRight<HNode[]>((rest, [from, end]) => {

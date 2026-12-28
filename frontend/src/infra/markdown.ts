@@ -617,6 +617,7 @@ export function addressFinder(s: string) {
     behind: (close: number) => addressBehind(scan, close),
     addressStop: (i: number) => addressStop(scan, i),
     bareEnd: (i: number) => bareLink(scan, i)?.[1] ?? i,
+    bareEndIn: (i: number, stop: number) => i + (bareLink(newScan(scan.line, i, s.slice(i, stop), true, false, 0, { scan, at: i }), 0)?.[1] ?? 0),
     pairedClose: (i: number) => {
       const close = findClose(scan, i + 1, ']');
       return close >= 0 && s[close + 1] === '(' && closeAt(scan, close + 2, ')', parenSpots) >= 0 ? close : -1;

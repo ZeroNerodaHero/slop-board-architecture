@@ -2654,6 +2654,19 @@ for (const phone of [false, true])
           expect(page === `<p>see <a href="${SONGS}${behind}">${site}${open}songs${close}${behind}</a>${rest}</p>`, `the page has ${page}`);
         }
       ]);
+for (const phone of [false, true])
+  CASES.push([
+    `${phone ? 'phone' : 'desktop'}: an address typed directly in front of a link stays beside it`,
+    async (browser, user) => {
+      const typed = 'https://y.example/b';
+      const page = await edit(browser, user, phone, `see [my page](${SONGS}) now`, async (box) => {
+        await box.caret('see ');
+        await box.page.keyboard.type(typed, { delay: 25 });
+        return `see [${typed}](${typed})[my page](${SONGS}) now`;
+      });
+      expect(page === `<p>see <a href="${typed}">${typed}</a><a href="${SONGS}">my page</a> now</p>`, `the page has ${page}`);
+    }
+  ]);
 const pickBack = (count) => Array(count).fill('Shift+ArrowLeft');
 const linkTo = (address, words = address) => `<a href="${address}">${words}</a>`;
 for (const phone of [false, true])
