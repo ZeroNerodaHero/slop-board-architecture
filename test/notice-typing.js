@@ -1737,10 +1737,13 @@ const cropUnder = async (at, field, what, quiet = false) => {
   return up;
 };
 const stand = async (at, up, notice, crop, when) => same(await layers(at, up.ids), `${up.id}: ${notice}, crop: ${crop}, ${up.ids[2]}: up`, `the windows ${when}`);
+const CROP_WAITS = 'crop-said, polite: this picture is waiting';
+const windowsTold = async (at) => (await toldSince(at)).filter((line) => /^\S+-(said|again),/.test(line));
 const pressesOut = (at, how) => (how === 'back' ? at.tab.goBack() : at.tab.keyboard.press('Escape'));
 const typesOn = (field, what, how = 'escape') => async (at) => {
   const { tab } = at;
   const up = await cropUnder(at, field, what);
+  await listens(at);
   await pressesOut(at, how);
   await wait(200);
   await tab.keyboard.type(' and - on = we go', DELAY);
@@ -1748,6 +1751,7 @@ const typesOn = (field, what, how = 'escape') => async (at) => {
   same([await valueOf(at, up.sel), `#${await focus(at)}`], [`${up.words} and - on = we go`, up.sel], 'the words and the cursor after one press');
   await at.shot(tab, 'typed-on');
   await cropFocus(at);
+  same(await windowsTold(at), [CROP_WAITS], 'what a screen reader is told after one press');
   same(await cropBox(at), await restingBox(at), 'the box after the typing');
   await at.press('#crop-use');
   await tab.locator('#crop').waitFor({ state: 'detached' });
@@ -1761,6 +1765,7 @@ const twoPresses = (gap, how = 'escape', quiet = false, what = 'preset') => asyn
     window.heardAt = [];
     for (const kind of ['keydown', 'popstate']) addEventListener(kind, () => window.heardAt.push(performance.now()), true);
   });
+  await listens(at);
   await pressesOut(at, how);
   await wait(gap);
   await pressesOut(at, how);
@@ -1768,6 +1773,7 @@ const twoPresses = (gap, how = 'escape', quiet = false, what = 'preset') => asyn
   const [first, ...others] = await tab.evaluate(() => window.heardAt);
   if (others.some((later) => later - first > 950)) return console.log(`the second press came too late to judge, ${gap} ms`);
   await stand(at, up, 'gone', 'has the focus', 'after two presses');
+  same(await windowsTold(at), quiet ? [] : [CROP_WAITS], 'what a screen reader is told after two presses');
   await wait(1000);
   await pressesOut(at, how);
   await wait(400);
@@ -1783,8 +1789,10 @@ const holdsEscape = async ({ tab }) => {
 };
 const heldOverCrop = (quiet) => async (at) => {
   const up = await cropUnder(at, 'text', 'preset', quiet);
+  await listens(at);
   await holdsEscape(at);
   await stand(at, up, 'gone', 'has the focus', 'after a held escape');
+  same(await windowsTold(at), quiet ? [] : [CROP_WAITS], 'what a screen reader is told after a held escape');
   await holdsEscape(at);
   await stand(at, up, 'gone', 'gone', 'after a second held escape');
   await holdsEscape(at);
