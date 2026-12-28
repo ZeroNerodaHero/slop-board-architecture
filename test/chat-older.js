@@ -287,6 +287,7 @@ async function wheel(page, dy) {
 }
 
 async function landsOn(page, n, press) {
+  await comeToRest(page);
   const start = Date.now();
   await press();
   const there = atLine(page, n);
