@@ -1,3 +1,4 @@
+const { createPrivateKey, createPublicKey, randomBytes } = require('node:crypto');
 const { fullChromium: chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
@@ -2079,36 +2080,46 @@ const accountFaults = (page, phrase) =>
     [phrase, ANN]
   );
 
+const PKCS8_ED25519 = Buffer.from('302e020100300506032b657004220420', 'hex');
+const edPublic = (seed) => Buffer.from(createPublicKey(createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, seed]), format: 'der', type: 'pkcs8' })).export({ format: 'jwk' }).x, 'base64url');
+
+const newAccounts = () => {
+  const secret = (zeros) => randomBytes(32).map((byte, at) => (zeros.includes(at) ? 0 : byte || 1));
+  return [
+    [[], 5],
+    [[0], 20],
+    [[0, 1], 5],
+    [[31], 5],
+    [[0, 31], 5]
+  ].flatMap(([zeros, count]) =>
+    Array.from({ length: count }, () => {
+      const [xsk, edSeed, otherSeed] = [secret(zeros), secret(zeros), secret(zeros)];
+      return { name: zeros.length ? `zero at ${zeros}` : 'no zero', bytes: [xsk, edSeed, edPublic(edSeed), edPublic(otherSeed)].map((part) => [...part]) };
+    })
+  );
+};
+
 const newKeyFaults = (page) =>
-  page.evaluate(async () => {
-    const [{ sameBytes }, { importEd25519, importX25519 }, { cryptoKeySigner, ephemeral, rawSigner, sharedWith }] = await Promise.all(['codec', 'keys', 'primitives'].map((name) => import(`/src/infra/shield/${name}.ts`)));
-    const secret = (zeros) => {
-      const bytes = crypto.getRandomValues(new Uint8Array(32)).map((byte) => byte || 1);
-      for (const at of zeros) bytes[at] = 0;
-      return bytes;
-    };
+  page.evaluate(async (accounts) => {
+    const [{ sameBytes }, { importEd25519, importX25519 }, { cryptoKeySigner, ephemeral, sharedWith, verifySig }] = await Promise.all(['codec', 'keys', 'primitives'].map((name) => import(`/src/infra/shield/${name}.ts`)));
     const faults = [];
-    for (const [zeros, count] of [
-      [[0], 20],
-      [[0, 1], 5],
-      [[31], 5],
-      [[0, 31], 5]
-    ])
-      for (let n = 0; n < count; n++) {
-        const [xsk, edSeed] = [secret(zeros), secret(zeros)];
-        try {
-          const site = cryptoKeySigner({ x: await importX25519(xsk), ed: await importEd25519(edSeed) });
-          const noble = rawSigner({ xsk, edSeed });
-          const message = crypto.getRandomValues(new Uint8Array(40));
-          if (!sameBytes(await site.sign(message), await noble.sign(message))) faults.push(`zero at ${zeros}: another signature`);
-          const other = ephemeral();
-          if (!sameBytes(await site.dh(other.pk), sharedWith(other.sk, ephemeral(xsk).pk))) faults.push(`zero at ${zeros}: another shared secret`);
-        } catch (err) {
-          faults.push(`zero at ${zeros}: ${err.name}`);
-        }
+    for (const { name, bytes } of accounts) {
+      const [xsk, edSeed, edpk, otherEdpk] = bytes.map((part) => Uint8Array.from(part));
+      try {
+        const site = cryptoKeySigner({ x: await importX25519(xsk), ed: await importEd25519(edSeed) });
+        const message = crypto.getRandomValues(new Uint8Array(40));
+        const signature = await site.sign(message);
+        if (!verifySig(signature, message, edpk)) faults.push(`${name}: the signature is wrong`);
+        if (verifySig(signature, message, otherEdpk)) faults.push(`${name}: the signature fits another key`);
+        if (verifySig(signature, message.with(0, message[0] ^ 1), edpk)) faults.push(`${name}: the signature fits another text`);
+        const other = ephemeral();
+        if (!sameBytes(await site.dh(other.pk), sharedWith(other.sk, ephemeral(xsk).pk))) faults.push(`${name}: another shared secret`);
+      } catch (err) {
+        faults.push(`${name}: ${err.name}`);
       }
+    }
     return faults;
-  });
+  }, newAccounts());
 
 const ZERO = {
   'an account whose private keys begin with a zero opens its encrypted chat': async ({ page, phrase }) => {
