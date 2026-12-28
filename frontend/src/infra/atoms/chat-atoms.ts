@@ -255,7 +255,7 @@ export interface ShownList {
   handOn: () => boolean;
   held: () => boolean;
   glides: () => boolean;
-  seen: () => Seen | null;
+  seen: (holds: (id: string) => boolean) => Seen | null;
   draws?: (id: string) => boolean;
   rests?: () => Promise<void> | null;
   touch: boolean;
@@ -1349,8 +1349,9 @@ export class ChatRoom {
 
   private seen(): Seen | null {
     const { scrollPlan: plan } = this;
-    if (plan && typeof plan === 'object') return { first: plan.id, last: plan.id };
-    return this.list.seen() ?? (this.spot ? { first: this.spot.id, last: this.spot.id } : null);
+    const holds = (id: string) => store.get(this.linesAtom).some((line) => line.id === id);
+    if (plan && typeof plan === 'object' && holds(plan.id)) return { first: plan.id, last: plan.id };
+    return this.list.seen(holds) ?? (this.spot ? { first: this.spot.id, last: this.spot.id } : null);
   }
 
   private dropOldest() {

@@ -695,6 +695,27 @@ test('a line jumped to stays while new lines come in', async () => {
   assert.equal(behind(room), 0)
 })
 
+test('a jump the list has not taken yet counts for the trim only while its line is held', async () => {
+  for (const [name, gone] of [['held', false], ['deleted', true]] as const) {
+    const room = enter(550, 750)
+    room.setFollowing(false)
+    const leave = reads(room, () => 700, () => 720)
+    let open: () => void = () => undefined
+    gate = new Promise((done) => (open = done))
+    const loading = room.loadOlder()
+    await room.jumpToReply(all[742]!.id)
+    if (gone) room.onWire({ type: 'delete', id: all[742]!.id } as never, 'general')
+    open()
+    await loading
+    gate = null
+    fit(room)
+    assert.ok(shown(room).includes(720), `${name}: the lines on screen stay`)
+    assert.equal(shown(room).includes(742), !gone, name)
+    assert.equal(shown(room)[0], 500, `${name}: the older page is in`)
+    leave()
+  }
+})
+
 test('a jump that ends at the bottom never pauses the chat', async () => {
   const room = enter(0, 500)
   const seen: boolean[] = []

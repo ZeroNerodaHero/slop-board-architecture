@@ -1761,6 +1761,60 @@ const AWAY = {
     expect(moves.every((by) => Math.abs(by) <= EDGE_PX), `the line moved by ${moves.join(', ')} px`);
     return `moved by ${moves.join(', ')} px`;
   },
+  'a jump to a line that was just deleted cuts no line on screen': async ({ page, net }) => {
+    const ends = [];
+    const held = () => page.evaluate(async (name) => (await import('/src/infra/store.ts')).store.get((await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).linesAtom).map((line) => line.id), NAME);
+    for (const [n, frames] of [[590, 1], [480, 4], [370, 8]]) {
+      expect(await wheelUntil(page, atLine(page, n)), `stopped at line ${await firstSeen(page)}`);
+      await comeToRest(page);
+      let open;
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await comeToRest(page);
+      const had = await held();
+      const { id } = lineOf(numberOf(had.at(-1)) - 8);
+      await tell(page, [{ jump: id, frames }, { gone: id }]);
+      page.loses([id]);
+      const start = Date.now();
+      const watch = page.evaluate(
+        async ([name, first, ms]) => {
+          const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+          const { store } = await import('/src/infra/store.ts');
+          const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+          const end = performance.now() + ms;
+          let cut = null;
+          let landed = false;
+          const off = store.sub(room.linesAtom, () => {
+            const held = new Set(store.get(room.linesAtom).map((line) => line.id));
+            landed ||= !held.has(first) || store.get(room.linesAtom)[0].id !== first;
+            const box = list.getBoundingClientRect();
+            const gone = [...list.querySelectorAll('[data-id]')].filter((row) => {
+              const { top, bottom } = row.getBoundingClientRect();
+              return bottom > box.top && top < box.bottom && !held.has(row.dataset.id);
+            });
+            if (gone.length) cut ??= gone.map((row) => row.dataset.id);
+          });
+          window.watchesCuts = true;
+          while (performance.now() < end) await new Promise(requestAnimationFrame);
+          off();
+          return { cut, landed };
+        },
+        [NAME, had[0], 1800]
+      );
+      await page.waitForFunction(() => window.watchesCuts);
+      open();
+      const { cut, landed } = await watch;
+      await page.evaluate(() => (window.watchesCuts = false));
+      await comeToRest(page);
+      const now = await held();
+      ends.push(`${numberOf(had[0])}-${numberOf(had.at(-1))} to ${numberOf(id)}, ${frames} frames: sees ${await firstSeen(page)}, holds ${numberOf(now[0])}-${numberOf(now.at(-1))}${cut ? `, cut ${cut.map(numberOf).join(' ')}` : ''}, ${Date.now() - start} ms`);
+      expect(landed, `the older page did not arrive: ${ends.join('; ')}`);
+      expect(!cut, ends.join('; '));
+      net.gate = null;
+    }
+    return ends.join('; ');
+  },
   'a wheel away over new lines after a jump is not pulled back': async ({ page }) => {
     const start = await loadMany(page);
     const pulls = [];
