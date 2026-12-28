@@ -350,7 +350,7 @@ rest of it moves to a task of its own and runs to the end.
   slow upload that keeps sending is not ended here (arriving.rs may give its place to others). Only the time spent waiting for the next part counts, not the time a
   route takes before it reads.
 - **a wait for a turn** that goes through `while_here` ends when the caller leaves, and its place is free at once: the
-  lines of encoding.rs (pictures, videos, voice messages, pdfs), frame sampling, password hashing. A new queue in a
+  lines of encoding.rs (pictures, videos, voice messages, pdfs), frame sampling, password hashing, about pages. A new queue in a
   writing route wraps its wait the same way. It gives `None` then, and the caller of `while_here` must refuse, never go
   on without the turn. A job that has its turn keeps it until it is done.
 - **a panic** ends the action where it is, as before, and holds nothing.

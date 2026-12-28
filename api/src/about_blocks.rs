@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
@@ -12,13 +13,20 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Semaphore;
 
-use crate::about_md::render_page;
 use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
+use crate::encoding::{holding, Together, TRY_AGAIN};
+use crate::finish::while_here;
 use crate::s3;
 use crate::{ApiError, ApiResult, AppState, Name};
+
+#[cfg(not(test))]
+use crate::about_md::render_page;
+#[cfg(test)]
+use tests::render_page;
 
 pub(crate) const KINDS: [&str; 13] = ["heading", "text", "panel", "image", "gallery", "buttons", "socials", "schedule", "clip", "sound", "stats", "quote", "divider"];
 const PHONES: [&str; 3] = ["full", "half", "hide"];
@@ -50,6 +58,10 @@ const MD_MAX: usize = 10_000;
 const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const PRESETS: usize = 3;
+const DRAWN_AT_ONCE: usize = 2;
+
+static DRAWING: Semaphore = Semaphore::const_new(DRAWN_AT_ONCE);
+static DRAWINGS: Together<Option<Arc<Drawn>>> = Together::new();
 
 type Files = HashMap<i64, (String, String)>;
 type Slots = Vec<Option<Doc>>;
@@ -189,6 +201,11 @@ struct Shown<'a> {
     #[serde(flatten)]
     block: &'a Block,
     html: String,
+}
+
+struct Drawn {
+    texts: Vec<String>,
+    cut: bool,
 }
 
 struct Wants {
@@ -887,17 +904,37 @@ fn pages(l: &Loaded) -> (Page, Page) {
     (draft, published)
 }
 
-fn shown(blocks: &[Block]) -> (Vec<Shown<'_>>, bool) {
-    let texts = render_page(blocks.iter().map(|b| b.md.as_str()));
-    let cut = texts.iter().any(|text| text.cut);
-    (blocks.iter().zip(texts).map(|(block, text)| Shown { block, html: text.html }).collect(), cut)
+fn draw(texts: &[String]) -> Drawn {
+    let texts = render_page(texts.iter().map(String::as_str));
+    Drawn { cut: texts.iter().any(|text| text.cut), texts: texts.into_iter().map(|text| text.html).collect() }
 }
 
-async fn answer(s: &AppState, name: &str, l: &Loaded, page: &Page) -> Result<(Value, bool), ApiError> {
-    let followers = crate::follows::stats(&s.db, name, None).await?.followers;
+fn shown<'a>(blocks: &'a [Block], drawn: &Drawn) -> Vec<Shown<'a>> {
+    blocks.iter().zip(&drawn.texts).map(|(block, html)| Shown { block, html: html.clone() }).collect()
+}
+
+async fn draw_aside(texts: Vec<String>) -> Option<Arc<Drawn>> {
+    let place = DRAWING.acquire().await.ok()?;
+    holding(place, move || draw(&texts)).await.inspect_err(|e| log::error!("an about page was not drawn: {e}")).ok().map(Arc::new)
+}
+
+async fn drawn(blocks: &[Block]) -> Result<Arc<Drawn>, ApiError> {
+    let texts: Vec<String> = blocks.iter().map(|b| b.md.clone()).collect();
+    match while_here(DRAWINGS.join(&json!(texts).to_string(), || draw_aside(texts))).await {
+        Some(Some(drawn)) => Ok(drawn),
+        Some(None) => Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not draw the page")),
+        None => Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, TRY_AGAIN)),
+    }
+}
+
+async fn followers(s: &AppState, name: &str) -> Result<i64, sqlx::Error> {
+    Ok(crate::follows::stats(&s.db, name, None).await?.followers)
+}
+
+async fn answer(l: &Loaded, page: &Page, followers: i64) -> Result<(Value, bool), ApiError> {
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
-    let (blocks, cut) = shown(&page.blocks);
-    Ok((json!({ "blocks": blocks, "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }), cut))
+    let drawn = drawn(&page.blocks).await?;
+    Ok((json!({ "blocks": shown(&page.blocks, &drawn), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }), drawn.cut))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
@@ -966,12 +1003,12 @@ async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult
         return Err(ApiError::no_such_user());
     }
     let (_, published) = pages(&l);
-    Ok(Json(answer(&s, &name, &l, &published).await?.0))
+    Ok(Json(answer(&l, &published, followers(&s, &name).await?).await?.0))
 }
 
-async fn draft_answer(s: &AppState, name: &str, l: &Loaded) -> ApiResult {
+async fn draft_answer(l: &Loaded, followers: i64) -> ApiResult {
     let (draft, published) = pages(l);
-    let (mut out, cut) = answer(s, name, l, &draft).await?;
+    let (mut out, cut) = answer(l, &draft, followers).await?;
     out["cut"] = json!(cut);
     out["changed"] = json!(draft != published);
     out["version"] = json!(l.version.as_ref().map(|v| &v.stamp));
@@ -986,7 +1023,7 @@ async fn get_draft(State(s): State<AppState>, Name(name): Name, me: Me) -> ApiRe
     let mut conn = s.db.acquire().await?;
     let l = load(&mut conn, &name, true).await?;
     drop(conn);
-    draft_answer(&s, &name, &l).await
+    draft_answer(&l, followers(&s, &name).await?).await
 }
 
 pub(crate) async fn locked<T, F>(db: &PgPool, name: &str, work: F) -> Result<T, ApiError>
@@ -1022,7 +1059,8 @@ async fn saved(s: &AppState, name: &str, row: uuid::Uuid, saved: Saved) -> Resul
         }
         Saved::Done(l, stale) => {
             drop_objects(s, name, row, stale).await;
-            Ok(crate::db_pool::follow_up(|| draft_answer(s, name, &l)).await?.into_response())
+            let followers = crate::db_pool::follow_up(|| followers(s, name)).await?;
+            Ok(draft_answer(&l, followers).await?.into_response())
         }
     }
 }
@@ -1253,7 +1291,157 @@ async fn drop_objects(s: &AppState, name: &str, row: uuid::Uuid, stale: Stale) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::about_files::PAGE_HTML_MAX;
+    use std::sync::{Condvar, Mutex};
+    use std::time::Duration;
+
+    use futures_util::future::{join_all, FutureExt};
+    use tokio::runtime::{Builder, Runtime};
+
+    use crate::about_files::{Cleaned, PAGE_HTML_MAX};
+
+    const SOON: Duration = Duration::from_secs(20);
+
+    static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    static HELD: Mutex<Held> = Mutex::new(Held { texts: Vec::new(), begun: Vec::new() });
+    static OPENED: Condvar = Condvar::new();
+
+    struct Held {
+        texts: Vec<String>,
+        begun: Vec<String>,
+    }
+
+    struct Hold(Vec<String>);
+
+    impl Hold {
+        fn of(texts: &[String]) -> Hold {
+            HELD.lock().unwrap().texts.extend_from_slice(texts);
+            Hold(texts.to_vec())
+        }
+
+        fn begun(&self) -> usize {
+            HELD.lock().unwrap().begun.iter().filter(|text| self.0.contains(text)).count()
+        }
+
+        async fn until_begun(&self, count: usize) {
+            let wait = async {
+                while self.begun() < count {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(SOON, wait).await.expect("the held pages are being drawn");
+        }
+    }
+
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            HELD.lock().unwrap().texts.retain(|text| !self.0.contains(text));
+            OPENED.notify_all();
+        }
+    }
+
+    pub(super) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Cleaned> {
+        let texts: Vec<&str> = texts.collect();
+        let waits = |held: &mut Held| texts.iter().any(|text| held.texts.iter().any(|one| one == text));
+        let mut held = HELD.lock().unwrap();
+        if waits(&mut held) {
+            held.begun.extend(texts.iter().map(|text| (*text).to_owned()));
+            held = OPENED.wait_while(held, waits).unwrap();
+        }
+        drop(held);
+        crate::about_md::render_page(texts.into_iter())
+    }
+
+    fn of_text(md: &str) -> Vec<Block> {
+        vec![Block { kind: "text".into(), md: md.into(), ..Block::default() }]
+    }
+
+    #[test]
+    #[ignore]
+    fn about_pages_are_drawn_beside_other_requests() {
+        let _alone = ALONE.blocking_lock();
+        let runtime = |threads| -> Runtime { Builder::new_multi_thread().worker_threads(threads).enable_all().build().unwrap() };
+        let (server, visitors) = (runtime(4), runtime(1));
+        let names: Vec<String> = (0..9).map(|n| format!("aside-{}-{n}", std::process::id())).collect();
+        let (held, normal) = names.split_at(8);
+        let (db, addr) = server.block_on(async {
+            let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            for name in &names {
+                let id = crate::auth::tests::row(&s.db, name, Some("h")).await;
+                let doc = json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "text", "col": 1, "row": 1, "w": 4, "h": 4, "md": name }] });
+                sqlx::query("UPDATE users SET about_published = $2 WHERE id = $1").bind(id).bind(doc).execute(&s.db).await.unwrap();
+            }
+            let app = routes().merge(crate::boards::routes()).with_state(s.clone());
+            (s.db.clone(), crate::finish::tests::served(app).await)
+        });
+        let hold = Hold::of(held);
+        let http = reqwest::Client::new();
+        let get = |path: String| {
+            let asked = http.get(format!("http://{addr}{path}")).send();
+            async move {
+                let answer = asked.await.unwrap();
+                (answer.status(), answer.json::<Value>().await.unwrap())
+            }
+        };
+        let open = |name: &String| visitors.spawn(get(format!("/api/users/{name}/about-blocks")));
+        let mut pages: Vec<_> = held.iter().map(open).collect();
+        visitors.block_on(async {
+            hold.until_begun(1).await;
+            for _ in 0..100 {
+                let (status, _) = tokio::time::timeout(SOON, get("/api/boards".to_owned())).await.expect("the board list is answered meanwhile");
+                assert_eq!(status, StatusCode::OK);
+            }
+            hold.until_begun(DRAWN_AT_ONCE).await;
+            pages.extend(normal.iter().map(open));
+        });
+        assert_eq!(hold.begun(), DRAWN_AT_ONCE);
+        assert!(pages.iter().all(|page| !page.is_finished()), "a page waits for its turn");
+        drop(hold);
+        for (name, page) in names.iter().zip(pages) {
+            let (status, page) = visitors.block_on(async { tokio::time::timeout(SOON, page).await.expect("every page opens") }).unwrap();
+            assert_eq!((status, &page["blocks"][0]["html"]), (StatusCode::OK, &json!(format!("<p>{name}</p>"))));
+        }
+        server.block_on(sqlx::query("DELETE FROM users WHERE name = ANY($1)").bind(&names).execute(&db)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_page_opened_many_times_at_once_is_drawn_once() {
+        let _alone = ALONE.lock().await;
+        let text = ["opened by many".to_owned()];
+        let hold = Hold::of(&text);
+        let opened = tokio::spawn(async move { join_all((0..5).map(|_| async { drawn(&of_text(&text[0])).await })).await });
+        hold.until_begun(1).await;
+        HELD.lock().unwrap().texts.clear();
+        OPENED.notify_all();
+        let pages = tokio::time::timeout(SOON, opened).await.expect("every page opens").unwrap();
+        assert_eq!(pages.len(), 5);
+        assert!(pages.into_iter().all(|page| page.is_ok_and(|page| page.texts == ["<p>opened by many</p>"])));
+        assert_eq!(hold.begun(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_page_nobody_waits_for_any_more_is_not_drawn() {
+        let _alone = ALONE.lock().await;
+        let texts = |names: [&str; 2]| names.map(str::to_owned);
+        let (first, left) = (Hold::of(&texts(["first", "second"])), Hold::of(&texts(["a reader left", "a writer left"])));
+        let going: Vec<_> = first.0.iter().map(|text| of_text(text)).map(|page| tokio::spawn(async move { drawn(&page).await.is_ok() })).collect();
+        first.until_begun(2).await;
+        let page = of_text(&left.0[0]);
+        let mut reader = Box::pin(drawn(&page));
+        assert!((&mut reader).now_or_never().is_none());
+        drop(reader);
+        let page = of_text(&left.0[1]);
+        let (here, writer) = crate::finish::apart(async move { drawn(&page).await.err().map(|e| e.status()) });
+        drop(here);
+        let said = tokio::time::timeout(SOON, writer).await.expect("the writer who left does not wait").unwrap();
+        assert_eq!(said, Some(StatusCode::SERVICE_UNAVAILABLE));
+        drop(first);
+        for page in going {
+            assert!(page.await.unwrap());
+        }
+        let next = of_text("next");
+        assert!(tokio::time::timeout(SOON, drawn(&next)).await.expect("the line is free again").is_ok());
+        assert_eq!(left.begun(), 0);
+    }
 
     #[tokio::test]
     #[ignore]
@@ -1595,6 +1783,11 @@ mod tests {
         let mut picture = block("image");
         picture.file = 7;
         assert!(!blank(&picture, 0));
+    }
+
+    fn shown(blocks: &[Block]) -> (Vec<Shown<'_>>, bool) {
+        let drawn = draw(&blocks.iter().map(|b| b.md.clone()).collect::<Vec<_>>());
+        (super::shown(blocks, &drawn), drawn.cut)
     }
 
     fn letters(html: &str) -> String {
