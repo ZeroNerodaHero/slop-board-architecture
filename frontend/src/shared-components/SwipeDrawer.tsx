@@ -165,7 +165,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     };
   }, [side]);
 
-  const shown = open || (strip && sliding);
+  const shown = open || sliding;
   const fraction = drag ?? (open ? 1 : 0);
   const offset = (side === 'left' ? fraction - 1 : 1 - fraction) * 100;
 

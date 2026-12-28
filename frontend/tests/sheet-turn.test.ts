@@ -318,11 +318,11 @@ for (const [what, path, wanted] of written) {
   });
 }
 
-test('the account page that closes is drawn until its slide is over, every time', async () => {
+for (const [what, look] of [['the account page', { side: 'right', stack: 'account', strip: true }], ['the group drawer', { side: 'left', stack: 'group' }]] as const) test(`${what} that closes is drawn until its slide is over, every time`, async () => {
   const seen: boolean[] = [];
   const root = createRoot(nodeOf('div') as never);
   const draw = (open: boolean) => {
-    const props = { side: 'right' as const, stack: 'account' as const, strip: true, open, onOpenChange: nothing, label: 'you', children: (shown: boolean) => (seen.push(shown), null) };
+    const props = { ...look, open, onOpenChange: nothing, label: 'you', children: (shown: boolean) => (seen.push(shown), null) };
     flushSync(() => root.render(createElement(SwipeDrawer, props)));
   };
   const slide = () => new Promise((done) => setTimeout(done, 260));

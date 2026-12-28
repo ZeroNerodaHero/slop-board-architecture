@@ -537,7 +537,7 @@ async function overNewest(page, list) {
 const COVERS = {
   nothing: { seen: true, cover: async () => undefined, uncover: async () => undefined },
   'search results': { cover: async (page) => (await drawer(page), search(page)), uncover: noHits },
-  'the group drawer': { cover: drawer, uncover: (page) => page.touchscreen.tap(8, 400) },
+  'the group drawer': { cover: drawer, uncover: (page) => page.touchscreen.tap(382, 400) },
   'the menu': { cover: account, uncover: (page) => page.touchscreen.tap(8, 400) },
   'the picture viewer': { cover: async (page) => (await page.getByLabel('open image').tap(), page.locator('#chat-picture-view').waitFor()), uncover: back },
   settings: { cover: async (page) => (await account(page), page.locator('#settings').tap(), page.locator('#user-modal').waitFor()), uncover: async (page) => (await back(page), await wait(300), await back(page)) },
