@@ -10,6 +10,7 @@ import { compactCount } from '@/utils/count';
 import { BuryWall } from '@/shared-components/bury-wall';
 import { groupTitle, memberWords } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { signPieces } from '@/shared-components/direction-marks';
 
@@ -79,7 +80,7 @@ function GroupCard({ group, icon, banner: version }: { group: GroupBadge; icon: 
   return (
     <span id="group-badge-card" data-group={group.name} className="relative flex flex-col">
       {banner ? (
-        <img src={banner} alt="" loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
+        <PlainPicture src={banner} loading="lazy" decoding="async" className="h-[104px] w-full border-b border-primaryStroke object-cover" />
       ) : (
         <span id="group-badge-band" aria-hidden className="block h-[104px] w-full border-b border-primaryStroke" style={{ backgroundColor: band }}>
           {plain && <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />}

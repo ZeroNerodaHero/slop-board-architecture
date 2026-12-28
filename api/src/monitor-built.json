@@ -2532,7 +2532,7 @@
       "date": "2026-10-27",
       "how": [
         "You can crop the picture before it is saved.",
-        "Moving gifs and webp stay moving.",
+        "Moving gifs and webp stay moving. A picture or banner that did not load is tried again by itself.",
         "Owners and roles with the about power can change it.",
         "The group color and the text color can be changed too."
       ],
@@ -3157,7 +3157,7 @@
         "The window is called \"picture\" and has \"yours\", \"generated\", \"upload\" and \"save\". It stays open when you turn the phone.",
         "Your uploaded picture is kept when you switch to the drawn face.",
         "Every upload goes through the picture check, and a refused one changes nothing.",
-        "Pfps are stored at 96 by 96 pixels."
+        "Pfps are stored at 96 by 96 pixels. One that did not load is tried again by itself."
       ],
       "also": [
         "avatar",

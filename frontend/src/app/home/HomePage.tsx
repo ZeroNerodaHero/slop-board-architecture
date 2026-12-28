@@ -13,6 +13,7 @@ import { GroupMark } from '@/shared-components/GroupMark';
 import { KeptImage } from '@/shared-components/KeptImage';
 import { useTrending } from '@/infra/atoms/home-atoms';
 import { PageFrame } from '@/shared-components/PageFrame';
+import { usePlainPicture } from '@/shared-components/PlainPicture';
 import { NEW_LINE, SECTION_TITLE } from '@/shared-components/section';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -115,6 +116,7 @@ function groupsSkeletonCount(): number {
 
 function GroupRow({ server, eager, tight }: { server: TrendingGroup; eager: boolean; tight: boolean }) {
   const banner = groupBanner(server.name, server.banner, 'wide');
+  const picture = usePlainPicture(banner && banner.src);
   const words = groupWords(server);
   const members = server.members === 1 ? '1 member' : `${server.members} members`;
   return (
@@ -132,8 +134,18 @@ function GroupRow({ server, eager, tight }: { server: TrendingGroup; eager: bool
           style={{ backgroundColor: server.color }}
         >
           {banner && (
-            <KeptImage src={banner.src} srcSet={banner.srcSet} sizes="(max-width: 767.98px) 100vw, 34vw" eager={eager} home className="object-center" />
+            <KeptImage
+              key={picture.round}
+              src={banner.src}
+              srcSet={banner.srcSet}
+              sizes="(max-width: 767.98px) 100vw, 34vw"
+              eager={eager || picture.back}
+              home
+              onError={picture.onLost}
+              className="object-center"
+            />
           )}
+          {picture.waiting}
         </span>
         <span aria-hidden className="absolute inset-0 bg-gradient-to-r from-backgroundSecondary/85 via-backgroundSecondary/75 to-backgroundSecondary/30" />
         {server.mine && <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-primaryBlue" />}

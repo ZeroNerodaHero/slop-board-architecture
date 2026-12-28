@@ -151,6 +151,7 @@ import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { PresenceSquare } from '@/shared-components/PresenceSquare';
 import { PicturePick } from '@/shared-components/PicturePick';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { ProfileLink } from '@/shared-components/ProfileLink';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
@@ -922,7 +923,7 @@ export function ServerPage({ server }: { server: string }) {
         <div id="group-banner" className="group/banner relative h-36 overflow-hidden rounded-panel border border-primaryStroke" style={{ backgroundColor: color }}>
           <UploadProgress kind="bucket" round="panel" state={bannerUp.state} onRetry={() => clickInput('group-banner-pick')} className="h-full">
             {banner ? (
-              <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" alt="" className="h-full w-full object-cover" />
+              <PlainPicture src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 36rem)" className="h-full w-full object-cover" />
             ) : (
               <BuryWall color={color} seed={server} className="block h-full w-full" />
             )}
