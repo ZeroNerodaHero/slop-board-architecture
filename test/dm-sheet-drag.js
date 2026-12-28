@@ -128,7 +128,7 @@ const WAYS = {
   'person popup': {
     path: '/groups/club',
     go: async (at) => {
-      await at.page.locator('#chat-lines [data-from="fo3"][role=button]').last().evaluate((e) => e.click());
+      await at.tap('#chat-lines [data-from="fo3"][role=button]');
       await at.tap('#profile-popup-message');
     }
   },
