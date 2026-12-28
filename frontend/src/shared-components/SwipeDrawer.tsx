@@ -38,8 +38,10 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
   const [drag, setDrag] = useState<number | null>(null);
   const [sliding, setSliding] = useState(false);
   const change = useRef(onOpenChange);
+  const isOpen = useRef(open);
   useLayoutEffect(() => {
     change.current = onOpenChange;
+    isOpen.current = open;
   });
 
   const isCovered = useCallback(() => closesFirst(stack), [stack]);
@@ -106,7 +108,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     function begin(e: TouchEvent) {
       start = null;
       const touch = e.touches[0];
-      if (e.touches.length !== 1 || !touch) return;
+      if (!isOpen.current || e.touches.length !== 1 || !touch) return;
       start = { x: touch.clientX, y: touch.clientY, width: panel.current?.offsetWidth || window.innerWidth * 0.9 };
       across = false;
       at = 1;
@@ -172,8 +174,8 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
       ref={root}
       data-drawer={side}
       data-drawer-open={open || undefined}
-      data-covers={strip && open ? '' : undefined}
-      className={cn('fixed inset-0 z-50 overflow-hidden max-md:bottom-auto max-md:top-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]', !shown && 'invisible', !open && 'pointer-events-none')}
+      data-covers={strip && shown ? '' : undefined}
+      className={cn('fixed inset-0 z-50 overflow-hidden max-md:bottom-auto max-md:top-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]', !shown && 'invisible', !(strip ? shown : open) && 'pointer-events-none')}
     >
       <div
         aria-hidden
