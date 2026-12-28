@@ -68,10 +68,10 @@ function chat(margin = 18) {
     for (const run of watchers) run();
     world.painted.push(row.getBoundingClientRect().top);
   };
-  const grows = (waits?: () => boolean) => {
+  const grows = (waits?: () => boolean, ends?: () => boolean) => {
     const was = resizedNow(el as unknown as HTMLElement);
     world.grown = 26;
-    keepResized(el as unknown as HTMLElement, list as unknown as HTMLElement, was, () => (world.done += 1), waits);
+    keepResized(el as unknown as HTMLElement, list as unknown as HTMLElement, was, () => (world.done += 1), waits, ends);
   };
   const listMovesUp = () => {
     world.scroll -= 18;
@@ -150,4 +150,22 @@ test('the watch ends when the text cannot be moved, and when something else neve
   for (let n = 0; n < 40; n++) pushed.frame(() => (pushed.world.scroll += 5));
   assert.equal(pushed.world.done, 1);
   assert.equal(pushed.frames.size + pushed.watchers.size, 0);
+});
+
+test('a watch that ends with the hand lets go before its next scroll write', () => {
+  for (const moment of ['start', 'end'] as const) {
+    const { world, frame, grows, frames, watchers } = chat(0);
+    let moves = false;
+    grows(undefined, () => moves);
+    frame();
+    const turns = () => (moves = true);
+    if (moment === 'start') frame(turns);
+    else frame(undefined, turns);
+    const { scroll } = world;
+    world.grown += 12;
+    for (let n = 0; n < 7; n++) frame();
+    assert.equal(world.scroll, scroll, moment);
+    assert.equal(world.done, 1, moment);
+    assert.equal(frames.size + watchers.size, 0, moment);
+  }
 });

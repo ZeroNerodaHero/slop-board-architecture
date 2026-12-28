@@ -1279,13 +1279,13 @@ const ChatLog = memo(function ChatLog({
     shown.current = lines;
   }, [lines, room]);
 
-  const holdResized = useCallback((was: Resized) => {
+  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!el || !list) return;
     unshift.current?.stop();
     holding.current?.stop();
-    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el)) };
+    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
   }, []);
 
   const dropHeld = useCallback(() => {
@@ -1366,7 +1366,7 @@ const ChatLog = memo(function ChatLog({
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop) correct(el, slip);
+        if (!drop && correct(el, slip)) holdResized(resizedNow(el), () => handOn(el) || turning(el));
       };
       frame = requestAnimationFrame(() => {
         put = true;
