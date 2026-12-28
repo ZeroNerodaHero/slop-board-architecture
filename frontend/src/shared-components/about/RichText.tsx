@@ -594,7 +594,9 @@ export function RichText({
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
   const told = useRef<{ what: Full; size: number } | null>(null);
+  const ended = useRef(new Set<number>());
   const tellFull = (what: Full, again = false) => {
+    if (what === 'words') ended.current.add(shotOf(good.current));
     if (!again && told.current?.what === what) return;
     told.current = { what, size: last.current?.length ?? 0 };
     onFull?.(what);
@@ -604,7 +606,12 @@ export function RichText({
     told.current = null;
     onFull?.(null);
   };
-  const emit = (later = false, further = false, what: Full = 'look', read?: string) => {
+  const tellStep = (look: boolean) => {
+    if (ended.current.size && ended.current.has(shotOf(good.current))) tellFull('words');
+    else if (look) tellFull('look');
+    else hasRoom();
+  };
+  const emit = (later = false, further = false, what: Full | 'step' = 'look', read?: string) => {
     const el = ref.current;
     if (!el || undoing.current || inserting.current) return;
     let html = read ?? el.innerHTML;
@@ -613,11 +620,13 @@ export function RichText({
     if (composing.current) {
       if (refused) return;
     } else {
+      let look = false;
       if (refused) {
         if (later) {
           setTimeout(() => emit(false, further, what));
           return;
         }
+        const tried = wordsOf(el);
         undoing.current = true;
         try {
           takeBack(el, good.current, further);
@@ -626,10 +635,14 @@ export function RichText({
         }
         html = el.innerHTML;
         next = htmlToMarkdown(html);
-        tellFull(what);
-        if (told.current) told.current.size = next.length;
-      } else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
+        look = !keepable(next) || wordsOf(el) === tried;
+      }
       good.current = html;
+      if (what === 'step') tellStep(look);
+      else if (refused) tellFull(what);
+      else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
+      if (told.current) told.current.size = next.length;
+      if (what !== 'step' && (told.current || ended.current.size)) ended.current[told.current?.what === 'words' ? 'add' : 'delete'](shotOf(html));
     }
     if (next === last.current) return;
     if (!keepable(next)) {
@@ -673,7 +686,7 @@ export function RichText({
     half.current = null;
     if (!el || !step) return;
     if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
-    if (!half.current) emit();
+    if (!half.current) emit(false, false, 'step');
   };
   const putSizesOn = () => {
     const el = ref.current;
@@ -682,7 +695,7 @@ export function RichText({
   const ownStep = (el: HTMLElement, change: () => boolean) =>
     (steps.current ??= ownSteps(el, () => {
       putSizesOn();
-      latest.current();
+      latest.current(false, false, 'step');
     })).press(change);
   const sizeTo = (el: HTMLElement, level: number) => {
     if (ownStep(el, () => resize(el, level, () => tellFull('look')))) emit();
@@ -742,6 +755,7 @@ export function RichText({
     steps.current?.forget();
     pastes.forget();
     hasRoom();
+    ended.current.clear();
     el.innerHTML = editable ? openedHtml(html) || FIRST_LINE : html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
@@ -870,7 +884,6 @@ export function RichText({
           if (native.inputType.startsWith('history')) {
             keepInText();
             putSizesOn();
-            if (!undoing.current) hasRoom();
           }
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
@@ -904,7 +917,7 @@ export function RichText({
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
-          emit(true, native.inputType === 'historyUndo', native.inputType.startsWith('insert') ? 'words' : 'look');
+          emit(true, back, history ? 'step' : native.inputType.startsWith('insert') ? 'words' : 'look');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;

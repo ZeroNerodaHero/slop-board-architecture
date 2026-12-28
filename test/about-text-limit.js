@@ -252,6 +252,8 @@ const says = async (at, text, times = 1) => {
   expect(seen.said.length === times, `it was said ${seen.said.length} times, not ${times}`);
 };
 
+const letters = async ({ page }) => (await page.locator(box(FIRST)).textContent()).replace(/\u200b/g, '');
+
 const places = ({ page }) =>
   page.evaluate(() => JSON.stringify([...document.querySelectorAll('#about-block-modal :is(section,header,h2,button,aside,#about-modal-block,#about-modal-face)')].map((e) => {
     const { x, y, width, height } = e.getBoundingClientRect();
@@ -519,6 +521,68 @@ const tests = {
     await compose(at, LETTERS, '你好吗朋友们');
     await says(at, CUT);
     await saves(at, `${words(MAX - 5)}你好吗朋友`);
+  }],
+  ...Object.fromEntries([[1, '你好'], [3, '你好吗朋友'], [3, '你好吗朋友们一二三四五六']].map(([free, word]) => [
+    `cdp: notice: undo of ${word.length} composed signs with ${free} free ends it`,
+    [words(MAX - free), async (at) => {
+      await edit(at, FIRST);
+      await listen(at);
+      await compose(at, LETTERS.slice(0, 2), word);
+      await says(at, CUT);
+      for (const key of ['z', 'Shift+z']) {
+        await at.page.keyboard.press(`${mod}+${key}`);
+        await wait(400);
+        await says(at, '');
+      }
+      await saves(at, words(MAX - free));
+    }]
+  ])),
+  'cdp: notice: a redo of composed words that fills the box again is told again': [`${words(5000)}\n\n${words(MAX - 5002)}`, async (at) => {
+    await edit(at, FIRST, 4999, 5001);
+    await listen(at);
+    await compose(at, LETTERS.slice(0, 2), '你好吗朋友们');
+    await says(at, CUT);
+    await at.page.keyboard.press(`${mod}+z`);
+    await wait(400);
+    await says(at, '');
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await says(at, CUT, 2);
+  }],
+  ...Object.fromEntries(['paste', 'drop'].map((how) => [
+    `notice: a redo of a cut ${how} is told again, and a deletion ends it`,
+    [words(MAX - 3), async (at) => {
+      await edit(at, FIRST);
+      await listen(at);
+      await reads(at, FIRST, how, 'ghijklm');
+      await says(at, CUT);
+      await at.page.keyboard.press(`${mod}+z`);
+      await says(at, '');
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await says(at, CUT, 2);
+      await at.page.keyboard.press('Backspace');
+      await says(at, '', 2);
+      await saves(at, `${words(MAX - 3)}gh`);
+    }]
+  ])),
+  'notice: a letter changed in the full box keeps the notice through undo and redo': [words(MAX - 3), async (at) => {
+    await edit(at, FIRST);
+    await listen(at);
+    await paste(at, FIRST, 'ghijklm');
+    await says(at, CUT);
+    await edit(at, FIRST, 5, 6);
+    await at.page.keyboard.type('E');
+    await says(at, CUT);
+    let times = 1;
+    let gone = false;
+    for (const [key, letter] of [['z', 'e'], ['Shift+z', 'E']]) {
+      await at.page.keyboard.press(`${mod}+${key}`);
+      await until(async () => (await letters(at)).includes(` ${letter}fgh`), `the letter is ${letter}`);
+      const full = (await letters(at)).length === MAX;
+      expect(full || ENGINE === 'webkit', 'the paste was undone with the letter');
+      if (full && gone) times += 1;
+      gone = !full;
+      await says(at, full ? CUT : '', times);
+    }
   }],
   'notice: a word composed as in safari is told once': [words(MAX - 5), async (at) => {
     await edit(at, FIRST);
