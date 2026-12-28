@@ -1348,6 +1348,8 @@ export class ChatRoom {
   }
 
   private seen(): Seen | null {
+    const { scrollPlan: plan } = this;
+    if (plan && typeof plan === 'object') return { first: plan.id, last: plan.id };
     return this.list.seen() ?? (this.spot ? { first: this.spot.id, last: this.spot.id } : null);
   }
 

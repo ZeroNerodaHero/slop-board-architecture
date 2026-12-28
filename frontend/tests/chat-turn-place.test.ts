@@ -449,9 +449,23 @@ test('a hand on the wheel, a finger, or a key ends the jump where it is', () => 
   }
 })
 
-test('a hand after the jump ends what the list still does for it, once', () => {
+test('a jump at rest on its line ends what the list still does for it, once', () => {
   jumpTo(20)
+  draw(2)
+  assert.deepEqual(globalThis.ended, [], 'not at rest yet')
   draw(20)
+  assert.deepEqual(globalThis.ended, ['smooth'])
+  assert.equal(log().scrollTop, middleOf(20))
+  act(() => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })))
+  assert.equal(globalThis.ended.length, 1, 'a hand finds nothing left to end')
+  act(() => room.resume(false))
+  draw()
+})
+
+test('a hand before the jump rests ends what the list still does for it, once', () => {
+  globalThis.ended.length = 0
+  jumpTo(20)
+  draw(2)
   assert.deepEqual(globalThis.ended, [], 'no hand, nothing to end')
   const top = log().scrollTop
   act(() => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })))
@@ -463,8 +477,9 @@ test('a hand after the jump ends what the list still does for it, once', () => {
   draw(20)
   act(() => room.resume(false))
   draw()
+  globalThis.ended.length = 0
   act(() => tellWindow('keydown'))
-  assert.equal(globalThis.ended.length, 1, 'back at the newest line there is no jump to end')
+  assert.equal(globalThis.ended.length, 0, 'back at the newest line there is no jump to end')
 })
 
 test('a press still held when the jump starts is a hand, the press that asked is not', () => {
@@ -493,6 +508,7 @@ test('a press still held when the jump starts is a hand, the press that asked is
     draw(40)
     assert.equal(log().scrollTop, middleOf(20), `${name} let go`)
     globalThis.short = 0
+    globalThis.ended.length = 0
     act(() => room.resume(false))
     draw()
     act(press!)
@@ -505,15 +521,15 @@ test('a press still held when the jump starts is a hand, the press that asked is
   }
 })
 
-test('older lines that land after a jump aim at its line again only with no hand', async () => {
+test('older lines aim at the line of a jump again only while it is not at rest and has no hand', async () => {
   let first = 0
-  for (const hand of [false, true]) {
+  for (const [name, frames, hand, jumps] of [['on its way', 2, false, 2], ['at rest', 20, false, 1], ['a hand', 2, true, 1]] as const) {
     let land: (lines: unknown[]) => void = nothing
     older = new Promise((done) => (land = done))
     Object.assign(room, { noMoreOlder: false })
     const loading = room.loadOlder()
     jumpTo(20)
-    draw(20)
+    draw(frames)
     assert.equal(globalThis.jumps, 1)
     if (hand) act(() => log().heard.wheel!.forEach((run) => run({ deltaY: 1 })))
     first -= 50
@@ -521,7 +537,7 @@ test('older lines that land after a jump aim at its line again only with no hand
     await loading
     for (let turn = 0; turn < 5 || log().lines.length < COUNT + 50; turn += 1) await new Promise((done) => setImmediate(done))
     draw(1)
-    assert.equal(globalThis.jumps, hand ? 1 : 2, hand ? 'a hand' : 'no hand')
+    assert.equal(globalThis.jumps, jumps, name)
     act(() => room.resume(false))
     draw()
   }

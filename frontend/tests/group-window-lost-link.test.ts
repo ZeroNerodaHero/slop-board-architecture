@@ -334,6 +334,7 @@ for (const [how, opens] of [
     await comesBack()
     await opens()
     await settle()
+    assert.deepEqual(chat().takeScrollPlan(), { id: chans.general![300]!.id })
     assert.ok(held().includes(all()[300]!))
     asks = []
     const top = held()[0]!

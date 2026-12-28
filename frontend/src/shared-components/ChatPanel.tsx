@@ -981,11 +981,15 @@ const ChatLog = memo(function ChatLog({
     Reflect.deleteProperty(el, 'scrollTo');
   }, []);
 
-  const letGo = useCallback(() => {
-    hand.current = true;
+  const dropAim = useCallback(() => {
     aim.current = null;
     if (listAims.current) dropListAim();
   }, [dropListAim]);
+
+  const letGo = useCallback(() => {
+    hand.current = true;
+    dropAim();
+  }, [dropAim]);
 
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
@@ -1240,6 +1244,7 @@ const ChatLog = memo(function ChatLog({
         }
         if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS && (!undrawn || looks >= CHASE_LOOKS))))) {
           stopLanding();
+          if (row?.seen) dropAim();
           if (el && cameDown.current && atEnd(el)) reachEnd();
           else noteSpot();
           return;
@@ -1253,7 +1258,7 @@ const ChatLog = memo(function ChatLog({
       };
       look();
     },
-    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, isAway]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, dropAim, isAway]
   );
 
   const onScroll = useCallback(
@@ -1504,7 +1509,7 @@ const ChatLog = memo(function ChatLog({
 
   useEffect(() => {
     const is = (hand: (el: HTMLElement) => boolean) => () => !!scroller.current && hand(scroller.current);
-    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), rests: () => (touch ? null : turnEnds(scroller.current)), seen: () => seenRows(scroller.current), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
+    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), rests: () => (touch ? null : turnEnds(scroller.current)), seen: () => (aim.current ? { first: aim.current, last: aim.current } : seenRows(scroller.current)), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
   }, [room, touch]);
 
   const channel = useAtomValue(room.channelAtom);
