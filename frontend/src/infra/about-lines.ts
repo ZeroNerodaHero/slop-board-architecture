@@ -127,7 +127,7 @@ export function seenHtml(html: string): string {
     });
 }
 
-const rowsOf = (html: string) =>
+export const rowsOf = (html: string) =>
   textOf(html.replace(/<br\b[^>]*>|<\/(?:p|div|li|h[1-6]|blockquote)>/g, '\n'))
     .replaceAll('&nbsp;', ' ')
     .replaceAll('&lt;', '<')

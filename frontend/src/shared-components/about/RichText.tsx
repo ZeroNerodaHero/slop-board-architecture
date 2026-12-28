@@ -27,6 +27,7 @@ import {
   gapAt,
   keepInText,
   keepLook,
+  keepSpaces,
   keptSpace,
   keptSpot,
   type Left,
@@ -44,12 +45,13 @@ import {
   type Picked,
   pickOver,
   placeCaret,
-  refindSpace,
+  refindSpaces,
   roomIn,
   spaceBack,
   spacedBreak,
   spotIn,
-  spotsAfter
+  spotsAfter,
+  type Times
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
@@ -574,6 +576,7 @@ export function RichText({
   const picks = useRef<Pick[]>([]);
   const ahead = useRef<Pick[]>([]);
   const lost = useRef<Lost>(new Map());
+  const times = useRef<Times>({ at: 0, seen: [] });
   const kept = useRef<Left | null>(null);
   const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
@@ -733,6 +736,7 @@ export function RichText({
     picks.current = [];
     ahead.current = [];
     lost.current.clear();
+    times.current = { at: 0, seen: [] };
     kept.current = null;
     steps.current?.forget();
     pastes.forget();
@@ -750,6 +754,7 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (joining.current) return;
+      keepSpaces(el, el.innerHTML, lost.current, times.current);
       if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
       if (!e.inputType.startsWith('history')) forgetBare(el, taken.current);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
@@ -873,12 +878,13 @@ export function RichText({
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
           const moved = kept.current !== null && moveSpace(e.currentTarget, kept.current, lost.current);
-          if (native.inputType === 'historyUndo' || native.inputType === 'historyRedo') refindSpace(e.currentTarget, lost.current);
-          if (!kept.current) followSpace(e.currentTarget, lost.current);
-          kept.current = null;
-          if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);
           const back = native.inputType === 'historyUndo';
           const history = back || native.inputType === 'historyRedo';
+          if (history) refindSpaces(e.currentTarget, e.currentTarget.innerHTML, lost.current, times.current, back);
+          else if (!kept.current) followSpace(e.currentTarget, lost.current);
+          kept.current = null;
+          if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);
+          if (!history) keepSpaces(e.currentTarget, e.currentTarget.innerHTML, lost.current, times.current);
           if (!history) {
             ahead.current = [];
             if (!composing.current && !inserting.current)
