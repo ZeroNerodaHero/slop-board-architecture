@@ -142,6 +142,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 
 const said: string[] = []
 const seers: string[][] = []
+const puts: string[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
@@ -152,9 +153,10 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
+  if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
-  if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
-  if (init?.method === 'PUT' && /\/channels\/\w+\/roles$/.test(ask)) {
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
     const { roles, uid } = JSON.parse(String(init.body))
     seers.push(roles)
     meantFor = uid
@@ -213,6 +215,7 @@ beforeEach(() => {
   nodes = []
   said.length = 0
   seers.length = 0
+  puts.length = 0
   uploads.length = 0
   owned = []
   cap = 2
@@ -946,6 +949,169 @@ test('an open channel closes when another one takes its name', async () => {
   await press('channel-role-blue')
   await submit('channel-name')
   assert.deepEqual([seers.at(-1), meantFor], [['blue'], 'two'])
+})
+
+type ByOther = { roles?: string[]; cooldown?: number; hidden?: boolean }
+const byOther = ({ roles, cooldown, hidden }: ByOther) => {
+  room = {
+    ...room,
+    channels: room.channels.map((one) => (one.name === 'one' ? { ...one, ...(cooldown !== undefined && { cooldown }), ...(hidden !== undefined && { hidden }) } : one)),
+    roles: room.roles.map((one) => (roles ? { ...one, channels: roles.includes(one.id) ? ['one'] : [] } : one)) as never
+  }
+}
+const elsewhere = async (change: ByOther) => {
+  byOther(change)
+  heard({ what: 'seers' })
+  await pass(300)
+}
+const lit = (...ids: string[]) => ids.map((id) => propsAt(`channel-${id}`)['aria-pressed'] as unknown as boolean)
+const MINE: [() => unknown, string][] = [
+  [() => type('channel-name', 'solo'), 'one "solo"'],
+  [() => press('channel-cooldown-15'), 'one/cooldown 15'],
+  [() => press('channel-role-blue'), 'one/roles ["blue"]']
+]
+const THEIRS: ByOther[] = [{ roles: ['red'] }, { cooldown: 60 }, { roles: ['red'], cooldown: 60 }]
+
+for (const [i, [change, sent]] of MINE.entries())
+  for (const [n, by] of THEIRS.entries())
+    test(`saving a channel sends only what you changed ${i}.${n}`, async () => {
+      await openOne()
+      await elsewhere(by)
+      await change()
+      await submit('channel-name')
+      await pass(300)
+      assert.deepEqual(puts, [sent])
+      assert.equal(has('channel-name'), false)
+    })
+
+test('a channel that was changed only elsewhere has nothing to save', async () => {
+  await openOne()
+  await elsewhere({ roles: ['red'], cooldown: 60 })
+  assert.equal(keys.save!.dirty, false)
+  await submit('channel-name')
+  assert.deepEqual(puts, [])
+})
+
+test('a choice taken back in the form is not a change', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await press('channel-cooldown-15')
+  await press('channel-cooldown-0')
+  await elsewhere({ roles: ['blue'], cooldown: 60 })
+  assert.equal(keys.save!.dirty, false)
+  await press('channel-role-red')
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual(puts, [])
+})
+
+test('every save of a channel that stays open sends only what changed since the one before', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  slow = /\/cooldown$/
+  await saveKey()
+  await elsewhere({ roles: ['red'] })
+  await land()
+  await elsewhere({ cooldown: 60 })
+  assert.equal(keys.save!.dirty, false)
+  await press('channel-role-blue')
+  await saveKey()
+  await elsewhere({ roles: [] })
+  await press('channel-cooldown-30')
+  await submit('channel-name')
+  assert.deepEqual(puts, ['one/cooldown 15', 'one/roles ["blue"]', 'one/cooldown 30'])
+})
+
+test('a channel save that failed half way sends the rest the next time, and nothing twice', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-cooldown-15')
+  type('channel-name', 'solo')
+  refused = /\/channels\/one$/
+  await submit('channel-name')
+  assert.deepEqual(puts.splice(0), ['one/roles ["red"]', 'one/cooldown 15', 'one "solo"'])
+  await elsewhere({ roles: ['red', 'blue'], cooldown: 60 })
+  refused = null
+  await submit('channel-name')
+  assert.deepEqual(puts, ['one "solo"'])
+})
+
+test('what a failed channel save did not bring over is sent again', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-cooldown-15')
+  for (const [what, sent] of [
+    [/\/roles$/, ['one/roles ["red"]']],
+    [/\/cooldown$/, ['one/roles ["red"]', 'one/cooldown 15']],
+    [null, ['one/cooldown 15']]
+  ] as const) {
+    refused = what
+    await submit('channel-name')
+    assert.deepEqual(puts.splice(0), sent)
+  }
+  assert.equal(has('channel-name'), false)
+})
+
+test('a new channel that was changed elsewhere before its first save keeps that change', async () => {
+  await inChannels()
+  await press('manage-channel-add')
+  heard({ what: 'channel', channel: channelOf('new-channel') })
+  await settle()
+  room = { ...room, channels: [...room.channels, channelOf('new-channel', { cooldown: 60 })], roles: [{ ...role('red'), channels: ['new-channel'] as never }, role('blue')] }
+  heard({ what: 'seers' })
+  await pass(300)
+  type('channel-name', 'solo')
+  await submit('channel-name')
+  assert.deepEqual(puts, ['new-channel "solo"'])
+})
+
+test('a choice in the channel form is sent once, also when a save fails or is slow', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-role-red')
+  assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[false], false])
+  await press('channel-seers-everyone')
+  assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[true], true])
+  refused = /\/roles$/
+  await saveKey()
+  assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[true], true])
+  refused = null
+  await saveKey()
+  await elsewhere({ hidden: true })
+  assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[false], false])
+  await press('channel-cooldown-15')
+  slow = /\/cooldown$/
+  await saveKey()
+  await press('channel-seers-everyone')
+  await land()
+  assert.deepEqual([lit('seers-everyone'), keys.save!.dirty], [[true], true])
+  await submit('channel-name')
+  assert.deepEqual(puts, ['one/roles []', 'one/roles []', 'one/cooldown 15', 'one/roles []'])
+})
+
+test('a channel form that is cancelled starts from the channel as it is now', async () => {
+  await openOne()
+  await press('channel-role-blue')
+  await elsewhere({ roles: ['red'], cooldown: 60 })
+  await press('channel-cancel')
+  await press('channel-open-one')
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-60'), keys.save!.dirty], [[true, false, true], false])
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual(puts, ['one/roles []'])
+})
+
+test('a channel that is deleted and made again under its name closes the form of the old one', async () => {
+  await openOne()
+  await press('channel-role-red')
+  room = { ...room, channels: [channelOf('general'), channelOf('two'), channelOf('one', { uid: 'three' })] }
+  heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+  heard({ what: 'channel', channel: channelOf('one', { uid: 'three' }) })
+  await pass(300)
+  assert.equal(has('channel-name'), false)
+  assert.deepEqual(puts, [])
 })
 
 test('a channel saved with the keys and not touched meanwhile is saved', async () => {

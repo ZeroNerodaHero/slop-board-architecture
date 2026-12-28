@@ -1355,8 +1355,9 @@ interface ChannelDraft {
   name: string;
   roles: string[];
   opened?: boolean;
+  unhides?: boolean;
   cooldown: number;
-  was?: { roles: string[]; cooldown: number };
+  was: { roles: string[]; cooldown: number };
   fresh?: boolean;
 }
 
@@ -1388,9 +1389,9 @@ function freshChannelName(channels: Channel[], kind: ChannelKind = 'text'): stri
   return `${word}-${n}`;
 }
 
-function seersChanged(draft: ChannelDraft, was: string[], item: Channel): boolean {
-  if ([...draft.roles].sort().join(' ') !== [...was].sort().join(' ')) return true;
-  return draft.roles.length === 0 && draft.opened === true && item.hidden === true;
+function seersChanged({ roles, was, opened, unhides }: ChannelDraft): boolean {
+  if ([...roles].sort().join(' ') !== [...was.roles].sort().join(' ')) return true;
+  return roles.length === 0 && opened === true && unhides === true;
 }
 
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
@@ -1470,7 +1471,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   });
 
   function draftOf(item: Channel): ChannelDraft {
-    return { from: item.name, uid: item.uid, name: item.name, roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
+    const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
+    return { from: item.name, uid: item.uid, name: item.name, ...was, was };
   }
 
   useLayoutEffect(() => {
@@ -1482,17 +1484,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     typedAt.current = caretNow();
   }, [draft]);
 
-  function baseOf(draft: ChannelDraft, item: Channel): { roles: string[]; cooldown: number } {
-    return draft.was ?? draftOf(item);
-  }
-
-  const openItem = open ? byName.get(open.from) : undefined;
-  const openWas = open && openItem ? baseOf(open, openItem) : null;
-  const channelDirty =
-    !!open &&
-    !!openItem &&
-    !!openWas &&
-    (cleanName(open.name) !== open.from || open.cooldown !== openWas.cooldown || seersChanged(open, openWas.roles, openItem));
+  const channelDirty = !!open && (cleanName(open.name) !== open.from || open.cooldown !== open.was.cooldown || seersChanged(open));
   const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
@@ -1501,7 +1493,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       await run(async () => {
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
-        setDraft({ from: made.name, uid: made.uid, name: made.name, roles: [], cooldown: made.cooldown ?? 0, fresh: true });
+        const was = { roles: [], cooldown: made.cooldown ?? 0 };
+        setDraft({ from: made.name, uid: made.uid, name: made.name, ...was, was, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -1512,13 +1505,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const item = open && byName.get(open.from);
     if (!open || !item || saving) return;
     const clean = cleanName(open.name);
-    const was = baseOf(open, item);
     typedAt.current = caretNow();
     const same = sameAccount();
+    const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => setDraft((now) => (now?.from === open.from && now.uid === open.uid ? edit(now) : now));
     setSaving(true);
     try {
       await run(async () => {
-        if (orders && seersChanged(open, was.roles, item)) {
+        if (orders && seersChanged(open)) {
           const done = await setChannelRoles(server, open.from, open.roles, open.uid);
           if (!same()) return;
           patchRoom(server, (now) => ({
@@ -1527,14 +1520,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
             roles: keptBy(now.roles, open.from, done.roles)
           }));
         }
-        if (orders && !isVoice(item) && open.cooldown !== was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
+        inOpen((now) => ({ ...now, opened: now.opened && now.roles !== open.roles, was: { ...now.was, roles: open.roles } }));
+        if (orders && !isVoice(item) && open.cooldown !== open.was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
         if (!same()) return;
+        inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown } }));
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         if (openNow.current?.from !== open.from) return;
         if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
-        setDraft((now) =>
-          stay && now ? { ...now, opened: false, from: clean, name: now.name === open.name ? clean : now.name, was: { roles: open.roles, cooldown: open.cooldown } } : null
-        );
+        setDraft((now) => (stay && now ? { ...now, from: clean, name: now.name === open.name ? clean : now.name } : null));
       });
     } finally {
       setSaving(false);
@@ -1655,7 +1648,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                         aria-disabled={isHome || undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft({ ...open, roles: [], opened: true });
+                          if (!isHome) setDraft({ ...open, roles: [], opened: true, unhides: item.hidden });
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />
