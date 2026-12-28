@@ -700,6 +700,14 @@ export async function textInPieces(res: Response, heard: () => void): Promise<st
   }
 }
 
+const SAVE_WAIT_MS = 20_000;
+const RENAME_WAIT_MS = 120_000;
+
+const savedInTime = <T>(method: string, path: string, body: unknown, timeoutMs = SAVE_WAIT_MS): Promise<T> =>
+  request<T>(method, path, body, { timeoutMs }).catch((err: unknown) => {
+    throw err instanceof Error && TIMED_OUT.includes(err.name) ? new NoAnswer() : err;
+  });
+
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
@@ -952,7 +960,7 @@ export const api = {
   oauthSignupInfo: () => request<{ provider: OAuthProvider; suggested: string }>('GET', '/api/oauth/signup'),
   oauthSignup: (name: string, turnstile_token?: string) => request<{ id: string; name: string }>('POST', '/api/oauth/signup', { name, turnstile_token }),
   oauthHandoff: (code: string, state: string) => request<{ next: 'done' | 'pick'; provider?: OAuthProvider }>('POST', '/api/oauth/handoff', { code, state }),
-  rename: (name: string, password: string) => request<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }),
+  rename: (name: string, password: string) => savedInTime<{ id: string; name: string; renamed_at: string }>('POST', '/api/name', { name, password }, RENAME_WAIT_MS),
   groups: (again = false) => request<Group[]>('GET', '/api/groups', undefined, askedAgain(again)).then(learnedAll),
   createGroup: (group: NewGroup, key: string) => request<Group>('POST', '/api/groups', group, keyed(key)).finally(tellGroupsChanged),
   joinGroup: (name: string) => request<{ pending?: boolean } | null>('POST', `/api/groups/${encodeURIComponent(name)}/join`).finally(tellGroupsChanged),
@@ -1183,9 +1191,9 @@ export const api = {
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
     uploadPicture<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, quietly(again)),
-  useAvatar: (name: string, pick: AvatarPick) => request<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
-  saveSocials: (name: string, socials: Socials) => request<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
-  setPresence: (name: string, status: PresenceChoice) => request<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),
+  useAvatar: (name: string, pick: AvatarPick) => savedInTime<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
+  saveSocials: (name: string, socials: Socials) => savedInTime<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
+  setPresence: (name: string, status: PresenceChoice) => savedInTime<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),
   avatarUrl: (name: string, version: number) => `/api/users/${encodeURIComponent(name)}/avatar?v=${version}`,
   health: async (): Promise<Health> => {
     const res = await fetch('/api/health', { cache: 'no-store' });

@@ -254,9 +254,10 @@ focus, unless it has `late="typing"`: then it stands beside somebody who has typ
 the same three pieces from `NoticeRoom.tsx`: `useNoticePlace`, `useBeside` and the room itself. A chat that opens by itself asks
 `typesElsewhere` before it puts the cursor in its box.
 In the profile part of settings typing does not take such a notice away. A press does, and for the bio and the links a save that
-goes through. The one of the bio (`BioNotice.tsx`, mounted once in the shell, so it also comes after settings is closed), once closed,
+goes through. The one of the bio (`ProfileNotices.tsx`, mounted once in the shell, so it also comes after settings is closed), once closed,
 does not come again for the same reason while the person types on. When they leave the field or settings with other words that
-are not saved, it comes once more.
+are not saved, it comes once more. The same mount tells a refusal of the links, the username, the presence or the picture
+that comes when the profile part of settings is gone (`atoms/profile-refusals.ts`), titled `links not saved` and so on.
 Any number of them can stand at once. They are kept in the order they came up, which is the order they are drawn in, and only the
 last one, the one on top, answers: one escape, or one step back on a phone, gives the focus to or closes that one alone. Those behind stay
 beside the field. When the front one goes, the next has its turn, and its second of quiet starts then, since it was covered until now.

@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { body, createElement, find, mount, nothing, page, press, wait } from './fake-dialog.ts';
+
+const text = (status: number, data: unknown) => new Response(JSON.stringify(data), { status });
+const LINKS = { layout: 'row', size: 'medium', links: [] };
+const WHO = { id: 'id-1', name: 'ann', renamed_at: null, has_password: false, held: [], oauth_verified: true };
+let me: typeof WHO | { id: string; name: string } = WHO;
+let failure: () => Response = () => text(503, { error: 'down for a moment' });
+const sent: string[] = [];
+const held: (() => void)[] = [];
+let silent = false;
+let limits: { ms: number; end: () => void }[] = [];
+AbortSignal.timeout = (ms) => {
+  const cut = new AbortController();
+  limits.push({ ms, end: () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError')) });
+  return cut.signal;
+};
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  if (init?.method === 'PUT' || init?.method === 'POST') {
+    sent.push(path);
+    if (silent) await new Promise((_, stop) => init.signal?.addEventListener('abort', () => stop(init.signal!.reason)));
+    await new Promise<void>((done) => held.push(done));
+    return failure();
+  }
+  if (path === '/api/me') return text(200, me);
+  if (path.endsWith('/avatar/use')) return text(200, { avatar: 5, custom_avatar: 5 });
+  if (path.startsWith('/api/users/')) return text(200, { name: path.split('/')[3], bio: '', avatar: 5, socials: LINKS });
+  return text(200, path === '/api/groups' ? [] : {});
+}) as typeof fetch;
+class Watcher {
+  observe = nothing;
+  disconnect = nothing;
+}
+Object.assign(page, { getElementById: () => null });
+Object.assign(globalThis, { ResizeObserver: Watcher, location: new URL('http://local/'), localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing } });
+
+const { MemoryRouter } = await import('react-router-dom');
+const { store } = await import('../src/infra/store.ts');
+const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
+const { identifiedAs, presenceChoiceAtom } = await import('../src/infra/atoms/presence-atoms.ts');
+const { ProfileTab } = await import('../src/shared-components/user-modal/ProfileTab.tsx');
+const { MyPicture } = await import('../src/app/profile/ProfileHeader.tsx');
+const { WindowKeeper } = await import('../src/shared-components/WindowKeeper.tsx');
+const { ProfileNotices } = await import('../src/shared-components/ProfileNotices.tsx');
+
+let stage: ReturnType<typeof mount> | null = null;
+const draw = (tab: boolean) => stage!.draw(createElement(MemoryRouter, null, tab && createElement(ProfileTab), createElement(ProfileNotices)));
+const open = async () => {
+  me = WHO;
+  store.set(meAtom, undefined);
+  stage = mount();
+  await reloadMe();
+  identifiedAs('ann', 'online', 'online');
+  await draw(true);
+  await wait(200);
+};
+const all = () => [...stage!.root.all(), ...body.all()];
+const at = (id: string) => all().find((node) => node.props.id === id)!;
+const change = async (id: string, value = '') => {
+  (at(id).props.onChange as (e: unknown) => void)({ target: { value } });
+  await wait(50);
+};
+const click = async (id: string) => {
+  (at(id).props.onClick as (e: unknown) => void)({ target: at(id), currentTarget: at(id), preventDefault: nothing, stopPropagation: nothing });
+  await wait(50);
+};
+const words = (node: unknown): string => {
+  const { children } = ((node as { props?: { children?: unknown } })?.props ?? {}) as { children?: unknown };
+  return [children].flat(9).map((one) => (typeof one === 'string' ? one : one ? words(one) : '')).join('');
+};
+const notices = () => all().filter((node) => node.nodeName === 'DIALOG' && node.open && String(node.props.id).endsWith('-dialog') && node.props.id !== 'avatar-dialog').map((node) => {
+  const id = String(node.props.id);
+  return [words(find(`${id}-title`)), words(find(`${id}-message`))].filter(Boolean).join(': ');
+});
+const answer = async (count = held.length) => {
+  for (const go of held.splice(0, count)) go();
+  await wait(300);
+};
+afterEach(async () => {
+  await stage?.drop();
+  stage = null;
+  sent.length = 0;
+  held.length = 0;
+  silent = false;
+  failure = () => text(503, { error: 'down for a moment' });
+});
+
+const SAVES = {
+  links: async () => {
+    await click('socials-edit');
+    await click('socials-add-github');
+    await change('socials-url-0', 'github.com/ann');
+    await click('socials-save');
+  },
+  username: async () => {
+    await change('profile-new-name', 'annie');
+    const form = all().find((node) => node.nodeName === 'FORM')!;
+    (form.props.onSubmit as (e: unknown) => void)({ preventDefault: nothing });
+    await wait(50);
+  },
+  presence: () => change('presence-dnd'),
+  picture: async () => {
+    await click('profile-avatar-open');
+    await change('avatar-dialog-generated');
+    await click('avatar-dialog-save');
+  }
+};
+
+for (const [save, start] of Object.entries(SAVES)) {
+  test(`${save} refused after settings is closed: told once, with its name and the reason`, async () => {
+    await open();
+    await start();
+    assert.equal(sent.length, 1);
+    await draw(false);
+    assert.deepEqual(notices(), []);
+    await answer();
+    assert.deepEqual(notices(), [`${save} not saved: down for a moment`]);
+    await press(`${save}-refused-dialog-ok`);
+    assert.deepEqual(notices(), []);
+    await draw(true);
+    await wait(300);
+    assert.deepEqual(notices(), []);
+    assert.equal(store.get(presenceChoiceAtom), 'online');
+  });
+
+  test(`${save} that gets no answer after settings is closed says so`, async () => {
+    silent = true;
+    await open();
+    limits = [];
+    await start();
+    await draw(false);
+    const own = limits.filter(({ ms }) => ms === (save === 'username' ? 120_000 : 20_000));
+    assert.equal(own.length, 1);
+    own[0]!.end();
+    await wait(300);
+    assert.deepEqual(notices(), [`${save} not saved: no answer`]);
+  });
+
+  test(`${save} refused after settings is closed is not told to the next account`, async () => {
+    for (const early of [true, false]) {
+      await open();
+      await start();
+      await draw(false);
+      if (!early) await answer();
+      assert.equal(notices().length, early ? 0 : 1);
+      me = { id: 'id-2', name: 'bob' };
+      await reloadMe();
+      identifiedAs('bob', 'offline', 'invisible');
+      await wait(100);
+      if (early) await answer();
+      await draw(true);
+      await wait(300);
+      assert.deepEqual([notices(), store.get(presenceChoiceAtom), sent.length], [[], 'invisible', 1]);
+      sent.length = 0;
+      await stage!.drop();
+    }
+    stage = null;
+  });
+
+  test(`${save} refused while settings is open again is told once, there or by the shell`, async () => {
+    await open();
+    await start();
+    await draw(false);
+    await draw(true);
+    await answer();
+    assert.equal(notices().length, 1);
+    const id = String(all().find((node) => node.nodeName === 'DIALOG' && node.open)!.props.id);
+    await press(`${id}-ok`);
+    await draw(false);
+    await draw(true);
+    await wait(300);
+    assert.deepEqual(notices(), []);
+  });
+}
+
+test('two refusals after settings is closed are both told', async () => {
+  await open();
+  await SAVES.presence();
+  await SAVES.username();
+  await draw(false);
+  await answer();
+  assert.deepEqual(notices().sort(), ['presence not saved: down for a moment', 'username not saved: down for a moment']);
+});
+
+test('two picks of the presence, both refused: the one the server has is shown', async () => {
+  await open();
+  await change('presence-dnd');
+  await change('presence-invisible');
+  await draw(false);
+  await answer();
+  assert.deepEqual([store.get(presenceChoiceAtom), notices()], ['online', ['presence not saved: down for a moment']]);
+});
+
+test('a refusal told in settings is not told again by an older save that goes through once settings is closed', async () => {
+  await open();
+  await change('presence-dnd');
+  await change('presence-invisible');
+  const older = held.shift()!;
+  await answer();
+  assert.deepEqual(notices(), ['not saved: down for a moment']);
+  await press('presence-note-dialog-ok');
+  await draw(false);
+  failure = () => text(200, { status: 'dnd', presence: 'dnd' });
+  older();
+  await wait(300);
+  assert.deepEqual([notices(), store.get(presenceChoiceAtom)], [[], 'dnd']);
+});
+
+test('a refusal told to the next account is not told again by a save of the one before', async () => {
+  await open();
+  await change('presence-dnd');
+  const older = held.shift()!;
+  me = { id: 'id-2', name: 'bob' };
+  await reloadMe();
+  await wait(100);
+  await change('presence-invisible');
+  await answer();
+  assert.deepEqual([notices(), store.get(presenceChoiceAtom)], [['not saved: down for a moment'], 'online']);
+  await press('presence-note-dialog-ok');
+  await draw(false);
+  older();
+  await wait(300);
+  assert.deepEqual(notices(), []);
+});
+
+for (const [where, stays] of [['the profile page is left', false], ['the profile page is still there', true]] as const)
+  test(`a status picked on the profile page and refused once ${where}: told once`, async () => {
+    await open();
+    await draw(false);
+    const page = (up: boolean) => stage!.draw(createElement(MemoryRouter, null, up && createElement(WindowKeeper, null, createElement(MyPicture, { name: 'ann', avatar: null })), createElement(ProfileNotices)));
+    await page(true);
+    await click('profile-picture');
+    await click('profile-status-dnd');
+    assert.equal(sent.length, 1);
+    if (!stays) await page(false);
+    await answer();
+    const told = all().filter((node) => node.nodeName === 'DIALOG' && node.open).map((node) => node.props.id);
+    assert.deepEqual(told, [stays ? 'profile-status-error' : 'presence-refused-dialog']);
+  });

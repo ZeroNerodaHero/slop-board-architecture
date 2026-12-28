@@ -241,6 +241,10 @@ export function cropAvatar(file: File): Promise<Blob | null> {
   return cropPicture(file, AVATAR_PICTURE);
 }
 
+export function clearAvatarStatus() {
+  store.set(profileAvatarStatusAtom, '');
+}
+
 export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) => void): Promise<void> {
   const name = store.get(myNameAtom);
   if (!isValidName(name)) throw new Error('pick a name first');

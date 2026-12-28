@@ -2,10 +2,11 @@ import { RiCloseLine, RiUpload2Line } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, type ReactNode, type SyntheticEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AvatarChoice, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
+import { type AvatarChoice, type AvatarPick, avatarSaveOf, firstChoice } from '@/infra/avatar-pick';
 import { messageOf } from '@/infra/api';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropAvatar, pickMyAvatar, profileAvatarStatusAtom, saveMyAvatar } from '@/infra/atoms/profile-atoms';
+import { tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { store } from '@/infra/store';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Avatar } from '@/shared-components/Avatar';
@@ -106,7 +107,10 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
       saveMyAvatar(picture, onProgress).then(
         () => true,
         (err: unknown) => {
-          if (!here.current && same()) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+          if (!here.current && same()) {
+            store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+            tellIfTabGone('picture', profileAvatarStatusAtom);
+          }
           throw err;
         }
       )
@@ -116,10 +120,17 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
     return true;
   }
 
+  async function sendPick(pick: AvatarPick): Promise<boolean> {
+    const same = sameAccount();
+    const saved = await pickMyAvatar(pick);
+    if (!saved && same()) tellIfTabGone('picture', profileAvatarStatusAtom);
+    return saved;
+  }
+
   async function persist(): Promise<boolean> {
     if (plan.kind === 'none' || busy) return false;
     setBusy(true);
-    const ok = plan.kind === 'upload' ? await sendAvatar(plan.picture) : await pickMyAvatar(plan.pick);
+    const ok = plan.kind === 'upload' ? await sendAvatar(plan.picture) : await sendPick(plan.pick);
     setBusy(false);
     return ok;
   }
