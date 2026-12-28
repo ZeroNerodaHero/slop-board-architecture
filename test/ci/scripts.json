@@ -85,6 +85,7 @@
     { "script": "new-posts", "on": "build", "engines": ["both"], "seconds": 10, "env": { "SETTLE_MS": "5000" } },
     { "script": "offline-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "old-tab-words", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
+    { "script": "channel-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "attach-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": 45 },
     { "script": "picked-video", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 30 },
     { "script": "video-stop", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 30 },

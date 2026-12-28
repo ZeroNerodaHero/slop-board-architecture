@@ -1459,12 +1459,14 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const textReorder = useReorder({
     keys: textNames,
     name: (name) => `#${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to))))
+    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to)))),
+    lift: true
   });
   const voiceReorder = useReorder({
     keys: voiceNames,
     name: (name) => `voice channel ${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to))))
+    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to)))),
+    lift: true
   });
 
   function draftOf(item: Channel): ChannelDraft {
@@ -1569,7 +1571,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       const everyone = open.roles.length === 0 && (open.opened === true || !item.hidden);
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
-        <li key={name} data-channel={name} data-open {...reorder.item(name)} className="rounded-card border border-primaryBlue bg-background">
+        <li key={name} data-channel={name} data-open {...reorder.item(name)} className={cn('rounded-card border border-primaryBlue bg-background', reorder.held === name && 'z-[1]')}>
           <form id="channel-form" onSubmit={(e) => void save(e)}>
             <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2 slim:flex-wrap slim:gap-y-2">
               {handle}
@@ -1750,8 +1752,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         {...reorder.item(name)}
         className={cn(
           'flex items-center gap-2.5 rounded-card border bg-background pl-2.5 transition-[border-color] duration-150',
-          reorder.held === name ? 'border-primaryBlue' : 'border-primaryStroke',
-          opens && 'hover:bg-primaryStroke/20'
+          reorder.held === name ? 'z-[1] border-primaryBlue' : 'border-primaryStroke',
+          opens && reorder.held !== name && 'hover:bg-primaryStroke/20'
         )}
       >
         {handle}
