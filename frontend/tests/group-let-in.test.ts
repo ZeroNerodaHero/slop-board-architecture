@@ -1,0 +1,448 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import { after, afterEach, beforeEach, test } from 'node:test'
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
+  },
+  load(url, context, next) {
+    if (/\/ChatEmbeds\.tsx/.test(url)) return { format: 'module', source: 'export const embedOf = () => null', shortCircuit: true }
+    return next(url, context)
+  }
+})
+await import('./alias.ts')
+
+const { checkGroup, epochOf, epochWire, wrapOf, wrapWire } = await import('../src/infra/shield/group-check.ts')
+const { createEpoch, openWrap, wrapTo } = await import('../src/infra/shield/group-keys.ts')
+const { derive, publicOf, toWire } = await import('../src/infra/shield/keys.ts')
+const { newPhrase } = await import('../src/infra/shield/phrase.ts')
+const { rawSigner, wrapKey } = await import('../src/infra/shield/primitives.ts')
+
+type Row = Record<string, unknown>
+class Gate {
+  reached = false
+  open: () => void = () => undefined
+  private opened = new Promise<void>((done) => (this.open = done))
+  pass() {
+    this.reached = true
+    return this.opened
+  }
+}
+const heard = new EventTarget()
+const kept = new Map<string, string>()
+const disk = new Map<string, Map<string, unknown>>()
+const answer = <T>(result: T, tx: { oncomplete: (() => void) | null }) => {
+  const request = { result, onsuccess: null as (() => void) | null }
+  setImmediate(() => {
+    request.onsuccess?.()
+    setImmediate(() => tx.oncomplete?.())
+  })
+  return request
+}
+const database = {
+  version: 1,
+  get objectStoreNames() {
+    return Object.assign([...disk.keys()], { contains: (name: string) => disk.has(name) })
+  },
+  createObjectStore: (name: string) => void disk.set(name, new Map()),
+  close: () => undefined,
+  transaction: () => {
+    const tx = {
+      oncomplete: null as (() => void) | null,
+      objectStore: (name: string) => {
+        const rows = disk.get(name)!
+        return {
+          get: (key: string) => answer(rows.get(key), tx),
+          getKey: (key: string) => answer(rows.has(key) ? key : undefined, tx),
+          put: (value: unknown, key: string) => answer(void rows.set(key, value), tx),
+          delete: (key: string) => answer(void rows.delete(key), tx),
+          clear: () => answer(rows.clear(), tx),
+          getAll: ({ lo, hi }: { lo: string; hi: string }) => answer([...rows].filter(([key]) => key >= lo && key <= hi).map(([, row]) => row), tx)
+        }
+      }
+    }
+    return tx
+  }
+}
+let topics: string[] = []
+const port = {
+  onmessage: null as ((e: { data: object }) => void) | null,
+  start() {},
+  close() {},
+  postMessage(msg: { kind: string; topics?: string[] }) {
+    if (msg.kind === 'set') topics = msg.topics ?? []
+  }
+}
+Object.assign(globalThis, {
+  __BUILD__: 'test',
+  window: globalThis,
+  document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
+  innerHeight: 800,
+  location: new URL('http://local/groups/club'),
+  addEventListener: heard.addEventListener.bind(heard),
+  removeEventListener: heard.removeEventListener.bind(heard),
+  localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
+  SharedWorker: class {
+    port = port
+  },
+  IDBKeyRange: { bound: (lo: string, hi: string) => ({ lo, hi }) },
+  indexedDB: {
+    databases: async () => [{ name: 'shield' }],
+    open: () => {
+      const request = { result: database, onupgradeneeded: null as (() => void) | null, onsuccess: null as (() => void) | null }
+      setImmediate(() => {
+        request.onupgradeneeded?.()
+        request.onsuccess?.()
+      })
+      return request
+    }
+  }
+})
+
+const person = (name: string, digit: string) => {
+  const id = `${digit.repeat(8)}-${digit.repeat(4)}-4${digit.repeat(3)}-8${digit.repeat(3)}-${digit.repeat(12)}`
+  const phrase = newPhrase()
+  const keys = derive(phrase, id)
+  const pub = publicOf(keys, id, 1)
+  return { name, id, phrase, signer: rawSigner(keys, id), pub, wire: toWire(pub) }
+}
+const ANN = person('ann', '1')
+const BEN = person('ben', '2')
+const CAT = person('cat', '5')
+const DAN = person('dan', '6')
+const GENERAL = '44444444-4444-4444-8444-444444444444'
+type Person = typeof ANN
+
+const everybody = [ANN, BEN, CAT]
+const groupOf = async (sid: string) => {
+  const { K, epoch } = await createEpoch(BEN.signer, sid, 1, 'create', everybody.map((one) => one.id), null)
+  return { sid, K: Uint8Array.from(K), epoch, wrap: wrapWire(await wrapTo(BEN.signer, ANN.pub, sid, 1, K)) }
+}
+const club = await groupOf('33333333-3333-4333-8333-333333333333')
+const den = await groupOf('88888888-8888-4888-8888-888888888888')
+const groups: Record<string, typeof club> = { club, den }
+const strangers = await Promise.all(
+  ['7', '9', 'a', 'b', 'c', 'd', 'e'].map(async (digit) => {
+    const one = person(`p${digit}`, digit)
+    return { ...one, wrap: wrapWire(await wrapTo(one.signer, ANN.pub, club.sid, 1, club.K)) }
+  })
+)
+const everyone: Person[] = [...everybody, DAN, ...strangers]
+
+let cookie: Person | null = ANN
+let pending: Person[] = []
+let rotating = false
+let theirs: (typeof strangers)[number] | null = null
+let answering: Gate | null = null
+let historyFails = false
+let moved = false
+let given: Row[] = []
+let turned: Row[] = []
+let left: string[] = []
+const member = (one: Person) => ({ name: one.name, id: one.id, kid: one.wire.kid })
+const shieldOf = (sid: string) => ({ id: sid, epoch: 1, rotate_since: rotating && sid === club.sid ? 1 : null, keeper: true, keepers: [], pending_count: 0 })
+globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
+  const path = decodeURIComponent(new URL(String(input), 'http://local').pathname)
+  const who = cookie
+  const body = () => JSON.parse(String(init.body)) as Row
+  if (path === '/api/me') return Response.json({ id: who?.id ?? null, name: who?.name ?? null })
+  if (path === '/api/shield/config')
+    return Response.json({ enabled: { keys: true, dms: true, media: true, groups: true, unfurl: false, passkeys: false, link: false, optin: false }, allowed: true, moderation_keys: [], rp_id: 'local' })
+  if (path === '/api/shield/me') return Response.json({ key: who?.wire ?? null, history: [], logins: 1 })
+  if (path.startsWith('/api/shield/keys/')) {
+    const named = everyone.find((one) => path === `/api/shield/keys/${one.name}`)
+    await answering?.pass()
+    if (named) return Response.json(named.wire)
+    if (historyFails) return Response.json({ error: 'broke' }, { status: 500 })
+    return Response.json(everyone.find((one) => path.endsWith(one.wire.kid))?.wire)
+  }
+  const [, name, rest] = /^\/api\/groups\/(\w+)(.*)$/.exec(path) ?? []
+  const group = groups[name ?? '']
+  if (!name || !group) return Response.json({})
+  if (rest === '')
+    return Response.json({
+      name, badge: name, color: '#f2cc60', about: '', members: 3, mine: !!who, public: true, owner: false, icon: null, banner: null, member_order: 'name',
+      perms: { appearance: false, roles: false, channels: false, kick: false, ban: false }, roles: [], roster: [], roster_next: null, holders: {},
+      channels: [{ name: 'general', uid: GENERAL, about: '', home: true, can_delete: false }],
+      shield: who ? shieldOf(group.sid) : null
+    })
+  if (rest === '/shield')
+    return Response.json({
+      shield_id: group.sid, epoch: 1, rotate_since: shieldOf(group.sid).rotate_since, epochs: [epochWire(group.epoch)], my_wraps: [(group === club && theirs?.wrap) || group.wrap],
+      keepers: [], owners: ['ben'], keeper: true, members: everybody.map(member), pending: group === club ? pending.map(member) : [], awaiting_keys: []
+    })
+  if (rest === '/shield/keys') return Response.json(everybody.map((one) => one.wire))
+  if (rest?.endsWith('/claim')) return Response.json({ granted: true, lease_ms: 1000 })
+  if (init.method === 'POST' && rest?.includes('/epoch')) {
+    turned.push(body())
+    rotating = false
+    return Response.json({ epoch: 2 })
+  }
+  if (rest === '/shield/wraps' || rest?.endsWith('/approve')) {
+    given.push(...(body().wraps as Row[]))
+    return Response.json({})
+  }
+  if (init.method === 'POST' && rest?.endsWith('/sealed')) {
+    left.push(name)
+    if (group === club && moved) {
+      await answering?.pass()
+      return Response.json({ error: 'stale epoch', epoch: 2 }, { status: 409 })
+    }
+    return Response.json({ error: 'kept' }, { status: 400 })
+  }
+  if (rest?.endsWith('/sealed')) return Response.json({ lines: [], next: null })
+  if (rest === '/messages') return Response.json({ general: [] })
+  return Response.json({})
+}) as typeof fetch
+
+let keying: Gate | null = null
+let skip = 0
+const importKey = crypto.subtle.importKey.bind(crypto.subtle) as (...args: unknown[]) => Promise<CryptoKey>
+Object.assign(crypto.subtle, {
+  importKey: async (...args: unknown[]) => {
+    const key = importKey(...args)
+    if (keying && args[2] === 'AES-KW' && (args[4] as string[]).includes('wrapKey') && skip-- === 0) await keying.pass()
+    return key
+  }
+})
+let copies: Uint8Array[] | null = null
+const copyOf = Uint8Array.from.bind(Uint8Array) as (from: Iterable<number>) => Uint8Array<ArrayBuffer>
+Object.assign(Uint8Array, {
+  from: (from: Iterable<number>) => {
+    const copy = copyOf(from)
+    copies?.push(copy)
+    return copy
+  }
+})
+const matches = (bytes: Uint8Array | null | undefined, K: Uint8Array) => !!bytes && Buffer.compare(bytes, K) === 0
+const keysHeld = () => (copies ?? []).filter((copy) => matches(copy, club.K)).length
+
+const { startEvents } = await import('../src/infra/events.ts')
+const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
+const { askWhoAfresh, loadMe } = await import('../src/infra/atoms/auth-atoms.ts')
+const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
+const { lockShield, unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
+const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
+const { approve, load, send, wrapPendingSoon } = await import('../src/infra/shield/group-crypto.ts')
+const { store } = await import('../src/infra/store.ts')
+
+const until = async (what: () => boolean, why: string) => {
+  const end = Date.now() + 2_000
+  while (!what()) {
+    if (Date.now() > end) assert.fail(why)
+    await new Promise((done) => setTimeout(done, 2))
+  }
+}
+const settle = async () => {
+  for (let i = 0; i < 80; i++) await new Promise((done) => setImmediate(done))
+}
+const show = (group: string) => {
+  leaveRoom()
+  enterRoom(group)
+  serverChat(group).showChannel('general')
+}
+const ready = (group: string) => until(() => store.get(groupKeysAtom)?.group === group && store.get(groupKeysAtom)?.state === 'ready', `${group} never opened`)
+const say = (group: string) => send(group, 'general', 'hi', null, { pictures: [], video: null, voice: null } as never, 'k', 'ann')
+const become = async (who: Person | null) => {
+  cookie = who
+  leaveRoom()
+  await askWhoAfresh()
+}
+const lockElsewhere = () => {
+  kept.set('shield-lock', `locked ${Date.now()}.other`)
+}
+
+const random = Math.random
+startEvents()
+await loadMe()
+port.onmessage?.({ data: { kind: 'phase', phase: 'open' } })
+port.onmessage?.({ data: { kind: 'frame', frame: { type: 'subbed', rev: 1, topics, refused: [], evicted: [] } } })
+
+beforeEach(async () => {
+  await become(ANN)
+  await until(() => ['locked', 'ready'].includes(store.get(shieldStateAtom)), 'the keys never loaded')
+  if (store.get(shieldStateAtom) === 'locked') assert.equal(await unlockShield(ANN.phrase), 'ok')
+  show('club')
+  await ready('club')
+  await settle()
+  Math.random = () => 0
+  given = []
+  turned = []
+  left = []
+})
+afterEach(async () => {
+  rotating = false
+  answering?.open()
+  keying?.open()
+  await settle()
+  answering = keying = theirs = copies = null
+  historyFails = moved = false
+  pending = []
+  skip = 0
+  Math.random = random
+})
+after(() => setTimeout(() => process.exit(), 50).unref())
+
+const goes: [string, () => unknown][] = [
+  ['way 1', () => undefined],
+  ['way 2', () => leaveRoom()],
+  ['way 3', () => (show('den'), ready('den'))],
+  ['way 4', () => load('club')]
+]
+const stops: [string, () => unknown][] = [
+  ['stop 1', () => lockShield()],
+  ['stop 2', () => lockElsewhere()],
+  ['stop 3', async () => (leaveRoom(), await settle(), await lockShield())],
+  ['stop 4', async () => (await lockShield(), assert.equal(await unlockShield(ANN.phrase), 'ok'))]
+]
+const leaves: [string, () => unknown] = ['stop 5', () => become(null)]
+
+const opensFor = async (one: Person) => {
+  const roster = [...everybody, one].map((each) => each.id)
+  const states = await Promise.all(
+    given
+      .filter((wrap) => wrap.user === one.id)
+      .map(async (wire) => {
+        const K = await openWrap(one.signer, wrapOf(club.sid, wire as never)!, ANN.pub)
+        return (await checkGroup({ shieldId: club.sid, epochs: [club.epoch], opened: new Map([[1, K!]]), creatorKey: () => BEN.pub, members: null, roster })).state
+      })
+  )
+  return [...new Set(states)].join()
+}
+
+const letIn = async (act: () => unknown) => {
+  const gate = (answering = new Gate())
+  copies = []
+  const done = approve('club', 'dan', DAN.wire.kid)
+  await until(() => gate.reached, 'never asked')
+  await act()
+  await settle()
+  const held = keysHeld()
+  gate.open()
+  const said = await done
+  return { said, held }
+}
+
+for (const [what, act] of goes)
+  test(`let in, ${what}`, async () => {
+    const { said } = await letIn(act)
+    assert.deepEqual([said, await opensFor(DAN)], [null, 'ok'])
+  })
+
+for (const [what, act] of [...stops, leaves])
+  test(`let in, ${what}`, async () => {
+    const { said } = await letIn(act)
+    assert.deepEqual([said, given], [act === leaves[1] ? null : 'unlock private messages first', []])
+  })
+
+for (const [what, act] of [stops[0]!, stops[2]!, leaves])
+  test(`let in, tidy, ${what}`, async () => {
+    assert.equal((await letIn(act)).held, 0)
+  })
+
+test('let in, tidy at the end', async () => {
+  await letIn(() => leaveRoom())
+  assert.equal(keysHeld(), 0)
+})
+
+const waiting = [...strangers]
+const giveWaiting = async (act: () => unknown) => {
+  const one = waiting.shift()!
+  pending = [one]
+  const gate = (answering = new Gate())
+  wrapPendingSoon('club')
+  await until(() => gate.reached, 'never looked')
+  await act()
+  await settle()
+  gate.open()
+  return one
+}
+for (const [what, act] of goes)
+  test(`waiting, ${what}`, async () => {
+    const one = await giveWaiting(act)
+    await until(() => given.length > 0, 'never given')
+    await settle()
+    assert.equal(await opensFor(one), 'ok')
+  })
+
+test('waiting, stop 1', async () => {
+  await giveWaiting(() => lockShield())
+  await settle()
+  assert.deepEqual(given, [])
+})
+
+const change = async (act: () => unknown, after: number) => {
+  leaveRoom()
+  await settle()
+  rotating = true
+  skip = after
+  copies = []
+  const gate = (keying = new Gate())
+  show('club')
+  await until(() => gate.reached, 'never changed')
+  await act()
+  await settle()
+  gate.open()
+}
+const linesOpen = async () => {
+  const { epoch, wraps } = turned[0] as { epoch: never; wraps: Row[] }
+  const next = epochOf(club.sid, epoch)!
+  const K = await openWrap(BEN.signer, wrapOf(club.sid, wraps.find((wrap) => wrap.user === BEN.id) as never)!, ANN.pub)
+  const checked = await checkGroup({ shieldId: club.sid, epochs: [club.epoch, next], opened: new Map([[2, K!]]), creatorKey: (e) => (e.epoch === 1 ? BEN.pub : ANN.pub), members: null })
+  return checked.state === 'ok' && matches(checked.keys.get(1), club.K)
+}
+for (const [step, after] of [['first', 0], ['last', 3]] as const) {
+  for (const [what, act] of goes)
+    test(`new keys, ${step} step, ${what}`, async () => {
+      await change(act, after)
+      await until(() => turned.length > 0, 'never sent')
+      assert.equal(await linesOpen(), true)
+    })
+
+  test(`new keys, ${step} step, stop 1`, async () => {
+    await change(async () => (await lockShield(), await settle(), assert.equal(keysHeld(), 0)), after)
+    await settle()
+    assert.deepEqual(turned, [])
+  })
+}
+
+test('two groups, new keys', async () => {
+  await change(goes[2]![1], 0)
+  await until(() => turned.length > 0, 'never sent')
+  await settle()
+  assert.deepEqual([await say('den'), await say('club')], ['kept', 'loading keys…'])
+})
+
+test('two groups, a line', async () => {
+  moved = true
+  const gate = (answering = new Gate())
+  const said = say('club')
+  await until(() => gate.reached, 'never sent')
+  show('den')
+  await ready('den')
+  gate.open()
+  assert.equal(await said, 'loading keys…')
+  assert.deepEqual([await say('den'), left], ['kept', ['club', 'den']])
+})
+
+test('two groups, opening', async () => {
+  leaveRoom()
+  theirs = strangers.at(-1)!
+  historyFails = true
+  const gate = (answering = new Gate())
+  show('club')
+  await until(() => gate.reached, 'never looked')
+  show('den')
+  await ready('den')
+  await settle()
+  gate.open()
+  await settle()
+  assert.deepEqual([store.get(groupKeysAtom)?.state, await say('den')], ['ready', 'kept'])
+})
+
+test('wrapping', async () => {
+  await assert.rejects(wrapKey(club.K, new Uint8Array(32)))
+  await assert.doesNotReject(wrapKey(club.K, den.K))
+})

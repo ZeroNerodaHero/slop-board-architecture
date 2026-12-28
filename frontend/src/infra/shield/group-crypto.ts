@@ -1,11 +1,11 @@
 import { api, ApiError, messageOf } from '@/infra/api';
-import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { groupKeysAtom, isSealedLine, lineOf, openShown, setGroupKeys } from '@/infra/atoms/shield-group-atoms';
-import { shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { shieldConfigAtom, shieldLocksAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
 import type { Attached } from '@/infra/chat-attach';
 import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
@@ -21,6 +21,7 @@ import { checkGroup, epochOf, epochWire, wrapOf, wrapWire } from '@/infra/shield
 import { createEpoch, type Epoch, openWrap, type Reason, REASONS, wrapTo } from '@/infra/shield/group-keys';
 import { type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
+import { noLockSince } from '@/infra/shield/lock-mark';
 import { gcmOpen, gcmSeal, type Signer } from '@/infra/shield/primitives';
 import { blobsOf, mediaOf } from '@/infra/shield/shown';
 import { store } from '@/infra/store';
@@ -43,8 +44,10 @@ const ROTATE_JITTER_MS = 3000;
 const WRAP_JITTER_MS = 5000;
 const RETRY_MS = 5000;
 const TRIES = 3;
+const LOCKED = 'unlock private messages first';
 
 let open: Open | null = null;
+let current: string | null = null;
 let gen = 0;
 let rotateTimer: ReturnType<typeof setTimeout> | null = null;
 let wrapTimer: ReturnType<typeof setTimeout> | null = null;
@@ -54,9 +57,32 @@ const history = new Map<string, Promise<PublicKey | null>>();
 const jitter = (ms: number) => Math.floor(Math.random() * ms);
 const placeOf = (sid: string) => `group:${sid}`;
 const rowOf = (id: string) => Number(id.slice(1));
-const wipeKeys = (keys: Map<number, Bytes>) => {
+const wipeKeys = (keys: Map<number, Uint8Array>) => {
   for (const K of keys.values()) K.fill(0);
   keys.clear();
+};
+
+const inUse = new Set<Bytes>();
+const wipeInUse = () => {
+  for (const K of inUse) K.fill(0);
+};
+store.sub(shieldLocksAtom, wipeInUse);
+onAccountLeft(wipeInUse);
+
+async function holding<T>(K: Bytes, work: () => Promise<T>): Promise<T> {
+  inUse.add(K);
+  try {
+    return await work();
+  } finally {
+    inUse.delete(K);
+    K.fill(0);
+  }
+}
+
+const stillAllowed = () => {
+  const same = sameAccount();
+  const unlocked = noLockSince();
+  return () => same() && unlocked();
 };
 
 function selfKey(signer: Signer): PublicKey {
@@ -124,6 +150,7 @@ async function bookOf(group: string): Promise<Map<string, PublicKey>> {
 
 export function close() {
   gen++;
+  current = null;
   if (open) wipeKeys(open.keys);
   open = null;
   if (rotateTimer) clearTimeout(rotateTimer);
@@ -132,8 +159,11 @@ export function close() {
   wrapTimer = null;
 }
 
+const reload = (group: string) => (current === group ? load(group) : Promise.resolve());
+
 export async function load(group: string, fresh = false): Promise<void> {
   const mine = ++gen;
+  current = group;
   const signer = shieldSigner();
   const cache = shieldCacheKey();
   if (!signer || !cache || store.get(shieldStateAtom) !== 'ready') {
@@ -152,7 +182,10 @@ export async function load(group: string, fresh = false): Promise<void> {
   }
   if (mine !== gen) return;
   const sid = info.shield_id;
+  const opened = new Map<number, Uint8Array>();
   const bad = (epochs: Epoch[] = []) => {
+    wipeKeys(opened);
+    if (mine !== gen) return;
     if (open) wipeKeys(open.keys);
     open = { group, sid, epochs, keys: new Map(), newest: info.epoch, names: namesOf(info), book, keeper: info.keeper };
     setGroupKeys(group, 'bad');
@@ -163,7 +196,6 @@ export async function load(group: string, fresh = false): Promise<void> {
   const valid = epochs as Epoch[];
   const creators = new Map<number, PublicKey | null>();
   for (const e of valid) creators.set(e.epoch, await keyFor(book, b64u.encode(e.creatorKid)));
-  const opened = new Map<number, Uint8Array>();
   for (const wire of info.my_wraps) {
     const wrap = wrapOf(sid, wire);
     const wrapper = wrap ? await keyFor(book, wire.wrapper_kid) : null;
@@ -182,13 +214,21 @@ export async function load(group: string, fresh = false): Promise<void> {
     members: settled && fresh ? keyed : null,
     roster: settled ? info.members.map((m) => m.id) : undefined
   });
-  for (const K of opened.values()) K.fill(0);
-  if (mine !== gen) return;
+  wipeKeys(opened);
+  if (mine !== gen) {
+    if (checked.state === 'ok') wipeKeys(checked.keys);
+    return;
+  }
   if (checked.state === 'bad') return bad(valid);
   if (open) wipeKeys(open.keys);
   const keys = checked.state === 'ok' ? checked.keys : new Map<number, Bytes>();
   open = { group, sid, epochs: valid, keys, newest: checked.newest, names: namesOf(info), book, keeper: info.keeper };
-  for (const [n, K] of keys) void keepKey(cache, sid, n, Uint8Array.from(K)).catch(() => undefined);
+  for (const [n, K] of keys) {
+    const copy = Uint8Array.from(K);
+    void keepKey(cache, sid, n, copy)
+      .catch(() => undefined)
+      .finally(() => copy.fill(0));
+  }
   setGroupKeys(group, keys.has(checked.newest) ? 'ready' : 'awaiting');
   openShown(group);
   if (!settled) rotateSoon(group, 'remove');
@@ -332,7 +372,7 @@ async function cardFor(group: string, words: string): Promise<EmbedCard | null> 
 
 export async function send(group: string, channel: string, text: string, reply: ChatLine | null, taken: Attached, key: string, as: string): Promise<string | null> {
   const signer = shieldSigner();
-  if (!signer) return 'unlock private messages first';
+  if (!signer) return LOCKED;
   const cid = cidOf(channel);
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
@@ -377,7 +417,7 @@ export async function send(group: string, channel: string, text: string, reply: 
     } catch (err) {
       if (!(err instanceof ApiError) || err.status !== 409 || isWriterChanged(err.data)) return messageOf(err);
       if (err.message === 'updating keys') return 'updating keys…';
-      await load(group);
+      await reload(group);
     }
   }
   return 'keys changed. send again';
@@ -392,6 +432,7 @@ export function rotateSoon(group: string, reason: string) {
 }
 
 async function rotate(group: string, reason: Reason): Promise<void> {
+  const still = stillAllowed();
   const signer = shieldSigner();
   if (!signer || rotating) return;
   rotating = true;
@@ -407,34 +448,30 @@ async function rotate(group: string, reason: Reason): Promise<void> {
       }
       const [info, book] = await Promise.all([groupApi.shield(group), bookOf(group)]);
       if (info.rotate_since == null) return;
-      const prev = o.keys.get(info.epoch);
-      if (!prev || open !== o) {
-        await load(group);
+      const held = o.keys.get(info.epoch);
+      if (!held || open !== o) {
+        await reload(group);
         continue;
       }
+      if (!still()) return;
       const keyed = keyedOf(info, book);
       if (!keyed.some((k) => k.userId === signer.userId)) return;
       const n = info.epoch + 1;
-      const { K, epoch } = await createEpoch(
-        signer,
-        info.shield_id,
-        n,
-        reason,
-        keyed.map((k) => k.userId),
-        prev
-      );
-      const wraps = [];
-      for (const key of keyed) wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, n, K)));
-      try {
-        await groupApi.epoch(group, { epoch: epochWire(epoch), wraps });
-        K.fill(0);
-        await load(group);
-        return;
-      } catch (err) {
-        K.fill(0);
+      const prev = Uint8Array.from(held);
+      const members = keyed.map((k) => k.userId);
+      const { K, epoch } = await holding(prev, () => createEpoch(signer, info.shield_id, n, reason, members, prev));
+      const done = await holding(K, async () => {
+        if (!still()) return true;
+        const wraps = [];
+        for (const key of keyed) wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, n, K)));
+        if (still()) await groupApi.epoch(group, { epoch: epochWire(epoch), wraps });
+        return true;
+      }).catch((err: unknown) => {
         if (!(err instanceof ApiError) || err.status !== 409) throw err;
-        await load(group);
-      }
+        return false;
+      });
+      await reload(group);
+      if (done) return;
     }
   } catch {
     wait = RETRY_MS;
@@ -458,22 +495,27 @@ export function wrapPendingSoon(group: string) {
 }
 
 async function wrapPending(group: string): Promise<void> {
+  const still = stillAllowed();
   const signer = shieldSigner();
   const o = open;
   if (!signer || !o || o.group !== group || !o.keeper) return;
   const [info, book] = await Promise.all([groupApi.shield(group), bookOf(group)]);
-  const K = o.keys.get(info.epoch);
-  if (!K || info.pending.length === 0) return;
-  const wraps = [];
-  for (const p of info.pending) {
-    if (!p.kid) continue;
-    const key = book.get(p.kid) ?? (await keyFor(book, p.kid));
-    if (!key || key.userId !== p.id) continue;
-    wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, info.epoch, K)));
-  }
-  if (wraps.length === 0) return;
-  await groupApi.wraps(group, wraps).catch((err: unknown) => {
-    if (!(err instanceof ApiError) || err.status !== 409) throw err;
+  const held = o.keys.get(info.epoch);
+  if (!held || info.pending.length === 0 || !still()) return;
+  const K = Uint8Array.from(held);
+  await holding(K, async () => {
+    const wraps = [];
+    for (const p of info.pending) {
+      if (!p.kid) continue;
+      const key = book.get(p.kid) ?? (await keyFor(book, p.kid));
+      if (!still()) return;
+      if (!key || key.userId !== p.id) continue;
+      wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, info.epoch, K)));
+    }
+    if (wraps.length === 0 || !still()) return;
+    await groupApi.wraps(group, wraps).catch((err: unknown) => {
+      if (!(err instanceof ApiError) || err.status !== 409) throw err;
+    });
   });
 }
 
@@ -486,7 +528,7 @@ async function keyOfName(name: string): Promise<PublicKey | null> {
 export async function flip(group: string, keepers: string[]): Promise<string | null> {
   const signer = shieldSigner();
   const cache = shieldCacheKey();
-  if (!signer || !cache) return 'unlock private messages first';
+  if (!signer || !cache) return LOCKED;
   const same = sameAccount();
   const shieldId = crypto.randomUUID();
   const keyed = new Map<string, PublicKey>();
@@ -525,17 +567,25 @@ export async function approve(group: string, name: string, kid: string | null): 
     await groupApi.approve(group, name, []);
     return null;
   }
+  const same = sameAccount();
+  const still = stillAllowed();
   const signer = shieldSigner();
   const o = open;
-  if (!signer || !o || o.group !== group) return 'unlock private messages first';
-  const K = o.keys.get(o.newest);
-  if (!K) return 'awaiting keys';
-  const same = sameAccount();
-  const wire = await api.shieldKeysOf(name);
-  const key = fromWire(wire);
-  if (!key || wire.kid !== kid || key.userId !== wire.user_id) return "their keys don't check out";
-  const wrap = await wrapTo(signer, key, o.sid, o.newest, K);
-  if (!same()) return null;
-  await groupApi.approve(group, name, [wrapWire(wrap)]);
-  return null;
+  if (!signer || !o || o.group !== group) return LOCKED;
+  const held = o.keys.get(o.newest);
+  if (!held) return 'awaiting keys';
+  const K = Uint8Array.from(held);
+  return holding(K, async () => {
+    const wire = await api.shieldKeysOf(name);
+    if (!still()) return same() ? LOCKED : null;
+    const key = fromWire(wire);
+    if (!key || wire.kid !== kid || key.userId !== wire.user_id) return "their keys don't check out";
+    const wrap = await wrapTo(signer, key, o.sid, o.newest, K).catch((err: unknown) => {
+      if (still()) throw err;
+      return null;
+    });
+    if (!wrap || !still()) return same() ? LOCKED : null;
+    await groupApi.approve(group, name, [wrapWire(wrap)]);
+    return null;
+  });
 }

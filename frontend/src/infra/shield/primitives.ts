@@ -41,6 +41,7 @@ export const verifySig = (sig: Uint8Array, message: Uint8Array, edpk: Uint8Array
 
 export const wrapKey = async (kek: Uint8Array, key: Uint8Array): Promise<Bytes> => {
   const kk = await crypto.subtle.importKey('raw', kek as Bytes, 'AES-KW', false, ['wrapKey']);
+  if (allZero(key)) throw new Error('no usable key');
   const ck = await crypto.subtle.importKey('raw', key as Bytes, 'AES-GCM', true, ['encrypt']);
   return new Uint8Array(await crypto.subtle.wrapKey('raw', ck, kk, 'AES-KW'));
 };
