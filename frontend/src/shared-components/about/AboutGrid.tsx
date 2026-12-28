@@ -7,8 +7,8 @@ export { gapFor };
 
 export const PHONE_AT = 560;
 
-export function cellSize(cols: number): string {
-  return `calc((100cqw - ${(cols - 1) * gapFor(cols)}px) / ${cols})`;
+export function cellSize(cols: number, width?: number): string {
+  return `calc((${width ? `${width}px` : '100cqw'} - ${(cols - 1) * gapFor(cols)}px) / ${cols})`;
 }
 
 export function useWidth(el: HTMLElement | null): number {
@@ -44,6 +44,7 @@ export function cellStyle(b: AboutBlock): CSSProperties {
 export function GridFrame({
   rows,
   cols,
+  width,
   fixed = false,
   children,
   className,
@@ -52,12 +53,13 @@ export function GridFrame({
 }: {
   rows: number;
   cols: number;
+  width?: number;
   fixed?: boolean;
   children: ReactNode;
   className?: string;
   gridRef?: Ref<HTMLDivElement>;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
-  const cell = cellSize(cols);
+  const cell = cellSize(cols, width);
   return (
     <div className="[container-type:inline-size]">
       <div

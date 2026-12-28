@@ -1663,6 +1663,7 @@ export function AboutEditor({
     <GridFrame
       rows={rows}
       cols={cols}
+      width={scaled || (width === 0 && window.innerWidth < PHONE_AT) ? DESIGN_WIDTH : undefined}
       fixed
       gridRef={setGrid}
       role="group"

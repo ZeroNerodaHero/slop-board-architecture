@@ -531,6 +531,12 @@ test('existing heading blocks still start with rows', () => {
 
 const aboutSrc = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about', f), 'utf8');
 
+test('the phone home uses a container unit only on paper, because one on screen slows enter in a long text', () => {
+  const home = fs.readFileSync(path.join(import.meta.dirname, '../src/app/home/PhoneHome.tsx'), 'utf8');
+  assert.doesNotMatch(home.replace('print:![--tabs-width:100cqw]', ''), /\dcq/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /width=\{scaled \|\| \(width === 0 && window\.innerWidth < PHONE_AT\) \? DESIGN_WIDTH : undefined\}/);
+});
+
 test('pickers list kinds from ADD_KINDS', () => {
   assert.match(aboutSrc('GridParts.tsx'), /ADD_KINDS\.map/);
   assert.doesNotMatch(aboutSrc('GridParts.tsx'), /BLOCK_KINDS\.map/);
