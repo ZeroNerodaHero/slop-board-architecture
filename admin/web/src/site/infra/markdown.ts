@@ -255,13 +255,25 @@ function sizeHead(s: string): TextSize | null {
   return TEXT_SIZES.find((size) => s.startsWith(`${size}|`)) ?? null;
 }
 
-function sized(scan: Scan, i: number): [string, number] | null {
+interface SizeSpan {
+  size: TextSize;
+  start: number;
+  end: number;
+}
+
+function sizeSpan(scan: Scan, i: number): SizeSpan | null {
   const { s } = scan;
-  const size = sizeHead(s.slice(i + 1, i + 5));
+  const size = scan.depth < DEPTH_MAX ? sizeHead(s.slice(i + 1, i + 5)) : null;
   if (!size) return null;
   const start = i + size.length + 2;
   const end = closeAt(scan, start, '}', braceSpots);
-  if (end < 0 || !s.slice(start, end).trim()) return null;
+  return end < 0 || !s.slice(start, end).trim() ? null : { size, start, end };
+}
+
+function sized(scan: Scan, i: number): [string, number] | null {
+  const span = sizeSpan(scan, i);
+  if (!span) return null;
+  const { size, start, end } = span;
   return [`<span data-size="${size}">${innerHtml(scan, start, end, scan.links, i)}</span>`, end + 1];
 }
 
@@ -506,9 +518,14 @@ function wordEnds(s: string): Spots {
 }
 
 function wordAt(scan: Scan, i: number): number {
-  if (i >= scan.word) {
-    const stop = scan.s.slice(i).search(scan.site ? /[\s<>"]/u : /[\s<>"]|\]\(/u);
-    scan.word = stop < 0 ? scan.s.length : i + stop;
+  const { s, site } = scan;
+  let at = i;
+  while (i >= scan.word) {
+    const stop = s.slice(at).search(site ? /[\s<>"]/u : /[\s<>"]|\]\(|\\[\\{]|\{(?:xs|sm|lg|xl|2xl)\|/u);
+    at = stop < 0 ? s.length : at + stop;
+    if (s[at] === '\\') at += 2;
+    else if (s[at] === '{' && !sizeSpan(scan, at)) at += 1;
+    else scan.word = at;
   }
   return scan.word;
 }

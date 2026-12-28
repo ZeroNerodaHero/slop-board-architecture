@@ -497,14 +497,16 @@ fn worked() {
     WORK.with(|work| work.set(work.get() + 1));
 }
 
-fn word_stop(chars: impl Iterator<Item = char>) -> usize {
+fn word_stop(chars: impl Iterator<Item = char>, sized: impl Fn(usize) -> bool) -> usize {
     let mut chars = chars.peekable();
     let mut stop = 0;
+    let mut slashed = false;
     while let Some(c) = chars.next() {
         worked();
-        if c.is_whitespace() || matches!(c, '<' | '>' | '"') || (c == ']' && chars.peek() == Some(&'(')) {
+        if c.is_whitespace() || matches!(c, '<' | '>' | '"') || (c == ']' && chars.peek() == Some(&'(')) || (c == '{' && !slashed && sized(stop)) {
             break;
         }
+        slashed = c == '\\' && !slashed;
         stop += c.len_utf8();
     }
     stop
@@ -758,14 +760,16 @@ impl<'a> Scan<'a> {
         Some((format!("<{tag}>{}</{tag}>", self.inner(start, end, self.links)), after))
     }
 
-    fn sized(&mut self, i: usize) -> Option<(String, usize)> {
+    fn size_span(&self, i: usize) -> Option<(&'static str, usize, usize)> {
         let s = self.s;
-        let size = size_head(&s[i + 1..])?;
+        let size = size_head(&s[i + 1..]).filter(|_| self.depth < DEPTH_MAX)?;
         let start = i + 1 + size.len() + 1;
         let end = at(self.line.brace.get_or_init(|| brace_spots(self.line.s)), self.base + start).filter(|end| *end < self.base + s.len())? - self.base;
-        if s[start..end].trim().is_empty() {
-            return None;
-        }
+        (!s[start..end].trim().is_empty()).then_some((size, start, end))
+    }
+
+    fn sized(&mut self, i: usize) -> Option<(String, usize)> {
+        let (size, start, end) = self.size_span(i)?;
         Some((format!("<span data-size=\"{size}\">{}</span>", self.inner_at(start, end, self.links, i)), end + 1))
     }
 
@@ -798,7 +802,10 @@ impl<'a> Scan<'a> {
     fn word_at(&mut self, i: usize) -> usize {
         match self.word.filter(|stop| i < *stop) {
             Some(stop) => stop,
-            None => *self.word.insert(i + word_stop(self.s[i..].chars())),
+            None => {
+                let stop = i + word_stop(self.s[i..].chars(), |at| self.size_span(i + at).is_some());
+                *self.word.insert(stop)
+            }
         }
     }
 
@@ -1077,10 +1084,15 @@ mod tests {
         for behind in ["](x2) and more", " and more", "<b> and more", "\"and more", ""] {
             let text = format!("{address}{behind}");
             let mut read = 0;
-            assert_eq!(word_stop(text.chars().inspect(|_| read += 1)), address.len(), "{text}");
+            assert_eq!(word_stop(text.chars().inspect(|_| read += 1), |_| false), address.len(), "{text}");
             assert!(read <= address.len() + 2, "{read} for {text}");
         }
-        assert_eq!(word_stop("a]b)é".chars()), 6);
+        let text = format!("{address}{{lg|a}}\\{{lg|{{lg|");
+        let mut read = 0;
+        assert_eq!(word_stop(text.chars().inspect(|_| read += 1), |at| at == address.len()), address.len());
+        assert_eq!(read, address.len() + 1);
+        assert_eq!(word_stop(text.chars(), |at| at > address.len()), text.len() - "{lg|".len());
+        assert_eq!(word_stop("a]b)é".chars(), |_| false), 6);
     }
 
     fn work_of(md: &str) -> usize {
@@ -1103,6 +1115,23 @@ mod tests {
                 let inner: String = unit.chars().cycle().take(letters - 4 * deep - ends.chars().count()).collect();
                 let work = work_of(&format!("{}{inner}{ends}", "{lg|".repeat(deep)));
                 assert!(work < letters * 30, "{work} for {unit} {deep} deep");
+            }
+        }
+    }
+
+    #[test]
+    fn sizes_behind_addresses_grow_only_with_the_text() {
+        let units = ["http://x{lg|.}", "http://x{lg|", "http://({2xl|a}", "http://[{lg|a]}", "{http://x{{lg|a}}", "\\{lg|http://x\\", "http://x](http://x{lg|.})"];
+        for unit in units {
+            for open in ["{lg|", "http://x/“{lg|"] {
+                for deep in [0, 4, 30] {
+                    let work = [2_500, 5_000, 10_000].map(|letters| {
+                        let inner: String = unit.chars().cycle().take(letters - deep * (open.chars().count() + 1) - 1).collect();
+                        work_of(&format!("{}{inner}a{}", open.repeat(deep), "}".repeat(deep)))
+                    });
+                    assert!(work[2] < 10_000 * 15, "{work:?} for {unit} {deep} deep in {open}");
+                    assert!(work[2] < work[0] * 8, "{work:?} for {unit} {deep} deep in {open}");
+                }
             }
         }
     }

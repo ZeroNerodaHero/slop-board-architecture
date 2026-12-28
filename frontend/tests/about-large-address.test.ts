@@ -81,3 +81,35 @@ test('a large address with braces that touches another address is saved as it wa
     assert.equal(coded(markdownToHtml(saved[0] ?? '')).replace(/<\/?a\b[^>]*>/g, ''), large(words));
   }
 });
+
+const sizes = ['xs', 'sm', 'lg', 'xl', '2xl'];
+const sizedAs = (size: string, words: string) => `<span data-size="${size}">${words}</span>`;
+
+test('a large full stop behind an address stays out of the link', () => {
+  for (const size of sizes)
+    for (const address of [`${site}ab`, `${site}a_(b)`, `${site}{id}`, `${site}?a=1`])
+      for (const sign of ['.', ',', '!', ')', '”', '. Next', `. ${link(`${site}c`, `${site}c`)}`]) {
+        const html = `<p>see ${link(address, address)}${sizedAs(size, sign)}</p>`;
+        for (const typed of [html, `<p>see ${address}${sizedAs(size, sign)}</p>`]) for (const saved of opened(typed)) assert.equal(coded(markdownToHtml(saved)), html, saved);
+      }
+});
+
+test('a size ends an address where a space would', () => {
+  const linked = (html: string) => /<a href="[^"]*">([^<]*)<\/a>/.exec(markdownToHtml(htmlToMarkdown(html)))?.[1];
+  for (const address of [`${site}ab`, `${site}ab/`, `${site}a(b`, `${site}q?a=1`, 'https://x.example'])
+    for (const signs of ['', '.', ',', ':', '?', ')', "'", '-', '/', ']', '”', '?!', ')).'])
+      for (const before of ['', '(', '(see ', '“']) {
+        const typed = `${before}${address}${signs}`;
+        for (const size of sizes) assert.equal(linked(`<p>${typed}${sizedAs(size, 'Next')}</p>`), linked(`<p>${typed} next</p>`), typed);
+      }
+});
+
+test('a size behind an address keeps its look inside other looks', () => {
+  for (const tag of ['strong', 'em', 's', 'u'])
+    for (const html of [
+      `<p><${tag}>${link(`${site}ab`, `${site}ab`)}${sizedAs('lg', '.')}</${tag}></p>`,
+      `<p>${link(`${site}ab`, `${site}ab`)}${sizedAs('lg', `<${tag}>Next</${tag}>`)}</p>`,
+      large(`${link(`${site}ab`, `${site}ab`)}${sizedAs('sm', '.')}<${tag}>Next</${tag}>`)
+    ])
+      for (const saved of opened(html)) assert.equal(markdownToHtml(saved), html, saved);
+});
