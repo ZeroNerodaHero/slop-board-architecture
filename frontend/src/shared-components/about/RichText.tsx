@@ -646,6 +646,7 @@ export function RichText({
       else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
       if (told.current) told.current.size = next.length;
       if (what !== 'step' && (told.current || ended.current.size)) ended.current[told.current?.what === 'words' ? 'add' : 'delete'](shotOf(html));
+      keepSpaces(el, html, lost.current, times.current);
     }
     if (next === last.current) return;
     if (!keepable(next)) {
@@ -730,7 +731,7 @@ export function RichText({
       inserting.current = false;
     }
     keepSizes(el);
-    noteStep(el);
+    keepSpaces(el, noteStep(el), lost.current, times.current);
     markTyped(el);
     emit();
   };
@@ -781,6 +782,7 @@ export function RichText({
     if (face === 'parts') wrapSigns(el);
     good.current = el.innerHTML;
     opened.current = good.current;
+    if (editable) keepSpaces(el, good.current, lost.current, times.current);
   }, [md, kit, editable, room, face]);
 
   useEffect(() => {
@@ -788,7 +790,6 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (joining.current) return;
-      keepSpaces(el, el.innerHTML, lost.current, times.current);
       if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
       if (!e.inputType.startsWith('history')) forgetBare(el, taken.current);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
@@ -798,8 +799,10 @@ export function RichText({
       const range = e.getTargetRanges()[0];
       const bare = range && /^delete(Soft|Hard)LineBackward$/.test(e.inputType) ? lineBack(el, range) : null;
       const back = e.inputType === 'deleteContentBackward' || bare !== null;
-      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, lost.current, back)))
+      if ((back || e.inputType === 'deleteContentForward') && e.cancelable && !composing.current && whole(() => joinLines(el, splits.current, picks.current, lost.current, back))) {
+        if (lost.current.size > 0) keepSpaces(el, el.innerHTML, lost.current, times.current);
         return e.preventDefault();
+      }
       const over = e.cancelable && !composing.current ? (bare ?? range) : undefined;
       if (!composing.current && !inserting.current)
         kept.current = over && !e.inputType.startsWith('history') ? keptSpace(el, over, lost.current, e.inputType === 'insertParagraph' && lineAt(el, over.startContainer) === lineAt(el, over.endContainer)) : null;
@@ -923,7 +926,6 @@ export function RichText({
           kept.current = null;
           if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);
           if (!history) followLines(e.currentTarget, lost.current);
-          if (!history) keepSpaces(e.currentTarget, e.currentTarget.innerHTML, lost.current, times.current);
           if (!history) {
             ahead.current = [];
             if (!composing.current && !inserting.current)

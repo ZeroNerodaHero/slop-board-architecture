@@ -870,6 +870,40 @@ if (ENGINE === 'chromium')
         });
       }
     ]);
+const putIn = (page, how, text) =>
+  page.evaluate(
+    ([where, way, words]) => {
+      const el = document.querySelector(where);
+      const init = { bubbles: true, cancelable: true };
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', words);
+      el.dispatchEvent(way === 'paste' ? new ClipboardEvent('paste', { ...init, clipboardData }) : new InputEvent('beforeinput', { ...init, inputType: 'insertFromDrop', data: words }));
+    },
+    [INK, how, text]
+  );
+const PUT = 'warm\nwet\nend';
+const NEAR_FULL = `${'word '.repeat(2000).slice(0, 10000 - 14 - ANEW[0][0].length - 4)}x\n\n`;
+for (const phone of [false, true])
+  for (const how of ['paste', 'drop'])
+    for (const [md, joined] of how === 'drop' ? [[`${NEAR_FULL}${ANEW[0][0]}`, (x) => `${NEAR_FULL}${ANEW[0][1](x)}`]] : phone ? [ANEW[0]] : ANEW)
+      for (const history of ENGINE === 'chromium' ? [[], [UNDO], [UNDO, REDO]] : [[], [UNDO, REDO]])
+        CASES.push([
+          `${phone ? 'phone' : 'desktop'}: enter, a ${how} of three lines behind it${history.map((key) => (key === UNDO ? ', undo' : ', redo')).join('')} and a break taken back keep the space in ${JSON.stringify(md.replace(NEAR_FULL, ''))}`,
+          async (browser, user) => {
+            await edit(browser, user, phone, md, async ({ page, caret }) => {
+              await caret('love');
+              await page.keyboard.press('Enter');
+              await caret('days');
+              await putIn(page, how, how === 'drop' ? `${PUT} and more` : PUT);
+              await pressAll(page, history);
+              await caret('love');
+              await pressAll(page, ['Shift+ArrowRight', 'Backspace', 'x']);
+              const line = md.startsWith('- ') ? '\n- ' : '\n\n';
+              const put = history.length === 1 ? '' : PUT.replaceAll('\n', line);
+              return joined('x').replace(/[Ss]ummer(\*?) days/, `summer$1 days${put}`);
+            });
+          }
+        ]);
 const PICKED_LINKS = [
   [`see\n[**our shop**]${LINK} now`, 'a strong', `see\n\n[**r shop**]${LINK} now`],
   [`see\n[*our shop*]${LINK} now`, 'a em', `see\n\n[*r shop*]${LINK} now`],

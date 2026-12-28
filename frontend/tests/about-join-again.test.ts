@@ -954,6 +954,30 @@ for (const md of [LOVE, 'we love summer days'])
       assert.equal(text(), glued);
     });
 
+const NEARLY = 'a'.repeat(MD_MAX - LOVE.length - 15);
+for (const how of ['paste', 'drop'])
+  for (const [what, history] of [
+    ['', () => undefined],
+    [', undo', () => undo([2, 11])],
+    [', undo and redo', () => (undo([2, 11]), redo([4, 3]))]
+  ] as [string, () => void][])
+    test(`words put in behind the new line by a ${how}${what} leave the remembered space to its line`, () => {
+      enter(`${NEARLY}\n\n${LOVE}`, 1);
+      pick([2, 0]);
+      over('insertText', [2, 0], [2, 1], 'k');
+      takeOut('deleteContentBackward', [2, 0], [2, 1]);
+      pick([2, 11]);
+      if (how === 'paste') paste(' and warm nights');
+      else press('insertFromDrop', ' and warm nights');
+      const put = text().split('summer days')[1]!;
+      assert.match(put, /^ and warm/);
+      history();
+      const rest = what === ', undo' ? '' : put;
+      assert.ok(text().endsWith(`\n\nsummer days${rest}`), text().slice(-40));
+      assert.equal(over('deleteContentBackward', [1, 7], [2, 0]), false);
+      assert.deepEqual(text().split('\n\n').slice(1), [`we **love** summer days${rest}`]);
+    });
+
 test('an undo that leaves the lines in the box forgets a space they did not have then', () => {
   open('we **love**\n\nsummer days');
   const input = (inputType: string, words: string) => {
