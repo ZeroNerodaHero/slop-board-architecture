@@ -346,14 +346,21 @@ async function lands(page, read, steps, rest = 30, end = rest, grows = 0) {
       deep.style.cssText = 'width:1px;height:1px';
       document.body.appendChild(kick);
       let wide = false;
+      let turn = 0;
+      let told = 0;
       const first = new ResizeObserver(() => (deep.style.width = wide ? '2px' : '1px'));
-      const last = new ResizeObserver(() => tops.push(row() ? row().getBoundingClientRect().top - list.getBoundingClientRect().top : null));
+      const last = new ResizeObserver(() => {
+        if (told === turn) tops.pop();
+        told = turn;
+        tops.push(row() ? row().getBoundingClientRect().top - list.getBoundingClientRect().top : null);
+      });
       first.observe(kick);
       last.observe(deep);
       const frames = async (count) => {
         for (let i = 0; i < count; i++)
           await new Promise((done) =>
             requestAnimationFrame(() => {
+              turn += 1;
               kick.style.width = (wide = !wide) ? '2px' : '1px';
               done();
             })
