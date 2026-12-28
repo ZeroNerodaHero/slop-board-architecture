@@ -7099,6 +7099,13 @@
   ],
   "removed": [
     {
+      "id": "public-group-requests-tab",
+      "name": "requests tab in a public group's settings",
+      "what": "Anyone can just join a public group, so it was nearly always empty. An ask from a banned network is at the top of the bans tab now.",
+      "date": "2026-12-27",
+      "pr": 2496
+    },
+    {
       "id": "phone-groups-search",
       "name": "search box in the groups tab of the phone home",
       "what": "The box over your groups. The search button at the top right finds groups too, your private ones as well.",
