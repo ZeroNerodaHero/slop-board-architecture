@@ -52,10 +52,10 @@ function Sheet({ up, take }: { up: boolean; take: Take }) {
 }
 const take: Take = (hook) => void (keeps = hook);
 const draw = (up: boolean) => flushSync(() => root.render(createElement(Sheet, { up, take })));
-const tell = (type: string, about: object = {}, at = now) => {
+const tell = (type: string, about: object = {}, at = now, id = SHEET) => {
   const e = Object.assign(new Event(type, { cancelable: true }), about);
   Object.defineProperty(e, 'timeStamp', { value: at });
-  Object.defineProperty(e, 'target', { value: new Box() });
+  Object.defineProperty(e, 'target', { value: Object.assign(new Box(), { id }) });
   heard.dispatchEvent(e);
   return e.defaultPrevented;
 };
@@ -133,6 +133,18 @@ test('a press made before the sheet stood does not count, however late the page 
   assert.equal(enter(pressed), true);
   down(pressed + 10);
   assert.equal(keeps('press'), true);
+});
+
+test('a tap beside the sheet as it comes does not count, in the sheet or in the room around it, a tap on ok does', () => {
+  const tapped = (id: string) => {
+    draw(false);
+    now += 5000;
+    draw(true);
+    now += SAME_PRESS_MS - 1;
+    tell('pointerdown', { clientX: 190, clientY: 90 }, now, id);
+    return keeps('press');
+  };
+  assert.deepEqual([tapped(SHEET), tapped(`${SHEET}-room`), tapped(`${SHEET}-ok`)], [true, true, false]);
 });
 
 test('a letter typed twice in a field as the sheet comes is written twice', () => {

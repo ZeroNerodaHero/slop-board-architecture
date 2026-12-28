@@ -55,6 +55,7 @@ function server() {
         return json({ error: 'the draft changed since', code: 'draft_moved', version: api.version, age: api.now() - api.at, now: api.now() }, 409);
       }
       api.save(blocks[0].md, stamp);
+      api.block = blocks[0];
       api.sent.push(api.md);
       if (!api.heard) return route.abort();
       const said = api.says();
@@ -1333,6 +1334,57 @@ const shutsBlock = (typed) => async (at) => {
   await wait(500);
   same([await page.locator('#about-editor').count(), (await seen(page)).text, await wordOf(page), api.live], [1, `start mine${typed}`, 'publish', 'start mine'], 'the editor, the block, the button and public');
 };
+const drag = async (page, { x, y, width, height }, by, held = async () => undefined) => {
+  const at = [x + width / 2, y + height / 2];
+  await page.mouse.move(...at);
+  await page.mouse.down();
+  await held();
+  await page.mouse.move(at[0] + by, at[1] + by, { steps: 8 });
+};
+const firstBlock = (page) => page.locator('#about-editor [data-block]').first();
+const HANDS = {
+  'the block picker is open': {
+    takes: async (page) => {
+      await page.locator('#about-canvas [data-cell]').first().focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#about-cell-picker').waitFor();
+    },
+    leaves: async (page) => same(await page.locator('#about-cell-picker').count(), 1, 'the picker')
+  },
+  'a block is being drawn': {
+    takes: async (page) => {
+      const r = await firstBlock(page).boundingBox();
+      await drag(page, { ...r, y: r.y + r.height, height: 80 }, 100);
+      await page.locator('#about-footprint').waitFor();
+      same(await page.locator('#about-cell-picker').count(), 0, 'pickers before the drawing ends');
+    },
+    leaves: (page) => page.locator('#about-cell-picker').waitFor()
+  },
+  'a block is being moved': {
+    takes: async (page) => drag(page, await firstBlock(page).boundingBox(), 160, () => page.locator('#about-lifted').waitFor()),
+    leaves: (_, api) => until(() => api.block.row > 1, 'the block saved in its new place')
+  },
+  'a block is being resized': {
+    takes: async (page) => {
+      await firstBlock(page).locator('[role="button"]').first().focus();
+      await drag(page, await page.locator('#about-resize-h').boundingBox(), 160);
+      await page.locator('#about-size-pill').waitFor();
+    },
+    leaves: (_, api) => until(() => api.block.h > 4, 'the block saved in its new size')
+  }
+};
+const handIn = ({ takes, leaves }) => async (at) => {
+  const { api } = at;
+  const { page, answer } = await pressThen(at, [false, '']);
+  await takes(page);
+  answer();
+  await freed(page);
+  await wait(500);
+  same([await page.locator('#about-editor').count(), await wordOf(page), api.live], [1, 'done', 'start mine'], 'the editor, the button and public');
+  await page.mouse.up();
+  await leaves(page, api);
+  same([api.live, api.published], ['start mine', ['start mine']], 'public and publishes');
+};
 const turnsThrough = async (at) => {
   const { api } = at;
   const { page, answer } = await pressThen(at, [false, '']);
@@ -1824,6 +1876,7 @@ const CASES = {
   ...(ENGINE === 'chromium' ? { 'a word being composed while a publish lands is whole': composesThrough } : {}),
   'a block changed and closed before a publish lands keeps the editor': shutsBlock(' later'),
   'a block opened and closed unchanged before a publish lands closes the editor': shutsBlock(''),
+  ...Object.fromEntries(Object.entries(HANDS).map(([name, hand]) => [`${name} when a publish lands: the editor stays`, Object.assign(handIn(hand), { views: ['computer'] })])),
   'a sentence typed on a phone turned while a publish lands is whole': Object.assign(turnsThrough, { views: ['phone'] }),
   'a publish that lands leaves the focus on the link back': Object.assign(restsElsewhere('#phone-back'), { views: ['phone'] }),
   'a publish that lands leaves the focus on the bell': Object.assign(restsElsewhere('#notifications'), { views: ['computer'] }),

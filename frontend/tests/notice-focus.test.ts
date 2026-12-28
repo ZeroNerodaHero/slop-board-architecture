@@ -27,7 +27,7 @@ class Input extends El {}
 class Area extends El {}
 class Modal extends El {}
 
-let mutated: () => void;
+let mutated: () => void = () => undefined;
 const heard = new EventTarget();
 const body = new El();
 const page = Object.assign(new EventTarget(), { body, activeElement: body as El | null });
@@ -40,10 +40,13 @@ Object.assign(globalThis, {
   HTMLTextAreaElement: Area,
   CSS: { escape: (text: string) => text },
   MutationObserver: class {
+    run: () => void;
     constructor(run: () => void) {
-      mutated = run;
+      this.run = run;
     }
-    observe = () => undefined;
+    observe = (on: unknown, { childList, subtree }: MutationObserverInit) => {
+      if (on === page && childList && subtree) mutated = this.run;
+    };
     disconnect = () => undefined;
   }
 });
@@ -139,6 +142,16 @@ test('an escape before anybody can have read the notice does not close it', () =
   pass(REST_MS - 1);
   key('Escape');
   assert.deepEqual(said, ['front']);
+});
+
+test('an escape that was answered before the notice hears it closes nothing', () => {
+  const answered = (e: Event) => e.preventDefault();
+  heard.addEventListener('keydown', answered, { capture: true });
+  stand();
+  pass(REST_MS * 2);
+  assert.deepEqual([key('Escape'), said], [{ stopped: true, went: false }, []]);
+  heard.removeEventListener('keydown', answered, { capture: true });
+  assert.deepEqual([key('Escape'), said], [{ stopped: true, went: false }, ['close']]);
 });
 
 test('the notice takes the focus once the field is left, also when the field is taken away', () => {
