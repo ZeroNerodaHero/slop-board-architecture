@@ -16,7 +16,6 @@ const LOCK_PX = 10;
 const SNAP = 0.4;
 const FLICK = 0.5;
 const DIM = 0.6;
-const STRIP = 'max(32px, 12vw)';
 const SLIDE_MS = 200;
 const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
@@ -200,7 +199,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
           drag === null && cn('transition-transform', SLIDE),
           className
         )}
-        style={{ transform: strip ? `translateX(calc(${offset}% + ${offset / 100} * ${STRIP}))` : `translateX(${offset}%)` }}
+        style={{ transform: `translateX(${offset}%)` }}
       >
         {children(shown)}
       </div>

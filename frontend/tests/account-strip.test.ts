@@ -56,7 +56,7 @@ test('the drawer itself is not see-through', () => {
 });
 
 test('a closed drawer with a strip is off the screen', () => {
-  assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(32px, 12vw\)\)\)/);
+  assert.match(draw({ strip: true, open: false }), /transform:translateX\(100%\)/);
 });
 
 test('a drawer without a strip looks as it always did', () => {

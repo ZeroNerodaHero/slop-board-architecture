@@ -37,7 +37,7 @@ const group = {
 };
 const members = ['ann', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
-const posts = Array.from({ length: 30 }, (_, i) => ({ postId: 30 - i, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${i}`, images: [], audio: null, file: null, reply: null, at: NOW - i * 1000, closed: false, sunk: false }));
+const posts = Array.from({ length: 30 }, (_, i) => ({ postId: 30 - i, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${i}`, images: [], audio: null, file: null, reply: null, at: NOW - (5.5 + i) * 3600000, closed: false, sunk: false }));
 
 function answer(p) {
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
@@ -453,12 +453,12 @@ const CASES = {
         tell('touchmove', x);
         await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         const look = getComputedStyle(shade);
-        out.push({ want: 1 - (x - 60) / wide, strength: Number(look.opacity), back: look.backgroundColor, left: shade.getBoundingClientRect().left, moves: shade.getAnimations().length });
+        out.push({ off: drawer.getBoundingClientRect().left - (innerWidth - wide + x - 60), want: 1 - (x - 60) / wide, strength: Number(look.opacity), back: look.backgroundColor, left: shade.getBoundingClientRect().left, moves: shade.getAnimations().length });
       }
       tell('touchcancel');
       return out;
     });
-    expect(read.every((f) => Math.abs(f.strength - f.want) < 0.01 && f.back === BLACK && f.left === 0 && f.moves === 0), `the shade is not with the finger: ${JSON.stringify(read)}`);
+    expect(read.every((f) => Math.abs(f.off) < 1 && Math.abs(f.strength - f.want) < 0.01 && f.back === BLACK && f.left === 0 && f.moves === 0), `the sheet and the shade are not with the finger: ${JSON.stringify(read)}`);
     const now = await settles(() => seen(page), (one) => one.strength === 1);
     expect(now.open && now.strength === 1, `the shade is at ${now.strength} after the finger left`);
   },
