@@ -1139,7 +1139,8 @@
       "how": [
         "Posts load 200 at a time, and more come as you scroll.",
         "New replies show up and removed ones go away without a reload.",
-        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply and copy."
+        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply and copy.",
+        "If loading more posts or sending a friend request fails while you type a comment, a small window says so and your cursor stays where you type."
       ],
       "also": [
         "thread view",

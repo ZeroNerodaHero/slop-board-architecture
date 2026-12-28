@@ -27,5 +27,5 @@ export function BoardError({ id, words, onClose, retry = false }: { id: string; 
   const close = () => {
     if (!(retry && gone.current)) onClose()
   }
-  return <ConfirmDialog id={id} title={words} closable alone yes={retry ? 'try again' : 'ok'} onYes={close} onNo={close} />
+  return <ConfirmDialog id={id} title={words} closable alone yes={retry ? 'try again' : 'ok'} late="typing" onYes={close} onNo={close} />
 }
