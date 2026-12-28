@@ -533,6 +533,13 @@ messages of that newer sign-in wait for it. The same sign-in still valid: the lo
 cleared. The mark goes only once the clearing is done, and the clearing looks at the mark again right before it
 clears, so a slow tab never clears what was unlocked since. Without a mark nothing waits.
 
+## `frontend/src/infra/after-slide.ts`
+
+`export function afterSlide`: says when a closing panel may be hidden: at the end of its own `transform` transition. The end of a
+transition inside the panel, or of the shade beside it, is not heard. With no such transition (reduced motion, a panel already swiped
+to the edge) that is at once. When the transition is broken off it follows the one that took its place, else it is over. If the end
+never comes (a hidden tab) it is over a second after the start. It returns the way to let go, for a panel that is opened again.
+
 ## `drawers.ts`
 
 Keeps the labels of the page under a phone's drawers, and closes its reaction picker and emote sheet when one opens. Labels are drawn into the body above every window (z 70), so without

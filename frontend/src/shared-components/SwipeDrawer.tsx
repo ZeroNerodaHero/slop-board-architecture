@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { afterSlide } from '@/infra/after-slide';
 import { drawDrawer, drawerOpens } from '@/infra/drawers';
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
@@ -17,7 +18,6 @@ const LOCK_PX = 10;
 const SNAP = 0.4;
 const FLICK = 0.5;
 const DIM = 0.6;
-const SLIDE_MS = 200;
 const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
 interface SwipeDrawerProps {
@@ -54,11 +54,11 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
   if (wasOpen !== open) {
     setWasOpen(open);
     if (open) setSliding(true);
+    else setDrag(null);
   }
   useEffect(() => {
-    if (open || !sliding) return;
-    const done = window.setTimeout(() => setSliding(false), SLIDE_MS);
-    return () => window.clearTimeout(done);
+    if (open || !sliding || !panel.current) return;
+    return afterSlide(panel.current, () => setSliding(false));
   }, [open, sliding]);
 
   useEffect(() => {
@@ -121,6 +121,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
 
     function move(e: TouchEvent) {
       const touch = e.touches[0];
+      if (!isOpen.current) start = null;
       if (!start || !touch) return;
       const dx = touch.clientX - start.x;
       const dy = touch.clientY - start.y;
@@ -142,6 +143,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     }
 
     function end() {
+      if (!isOpen.current) start = null;
       if (!start) return;
       start = null;
       if (!across) return;
