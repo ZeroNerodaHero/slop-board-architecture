@@ -10,7 +10,7 @@ Billy's rule: every piece of user-facing UI text is 8 words or fewer. That cover
 - Anything longer needs Billy's explicit approval first. Ask, don't add it.
 - The UI shows and doesn't explain. No explainer sentences under headers or controls.
 - No confirmation text after actions.
-- Keep it short and lowercase.
+- Keep it short and lowercase. A button is the bare action, no "it": "add", not "add it".
 
 Bad, an explainer under a header:
 

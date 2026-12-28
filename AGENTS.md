@@ -4,7 +4,7 @@ Read and follow every file in `.cursor/rules/`. Most important: never write code
 
 Every floating or draggable window registers with the shared window stack (`useStackedWindow`) and comes to the front on pointerdown; never hardcode a z-index for a window (`.cursor/rules/window-stacking.mdc`).
 
-User-facing UI text is 8 words or fewer, with no explainer sentences; anything longer needs Billy's OK first (`.cursor/rules/ui-copy-length.mdc`).
+User-facing UI text is 8 words or fewer, with no explainer sentences; anything longer needs Billy's OK first; a button is the bare action, no "it" (`.cursor/rules/ui-copy-length.mdc`).
 
 Every setting, button and label says what it does on its own and passes the 6-word-memory test (makes sense within 6 words; show, don't tell), with no jargon; if a label can't explain it, redesign the control, and never show one action twice on a screen (`.cursor/rules/self-explaining-labels.mdc`).
 

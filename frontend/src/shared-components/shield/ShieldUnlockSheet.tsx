@@ -280,7 +280,7 @@ function Sheet() {
                     disabled={busy}
                     onClick={() => void removeShieldPasskey(said.cred ?? '').then(() => setSaid(null))}
                   >
-                    remove it
+                    remove
                   </Button>
                 )}
               </div>
