@@ -3268,18 +3268,15 @@ CASES.push([
   'words dragged in from another page take the look of their place',
   async (browser, user) =>
     void (await edit(browser, user, false, '**one end**\n\n*two end*\n\n~~six end~~\n\nten end', async ({ page }) => {
-      const other = `${BASE}/other-page`;
-      const words = '<b>moss <i id="words" style="font: 400 30px serif; color: red; background: yellow">elk</i></b>';
-      await page.route(other, (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="margin: 20px">${words}` }));
       await page.waitForTimeout(800);
       await page.evaluate(
-        (src) =>
+        (srcdoc) =>
           new Promise((done) => {
-            const frame = Object.assign(document.createElement('iframe'), { id: 'other-page', src, onload: done });
+            const frame = Object.assign(document.createElement('iframe'), { id: 'other-page', srcdoc, onload: done });
             frame.style.cssText = 'position: fixed; left: 10px; bottom: 10px; width: 260px; height: 130px; z-index: 2147483647; border: 0; background: white';
             document.body.append(frame);
           }),
-        other
+        '<!doctype html><body style="margin: 20px"><b>moss <i id="words" style="font: 400 30px serif; color: red; background: yellow">elk</i></b>'
       );
       for (const word of ['one', 'two', 'six', 'ten']) {
         const [from, to] = await page.evaluate(
