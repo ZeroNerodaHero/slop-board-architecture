@@ -538,7 +538,7 @@ test('a touch chrome gets no container unit on screen, because one slows enter i
   assert.doesNotMatch(touch, /\dcq/);
   assert.match(others, /4\.71cqw.*12cqw/);
   assert.doesNotMatch(home.replace(others, '').replace('print:![--tabs-width:100cqw]', ''), /\dcq/);
-  assert.match(aboutSrc('AboutEditor.tsx'), /width=\{scaled \|\| \(width === 0 && window\.innerWidth < PHONE_AT\) \? DESIGN_WIDTH : undefined\}/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /width=\{scaled \? DESIGN_WIDTH : openWidth\}/);
   assert.match(aboutSrc('AboutGrid.tsx'), /cellSize\(cols, SLOW_CONTAINER_UNIT \? width : undefined\)/);
 });
 
