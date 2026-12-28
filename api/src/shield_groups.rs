@@ -679,6 +679,24 @@ pub(crate) async fn may_answer_an_ask_of(db: &PgPool, me: Uuid, them: Uuid) -> R
     .await
 }
 
+pub(crate) async fn needed_to_open(db: &PgPool, me: Uuid, admin: bool, them: Uuid, kid: &[u8]) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $1 AND (
+            EXISTS (SELECT 1 FROM group_epochs e WHERE e.group_name = m.group_name AND e.created_by = $3 AND e.creator_kid = $4)
+            OR EXISTS (SELECT 1 FROM group_key_wraps w WHERE w.group_name = m.group_name AND w.user_id = m.user_id AND w.wrapper_id = $3 AND w.wrapper_kid = $4)
+            OR EXISTS (SELECT 1 FROM sealed_lines l JOIN channels c ON c.server = l.server AND c.name = l.channel
+                       WHERE l.from_id = $3 AND l.server = m.group_name AND l.env->>'skid' = $5 AND c.kind = 'text' AND {})))",
+        groups::sees_sql("$1", "$2")
+    ))
+    .bind(me)
+    .bind(admin)
+    .bind(them)
+    .bind(kid)
+    .bind(B64U.encode(kid))
+    .fetch_one(db)
+    .await
+}
+
 #[derive(Deserialize)]
 pub(crate) struct FlipBody {
     pub(crate) shield_id: String,
@@ -2799,6 +2817,159 @@ mod tests {
                 ["asks, no keys: ", &format!("asks: {asks}"), "took it back: ", "denied: ", &format!("asks, no keepers: {unkept}"), "let in: owner keeper ban kick plain", "left: ", "asks elsewhere: elsewhere"].map(str::to_owned)
             };
             assert_eq!(got, [want("owner keeper", "owner"), want("owner keeper ban", "owner ban")].concat());
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn an_encrypted_group_opens_after_the_first_owner_has_left() {
+            async fn said(answer: Result<Response, ApiError>) -> (StatusCode, String) {
+                let res = answer.unwrap_or_else(IntoResponse::into_response);
+                let status = res.status();
+                (status, String::from_utf8(axum::body::to_bytes(res.into_body(), 4096).await.unwrap().to_vec()).unwrap())
+            }
+            async fn keep(db: &PgPool, table: &str, user: Uuid) -> [u8; 16] {
+                let kid: [u8; 16] = rand::random();
+                sqlx::query(&format!("INSERT INTO {table} (user_id, kid, x25519, ed25519, binding_sig, created_ms) VALUES ($1, $2, $3, $4, $5, 0)"))
+                    .bind(user)
+                    .bind(&kid[..])
+                    .bind(&[9u8; 32][..])
+                    .bind(&[8u8; 32][..])
+                    .bind(&[0u8; 64][..])
+                    .execute(db)
+                    .await
+                    .unwrap();
+                kid
+            }
+            async fn epoch(db: &PgPool, group: &str, by: Uuid, kid: [u8; 16]) {
+                sqlx::query("INSERT INTO group_epochs (group_name, epoch, created_by, creator_kid, commit, members_hash, reason, sig) VALUES ($1, 1, $2, $3, $4, $4, 'create', $5)")
+                    .bind(group)
+                    .bind(by)
+                    .bind(&kid[..])
+                    .bind(&[1u8; 32][..])
+                    .bind(&[2u8; 64][..])
+                    .execute(db)
+                    .await
+                    .unwrap();
+            }
+            async fn line(db: &PgPool, group: &str, channel: &str, by: Uuid, kid: [u8; 16]) {
+                sqlx::query("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, $2, $3, 1, 1, $4, $5)")
+                    .bind(group)
+                    .bind(channel)
+                    .bind(by)
+                    .bind(json!({ "skid": B64U.encode(kid) }))
+                    .bind(&rand::random::<[u8; 16]>()[..])
+                    .execute(db)
+                    .await
+                    .unwrap();
+            }
+
+            let mut a = sealed("ol").await;
+            a.s.shield = std::sync::Arc::new(crate::shield::Config::from_vars(|k| ["SHIELD_KEYS", "SHIELD_GROUPS"].contains(&k).then(|| "1".to_owned())));
+            let db = &a.watch;
+            let other = format!("{}2", a.group);
+            sqlx::query("INSERT INTO groups (name, badge, color, public, shield_id, shield_epoch) VALUES ($1, 'SEB', '#5865f2', false, $2, 1)").bind(&other).bind(Uuid::from_u128(rand::random())).execute(db).await.unwrap();
+            sqlx::query("INSERT INTO channels (server, name, hidden) VALUES ($1, 'talk', false), ($1, 'den', true), ($2, 'talk', false)").bind(&a.group).bind(&other).execute(db).await.unwrap();
+            let mut people = std::collections::BTreeMap::from([("owner", Account { id: a.keeper, name: format!("{}-k", a.group) })]);
+            for (who, home) in [("ann", &a.group), ("bob", &a.group), ("cat", &a.group), ("former", &a.group), ("lee", &a.group), ("sly", &a.group), ("sue", &a.group), ("elsewhere", &other), ("stranger", &other)] {
+                let name = format!("{}-{who}", a.group);
+                let id = row(db, &name, Some("hash")).await;
+                if who != "stranger" {
+                    sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(home).bind(id).execute(db).await.unwrap();
+                }
+                people.insert(who, Account { id, name });
+            }
+            let id = |who: &str| people[who].id;
+            let made = keep(db, "shield_key_history", id("ann")).await;
+            let unused = keep(db, "shield_key_history", id("ann")).await;
+            let now = keep(db, "shield_keys", id("ann")).await;
+            let wrote = keep(db, "shield_keys", id("sue")).await;
+            let wrote_hidden = keep(db, "shield_keys", id("sly")).await;
+            let let_in = keep(db, "shield_keys", id("lee")).await;
+            let made_elsewhere = keep(db, "shield_key_history", id("ann")).await;
+            let wrote_elsewhere = keep(db, "shield_key_history", id("sue")).await;
+            epoch(db, &a.group, id("ann"), made).await;
+            epoch(db, &other, id("ann"), made_elsewhere).await;
+            line(db, &a.group, "talk", id("sue"), wrote).await;
+            line(db, &a.group, "den", id("sly"), wrote_hidden).await;
+            line(db, &other, "talk", id("sue"), wrote_elsewhere).await;
+            sqlx::query("INSERT INTO group_key_wraps (group_name, epoch, user_id, recipient_kid, wrapper_id, wrapper_kid, epk, wrapped, sig) VALUES ($1, 1, $2, $3, $4, $5, $6, $7, $8)")
+                .bind(&a.group)
+                .bind(id("bob"))
+                .bind(&[3u8; 16][..])
+                .bind(id("lee"))
+                .bind(&let_in[..])
+                .bind(&[4u8; 32][..])
+                .bind(&[5u8; 40][..])
+                .bind(&[6u8; 64][..])
+                .execute(db)
+                .await
+                .unwrap();
+
+            let kids = [("made", made), ("wrote", wrote), ("wrote hidden", wrote_hidden), ("let in", let_in), ("unused", unused), ("now", now), ("made elsewhere", made_elsewhere), ("wrote elsewhere", wrote_elsewhere)];
+            let read = |step: &'static str| {
+                let (s, people) = (&a.s, &people);
+                async move {
+                    let mut lists = vec![format!("{step}:")];
+                    let me = |who: &str| Me(Some(people[who].clone()));
+                    for (what, kid) in kids {
+                        let mut opened = Vec::new();
+                        for who in ["owner", "bob", "cat", "former", "elsewhere", "stranger"] {
+                            let none = said(shield::key_history(State(s.clone()), me(who), Path(B64U.encode([0u8; 16]))).await).await;
+                            assert_eq!(none.0, StatusCode::NOT_FOUND);
+                            let got = said(shield::key_history(State(s.clone()), me(who), Path(B64U.encode(kid))).await).await;
+                            if got.0 == StatusCode::OK {
+                                let body: Value = serde_json::from_str(&got.1).unwrap();
+                                assert_eq!(body["kid"], B64U.encode(kid));
+                                opened.push(if body.get("name").is_some() || body.get("retired_at").is_some() { format!("{who}+") } else { who.to_owned() });
+                            } else {
+                                assert_eq!(got, none, "{step} {what} {who}");
+                            }
+                        }
+                        lists.push(format!("{what}: {}", opened.join(" ")));
+                    }
+                    let mut named = Vec::new();
+                    for who in ["owner", "bob", "cat", "former", "elsewhere", "stranger"] {
+                        for of in ["ann", "sue", "sly", "lee"] {
+                            if said(shield::keys_of(State(s.clone()), me(who), crate::Name(people[of].name.clone())).await).await.0 == StatusCode::OK {
+                                named.push(format!("{who}>{of}"));
+                            }
+                        }
+                    }
+                    lists.push(format!("by name: {}", named.join(" ")));
+                    lists
+                }
+            };
+            for who in ["former", "ann", "sue", "sly", "lee"] {
+                assert!(remove(&a.s.db, id(who), &a.group).await.unwrap().0);
+            }
+            let left = read("left").await;
+            sqlx::query("UPDATE users SET name = name || 'x' WHERE id = $1").bind(id("ann")).execute(db).await.unwrap();
+            let renamed = read("renamed").await;
+            sqlx::query("DELETE FROM users WHERE id = $1").bind(id("ann")).execute(db).await.unwrap();
+            let deleted = read("deleted").await;
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&other).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(people.values().map(|who| who.id).filter(|id| *id != a.keeper).collect::<Vec<_>>()).execute(db).await.unwrap();
+            a.drop().await;
+
+            let want = |step: &str, made: &str, made_elsewhere: &str| {
+                [
+                    &format!("{step}:"),
+                    &format!("made: {made}"),
+                    "wrote: owner bob cat",
+                    "wrote hidden: owner",
+                    "let in: bob",
+                    "unused: ",
+                    "now: ",
+                    &format!("made elsewhere: {made_elsewhere}"),
+                    "wrote elsewhere: elsewhere",
+                    "by name: ",
+                ]
+                .map(str::to_owned)
+                .to_vec()
+            };
+            assert_eq!(left, want("left", "owner bob cat", "elsewhere"));
+            assert_eq!(renamed, want("renamed", "owner bob cat", "elsewhere"));
+            assert_eq!(deleted, want("deleted", "", ""));
         }
 
         async fn share_core(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, Fail> {
