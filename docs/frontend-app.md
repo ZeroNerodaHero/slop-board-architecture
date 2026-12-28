@@ -178,7 +178,9 @@ When a sheet or drawer opens or closes on a phone, `useSheetBack` says so (`shee
 Until half a second has passed without a tap, a second tap in the same place then reaches nothing, also when the
 sheet goes while that tap is still down. Before, a double tap on an × pressed what lay behind it. A tap elsewhere, a
 key and a mouse are heard at once, a key, typed words or phone back between two taps keeps both, and two taps over
-half a second apart close two things.
+half a second apart close two things. A finger that scrolled (`pointercancel`) or let go more than 10 px away
+(`SLIP_PX`) with no click was no tap: the next tap is heard, also when that swipe opened or closed the sheet. A
+finger that slips further and still gives a click was a tap.
 
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag

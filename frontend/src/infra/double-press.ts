@@ -17,6 +17,8 @@ export class DoublePress {
   }
 }
 
+const SLIP_PX = 10;
+
 const friends = new DoublePress();
 
 type Cross = Pick<Node, 'isConnected'>;
@@ -28,6 +30,7 @@ export class RowPress {
   private cross: Cross | null = null;
   private sheets = false;
   private broken = false;
+  private swiped = false;
 
   get crossGone(): boolean {
     return this.cross !== null && !this.cross.isConnected;
@@ -42,11 +45,25 @@ export class RowPress {
     if (!goesOn) {
       this.acted = false;
       this.cross = null;
-      this.sheets = false;
     }
+    const again = goesOn && !this.swiped;
+    if (!again) this.sheets = false;
     this.broken = false;
+    this.swiped = false;
     this.last = { x, y, at, clicked: false };
-    return goesOn;
+    return again;
+  }
+
+  up(x: number, y: number) {
+    this.swiped = this.last !== null && Math.hypot(x - this.last.x, y - this.last.y) > SLIP_PX;
+  }
+
+  cancel() {
+    this.swiped = true;
+  }
+
+  tapped() {
+    this.swiped = false;
   }
 
   again(x: number, y: number, at: number, anywhere = true): boolean {
@@ -76,6 +93,7 @@ export class RowPress {
 const rows = new RowPress();
 let held = false;
 let fingerAgain = false;
+let finger = -1;
 
 const holdBack = (e: Event) => {
   const pointer = e.type.startsWith('pointer');
@@ -90,11 +108,15 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'pointerdown',
     (e) => {
+      finger = e.pointerId;
       fingerAgain = rows.down(e.clientX, e.clientY, pressTime(e)) && e.pointerType !== 'mouse';
       held = rows.crossGone || (fingerAgain && rows.sheetMoved);
     },
     { capture: true }
   );
+  window.addEventListener('pointerup', (e) => e.pointerId === finger && rows.up(e.clientX, e.clientY), { capture: true });
+  window.addEventListener('pointercancel', (e) => e.pointerId === finger && rows.cancel(), { capture: true });
+  window.addEventListener('click', (e) => e.detail > 0 && rows.tapped(), { capture: true });
   for (const type of ['keydown', 'input']) window.addEventListener(type, () => rows.breakOff(), { capture: true });
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick']) window.addEventListener(type, holdBack, { capture: true });
 }
