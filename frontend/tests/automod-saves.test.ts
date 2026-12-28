@@ -66,12 +66,13 @@ Object.assign(globalThis, {
 })
 
 type Settings = import('../src/infra/api.ts').GroupAutomodSettings
-type Save = { group: string; body: Settings; go: (ok?: boolean) => Promise<void> }
+type Save = { group: string; method: string; body: Partial<Settings>; go: (ok?: boolean) => Promise<void> }
 
 const START: Settings = { enabled: true, mode: 'block', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 5 }
 let kept: Record<string, Settings> = {}
 let saves: Save[] = []
 let slowly: Promise<void> | null = null
+let older = false
 let limits: { ms: number; end: AbortController }[] = []
 
 const ended = AbortSignal.timeout(1)
@@ -90,16 +91,19 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const group = /\/api\/groups\/(\w+)\/automod$/.exec(String(input))?.[1]
   if (!group) return reply({})
-  if (init?.method !== 'PUT') {
+  const method = init?.method ?? 'GET'
+  if (method === 'GET') {
     const now = reply(kept[group])
     await slowly
     return now
   }
-  const body = JSON.parse(String(init.body)) as Settings
+  if (method === 'PATCH' && older) return reply({}, 405)
+  const body = JSON.parse(String(init!.body)) as Partial<Settings>
   const ok = await new Promise<boolean>((done, fail) => {
     init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
     saves.push({
       group,
+      method,
       body,
       go: async (works = true) => {
         done(works)
@@ -108,8 +112,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     })
   })
   if (!ok) return reply({ error: 'server is down' }, 500)
-  kept[group] = body
-  return reply(body)
+  kept[group] = method === 'PATCH' ? { ...kept[group]!, ...body } : (body as Settings)
+  return reply(kept[group])
 }) as typeof fetch
 
 const { createElement } = await import('react')
@@ -161,10 +165,68 @@ beforeEach(async () => {
   late.length = 0
   store.set(meAtom, 'ann')
   slowly = null
+  older = false
   store.set(viewerUnsureAtom, false)
   await open('one')
 })
 afterEach(() => leave())
+
+test('a save sends only what was changed, and shows what is kept', async () => {
+  kept.one = { ...START, mode: 'censor', warns_before_ban: 7 }
+  set('automod-window', 11)
+  await settle()
+  assert.deepEqual([saves[0]!.method, saves[0]!.body], ['PATCH', { window_minutes: 11 }])
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, mode: 'censor', ban: 7, window: 11 })
+  assert.deepEqual(shown(), saved())
+})
+
+test('changes made while a save runs go out together, without the first one', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  set('automod-mode', 'censor')
+  await saves.shift()!.go()
+  assert.deepEqual(saves[0]!.body, { window_minutes: 11, mode: 'censor' })
+  await finish()
+  assert.deepEqual(saved(), { ...SAME, mode: 'censor', ban: 6, window: 11 })
+})
+
+test('an older server gets the whole settings', async () => {
+  older = true
+  set('automod-window', 11)
+  await settle()
+  assert.deepEqual([saves[0]!.method, saves[0]!.body], ['PUT', { ...START, window_minutes: 11 }])
+  await finish()
+  assert.deepEqual([saved(), shown(), error()], [{ ...SAME, window: 11 }, { ...SAME, window: 11 }, ''])
+})
+
+for (const [how, end] of [
+  ['a 500', () => saves.shift()!.go(false)],
+  [
+    'no answer',
+    async () => {
+      kept.one = { ...kept.one!, ...saves.shift()!.body }
+      limits[0]!.end.abort(ended.reason)
+      await settle()
+    }
+  ]
+] as const)
+  test(`what is shown after ${how} is sent with the next change, once`, async () => {
+    set('automod-ban', 6)
+    await settle()
+    await end()
+    assert.deepEqual(shown(), SAME)
+    set('automod-window', 11)
+    await settle()
+    assert.deepEqual(saves[0]!.body, { warns_before_ban: 5, window_minutes: 11 })
+    await finish()
+    assert.deepEqual([saved(), shown()], [{ ...SAME, window: 11 }, { ...SAME, window: 11 }])
+    set('automod-window', 12)
+    await settle()
+    assert.deepEqual(saves[0]!.body, { window_minutes: 12 })
+    await finish()
+  })
 
 test('a second change is kept when the first save arrives last', async () => {
   set('automod-ban', 6)

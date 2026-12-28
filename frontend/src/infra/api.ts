@@ -357,6 +357,18 @@ export interface RoleBody {
   cooldown: number;
 }
 
+export type RolePart = Partial<Omit<RoleBody, 'perms' | 'channels'>> & { perms?: Partial<RolePerms> };
+
+export interface SeersChange {
+  add: string[];
+  remove: string[];
+}
+
+export interface ChannelSeers {
+  roles: string[];
+  hidden?: boolean;
+}
+
 export interface GroupRoom {
   name: string;
   slug?: string;
@@ -720,6 +732,15 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   return tellingEdits(method, path, answerOf<T>(method, path, res, options));
 }
 
+async function savePart<T>(path: string, part: object, whole: object, options?: RequestOptions): Promise<T> {
+  try {
+    return await request<T>('PATCH', path, part, options);
+  } catch (err) {
+    if (statusOf(err) !== 405) throw err;
+    return request<T>('PUT', path, whole, options);
+  }
+}
+
 type Progress = ((sent: number) => void) | undefined;
 
 function uploadWithProgress<T>(
@@ -973,8 +994,8 @@ export const api = {
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
   setChannelCooldown: (server: string, channel: string, seconds: number) =>
     request<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds }),
-  setChannelRoles: (server: string, channel: string, roles: string[], uid?: string) =>
-    request<{ channel: string; roles: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid }),
+  setChannelRoles: (server: string, channel: string, roles: string[], uid?: string, change?: SeersChange) =>
+    request<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }),
   muteChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   channelPins: (server: string, channel: string) =>
     request<{ pins: PinnedLine[] }>('GET', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins`),
@@ -1024,7 +1045,7 @@ export const api = {
   groupBans: (name: string, ask: PageAsk = {}) =>
     request<Page<GroupBan>>('GET', `/api/groups/${encodeURIComponent(name)}/bans${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   createRole: (group: string, role: RoleBody) => request<GroupRole>('POST', `/api/groups/${encodeURIComponent(group)}/roles`, role),
-  saveRole: (group: string, id: string, role: RoleBody) => request<GroupRole>('PUT', `/api/groups/${encodeURIComponent(group)}/roles/${id}`, role),
+  saveRole: (group: string, id: string, part: RolePart, whole: RoleBody) => savePart<GroupRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, part, whole),
   deleteRole: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`),
   giveRole: (group: string, id: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/roles/${id}/members`, { name }),
   takeRole: (group: string, id: string, name: string) =>
@@ -1051,7 +1072,8 @@ export const api = {
   banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
-  putGroupAutomod: (group: string, settings: GroupAutomodSettings, timeoutMs?: number) => request<GroupAutomodSettings>('PUT', `/api/groups/${encodeURIComponent(group)}/automod`, settings, { timeoutMs }),
+  saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>
+    savePart<GroupAutomodSettings>(`/api/groups/${encodeURIComponent(group)}/automod`, part, whole, { timeoutMs }),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
@@ -1173,6 +1195,11 @@ export const api = {
 
 export function statusOf(err: unknown): number | undefined {
   return err instanceof ApiError ? err.status : undefined;
+}
+
+export function refusedForSure(err: unknown): boolean {
+  const status = statusOf(err) ?? 0;
+  return status >= 400 && status < 500;
 }
 
 export function messageOf(err: unknown): string {

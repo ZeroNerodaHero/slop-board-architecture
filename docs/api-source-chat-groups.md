@@ -940,6 +940,10 @@ delete, a role given, a voice channel's delete, the channels' order, the word fi
 
 `fn keeps_what_you_miss`: The 403 a role's delete and a role given share when such a channel is not seen.
 
+`async fn save_role`: What `update_role` (PUT, every field) and `change_role` (PATCH, some fields) share. The
+role is locked under `hold_keeps`, a field or power that is not in the change keeps its value of that
+moment, and the reach is checked there for the role as it was and as it becomes.
+
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
 this, since the id is what the role is known by. The same reach as making it. The channels kept
 to the role stay as they are: `channels` in the body is accepted and not read
@@ -957,10 +961,11 @@ transaction under `hold_keeps`. An `unrole` fact. 204.
 
 `async fn set_channel_roles`: `PUT /api/groups/:group/channels/:channel/roles` `{ roles: [id, …], uid? }`: who sees the channel
 (docs/groups.md), from the channel's side. The channel is kept to exactly these roles, in
-one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). A hidden channel is hidden no more, whatever the list. The channels power,
+one transaction under `hold_keeps`; an empty list is everyone's (no `channel_roles` rows). A hidden channel is hidden no more, whatever the list. With `add` or `remove` only
+those roles change, and a channel left without a role is hidden unless the form showed everyone and it was open or kept before. The channels power,
 and a member. Each role kept or let go must be within the caller's reach, as with a role's
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
-hold. → `{ channel, roles }`, and a `role` fact for each role whose channels changed, so an
+hold. → `{ channel, roles, hidden }`, and a `role` fact for each role whose channels changed, so an
 open room asks again who sees what; a `seers` fact when no role's did and the channel was hidden. 400 for the home channel (everyone's), 404 for no such channel
 or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
 uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in

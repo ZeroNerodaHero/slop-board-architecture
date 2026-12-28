@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, statusOf, type WordsPage } from '@/infra/api';
+import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
 import { meAtom, untilViewerSure } from '@/infra/atoms/auth-atoms';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
 import { isWriterChanged } from '@/infra/page-account';
@@ -56,6 +56,7 @@ interface Saves {
   me: string | null | undefined;
   kept: GroupAutomodSettings | null;
   waiting: Partial<GroupAutomodSettings>;
+  unsure: Partial<GroupAutomodSettings>;
   show: ((settings: GroupAutomodSettings, why: string) => void) | null;
 }
 
@@ -63,6 +64,10 @@ const running = new Set<Saves>();
 
 function notYetSent(waiting: Partial<GroupAutomodSettings>, sent: Partial<GroupAutomodSettings>): Partial<GroupAutomodSettings> {
   return Object.fromEntries(Object.entries(waiting).filter(([key, value]) => sent[key as keyof GroupAutomodSettings] !== value));
+}
+
+function shownFor(kept: GroupAutomodSettings, sent: Partial<GroupAutomodSettings>): Partial<GroupAutomodSettings> {
+  return Object.fromEntries(Object.keys(sent).map((key) => [key, kept[key as keyof GroupAutomodSettings]]));
 }
 
 async function save(mine: Saves, from: GroupAutomodSettings) {
@@ -74,10 +79,13 @@ async function save(mine: Saves, from: GroupAutomodSettings) {
     if (store.get(meAtom) !== mine.me) break;
     const sent = mine.waiting;
     try {
-      kept = await api.putGroupAutomod(mine.server, { ...kept, ...sent }, SAVE_WAIT_MS);
+      const part = { ...mine.unsure, ...sent };
+      kept = await api.saveGroupAutomod(mine.server, part, { ...kept, ...part }, SAVE_WAIT_MS);
       mine.kept = kept;
+      mine.unsure = {};
       mine.waiting = notYetSent(mine.waiting, sent);
     } catch (err) {
+      if (!refusedForSure(err)) mine.unsure = { ...mine.unsure, ...shownFor(kept, sent) };
       if (mine.waiting !== sent) continue;
       mine.waiting = {};
       why = whyNotSaved(err);
@@ -110,7 +118,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
 
   useEffect(() => {
     let live = true;
-    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, show: null };
+    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, unsure: {}, show: null };
     saves.current = mine;
     mine.show = (got, why) => {
       setSettings(got);

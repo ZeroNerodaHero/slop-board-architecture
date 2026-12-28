@@ -202,7 +202,15 @@ fn not_an_owner(me: &Shaper, target_is_owner: bool) -> Result<(), ApiError> {
 
 async fn role_perms<'e>(db: impl sqlx::PgExecutor<'e>, group: &str, id: uuid::Uuid) -> Result<i32, ApiError> {
     let perms: Option<i32> = sqlx::query_scalar("SELECT perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(group).fetch_optional(db).await?;
-    perms.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such role"))
+    perms.ok_or_else(no_such_role)
+}
+
+fn name_taken() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "name taken")
+}
+
+fn no_such_role() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "no such role")
 }
 
 async fn need_owner(s: &AppState, who: uuid::Uuid, group: &str) -> Result<(), ApiError> {
@@ -325,6 +333,55 @@ struct RoleIn {
     cooldown: i32,
 }
 
+#[derive(Deserialize, Default)]
+struct PermsPart {
+    appearance: Option<bool>,
+    roles: Option<bool>,
+    channels: Option<bool>,
+    kick: Option<bool>,
+    ban: Option<bool>,
+    voice: Option<bool>,
+    emotes: Option<bool>,
+    filter: Option<bool>,
+}
+
+impl PermsPart {
+    fn set_to(&self, on: bool) -> i32 {
+        let is = |power: Option<bool>| power == Some(on);
+        bits_of(is(self.appearance), is(self.roles), is(self.channels), is(self.kick), is(self.ban), is(self.voice), is(self.emotes), is(self.filter)) & ALL
+    }
+}
+
+#[derive(Deserialize)]
+struct RolePart {
+    name: Option<String>,
+    color: Option<String>,
+    #[serde(default)]
+    perms: PermsPart,
+    cooldown: Option<i32>,
+}
+
+struct RoleChange {
+    name: Option<String>,
+    color: Option<String>,
+    given: i32,
+    taken: i32,
+    cooldown: Option<i32>,
+}
+
+impl From<RoleIn> for RoleChange {
+    fn from(all: RoleIn) -> Self {
+        let given = all.perms.bits();
+        Self { name: Some(all.name), color: Some(all.color), given, taken: !given, cooldown: Some(all.cooldown) }
+    }
+}
+
+impl From<RolePart> for RoleChange {
+    fn from(part: RolePart) -> Self {
+        Self { name: part.name, color: part.color, given: part.perms.set_to(true), taken: part.perms.set_to(false), cooldown: part.cooldown }
+    }
+}
+
 const MAX_COOLDOWN_SECS: i32 = 3600;
 const MIN_TIMEOUT_SECS: i64 = 10;
 const MAX_TIMEOUT_SECS: i64 = 7 * 86400;
@@ -341,6 +398,8 @@ struct ChannelRolesIn {
     roles: Vec<uuid::Uuid>,
     #[serde(default)]
     uid: Option<String>,
+    add: Option<Vec<uuid::Uuid>>,
+    remove: Option<Vec<uuid::Uuid>>,
 }
 
 #[derive(Deserialize)]
@@ -432,7 +491,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/groups/{group}/adult/lock", axum::routing::delete(lift_adult_lock))
         .route("/api/groups/{group}/order", axum::routing::put(set_order))
         .route("/api/groups/{group}/roles", get(list_roles).post(create_role))
-        .route("/api/groups/{group}/roles/{id}", axum::routing::put(update_role).delete(delete_role))
+        .route("/api/groups/{group}/roles/{id}", axum::routing::put(update_role).patch(change_role).delete(delete_role))
         .route("/api/groups/{group}/roles/{id}/members", post(give_role))
         .route("/api/groups/{group}/roles/{id}/members/{name}", axum::routing::delete(take_role))
         .route("/api/groups/{group}/channels/{channel}/roles", axum::routing::put(set_channel_roles))
@@ -969,7 +1028,7 @@ async fn create_role(
     let channels = kept_channels(&s.db, &group, &me, who.id, &body.channels).await?;
     let mut tx = s.db.begin().await?;
     let Some(id) = add_role(&mut tx, &group, &name, &color, perms, cooldown).await? else {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
+        return Err(name_taken());
     };
     hold_channels(&mut tx, &group, &channels).await?;
     let me = shaper_in(&mut *tx, &s, who.id, &group).await?;
@@ -1020,32 +1079,6 @@ async fn add_role(
         .await?)
 }
 
-async fn set_role<'e>(
-    db: impl sqlx::PgExecutor<'e>,
-    group: &str,
-    id: uuid::Uuid,
-    name: &str,
-    color: &str,
-    perms: i32,
-    cooldown: i32,
-) -> Result<(), ApiError> {
-    let done = sqlx::query("UPDATE roles SET name = $3, color = $4, perms = $5, cooldown = $6 WHERE id = $1 AND group_name = $2")
-        .bind(id)
-        .bind(group)
-        .bind(name)
-        .bind(color)
-        .bind(perms)
-        .bind(cooldown)
-        .execute(db)
-        .await;
-    match done {
-        Ok(done) if done.rows_affected() == 0 => Err(ApiError::new(StatusCode::NOT_FOUND, "no such role")),
-        Ok(_) => Ok(()),
-        Err(e) if crate::unique_violation(&e) => Err(ApiError::new(StatusCode::CONFLICT, "name taken")),
-        Err(e) => Err(e.into()),
-    }
-}
-
 async fn update_role(
     State(s): State<AppState>,
     Path((group, id)): Path<(String, uuid::Uuid)>,
@@ -1054,30 +1087,68 @@ async fn update_role(
 ) -> ApiResult {
     let who = me.ok_or_else(login)?;
     let Json(body) = body?;
-    let group = server(&s.db, &group).await?;
-    let me = shaper(&s, who.id, &group).await?;
-    let name = role_name(&body.name)?;
-    not_the_owner_role(&s.db, &group, &name).await?;
-    let color = groups::clean_color(&body.color)?;
-    let perms = body.perms.bits();
-    let cooldown = cooldown_of(body.cooldown)?;
-    if !me.reaches(role_perms(&s.db, &group, id).await?) || !me.reaches(perms) {
+    save_role(&s, &group, id, &who, body.into()).await
+}
+
+async fn change_role(
+    State(s): State<AppState>,
+    Path((group, id)): Path<(String, uuid::Uuid)>,
+    Me(me): Me,
+    body: Result<Json<RolePart>, JsonRejection>,
+) -> ApiResult {
+    let who = me.ok_or_else(login)?;
+    let Json(body) = body?;
+    save_role(&s, &group, id, &who, body.into()).await
+}
+
+async fn save_role(s: &AppState, group: &str, id: uuid::Uuid, who: &crate::auth::Account, change: RoleChange) -> ApiResult {
+    let group = server(&s.db, group).await?;
+    shaper(s, who.id, &group).await?;
+    let name = change.name.as_deref().map(role_name).transpose()?;
+    if let Some(name) = &name {
+        not_the_owner_role(&s.db, &group, name).await?;
+    }
+    let color = change.color.as_deref().map(groups::clean_color).transpose()?;
+    let cooldown = change.cooldown.map(cooldown_of).transpose()?;
+    let mut tx = s.db.begin().await?;
+    hold_keeps(&mut tx, &group).await?;
+    let me = shaper_in(&mut *tx, s, who.id, &group).await?;
+    let was: Option<i32> = sqlx::query_scalar("SELECT perms FROM roles WHERE id = $1 AND group_name = $2 FOR NO KEY UPDATE").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
+    let was = was.ok_or_else(no_such_role)?;
+    let perms = (was & !change.taken) | change.given;
+    if !me.reaches(was) || !me.reaches(perms) {
         return Err(out_of_reach());
     }
     let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM roles WHERE group_name = $1 AND lower(name) = lower($2) AND id <> $3)")
         .bind(&group)
         .bind(&name)
         .bind(id)
-        .fetch_one(&s.db)
+        .fetch_one(&mut *tx)
         .await?;
     if taken {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
+        return Err(name_taken());
     }
-    set_role(&s.db, &group, id, &name, &color, perms, cooldown).await?;
+    let done: Result<(String, String, i32), sqlx::Error> = sqlx::query_as(
+        "UPDATE roles SET name = COALESCE($3, name), color = COALESCE($4, color), perms = $5, cooldown = COALESCE($6, cooldown)
+         WHERE id = $1 AND group_name = $2 RETURNING name, color, cooldown",
+    )
+    .bind(id)
+    .bind(&group)
+    .bind(&name)
+    .bind(&color)
+    .bind(perms)
+    .bind(cooldown)
+    .fetch_one(&mut *tx)
+    .await;
+    let (name, color, cooldown) = match done {
+        Err(e) if crate::unique_violation(&e) => return Err(name_taken()),
+        done => done?,
+    };
+    tx.commit().await?;
     let channels = crate::db_pool::follow_up(|| kept_and_seen(&s.db, id, who.id, me.admin)).await?;
     let role = role_json(id, &name, &color, perms, &channels, cooldown);
-    groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
-    crate::voice::drop_unseeing(&s, &group, None).await;
+    groups::tell(s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
+    crate::voice::drop_unseeing(s, &group, None).await;
     Ok(Json(role))
 }
 
@@ -1104,7 +1175,7 @@ async fn delete_role(State(s): State<AppState>, Path((group, id)): Path<(String,
         .fetch_optional(&mut *tx)
         .await?;
     let Some(channels_changed) = done else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such role"));
+        return Err(no_such_role());
     };
     tx.commit().await?;
     log::info!("{}: removed a role from {group}", who.name);
@@ -1153,9 +1224,12 @@ async fn set_channel_roles(
     if groups::meant(body.uid.as_deref()).is_some_and(|meant| meant != uid) {
         return Err(ApiError::new(StatusCode::CONFLICT, groups::CHANNEL_CHANGED).code(groups::CHANNEL_CHANGED_CODE));
     }
-    let mut roles = body.roles;
-    roles.sort();
-    roles.dedup();
+    let part = body.add.is_some() || body.remove.is_some();
+    let for_all = body.roles.is_empty();
+    let mut wanted = if part { body.add.unwrap_or_default() } else { body.roles };
+    wanted.sort();
+    wanted.dedup();
+    let let_go = body.remove.unwrap_or_default();
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
     let me = channel_keeper(&mut tx, &s, who.id, &group).await?;
@@ -1168,11 +1242,11 @@ async fn set_channel_roles(
     let was_hidden = there.ok_or_else(no_such_channel)?;
     let known: Vec<(uuid::Uuid, i32)> = sqlx::query_as("SELECT id, perms FROM roles WHERE group_name = $1 AND id = ANY($2)")
         .bind(&group)
-        .bind(&roles)
+        .bind(&wanted)
         .fetch_all(&mut *tx)
         .await?;
-    if known.len() != roles.len() {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such role"));
+    if known.len() != wanted.len() {
+        return Err(no_such_role());
     }
     let was: Vec<(uuid::Uuid, i32)> = sqlx::query_as(
         "SELECT cr.role_id, r.perms FROM channel_roles cr JOIN roles r ON r.id = cr.role_id WHERE cr.server = $1 AND cr.channel = $2",
@@ -1181,7 +1255,15 @@ async fn set_channel_roles(
     .bind(&channel)
     .fetch_all(&mut *tx)
     .await?;
-    let changed = changed_roles(&was.iter().map(|(id, _)| *id).collect::<Vec<_>>(), &roles);
+    let had: Vec<uuid::Uuid> = was.iter().map(|(id, _)| *id).collect();
+    let mut roles = wanted;
+    if part {
+        roles.extend(had.iter().filter(|id| !let_go.contains(id)));
+        roles.sort();
+        roles.dedup();
+    }
+    let hidden = part && roles.is_empty() && (was_hidden || !(had.is_empty() || for_all));
+    let changed = changed_roles(&had, &roles);
     let reach = known.iter().chain(was.iter()).filter(|(id, _)| changed.contains(id)).all(|(_, perms)| me.reaches(*perms));
     if !reach {
         return Err(out_of_reach());
@@ -1193,8 +1275,8 @@ async fn set_channel_roles(
         .bind(&roles)
         .execute(&mut *tx)
         .await?;
-    if was_hidden {
-        sqlx::query("UPDATE channels SET hidden = false WHERE uid = $1").bind(uid).execute(&mut *tx).await?;
+    if hidden != was_hidden {
+        sqlx::query("UPDATE channels SET hidden = $2 WHERE uid = $1").bind(uid).bind(hidden).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
@@ -1210,10 +1292,10 @@ async fn set_channel_roles(
         for (id, name, color, perms, cooldown) in roles {
             groups::tell(&s, &group, "role", role_fact(id, &name, &color, perms, cooldown, true)).await;
         }
-    } else if was_hidden {
+    } else if hidden != was_hidden {
         groups::tell(&s, &group, "seers", json!({})).await;
     }
-    Ok(Json(json!({ "channel": channel, "roles": roles })))
+    Ok(Json(json!({ "channel": channel, "roles": roles, "hidden": hidden })))
 }
 
 async fn give_role(
@@ -1235,7 +1317,7 @@ async fn give_role(
     let role: Option<(String, String, i32)> =
         sqlx::query_as("SELECT name, color, perms FROM roles WHERE id = $1 AND group_name = $2").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
     let Some((role_name, color, perms)) = role else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such role"));
+        return Err(no_such_role());
     };
     if !me.reaches(perms) {
         return Err(out_of_reach());
@@ -1420,7 +1502,7 @@ async fn rename_owner_role(State(s): State<AppState>, Path(group): Path<String>,
         .fetch_one(&s.db)
         .await?;
     if taken {
-        return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
+        return Err(name_taken());
     }
     sqlx::query("UPDATE groups SET owner_role = $2 WHERE name = $1").bind(&group).bind(&name).execute(&s.db).await?;
     log::info!("{}: the owner role of {group} is {name}", who.name);
@@ -3638,6 +3720,217 @@ mod tests {
         k.done().await;
     }
 
+    impl Keeps {
+        async fn role(&self, name: &'static str) -> (String, String, i32, i32) {
+            sqlx::query_as("SELECT name, color, perms, cooldown FROM roles WHERE id = $1").bind(self.roles[name]).fetch_one(&self.db).await.unwrap()
+        }
+
+        async fn seers(&self, channel: &str) -> (Vec<uuid::Uuid>, bool) {
+            let ids = self.all_kept().await.into_iter().filter(|(kept, _)| kept == channel).map(|(_, id)| id).collect();
+            let hidden = sqlx::query_scalar("SELECT hidden FROM channels WHERE server = $1 AND name = $2").bind(&self.group).bind(channel).fetch_one(&self.db).await.unwrap();
+            (ids, hidden)
+        }
+
+        async fn at_once(&self, asks: [(&str, &str, &str, Value); 2]) -> [StatusCode; 2] {
+            let mut hold = self.db.begin().await.unwrap();
+            hold_keeps(&mut hold, &self.group).await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+            let release = async {
+                self.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            };
+            let [a, b] = asks;
+            let (a, b, ()) = tokio::join!(self.send(a.0, a.1, a.2, a.3), self.send(b.0, b.1, b.2, b.3), release);
+            [a.0, b.0]
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_role_save_with_some_fields_leaves_the_others_as_they_are() {
+        let mut k = keeps("rsp").await;
+        let path = format!("/roles/{}", k.roles["staff"]);
+        let all = json!({ "name": "staff", "color": "#ffffff", "perms": { "kick": true, "ban": true }, "cooldown": 5 });
+        let of = |name: &str, color: &str, perms: i32, cooldown: i32| (name.to_owned(), color.to_owned(), perms, cooldown);
+        let mut wrong = Vec::new();
+        for (part, want) in [
+            (json!({}), of("staff", "#ffffff", KICK | BAN, 5)),
+            (json!({ "name": " Crew " }), of("Crew", "#ffffff", KICK | BAN, 5)),
+            (json!({ "color": "#ABCDEF" }), of("staff", "#abcdef", KICK | BAN, 5)),
+            (json!({ "cooldown": 0 }), of("staff", "#ffffff", KICK | BAN, 0)),
+            (json!({ "perms": {} }), of("staff", "#ffffff", KICK | BAN, 5)),
+            (json!({ "perms": { "kick": false } }), of("staff", "#ffffff", BAN, 5)),
+            (json!({ "perms": { "kick": true, "filter": true } }), of("staff", "#ffffff", KICK | BAN | FILTER, 5)),
+            (json!({ "perms": { "ban": false, "emotes": true }, "name": "crew", "cooldown": 60 }), of("crew", "#ffffff", KICK | EMOTES, 60)),
+        ] {
+            assert_eq!(k.send("PUT", "owner", &path, all.clone()).await.0, StatusCode::OK);
+            k.facts().await;
+            let (status, saved) = k.send("PATCH", "owner", &path, part.clone()).await;
+            let now = k.role("staff").await;
+            let facts = k.facts().await;
+            let told = &facts.first().unwrap().1["role"];
+            let same = |role: &Value| (&role["name"], &role["color"], &role["perms"], &role["cooldown"]) == (&json!(want.0), &json!(want.1), &perms_json(want.2), &json!(want.3));
+            if status != StatusCode::OK || now != want || facts.len() != 1 || !same(&saved) || !same(told) {
+                wrong.push(format!("{part}: {status} {saved}, kept {now:?}, told {facts:?}"));
+            }
+        }
+        for (part, want) in [
+            (json!({ "name": "" }), StatusCode::BAD_REQUEST),
+            (json!({ "name": "owner" }), StatusCode::BAD_REQUEST),
+            (json!({ "name": "HELPERS" }), StatusCode::CONFLICT),
+            (json!({ "color": "red" }), StatusCode::BAD_REQUEST),
+            (json!({ "cooldown": 3601 }), StatusCode::BAD_REQUEST),
+            (json!({ "perms": { "kick": "no" } }), StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let was = k.role("staff").await;
+            let (status, said) = k.send("PATCH", "owner", &path, part.clone()).await;
+            if status != want || k.role("staff").await != was {
+                wrong.push(format!("{part}: {status} {said}"));
+            }
+        }
+        let nobody = k.send("PATCH", "nobody", &path, json!({ "cooldown": 1 })).await.0;
+        let member = k.send("PATCH", "member", &path, json!({ "cooldown": 1 })).await.0;
+        let gone = k.send("PATCH", "owner", &format!("/roles/{}", uuid::Uuid::nil()), json!({ "cooldown": 1 })).await.0;
+        let mut names = Vec::new();
+        for part in [json!({ "name": "Crew" }), json!({ "cooldown": 2 }), json!({ "color": "#000000" }), json!({ "perms": { "emotes": false } }), json!({ "perms": { "ban": true } })] {
+            names.push(k.send("PATCH", "shaper", &path, part).await.0);
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((nobody, member, gone), (StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN, StatusCode::NOT_FOUND));
+        assert_eq!(names, [StatusCode::FORBIDDEN; 5], "each part goes by the rule of the whole");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_saves_of_a_role_at_once_keep_both_changes() {
+        let k = keeps("rst").await;
+        let path = format!("/roles/{}", k.roles["staff"]);
+        let all = json!({ "name": "staff", "color": "#ffffff", "perms": { "kick": true }, "cooldown": 5 });
+        let mut wrong = Vec::new();
+        for (one, other, want) in [
+            (json!({ "name": "crew" }), json!({ "perms": { "kick": false }, "cooldown": 60 }), ("crew", 0, 60)),
+            (json!({ "perms": { "ban": true } }), json!({ "perms": { "kick": false } }), ("staff", BAN, 5)),
+        ] {
+            assert_eq!(k.send("PUT", "owner", &path, all.clone()).await.0, StatusCode::OK);
+            let done = k.at_once([("PATCH", "owner", &path, one.clone()), ("PATCH", "admin", &path, other.clone())]).await;
+            let (name, _, perms, cooldown) = k.role("staff").await;
+            if done != [StatusCode::OK; 2] || (name.as_str(), perms, cooldown) != want {
+                wrong.push(format!("{one} and {other}: {done:?}, kept {name} {perms} {cooldown}"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn who_sees_a_channel_is_saved_by_what_was_added_and_taken_away() {
+        let mut k = keeps("rcp").await;
+        let [staff, helpers, shapers] = ["staff", "helpers", "shapers"].map(|name| k.roles[name]);
+        sqlx::query("UPDATE roles SET perms = perms | $2 WHERE id = $1").bind(shapers).bind(KICK).execute(&k.db).await.unwrap();
+        let sorted = |mut ids: Vec<uuid::Uuid>| {
+            ids.sort();
+            ids
+        };
+        let mut wrong = Vec::new();
+        for (who, had, was_hidden, body, status, want, hidden) in [
+            ("owner", vec![staff, helpers], false, json!({ "roles": [], "add": [], "remove": [staff] }), StatusCode::OK, vec![helpers], false),
+            ("owner", vec![helpers], false, json!({ "roles": [staff], "add": [staff], "remove": [] }), StatusCode::OK, vec![staff, helpers], false),
+            ("owner", vec![staff, helpers], false, json!({ "roles": [helpers], "add": [helpers], "remove": [staff] }), StatusCode::OK, vec![helpers], false),
+            ("owner", vec![staff], false, json!({ "roles": [], "add": [], "remove": [staff] }), StatusCode::OK, vec![], false),
+            ("owner", vec![staff], false, json!({ "roles": [helpers], "add": [], "remove": [staff] }), StatusCode::OK, vec![], true),
+            ("owner", vec![], true, json!({ "roles": [], "add": [], "remove": [staff] }), StatusCode::OK, vec![], true),
+            ("owner", vec![], true, json!({ "roles": [staff], "add": [staff], "remove": [] }), StatusCode::OK, vec![staff], false),
+            ("owner", vec![], false, json!({ "roles": [], "add": [], "remove": [uuid::Uuid::nil()] }), StatusCode::OK, vec![], false),
+            ("owner", vec![staff], false, json!({ "roles": [], "add": [uuid::Uuid::nil()], "remove": [staff] }), StatusCode::NOT_FOUND, vec![staff], false),
+            ("owner", vec![staff], false, json!({ "roles": [], "add": ["x"], "remove": [] }), StatusCode::UNPROCESSABLE_ENTITY, vec![staff], false),
+            ("owner", vec![staff, helpers], false, json!({ "roles": [] }), StatusCode::OK, vec![], false),
+            ("owner", vec![], true, json!({ "roles": [] }), StatusCode::OK, vec![], false),
+            ("keeper", vec![shapers, staff], false, json!({ "roles": [], "add": [], "remove": [staff] }), StatusCode::OK, vec![shapers], false),
+            ("keeper", vec![shapers, staff], false, json!({ "roles": [staff], "add": [], "remove": [shapers] }), StatusCode::FORBIDDEN, vec![shapers, staff], false),
+            ("keeper", vec![staff], false, json!({ "roles": [staff], "add": [shapers], "remove": [] }), StatusCode::FORBIDDEN, vec![staff], false),
+        ] {
+            sqlx::query("DELETE FROM channel_roles WHERE server = $1 AND channel = 'both'").bind(&k.group).execute(&k.db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT $1, 'both', unnest($2::uuid[])").bind(&k.group).bind(&had).execute(&k.db).await.unwrap();
+            sqlx::query("UPDATE channels SET hidden = $2 WHERE server = $1 AND name = 'both'").bind(&k.group).bind(was_hidden).execute(&k.db).await.unwrap();
+            k.facts().await;
+            let (got, said) = k.send("PUT", who, "/channels/both/roles", body.clone()).await;
+            let (ids, is_hidden) = k.seers("both").await;
+            let told = k.facts().await.len();
+            let changed = changed_roles(&had, &ids).len();
+            let answered = got != StatusCode::OK || (said["hidden"] == json!(hidden) && said["roles"] == json!(sorted(want.clone())));
+            if got != status || (sorted(ids.clone()), is_hidden) != (sorted(want), hidden) || told != changed || !answered {
+                wrong.push(format!("{who} {body} on {had:?}: {got} {said}, kept to {ids:?}, hidden {is_hidden}, {told} told"));
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_saves_of_who_sees_a_channel_at_once_keep_both_changes() {
+        let k = keeps("rcq").await;
+        let [staff, helpers, shapers] = ["staff", "helpers", "shapers"].map(|name| k.roles[name]);
+        let path = "/channels/both/roles";
+        let first = k.at_once([
+            ("PUT", "owner", path, json!({ "roles": [staff, helpers, shapers], "add": [shapers], "remove": [] })),
+            ("PUT", "admin", path, json!({ "roles": [helpers], "add": [], "remove": [staff] })),
+        ]);
+        let first = first.await;
+        let both = k.seers("both").await;
+        let then = k.at_once([
+            ("PUT", "owner", path, json!({ "roles": [helpers], "add": [], "remove": [shapers] })),
+            ("PUT", "admin", path, json!({ "roles": [shapers], "add": [], "remove": [helpers] })),
+        ]);
+        let then = then.await;
+        let none = k.seers("both").await;
+        k.done().await;
+        let mut want = vec![helpers, shapers];
+        want.sort();
+        assert_eq!((first[0], both), (StatusCode::OK, (want, false)));
+        assert_eq!((then[0], none), (StatusCode::OK, (vec![], true)), "nobody picked everyone");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_filter_save_with_some_fields_leaves_the_others_as_they_are() {
+        let k = keeps("rfp").await;
+        let start = k.send("PATCH", "owner", "/automod", json!({ "enabled": true })).await;
+        let mut want = json!({ "enabled": true, "mode": "censor", "warns_before_timeout": 3, "window_minutes": 10, "timeout_seconds": 600, "warns_before_ban": 0 });
+        let mut wrong = Vec::new();
+        if start != (StatusCode::OK, want.clone()) {
+            wrong.push(format!("the first save: {start:?}"));
+        }
+        for (field, value) in [("mode", json!("block")), ("warns_before_timeout", json!(4)), ("window_minutes", json!(20)), ("timeout_seconds", json!(60)), ("warns_before_ban", json!(7)), ("enabled", json!(false))] {
+            want[field] = value.clone();
+            let said = k.send("PATCH", "owner", "/automod", json!({ field: value })).await;
+            let kept: Value = k.ask("GET", "owner", "/automod").send().await.unwrap().json().await.unwrap();
+            if said != (StatusCode::OK, want.clone()) || kept != want {
+                wrong.push(format!("{field}: {said:?}, kept {kept}"));
+            }
+        }
+        for (field, value) in [("mode", json!("loud")), ("warns_before_timeout", json!(21)), ("window_minutes", json!(0)), ("timeout_seconds", json!(9)), ("warns_before_ban", json!(51))] {
+            let status = k.send("PATCH", "owner", "/automod", json!({ field: value })).await.0;
+            if !status.is_client_error() {
+                wrong.push(format!("{field} {value}: {status}"));
+            }
+        }
+        let member = k.send("PATCH", "member", "/automod", json!({ "enabled": true })).await.0;
+        let kept: Value = k.ask("GET", "owner", "/automod").send().await.unwrap().json().await.unwrap();
+        let done = k.at_once([("PATCH", "owner", "/automod", json!({ "enabled": true })), ("PATCH", "admin", "/automod", json!({ "mode": "censor", "warns_before_ban": 9 }))]).await;
+        let both: Value = k.ask("GET", "owner", "/automod").send().await.unwrap().json().await.unwrap();
+        let words = k.at_once([("POST", "owner", "/automod/words", json!({ "word": "ratio" })), ("POST", "admin", "/automod/words", json!({ "word": "copium" }))]).await;
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let version: i64 = sqlx::query_scalar("SELECT version FROM group_automod WHERE group_name = $1").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!((member, kept), (StatusCode::FORBIDDEN, want));
+        assert_eq!((done, &both["enabled"], &both["mode"], &both["warns_before_ban"], &both["window_minutes"]), ([StatusCode::OK; 2], &json!(true), &json!("censor"), &json!(9), &json!(20)));
+        assert_eq!((words, count, version), ([StatusCode::CREATED; 2], 2, 11));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn a_role_that_alone_keeps_a_channel_goes_by_someone_who_sees_it() {
@@ -4724,6 +5017,14 @@ mod tests {
             ("delete", LET_GO, no_power),
             ("delete", GONE, no_power),
             ("delete", LESS, past_reach),
+            ("save", LET_GO, no_power),
+            ("save", GONE, no_power),
+            ("save", LESS, past_reach),
+            ("save name", LESS, past_reach),
+            ("save name", "UPDATE roles SET perms = perms | 16 WHERE group_name = $1 AND name = 'helpers'", past_reach),
+            ("save name", "UPDATE roles SET name = 'Crew' WHERE group_name = $1 AND name = 'keepers'", (StatusCode::CONFLICT, "name taken")),
+            ("save whole", LESS, past_reach),
+            ("save whole", "UPDATE roles SET perms = perms | 16 WHERE group_name = $1 AND name = 'helpers'", past_reach),
             ("keep", LET_GO, (StatusCode::FORBIDDEN, "you can't say who sees a channel")),
             ("keep", GONE, (StatusCode::FORBIDDEN, "join the group first")),
             ("keep", LESS, past_reach),
@@ -4757,6 +5058,9 @@ mod tests {
                     "make open" => k.send("POST", "shaper", "/roles", make("open")).await,
                     "give" => k.send("POST", "shaper", &format!("/roles/{helpers}/members"), json!({ "name": member })).await,
                     "delete" => k.send("DELETE", "shaper", &format!("/roles/{helpers}"), json!({})).await,
+                    "save" => k.send("PATCH", "shaper", &format!("/roles/{helpers}"), json!({ "perms": { "kick": true } })).await,
+                    "save name" => k.send("PATCH", "shaper", &format!("/roles/{helpers}"), json!({ "name": "crew" })).await,
+                    "save whole" => k.send("PUT", "shaper", &format!("/roles/{helpers}"), json!({ "name": "crew", "color": "#ffffff", "perms": { "kick": true } })).await,
                     _ => k.send("PUT", "shaper", "/channels/staff/roles", json!({ "roles": [helpers] })).await,
                 }
             };
@@ -4931,20 +5235,17 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn renaming_a_role_onto_a_taken_name_is_a_conflict() {
-        let pool = crate::auth::tests::test_db().await;
-        let group = format!("rolename{}", std::process::id());
-        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RN', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO roles (group_name, name, color) VALUES ($1, 'mods', '#ffffff')").bind(&group).execute(&pool).await.unwrap();
-        let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'vips', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
-        let mut tx = pool.begin().await.unwrap();
-        let err = set_role(&mut *tx, &group, id, "mods", "#000000", 0, 0).await.unwrap_err();
-        assert_eq!((err.status(), err.message()), (StatusCode::CONFLICT, "name taken"));
-        drop(tx);
-        let mut tx = pool.begin().await.unwrap();
-        assert_eq!(set_role(&mut *tx, &group, uuid::Uuid::nil(), "x", "#000000", 0, 0).await.unwrap_err().status(), StatusCode::NOT_FOUND);
-        set_role(&mut *tx, &group, id, "stars", "#000000", 0, 0).await.unwrap();
-        tx.commit().await.unwrap();
-        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
+        let k = keeps("rln").await;
+        let body = |name: &str| json!({ "name": name, "color": "#000000" });
+        let staff = format!("/roles/{}", k.roles["staff"]);
+        let taken = k.send("PUT", "owner", &staff, body("Helpers")).await;
+        let kept = k.role("staff").await.0;
+        let nowhere = k.send("PUT", "owner", &format!("/roles/{}", uuid::Uuid::nil()), body("x")).await.0;
+        let moved = k.send("PUT", "owner", &staff, body("stars")).await.0;
+        let now = k.role("staff").await;
+        k.done().await;
+        assert_eq!((taken.0, taken.1["error"].as_str(), kept.as_str()), (StatusCode::CONFLICT, Some("name taken"), "staff"));
+        assert_eq!((nowhere, moved, now), (StatusCode::NOT_FOUND, StatusCode::OK, ("stars".to_owned(), "#000000".to_owned(), 0, 0)));
     }
 
     async fn owners_of(pool: &sqlx::PgPool, group: &str) -> i64 {
