@@ -9,7 +9,8 @@ const { store } = await import('../src/infra/store.ts');
 const { onePerKey } = await import('../src/infra/one-per-key.ts');
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts');
 const { roomAtom } = await import('../src/infra/atoms/room-atoms.ts');
-const { profileAvatarStatusAtom, profileForAtom, myNameAtom } = await import('../src/infra/atoms/profile-atoms.ts');
+const { profileForAtom, myNameAtom } = await import('../src/infra/atoms/profile-atoms.ts');
+const { closeLate, lateRefusalsAtom } = await import('../src/infra/atoms/profile-refusals.ts');
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts');
 const { ConfirmDialog } = await import('../src/shared-components/ConfirmDialog.tsx');
 const { LinkDialog } = await import('../src/shared-components/shield/LinkDialog.tsx');
@@ -152,7 +153,8 @@ test('the picture window lets go, and a late failure is said on the page', async
   assert.equal(closed, 1);
   await draw(null);
   await asks.find((ask) => ask.path.endsWith('/avatar/use'))!.answer(400, { error: 'no' });
-  assert.equal(store.get(profileAvatarStatusAtom), 'not saved: no');
+  assert.deepEqual(store.get(lateRefusalsAtom), { picture: 'no' });
+  closeLate('picture');
 });
 
 test('ip ban: a late yes leaves another group alone, and a late no is said', async () => {

@@ -423,6 +423,24 @@ const LANDS = {
     }
   }
 };
+const shutsSettings = async ({ tab, press, phone }) => {
+  if (phone) await press('#user-modal-close');
+  else for (let n = 0; n < 3 && (await tab.locator('#user-modal').count()); n += 1, await wait(300)) await tab.keyboard.press('Escape');
+  await tab.locator('#user-modal').waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  if (phone && (await tab.locator('[data-drawer-open]').count())) await tab.goBack();
+  await wait(500);
+};
+const LATE = { links: 'links', rename: 'username', presence: 'presence', avatar: 'picture' };
+for (const [what, save] of Object.entries(LATE))
+  LANDS[`${what}Left`] = {
+    id: `${save}-refused-dialog`,
+    lands: async (at) => {
+      const land = await LANDS[what].lands(at);
+      await shutsSettings(at);
+      return land;
+    }
+  };
 const valueOf = ({ tab }, sel) => tab.locator(sel).first().evaluate((el) => (el.value ?? el.innerText).replace(/\u200b|\n/g, '').replace(/\u00a0/g, ' '));
 
 const typesIn = (field, what, type) => async (at) => {
@@ -903,6 +921,65 @@ const closesFirst = async (at) => {
   await leave();
   await tab.locator('#profile-bio').waitFor({ state: 'detached', timeout: 3000 });
 };
+const KEPT = {
+  links: [({ tab }) => tab.locator('#socials-edit').innerText(), 'add links'],
+  rename: [({ tab }) => tab.locator('#profile-new-name').inputValue(), 'ann'],
+  presence: [({ tab }) => tab.locator('#presence-online').isChecked(), true],
+  avatar: [({ tab }) => tab.locator('#profile-avatar-open img').getAttribute('src'), '/api/users/ann/avatar?v=5']
+};
+const notices = ({ tab }) => tab.evaluate(() => [...document.querySelectorAll('dialog[open][id$="-dialog"]')].map((el) => [el.querySelector('h2').textContent, el.querySelector('[id$="-message"]')?.textContent ?? '']));
+const toldOnce = (what) => async (at) => {
+  const { id, lands } = LANDS[`${what}Left`];
+  const land = await lands(at);
+  same(await notices(at), [], 'the notices before the answer');
+  land();
+  await at.tab.locator(`#${id}`).waitFor({ timeout: 3000 });
+  await wait(300);
+  same(await notices(at), [[`${LATE[what]} not saved`, 'down for a moment']], 'the notice');
+  await at.shot(at.tab, 'told');
+  await at.press(`#${id}-ok`);
+  await at.tab.locator(`#${id}`).waitFor({ state: 'detached' });
+  await openProfile(at);
+  const [shown, kept] = KEPT[what];
+  await until(async () => (await shown(at)) === kept, `the field shows ${kept}`);
+  await wait(900);
+  same([await notices(at), await shown(at)], [[], kept], 'the notices and the field once settings is opened again');
+};
+const reopened = (what) => async (at) => {
+  const land = await LANDS[`${what}Left`].lands(at);
+  await openProfile(at);
+  land();
+  await until(async () => (await notices(at)).length > 0, 'the notice');
+  await wait(700);
+  const told = await notices(at);
+  same([told.length, told[0][1] || told[0][0]], [1, 'down for a moment'], 'the notices over settings');
+  await at.tab.keyboard.press('Enter');
+  await until(async () => (await notices(at)).length === 0, 'the notice goes');
+  await shutsSettings(at);
+  await openProfile(at);
+  await wait(500);
+  same(await notices(at), [], 'the notices once settings is opened again');
+};
+const toldAfterLogout = (what) => async (at) => {
+  const { tab, api } = at;
+  const land = await LANDS[`${what}Left`].lands(at);
+  await tab.route('**/api/logout', (route) => {
+    api.who = { id: null, name: null };
+    return route.fulfill({ status: 204 });
+  });
+  if (at.phone) await at.press('#user-drawer-open');
+  else {
+    await tab.locator('#you').focus();
+    await wait(300);
+  }
+  await wait(600);
+  await at.press('#logout');
+  await until(() => api.who.name === null, 'the log out');
+  await tab.locator('#logout').waitFor({ state: 'detached' });
+  land();
+  await wait(1500);
+  same(await notices(at), [], 'the notices once ann is gone');
+};
 const CROP_LINE = 'go - to the = sea';
 const CROP_LINK = 'example.com/go-to-the=sea';
 const PICTURE = 'held9';
@@ -1321,6 +1398,28 @@ const CASES = {
   'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
   'one escape or back closes the notice over settings, the next one settings': closesFirst,
+  'settings closed before the answer, refused links: told once, the field is what is saved': toldOnce('links'),
+  'settings closed before the answer, nobody types, refused links': atRest('linksLeft'),
+  'settings closed before the answer, typing in a private chat, refused links': typing('chat', 'linksLeft'),
+  'settings closed and opened again before the answer, refused links: told once': reopened('links'),
+  'settings closed and logged out before the answer, refused links: nobody is told': toldAfterLogout('links'),
+  'settings closed before the answer, a refused rename: told once, the field is what is saved': toldOnce('rename'),
+  'settings closed before the answer, nobody types, a refused rename': atRest('renameLeft'),
+  'settings closed before the answer, typing in a private chat, a refused rename': typing('chat', 'renameLeft'),
+  'settings closed and opened again before the answer, a refused rename: told once': reopened('rename'),
+  'settings closed and logged out before the answer, a refused rename: nobody is told': toldAfterLogout('rename'),
+  'settings closed before the answer, a refused presence: told once, the field is what is saved': toldOnce('presence'),
+  'settings closed before the answer, nobody types, a refused presence': atRest('presenceLeft'),
+  'settings closed before the answer, typing in a private chat, a refused presence': typing('chat', 'presenceLeft'),
+  'settings closed and opened again before the answer, a refused presence: told once': reopened('presence'),
+  'settings closed and logged out before the answer, a refused presence: nobody is told': toldAfterLogout('presence'),
+  'settings closed before the answer, a refused picture: told once, the field is what is saved': toldOnce('avatar'),
+  'settings closed before the answer, nobody types, a refused picture': atRest('avatarLeft'),
+  'settings closed before the answer, typing in a private chat, a refused picture': typing('chat', 'avatarLeft'),
+  'settings closed and opened again before the answer, a refused picture: told once': reopened('avatar'),
+  'settings closed and logged out before the answer, a refused picture: nobody is told': toldAfterLogout('avatar'),
+  'computer only: settings closed before the answer, typing in the friends search, a refused presence': typing('search', 'presenceLeft'),
+  'computer only: settings opened on another tab before the answer, typing a password, a refused rename': typing('window', 'renameLeft'),
   'typing in the link of a picture, its crop window comes': cropOver('link'),
   'typing in another block, the crop window of a picture comes': cropOver('text'),
   'nobody types, a crop window comes': cropAtRest,

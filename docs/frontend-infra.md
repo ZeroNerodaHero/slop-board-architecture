@@ -290,7 +290,7 @@ Presence: the word next to a name (`offline`, `online`, `dnd`) and the choice
 behind mine (`online`, `dnd`, `invisible`). The words arrive on the events socket
 (events.ts): `me` for my own, `presence` for the names the page watches. The choice goes
 out as an http PUT; its answer comes back on the socket to every tab and device, so nothing
-here guesses. Same shape as the other atom modules. See docs/status.md.
+here guesses. A refused choice goes back to the last one the server is known to have. Same shape as the other atom modules. See docs/status.md.
 
 ## `atoms/profile-atoms.ts`
 
@@ -309,6 +309,16 @@ The server trims a status and makes one space of several. That answer never goes
 (`holdMyBio`, `letGoOfMyBio`): `one `, a pause and `day` stay `one day`. The words last sent count as saved as well as the ones
 the server made of them, so a space alone starts no second save and no notice. The field shows what is saved once it is left;
 another tab or window is not leaving.
+
+## `atoms/profile-refusals.ts`
+
+Who tells a refused save of the links, the username, the presence or the picture. While the profile part of settings is up
+(`profileTabUp`) it tells it itself, from the note of that save. Once it is gone the note moves here (`tellIfTabGone`), and
+so does a refusal of links whose editor is gone (`tellLate`); the shell tells it (`ProfileNotices.tsx`), one notice for each
+kind of save, so opening settings again says nothing a second time. Leaving the account empties it. Only a save that was
+itself refused, by the account that asked, moves its note. A status picked on the profile page is told by that page, or
+here once the person has left it. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
+may work that long on one. An uploaded picture keeps the limits of `upload-limit.ts`.
 
 ## `atoms/profile-popup-atoms.ts`
 

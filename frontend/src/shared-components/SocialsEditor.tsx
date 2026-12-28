@@ -2,6 +2,8 @@ import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
+import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { tellLate } from '@/infra/atoms/profile-refusals';
 import {
   cleanSocials,
   kindOfUrl,
@@ -29,6 +31,7 @@ import { SOCIAL_ICON, SOCIAL_ICON_PX } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { OptionCard, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const SAMPLE_KINDS: readonly SocialKind[] = ['youtube', 'discord', 'x', 'github', 'web'];
@@ -153,6 +156,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
   const [focusRow, setFocusRow] = useState(-1);
   const latest = useRef(draft);
   const saving = useRef(false);
+  const here = useWindowUp();
   const [busy, setBusy] = useState(false);
   const dirty = socialsKey(draft) !== socialsKey(saved);
   const kinds = useMemo(() => draft.links.map((l) => l.kind), [draft]);
@@ -186,6 +190,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
       links.push(saved);
     }
     saving.current = true;
+    const same = sameAccount();
     setBusy(true);
     try {
       const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
@@ -194,7 +199,8 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
       if (latest.current === sent) onDone();
       else setSaved(sent);
     } catch (err) {
-      setNotice(`not saved: ${messageOf(err)}`);
+      if (here.current) setNotice(`not saved: ${messageOf(err)}`);
+      else if (same()) tellLate('links', messageOf(err));
     } finally {
       saving.current = false;
       setBusy(false);

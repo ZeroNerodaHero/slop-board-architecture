@@ -146,7 +146,7 @@ export async function setStage(stubs: [RegExp, string][], at: string, real: RegE
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: (_: string, body: string) => stage.reports.push(body) > 0 } })
   AbortSignal.timeout = (ms) => {
     const cutOff = new AbortController()
-    setTimeout(() => cutOff.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+    setTimeout(() => cutOff.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms).unref()
     return cutOff.signal
   }
   globalThis.fetch = (async (input: string, init?: RequestInit) => {

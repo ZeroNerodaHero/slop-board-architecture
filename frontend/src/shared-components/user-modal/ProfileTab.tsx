@@ -24,13 +24,16 @@ import {
   renameDaysLeftAtom,
   renameBusyAtom,
   renameMe,
-  renameStatusAtom
+  renameStatusAtom,
+  sameAccount
 } from '@/infra/atoms/auth-atoms';
 import { chars } from '@/infra/atoms/chat-atoms';
-import { type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
+import { clearPresenceNote, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
+import { profileTabUp, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
   canEditProfileAtom,
+  clearAvatarStatus,
   holdMyBio,
   identityChanged,
   keepMyBio,
@@ -197,7 +200,9 @@ function Rename({ me }: { me: string }) {
       setShort((n) => n + 1);
       return;
     }
+    const same = sameAccount();
     if (await renameMe(wanted, password)) identityChanged();
+    else if (same()) tellIfTabGone('username', renameStatusAtom);
   }
 
   async function submit(e: FormEvent) {
@@ -468,6 +473,12 @@ export function ProfileTab() {
   const presenceNote = useAtomValue(presenceChoiceNoteAtom);
   const [picking, setPicking] = useState(false);
 
+  useLayoutEffect(() => {
+    clearPresenceNote();
+    clearAvatarStatus();
+    return profileTabUp();
+  }, []);
+
   useEffect(() => {
     void loadMyProfile();
     if (me) void loadGroups();
@@ -579,7 +590,7 @@ export function ProfileTab() {
                 id={`presence-${c}`}
                 name="presence"
                 checked={c === choice}
-                onChange={() => void setPresenceChoice(name, c)}
+                onChange={() => void setPresenceChoice(name, c).then((settled) => settled || tellIfTabGone('presence', presenceChoiceNoteAtom))}
                 picture={icon}
                 label={label}
                 stacked

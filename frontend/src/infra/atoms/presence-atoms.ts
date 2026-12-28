@@ -17,6 +17,7 @@ export const PRESENCE_CHOICES: readonly PresenceChoice[] = ['online', 'dnd', 'in
 export const myPresenceAtom = atom<Presence>('offline');
 export const presenceChoiceAtom = atom<PresenceChoice>('online');
 export const presenceChoiceNoteAtom = atom('');
+let savedChoice: PresenceChoice = 'online';
 
 export const presencesAtom = atom<ReadonlyMap<string, Presence>>(new Map());
 const perName = new Map<string, Atom<Presence>>();
@@ -40,6 +41,7 @@ export function presenceChanged(name: string, presence: Presence) {
 
 export function identifiedAs(name: string | null, presence: Presence, choice: PresenceChoice) {
   store.set(myPresenceAtom, name === null ? 'offline' : presence);
+  savedChoice = choice;
   store.set(presenceChoiceAtom, choice);
 }
 
@@ -47,24 +49,26 @@ export function presenceLost() {
   store.set(myPresenceAtom, 'offline');
 }
 
-export async function setPresenceChoice(name: string, choice: PresenceChoice): Promise<void> {
+export async function setPresenceChoice(name: string, choice: PresenceChoice): Promise<boolean> {
   if (!isValidName(name)) {
     store.set(presenceChoiceNoteAtom, 'pick a name first');
-    return;
+    return false;
   }
   const same = sameAccount();
-  const before = store.get(presenceChoiceAtom);
   store.set(presenceChoiceAtom, choice);
   store.set(presenceChoiceNoteAtom, '');
   try {
     const saved = await api.setPresence(name, choice);
-    if (!same()) return;
+    if (!same()) return true;
+    savedChoice = saved.status;
     store.set(presenceChoiceAtom, saved.status);
     store.set(myPresenceAtom, saved.presence);
+    return true;
   } catch (err) {
-    if (!same()) return;
-    store.set(presenceChoiceAtom, before);
+    if (!same()) return true;
+    store.set(presenceChoiceAtom, savedChoice);
     store.set(presenceChoiceNoteAtom, `not saved: ${messageOf(err)}`);
+    return false;
   }
 }
 
@@ -72,4 +76,7 @@ export function clearPresenceNote() {
   store.set(presenceChoiceNoteAtom, '');
 }
 
-onAccountLeft(clearPresenceNote);
+onAccountLeft(() => {
+  savedChoice = 'online';
+  clearPresenceNote();
+});
