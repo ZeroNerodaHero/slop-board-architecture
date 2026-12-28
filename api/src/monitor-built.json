@@ -2690,7 +2690,7 @@
       "date": "2026-10-24",
       "how": [
         "Up to 20 text and 4 voice channels.",
-        "You can add, rename, reorder and delete them. A dragged one stays under your finger or mouse while the others make room, and the list scrolls at its edges. The last voice channel stays. Opening one does not start editing its name. Saving one sends only what you changed. A choice you take back after a save without an answer is sent.",
+        "You can add, rename, reorder and delete them. A dragged one stays under your finger or mouse while the others make room, and the list scrolls at its edges. The last voice channel stays. Opening one does not start editing its name. Saving one sends only what you changed. A choice you take back after a save without an answer is sent. With a keyboard you stay on its row after a rename, and on the next one after a delete.",
         "Owners and roles with the channels power can do it.",
         "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them, and people in it stay in it with their windows open, also when several are renamed at once or their connection was gone. What they write reaches the channel they wrote it in, or comes back to them. A message that was not sent waits in its own channel, whatever that is called by then. Someone who is just leaving gets the page they pressed. If a change fails after you closed the window, the group's page says so."
       ],

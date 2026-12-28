@@ -29,6 +29,7 @@ import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
+import { focusNowhere, KeepRowFocus } from '@/app/explore/KeepRowFocus';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { asksWithBans, NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import {
@@ -1484,7 +1485,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const home = homeChannel(channels);
   const [draft, setDraft] = useState<ChannelDraft | null>(null);
   const [adding, setAdding] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<'stay' | 'close' | null>(null);
   const [sure, setSure] = useState<Channel | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
@@ -1514,7 +1515,6 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }
 
   useLayoutEffect(() => {
-    if (!draft && openNow.current) focusQuietly(document.getElementById(`channel-open-${openNow.current.from}`));
     openNow.current = draft;
     const at = refocus.current;
     refocus.current = null;
@@ -1523,7 +1523,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }, [draft]);
 
   const channelDirty = !!open && !!draftItem && (cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
-  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
+  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving !== null, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
     setAdding(true);
@@ -1554,7 +1554,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         throw err;
       }
     };
-    setSaving(true);
+    setSaving(stay ? 'stay' : 'close');
     try {
       await run(async () => {
         const seers = orders ? seersOwed(open, room, item) : null;
@@ -1588,7 +1588,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         setDraft((now) => (stay && now ? { ...now, from: clean, name: now.name === open.name ? clean : now.name } : null));
       });
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   }
 
@@ -1597,6 +1597,11 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     await persist(false);
   }
 
+  const keyOf = (name: string) => byName.get(name)?.uid ?? name;
+  const focusRows = (add: string, names: string[]) => [
+    { key: add, ids: [add] },
+    ...names.map((name) => ({ key: keyOf(name), ids: [`channel-open-${name}`, `channel-drag-${name}`] }))
+  ];
   const sureVoice = sure !== null && isVoice(sure);
 
   async function remove({ name, uid }: Channel) {
@@ -1782,7 +1787,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
                 </Button>
-                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving}>
+                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving !== null}>
                   save
                 </Button>
               </div>
@@ -1907,6 +1912,11 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           />
         )}
       </Section>
+      <KeepRowFocus
+        lists={[focusRows('manage-channel-add', textNames), focusRows('manage-voice-add', voiceNames)]}
+        open={open && keyOf(open.from)}
+        hold={saving === 'stay' || sure !== null}
+      />
     </div>
   );
 }
@@ -1971,7 +1981,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     if (editing) return;
     const from = drillOut(head?.closest<HTMLElement>('[role="tabpanel"]') ?? null, drilled.current);
     drilled.current = null;
-    if (from) document.getElementById(from)?.focus({ preventScroll: true });
+    if (from && focusNowhere()) focusQuietly(document.getElementById(from));
   }, [editing, head]);
 
   async function add() {
@@ -2057,6 +2067,19 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     }
   }
 
+  const keeper = (
+    <KeepRowFocus
+      key="focus"
+      lists={[
+        [
+          { key: 'role-add', ids: ['role-add'] },
+          { key: 'owner', ids: ['role-row-owner'] },
+          ...room.roles.map((role) => ({ key: role.id, ids: [`role-row-${role.id}`] }))
+        ]
+      ]}
+      open={ownerDraft !== null ? 'owner' : open && (!open.fresh || full) ? open.id : null}
+    />
+  );
   const slot = (node: ReactNode) =>
     head
       ? createPortal(
@@ -2135,6 +2158,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           </div>
           {footer('owner-role-cancel', 'owner-role-save', !!ownerDraft.trim())}
         </form>
+        {keeper}
       </>
     );
   }
@@ -2274,83 +2298,87 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           </div>
           {footer('role-cancel', 'role-save', !!open.name.trim() && mayWrite)}
         </form>
+        {keeper}
       </>
     );
   }
 
   return (
-    <Section title="roles" count={`${room.roles.length} / ${ROLE_CAP}`}>
-      <ul id="group-roles" className="flex flex-col gap-1">
-        <li data-role={ownerRole} data-owner className="rounded-card border border-primaryStroke">
-          {room.owner ? (
-            <button
-              id="role-row-owner"
-              type="button"
-              className={ROLE_ROW}
-              onClick={() => {
-                drill('role-row-owner');
-                setDraft(null);
-                setOwnerDraft(ownerRole);
-              }}
-            >
-              <OwnerRowBody name={ownerRole} />
-              <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
-            </button>
-          ) : (
-            <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>
-              <OwnerRowBody name={ownerRole} />
-            </span>
-          )}
-        </li>
-        {room.roles.map((role) => {
-          const within = reaches(room, role.perms);
-          const body = (
-            <>
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
-                <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-                <span className="truncate">{role.name}</span>
+    <>
+      <Section title="roles" count={`${room.roles.length} / ${ROLE_CAP}`}>
+        <ul id="group-roles" className="flex flex-col gap-1">
+          <li data-role={ownerRole} data-owner className="rounded-card border border-primaryStroke">
+            {room.owner ? (
+              <button
+                id="role-row-owner"
+                type="button"
+                className={ROLE_ROW}
+                onClick={() => {
+                  drill('role-row-owner');
+                  setDraft(null);
+                  setOwnerDraft(ownerRole);
+                }}
+              >
+                <OwnerRowBody name={ownerRole} />
+                <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
+              </button>
+            ) : (
+              <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>
+                <OwnerRowBody name={ownerRole} />
               </span>
-              <PowerIcons perms={role.perms} />
-            </>
-          );
-          return (
-            <li key={role.id} data-role={role.name} data-reach={within || undefined} className="rounded-card border border-primaryStroke">
-              {within ? (
-                <button
-                  id={`role-row-${role.id}`}
-                  type="button"
-                  className={ROLE_ROW}
-                  onClick={() => {
-                    drill(`role-row-${role.id}`);
-                    setOwnerDraft(null);
-                    setDraft({
-                      id: role.id,
-                      name: role.name,
-                      color: role.color,
-                      perms: role.perms,
-                      cooldown: role.cooldown ?? 0
-                    });
-                  }}
-                >
-                  {body}
-                  <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
-                </button>
-              ) : (
-                <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>{body}</span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {full ? (
-        <p className="text-textTertiary">{ROLE_CAP} roles is the cap. delete one to add another.</p>
-      ) : (
-        <Button id="role-add" size="sm" className="w-full gap-1.5 py-2 text-primaryBlue" disabled={adding} onClick={() => void add()}>
-          <RiAddLine aria-hidden size={16} />
-          add role
-        </Button>
-      )}
-    </Section>
+            )}
+          </li>
+          {room.roles.map((role) => {
+            const within = reaches(room, role.perms);
+            const body = (
+              <>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
+                  <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
+                  <span className="truncate">{role.name}</span>
+                </span>
+                <PowerIcons perms={role.perms} />
+              </>
+            );
+            return (
+              <li key={role.id} data-role={role.name} data-reach={within || undefined} className="rounded-card border border-primaryStroke">
+                {within ? (
+                  <button
+                    id={`role-row-${role.id}`}
+                    type="button"
+                    className={ROLE_ROW}
+                    onClick={() => {
+                      drill(`role-row-${role.id}`);
+                      setOwnerDraft(null);
+                      setDraft({
+                        id: role.id,
+                        name: role.name,
+                        color: role.color,
+                        perms: role.perms,
+                        cooldown: role.cooldown ?? 0
+                      });
+                    }}
+                  >
+                    {body}
+                    <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
+                  </button>
+                ) : (
+                  <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>{body}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        {full ? (
+          <p className="text-textTertiary">{ROLE_CAP} roles is the cap. delete one to add another.</p>
+        ) : (
+          <Button id="role-add" size="sm" className="w-full gap-1.5 py-2 text-primaryBlue" disabled={adding} onClick={() => void add()}>
+            <RiAddLine aria-hidden size={16} />
+            add role
+          </Button>
+        )}
+      </Section>
+      {keeper}
+    </>
   );
 }
 
