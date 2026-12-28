@@ -71,6 +71,15 @@ async function open(browser, { me = 'ann', path = '/groups/club', width = 390, t
 }
 
 const opened = (page) => page.evaluate(() => [...document.querySelectorAll('[data-drawer-open]')].map((el) => el.querySelector('[role=dialog]').id).join(' '));
+const landed = async (page, why) => {
+  const moving = () =>
+    page.evaluate(async () => {
+      for (let i = 0; i < 2; i += 1) await new Promise(requestAnimationFrame);
+      return document.getAnimations().some(({ effect, playState }) => playState !== 'finished' && effect?.target?.matches?.('[data-drawer], [data-drawer] > *'));
+    });
+  for (const end = Date.now() + 8000; Date.now() < end; ) if (!(await moving())) return;
+  throw new Error(`${why}: a drawer never stops moving`);
+};
 const settles = async (page, want, why) => {
   let now;
   for (let i = 0; i < 40; i += 1) {
@@ -79,8 +88,48 @@ const settles = async (page, want, why) => {
     await wait(50);
   }
   await wait(250);
+  await landed(page, why);
   now = await opened(page);
   expect(now === want, `${why}: "${now}" is open, not "${want}"`);
+};
+const SLIDE_MS = 200;
+const watchSlide = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector('#group-drawer');
+    const root = el.closest('[data-drawer]');
+    const seen = { frames: [], ran: 0, ended: 0, closed: null, hidden: null };
+    const stop = new AbortController();
+    const left = () => el.getBoundingClientRect().left;
+    for (const [type, count] of [['transitionrun', 'ran'], ['transitionend', 'ended']])
+      el.addEventListener(type, (e) => (seen[count] += e.target === el && e.propertyName === 'transform' ? 1 : 0), { signal: stop.signal });
+    const marks = new MutationObserver(() => {
+      if (!root.hasAttribute('data-drawer-open')) seen.closed ??= performance.now();
+      if (getComputedStyle(root).visibility === 'hidden') seen.hidden ??= performance.now();
+    });
+    marks.observe(root, { attributes: true });
+    let frame;
+    const step = () => {
+      const run = el.getAnimations().find((one) => one.transitionProperty === 'transform');
+      if (getComputedStyle(el).visibility !== 'hidden') seen.frames.push([left(), run ? run.currentTime / run.effect.getTiming().duration : null]);
+      frame = requestAnimationFrame(step);
+    };
+    step();
+    window.slideSeen = () => {
+      stop.abort();
+      marks.disconnect();
+      cancelAnimationFrame(frame);
+      return { ...seen, end: left() };
+    };
+    return left();
+  });
+const slide = (page) => page.evaluate(() => window.slideSeen());
+const slides = ({ frames, ran, ended, end }, from, to, way) => {
+  const what = `${way}: ${JSON.stringify({ from, to, end, ran, ended, frames })}`;
+  const on = to > from ? 1 : -1;
+  expect(end === to, `it does not land, ${what}`);
+  expect(ran === 1 && ended === 1, `it does not slide once, ${what}`);
+  expect(frames.every(([x], i) => (x - (i ? frames[i - 1][0] : from)) * on >= -0.5 && (to - x) * on >= -0.5), `it goes another way, ${what}`);
+  expect(frames.every(([x, time]) => time === null || time < 0.1 || time > 0.6 || (Math.abs(x - from) > 1 && Math.abs(x - to) > 1)), `it jumps, ${what}`);
 };
 const layers = { group: ['#group-drawer-open', 'group-drawer'], you: ['#user-drawer-open', 'user-drawer'] };
 
@@ -208,22 +257,11 @@ const TESTS = {
   ),
   'the drawer slides in from the left and out to the left': async (start) => {
     const page = await start({ still: false });
-    const look = () =>
-      page.evaluate(() => {
-        window.track = [];
-        const step = () => {
-          const el = document.querySelector('#group-drawer');
-          if (getComputedStyle(el).visibility !== 'hidden') window.track.push(el.getBoundingClientRect().left);
-          window.frame = requestAnimationFrame(step);
-        };
-        step();
-      });
-    const track = () => page.evaluate(() => (cancelAnimationFrame(window.frame), window.track));
-    await look();
+    const starts = await watchSlide(page);
+    expect(starts <= -350, `closed it stands at ${starts}`);
     await page.locator('#group-drawer-open').tap();
     await settles(page, 'group-drawer', 'after the press');
-    const into = await track();
-    expect(into[0] < -100 && Math.abs(into.at(-1)) < 0.5 && into.every((x, i) => !i || x >= into[i - 1] - 0.5), `in: ${into}`);
+    slides(await slide(page), starts, 0, 'in');
     const now = await page.evaluate(() => {
       const el = document.querySelector('#group-drawer');
       const r = el.getBoundingClientRect();
@@ -231,11 +269,12 @@ const TESTS = {
     });
     expect(now.left === 0 && Math.abs(now.right - 351) < 0.6 && now.line === '1px' && now.other === '0px', JSON.stringify(now));
     for (const word of ['general', 'lounge', 'fo3', 'pal1']) expect(now.words.includes(word), `no ${word} in the drawer`);
-    await look();
+    await watchSlide(page);
     await page.keyboard.press('Escape');
     await settles(page, '', 'after escape');
-    const out = await track();
-    expect(out.length > 1 && out.at(-1) < -100 && out.every((x, i) => !i || x <= out[i - 1] + 0.5), `out: ${out}`);
+    const out = await slide(page);
+    slides(out, 0, starts, 'out');
+    expect(out.hidden - out.closed >= SLIDE_MS - 1, `out: gone after ${out.hidden - out.closed} ms`);
   },
   ...Object.fromEntries(
     Object.keys(CLOSES).map((how) => [
