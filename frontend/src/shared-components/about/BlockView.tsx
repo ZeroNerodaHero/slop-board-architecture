@@ -14,6 +14,8 @@ import {
   inkOn,
   isVideo,
   markdownToHtml,
+  PAD_DEFAULT,
+  padOf,
   type TextFit,
   textFit,
   todayIndex
@@ -75,6 +77,9 @@ const ALIGN: Record<AboutBlock['align'], string> = { left: 'text-left', center: 
 const JUSTIFY: Record<AboutBlock['align'], string> = { left: 'justify-start', center: 'justify-center', right: 'justify-end' };
 const CARD = 'rounded-card border border-primaryStroke bg-backgroundSecondary';
 const TITLE = 'text-sm font-bold text-textPrimary';
+
+const NEVER_SMALLER = 99;
+const sideRoom = (px: number) => ({ '--side': `${px}px` }) as CSSProperties;
 
 function shortLink(href: string): string {
   try {
@@ -169,12 +174,14 @@ function Shell({
   className?: string;
 }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
-  const style: CSSProperties =
+  const room = sideRoom(b.fill === 'none' ? 4 : fit ? padOf(b.pad) : PAD_DEFAULT);
+  const back: CSSProperties =
     b.fill === 'accent'
       ? { backgroundImage: blendBg(b) }
       : b.fill === 'image' && b.bg > 0
         ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.55)), url("${fileSrc(name, b.bg)}")` }
         : {};
+  const style = { ...room, ...back };
   return (
     <div
       style={{ ...style, ...fit?.style, ...paint.style }}
@@ -480,7 +487,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const label = b.label ?? '';
   return (
     <div
-      style={paint.style}
+      style={{ ...sideRoom(b.fill === 'none' ? 0 : PAD_DEFAULT), ...paint.style }}
       className={cn(
         'flex h-full min-w-0 flex-col overflow-hidden [[data-fitting]_&]:overflow-visible',
         FONT[b.font],
@@ -769,7 +776,7 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
   return (
     <Shell b={b} name={name}>
       <figure className="flex flex-col gap-1.5">
-        <blockquote className="border-l-2 border-primaryBlue pl-3">
+        <blockquote className="border-l-2 border-primaryBlue pl-3" style={sideRoom(NEVER_SMALLER)}>
           <HtmlView html={html} className="text-base italic text-textPrimary" />
         </blockquote>
         {b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {signPieces(b.sub)}</figcaption>}

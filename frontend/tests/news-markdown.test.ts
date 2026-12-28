@@ -67,7 +67,7 @@ test('a bare news address keeps a closing sign that an about page leaves out', (
 })
 
 test('about pages keep their own marks', () => {
-  assert.equal(markdownToHtml('3. a'), '<ol><li>a</li></ol>')
+  assert.equal(markdownToHtml('3. a'), '<ol start="3"><li>a</li></ol>')
   assert.equal(markdownToHtml('`x` [here](/board/tech)'), '<p>`x` here</p>')
 })
 

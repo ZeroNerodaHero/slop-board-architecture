@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { escapeAll, LINK_MAX } from '../src/infra/markdown.ts';
-import { MD_MAX, SUB_MAX, TITLE_MAX, capText, htmlToMarkdown, markdownToHtml } from '../src/infra/about-blocks.ts';
+import { MD_MAX, SUB_MAX, TITLE_MAX, boldHeadsHtml, capText, htmlToMarkdown, markdownToHtml } from '../src/infra/about-blocks.ts';
 
 const SAMPLES = [
   "### hi i'm wolf\n\nvtuber rigger, late night\n**just chatting** and *cozy*",
@@ -20,6 +20,26 @@ test('markdown survives a trip through the editor html', () => {
     assert.equal(markdownToHtml(back), markdownToHtml(md), md);
     assert.equal(htmlToMarkdown(markdownToHtml(back)), back, md);
   }
+});
+
+test('numbered lines keep their numbers when a box is opened and saved again', () => {
+  const typed = '1. wake up\n\n2. eat\n\n3. sleep';
+  assert.equal(htmlToMarkdown('<p>1. wake up</p><p>2. eat</p><p>3. sleep</p>'), typed);
+  for (const md of [typed, '3. bronze\n\n2. silver\n\n1. gold', 'my rules\n\n7. no spam', '4. a\n5. b', '0. a', '999. a'])
+    for (const html of [markdownToHtml(md), boldHeadsHtml(md)]) assert.equal(htmlToMarkdown(html), md);
+  assert.equal(htmlToMarkdown(boldHeadsHtml('1. a\n1. b\n1. c')), '1. a\n2. b\n3. c');
+  assert.equal(htmlToMarkdown(boldHeadsHtml('3) x')), '3. x');
+});
+
+test('a list that counts past the last number stays one list', () => {
+  const md = htmlToMarkdown('<ol start="998"><li>a</li><li>b</li><li>c</li><li>d</li></ol>');
+  assert.equal(md, '998. a\n999. b\n999. c\n999. d');
+  assert.equal(markdownToHtml(md), '<ol start="998"><li>a</li><li>b</li><li>c</li><li>d</li></ol>');
+});
+
+test('a list begins only at a number of three digits or less', () => {
+  for (const start of ['', '-3', '1000', '2.5', '1e2', ' 2', 'x', '٣']) assert.equal(htmlToMarkdown(`<ol start="${start}"><li>a</li></ol>`), '1. a', start);
+  assert.equal(htmlToMarkdown('<ol data-start="4"><li>a</li></ol><ul start="4"><li>b</li></ul>'), '1. a\n\n- b');
 });
 
 test('contenteditable html turns into the same markdown', () => {

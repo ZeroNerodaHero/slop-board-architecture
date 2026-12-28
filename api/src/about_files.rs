@@ -558,6 +558,9 @@ fn eat_tag(s: &str, out: &mut String, stack: &mut Vec<&'static str>, spans: &mut
     }
     out.push('<');
     out.push_str(tag);
+    if let Some(from) = attr_of(attrs, "start").and_then(|raw| list_start(&raw)).filter(|from| tag == "ol" && *from != 1) {
+        out.push_str(&format!(" start=\"{from}\""));
+    }
     out.push('>');
     stack.push(tag);
     consumed
@@ -623,6 +626,11 @@ pub(crate) const SPAN_MAX: usize = 200;
 fn size_of(attrs: &str) -> Option<&'static str> {
     let raw = attr_of(attrs, "data-size")?;
     SIZES.iter().copied().find(|size| raw == *size)
+}
+
+pub(crate) fn list_start(digits: &str) -> Option<u16> {
+    let known = (1..=3).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit());
+    digits.parse().ok().filter(|_| known)
 }
 
 fn href_of(attrs: &str) -> Option<String> {
@@ -758,6 +766,20 @@ mod tests {
 
     fn sanitize_html(raw: &str) -> String {
         sanitized(raw).html
+    }
+
+    #[test]
+    fn a_list_begins_only_at_a_number_of_three_digits_or_less() {
+        for start in ["0", "2", "42", "999"] {
+            let list = format!("<ol start=\"{start}\"><li>a</li></ol>");
+            assert_eq!(sanitize_html(&list), list);
+        }
+        for start in ["", "1", "01", "-3", "+3", "1000", "2.5", " 2", "x", "2 onclick=x", "\u{663}"] {
+            assert_eq!(sanitize_html(&format!("<ol start=\"{start}\" onclick=\"x\"><li>a</li></ol>")), "<ol><li>a</li></ol>", "{start}");
+        }
+        assert_eq!(sanitize_html("<ul start=\"2\"><li>a</li></ul><p start=\"2\">b</p>"), "<ul><li>a</li></ul><p>b</p>");
+        let cut = cut_to("<ol start=\"12\"><li>one two</li></ol>".to_owned(), 33);
+        assert_eq!((cut.html.as_str(), cut.cut), ("<ol start=\"12\"><li>one…</li></ol>", true));
     }
 
     #[test]

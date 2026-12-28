@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
-import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -879,7 +879,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; kids: HNode[]; worn?: readonly string[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; from?: number; kids: HNode[]; worn?: readonly string[] };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -976,6 +976,7 @@ function parseHtml(html: string): HNode[] {
       href: decodeEntities(href?.[1] ?? href?.[2] ?? href?.[3] ?? ''),
       size: textSize(size?.[1] ?? size?.[2] ?? size?.[3]),
       head: Number(head?.[1] ?? -1),
+      from: tag === 'ol' ? listStart(/(?:^|\s)start="([^"]*)"/i.exec(m[3] ?? '')?.[1]) : undefined,
       kids: []
     };
     top.kids.push(inStyle(el, m[3] ?? '', stack));
@@ -1634,7 +1635,7 @@ export function openedHtml(html: string): string {
   return marked.replaceAll(`<a href="${OWN_WORDS}`, (tag) => (moved[next++] ? `<a href="${HELD_WORDS}` : tag));
 }
 
-type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
+type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[]; from?: number };
 
 function linesOf(s: string): string[] {
   return s
@@ -1680,7 +1681,7 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
     if (n.tag === 'ul' || n.tag === 'ol') {
       const lines = n.kids.flatMap((k) => (typeof k !== 'string' && k.tag === 'li' ? [writtenLine(linesOf(markedMd(k.kids, false, 'mark')).join(' '))] : linesOf(markedMd([k], false, 'mark')).map(writtenLine)));
       const items = lines.filter(Boolean);
-      if (items.length) out.push({ kind: n.tag, lines: items });
+      if (items.length) out.push({ kind: n.tag, lines: items, from: n.from });
     } else if (/^h[1-6]$/.test(n.tag)) {
       const text = writtenLine(linesOf(markedMd(n.kids, false, 'mark')).join(' '));
       if (text) out.push({ kind: Number(n.tag[1]) <= 2 ? 'h2' : 'h3', lines: [text] });
@@ -1706,7 +1707,7 @@ export function htmlToMarkdown(html: string): string {
       if (b.kind === 'h2') return `## ${b.lines[0]}`;
       if (b.kind === 'h3') return `### ${b.lines[0]}`;
       if (b.kind === 'ul') return b.lines.map((l) => `- ${l}`).join('\n');
-      if (b.kind === 'ol') return b.lines.map((l, i) => `${i + 1}. ${l}`).join('\n');
+      if (b.kind === 'ol') return b.lines.map((l, i) => `${Math.min(LIST_MOST, (b.from ?? 1) + i)}. ${l}`).join('\n');
       if (b.kind === 'quote') return b.lines.map((l) => `> ${l}`).join('\n');
       return b.lines.join('\n');
     })
