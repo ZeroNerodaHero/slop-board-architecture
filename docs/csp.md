@@ -41,7 +41,7 @@ The three inline scripts that used to sit in `frontend/index.html` are now `fron
 
 ## Reports
 
-`POST /api/csp-report` (`api/src/csp_report.rs`) takes `application/csp-report` (one report) or `application/reports+json` (a batch, only `csp-violation` entries read), at most 8 KB, rate tier `REPORT` like `/api/errors`. It logs one line per (directive, blocked origin, document path) at most once a minute:
+`POST /api/csp-report` (`api/src/csp_report.rs`) takes `application/csp-report` (one report) or `application/reports+json` (a batch, only `csp-violation` entries read). Safari sends one entry of such a batch on its own, as `application/csp-report`; that is read as a batch of one, whatever the content type. At most 8 KB, rate tier `REPORT` like `/api/errors`. It logs one line per (directive, blocked origin, document path) at most once a minute:
 
 ```
 csp report report script-src-elem blocked inline on /groups/abc
