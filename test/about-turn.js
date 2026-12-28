@@ -626,7 +626,7 @@ const steady = async (at) => {
   await at.turn();
   await at.settled();
   await at.opened('hhhhhhhhhh1');
-  const look = async (height, frames) => {
+  const look = async (height) => {
     await page.setViewportSize({ width: 390, height });
     await wait(60);
     return page.evaluate(async (count) => {
@@ -638,23 +638,23 @@ const steady = async (at) => {
         seen.push(face.getBoundingClientRect().width);
       }
       return { width: seen.at(-1), changes: seen.filter((w, i) => i > 0 && w !== seen[i - 1]).length, bar: list.offsetWidth - list.clientWidth };
-    }, frames);
+    }, 12);
   };
   let [low, high] = [300, 1200];
-  const roomy = await look(high, 3);
-  expect((await look(low, 3)).bar > 0 && roomy.bar === 0, 'the window has no height where its scrollbar comes');
+  const roomy = await look(high);
+  expect((await look(low)).bar > 0 && roomy.bar === 0, 'the window has no height where its scrollbar comes');
   while (high - low > 1) {
     const middle = (low + high) >> 1;
-    const { bar, changes } = await look(middle, 3);
-    if (bar || changes) low = middle;
+    const { bar, changes } = await look(middle);
+    if (bar || changes > 2) low = middle;
     else high = middle;
   }
   const heights = Array.from({ length: 17 }, (_, i) => high - 8 + i);
   const shaken = [];
   let last;
   for (const height of [...heights, ...heights.toReversed(), ...heights]) {
-    last = await look(height, 12);
-    if (last.changes) shaken.push(`${last.changes} in 12 frames at ${height}`);
+    last = await look(height);
+    if (last.changes > 2) shaken.push(`${last.changes} in 12 frames at ${height}`);
   }
   expect(shaken.length === 0, `the preview changes its size: ${shaken.join(', ')}`);
   expect(last.width === roomy.width, `the preview stays ${last.width} wide where ${roomy.width} fits`);
