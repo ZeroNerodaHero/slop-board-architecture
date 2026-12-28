@@ -179,8 +179,9 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
       <div
         aria-hidden
         onClick={() => onOpenChange(false)}
-        className={cn('absolute inset-0 touch-none', drag === null && cn('transition-colors', SLIDE))}
-        style={{ backgroundColor: `rgb(0 0 0 / ${fraction * (strip ? 0 : DIM)})` }}
+        data-drawer-shade={strip ? '' : undefined}
+        className={cn('absolute inset-0 touch-none', strip && 'bg-black/35', drag === null && cn(strip ? 'transition-opacity' : 'transition-colors', SLIDE))}
+        style={strip ? { opacity: fraction } : { backgroundColor: `rgb(0 0 0 / ${fraction * DIM})` }}
       />
       <div
         ref={panel}
@@ -201,7 +202,6 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
         )}
         style={{ transform: strip ? `translateX(calc(${offset}% + ${offset / 100} * ${STRIP}))` : `translateX(${offset}%)` }}
       >
-        {strip && <div aria-hidden data-drawer-strip="" className={cn('pointer-events-none absolute inset-y-0 w-[calc(max(32px,12vw)+1px)] border-primaryStroke bg-[#0a0b0e]', side === 'left' ? 'left-full border-l' : 'right-full border-r')} />}
         {children(shown)}
       </div>
     </div>,
