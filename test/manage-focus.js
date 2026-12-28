@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
+const NEXT_TAP_MS = 550;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
@@ -152,11 +153,13 @@ async function open(browser, phone, how) {
     },
     openChannel: async (name) => {
       await tab('channels');
+      if (phone) await wait(NEXT_TAP_MS);
       await press(`#channel-open-${name}`);
       await page.locator('#channel-form').waitFor();
     },
     openRole: async (id) => {
       await tab('roles');
+      if (phone) await wait(NEXT_TAP_MS);
       await press(`#role-row-${id}`);
       await page.locator('#role-form').waitFor();
     },

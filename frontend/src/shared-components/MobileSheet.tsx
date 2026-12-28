@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 
+import { sheetMoved } from '@/infra/double-press';
 import { MOBILE_QUERY, useIsMobile } from '@/infra/mobile';
 import { EASE_OUT } from '@/infra/motion';
 import { type Low, nextSheet, sheetComes, type SheetPlace } from '@/infra/sheet-back';
@@ -173,6 +174,11 @@ export function useSheetBack(dismiss: () => void | false, up = true, low: Low = 
   const make = useCallback(() => ({ dismiss: () => latest.current(), low, ...place.current }), [low, place]);
   const sheet = useRef<ReturnType<typeof sheetComes> | null>(null);
   const holds = useRef(false);
+  useLayoutEffect(() => {
+    if (!up || !mobile) return;
+    sheetMoved();
+    return sheetMoved;
+  }, [up, mobile]);
   useLayoutEffect(() => {
     if (holds.current || !up || !mobile || !window.matchMedia(MOBILE_QUERY).matches) return;
     const mine = sheetComes(make);

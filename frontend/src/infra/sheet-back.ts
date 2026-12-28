@@ -1,5 +1,6 @@
 import type { createBrowserRouter } from 'react-router-dom';
 
+import { actedBetween } from './double-press.ts';
 import { type StackId, stackOrder } from './window-stack.ts';
 
 type Router = ReturnType<typeof createBrowserRouter>;
@@ -121,6 +122,7 @@ function onPop() {
   if (closed && stack.length > 0) return mark(true);
   const top = stack.pop();
   if (!top) return;
+  actedBetween();
   if (top.dismiss() === false) stack.push(top);
   backAt = performance.now();
   if (stack.length > 0) mark(true);

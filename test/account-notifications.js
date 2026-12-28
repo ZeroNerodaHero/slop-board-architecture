@@ -869,6 +869,7 @@ const CASES = {
       await shot(page, `${engine}-over-${width}`);
       await page.touchscreen.tap(8, 20);
       await shows(page, 'account', `closed at ${width}`);
+      await wait(550);
       await page.touchscreen.tap(8, 20);
       await shows(page, '', `both closed at ${width}`);
     }

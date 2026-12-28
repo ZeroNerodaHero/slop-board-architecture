@@ -174,6 +174,12 @@ such a `POP` keeps it on screen. React draws a `popstate` at once instead of wai
 `PartGate` in `Pages` has to hold too, or the whole shell goes blank. A real step back or forward to a page whose
 code is not there yet still leaves the old page at once.
 
+When a sheet or drawer opens or closes on a phone, `useSheetBack` says so (`sheetMoved` in `infra/double-press.ts`).
+Until half a second has passed without a tap, a second tap in the same place then reaches nothing, also when the
+sheet goes while that tap is still down. Before, a double tap on an × pressed what lay behind it. A tap elsewhere, a
+key and a mouse are heard at once, a key, typed words or phone back between two taps keeps both, and two taps over
+half a second apart close two things.
+
 A plain press on a link to the page still on screen gives up every page on its way: it steps back to the shown
 entry (`stepsBackTo`, `stepTo`), so its key, scroll place and back trail stay. `stepTo` shares the `closing` flag
 with the sheets, so a sheet that closes with the press, or a second press, never adds a step. When the shown
