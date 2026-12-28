@@ -179,7 +179,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     return says(200, { channel: ask.split('/').at(-2), roles: add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
-  if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, channelOf(JSON.parse(String(init.body)).name))
+  if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, madeChannel(JSON.parse(String(init.body))))
   if (init?.method === 'DELETE' && ask.includes('/channels/')) room = { ...room, channels: room.channels.filter((one) => !ask.endsWith(`/${one.name}`)) }
   return inner(path, init)
 }) as typeof fetch
@@ -193,6 +193,9 @@ const land = async () => {
 }
 
 const channelOf = (name: string, more: object = {}) => ({ name, about: '', kind: 'text', uid: name, home: name === 'general', can_delete: name !== 'general', can_edit: true, cooldown: 0, ...more })
+const uidOf = (name: string) => `uid-of-${name}`
+const madeChannel = ({ name, kind = 'text' }: { name: string; kind?: string }) => ({ name, about: '', home: false, can_delete: true, can_edit: true, made_by: 'ann', cooldown: 0, kind, user_limit: 0, ...(!older && { uid: uidOf(name) }) })
+const toldChannel = (name: string, more: object = {}) => ({ name, about: '', made_by: 'ann', cooldown: 0, kind: 'text', user_limit: 0, home: false, uid: uidOf(name), ...more })
 const groupOf = (name: string, mine: boolean) => ({ name, slug: name, title: name, badge: 'AB', color: '#112233', about: '', members: 3, mine, owner: mine, public: true, channels: [channelOf('general')], muted: [] })
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true }
 const role = (id: string) => ({ id, name: id, color: '#5865f2', perms: PERMS, channels: [], cooldown: 0 })
@@ -1262,12 +1265,41 @@ test('who sees a channel is sent against every save that was not answered', asyn
   assert.deepEqual([seers, parts], [[['blue']], [{ add: ['blue'], remove: ['red'] }]])
 })
 
+for (const old of [false, true])
+  for (const first of ['answer', 'news'])
+    test(`a new channel opens its form${old ? ' with an older server' : ''}, the ${first} first`, async () => {
+      older = old
+      await inChannels()
+      if (first === 'news') slow = /^POST /
+      await press('manage-channel-add')
+      heard({ what: 'channel', channel: toldChannel('new-channel') })
+      await settle()
+      if (first === 'news') await land()
+      assert.equal(propsAt('channel-name').value, 'new-channel')
+      await press('channel-role-red')
+      await submit('channel-name')
+      assert.deepEqual([seers, meantFor, has('channel-name')], [[['red']], uidOf('new-channel'), false])
+    })
+
+test('the form of a new channel closes when another one takes its name', async () => {
+  older = true
+  await inChannels()
+  await press('manage-channel-add')
+  heard({ what: 'channel', channel: toldChannel('new-channel') })
+  await settle()
+  assert.equal(has('channel-name'), true)
+  heard({ what: 'unchannel', channel: 'new-channel', uid: uidOf('new-channel') })
+  heard({ what: 'channel', channel: toldChannel('new-channel', { uid: 'other' }) })
+  await settle()
+  assert.equal(has('channel-name'), false)
+})
+
 test('a new channel that was changed elsewhere before its first save keeps that change', async () => {
   await inChannels()
   await press('manage-channel-add')
-  heard({ what: 'channel', channel: channelOf('new-channel') })
+  heard({ what: 'channel', channel: toldChannel('new-channel') })
   await settle()
-  room = { ...room, channels: [...room.channels, channelOf('new-channel', { cooldown: 60 })], roles: [{ ...role('red'), channels: ['new-channel'] as never }, role('blue')] }
+  room = { ...room, channels: [...room.channels, channelOf('new-channel', { uid: uidOf('new-channel'), cooldown: 60 })], roles: [{ ...role('red'), channels: ['new-channel'] as never }, role('blue')] }
   heard({ what: 'seers' })
   await pass(300)
   type('channel-name', 'solo')

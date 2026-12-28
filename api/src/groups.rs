@@ -1484,7 +1484,7 @@ async fn create_channel(
     tell(&s, &server, "channel", json!({ "channel": { "name": channel, "about": about, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0, "home": false, "uid": uid } })).await;
     Ok((
         StatusCode::CREATED,
-        Json(json!({ "name": channel, "about": about, "home": false, "can_delete": true, "can_edit": true, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0 })),
+        Json(json!({ "name": channel, "about": about, "home": false, "can_delete": true, "can_edit": true, "made_by": who.name, "cooldown": 0, "kind": kind, "user_limit": 0, "uid": uid })),
     ))
 }
 
@@ -3634,9 +3634,10 @@ mod tests {
             sqlx::query("DELETE FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(channel).execute(&pool).await.unwrap();
             let body = NewChannel { name: channel.into(), about: String::new(), kind: Some(kind.into()) };
             let me = Me(Some(crate::auth::Account { id: owner, name: name.clone() }));
-            let (status, _) = create_channel(State(s.clone()), Path(group.clone()), me, Ok(Json(body))).await.expect("made");
+            let (status, Json(made)) = create_channel(State(s.clone()), Path(group.clone()), me, Ok(Json(body))).await.expect("made");
             assert_eq!(status, StatusCode::CREATED);
             let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(channel).fetch_one(&pool).await.unwrap();
+            assert_eq!((&made["name"], &made["uid"]), (&json!(channel), &json!(uid)));
             stored.push((json!(channel), json!(uid)));
         }
 

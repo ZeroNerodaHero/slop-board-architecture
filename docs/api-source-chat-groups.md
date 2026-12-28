@@ -1308,7 +1308,7 @@ sees (`sees_sql`), like the room.
 `fn channel_kind`: The kind a new channel asks for: text when it says nothing, else text or voice, else 400.
 
 `async fn create_channel`: `POST /api/groups/:group/channels` `{ name, about?, kind? }`: a member adds one, text unless
-`kind` says voice. 201. `general` already exists. 20 text channels at most and 4 voice ones,
+`kind` says voice. 201, with the `uid` the page opens the new channel's form by. `general` already exists. 20 text channels at most and 4 voice ones,
 each kind counted on its own (`add_channel`).
 
 `fn channels_cap`: How many channels of `kind` a server may have.
