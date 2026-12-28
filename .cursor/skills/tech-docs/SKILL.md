@@ -81,7 +81,7 @@ Css only, in `style.css`, reached by class. A page is words and boxes. No `<img>
 | `.sq.on` `.sq.dnd` `.sq.off` | the presence square: green, red, grey | presence |
 | `.pulse` | the stroke breathes blue | a box doing work right now |
 | `.type` with `--n` | the words appear as if typed, a cursor blinking at the end | a line being written: a chat line, a command |
-| `.steps` | list items appear one after another | a sequence: what happens when you click make it |
+| `.steps` | list items appear one after another | a sequence: what happens when you click create |
 | `.bar` with `--t` | a bar fills over `--t` seconds, then empties, then again | a limit filling: 500 lines, one line a second, a week |
 | `.count` with `--to` | a number counts up to `--to` | how many: members, followers, 30 things in the inbox |
 | `.shake` | a box shakes once on hover or focus | a refusal: too long, too fast, not yours |

@@ -608,7 +608,7 @@ It may only say yes when the estimate would stay under the limit; any doubt is a
 
 `export function MakeGroupDialog`: The dialog that makes a group (docs/groups.md): the name, the word on the badge, a colour,
 a line about it, public or private, and the banner and the picture, each through the crop
-dialog and shown here as they will sit on the group. `make it` posts the group, puts the
+dialog and shown here as they will sit on the group. `create` posts the group, puts the
 pictures on it, and goes to the new room. Home and `/groups` open it, for a login under the
 cap on owned groups (`groups_per_owner`, the api's); past it the api says so here. Closed before the group is made,
 it goes nowhere: the group is made all the same and `/groups` lists it. A refusal, or a picture that did not go up,
