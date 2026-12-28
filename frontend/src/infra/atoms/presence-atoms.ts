@@ -1,7 +1,7 @@
 import { atom, type Atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { startSave } from '@/infra/atoms/profile-refusals';
 import type { Presence, PresenceChoice } from '@/infra/frames';
 import { isValidName } from '@/infra/names';
@@ -19,6 +19,8 @@ export const myPresenceAtom = atom<Presence>('offline');
 export const presenceChoiceAtom = atom<PresenceChoice>('online');
 export const presenceChoiceNoteAtom = atom('');
 let savedChoice: PresenceChoice = 'online';
+let onItsWay = false;
+let turn: Promise<unknown> = Promise.resolve();
 
 export const presencesAtom = atom<ReadonlyMap<string, Presence>>(new Map());
 const perName = new Map<string, Atom<Presence>>();
@@ -43,7 +45,7 @@ export function presenceChanged(name: string, presence: Presence) {
 export function identifiedAs(name: string | null, presence: Presence, choice: PresenceChoice) {
   store.set(myPresenceAtom, name === null ? 'offline' : presence);
   savedChoice = choice;
-  store.set(presenceChoiceAtom, choice);
+  if (!onItsWay || name !== store.get(meAtom)) store.set(presenceChoiceAtom, choice);
 }
 
 export function presenceLost() {
@@ -58,17 +60,24 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
   const same = sameAccount();
   store.set(presenceChoiceAtom, choice);
   store.set(presenceChoiceNoteAtom, '');
-  const turn = startSave('presence');
+  const save = startSave('presence');
+  onItsWay = true;
+  const send = () => (same() && save.isNewest() ? api.setPresence(store.get(meAtom) || name, choice) : null);
+  const sent = turn.then(send, send);
+  turn = sent;
   try {
-    const saved = await api.setPresence(name, choice);
-    if (!same()) return true;
-    turn.saved();
+    const saved = await sent;
+    if (!saved || !same()) return true;
+    save.saved();
     savedChoice = saved.status;
-    store.set(presenceChoiceAtom, saved.status);
     store.set(myPresenceAtom, saved.presence);
+    if (!save.isNewest()) return true;
+    onItsWay = false;
+    store.set(presenceChoiceAtom, saved.status);
     return true;
   } catch (err) {
-    if (!same() || !turn.refused()) return true;
+    if (!same() || !save.refused()) return true;
+    onItsWay = false;
     store.set(presenceChoiceAtom, savedChoice);
     store.set(presenceChoiceNoteAtom, `not saved: ${messageOf(err)}`);
     return false;
@@ -81,5 +90,7 @@ export function clearPresenceNote() {
 
 onAccountLeft(() => {
   savedChoice = 'online';
+  onItsWay = false;
+  turn = Promise.resolve();
   clearPresenceNote();
 });

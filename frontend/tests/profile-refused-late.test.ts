@@ -195,20 +195,22 @@ test('two picks of the presence, both refused: the one the server has is shown',
   await change('presence-invisible');
   await draw(false);
   await answer();
+  assert.deepEqual([sent.length, notices()], [2, []]);
+  await answer();
   assert.deepEqual([store.get(presenceChoiceAtom), notices()], ['online', ['presence not saved: down for a moment']]);
 });
 
-test('a refusal told in settings is not told again by an older save that goes through once settings is closed', async () => {
+test('a refusal told in settings after an older save went through is not told again once settings is closed', async () => {
   await open();
   await change('presence-dnd');
   await change('presence-invisible');
-  const older = held.shift()!;
+  failure = () => text(200, { status: 'dnd', presence: 'dnd' });
+  await answer(1);
+  failure = () => text(503, { error: 'down for a moment' });
   await answer();
   assert.deepEqual(notices(), ['not saved: down for a moment']);
   await press('presence-note-dialog-ok');
   await draw(false);
-  failure = () => text(200, { status: 'dnd', presence: 'dnd' });
-  older();
   await wait(300);
   assert.deepEqual([notices(), store.get(presenceChoiceAtom)], [[], 'dnd']);
 });
@@ -284,10 +286,6 @@ const saveIt = async (data: unknown) => {
   await answer(1);
   failure = () => text(503, { error: 'down for a moment' });
 };
-const laterFirst = () => {
-  held.reverse();
-  limits.reverse();
-};
 const tellings = async () => {
   const told = notices();
   for (const node of all().filter((one) => one.nodeName === 'DIALOG' && one.open && String(one.props.id) !== 'avatar-dialog')) await press(`${node.props.id}-ok`);
@@ -304,7 +302,7 @@ for (const [kind, { why, end }] of Object.entries(REFUSALS))
       limits = [];
       await change('presence-dnd');
       await change('presence-invisible');
-      assert.deepEqual([sent.length, limits.length], [2, 2]);
+      assert.deepEqual([sent.length, limits.length], [1, 1]);
       if (!tab) await draw(false);
     };
     const later = { status: 'invisible', presence: 'offline' };
@@ -313,30 +311,17 @@ for (const [kind, { why, end }] of Object.entries(REFUSALS))
     test(`${where}: the first refused, then the second saved, nothing is told`, async () => {
       await twoPicks();
       await end();
-      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom), sent.length], [[], 'invisible', 2]);
       await saveIt(later);
-      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
-    });
-
-    test(`${where}: the second saved, then the first refused, nothing is told`, async () => {
-      await twoPicks();
-      laterFirst();
-      await saveIt(later);
-      await end();
       assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
     });
 
     test(`${where}: both refused, told once`, async () => {
-      for (const turned of [false, true]) {
-        await twoPicks();
-        if (turned) laterFirst();
-        await end();
-        const first = await tellings();
-        await end();
-        assert.deepEqual([...first, ...(await tellings()), store.get(presenceChoiceAtom)], [...said, 'online']);
-        await stage!.drop();
-      }
-      stage = null;
+      await twoPicks();
+      await end();
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
+      await end();
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [said, 'online']);
     });
 
     test(`${where}: the first saved, then the second refused, told once`, async () => {
@@ -421,7 +406,7 @@ test('a second rename waits for the answer of the first', async () => {
   await answer();
 });
 
-test('two picks on the profile page, the second refused and closed, then the first: told once', async () => {
+test('two picks on the profile page, the first saved or refused, then the second refused: told once', async () => {
   for (const saved of [false, true]) {
     await open();
     await draw(false);
@@ -430,13 +415,12 @@ test('two picks on the profile page, the second refused and closed, then the fir
       await click('profile-picture');
       await click(`profile-status-${choice}`);
     }
-    assert.equal(sent.length, 2);
-    laterFirst();
-    await answer(1);
-    assert.deepEqual(await tellings(), ['not saved: down for a moment']);
+    assert.equal(sent.length, 1);
     if (saved) await saveIt({ status: 'dnd', presence: 'dnd' });
     else await answer();
-    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], saved ? 'dnd' : 'online']);
+    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom), sent.length], [[], 'invisible', 2]);
+    await answer();
+    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [['not saved: down for a moment'], saved ? 'dnd' : 'online']);
     sent.length = 0;
     await stage!.drop();
   }
@@ -536,25 +520,26 @@ test('two statuses picked on the profile page and refused for the same reason on
   await both(true, false);
   await pickOnPage('dnd');
   await pickOnPage('invisible');
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 1);
   await both(true, true);
   await answer(1);
-  if (told().length) await press('presence-note-dialog-ok');
+  assert.deepEqual([told(), sent.length], [[], 2]);
   await answer();
   assert.deepEqual(told(), ['presence-note-dialog']);
   await press('presence-note-dialog-ok');
   assert.deepEqual([told(), store.get(presenceChoiceAtom)], [[], 'online']);
 });
 
-test('a refusal told on the profile page stays when settings is opened and an older pick is refused', async () => {
+test('a refusal told on the profile page after an older pick was refused stays when settings is opened', async () => {
   await open();
   await both(true, false);
   await pickOnPage('dnd');
   await pickOnPage('invisible');
-  held.reverse();
   await answer(1);
+  assert.deepEqual(told(), []);
+  await answer();
   assert.deepEqual(told(), ['profile-status-error']);
   await both(true, true);
-  await answer();
+  await wait(300);
   assert.deepEqual(told(), ['profile-status-error']);
 });
