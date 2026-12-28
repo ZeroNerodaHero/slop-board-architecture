@@ -9,7 +9,16 @@ const IN_PAGE = { childList: true, subtree: true };
 export interface Beside {
   front: () => void;
   close: () => void;
+  untilRest?: boolean;
 }
+
+const standing: HTMLElement[] = [];
+let composedIn: EventTarget | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener('compositionstart', (e) => (composedIn = e.target), HELD);
+  window.addEventListener('compositionend', () => (composedIn = null), HELD);
+}
+const composing = () => composedIn !== null && composedIn === document.activeElement;
 
 export function typingBeside(notice: Element | null): HTMLElement | null {
   const at = document.activeElement;
@@ -25,9 +34,14 @@ export const canStandBeside = (room: HTMLElement | null): room is HTMLElement =>
 
 export const noticeHost = (): Element => typingBeside(null)?.closest('dialog:modal') ?? document.body;
 
-export function standBeside(room: HTMLElement, { front, close }: Beside): () => void {
+export function standBeside(room: HTMLElement, { front, close, untilRest = false }: Beside): () => void {
   let typedAt = performance.now();
   let late: ReturnType<typeof setTimeout> | undefined;
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  let touching = false;
+  const gone = new AbortController();
+  const { signal } = gone;
+  const covered = () => untilRest && standing.at(-1) !== room;
   const look = () => {
     if (!typingBeside(room) || room.parentElement !== noticeHost()) front();
   };
@@ -35,17 +49,38 @@ export function standBeside(room: HTMLElement, { front, close }: Beside): () => 
     clearTimeout(late);
     late = setTimeout(look, LOOK_MS);
   };
+  const restSoon = () => {
+    clearTimeout(rest);
+    rest = setTimeout(() => {
+      rest = setTimeout(() => (touching || composing() || covered() ? restSoon() : front()), LOOK_MS);
+    }, REST_MS - LOOK_MS);
+  };
+  const onPointer = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') front();
+  };
+  const onLift = (e: Event) => {
+    touching = (e as TouchEvent).touches.length > 0;
+    if (touching) return;
+    clearTimeout(late);
+    late = setTimeout(front, LOOK_MS);
+  };
+  const onTouch = (e: TouchEvent) => {
+    touching = true;
+    for (const lift of ['touchend', 'touchcancel']) e.target?.addEventListener(lift, onLift, { passive: true, signal });
+  };
   const onKey = (e: KeyboardEvent) => {
     if (!typingBeside(room)) return front();
     if (e.key !== 'Escape' || shouldIgnore(e)) {
       typedAt = performance.now();
+      if (untilRest) restSoon();
       return;
     }
+    if (covered()) return;
     const heard = e.defaultPrevented;
     e.preventDefault();
     e.stopPropagation();
     if (heard) return;
-    if (performance.now() - typedAt < REST_MS) front();
+    if (!untilRest && performance.now() - typedAt < REST_MS) front();
     else close();
   };
   const keepFocus = (e: MouseEvent) => {
@@ -61,10 +96,20 @@ export function standBeside(room: HTMLElement, { front, close }: Beside): () => 
   window.addEventListener('keydown', onKey, HELD);
   document.addEventListener('focusin', lookSoon);
   document.addEventListener('focusout', lookSoon);
-  room.addEventListener('mousedown', keepFocus);
+  standing.push(room);
+  if (untilRest) {
+    document.addEventListener('input', restSoon, { capture: true, signal });
+    room.addEventListener('pointerdown', onPointer, { capture: true, signal });
+    room.addEventListener('mousedown', front, { capture: true, signal });
+    room.addEventListener('touchstart', onTouch, { passive: true, signal });
+    restSoon();
+  } else room.addEventListener('mousedown', keepFocus);
   changes.observe(document, IN_PAGE);
   return () => {
     clearTimeout(late);
+    clearTimeout(rest);
+    gone.abort();
+    standing.splice(standing.indexOf(room), 1);
     changes.disconnect();
     window.removeEventListener('keydown', onKey, HELD);
     document.removeEventListener('focusin', lookSoon);

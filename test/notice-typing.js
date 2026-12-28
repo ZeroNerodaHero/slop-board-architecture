@@ -686,6 +686,176 @@ const closesFirst = async (at) => {
   await leave();
   await tab.locator('#profile-bio').waitFor({ state: 'detached', timeout: 3000 });
 };
+const CROP_LINE = 'go - to the = sea';
+const CROP_LINK = 'example.com/go-to-the=sea';
+const PICTURE = 'held9';
+const HREF = '#about-set-href';
+const INK = '#about-modal-ink-held1-md';
+const box9 = ({ api }) => api.draft.blocks.find((b) => b.id === PICTURE);
+const asksCrop = async (at) => {
+  const { tab, api } = at;
+  const { blocks } = api.draft;
+  blocks.push({ ...blocks[0], id: PICTURE, kind: 'image', md: '', file: 7, row: 11 });
+  const picture = await tab.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 600, height: 300 });
+    const draw = canvas.getContext('2d');
+    for (const [i, color] of ['teal', 'gold', 'coral', 'navy'].entries()) {
+      draw.fillStyle = color;
+      draw.fillRect(i * 150, 0, 150, 300);
+    }
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  let let_;
+  let asked = false;
+  let held = null;
+  await tab.route(/\/api\/users\/ann\/about-file/, async (route) => {
+    if (route.request().method() === 'PUT') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ id: 99, type: 'image/webp', src: '/api/users/ann/about-file/99' }) });
+    asked = held !== null;
+    await held;
+    await route.fulfill({ contentType: 'image/png', headers: { 'cache-control': 'no-store' }, body: Buffer.from(picture, 'base64') }).catch(() => undefined);
+  });
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(700);
+  await openBlock(PICTURE)(at);
+  held = new Promise((done) => (let_ = done));
+  await at.press('#about-change-image');
+  await until(() => asked, 'the picture is asked for');
+  return let_;
+};
+const cropBox = ({ tab }) => tab.locator('#crop-box').evaluate((el) => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight].join(' '));
+const restingBox = async (at) => {
+  await at.press('#crop-reset');
+  await wait(200);
+  return cropBox(at);
+};
+const typesOver = async (at, sel, line = CROP_LINE) => {
+  const { tab } = at;
+  await tab.locator(sel).click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
+  const land = at.land;
+  await tab.keyboard.type(line.slice(0, 3), DELAY);
+  setTimeout(land, 60);
+  await tab.keyboard.type(line.slice(3), DELAY);
+  await tab.locator('#crop-box').waitFor({ timeout: 3000 });
+};
+const cropFocus = (at) => until(async () => (await focus(at)) === 'crop-box', 'the crop window takes the focus');
+const cropOver = (field) => async (at) => {
+  const { tab, api } = at;
+  at.land = await asksCrop(at);
+  const sel = field === 'link' ? HREF : INK;
+  if (field === 'text') {
+    await shut(at);
+    await openBlock('held1')(at);
+  }
+  const line = field === 'link' ? CROP_LINK : CROP_LINE;
+  await typesOver(at, sel, line);
+  same([await valueOf(at, sel), `#${await focus(at)}`], [line, sel], 'the words and the cursor while the crop window stands');
+  await at.shot(tab, 'typed');
+  await cropFocus(at);
+  same(await valueOf(at, sel), line, 'the words once the crop window has the focus');
+  const found = await cropBox(at);
+  await tab.keyboard.press('ArrowRight');
+  await tab.keyboard.press('+');
+  expect((await cropBox(at)) !== found, 'the keys of the crop window do nothing');
+  same(found, await restingBox(at), 'the box after the typing');
+  await at.press('#crop-use');
+  await tab.locator('#crop').waitFor({ state: 'detached' });
+  await until(() => box9(at).file === 99, 'the cut picture is saved');
+  const { blocks } = api.draft;
+  same([box9(at).href, blocks.find((b) => b.id === 'held1').md, blocks.filter((b) => b.file).length], field === 'link' ? [`https://${CROP_LINK}`, 'old words', 1] : ['', CROP_LINE, 1], 'the saved draft');
+  same(`#${await focus(at)}`, sel, 'the cursor after the crop');
+};
+const cropAtRest = async (at) => {
+  const land = await asksCrop(at);
+  await wait(400);
+  land();
+  const { tab } = at;
+  await tab.locator('#crop-box').waitFor();
+  await wait(150);
+  same([await focus(at), await tab.locator('#crop').evaluate((el) => el.matches(':modal'))], ['crop-box', true], 'the focus');
+  await tab.keyboard.press('ArrowRight');
+  await tab.keyboard.press('Escape');
+  await tab.locator('#crop').waitFor({ state: 'detached' });
+  expect(await tab.locator('#about-block-modal').count(), 'escape closed the block too');
+};
+const cropLeft = (how) => async (at) => {
+  const { tab } = at;
+  at.land = await asksCrop(at);
+  await typesOver(at, HREF);
+  await (how === 'back' ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator('#crop').waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  await tab.keyboard.type(' ok', DELAY);
+  same([await valueOf(at, HREF), `#${await focus(at)}`, box9(at).file], [`${CROP_LINE} ok`, HREF, 7], 'the words, the cursor and the picture');
+};
+const cropPressed = async (at) => {
+  const { tab } = at;
+  at.land = await asksCrop(at);
+  await typesOver(at, HREF);
+  const found = await cropBox(at);
+  await tab.keyboard.press('End');
+  await at.press('#crop-zoom-in');
+  await wait(200);
+  expect(await tab.evaluate(() => document.activeElement?.closest('dialog:modal')?.id === 'crop'), 'the pressed window does not take the focus at once');
+  expect((await cropBox(at)) !== found, 'the press did nothing');
+  await at.press('#crop-cancel');
+  await tab.locator('#crop').waitFor({ state: 'detached' });
+  same([await valueOf(at, HREF), `#${await focus(at)}`], [CROP_LINE, HREF], 'the words and the cursor');
+};
+const cropInForm = async (at) => {
+  const tab = await at.context.newPage();
+  const form = { tab, phone: at.phone };
+  let land;
+  const held = new Promise((done) => (land = done));
+  await tab.route(/\/CropDialog-[^/]*\.js$/, async (route) => {
+    await held;
+    await route.fallback().catch(() => undefined);
+  });
+  const answers = (path, body) => tab.route(`**${path}`, (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) }));
+  await answers('/api/explore', { yours: [], discover: [], groups_per_owner: 2 });
+  await answers('/api/groups/trending', { updated_at: 1, groups: [] });
+  await tab.goto(new URL('/groups', at.home).href);
+  await tab.evaluate(() => history.replaceState({ usr: { make: true }, key: 'linked', idx: 0 }, ''));
+  await tab.reload();
+  const field = tab.locator('#groups-make-name');
+  await field.waitFor({ timeout: 15000 });
+  const picture = await tab.evaluate(() => Object.assign(document.createElement('canvas'), { width: 600, height: 300 }).toDataURL('image/png').split(',')[1]);
+  await tab.locator('#groups-make-icon-pick').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') });
+  await field.click();
+  await tab.keyboard.type('sea', DELAY);
+  land();
+  await tab.keyboard.type('-side-people', DELAY);
+  await tab.locator('#crop-box').waitFor({ timeout: 3000 });
+  same([await field.inputValue(), await focus(form)], ['sea-side-people', 'groups-make-name'], 'the name and the cursor');
+  await cropFocus(form);
+  await tab.locator('#crop-use').click();
+  await tab.locator('#crop').waitFor({ state: 'detached' });
+  same([await field.inputValue(), await focus(form), await tab.locator('#groups-make img[src^="blob:"]').count() > 0], ['sea-side-people', 'groups-make-name', true], 'the name, the cursor and the picture');
+};
+const cropComposed = async (at) => {
+  const { tab, context } = at;
+  at.land = await asksCrop(at);
+  await shut(at);
+  await openBlock('held1')(at);
+  await tab.locator(INK).click();
+  await tab.keyboard.press('ControlOrMeta+a');
+  const cdp = await context.newCDPSession(tab);
+  const step = (text) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await step('に');
+  await wait(150);
+  at.land();
+  await wait(300);
+  await step('にほ');
+  await tab.locator('#crop-box').waitFor();
+  await wait(1800);
+  same(`#${await focus(at)}`, INK, 'the cursor while a word is being composed');
+  await step('にほんご');
+  await cdp.send('Input.insertText', { text: '日本語' });
+  await cropFocus(at);
+  same(await valueOf(at, INK), '日本語', 'the composed word');
+};
 
 const CASES = {
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
@@ -775,6 +945,14 @@ const CASES = {
   'the bio on a bad line: every word is sent, one notice until a save goes through': wholeBio,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
   'one escape or back closes the notice over settings, the next one settings': closesFirst,
+  'typing in the link of a picture, its crop window comes': cropOver('link'),
+  'typing in another block, the crop window of a picture comes': cropOver('text'),
+  'nobody types, a crop window comes': cropAtRest,
+  'escape while typing closes only the crop window': cropLeft('escape'),
+  'phone only: back while typing closes only the crop window': cropLeft('back'),
+  'a press in the crop window while typing': cropPressed,
+  'typing the name of a new group, the crop window of its picture comes': cropInForm,
+  'a word composed in another block, a crop window comes': cropComposed,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'phone only: back while typing closes only the notice': async (at) => {
