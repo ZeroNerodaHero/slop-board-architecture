@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -70,9 +71,9 @@ def ask(name):
             body = "{}" if method == "POST" else ""
             conn.sendall(f"{method} {path} HTTP/1.1\r\nhost: nodentity.xyz\r\nconnection: close\r\n{cookie}content-length: {len(body)}\r\n\r\n{body}".encode())
             first = conn.recv(4096).split()
-            answers.append((name, sent, first[1].decode() if len(first) > 1 else "cut off"))
+            answers.append((name, sent, first[1].decode() if len(first) > 1 else "cut off", time.time() - sent))
     except OSError as e:
-        answers.append((name, sent, type(e).__name__))
+        answers.append((name, sent, type(e).__name__, time.time() - sent))
 
 
 def visitor(name):
@@ -85,6 +86,7 @@ PLAIN = rig.ssl._create_unverified_context()
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     assert rig.CADDY, "set CADDY_BIN"
     for port in rig.NODE_PORTS + [rig.FLEET_PORT, rig.TLS_PORT, rig.INNER_PORT, rig.PLAIN_PORT]:
         with socket.socket() as s:
@@ -148,6 +150,8 @@ def main():
             print(f"{name}: {len(mine)} asked, {len(bad)} failed, the last of them asked {max(last, 0):.1f} s after a break of {BREAK:g} s")
             if any(a[1] < gone for a in bad) or not mine:
                 failures.append(f"{name}: failed before the break, so this run proves nothing")
+            if not any(gone - 1 <= a[1] <= back and (a[2] != "200" or a[3] > 0.5) for a in mine):
+                failures.append(f"{name}: nobody noticed the break, so this run proves nothing")
             if last > HEALED_WITHIN:
                 failures.append(f"{name}: still refused {last:.1f} s after the line was back")
     finally:
