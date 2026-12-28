@@ -748,6 +748,18 @@ test('an untouched direct message set aside and posted meanwhile does not come b
   await tidy()
 })
 
+test('a failed direct message comes back when the one waiting before it had arrived', async () => {
+  posted(9150, 'came through')
+  const waits = (text: string) => keepFailed({ turn: nextTurn(), who: 'ann', place: 'dm:bob', key: `key of ${text}`, text, reply: null, pictures: [], video: null, voice: null, after: '9149' })
+  flushSync(() => {
+    waits('came through')
+    waits('still waits')
+  })
+  await until(() => box().value === 'still waits')
+  assert.deepEqual(store.get(failedLinesAtom), [])
+  await tidy()
+})
+
 test('a failed direct message follows a friend who changed their name', async () => {
   const answer = await out('for bob', 'photo')
   await answer(true)
