@@ -40,6 +40,7 @@ async function post(path: string, body: string): Promise<Response> {
 }
 
 function put(path: string, body: Blob, onProgress?: Progress, gone?: AbortSignal): Promise<Response> {
+  if (gone?.aborted) return Promise.reject(new ApiError(OFFLINE, 0));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let late = false;
@@ -110,13 +111,13 @@ async function check(kind: 'image' | 'video' | 'audio' | 'preview', body: Blob, 
   return { ...file, meta: metaOf(form.get('meta')), poster };
 }
 
-async function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Progress): Promise<void> {
+async function upload(id: string, tid: string, ct: Uint8Array, onProgress?: Progress, stop?: AbortSignal): Promise<void> {
   const body = new Blob([ct as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' });
-  const res = await put(`/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`, body, onProgress);
+  const res = await put(`/api/shield/blobs?id=${encodeURIComponent(id)}&token=${encodeURIComponent(tid)}`, body, onProgress, stop);
   if (!res.ok) return failOf(res);
 }
 
-async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Progress): Promise<MediaRef> {
+async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Progress, stop?: AbortSignal): Promise<MediaRef> {
   const read = readToken(part.token);
   if (!read || read.claims.kind !== kind || !mimeFits(kind, part.mime) || part.bytes.length > CAPS[kind]) throw new Error(UNCHECKED);
   const { claims } = read;
@@ -124,7 +125,7 @@ async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Pr
   const id = crypto.randomUUID();
   const sealed = await sealBlob(id, kind, part.bytes);
   if (sealed.sha256 !== claims.sha256) throw new Error(UNCHECKED);
-  await upload(id, claims.tid, sealed.ct, onProgress);
+  await upload(id, claims.tid, sealed.ct, onProgress, stop);
   const ref: MediaRef = { id, key: b64u.encode(sealed.key), iv: b64u.encode(sealed.iv), sha256: sealed.sha256, mime: part.mime, bytes: part.bytes.length, token: part.token };
   sealed.key.fill(0);
   if (meta.w) ref.w = meta.w;
@@ -132,26 +133,26 @@ async function sealPart(part: Part, kind: MediaKind, meta: Meta, onProgress?: Pr
   return ref;
 }
 
-export async function sealPicture(file: Blob, place: string, onProgress?: Progress): Promise<MediaRef> {
+export async function sealPicture(file: Blob, place: string, onProgress?: Progress, stop?: AbortSignal): Promise<MediaRef> {
   const small = await compressChatImage(file);
-  const got = await check('image', small, place);
+  const got = await check('image', small, place, undefined, stop);
   const measured = got.meta.w && got.meta.h ? null : await measurePicture(new Blob([got.bytes as Uint8Array<ArrayBuffer>], { type: got.mime }));
-  return sealPart(got, 'image', measured ? { w: Math.round(measured[0]), h: Math.round(measured[1]) } : got.meta, onProgress);
+  return sealPart(got, 'image', measured ? { w: Math.round(measured[0]), h: Math.round(measured[1]) } : got.meta, onProgress, stop);
 }
 
-export async function sealVideo(file: File, place: string, onProgress?: Progress, gone?: AbortSignal): Promise<NonNullable<Inner['video']>> {
+export async function sealVideo(file: File, place: string, onProgress?: Progress, gone?: AbortSignal, stop?: AbortSignal): Promise<NonNullable<Inner['video']>> {
   const { durationMs } = await readVideo(file);
-  const got = await againIfCut((again) => check('video', file, place, again ? undefined : onProgress, again), gone);
-  const poster = await sealPart(got.poster!, 'poster', {});
-  const ref = await sealPart(got, 'video', got.meta);
+  const got = await againIfCut((again) => check('video', file, place, again ? undefined : onProgress, again ?? stop), gone);
+  const poster = await sealPart(got.poster!, 'poster', {}, undefined, stop);
+  const ref = await sealPart(got, 'video', got.meta, undefined, stop);
   return { ...ref, poster, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), w: got.meta.w ?? 0, h: got.meta.h ?? 0 };
 }
 
-export async function sealVoice(blob: Blob, durationMs: number, peaks: readonly number[] | undefined, place: string, onProgress?: Progress): Promise<NonNullable<Inner['audio']>> {
+export async function sealVoice(blob: Blob, durationMs: number, peaks: readonly number[] | undefined, place: string, onProgress?: Progress, stop?: AbortSignal): Promise<NonNullable<Inner['audio']>> {
   if (blob.size === 0) throw new Error('nothing was recorded');
   if (blob.size > CAPS.audio) throw new Error('voice message too big. 2 mb at most');
-  const got = await check('audio', blob, place);
-  const ref = await sealPart(got, 'audio', {}, onProgress);
+  const got = await check('audio', blob, place, undefined, stop);
+  const ref = await sealPart(got, 'audio', {}, onProgress, stop);
   const kept = (peaks ?? []).filter((p) => Number.isFinite(p)).slice(0, MAX_PEAKS);
   return { ...ref, duration_ms: got.meta.duration_ms ?? Math.round(durationMs), peaks: kept };
 }

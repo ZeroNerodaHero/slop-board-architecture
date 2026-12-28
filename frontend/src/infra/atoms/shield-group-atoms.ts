@@ -157,9 +157,9 @@ function hooksFor(group: string): SealHooks {
       if (!store.get(shieldConfigAtom)?.enabled.media) return null;
       const place = mediaPlace(group);
       return {
-        picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, place, onProgress)),
-        video: (file, onProgress, gone) => mediaMod().then((m) => m.sealVideo(file, place, onProgress, gone)),
-        voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, place, onProgress))
+        picture: (file, onProgress, stop) => mediaMod().then((m) => m.sealPicture(file, place, onProgress, stop)),
+        video: (file, onProgress, gone, stop) => mediaMod().then((m) => m.sealVideo(file, place, onProgress, gone, stop)),
+        voice: (blob, durationMs, peaks, onProgress, stop) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, place, onProgress, stop))
       };
     }
   };

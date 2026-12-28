@@ -1523,9 +1523,9 @@ function sealingBy(name: string, route: Route): Sealing | null {
   if (route === 'plain') return null;
   if (route !== 'sealed') throw new Error(store.get(shieldMediaAtom) ? UNLOCK_FIRST : NO_MEDIA);
   return {
-    picture: (file, onProgress) => mediaMod().then((m) => m.sealPicture(file, `dm:${name}`, onProgress)),
-    video: (file, onProgress, gone) => mediaMod().then((m) => m.sealVideo(file, `dm:${name}`, onProgress, gone)),
-    voice: (blob, durationMs, peaks, onProgress) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, `dm:${name}`, onProgress))
+    picture: (file, onProgress, stop) => mediaMod().then((m) => m.sealPicture(file, `dm:${name}`, onProgress, stop)),
+    video: (file, onProgress, gone, stop) => mediaMod().then((m) => m.sealVideo(file, `dm:${name}`, onProgress, gone, stop)),
+    voice: (blob, durationMs, peaks, onProgress, stop) => mediaMod().then((m) => m.sealVoice(blob, durationMs, peaks, `dm:${name}`, onProgress, stop))
   };
 }
 

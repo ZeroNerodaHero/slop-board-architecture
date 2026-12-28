@@ -5,7 +5,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 
 const PROBES = {
   '/infra/chat-video.ts': 'export const readVideo = async () => ({ durationMs: 1000 }); export const videoOf = ({ id, poster }) => ({ id, poster })',
-  '/infra/picture.ts': 'export const compressChatImage = async (file) => file',
+  '/infra/picture.ts': 'export const compressChatImage = async (file) => { await globalThis.shrinking; return file }',
   '/infra/picture-size.ts': 'export const measurePicture = async () => [4, 4]; export const sizeOf = () => null'
 }
 registerHooks({
@@ -17,6 +17,7 @@ registerHooks({
 await import('./alias.ts')
 
 const requests: Xhr[] = []
+const everSent = new Set<Xhr>()
 
 class Xhr {
   status = 0
@@ -50,6 +51,7 @@ class Xhr {
   send(body: Blob) {
     this.body = body
     requests.push(this)
+    everSent.add(this)
   }
   take(part = 1) {
     this.upload.onprogress?.({ lengthComputable: true, loaded: part * 1000, total: 1000 })
@@ -84,7 +86,7 @@ globalThis.fetch = ((path: string, { body }: { body: Blob }) =>
     xhr.send(body)
   })) as unknown as typeof fetch
 
-const { Attachments, attachError } = await import('../src/infra/chat-attach.ts')
+const { Attachments, attachError, settledAttached } = await import('../src/infra/chat-attach.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 const { sealPicture, sealVideo, sealVoice } = await import('../src/infra/shield/media.ts')
@@ -105,9 +107,9 @@ const until = async (count: number) => {
 
 const PLACE = 'dm:bob'
 const sealing = {
-  picture: (file: Blob, onProgress: (sent: number) => void) => sealPicture(file, PLACE, onProgress),
-  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal) => sealVideo(file, PLACE, onProgress, gone),
-  voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => sealVoice(blob, durationMs, peaks, PLACE, onProgress)
+  picture: (file: Blob, onProgress: (sent: number) => void, stop: AbortSignal) => sealPicture(file, PLACE, onProgress, stop),
+  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal, stop: AbortSignal) => sealVideo(file, PLACE, onProgress, gone, stop),
+  voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void, stop: AbortSignal) => sealVoice(blob, durationMs, peaks, PLACE, onProgress, stop)
 }
 const BYTES = new Uint8Array(8)
 const SHA = createHash('sha256').update(BYTES).digest('hex')
@@ -172,7 +174,12 @@ beforeEach(() => {
   requests.length = 0
   mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 })
-afterEach(() => mock.timers.reset())
+afterEach(async () => {
+  for (const one of everSent) one.onerror?.()
+  everSent.clear()
+  await settle()
+  mock.timers.reset()
+})
 
 for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entries(KINDS)) {
   test(`a ${name} the server takes and never answers fails after 180 seconds, and goes up again only on retry`, async () => {
@@ -256,9 +263,184 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
       remove(box)
       await settle()
       assert.deepEqual([send.over, box.any()], [true, false])
+      assert.equal(upload.cut, true)
       await upload.answer(sealed ? checked(kind) : Response.json(ID, { status: 201 }))
-      if (sealed) await (await until(2)).answer(new Response(null, { status: 500 }))
+      assert.deepEqual([box.any(), requests.length], [false, 1])
+    })
+
+    const answerAll = async (upload: Xhr) => {
+      await upload.answer(sealed ? checked(kind) : Response.json(ID, { status: 201 }))
+      if (sealed) for (let i = requests.length; i <= (kind === 'video' ? 3 : 2); i += 1) await (await until(i)).answer(new Response(null, { status: 204 }))
+    }
+    const keyOf = (box: Box) => now(box)!.key
+
+    const GOES: Record<string, (box: Box) => void> = {
+      'taken out': remove,
+      'left with its chat': (box) => box.clear(),
+      'left behind by a log out': () => store.set(meAtom, null),
+      'left behind by another account': () => store.set(meAtom, 'cat'),
+      'left behind while the page asks who is signed in': () => store.set(meAtom, undefined)
+    }
+    for (const [how, leave] of Object.entries(GOES))
+      test(`a ${which} ${how} stops going up`, async () => {
+        store.set(meAtom, 'ann')
+        const box = made(sealed)
+        add(box)
+        const upload = await until(1)
+        upload.take(0.3)
+        assert.equal(upload.cut, false)
+        leave(box)
+        assert.equal(upload.cut, true)
+        await settle()
+        assert.ok(!now(box) || now(box)?.status === 'error')
+        await pass(600)
+        assert.equal(requests.length, 1)
+      })
+
+    if (sealed)
+      for (const [how, leave] of Object.entries(GOES))
+        test(`a ${which} ${how} after its check does not go up, or stops`, async () => {
+          store.set(meAtom, 'ann')
+          const box = made(sealed)
+          add(box)
+          await (await until(1)).answer(checked(kind))
+          const blob = await until(2)
+          leave(box)
+          await settle()
+          assert.equal(blob.cut, true)
+          await blob.answer(new Response(null, { status: 204 }))
+          await pass(600)
+          assert.equal(requests.length, 2)
+          assert.notEqual(now(box)?.status, 'ready')
+        })
+
+    test(`a ${which} taken out in the moment its answer comes does no harm`, async () => {
+      store.set(meAtom, 'ann')
+      for (const first of ['answer', 'press']) {
+        requests.length = 0
+        const box = made(sealed)
+        add(box)
+        const upload = await until(1)
+        const send = waiting(box)
+        if (first === 'press') remove(box)
+        const answered = upload.answer(sealed ? checked(kind) : Response.json(ID, { status: 201 }))
+        if (first === 'answer') remove(box)
+        await answered
+        await settle()
+        assert.deepEqual([box.any(), send.over, attachError(box.now()), requests.length], [false, true, null, 1])
+        add(box)
+        const next = await until(2)
+        assert.equal(next.cut, false)
+        assert.equal(now(box)?.status, 'uploading')
+      }
+    })
+
+    test(`a ${which} already sent goes on when its chat is left`, async () => {
+      store.set(meAtom, 'ann')
+      const box = made(sealed)
+      add(box)
+      const upload = await until(1)
+      const held = box.carry(new Set([keyOf(box)]))
       assert.equal(box.any(), false)
+      box.clear()
+      await settle()
+      assert.equal(upload.cut, false)
+      await answerAll(upload)
+      assert.deepEqual([...held.pictures, held.video, held.voice].filter((one) => !!one).map((one) => one.status), ['ready'])
+    })
+
+    test(`a ${which} a sent message waits for goes on when the account leaves, and stops when it is taken out`, async () => {
+      for (const held of [false, true]) {
+        requests.length = 0
+        store.set(meAtom, 'ann')
+        const box = made(sealed)
+        add(box)
+        const upload = await until(1)
+        const keys = new Set([keyOf(box)])
+        const out = held ? box.carry(keys) : null
+        let over = false
+        void box.settle(() => out ?? box.pick(keys)).then(() => (over = true))
+        for (const who of ['cat', null, 'ann']) store.set(meAtom, who)
+        await settle()
+        assert.deepEqual([upload.cut, over], [false, false])
+        if (!held) {
+          remove(box)
+          await settle()
+          assert.deepEqual([upload.cut, over], [true, true])
+          continue
+        }
+        await answerAll(upload)
+        assert.deepEqual([over, [...out!.pictures, out!.video, out!.voice].filter((one) => !!one).map((one) => one.status)], [true, ['ready']])
+      }
+    })
+
+    test(`a ${which} of an unsent message stops when its channel is given up`, async () => {
+      store.set(meAtom, 'ann')
+      const box = made(sealed)
+      add(box)
+      const upload = await until(1)
+      const held = box.carry(new Set([keyOf(box)]))
+      assert.equal(upload.cut, false)
+      box.drop(held)
+      assert.equal(upload.cut, true)
+    })
+
+    test(`a ${which} of an unsent message goes on while another channel is open, and can still be taken out`, async () => {
+      store.set(meAtom, 'ann')
+      const box = made(sealed)
+      add(box)
+      const upload = await until(1)
+      const held = box.carry(new Set([keyOf(box)]))
+      add(box)
+      const other = await until(2)
+      remove(box)
+      await settle()
+      assert.deepEqual([upload.cut, other.cut], [false, true])
+      box.put(held)
+      upload.take(0.5)
+      assert.deepEqual([now(box)?.status, upload.cut], ['uploading', false])
+      remove(box)
+      assert.equal(upload.cut, true)
+    })
+
+    test(`a ${which} of a message kept for later goes on, and stops once it is taken out`, async () => {
+      store.set(meAtom, 'ann')
+      for (const out of [false, true]) {
+        requests.length = 0
+        const box = made(sealed)
+        add(box)
+        const upload = await until(1)
+        const kept = settledAttached(box.take())
+        await settle()
+        assert.equal(upload.cut, false)
+        box.put(kept)
+        assert.equal(now(box)?.status, 'error')
+        if (out) remove(box)
+        assert.equal(upload.cut, out)
+        if (out) continue
+        await answerAll(upload)
+        assert.equal(now(box)?.status, 'ready')
+      }
+    })
+
+    test(`a ${which} picked before the page knows who is signed in goes on, until that account leaves`, async () => {
+      for (const leaves of [false, true]) {
+        requests.length = 0
+        store.set(meAtom, undefined)
+        const box = made(sealed)
+        add(box)
+        const upload = await until(1)
+        store.set(meAtom, 'ann')
+        await settle()
+        assert.equal(upload.cut, false)
+        if (leaves) {
+          store.set(meAtom, null)
+          assert.equal(upload.cut, true)
+          continue
+        }
+        await answerAll(upload)
+        assert.equal(now(box)?.status, 'ready')
+      }
     })
   }
 
@@ -330,6 +512,40 @@ for (const [name, { kind, path, lost, add, now, retry, remove }] of Object.entri
     assert.ok(now(box)?.sealed)
     await pass(300)
     assert.deepEqual([requests.length, requests.some((one) => one.cut)], [1 + blobs, false])
+  })
+}
+
+for (const sealed of [false, true]) {
+  const which = sealed ? 'sealed picture' : 'picture'
+  test(`one of two ${which}s of the same file taken out leaves the other alone`, async () => {
+    store.set(meAtom, 'ann')
+    const box = made(sealed)
+    const file = new File([BYTES], 'a.gif', { type: 'image/gif' })
+    box.addPictures([file, file])
+    await until(2)
+    const [first, second] = box.pictures()
+    box.removePicture(first!.key)
+    assert.deepEqual(requests.map((one) => one.cut), [true, false])
+    await requests[1]!.answer(sealed ? checked('image') : Response.json(ID, { status: 201 }))
+    if (sealed) await (await until(3)).answer(new Response(null, { status: 204 }))
+    assert.deepEqual(box.pictures().map((one) => [one.key, one.status]), [[second!.key, 'ready']])
+  })
+
+  test(`a ${which} taken out while it is made smaller is never sent`, async () => {
+    store.set(meAtom, 'ann')
+    const { promise, resolve } = Promise.withResolvers<void>()
+    Object.assign(globalThis, { shrinking: promise })
+    try {
+      const box = made(sealed)
+      KINDS.picture.add(box)
+      await settle()
+      KINDS.picture.remove(box)
+      resolve()
+      await settle()
+      assert.deepEqual([requests.length, box.any()], [0, false])
+    } finally {
+      Object.assign(globalThis, { shrinking: undefined })
+    }
   })
 }
 

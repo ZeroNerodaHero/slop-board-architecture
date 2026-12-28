@@ -395,7 +395,10 @@ let lane: Promise<unknown> = Promise.resolve();
 
 export function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
   const run = lane.then(work, work);
-  lane = run.catch(() => undefined);
+  lane = run.then(
+    () => undefined,
+    () => undefined
+  );
   return run;
 }
 
