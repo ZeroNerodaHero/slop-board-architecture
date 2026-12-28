@@ -648,6 +648,128 @@ const wholeBio = async (at) => {
   await tab.locator(`#${id}`).waitFor();
   same([await valueOf(at, '#profile-bio'), await came()], [words, 2], 'the bio and how often it came when the line is bad again');
 };
+const bioServer = async (at, words, start = '') => {
+  const { tab } = at;
+  const bios = { sent: [], kept: start, out: [], held: true };
+  await tab.route('**/api/users/ann', async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const { bio } = route.request().postDataJSON();
+    bios.sent.push(bio);
+    if (bios.held) await new Promise((done) => bios.out.push(done));
+    if (!words(bio)) return json(route, DOWN, 503);
+    bios.kept = bio;
+    return json(route, { name: 'ann', bio });
+  });
+  bios.answer = async (which) => {
+    const go = which === 'oldest' ? bios.out.shift() : bios.out.pop();
+    go?.();
+    await wait(500);
+  };
+  return bios;
+};
+const BIO = '#profile-bio';
+const TOLD = 'profile-bio-status-dialog';
+const cardOf = ({ tab }) => tab.locator('#profile-line').first().textContent();
+const overlap = (older, newer, first) => async (at) => {
+  const { tab } = at;
+  const bios = await bioServer(at, (bio) => (bio === 'one day' ? older : newer));
+  await openProfile(at);
+  await at.press(BIO);
+  await tab.keyboard.type('one day', DELAY);
+  await until(() => bios.sent.length === 1, 'the first save is out');
+  await tab.keyboard.type(' we go', DELAY);
+  await wait(1200);
+  while (bios.out.length) await bios.answer(first);
+  const kept = newer ? 'one day we go' : older ? 'one day' : '';
+  same([bios.sent, bios.kept, await valueOf(at, BIO), await count(at, TOLD), `#${await focus(at)}`], [['one day', 'one day we go'], kept, 'one day we go', newer ? 0 : 1, BIO], 'the saves, the bio the server keeps, the field, the notice and the cursor');
+  if (kept) same((await cardOf(at)).trim(), kept, 'the card');
+};
+const leavesMidSave = (words) => async (at) => {
+  const { tab, phone } = at;
+  const bios = await bioServer(at, words);
+  await openProfile(at);
+  await at.press(BIO);
+  await tab.keyboard.type('one day', DELAY);
+  await until(() => bios.sent.length === 1, 'the first save is out');
+  await tab.keyboard.type(' we go', DELAY);
+  await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
+  while (bios.out.length) await bios.answer('newest');
+  const newest = words('one day we go');
+  same([bios.sent, bios.kept, await count(at, TOLD)], [['one day', 'one day we go'], newest ? 'one day we go' : 'one day', newest ? 0 : 1], 'the saves, the bio the server keeps and the notice');
+};
+const refusedAndClosed = async (at) => {
+  const { tab } = at;
+  const bios = await bioServer(at, () => false);
+  bios.held = false;
+  await openProfile(at);
+  await at.press(BIO);
+  await tab.keyboard.type('one day', DELAY);
+  await tab.locator(`#${TOLD}`).waitFor();
+  await at.press(`#${TOLD}-ok`);
+  await tab.locator(`#${TOLD}`).waitFor({ state: 'detached' });
+  await tab.keyboard.type(' we go', DELAY);
+  await until(() => bios.sent.at(-1) === 'one day we go', 'the newest words are sent');
+  await wait(500);
+  same([await count(at, TOLD), await valueOf(at, BIO), `#${await focus(at)}`], [0, 'one day we go', BIO], 'the notice, the bio and the cursor while typing goes on');
+  return bios;
+};
+const leavesSettings = async ({ tab, phone }) => {
+  await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
+  await wait(900);
+};
+const okGone = async (at) => {
+  await at.press(`#${TOLD}-ok`);
+  await at.tab.locator(`#${TOLD}`).waitFor({ state: 'detached' });
+};
+const enterRefused = async (at) => {
+  const { tab } = at;
+  const bios = await bioServer(at, () => false);
+  await openProfile(at);
+  await at.press(BIO);
+  await tab.keyboard.type('one day', DELAY);
+  await tab.keyboard.press('Enter');
+  await until(() => bios.out.length === 1, 'the save is out');
+  await bios.answer('oldest');
+  await until(async () => (await focus(at)) === `${TOLD}-ok`, 'the refusal has the focus');
+  await wait(700);
+  await tab.keyboard.press('Enter');
+  await tab.locator(`#${TOLD}`).waitFor({ state: 'detached', timeout: 3000 });
+  same([await valueOf(at, BIO), bios.sent], ['one day', ['one day']], 'the bio and the saves');
+};
+const toldAtBlur = async (at) => {
+  const { tab } = at;
+  const bios = await refusedAndClosed(at);
+  bios.held = true;
+  await at.press('#profile-new-name');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await wholeLine(at, () => bios.answer('oldest'));
+  await stays(at, { notice: tab.locator(`#${TOLD}`), id: TOLD, sel: '#profile-new-name' });
+  bios.held = false;
+  await okGone(at);
+  const sent = bios.sent.length;
+  await leavesSettings(at);
+  same([await count(at, TOLD), bios.sent.length], [0, sent], 'the notice and the saves once settings is closed');
+};
+const toldAtClose = async (at) => {
+  const { tab, phone } = at;
+  const bios = await refusedAndClosed(at);
+  await leavesSettings(at);
+  same(await count(at, TOLD), 1, 'the notice after settings is closed');
+  await at.shot(tab, 'told');
+  await okGone(at);
+  const sent = bios.sent.length;
+  if (phone) {
+    await at.press('#tab-profile');
+    await tab.locator(BIO).waitFor();
+  }
+  await openProfile(at);
+  same(await valueOf(at, BIO), 'one day we go', 'the words wait in settings');
+  await leavesSettings(at);
+  same([await count(at, TOLD), bios.sent.length], [0, sent], 'the notice and the saves the next time');
+  if (!phone) same(await tab.locator('#user-modal').count(), 0, 'settings');
+};
 const savedLinks = async (at) => {
   const up = await typesIn('url', 'links', async ({ tab }, land) => {
     await tab.keyboard.press('ArrowRight');
@@ -957,6 +1079,17 @@ const CASES = {
   'nobody types, refused links': atRest('links'),
   'nobody types, the bio is not saved': atRest('bioLeft'),
   'the bio on a bad line: every word is sent, one notice until a save goes through': wholeBio,
+  'two saves of the bio, the older saved, the newer saved, the oldest answered first': overlap(true, true, 'oldest'),
+  'two saves of the bio, the older saved, the newer saved, the newest answered first': overlap(true, true, 'newest'),
+  'two saves of the bio, the older refused, the newer saved, the oldest answered first': overlap(false, true, 'oldest'),
+  'two saves of the bio, the older refused, the newer saved, the newest answered first': overlap(false, true, 'newest'),
+  'two saves of the bio, the older saved, the newer refused, the oldest answered first': overlap(true, false, 'oldest'),
+  'two saves of the bio, the older saved, the newer refused, the newest answered first': overlap(true, false, 'newest'),
+  'settings closed while a save of the bio is out, the newest words are saved': leavesMidSave(() => true),
+  'settings closed while a save of the bio is out, the newest words are refused': leavesMidSave((bio) => bio === 'one day'),
+  'computer only: the bio sent by enter is refused, the notice takes the focus': enterRefused,
+  'the notice of the bio was closed, typing goes on and the bio is left: told once more': toldAtBlur,
+  'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
   'one escape or back closes the notice over settings, the next one settings': closesFirst,
   'typing in the link of a picture, its crop window comes': cropOver('link'),

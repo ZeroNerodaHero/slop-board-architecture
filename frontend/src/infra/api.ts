@@ -1161,7 +1161,7 @@ export const api = {
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
-  saveBio: (name: string, bio: string) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }),
+  saveBio: (name: string, bio: string, timeoutMs?: number) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }, { timeoutMs }),
   aboutBlocks: (name: string, options?: RequestOptions) =>
     request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, options).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),

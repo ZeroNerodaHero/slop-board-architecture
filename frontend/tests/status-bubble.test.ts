@@ -15,7 +15,7 @@ test('the status bubble sits in the header under the picture, with no block of i
 test('the bubble saves by itself and has no save button', () => {
   assert.match(bubble, /SAVE_DELAY_MS/);
   assert.match(tab, /const SAVE_DELAY_MS = 800;/);
-  assert.match(bubble, /onBlur=\{\(\) => void flush\(\)\}/);
+  assert.match(bubble, /onBlur=\{\(\) => flush\(true\)\}/);
   assert.doesNotMatch(bubble, /profile-save-bio|<Button|SaveTip/);
 });
 
