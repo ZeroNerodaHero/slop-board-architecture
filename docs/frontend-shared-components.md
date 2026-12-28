@@ -258,6 +258,8 @@ goes through. The one of the bio (`ProfileNotices.tsx`, mounted once in the shel
 does not come again for the same reason while the person types on. When they leave the field or settings with other words that
 are not saved, it comes once more. The same mount tells a refusal of the links, the username, the presence or the picture
 that comes when the profile part of settings is gone (`atoms/profile-refusals.ts`), titled `links not saved` and so on.
+The notice of the bio is titled `status not saved` when it comes up with that part of settings gone, and keeps its title until it is
+closed; at the field it says `not saved`. A status picked on the profile page says `presence not saved`. Both give the word to `TextNotice` as `what`.
 Any number of them can stand at once. They are kept in the order they came up, which is the order they are drawn in, and only the
 last one, the one on top, answers: one escape, or one step back on a phone, gives the focus to or closes that one alone. Those behind stay
 beside the field. When the front one goes, the next has its turn, and its second of quiet starts then, since it was covered until now.

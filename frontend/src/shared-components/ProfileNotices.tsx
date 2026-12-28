@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { closeBioNotice, profileBioNoticeAtom } from '@/infra/atoms/profile-atoms';
-import { closeLate, lateRefusalsAtom, type ProfileSave } from '@/infra/atoms/profile-refusals';
+import { closeLate, lateRefusalsAtom, type ProfileSave, settingsTells } from '@/infra/atoms/profile-refusals';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 
 function BioNotice({ text }: { text: string }) {
   const [asker] = useState(() => document.getElementById('user-modal') ?? document.body);
-  return createPortal(<TextNotice id="profile-bio-status-dialog" text={text} onClose={closeBioNotice} />, asker);
+  const [what] = useState(() => (settingsTells() ? undefined : 'status'));
+  return createPortal(<TextNotice id="profile-bio-status-dialog" text={text} what={what} onClose={closeBioNotice} />, asker);
 }
 
 export function ProfileNotices() {

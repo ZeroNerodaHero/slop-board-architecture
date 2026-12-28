@@ -65,7 +65,7 @@ function StatusRefused({ text, onClose }: { text: string; onClose: () => void })
   useEffect(() => {
     if (!stands) onClose();
   }, [stands]);
-  return <TextNotice id="profile-status-error" text={text} keeps={keeps} onClose={onClose} />;
+  return <TextNotice id="profile-status-error" text={text} what="presence" keeps={keeps} onClose={onClose} />;
 }
 
 export function MyPicture({ name, avatar, phone = false }: { name: string; avatar: number | null; phone?: boolean }) {

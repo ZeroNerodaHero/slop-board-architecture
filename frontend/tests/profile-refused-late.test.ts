@@ -253,6 +253,7 @@ for (const [where, stays] of [['the profile page is left', false], ['the profile
     await answer();
     const told = all().filter((node) => node.nodeName === 'DIALOG' && node.open).map((node) => node.props.id);
     assert.deepEqual(told, [stays ? 'profile-status-error' : 'presence-refused-dialog']);
+    assert.deepEqual(notices(), ['presence not saved: down for a moment']);
   });
 
 const REFUSALS = {
@@ -420,7 +421,7 @@ test('two picks on the profile page, the first saved or refused, then the second
     else await answer();
     assert.deepEqual([await tellings(), store.get(presenceChoiceAtom), sent.length], [[], 'invisible', 2]);
     await answer();
-    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [['not saved: down for a moment'], saved ? 'dnd' : 'online']);
+    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [['presence not saved: down for a moment'], saved ? 'dnd' : 'online']);
     sent.length = 0;
     await stage!.drop();
   }
@@ -459,6 +460,38 @@ test('the bio: newer words go out after the answer, and once they are saved the 
   await saveIt({ name: 'ann', bio: 'two' });
   assert.deepEqual(notices(), []);
 });
+
+for (const why of ['down for a moment', 'could not reach the server'])
+  test(`the bio refused away from its field names itself, and at the field it does not: ${why}`, async () => {
+    failure = () => {
+      if (why === 'down for a moment') return text(503, { error: why });
+      throw new TypeError('failed to fetch');
+    };
+    const icon = () => find('profile-bio-status-dialog')!.all().filter((node) => node.nodeName === 'SVG' || node.nodeName === 'svg').map((node) => [node.props.width, node.props.className]);
+    const icons: unknown[] = [];
+    for (const [away, title] of [[true, 'status not saved'], [false, 'not saved']] as const) {
+      await open();
+      await change('profile-bio', 'one');
+      (at('profile-bio').props.onBlur as () => void)();
+      await wait(50);
+      assert.equal(sent.length, 1);
+      if (away) await draw(false);
+      await answer();
+      assert.deepEqual(notices(), [`${title}: ${why}`]);
+      icons.push(icon());
+      await draw(!away);
+      assert.deepEqual(notices(), [`${title}: ${why}`]);
+      await press('profile-bio-status-dialog-ok');
+      assert.deepEqual(notices(), []);
+      sent.length = 0;
+      me = { id: 'id-2', name: 'bob' };
+      await reloadMe();
+      await stage!.drop();
+    }
+    stage = null;
+    assert.notDeepEqual(icons[0], []);
+    assert.deepEqual(icons[0], icons[1]);
+  });
 
 for (const phase of ['opened', 'opened, closed and opened again'])
   test(`a status picked on the profile page and refused once settings is ${phase}: only settings tells it`, async () => {

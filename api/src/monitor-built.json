@@ -3137,7 +3137,7 @@
       "how": [
         "The menu has \"change picture\" and the three choices online, do not disturb and appear offline.",
         "It only opens on your own page. On a phone, settings has the same choices.",
-        "If a status picked in this menu is not saved, a notice says so. It never takes your letters while you type."
+        "If a status picked in this menu is not saved, a notice says \"presence not saved\". It never takes your letters while you type."
       ],
       "also": [
         "picture menu",
@@ -3239,7 +3239,7 @@
         "It is one line of up to 200 characters on your profile header. Lines you paste are joined, and you type on right behind them.",
         "It saves by itself shortly after you stop typing, and the x clears it.",
         "If you changed it on another device, the new words are there when you open settings again or press into them.",
-        "If it is not saved, one notice says so, and again when you open settings. It never takes your letters while you type."
+        "If it is not saved, one notice says so, also after you closed settings (\"status not saved\"), and again when you open them. It never takes your letters while you type."
       ],
       "also": [
         "bio",

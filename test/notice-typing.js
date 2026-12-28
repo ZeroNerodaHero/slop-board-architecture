@@ -494,6 +494,15 @@ for (const [what, save] of Object.entries(LATE))
   };
 const valueOf = ({ tab }, sel) => tab.locator(sel).first().evaluate((el) => (el.value ?? el.innerText).replace(/\u200b|\n/g, '').replace(/\u00a0/g, ' '));
 
+LANDS.bioShut = {
+  id: LANDS.bio.id,
+  lands: async (at) => {
+    const land = await LANDS.bio.lands(at);
+    await shutsSettings(at);
+    return land;
+  }
+};
+
 const typesIn = (field, what, type) => async (at) => {
   const { sel, first, open } = FIELDS[field];
   const { id, lands } = LANDS[what];
@@ -1159,6 +1168,29 @@ const toldOnce = (what) => async (at) => {
   await until(async () => (await shown(at)) === kept, `the field shows ${kept}`);
   await wait(900);
   same([await notices(at), await shown(at)], [[], kept], 'the notices and the field once settings is opened again');
+};
+const DOWN_LINE = 'down for a moment';
+const named = (field, what, title) => async (at) => {
+  const up = await typesIn(field, what, wholeLine)(at);
+  await stays(at, up);
+  await at.shot(at.tab, 'named');
+  same([await at.tab.locator(`#${up.id}-title`).innerText(), await at.tab.locator(`#${up.id}-message`).innerText()], [title, DOWN_LINE], 'the notice');
+};
+const bioOnAnotherTab = async (at) => {
+  const land = await LANDS.bioLeft.lands(at);
+  await at.press('#tab-security');
+  await at.tab.locator(BIO).waitFor({ state: 'detached' });
+  land();
+  await at.tab.locator(`#${TOLD}`).waitFor({ timeout: 3000 });
+  await wait(300);
+  same(await notices(at), [['status not saved', DOWN_LINE]], 'the notice');
+};
+const bioAtTheField = async (at) => {
+  const land = await LANDS.bioLeft.lands(at);
+  land();
+  await at.tab.locator(`#${TOLD}`).waitFor({ timeout: 3000 });
+  await wait(300);
+  same(await notices(at), [['not saved', DOWN_LINE]], 'the notice');
 };
 const reopened = (what) => async (at) => {
   const land = await LANDS[`${what}Left`].lands(at);
@@ -2321,7 +2353,7 @@ const SAYS = {
   reason: 'not published down for a moment',
   newer: 'newer draft saved elsewhere undo brings yours back',
   preset: 'preset not saved',
-  status: 'not saved down for a moment'
+  status: 'presence not saved down for a moment'
 };
 const came = (what) => `${LANDS[what].id}-said, alert: ${SAYS[what]}`;
 const again = (what) => `${LANDS[what].id}-again, polite: ${SAYS[what]}`;
@@ -2554,6 +2586,13 @@ const CASES = {
   'typing in the bio, the connection is cut while it saves': typing('bio', 'cut'),
   'typing in the name, the bio is not saved': typing('name', 'bio'),
   'typing in a link of the links, the bio is not saved': typing('url', 'bio'),
+  'settings closed before the answer, typing in a comment, a refused bio: the notice names it': named('comment', 'bioShut', 'status not saved'),
+  'settings closed before the answer, typing in a private chat, a refused bio: the notice names it': named('chat', 'bioShut', 'status not saved'),
+  'settings opened on another tab before the answer, a refused bio: the notice names it': bioOnAnotherTab,
+  'nobody types in settings, a refused bio: the notice at the field is as short as before': bioAtTheField,
+  'computer only: typing in the friends search, a refused status: the notice names it': named('search', 'status', 'presence not saved'),
+  'typing in a private chat, a refused status: the notice names it': named('chat', 'status', 'presence not saved'),
+  'typing in a block, a refused status: the notice names it': named('text', 'status', 'presence not saved'),
   'typing in the bio, a refused presence': typing('bio', 'presence'),
   'typing in the name, a refused presence': typing('name', 'presence'),
   'typing in a link of the links, a refused presence': typing('url', 'presence'),
