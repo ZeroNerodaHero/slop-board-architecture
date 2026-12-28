@@ -72,12 +72,13 @@ const MARKS = /(?:(?![\ufe0f\u20e3])\p{M})+/gu;
 const LETTER = /\p{L}/u;
 const HAND_TONES = new RegExp(`\\p{Emoji_Modifier_Base}\\ufe0f?${TONE}`, 'gu');
 const LOOSE_TONE = new RegExp(`[^\\n\\u{1f000}-\\u{1faff}]${TONE}`, 'u');
-const LETTER_MARKS = /\p{L}(?:(?![\ufe0e\ufe0f])\p{M})+/gu;
-const KEYCAP_MARK = '\u20e3';
-const MARK_RUN = /(?<sign>(?![#*\d\p{RI}])\p{Emoji}\ufe0f?)?(?<run>(?:(?!\ufe0f)\p{M}|\u200d)+)/gu;
+const LETTER_MARKS = /\p{L}(?:(?![\ufe0e\ufe0f\u20e3])\p{M})+/gu;
+const MARK_RUN = /(?<sign>\p{Emoji_Modifier_Base}\ufe0f?\p{EMod}|(?![#*\d\p{RI}])\p{Emoji}\ufe0f?)?(?<run>(?:(?!\ufe0f)\p{M}|\u200d)+)/gu;
 const ALL_AS_TEXT = /^\ufe0e+$/;
 const JOINER = '\u200d';
-const FRAME = /\u200d|\ufe0e|[\u20dd-\u20e4]/;
+const CIRCLE_OR_KEYCAP = /[\u20dd\u20e3]/;
+const TONED_SQUARE = new RegExp(`[\\u{1f170}\\u{1f171}\\u{1f17e}\\u{1f17f}\\u{1f202}\\u{1f237}]\\ufe0f?${TONE}`, 'u');
+const MORE_THAN_MARKS = /\u200d|\ufe0e|[\u20dd-\u20e4]/;
 const OFF_SIGN = /^[\p{L}\p{M}\s]?$/u;
 const OWN_MARK = /(?![\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe00-\ufe0f\ufe20-\ufe2f])\p{M}/u;
 const OWN_MARKS = new RegExp(OWN_MARK.source, 'gu');
@@ -214,10 +215,11 @@ function alphabetOf(letter: string): string {
 
 const pagesOf = (marks: string): number => new Set(Array.from(marks, (mark) => pageOf(mark.codePointAt(0) ?? 0))).size;
 
-const sitsOnSign = (sign: string, run: string): boolean => (run === JOINER ? sign !== '' : SOME.test(sign) && !FRAME.test(run) && pagesOf(run) === 1);
+const sitsOnSign = (sign: string, run: string): boolean => (run === JOINER ? sign !== '' : SOME.test(sign) && (run.length === 1 && CIRCLE_OR_KEYCAP.test(run) ? !LONE_TONE.test(sign) : !MORE_THAN_MARKS.test(run) && pagesOf(run) === 1));
 
 function oddlyJoined(text: string): boolean {
-  if (text.includes(KEYCAP_MARK) || LOOSE_TONE.test(text.replace(HAND_TONES, '\n')) || (text.match(LETTER_MARKS) ?? []).some((marked) => looseMark(marked) && !OWN_ALPHABET.test(marked))) return true;
+  if (CIRCLE_OR_KEYCAP.test(text) && TONED_SQUARE.test(text)) return true;
+  if (LOOSE_TONE.test(text.replace(HAND_TONES, '\n')) || (text.match(LETTER_MARKS) ?? []).some((marked) => looseMark(marked) && !OWN_ALPHABET.test(marked))) return true;
   const runs = Array.from(text.replace(LETTER_MARKS, 'a').matchAll(MARK_RUN), ({ groups: { sign = '', run = '' } = {} }) => ({ sign, run })).filter(({ run }) => !ALL_AS_TEXT.test(run));
   if (!runs.length) return false;
   const loose = runs.map(({ run }) => run.replace(JOINER, '')).join('');
