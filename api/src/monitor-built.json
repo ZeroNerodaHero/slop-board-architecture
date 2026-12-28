@@ -1530,7 +1530,7 @@
       "date": "2026-10-27",
       "how": [
         "Up to 10 pictures in one message, 10 mb each. In a group, drag them into the order you want.",
-        "Pictures are made smaller and saved as webp, up to 1 mb.",
+        "Pictures are made smaller and saved as webp, up to 1 mb. One that did not load is tried again by itself.",
         "iPhone heic photos are turned into a normal picture first.",
         "A picture that the check calls sensitive is covered until you press show sensitive picture, and some are refused."
       ],

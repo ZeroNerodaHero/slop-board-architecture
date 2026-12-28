@@ -15,7 +15,7 @@ export interface AskAgain {
   stop: () => void;
 }
 
-export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity, givenBack = 0): AskAgain {
+export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinity, givenBack = 0, onReturn: () => void = () => undefined): AskAgain {
   let misses = 0;
   let notBefore = 0;
   let busy = false;
@@ -39,13 +39,17 @@ export function askAgain(ask: () => void, wanted: () => boolean, tries = Infinit
     misses = Math.min(misses, misses < tries ? MISSES_ON_RETURN : tries - givenBack);
     askAt(Math.max(Date.now(), notBefore));
   };
+  const heard = () => {
+    onReturn();
+    returned();
+  };
   const listen = () => {
-    for (const type of RETURNS) window.addEventListener(type, returned);
-    document.addEventListener('visibilitychange', returned);
+    for (const type of RETURNS) window.addEventListener(type, heard);
+    document.addEventListener('visibilitychange', heard);
   };
   const unlisten = () => {
-    for (const type of RETURNS) window.removeEventListener(type, returned);
-    document.removeEventListener('visibilitychange', returned);
+    for (const type of RETURNS) window.removeEventListener(type, heard);
+    document.removeEventListener('visibilitychange', heard);
   };
 
   return {

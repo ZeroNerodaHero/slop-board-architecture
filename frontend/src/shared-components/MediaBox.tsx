@@ -1,6 +1,7 @@
 import { RiFileDamageLine } from '@remixicon/react';
 import { type CSSProperties, type ImgHTMLAttributes, type ReactNode, type RefObject, useState } from 'react';
 
+import { usePictureBack } from '@/infra/lost-pictures';
 import { keepLoaded, wasLoaded } from '@/infra/media-cache';
 import { type BoxShape, boxStyle } from '@/infra/picture-size';
 import { useMediaPending } from '@/shared-components/media-context';
@@ -56,6 +57,7 @@ export function MediaBox({
   const seen = state.src === shown ? state : seenOf(shown);
   if (seen !== state) setState(seen);
   const { phase, instant } = seen;
+  usePictureBack(phase === 'bad' ? shown : null, () => setState({ src: shown, phase: 'ok', instant: true }), onError);
   return (
     <span
       data-media-box={shown ? phase : 'pending'}
