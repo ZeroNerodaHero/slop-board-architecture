@@ -24,6 +24,7 @@ const HEALTH_PROBE: Duration = Duration::from_millis(1250);
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 const READ_COUNTS_FOR: Duration = Duration::from_secs(5);
 const FILES_KEPT: usize = 4;
+const KNOWN_WITHIN: Duration = Duration::from_millis(500);
 const NEXT_FILES_AFTER: Duration = Duration::from_millis(300);
 const SMALL_FILE: usize = 1024 * 1024;
 const NO_FILE: &str = "health-reads-no-file";
@@ -176,7 +177,22 @@ fn resolve(
     })
 }
 
-pub(crate) async fn ensure(store: &Store) {
+pub(crate) async fn start(store: &Store, db: &sqlx::PgPool) {
+    let knowing = tokio::spawn(know_files(store.clone(), db.clone()));
+    ensure(store).await;
+    if tokio::time::timeout(KNOWN_WITHIN, knowing).await.is_err() {
+        log::warn!("s3: starting before the database named a stored file");
+    }
+}
+
+async fn know_files(store: Store, db: sqlx::PgPool) {
+    match crate::ask_postgres(db, |conn| Box::pin(crate::chat_images::some_stored(conn, FILES_KEPT))).await {
+        Ok(keys) => store.reads().told(&keys),
+        Err(e) => log::warn!("s3: the database named no stored file: {e}"),
+    }
+}
+
+async fn ensure(store: &Store) {
     if store.local {
         log::info!(
             "s3: the container at {}, bucket {}",
@@ -523,6 +539,15 @@ impl Reads {
             Ok(None) => {}
             Err(_) if self.good.iter().any(|k| k == key) => {}
             Err(_) => keep(&mut self.bad, key),
+        }
+    }
+
+    fn told(&mut self, keys: &[String]) {
+        for key in keys {
+            if self.good.len() < FILES_KEPT && !self.good.contains(key) {
+                self.bad.retain(|k| k != key);
+                self.good.push_front(key.clone());
+            }
         }
     }
 
@@ -1340,5 +1365,139 @@ pub(crate) mod tests {
         shelf.files.lock().unwrap().clear();
         shelf.file_ms.store(700, Ordering::SeqCst);
         assert!(ready_later(&store).await);
+    }
+
+    #[tokio::test]
+    async fn files_named_by_the_database_never_push_out_what_was_read() {
+        let (shelf, store) = Shelf::open().await;
+        let named = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        shelf.holds(&["mine"]);
+        shelf.breaks(&["b"]);
+        assert!(get(&store, "mine").await.unwrap().is_some());
+        assert!(get(&store, "b").await.is_err());
+        store.reads().told(&named(&["a", "b", "mine", "c", "d"]));
+        let known = |store: &Store| {
+            let mut all: Vec<String> = store.reads().good.iter().cloned().collect();
+            all.sort();
+            all
+        };
+        assert_eq!(known(&store), ["a", "b", "c", "mine"]);
+        assert!(store.reads().bad.is_empty(), "a file counts once");
+        store.reads().told(&named(&["e", "f"]));
+        assert_eq!(known(&store), ["a", "b", "c", "mine"]);
+    }
+
+    async fn pictures_db() -> sqlx::PgPool {
+        let shared = crate::auth::tests::test_db().await;
+        let own = crate::db_pool::options().max_connections(1).connect_with(shared.connect_options().as_ref().clone()).await.unwrap();
+        for table in ["chat_images", "media_removed"] {
+            sqlx::query(&format!("CREATE TEMP TABLE {table} (LIKE public.{table} INCLUDING ALL)")).execute(&own).await.unwrap();
+        }
+        own
+    }
+
+    async fn posted(db: &sqlx::PgPool, shelf: &Shelf, many: usize) -> Vec<String> {
+        let mut keys = Vec::new();
+        for _ in 0..many {
+            let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, posted_kind, posted_at) VALUES (gen_random_uuid(), 'image/webp', 'public', now()) RETURNING id").fetch_one(db).await.unwrap();
+            keys.push(format!("chat/{id}.webp"));
+        }
+        shelf.files.lock().unwrap().extend(keys.iter().cloned());
+        keys
+    }
+
+    fn known(store: &Store) -> usize {
+        store.reads().good.len()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_fresh_api_says_no_at_once_while_the_bucket_answers_and_every_stored_file_fails() {
+        let db = pictures_db().await;
+        for many in [4, 12] {
+            let (shelf, store) = Shelf::open().await;
+            sqlx::query("DELETE FROM chat_images").execute(&db).await.unwrap();
+            let keys = posted(&db, &shelf, many).await;
+            *shelf.broken.lock().unwrap() = keys.iter().cloned().collect();
+            start(&store, &db).await;
+            assert_eq!(get(&store, "none").await, Ok(None), "a missing file is still a 404");
+            assert!(!ready(&store).await, "{many} pictures are posted, none can be read, and health says storage is fine");
+            shelf.breaks(&[]);
+            assert!(ready(&store).await, "storage is back");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_fresh_api_says_yes_when_the_files_of_the_database_are_gone_few_or_mislabelled() {
+        let db = pictures_db().await;
+        let (shelf, store) = Shelf::open().await;
+        start(&store, &db).await;
+        assert!(ready(&store).await && known(&store) == 0, "an empty site");
+
+        let three = posted(&db, &shelf, 3).await;
+        *shelf.broken.lock().unwrap() = three.iter().cloned().collect();
+        let fresh = Store { reads: Arc::default(), ..store.clone() };
+        start(&fresh, &db).await;
+        assert!(ready(&fresh).await && known(&fresh) == 3, "three damaged files are not the whole storage");
+
+        let fourth = posted(&db, &shelf, 1).await;
+        shelf.broken.lock().unwrap().extend(fourth);
+        sqlx::query("INSERT INTO media_removed (id, kind) SELECT id, 'image' FROM chat_images LIMIT 1").execute(&db).await.unwrap();
+        let fresh = Store { reads: Arc::default(), ..store.clone() };
+        start(&fresh, &db).await;
+        assert!(ready(&fresh).await && known(&fresh) == 3, "a removed picture is not asked for");
+
+        sqlx::query("DELETE FROM media_removed").execute(&db).await.unwrap();
+        sqlx::query("UPDATE chat_images SET posted_at = NULL WHERE id = (SELECT id FROM chat_images LIMIT 1)").execute(&db).await.unwrap();
+        let fresh = Store { reads: Arc::default(), ..store.clone() };
+        start(&fresh, &db).await;
+        assert!(ready(&fresh).await && known(&fresh) == 3, "an upload nobody posted is not asked for");
+
+        sqlx::query("UPDATE chat_images SET posted_at = now(), mime = 'image/jpeg'").execute(&db).await.unwrap();
+        let fresh = Store { reads: Arc::default(), ..store.clone() };
+        start(&fresh, &db).await;
+        assert_eq!(known(&fresh), 4);
+        assert!(ready(&fresh).await && known(&fresh) == 0, "the wrong name is a missing file, not a broken one");
+
+        sqlx::query("UPDATE chat_images SET mime = 'image/webp'").execute(&db).await.unwrap();
+        let fresh = Store { reads: Arc::default(), ..store.clone() };
+        start(&fresh, &db).await;
+        shelf.breaks(&[]);
+        shelf.files.lock().unwrap().clear();
+        assert!(ready(&fresh).await && known(&fresh) == 0, "all four were deleted after the database named them");
+        assert!(ready_later(&fresh).await);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_busy_database_does_not_hold_the_start_and_names_the_files_later() {
+        let db = pictures_db().await;
+        let (shelf, store) = Shelf::open().await;
+        let keys = posted(&db, &shelf, 4).await;
+        *shelf.broken.lock().unwrap() = keys.iter().cloned().collect();
+        let held = db.acquire().await.unwrap();
+        let asked = Instant::now();
+        start(&store, &db).await;
+        assert!(asked.elapsed() < KNOWN_WITHIN + Duration::from_millis(400), "{:?}", asked.elapsed());
+        assert!(ready(&store).await, "nothing is known yet");
+        drop(held);
+        for _ in 0..40 {
+            if known(&store) == 4 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(!ready_later(&store).await, "the answer came late and counts");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_database_that_fails_leaves_health_as_it_was() {
+        let db = pictures_db().await;
+        sqlx::query("ALTER TABLE pg_temp.chat_images RENAME COLUMN mime TO other").execute(&db).await.unwrap();
+        let (_, store) = Shelf::open().await;
+        start(&store, &db).await;
+        assert!(ready(&store).await && known(&store) == 0);
     }
 }

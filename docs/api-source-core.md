@@ -741,7 +741,12 @@ wants virtual-hosted. Profile pictures are `avatars/<name>.jpg`.
 
 `const LOCAL_ENDPOINT`: Same literals as `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` on the `s3` service.
 
-`pub`: Create the container's bucket if it is missing. Without storage the api still starts,
+`pub async fn start`: Storage at the start of an api or a preview: the bucket (`ensure`) and, beside it, 4 stored files from
+the database (`know_files`). A promote replaces every api and the edge answers most pictures from its cache, so without
+them health has no file to ask for. The start waits for the database at most `KNOWN_WITHIN` once the bucket is done; the
+question itself ends after 3s and is asked once. Files read for people meanwhile are never pushed out by these.
+
+`async fn ensure`: Create the container's bucket if it is missing. Without storage the api still starts,
 says `s3: false`, and picks storage up when it comes, with no restart.
 A real endpoint is checked once: a miss is logged and the api still starts.
 
