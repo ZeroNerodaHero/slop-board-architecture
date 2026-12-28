@@ -571,7 +571,8 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`). A lost picture waits in
   `infra/lost-pictures.ts` with all others of the site (`media-skeleton.md`) and comes back by itself: the newest of the tile
   only, and the next one too once the newest was refused for good or was tried 8 times. The one that is back goes on top of what is
-  drawn, so a drawn picture never goes away for one that fails. A picture that fails in a hidden tab starts no other. The tile and
+  drawn, so a drawn picture never goes away for one that fails. A picture that fails in a hidden tab starts no older
+  one until its wait is answered; a newer one that comes meanwhile is asked for as usual. The tile and
   feed pictures are asked for once the page starts to come into view (`page-shown.ts`).
   Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) waits
   the same way after it fails (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
