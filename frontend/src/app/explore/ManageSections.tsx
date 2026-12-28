@@ -223,7 +223,7 @@ const EXTENDS: { key: string; label: string }[] = [
 const TIMEOUT_MAX_SECS = 7 * 86400;
 
 const NAME_MENU =
-  'block max-w-full rounded-control text-left hover:underline focus-visible:underline slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-2';
+  'select-inherit block max-w-full rounded-control text-left hover:underline focus-visible:underline slim:after:absolute slim:after:inset-x-0 slim:after:-inset-y-2';
 
 function reaches(room: GroupRoom, perms: RolePerms): boolean {
   return room.owner || room.admin === true || POWERS.every((power) => !perms[power.key] || room.perms[power.key]);
@@ -1641,7 +1641,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
               </div>
               {orders && (
                 <div className="flex flex-col gap-1">
-                  <span id="channel-seers-label" className="text-xs font-semibold text-textSecondary">
+                  <span id="channel-seers-label" className="select-none text-xs font-semibold text-textSecondary">
                     who sees it
                   </span>
                   <div role="group" aria-labelledby="channel-seers-label" className="flex flex-wrap gap-1.5">
@@ -1686,7 +1686,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
               )}
               {orders && !isVoice(item) && (
                 <div className="flex flex-col gap-1">
-                  <span id="channel-cooldown-label" className="text-xs font-semibold text-textSecondary">
+                  <span id="channel-cooldown-label" className="select-none text-xs font-semibold text-textSecondary">
                     cooldown
                   </span>
                   <div
@@ -2300,7 +2300,7 @@ const ROLE_BODY = 'flex flex-col gap-4 pt-1';
 
 const ROLE_FIELD = 'flex flex-col gap-1.5';
 
-const ROLE_LABEL = 'text-xs font-semibold text-textSecondary';
+const ROLE_LABEL = 'select-none text-xs font-semibold text-textSecondary';
 
 const TILE_GRID = 'grid grid-cols-6 gap-1.5 md:grid-cols-[repeat(6,minmax(0,1fr))]';
 

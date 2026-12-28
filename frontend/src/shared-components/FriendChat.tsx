@@ -461,7 +461,7 @@ function Picker({ dms }: { dms: Dm[] }) {
                     type="button"
                     aria-label={`chat with ${f.name}`}
                     onClick={() => openDm({ id: '', name: f.name, avatar: f.avatar, verified: f.verified, bio: f.bio, presence: f.presence })}
-                    className={cn(SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
+                    className={cn('select-inherit', SQUARE, 'flex w-full flex-col items-center gap-1.5 rounded-card p-2', open.has(f.name) ? SQUARE_ON : SQUARE_OFF)}
                   >
                     <span className="relative block">
                       <Face name={f.name} version={f.avatar} />

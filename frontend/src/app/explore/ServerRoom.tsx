@@ -432,7 +432,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                             type="button"
                             data-pin-open={pin.id}
                             onClick={() => jump(pin.id)}
-                            className="w-full text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+                            className="select-inherit w-full text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
                           >
                             <span className="mr-1.5 text-xs tabular-nums text-textTertiary">{when(pin.at)}</span>
                             <span className="font-semibold text-primaryBlue">{pin.from}</span>

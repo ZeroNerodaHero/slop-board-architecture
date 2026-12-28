@@ -228,6 +228,29 @@ body {
     -webkit-user-drag: none;
     user-select: none;
   }
+  button,
+  summary,
+  label,
+  legend,
+  [role='button'],
+  [role='tab'],
+  [role='switch'],
+  [role='radio'],
+  [role='checkbox'],
+  [role='option'],
+  [role^='menuitem'] {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  :is(button, label, [role]) :is(input, textarea, [contenteditable='true'], [contenteditable='plaintext-only']) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
+.select-inherit {
+  -webkit-user-select: inherit;
+  user-select: inherit;
 }
 
 @media (min-width: 768px) {

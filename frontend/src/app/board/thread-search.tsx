@@ -90,7 +90,7 @@ const FoundPost = memo(function FoundPost({ post, line, words, onPick }: { post:
         type="button"
         data-found-post={post.id}
         onClick={() => onPick(post.id)}
-        className="flex w-full flex-col gap-1 rounded-control px-3 py-2.5 text-left hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue bubble:rounded-none"
+        className="select-inherit flex w-full flex-col gap-1 rounded-control px-3 py-2.5 text-left hover:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue bubble:rounded-none"
       >
         <span className="flex h-4 w-full items-center gap-1.5 whitespace-nowrap font-code text-[10.5px] text-textTertiary">
           {author && <Face name={author.name} version={author.avatar} className="h-4 w-4 shrink-0 rounded-avatar text-[8px]" />}

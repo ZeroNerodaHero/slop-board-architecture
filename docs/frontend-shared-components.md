@@ -71,6 +71,12 @@ shows the group's card instead of the browser's title.
 changes a colour. No shadow and no press movement (no-box-shadow.mdc). Disabled: dim, and
 hovering changes nothing.
 
+The words of controls cannot be highlighted: the base layer of `globals.css` turns selecting off for `button`, `summary`,
+`label`, `legend` and the control roles, `buttonClassName` does it for links that look like buttons, and the small headings
+of the settings (`SECTION_TITLE`, `ROLE_LABEL`, `GROUP_LABEL`) carry `select-none`. A field inside a control keeps its own
+selecting. A button that holds words a person may want to copy (a message, a post, a draft, a person's name, a post number, an
+error) carries `select-inherit`: it does what the element around it does, so a chat line on a phone stays unselectable.
+
 ## `frontend/src/shared-components/ChatAttach.tsx`
 
 `export const ATTACH_ACCEPT`: What the box's file picker (`accept`), a paste and a drop take: pictures, and the two videos

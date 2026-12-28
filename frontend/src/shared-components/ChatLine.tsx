@@ -296,7 +296,7 @@ export function ReplyQuote({ shape, quote, onJump, color }: { shape: ChatStyle; 
         type="button"
         aria-label={`go to ${quote.from}'s line: ${words}`}
         onClick={onJump}
-        className="flex min-w-0 items-center gap-1 rounded-control text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue [&:hover>span:last-child]:text-textPrimary"
+        className="select-inherit flex min-w-0 items-center gap-1 rounded-control text-left focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue [&:hover>span:last-child]:text-textPrimary"
       >
         {body}
       </button>

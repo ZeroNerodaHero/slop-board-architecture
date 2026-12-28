@@ -437,7 +437,7 @@ function PipWindow({ room, channel, page, open, dm = null }: { room: GroupRoom; 
             type="button"
             aria-label={dm ? `open the chat with ${dm.peer}` : page ? `open ${channel} in the middle` : `go to ${channel} in ${room.name}`}
             onClick={open}
-            className={cn(NAME_BUTTON, 'items-center px-1.5 py-0.5')}
+            className={cn('select-inherit', NAME_BUTTON, 'items-center px-1.5 py-0.5')}
           >
             {!dm && <RoomBadge room={room} />}
             <span className="truncate font-semibold text-textPrimary">{dm ? dm.peer : channel}</span>
@@ -737,7 +737,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
             onClick={(e) => {
               if (tapped(e)) open();
             }}
-            className={cn(NAME_BUTTON, 'min-h-11 min-w-0 flex-1 items-center border-primaryStroke bg-background px-2')}
+            className={cn('select-inherit', NAME_BUTTON, 'min-h-11 min-w-0 flex-1 items-center border-primaryStroke bg-background px-2')}
           >
             {dm ? <RiPhoneLine aria-hidden size={14} className="shrink-0 text-textTertiary" /> : <RoomBadge room={room} />}
             <span className="truncate font-semibold text-textPrimary">{title}</span>

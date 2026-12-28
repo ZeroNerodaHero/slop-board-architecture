@@ -155,7 +155,7 @@ function QuoteLink({
   return (
     <button
       type="button"
-      className="rounded-control text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+      className="select-inherit rounded-control text-primaryBlue hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
       onPointerEnter={(e) => {
         if (e.pointerType === 'mouse') setHover(previewAt(id, e.currentTarget))
       }}

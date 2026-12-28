@@ -218,7 +218,7 @@ function InspectorPanel() {
               data-type={e.type}
               className="border-b border-primaryStroke/60 last:border-b-0 [content-visibility:auto]"
             >
-              <button type="button" onClick={() => setExpanded(open ? null : e)} className="flex w-full items-baseline gap-2 py-1 text-left">
+              <button type="button" onClick={() => setExpanded(open ? null : e)} className="select-inherit flex w-full items-baseline gap-2 py-1 text-left">
                 <span className="w-[64px] shrink-0 tabular-nums text-textTertiary" title={new Date(e.at).toLocaleString()}>
                   {clock(e.at)}
                 </span>

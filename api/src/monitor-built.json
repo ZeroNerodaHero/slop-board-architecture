@@ -7015,7 +7015,8 @@
       "how": [
         "Every action is a box, not a loose word.",
         "Lists are reordered by dragging, not with arrows.",
-        "A page build stops if a highlight does not follow the shape of its box."
+        "A page build stops if a highlight does not follow the shape of its box.",
+        "The words on buttons, tabs, switches and labels cannot be highlighted. Messages, posts, names and links can."
       ],
       "also": [
         "buttons",

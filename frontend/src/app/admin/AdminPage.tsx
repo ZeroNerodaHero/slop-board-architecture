@@ -108,7 +108,7 @@ function Row({ e, now }: { e: ClientError; now: number }) {
   const when = new Date(e.at);
   return (
     <li className="border-b border-primaryStroke py-2 last:border-b-0">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 text-left">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="select-inherit flex w-full flex-wrap items-baseline gap-x-3 gap-y-1 text-left">
         <span className="w-[72px] shrink-0 text-sm text-textTertiary" title={when.toLocaleString()}>
           {ago(e.at, now)}
         </span>
