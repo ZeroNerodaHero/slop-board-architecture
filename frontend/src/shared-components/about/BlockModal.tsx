@@ -106,21 +106,51 @@ export function BlockModal({
     const at = cell()?.querySelector<HTMLElement>('[data-fit]');
     const room = stage.current;
     if (!at || !room) return;
+    let held = false;
     const measure = () => {
       const w = at.offsetWidth;
       const h = at.offsetHeight;
       if (!w || !h) return;
       const cs = getComputedStyle(room);
-      const roomW = room.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const sides = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
       const roomH = small ? window.innerHeight * 0.42 : room.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-      const k = Math.max(0.3, Math.min(MOST, roomW / w, roomH / h));
+      const scale = (wide: number) => Math.max(0.3, Math.min(MOST, (wide - sides) / w, roomH / h));
+      const block = pop.current;
+      const scroller = small ? room.parentElement : null;
+      let k = scale(room.clientWidth);
+      held = false;
+      if (block && scroller) {
+        const bar = () => scroller.offsetWidth - scroller.clientWidth;
+        const widest = scale(room.clientWidth + bar());
+        const tryAt = (tall: string) => {
+          block.style.minHeight = tall;
+          block.style.maxHeight = tall;
+        };
+        tryAt(`${h * widest}px`);
+        k = scale(room.clientWidth);
+        if (k < widest) {
+          tryAt(`${h * k}px`);
+          held = bar() === 0;
+        }
+        tryAt('');
+      }
       setFit((now) => (now && now.w === w && now.h === h && Math.abs(now.k - k) < 0.001 ? now : { w, h, k }));
     };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(at);
     watch.observe(room);
-    return () => watch.disconnect();
+    const again = () => {
+      if (held) measure();
+    };
+    const around = new ResizeObserver(again);
+    if (box.current) around.observe(box.current);
+    window.addEventListener('resize', again);
+    return () => {
+      watch.disconnect();
+      around.disconnect();
+      window.removeEventListener('resize', again);
+    };
   }, [cell, small]);
 
   useLayoutEffect(() => {
