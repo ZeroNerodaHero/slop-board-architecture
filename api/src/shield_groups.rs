@@ -1026,6 +1026,18 @@ pub(crate) async fn approve_open(db: &PgPool, group: &str, me: Uuid, name: &str)
     Ok(name)
 }
 
+async fn turn_away(db: &PgPool, group: &str, name: &str) -> Result<(), Fail> {
+    let done = sqlx::query("DELETE FROM group_join_requests r USING users u WHERE u.id = r.user_id AND r.group_name = $1 AND u.name = $2")
+        .bind(group)
+        .bind(crate::askable(name))
+        .execute(db)
+        .await?;
+    if done.rows_affected() == 0 {
+        return Err(no_such_request());
+    }
+    Ok(())
+}
+
 fn ms(at: chrono::DateTime<chrono::Utc>) -> i64 {
     at.timestamp_millis()
 }
@@ -1481,15 +1493,9 @@ async fn approve(State(s): State<AppState>, Path((group, name)): Path<(String, S
 async fn deny(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Done {
     let (me, group, _) = asks_of(&s, me, &group).await?;
     let name = name.trim().to_lowercase();
-    let done = sqlx::query("DELETE FROM group_join_requests r USING users u WHERE u.id = r.user_id AND r.group_name = $1 AND u.name = $2")
-        .bind(&group)
-        .bind(crate::askable(&name))
-        .execute(&s.db)
-        .await?;
-    if done.rows_affected() > 0 {
-        log::info!("{}: turned {name} away from {group}", me.name);
-        tell_keepers(&s, &group, "join_handled", json!({ "name": name, "approved": false }), Some(&name)).await;
-    }
+    turn_away(&s.db, &group, &name).await?;
+    log::info!("{}: turned {name} away from {group}", me.name);
+    tell_keepers(&s, &group, "join_handled", json!({ "name": name, "approved": false }), Some(&name)).await;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -2301,11 +2307,19 @@ mod tests {
         }
 
         impl Asked {
-            async fn approve(&self) -> Result<(), (StatusCode, String)> {
-                approve_open(&self.pool, &self.group, self.keeper, &self.guest.name).await.map(|_| ()).map_err(|e| match e {
+            fn said(e: Fail) -> (StatusCode, String) {
+                match e {
                     Fail::Api(e) => (e.status(), e.message().to_owned()),
                     Fail::No(r) => panic!("{r:?}"),
-                })
+                }
+            }
+
+            async fn approve(&self) -> Result<(), (StatusCode, String)> {
+                approve_open(&self.pool, &self.group, self.keeper, &self.guest.name).await.map(|_| ()).map_err(Self::said)
+            }
+
+            async fn deny(&self) -> Result<(), (StatusCode, String)> {
+                turn_away(&self.pool, &self.group, &self.guest.name).await.map_err(Self::said)
             }
 
             async fn left(&self) -> (bool, i64, i64) {
@@ -2319,6 +2333,21 @@ mod tests {
                 sqlx::query("DELETE FROM groups WHERE name LIKE $1").bind(format!("{}%", self.group)).execute(&self.pool).await.unwrap();
                 sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.keeper, self.guest.id]).execute(&self.pool).await.unwrap();
             }
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn denying_a_request_that_is_gone_says_so() {
+            let gone = Err((StatusCode::NOT_FOUND, "no such request".to_owned()));
+            let a = asked_past_a_ban("d").await;
+            assert_eq!(a.deny().await, Ok(()));
+            assert_eq!(a.left().await, (false, 0, 0));
+            assert_eq!(a.deny().await, gone, "a second refusal has nothing to refuse");
+            assert!(crate::ip_bans::file_appeal(&a.pool, &a.group, a.guest.id).await.unwrap());
+            assert_eq!(a.approve().await, Ok(()));
+            assert_eq!(a.deny().await, gone, "another owner let them in first");
+            assert_eq!(a.left().await, (true, 0, 1), "they stay a member");
+            a.drop().await;
         }
 
         #[tokio::test]

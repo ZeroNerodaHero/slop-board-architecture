@@ -39,17 +39,25 @@ function site(at) {
     if (p === '/api/following' || p === '/api/dms') return [];
     return null;
   };
-  return async (method, p) => {
+  return async (method, p, tell) => {
     if (p === '/api/groups/garden/join-requests') {
       at.loads += 1;
+      const asks = [...at.asks];
       if (at.slow) await wait(at.slow);
       if (at.down) return [500, { error: 'server is down' }];
-      return [200, at.asks.map((name) => ({ name, avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true, possible_alt: false }))];
+      return [200, asks.map((name) => ({ name, avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true, possible_alt: false }))];
     }
     const answered = p.match(/^\/api\/groups\/garden\/join-requests\/(\w+)\/(approve|deny)$/);
     if (answered && method === 'POST') {
+      if (!at.asks.includes(answered[1])) return [404, { error: 'no such request' }];
       at.asks = at.asks.filter((name) => name !== answered[1]);
       at.said.push(`${answered[2]} ${answered[1]}`);
+      if (at.meanwhile) {
+        at.asks.push(at.meanwhile);
+        tell('join_request', at.meanwhile);
+        tell('join_handled', answered[1]);
+        await wait(60);
+      }
       return [200, {}];
     }
     const body = answer(p);
@@ -79,11 +87,14 @@ async function open(browser, phone, how) {
       if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
     });
   });
+  const tell = (what, name) => {
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what, name, approved: true }));
+  };
   const respond = site(at);
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
-    const [status, body] = await respond(route.request().method(), new URL(route.request().url()).pathname);
+    const [status, body] = await respond(route.request().method(), new URL(route.request().url()).pathname, tell);
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -96,6 +107,8 @@ async function open(browser, phone, how) {
     page,
     context,
     press,
+    tell,
+    rows: () => page.locator('[data-request]').evaluateAll((all) => all.map((el) => el.dataset.request)),
     tabs: () => page.locator('[id^="manage-tab-"]').evaluateAll((all) => all.map((el) => el.id.slice(11))),
     seen: (selector) => page.locator(selector).waitFor(),
     gone: (selector) => page.locator(selector).waitFor({ state: 'detached' }),
@@ -200,6 +213,25 @@ const CASES = {
       same(it.at.said, ['deny pell', 'approve juno'], 'answers');
     }
   ],
+  'public: the open bans tab hears a new ask and the answer of another owner': [
+    { public: true },
+    async (it) => {
+      await it.press('#manage-tab-bans');
+      await it.seen('#ban-rude1');
+      it.at.asks = ['juno', 'pell'];
+      it.tell('join_request', 'pell');
+      await it.seen('#bans-asks [data-request="pell"]');
+      await wait(1200);
+      it.at.asks = ['juno'];
+      it.tell('join_handled', 'pell');
+      await it.gone('[data-request="pell"]');
+      same(await it.rows(), ['juno'], 'rows');
+      await wait(1200);
+      it.at.asks = [];
+      it.tell('join_handled', 'juno');
+      await it.gone('#bans-asks');
+    }
+  ],
   'public, failed: the bans tab says so, and trying again clears it': [
     { down: true },
     async (it, name) => {
@@ -209,6 +241,56 @@ const CASES = {
       it.at.down = false;
       await it.press('#bans-asks-retry');
       await it.gone('#bans-asks');
+    }
+  ],
+  'an ask that comes while another is answered is shown': [
+    { public: false, asks: ['juno'] },
+    async (it) => {
+      await it.press('#manage-tab-requests');
+      await it.seen('[data-request="juno"]');
+      await wait(600);
+      Object.assign(it.at, { slow: 300, meanwhile: 'pell' });
+      await it.press('#request-approve-juno');
+      await it.gone('[data-request="juno"]');
+      await it.seen('[data-request="pell"]');
+      await wait(1500);
+      same(await it.rows(), ['pell'], 'rows');
+    }
+  ],
+  'an open list hears a new ask and the answer of another owner, and a burst loads it twice': [
+    { public: false },
+    async (it) => {
+      await it.press('#manage-tab-requests');
+      await it.seen('#manage-requests-empty');
+      it.at.asks = ['juno', 'pell'];
+      it.tell('join_request', 'pell');
+      await it.seen('[data-request="pell"]');
+      await wait(1200);
+      it.at.asks = ['pell'];
+      it.tell('join_handled', 'juno');
+      await it.gone('[data-request="juno"]');
+      same(await it.rows(), ['pell'], 'rows');
+      await wait(1200);
+      const before = it.at.loads;
+      for (let i = 0; i < 40; i += 1) it.tell('join_request', 'pell');
+      await wait(1500);
+      same(it.at.loads - before, 2, 'loads after 40 asks at once');
+    }
+  ],
+  'an answer to an ask that is gone says so, and only the server takes the row away': [
+    { public: false, asks: ['juno', 'pell'] },
+    async (it) => {
+      await it.press('#manage-tab-requests');
+      await it.seen('[data-request="juno"]');
+      it.at.asks = ['pell'];
+      await wait(600);
+      await it.press('#request-deny-juno');
+      await it.seen('#group-manage-error-ok');
+      same([await it.rows(), it.at.said], [['juno', 'pell'], []], 'rows and answers');
+      await it.press('#group-manage-error-ok');
+      it.tell('join_handled', 'juno');
+      await it.gone('[data-request="juno"]');
+      same(await it.rows(), ['pell'], 'rows');
     }
   ],
   'a group that turns public shows its bans, and private again its bans too': [

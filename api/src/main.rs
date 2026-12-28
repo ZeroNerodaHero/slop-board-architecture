@@ -1238,7 +1238,7 @@ mod tests {
         ]);
         for group in [&open, &sealed] {
             asks.push(("POST", format!("/api/groups/{group}/join-requests/@/approve"), json!({ "wraps": [] }), 404));
-            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/deny"), Value::Null, 204));
+            asks.push(("POST", format!("/api/groups/{group}/join-requests/@/deny"), Value::Null, 404));
         }
         let http = reqwest::Client::new();
         let ask = async |method: &str, path: String, body: &Value| {
