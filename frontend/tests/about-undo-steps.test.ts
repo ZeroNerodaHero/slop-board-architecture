@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
-import { box, composeHere, composeInTwo, engine, html, joinSteps, open, pick, picked, press, redo, takeOut, text, undo, type Spot } from './fake-editor.ts';
+import { box, composeHere, composeInTwo, engine, firstHalf, html, joinSteps, nextFrame, open, paste, pick, picked, press, redo, show, takeOut, text, undo, type Spot } from './fake-editor.ts';
 
 afterEach(() => {
   engine.lateAtDelete = false;
@@ -145,19 +145,74 @@ test('safari: an undo that takes the enter and the letter together before a bold
   }
 });
 
-test('one undo takes back only the word pasted over a letter where the same word was composed before', () => {
-  open('tea moon');
-  pick([0, 8]);
+for (const [how, put] of [
+  ['', () => press('insertText', '日本')],
+  [' from the clipboard', () => paste('日本')]
+] as const)
+  test(`one undo takes back only the word pasted${how} over a letter where the same word was composed before`, () => {
+    open('tea moon');
+    pick([0, 8]);
+    press('insertText', ' ');
+    composeHere(...JAPANESE);
+    takeOut('deleteContentBackward', [0, 9], [0, 11]);
+    press('insertText', 'n');
+    pick([0, 9], [0, 10]);
+    put();
+    undo([0, 9], [0, 10]);
+    assert.equal(shown(), 'tea moon [n]');
+    undo([0, 9]);
+    assert.equal(shown(), 'tea moon ^');
+  });
+
+test('one undo takes back only the closing star typed where a word with it was composed before', () => {
+  open('tea');
+  pick([0, 3]);
   press('insertText', ' ');
-  composeHere(...JAPANESE);
-  takeOut('deleteContentBackward', [0, 9], [0, 11]);
-  press('insertText', 'n');
-  pick([0, 9], [0, 10]);
-  press('insertText', '日本');
-  undo([0, 9], [0, 10]);
-  assert.equal(shown(), 'tea moon [n]');
-  undo([0, 9]);
-  assert.equal(shown(), 'tea moon ^');
+  composeHere('*日本', '*日本*');
+  takeOut('deleteContentBackward', [0, 7], [0, 8]);
+  pick([0, 7]);
+  press('insertText', '*');
+  undo([0, 7]);
+  assert.equal(shown(), 'tea *日本^');
+});
+
+test('a new text with the same words knows nothing of a break deleted in the text before', () => {
+  const md = 'summer days\n\n{lg|winter nights}';
+  open(md);
+  pick([0, 11], [1, 0]);
+  assert.equal(press('deleteContentBackward'), false);
+  show('tea');
+  show(md);
+  firstHalf(true, [1, 13]);
+  assert.equal(shown(), 'summer days / winter nights^');
+});
+
+test('a letter typed while a composed word is half taken back is a step of its own', () => {
+  open('tea');
+  pick([0, 3]);
+  press('insertText', ' ');
+  const was = html();
+  composeInTwo(['n', was.replace('</p>', 'n</p>')], ['日本', was.replace('</p>', '日本</p>')], [0, 6]);
+  firstHalf(true, [0, 5]);
+  press('insertText', 'k');
+  nextFrame();
+  assert.equal(shown(), 'tea nk^');
+  undo([0, 5]);
+  assert.equal(shown(), 'tea n^');
+});
+
+test('safari: letters picked and typed over after the undo of an enter and a letter are picked again', () => {
+  open('summer days\n\n**winter nights**');
+  pick([0, 11], [1, 0]);
+  press('insertParagraph');
+  press('insertText', 'k');
+  joinSteps();
+  undo([1, 0], [1, 13]);
+  assert.equal(shown(), WAS);
+  pick([1, 0], [1, 6]);
+  press('insertText', 's');
+  undo([1, 0], [1, 6]);
+  assert.equal(shown(), 'summer days / [winter] nights');
 });
 
 test('a word is taken back whole when the undo before it took a letter, its delete and another letter', () => {
