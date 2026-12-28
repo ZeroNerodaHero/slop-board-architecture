@@ -570,7 +570,7 @@ test('a saved channel or role still closes', async () => {
   assert.equal(has('role-name'), false)
 })
 
-test('a group picture that is never answered says so, and make it sends it again without a second group', async () => {
+test('a group picture that is never answered says so, and create sends it again without a second group', async () => {
   await arrive('/groups')
   await press('groups-empty-create')
   type('groups-make-name', 'new')

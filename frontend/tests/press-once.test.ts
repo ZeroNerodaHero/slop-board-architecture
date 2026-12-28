@@ -23,7 +23,7 @@ const LINKS: Link[] = [
   { id: 'news in a popup', to: '/news', 'data-prefetch': 'off' },
   { id: 'people', to: '/people' },
   { id: 'groups', to: '/groups' },
-  { id: 'make a group', to: '/groups', state: { make: true }, 'data-brings': 'make' }
+  { id: 'create group', to: '/groups', state: { make: true }, 'data-brings': 'make' }
 ];
 const nodes = new Map<string, Record<string, unknown>>();
 const gates = new Map<string, { arrived: Promise<void>; arrive: () => void }>();
@@ -180,11 +180,11 @@ test('a link to one post of the thread on its way still goes to that post', asyn
   assert.equal(steps(), 2);
 });
 
-test('"make a group" still opens its window when the groups page is on its way', async () => {
+test('"create group" still opens its window when the groups page is on its way', async () => {
   await press('groups');
-  await press('make a group');
+  await press('create group');
   assert.deepEqual([steps(), router.state.location.state], [2, { make: true }]);
-  await press('make a group');
+  await press('create group');
   assert.equal(steps(), 2);
 });
 

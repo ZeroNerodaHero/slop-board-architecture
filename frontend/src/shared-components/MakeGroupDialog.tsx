@@ -280,7 +280,7 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
               cancel
             </Button>
             <Button id="groups-make-submit" type="submit" variant="primary" className="px-3 py-1.5 text-sm" disabled={!ok || busy || sending}>
-              {sending ? 'making…' : 'make it'}
+              {sending ? 'creating…' : 'create'}
             </Button>
           </span>
         </div>
