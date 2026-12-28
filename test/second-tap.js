@@ -11,6 +11,8 @@ const NEXT_PRESS_MS = 560;
 const CLEAR_MS = 280;
 const HOLD_MS = 110;
 const STEPS = [300, 380, 440];
+const REST_MS = 300;
+const REST_FRAMES = 5;
 const NOW = Date.now();
 const SIZES = [
   { width: 390, height: 844 },
@@ -66,6 +68,8 @@ async function open(browser, engine, { size, path = '/' }) {
     delete window.RTCPeerConnection;
     window.downs = [];
     window.clicks = 0;
+    window.moved = 0;
+    window.addEventListener('scroll', (e) => (window.moved = e.timeStamp), true);
     window.addEventListener('pointerdown', (e) => window.downs.push({ at: e.timeStamp, by: e.pointerType }), true);
     window.addEventListener('click', () => (window.clicks += 1), true);
   });
@@ -99,15 +103,34 @@ async function open(browser, engine, { size, path = '/' }) {
     await wait(HOLD_MS);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
-  const drag = async ([x, y], [dx, dy], parts = [0.25, 0.5, 0.75, 1]) => {
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+  const drag = async ([x, y], [dx, dy], parts = [0.25, 0.5, 0.75, 1], hold = 0) => {
+    const sent = [cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })];
     for (const part of parts) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * part, y: y + dy * part }] });
+      sent.push(cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * part, y: y + dy * part }] }));
       await wait(12);
     }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await wait(hold);
+    sent.push(cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }));
+    await Promise.all(sent);
   };
   const since = (ms) => page.waitForFunction((after) => performance.now() - window.downs.at(-1).at >= after, ms, { polling: 5 });
+  const still = () =>
+    page.evaluate(
+      ([quiet, frames]) =>
+        new Promise((done) => {
+          const from = performance.now();
+          let was = -1;
+          let same = 0;
+          const look = () => {
+            same = window.moved === was ? same + 1 : 0;
+            was = window.moved;
+            if (same >= frames && performance.now() - Math.max(from, was) >= quiet) return done();
+            requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+      [REST_MS, REST_FRAMES]
+    );
   const gap = () => page.evaluate(() => window.downs.at(-1).at - window.downs.at(-2).at);
   const press = async (selector, ms = 700) => {
     await page.locator(selector).first().waitFor();
@@ -120,7 +143,7 @@ async function open(browser, engine, { size, path = '/' }) {
       const all = { account: '#account-page', group: '#group-drawer', chat: '#friend-chat', bell: '#notifications-panel', settings: '#user-modal', manage: '#group-manage', profile: '#profile-popup' };
       return { path: location.pathname, ...Object.fromEntries(Object.entries(all).flatMap(([name, selector]) => (up(selector) ? [[name, true]] : []))) };
     });
-  return { context, page, middle, tap, finger, drag, since, gap, press, seen };
+  return { context, page, middle, tap, finger, drag, since, still, gap, press, seen };
 }
 
 const account = async (it) => it.press('#user-drawer-open');
@@ -271,9 +294,16 @@ for (const size of SIZES)
       same(await it.seen(), after, `after two taps ${Math.round(gap)} ms apart`);
     }
   };
+const rowUnder = (it, spot) => it.page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#notifications-list li')?.textContent ?? '', spot);
+const rowOpened = async (it, row) => {
+  if (!row) throw new Error('no notification is under the finger');
+  await wait(900);
+  const { bell, account: still, ...rest } = await it.seen();
+  if (bell) throw new Error(`the row did not open: ${JSON.stringify({ bell, account: still, ...rest })}`);
+};
 for (const size of SIZES) {
   for (const ms of STEPS)
-    CASES[`${size.width} px, notifications of the account page: a tap ${ms} ms after a flick of the list opens the row`] = {
+    CASES[`${size.width} px, notifications of the account page: a tap ${ms} ms after a drag of the list opens the row`] = {
       size,
       engines: ['chromium'],
       run: async (it) => {
@@ -281,19 +311,34 @@ for (const size of SIZES) {
         const spot = await it.middle('#drawer-notifications');
         await it.tap(spot);
         await it.since(ms);
-        await it.drag(spot, [0, -60]);
+        await it.drag(spot, [0, -60], undefined, HOLD_MS);
         const first = await it.gap();
         await it.since(ms);
-        const row = await it.page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#notifications-list li')?.textContent ?? '', spot);
+        const row = await rowUnder(it, spot);
         await it.tap(spot);
         const second = await it.gap();
         if (Math.max(first, second) >= LATE_MS) throw late(`the steps came ${Math.round(first)} and ${Math.round(second)} ms apart`);
-        if (!row) throw new Error('no notification is under the finger');
-        await wait(900);
-        const { bell, account: still, ...rest } = await it.seen();
-        if (bell) throw new Error(`the row did not open: ${JSON.stringify({ bell, account: still, ...rest })}`);
+        await rowOpened(it, row);
       }
     };
+  CASES[`${size.width} px, notifications of the account page: a tap when a flick of the list has stopped opens the row`] = {
+    size,
+    engines: ['chromium'],
+    run: async (it) => {
+      await account(it);
+      const spot = await it.middle('#drawer-notifications');
+      await it.tap(spot);
+      await it.page.locator('#notifications-list').waitFor();
+      await it.still();
+      await it.drag(spot, [0, -60]);
+      await it.still();
+      const top = await it.page.locator('#notifications-list').evaluate((list) => list.scrollTop);
+      if (top <= 0) throw new Error('the flick did not move the list');
+      const row = await rowUnder(it, spot);
+      await it.tap(spot);
+      await rowOpened(it, row);
+    }
+  };
   CASES[`${size.width} px, the account page swiped shut: a tap where the swipe began answers`] = {
     size,
     engines: ['chromium'],
