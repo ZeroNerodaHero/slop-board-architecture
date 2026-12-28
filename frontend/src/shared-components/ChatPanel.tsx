@@ -1335,13 +1335,14 @@ const ChatLog = memo(function ChatLog({
       above = space;
     };
     const early = (added: number) => {
-      if (!row.isConnected) return null;
+      if (!row.isConnected || (landed() && handOn(el))) return null;
       const byHand = handOn(el) ? el.scrollTop - top - (spaceAbove() - above) : 0;
       const by = at() - was + byHand;
       const grew = Math.abs(by - owed);
       return grew <= 0.5 || grew < added / 2 ? by : null;
     };
     let frame = 0;
+    let held = false;
     let put = false;
     const seen = new ResizeObserver(() => {
       if (!landed()) {
@@ -1354,6 +1355,7 @@ const ChatLog = memo(function ChatLog({
       cancelAnimationFrame(frame);
       const slip = row.isConnected ? at() - was : 0;
       owes = slip;
+      held = true;
       list.style.transform = `translateY(${-slip}px)`;
       frame = requestAnimationFrame(() => {
         list.style.transform = '';
@@ -1399,7 +1401,7 @@ const ChatLog = memo(function ChatLog({
     unshift.current = own;
     return () => {
       if (unshift.current !== own) return;
-      unpaid.current = put ? 0 : (early(el.scrollHeight - tall) ?? owes);
+      unpaid.current = put ? 0 : held ? owes : (early(el.scrollHeight - tall) ?? owes);
       stop();
     };
   }, [pre, holdResized]);

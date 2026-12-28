@@ -450,22 +450,22 @@ async function clearOfTheEdge(page) {
   throw new Error('a line still starts at the top edge');
 }
 
-async function waitsForOlder(page, net) {
+async function waitsForOlder(page, net, top = OLDER_AT_PX) {
   let open;
   net.gate = new Promise((done) => (open = done));
   const asked = net.older.length;
   expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
   await settled(page);
   const { first } = await heldBy(page);
-  await wheel(page, OLDER_AT_PX + 12 - (await look(page)).top);
+  await wheel(page, top + 12 - (await look(page)).top);
   await settled(page);
   const now = await look(page);
-  expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+  expect(now.top > top && now.top < top + 40 && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
   return { open, first };
 }
 
-async function twoOlderPages({ page, net }, frames) {
-  const { open, first } = await waitsForOlder(page, net);
+async function twoOlderPages({ page, net }, frames, top) {
+  const { open, first } = await waitsForOlder(page, net, top);
   const { read, at } = await lineInView(page);
   const second = run(numberOf(first) - PAGE * 2, PAGE);
   await page.exposeFunction('landsToo', async () => {
@@ -474,9 +474,23 @@ async function twoOlderPages({ page, net }, frames) {
         const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
         const { store } = await import('/src/infra/store.ts');
         const land = (left) => (left ? requestAnimationFrame(() => land(left - 1)) : room.putAbove(second));
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const rows = list.querySelector('[data-testid="virtuoso-item-list"]');
+        const firstDrawn = () => rows.firstElementChild.dataset.index;
+        const landOnceDrawn = () => {
+          const was = firstDrawn();
+          list.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+          const drawn = new MutationObserver(() => {
+            if (!rows.style.transform || firstDrawn() === was) return;
+            drawn.disconnect();
+            land(0);
+          });
+          drawn.observe(rows, { attributes: true, attributeFilter: ['style'] });
+        };
         const stop = store.sub(room.linesAtom, () => {
           stop();
-          land(frames);
+          if (frames) land(frames);
+          else landOnceDrawn();
         });
       },
       [NAME, second, frames]
@@ -1130,6 +1144,8 @@ const LONG = {
   },
   'two older pages that land in one frame with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 1),
   'two older pages that land a frame apart with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 2),
+  'an older page that lands once the one before it is drawn, just after a wheel near the top, does not move the line being read': (all) => twoOlderPages(all, 0, 60),
+  'an older page that lands once the one before it is there, just after a wheel with no new line drawn above, does not move the line being read': (all) => twoOlderPages(all, 0),
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));
