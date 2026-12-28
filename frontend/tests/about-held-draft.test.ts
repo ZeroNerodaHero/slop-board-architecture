@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
-import { pass, startClock } from './clock.ts';
+import { dropTimers, pass, startClock } from './clock.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -210,6 +210,25 @@ beforeEach(() => {
 afterEach(async () => {
   shut.splice(0).forEach((close) => close());
   await settle();
+  dropTimers();
+});
+
+test('a test may end while a page it left still looks for its publish', async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  onPublish = 'cut';
+  assert.equal(await e.publish(), false);
+  e.close();
+  await settle();
+  assert.equal(calls.at(-1), 'publish cut');
+});
+
+test('a page the test before left asks nothing in this one', async () => {
+  const late: (() => void)[] = (reads = []);
+  await settle(60_000);
+  assert.deepEqual([late.length, calls], [0, []]);
 });
 
 for (const read of ['late', 'down'] as const)
