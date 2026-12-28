@@ -11,18 +11,42 @@ const unlisted = readdirSync(TESTS)
   .map((file) => ({ script: file.slice(0, -3), on: 'build', engines: ['chromium', 'webkit'], seconds: 120, unlisted: true }));
 
 export const tasks = [...list.runs, ...unlisted].flatMap((run) =>
-  run.engines.map((engine) => ({ ...run, engine, pool: poolOf(run, engine), id: [run.script, engine, run.variant].filter(Boolean).join(' ').replaceAll(' ', '-') }))
+  run.engines.map((engine) => ({ ...run, seconds: run.seconds?.[engine] ?? run.seconds, engine, pool: poolOf(run, engine), id: [run.script, engine, run.variant].filter(Boolean).join(' ').replaceAll(' ', '-') }))
 );
+
+export const ROOM = list.job.minutes * 60 - list.job.start - list.job.spare;
+
+export function needOf(mine) {
+  const lanes = Array(list.lanes[mine[0]?.pool] || 1).fill(0);
+  const twice = new Set([...mine].sort((a, b) => b.seconds - a.seconds).slice(0, 2));
+  for (const task of mine) {
+    const free = lanes.indexOf(Math.min(...lanes));
+    lanes[free] += task.seconds * (twice.has(task) ? 2 : 1);
+  }
+  return Math.max(...lanes);
+}
+
+function split(mine, jobs) {
+  const shards = Array.from({ length: jobs }, () => []);
+  for (const task of mine) {
+    const needs = shards.map((shard) => needOf([...shard, task]));
+    const least = Math.min(...needs);
+    shards
+      .filter((_, i) => needs[i] === least)
+      .reduce((a, b) => (b.length < a.length ? b : a))
+      .push(task);
+  }
+  return shards;
+}
 
 export function shardsOf(pool, only) {
   const mine = tasks.filter((task) => task.pool === pool && only.test(task.id)).sort((a, b) => b.seconds - a.seconds);
-  const shards = Array.from({ length: Math.min(list.shards[pool], mine.length) }, () => ({ seconds: 0, ids: [] }));
-  for (const task of mine) {
-    const least = shards.reduce((a, b) => (b.seconds < a.seconds ? b : a));
-    least.seconds += task.seconds;
-    least.ids.push(task.id);
-  }
-  return shards.map((shard, i) => ({ name: `${pool} ${i + 1}`, pool, ids: shard.ids.join(' ') }));
+  const long = mine.find((task) => !(needOf([task]) <= ROOM));
+  if (long) throw new Error(`${long.id} is planned at ${long.seconds} s, and a job has no room for its second try (${ROOM} s for both)`);
+  let jobs = Math.min(list.shards[pool], mine.length);
+  let shards = split(mine, jobs);
+  while (shards.some((shard) => needOf(shard) > ROOM)) shards = split(mine, ++jobs);
+  return shards.map((shard, i) => ({ name: `${pool} ${i + 1}`, pool, ids: shard.map((task) => task.id).join(' ') }));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -33,6 +57,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const pages = ['mac', 'monitor', 'pages'].flatMap((pool) => shardsOf(pool, only));
   const stack = ['stack', 'shield'].flatMap((pool) => shardsOf(pool, only));
+  for (const shard of [...pages, ...stack]) {
+    const mine = shard.ids.split(' ').map((id) => tasks.find((task) => task.id === id));
+    console.log(`${shard.name}: ${mine.length} scripts, ${mine.reduce((sum, task) => sum + task.seconds, 0)} s, ${needOf(mine)} of ${ROOM} s with a second try of the two longest`);
+  }
   const out = `pages=${JSON.stringify(pages)}\nstack=${JSON.stringify(stack)}\n`;
   console.log(out);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, out);

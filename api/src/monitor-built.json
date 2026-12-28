@@ -6848,9 +6848,9 @@
       "pr": 1732,
       "how": [
         "It runs in Chrome's engine and in Safari's, some of it on a Mac.",
-        "A whole run takes about 40 minutes.",
+        "A whole run takes about an hour and a half.",
         "If merges come fast only the newest one is run.",
-        "A script must fail twice to count, and a failure does not stop the release."
+        "A failed script is tried again if time is left, and a failure does not stop the release."
       ],
       "also": [
         "playwright",
