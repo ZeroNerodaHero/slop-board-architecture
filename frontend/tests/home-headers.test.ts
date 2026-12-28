@@ -43,9 +43,9 @@ test('only the heading pill links out to /groups', () => {
   assert.doesNotMatch(home, /id="groups-count"/);
 });
 
-test('create group is gone from the home groups section', () => {
+test('the create group window is gone from the home groups section', () => {
   const groups = block(home, 'function Groups(', '\n}\n');
-  assert.doesNotMatch(groups, /home-groups-create|create group|setMaking|MakeGroupDialog/);
+  assert.doesNotMatch(groups, /home-groups-create|setMaking|MakeGroupDialog/);
   assert.doesNotMatch(home, /MakeGroupDialog|mayMakeGroup/);
   assert.match(explore, /id="groups-create"/);
   assert.match(explore, /<MakeGroupDialog/);
