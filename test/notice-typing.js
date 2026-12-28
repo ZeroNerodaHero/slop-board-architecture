@@ -15,6 +15,10 @@ const shut = async (at) => {
 };
 const focus = ({ tab }) => tab.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
 const inNotice = ({ tab }, id) => tab.evaluate((one) => document.getElementById(one)?.contains(document.activeElement) === true, id);
+const saveByKeys = async ({ tab }) => {
+  const mac = await tab.evaluate(() => /mac|iphone/i.test(navigator.userAgentData?.platform || `${navigator.platform} ${navigator.userAgent}`));
+  await tab.keyboard.press(mac ? 'Meta+s' : 'Control+s');
+};
 const go = ({ tab }, path) =>
   tab.evaluate((to) => {
     history.pushState(null, '', to);
@@ -947,7 +951,8 @@ const savedLinks = async (at) => {
     await held;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'ann', socials: sent }) });
   });
-  await tab.keyboard.press('ControlOrMeta+s');
+  same(`#${await focus(at)}`, up.sel, 'the cursor before the keys');
+  await saveByKeys(at);
   await until(() => sent, 'the links are sent again');
   await tab.keyboard.type('s', DELAY);
   same(await up.notice.count(), 1, 'the notice before the answer');

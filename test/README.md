@@ -22,6 +22,7 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 - on a phone a tap within 48 px and half a second of the last one does nothing once a sheet, a drawer or a tab of settings has opened or closed in between, on purpose (`sheetMoved` in `double-press.ts`), unless a key, typed words or phone back came in between too. a script that taps there again waits 550 ms first.
 - a reload that cuts off files still on their way makes webkit write `due to access control checks` or `Importing a module script failed`, also for files playwright never named or saw finish. `about-mock.js` leaves out those two lines between its reload and the new page, and no other error.
 - playwright's webkit as a phone draws a sticky bar 6 px too high once the page is scrolled, because of our `::-webkit-scrollbar` rule, and the page then takes a button in that bar for one out of view. safari on an iphone ignores the rule and keeps the bar at 0 (seen in the iOS 27.2 simulator), so `menu-escape.js` takes the rule out for the profile picture.
+- the save key is ctrl+s or cmd+s by what the page takes the browser for, not by the machine. playwright's webkit names itself a Mac on linux too, so `ControlOrMeta+s` saves nothing there. ask in the page, as `saveByKeys` in `notice-typing.js` does. `ControlOrMeta+a` is the browser's own key and is right on both.
 
 ## undo in webkit
 
