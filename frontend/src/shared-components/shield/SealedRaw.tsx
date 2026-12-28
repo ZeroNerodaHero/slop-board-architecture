@@ -25,7 +25,7 @@ export function SealedRaw({ sealed }: { sealed: unknown }) {
           data-lock="locked"
           aria-label={`${SEALED_ELSEWHERE}. tap to unlock`}
           onClick={openUnlockSheet}
-          className="flex min-w-0 max-w-full items-start gap-1 rounded-control border border-transparent text-left opacity-75 hover:opacity-100 focus-visible:border-primaryBlue focus-visible:opacity-100 focus-visible:outline-none"
+          className="select-inherit flex min-w-0 max-w-full items-start gap-1 rounded-control border border-transparent text-left opacity-75 hover:opacity-100 focus-visible:border-primaryBlue focus-visible:opacity-100 focus-visible:outline-none"
         >
           {inner}
         </button>

@@ -605,7 +605,7 @@ export function SearchHit({ id, at, before, who, text, images, video = false, au
         data-id={id}
         title={at ? stamp(at) : undefined}
         onClick={onClick}
-        className="min-w-0 flex-1 text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+        className="select-inherit min-w-0 flex-1 text-left [overflow-wrap:anywhere] after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
       >
         {before}
         {who}

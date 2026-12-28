@@ -113,7 +113,7 @@ export function ChatRow({ id, chat }: { id: string; chat: Chat }) {
         data-unread={unread || undefined}
         aria-label={`chat with ${chat.name} · ${PRESENCE_WORD[chat.presence]}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
         onClick={() => openDm(person)}
-        className={PHONE_ROW}
+        className={cn('select-inherit', PHONE_ROW)}
       >
         <PhoneFace name={chat.name} avatar={chat.avatar} presence={chat.presence} />
         <PhoneWords name={chat.name} note={lastWords(line, me, optin)} strong={unread > 0} />

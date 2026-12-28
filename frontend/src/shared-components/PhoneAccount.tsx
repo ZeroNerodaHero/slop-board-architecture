@@ -454,7 +454,7 @@ export function PhoneAccount({ shown, me, page, avatar, onClose }: PhoneAccountP
                 onClose();
                 openUserModal('profile');
               }}
-              className={YOU_ROW}
+              className={cn('select-inherit', YOU_ROW)}
             >
               <Who name={me} version={avatar} title={me} note="pick a name" />
               {forward}

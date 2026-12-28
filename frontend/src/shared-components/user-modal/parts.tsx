@@ -7,7 +7,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
-export const SECTION_TITLE = 'text-xs font-semibold text-textTertiary';
+export const SECTION_TITLE = 'select-none text-xs font-semibold text-textTertiary';
 export const FIELDSET =
   'relative m-0 slim:min-w-0 border-0 p-0 py-4 first:pt-0 last:pb-0 [&>legend+*]:clear-left [&>legend+*]:!mt-0 [&>legend]:float-left [&>legend]:w-full [&>legend]:pb-2';
 export const BUTTON = cn('px-4 py-2 text-base slim:min-h-9 slim:py-1.5 slim:text-sm', SLIM_TAP);

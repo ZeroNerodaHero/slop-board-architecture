@@ -50,7 +50,7 @@ const PHONE_TABS: readonly PhoneTab<UserTab>[] = tabsFor(true).map((id) => ({ id
 
 const GATE_FILL = 'flex-1 max-w-[760px] has-[#account-gate]:flex has-[#account-gate]:max-w-none has-[#account-gate]:flex-col';
 
-const GROUP_LABEL = 'px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0';
+const GROUP_LABEL = 'select-none px-3 pb-1 pt-3 text-xs font-semibold text-textTertiary first:pt-0';
 const SIDE_TAB = cn(
   'flex shrink-0 scroll-my-8 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-left text-sm font-semibold leading-tight transition-colors duration-150',
   'w-full rounded-control border-l-2 bubble:border-transparent',

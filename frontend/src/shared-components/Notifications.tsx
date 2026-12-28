@@ -256,7 +256,7 @@ function Row({ n, fresh, now, onPick }: RowProps) {
             onPick();
             openDm(personOf(n));
           }}
-          className={className}
+          className={cn('select-inherit', className)}
         >
           {inner}
         </button>

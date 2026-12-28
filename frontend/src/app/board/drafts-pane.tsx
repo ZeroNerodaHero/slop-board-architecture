@@ -70,7 +70,7 @@ function DraftRow({
         aria-pressed={picked}
         onClick={onPick}
         onDoubleClick={onResume}
-        className="flex min-w-0 flex-1 items-center gap-3.5 rounded-card py-2.5 pl-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue max-md:gap-2.5 max-md:pl-2"
+        className="select-inherit flex min-w-0 flex-1 items-center gap-3.5 rounded-card py-2.5 pl-3.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue max-md:gap-2.5 max-md:pl-2"
       >
         <Thumb media={draft.media} />
         <span className="flex min-w-0 flex-1 flex-col">

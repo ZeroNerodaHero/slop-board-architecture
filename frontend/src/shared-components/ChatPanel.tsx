@@ -184,7 +184,7 @@ function Speaker({ line, room }: { line: ChatLine; room: ChatRoom }) {
               press(e.currentTarget);
             }
           }}
-          className={cn('cursor-pointer font-semibold', color)}
+          className={cn('select-inherit cursor-pointer font-semibold', color)}
           style={style}
         >
           {line.from}

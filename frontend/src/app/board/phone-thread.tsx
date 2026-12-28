@@ -183,7 +183,7 @@ export const PhonePost = memo(function PhonePost({
           type="button"
           aria-label={`quote no.${post.id}`}
           onClick={() => onQuote(post.id)}
-          className={cn(TALL, 'ml-auto h-[30px] min-w-16 shrink-0 rounded-control text-right font-code text-[10.5px] text-textSecondary hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue')}
+          className={cn('select-inherit', TALL, 'ml-auto h-[30px] min-w-16 shrink-0 rounded-control text-right font-code text-[10.5px] text-textSecondary hover:text-primaryBlue focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue')}
         >
           {`no.${post.id}`}
         </button>
@@ -199,7 +199,7 @@ export const PhonePost = memo(function PhonePost({
           type="button"
           aria-label={`go to no.${reply.id}`}
           onClick={() => onJump(reply.id)}
-          className="relative block h-6 min-w-11 rounded-control text-left font-code text-xs text-primaryBlue after:absolute after:-inset-y-2.5 after:inset-x-0 after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+          className="select-inherit relative block h-6 min-w-11 rounded-control text-left font-code text-xs text-primaryBlue after:absolute after:-inset-y-2.5 after:inset-x-0 after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
         >
           {`>>${reply.id}`}
         </button>

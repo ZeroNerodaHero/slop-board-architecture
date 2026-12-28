@@ -41,7 +41,7 @@ export const PRESS = 'data-[pressed]:scale-[0.97] motion-reduce:data-[pressed]:s
 
 export function buttonClassName(variant: ButtonVariant = 'secondary', className?: string, size: ButtonSize = 'md', dim = true): string {
   return cn(
-    'inline-flex items-center justify-center rounded-control border font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100',
+    'inline-flex select-none items-center justify-center rounded-control border font-semibold transition-[color,background-color,border-color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100',
     PRESS,
     SIZES[size],
     dim && DIM[size],

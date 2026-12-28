@@ -41,7 +41,7 @@ function PinRow({ line, canPin, onJump, onUnpin }: { line: PinnedLine; canPin: b
           data-pin-open={line.id}
           aria-label={`jump to message from ${line.from}${line.text ? `: ${line.text}` : ''}`}
           onClick={onJump}
-          className="flex min-w-0 flex-col gap-0.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
+          className="select-inherit flex min-w-0 flex-col gap-0.5 text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none"
         >
           <span className="flex min-w-0 items-center gap-1 leading-5">
             <span className={cn('truncate font-semibold', color)} style={tint ? { color: tint } : undefined}>

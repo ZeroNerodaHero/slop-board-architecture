@@ -199,7 +199,7 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
             data-embed-play=""
             aria-label={`play the ${name} video`}
             onClick={() => setPlaying(true)}
-            className={cn('group/embed absolute inset-0 flex h-full w-full items-center justify-center focus-visible:outline-none', !poster && bg)}
+            className={cn('select-inherit group/embed absolute inset-0 flex h-full w-full items-center justify-center focus-visible:outline-none', !poster && bg)}
           >
             {poster ? (
               <MediaBox src={poster} draggable={false} onError={() => setBroken(poster)} className="absolute inset-0" />

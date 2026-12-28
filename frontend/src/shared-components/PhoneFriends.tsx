@@ -84,7 +84,7 @@ function FriendRow({ person }: { person: Followed }) {
         data-presence={person.presence}
         aria-label={`message ${person.name}${shielded ? ', shielded' : ''} · ${word}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`}
         onClick={() => openOverAccount(() => openDmWith(person.name))}
-        className={ROW}
+        className={cn('select-inherit', ROW)}
       >
         <RowFace person={person} />
         <PhoneWords name={person.name} note={word} />

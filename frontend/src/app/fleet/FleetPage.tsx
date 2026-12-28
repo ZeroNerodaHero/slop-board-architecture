@@ -131,6 +131,7 @@ function MachineCard({ m, picked, onPick, now }: { m: Machine; picked: boolean; 
       onClick={onPick}
       aria-pressed={picked}
       className={cn(
+        'select-inherit',
         'flex flex-col gap-1 rounded-card border bg-backgroundSecondary px-4 py-3 text-left hover:border-secondaryStroke',
         picked ? 'border-primaryBlue' : 'border-primaryStroke'
       )}
