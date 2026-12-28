@@ -422,16 +422,19 @@ test('a finger on the account page that slides out does not pull it back', async
   }
 });
 
-test('a drawer without a strip lets the presses through as soon as it closes, and never says it covers', async () => {
+test('a drawer without a strip takes the presses until its slide is over, and never says it covers', async () => {
   const group = drawer(false);
   try {
+    group.draw(false);
     group.draw(true);
     await slideOver();
     assert.equal(group.look().covers, false);
     assert.equal(group.look().passes, false);
     group.draw(false);
-    assert.equal(group.look().covers, false);
-    assert.equal(group.look().passes, true);
+    assert.deepEqual(group.look(), { covers: false, passes: false, hidden: false });
+    assert.equal(group.panelInert(), true);
+    await slideOver();
+    assert.deepEqual(group.look(), { covers: false, passes: true, hidden: true });
   } finally {
     group.drop();
   }

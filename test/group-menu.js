@@ -151,10 +151,19 @@ const whole = async (page, which) => {
     },
     [which, '\u00a0gyÅẾ🎄\u00a0']
   );
-  const cut = await page.screenshot({ clip });
+  const still = async () => {
+    let last = await page.screenshot({ clip });
+    for (let i = 0; i < 20; i += 1) {
+      await wait(100);
+      const next = await page.screenshot({ clip });
+      if (next.equals(last)) break;
+      last = next;
+    }
+    return last;
+  };
+  const cut = await still();
   await page.addStyleTag({ content: 'header h1, header h1 * { overflow: visible !important; }' });
-  const bare = await page.screenshot({ clip });
-  if (process.env.SHOTS) for (const [name, picture] of Object.entries({ cut, bare })) require('fs').writeFileSync(`${process.env.SHOTS}/letters-${which}-${name}-${Math.round(clip.height)}.png`, picture);
+  const bare = await still();
   return cut.equals(bare);
 };
 
