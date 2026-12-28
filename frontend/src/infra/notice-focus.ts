@@ -36,8 +36,56 @@ function comesUp(notice: Shown): () => void {
   };
 }
 
+interface Left {
+  dialog: HTMLDialogElement;
+  field: HTMLElement;
+}
+
+const left = new Set<Left>();
+
+export const givesBackTo = (around: Element | null): boolean => [...left].some(({ dialog, field }) => dialog.isConnected && around?.contains(field) === true);
+
+function caretOf(field: HTMLElement): () => void {
+  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+    const { selectionStart, selectionEnd, selectionDirection } = field;
+    return () => {
+      if (selectionStart !== null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+    };
+  }
+  const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = window.getSelection() ?? {};
+  const holds = (node: Node | null | undefined, offset: number): node is Node =>
+    !!node && field.contains(node) && offset <= (node.nodeType === Node.TEXT_NODE ? (node.nodeValue ?? '').length : node.childNodes.length);
+  return () => {
+    if (holds(anchorNode, anchorOffset) && holds(focusNode, focusOffset)) window.getSelection()?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  };
+}
+
+function givesBack(dialog: HTMLDialogElement): () => void {
+  const field = typingBeside(dialog);
+  if (!field) return () => undefined;
+  const mine = { dialog, field };
+  const putCaret = caretOf(field);
+  left.add(mine);
+  return () => {
+    left.delete(mine);
+    const at = document.activeElement;
+    if (!field.isConnected || (at && at !== document.body && at !== field)) return;
+    if (at !== field) field.focus({ preventScroll: true });
+    putCaret();
+  };
+}
+
 export function takesFront(dialog: HTMLDialogElement): void {
-  dialog.addEventListener('close', comesUp({ gone: () => !dialog.open || !dialog.isConnected }), { once: true });
+  const goes = comesUp({ gone: () => !dialog.open || !dialog.isConnected });
+  const giveBack = givesBack(dialog);
+  dialog.addEventListener(
+    'close',
+    () => {
+      giveBack();
+      goes();
+    },
+    { once: true }
+  );
 }
 
 export function typingBeside(notice: Element | null): HTMLElement | null {

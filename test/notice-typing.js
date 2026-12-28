@@ -136,7 +136,31 @@ const openBlock = (id) => async (at) => {
   await tab.locator('#about-block-modal').waitFor();
   await wait(700);
 };
+const openClub = async (at) => {
+  await clubAnswers(at);
+  await go(at, '/groups/club');
+};
+const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
+const openThread = async (at) => {
+  const { tab } = at;
+  const posts = [{ id: 1, text: 'a first line', at: 1765000000000, op: true, images: [], audio: null, file: null, reply: null }];
+  await tab.route(/\/api\/boards(\/|$)/, (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === '/api/boards') return json(route, { boards: [BOARD], totals: BOARD, at: 1 });
+    if (p.endsWith('/mine')) return json(route, { postIds: [] });
+    if (/\/threads\/[^/]+$/.test(p)) return json(route, { board: BOARD, thread: { subject: 'a thread', archived: false, closed: false, posts, hasMoreAfter: false } });
+    return json(route, { board: BOARD, threads: [], next: null });
+  });
+  await go(at, '/board/random/one');
+};
+const openDrawer = async (at) => {
+  await at.press('#user-drawer-open');
+  await wait(700);
+};
 const FIELDS = {
+  drawer: { sel: SEARCH, open: openDrawer },
+  comment: { sel: '#reply-text', open: openThread },
+  room: { sel: '#group-search', open: openClub },
   window: { sel: '#sec-new', open: openSettings },
   search: { sel: SEARCH, open: async () => undefined },
   chat: { sel: CHAT, open: openChat },
@@ -191,6 +215,16 @@ const GROUP = {
 };
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const ROOM = { ...GROUP, owner: true, owner_role: 'owner', perms: PERMS, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const clubAnswers = async ({ tab }) => {
+  await tab.route(/\/api\/groups\/club([/?]|$)/, (route) => {
+    const p = new URL(route.request().url()).pathname;
+    if (p === '/api/groups/club') return json(route, ROOM);
+    if (p.endsWith('/messages')) return json(route, { general: [] });
+    if (p.endsWith('/members')) return json(route, { members: ROOM.roster, next: null });
+    if (p.endsWith('/emotes')) return json(route, { emotes: [], max: 50, manage: true });
+    return json(route, null, 404);
+  });
+};
 const LANDS = {
   newer: {
     id: 'about-newer-draft',
@@ -297,14 +331,7 @@ const LANDS = {
     id: 'voice-fail',
     lands: async (at) => {
       const { tab } = at;
-      await tab.route(/\/api\/groups\/club([/?]|$)/, (route) => {
-        const p = new URL(route.request().url()).pathname;
-        if (p === '/api/groups/club') return json(route, ROOM);
-        if (p.endsWith('/messages')) return json(route, { general: [] });
-        if (p.endsWith('/members')) return json(route, { members: ROOM.roster, next: null });
-        if (p.endsWith('/emotes')) return json(route, { emotes: [], max: 50, manage: true });
-        return json(route, null, 404);
-      });
+      await clubAnswers(at);
       const { let_, out } = await refused(at, /\/api\/groups\/club\/voice\//, 'POST', FULL);
       await go(at, '/groups/club');
       await tab.locator('#group-voice-talk').first().click();
@@ -314,6 +341,26 @@ const LANDS = {
     }
   },
   bio: { id: 'profile-bio-status-dialog', lands: (at) => startsBio(at) },
+  left: {
+    id: 'profile-bio-status-dialog',
+    lands: async (at) => {
+      const let_ = await startsBio(at);
+      await (at.phone ? at.tab.goBack() : at.tab.keyboard.press('Escape'));
+      await at.tab.locator('#profile-bio').waitFor({ state: 'detached', timeout: 3000 });
+      return let_;
+    }
+  },
+  follow: {
+    id: 'friends-note',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/users/pal/unfollow', 'POST');
+      await at.press(SEARCH);
+      await wait(500);
+      await at.press('#friend-unfollow-pal');
+      await out();
+      return let_;
+    }
+  },
   cut: { id: 'profile-bio-status-dialog', lands: (at) => startsBio(at, null) },
   bioLeft: {
     id: 'profile-bio-status-dialog',
@@ -1218,9 +1265,61 @@ const inTurn = (field, whats, how) => async (at) => {
     await see(how === 'back' ? 'back' : 'escape', states, 'typing');
   }
   expect(JSON.stringify(got) === JSON.stringify(wanted), `after ${got.join(' | ')} -- wanted ${wanted.join(' | ')}`);
-  if (field === 'search' && how === 'right behind a letter') return;
   await type(' ok');
   same([await valueOf(at, sel), `#${await focus(at)}`], [words, sel], 'the words and the cursor');
+};
+const cursorOf = ({ tab }, sel) =>
+  tab.evaluate((one) => {
+    const el = document.querySelector(one);
+    if (document.activeElement !== el) return 'no cursor';
+    if (!el.isContentEditable) return `${el.selectionStart} to ${el.selectionEnd}, ${el.selectionDirection === 'backward' ? 'backwards' : 'forwards'}`;
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+    const [from, to] = [[anchorNode, anchorOffset], [focusNode, focusOffset]].map(([node, offset]) => {
+      const before = document.createRange();
+      before.setStart(el, 0);
+      before.setEnd(node, offset);
+      return before.toString().replace(/\u200b/g, '').length;
+    });
+    return `${Math.min(from, to)} to ${Math.max(from, to)}, ${to < from ? 'backwards' : 'forwards'}`;
+  }, sel);
+const WAYS = {
+  escape: ({ tab }) => tab.keyboard.press('Escape'),
+  ok: (at, id) => at.press(`#${id}-ok`),
+  x: (at, id) => at.press(`#${id}-close`),
+  beside: ({ tab, phone }) => (phone ? tab.touchscreen.tap(195, 60) : tab.mouse.click(300, 60))
+};
+const cursorBack = (field, whats, how, pick = 0) => async (at) => {
+  const { sel, first, open } = FIELDS[field];
+  const { tab } = at;
+  await first?.(at);
+  const land = {};
+  for (const what of [...SETS_OFF, 'left', 'follow'].filter((one) => whats.includes(one))) land[what] = await LANDS[what].lands(at);
+  await open(at);
+  await tab.locator(sel).first().click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('one', DELAY);
+  for (const what of whats) {
+    land[what]();
+    await tab.locator(`#${LANDS[what].id}`).waitFor({ timeout: 4000 });
+  }
+  await tab.keyboard.type(' two six', DELAY);
+  for (let n = 0; n < 4; n += 1) await tab.keyboard.press('ArrowLeft');
+  for (let n = 0; n < pick; n += 1) await tab.keyboard.press('Shift+ArrowLeft');
+  const place = pick ? `${7 - pick} to 7, backwards` : '7 to 7, forwards';
+  same([await valueOf(at, sel), await cursorOf(at, sel)], ['one two six', place], 'the words and the cursor before the escape');
+  for (const id of whats.map((what) => LANDS[what].id).reverse()) {
+    await tab.keyboard.press('Escape');
+    await until(() => inNotice(at, id), 'the notice has the focus');
+    await wait(700);
+    await WAYS[how](at, id);
+    await tab.locator(`#${id}`).waitFor({ state: 'detached', timeout: 3000 });
+    await wait(400);
+    same([await valueOf(at, sel), await cursorOf(at, sel)], ['one two six', place], `the words and the cursor after ${id} is closed`);
+  }
+  await at.shot(tab, 'closed');
+  await tab.keyboard.type('!');
+  same(await valueOf(at, sel), `${'one two'.slice(0, 7 - pick)}! six`, 'where the next letter lands');
 };
 const leftWithTwo = async (at) => {
   const { tab } = at;
@@ -1242,7 +1341,7 @@ const leftWithTwo = async (at) => {
   await wait(400);
   same(await stateOf(at, both, SEARCH), 'newer: gone, status: gone, cursor: not typing', 'the notices after the second enter');
 };
-const NAMES = { newer: 'a newer draft', unsent: 'a refused publish', reason: 'the reason of a refused publish', preset: 'a refused preset', unlock: 'the unlock sheet', bio: 'a refused bio', presence: 'a refused presence', links: 'refused links', status: 'a refused status' };
+const NAMES = { newer: 'a newer draft', unsent: 'a refused publish', reason: 'the reason of a refused publish', preset: 'a refused preset', unlock: 'the unlock sheet', bio: 'a refused bio', presence: 'a refused presence', links: 'refused links', status: 'a refused status', left: 'a bio refused after settings is closed', follow: 'a refused unfollow' };
 const PLACES = { search: 'the friends search', window: 'the settings window', chat: 'a private chat', text: 'a block', name: 'the name in settings' };
 const TOGETHER = [
   ['computer only', 'search', ['newer', 'preset']],
@@ -1278,6 +1377,27 @@ const oneAtATime = Object.fromEntries(
 
 const CASES = {
   ...oneAtATime,
+  ...Object.fromEntries(
+    [
+      ...Object.keys(WAYS).map((how) => ['computer only', 'the friends search', 'search', ['status'], how]),
+      ['computer only', 'the friends search', 'search', ['newer', 'status'], 'escape'],
+      ['computer only', 'the friends search', 'search', ['follow'], 'escape'],
+      ['phone only', 'the friends search', 'drawer', ['status'], 'beside'],
+      ['', 'a private chat', 'chat', ['newer'], 'escape'],
+      ...Object.keys(WAYS).map((how) => ['', 'a block', 'text', ['preset'], how]),
+      ['', 'a block', 'text', ['preset', 'status'], 'escape'],
+      ['', 'the title of a block', 'title', ['preset'], 'escape'],
+      ['', 'the link of a block', 'link', ['preset'], 'beside'],
+      ['', 'a comment', 'comment', ['left'], 'escape'],
+      ['', 'the name', 'name', ['bio'], 'beside'],
+      ['', 'the bio', 'bio', ['presence'], 'beside'],
+      ['computer only', 'the search of a group', 'room', ['left'], 'beside']
+    ].flatMap(([on, place, field, whats, how]) => {
+      const name = (more) => `${on && `${on}: `}escape in the middle of words in ${place}, ${whats.map((what) => NAMES[what]).join(' over ')} closed by ${how === 'beside' ? 'a press beside it' : how}: ${more}`;
+      const picks = how === 'escape' && whats.length === 1 && ['search', 'chat', 'text', 'comment'].includes(field);
+      return [[name('the caret is back'), cursorBack(field, whats, how)], ...(picks ? [[name('the pick is back'), cursorBack(field, whats, how, 3)]] : [])];
+    })
+  ),
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
   'a long pause in the middle of a sentence, another device saved before it': sentence({ pause: 2500 }),
   'a pause in the middle of a sentence, another device saves after the first words': sentence({ pause: 1000, first: 'own' }),

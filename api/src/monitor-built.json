@@ -3501,7 +3501,7 @@
       "how": [
         "Every change is saved as a draft, and a copy is kept on your device so a reload does not lose it.",
         "A dot on \"edit about\" means the draft is not published, also when only this device has it. A failed save shows \"retry\".",
-        "If another device saved a newer draft, the editor shows that one once you close the block you write in, and undo brings yours back. The notice about it never takes your letters, and one escape closes one notice.",
+        "If another device saved a newer draft, the editor shows that one once you close the block you write in, and undo brings yours back. The notice about it never takes your letters, one escape closes one notice, and then your cursor is back where it was.",
         "\"discard draft\" goes back to the page that is live."
       ],
       "also": [

@@ -261,6 +261,10 @@ that comes when the profile part of settings is gone (`atoms/profile-refusals.ts
 Any number of them can stand at once. They are kept in the order they came up, which is the order they are drawn in, and only the
 last one, the one on top, answers: one escape, or one step back on a phone, gives the focus to or closes that one alone. Those behind stay
 beside the field. When the front one goes, the next has its turn, and its second of quiet starts then, since it was covered until now.
+When a notice takes the focus from a field, `takesFront` remembers the field with its caret or pick, and puts both back when the
+notice is closed: the browser gives back only the focus, and Safari then puts the caret of a block at its start. Until then
+`givesBackTo(element)` says that the focus comes back into that element. A place that folds or empties itself when the focus
+leaves asks it first, as the side panel (`UserPanel.tsx`) does for the friends search.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
