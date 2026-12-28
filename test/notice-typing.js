@@ -2146,6 +2146,28 @@ const cursorBack = (field, whats, how, pick = 0) => async (at) => {
   await tab.keyboard.type('!');
   same(await valueOf(at, sel), `${'one two'.slice(0, 7 - pick)}! six`, 'where the next letter lands');
 };
+const threeAtRest = (presses) => async (at) => {
+  const { tab } = at;
+  const whats = ['preset', 'status', 'follow'];
+  const ids = whats.map((what) => LANDS[what].id);
+  const land = {};
+  for (const what of whats) land[what] = await LANDS[what].lands(at);
+  await tab.mouse.click(640, 8);
+  await wait(300);
+  for (const what of whats) {
+    land[what]();
+    await wait(250);
+  }
+  await wait(1200);
+  const seen = [];
+  for (let n = 0; n <= ids.length; n += 1) {
+    if (n && presses) await tab.locator(`#${ids[ids.length - n]}-title`).click();
+    if (n) await tab.keyboard.press('Escape');
+    if (n) await wait(700);
+    seen.push(await tab.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((el) => el.id)));
+  }
+  same(seen.map((up) => ids.filter((id) => up.includes(id))), [3, 2, 1, 0].map((left) => ids.slice(0, left)), 'the notices at first and after each escape');
+};
 const leftWithTwo = async (at) => {
   const { tab } = at;
   const land = { status: await LANDS.status.lands(at), newer: await LANDS.newer.lands(at) };
@@ -2581,6 +2603,8 @@ const CASES = {
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'computer only: the field is left with two notices up: the front one takes the focus, enter closes it, then the next one takes it': leftWithTwo,
+  'computer only: three refusals come by themselves, nobody types: each escape closes the front one': threeAtRest(false),
+  'computer only: three refusals come by themselves, the words of the front one are pressed: each escape closes the front one': threeAtRest(true),
   'phone only: back while typing closes only the notice': async (at) => {
     const up = await typesIn('chat', 'newer', wholeLine)(at);
     await stays(at, up);

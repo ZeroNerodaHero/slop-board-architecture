@@ -32,7 +32,8 @@ let modals: Modal[] = []
 const make = document.createElement.bind(document)
 Object.assign(document, {
   createElement: (name: string) => Object.assign(make(name), { show: () => undefined }),
-  querySelectorAll: () => modals.filter((modal) => modal.open)
+  querySelectorAll: () => modals.filter((modal) => modal.open),
+  elementFromPoint: () => null
 })
 const focusOn = (on: unknown) => Object.assign(document, { activeElement: on })
 const Window = ({ id }: { id: 'messages' | 'timings' }) => createElement('dialog', { ref: useDialogBox(id).dialogRef })
