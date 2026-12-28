@@ -327,37 +327,58 @@ const BALANCED: std::ops::Range<usize> = 5..9;
 
 #[derive(Clone, Copy)]
 enum Sign {
-    Open,
-    OpenQuote,
+    Open(usize),
+    OpenQuote(usize),
     Close(usize),
-    EitherQuote(usize),
-    CloseQuote(&'static str),
+    EitherQuote(usize, usize),
+    CloseQuote(u32),
     End,
+}
+
+impl Sign {
+    fn closes(self) -> u32 {
+        match self {
+            Sign::Close(kind) | Sign::EitherQuote(kind, _) => 1 << kind,
+            Sign::CloseQuote(kinds) => kinds,
+            _ => 0,
+        }
+    }
 }
 
 fn sign_of(c: char) -> Option<Sign> {
     Some(match c {
-        '(' | '[' | '{' => Sign::Open,
+        '(' => Sign::Open(0),
+        '[' => Sign::Open(1),
+        '{' => Sign::Open(2),
         ')' => Sign::Close(0),
         ']' => Sign::Close(1),
         '}' => Sign::Close(2),
-        '“' => Sign::EitherQuote(3),
-        '‘' => Sign::EitherQuote(4),
-        '»' => Sign::EitherQuote(5),
-        '«' => Sign::EitherQuote(6),
-        '›' => Sign::EitherQuote(7),
-        '‹' => Sign::EitherQuote(8),
-        '„' | '‚' | '「' | '『' | '【' | '《' | '〈' | '（' | '［' | '｛' => Sign::OpenQuote,
-        '”' => Sign::CloseQuote("“„"),
-        '’' => Sign::CloseQuote("‘‚"),
-        '」' => Sign::CloseQuote("「"),
-        '』' => Sign::CloseQuote("『"),
-        '】' => Sign::CloseQuote("【"),
-        '》' => Sign::CloseQuote("《"),
-        '〉' => Sign::CloseQuote("〈"),
-        '）' => Sign::CloseQuote("（"),
-        '］' => Sign::CloseQuote("［"),
-        '｝' => Sign::CloseQuote("｛"),
+        '“' => Sign::EitherQuote(3, 9),
+        '‘' => Sign::EitherQuote(4, 10),
+        '»' => Sign::EitherQuote(5, 6),
+        '«' => Sign::EitherQuote(6, 5),
+        '›' => Sign::EitherQuote(7, 8),
+        '‹' => Sign::EitherQuote(8, 7),
+        '„' => Sign::OpenQuote(3),
+        '‚' => Sign::OpenQuote(4),
+        '「' => Sign::OpenQuote(11),
+        '『' => Sign::OpenQuote(12),
+        '【' => Sign::OpenQuote(13),
+        '《' => Sign::OpenQuote(14),
+        '〈' => Sign::OpenQuote(15),
+        '（' => Sign::OpenQuote(16),
+        '［' => Sign::OpenQuote(17),
+        '｛' => Sign::OpenQuote(18),
+        '”' => Sign::CloseQuote(1 << 3 | 1 << 9),
+        '’' => Sign::CloseQuote(1 << 4 | 1 << 10),
+        '」' => Sign::CloseQuote(1 << 11),
+        '』' => Sign::CloseQuote(1 << 12),
+        '】' => Sign::CloseQuote(1 << 13),
+        '》' => Sign::CloseQuote(1 << 14),
+        '〉' => Sign::CloseQuote(1 << 15),
+        '）' => Sign::CloseQuote(1 << 16),
+        '］' => Sign::CloseQuote(1 << 17),
+        '｝' => Sign::CloseQuote(1 << 18),
         '…' | '。' | '、' | '，' | '．' | '！' | '？' | '：' | '；' => Sign::End,
         _ => return None,
     })
@@ -421,10 +442,21 @@ fn padded(inner: &str) -> bool {
     first.is_none_or(char::is_whitespace) || last.is_none_or(char::is_whitespace)
 }
 
+#[cfg(test)]
+thread_local! {
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn worked() {
+    #[cfg(test)]
+    WORK.with(|work| work.set(work.get() + 1));
+}
+
 fn word_stop(chars: impl Iterator<Item = char>) -> usize {
     let mut chars = chars.peekable();
     let mut stop = 0;
     while let Some(c) = chars.next() {
+        worked();
         if c.is_whitespace() || matches!(c, '<' | '>' | '"') || (c == ']' && chars.peek() == Some(&'(')) {
             break;
         }
@@ -484,11 +516,23 @@ impl<'a> Scan<'a> {
     }
 
     fn opened_at(&self, i: usize, kind: usize) -> i32 {
+        worked();
         let opened = self.opened[kind].get_or_init(|| {
             let before = self.outer.map_or(0, |(scan, at)| scan.opened_at(at, kind));
             opened_spots(self.s, self.link_ends(), self.address_starts(), kind, before)
         });
         opened[i]
+    }
+
+    fn opened_any(&self, i: usize, kinds: u32) -> bool {
+        let mut left = kinds;
+        while left != 0 {
+            if self.opened_at(i, left.trailing_zeros() as usize) > 0 {
+                return true;
+            }
+            left &= left - 1;
+        }
+        false
     }
 
     fn link_ends(&self) -> &LinkEnds {
@@ -513,7 +557,8 @@ impl<'a> Scan<'a> {
         if first >= word || first - i > LINK_MAX {
             return word;
         }
-        let mut open: Vec<(char, usize)> = Vec::new();
+        let mut open: Vec<(usize, usize)> = Vec::new();
+        let mut shut = 0u32;
         let mut stop = word;
         let mut idle = true;
         for (at, c) in s[first..word].char_indices().take(LINK_MAX + 1 - (first - i)).map(|(at, c)| (first + at, c)) {
@@ -522,33 +567,27 @@ impl<'a> Scan<'a> {
             }
             let Some(sign) = sign_of(c) else { continue };
             let skipped = std::mem::take(&mut idle);
-            let from = open.iter().rposition(|(opener, _)| match sign {
-                Sign::Close(kind) | Sign::EitherQuote(kind) => *opener == PAIRS[kind].0,
-                Sign::CloseQuote(opens) => opens.contains(*opener),
-                _ => false,
-            });
-            let own = |from: &usize| matches!(sign, Sign::Close(_)) || open[*from].1 + open[*from].0.len_utf8() < at;
+            let closes = sign.closes();
+            let from = open.iter().rposition(|(opener, _)| closes >> opener & 1 == 1);
+            let own = |from: &usize| matches!(sign, Sign::Close(_)) || open[*from].1 + PAIRS[open[*from].0].0.len_utf8() < at;
             if let Some(from) = from.filter(own) {
                 open.truncate(from);
                 continue;
             }
+            if self.opened_any(i, closes & !shut) {
+                stop = at;
+                break;
+            }
+            shut |= closes;
             match sign {
-                Sign::Close(kind) | Sign::EitherQuote(kind) if self.opened_at(i, kind) > 0 => {
-                    stop = at;
-                    break;
-                }
-                Sign::CloseQuote(opens) if PAIRS.iter().enumerate().any(|(kind, (open, _))| opens.contains(*open) && self.opened_at(i, kind) > 0) => {
-                    stop = at;
-                    break;
-                }
                 Sign::Close(_) => {
                     if skipped {
                         self.sign = Some(at + 1);
                     }
                     idle = skipped;
                 }
-                Sign::Open => open.push((c, word)),
-                Sign::OpenQuote | Sign::EitherQuote(_) => open.push((c, at)),
+                Sign::Open(kind) => open.push((kind, word)),
+                Sign::OpenQuote(kind) | Sign::EitherQuote(_, kind) => open.push((kind, at)),
                 Sign::CloseQuote(_) | Sign::End => match open.last_mut() {
                     Some((_, first)) => *first = at.min(*first),
                     None => {
@@ -683,6 +722,9 @@ impl<'a> Scan<'a> {
         let stop = self.address_stop(i);
         let mut end = i.max(self.word_ends.get_or_insert_with(|| word_ends(s))[stop] as usize);
         if end - i > LINK_BYTES_MAX {
+            return None;
+        }
+        if s[i..end].chars().count() > LINK_MAX {
             return None;
         }
         let mut open = 0usize;
@@ -951,6 +993,22 @@ mod tests {
             assert!(read <= address.len() + 2, "{read} for {text}");
         }
         assert_eq!(word_stop("a]b)é".chars()), 6);
+    }
+
+    #[test]
+    fn the_work_for_one_text_stays_under_a_limit() {
+        let letters = 10_000;
+        let ends = "…。、，．！？：；".chars().map(|end| (end, end));
+        let pairs = PAIRS.iter().flat_map(|(open, closes)| closes.chars().map(|close| (*open, close)));
+        let units = pairs.chain(ends).flat_map(|(open, close)| {
+            [format!("{close})http://("), format!("{open}{close})http://("), format!("{close}1{open})http://("), format!("{close}http://x"), format!("{open}http://x{close}")]
+        });
+        for unit in units.chain(["http://x](".into()]) {
+            let md: String = unit.chars().cycle().take(letters).collect();
+            WORK.set(0);
+            to_html(&md);
+            assert!(WORK.get() < letters * 2, "{} for {unit}", WORK.get());
+        }
     }
 
     #[test]
