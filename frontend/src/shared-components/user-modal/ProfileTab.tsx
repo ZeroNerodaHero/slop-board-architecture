@@ -33,6 +33,7 @@ import { clearPresenceNote, type PresenceChoice, presenceChoiceAtom, presenceCho
 import { profileTabUp, startSave, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
+  bioInOneLine,
   canEditProfileAtom,
   clearAvatarStatus,
   holdMyBio,
@@ -336,6 +337,13 @@ function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = `${Math.min(BUBBLE_LINE * 2, Math.max(BUBBLE_LINE, el.scrollHeight))}px`;
 }
 
+function putInOneLine(el: HTMLTextAreaElement) {
+  const { words, caret } = bioInOneLine(el.value, el.selectionEnd);
+  if (words === el.value) return;
+  el.value = words;
+  el.setSelectionRange(caret, caret);
+}
+
 function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -385,7 +393,10 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           id="profile-bio"
           rows={1}
           value={bio}
-          onChange={(e) => change(e.target.value)}
+          onChange={(e) => {
+            putInOneLine(e.target);
+            change(e.target.value);
+          }}
           onFocus={holdMyBio}
           onBlur={() => flush(true)}
           onKeyDown={(e) => {

@@ -878,6 +878,36 @@ const spaceComposed = async (at) => {
   await wait(300);
   same(await valueOf(at, BIO), 'one 日本語', 'the field');
 };
+const pasted = ({ start, pick, text, back = false, field, caret }) => async (at) => {
+  const { tab } = at;
+  const bios = await tidyBio(at, { start });
+  await until(async () => (await valueOf(at, BIO)) === start, 'the saved bio is in the field');
+  const placed = () => tab.locator(BIO).evaluate((el) => `${el.value.slice(0, el.selectionStart)}[${el.value.slice(el.selectionStart, el.selectionEnd)}]${el.value.slice(el.selectionEnd)}`);
+  await tab.locator(BIO).evaluate(
+    (el, { from, to, words }) => {
+      el.setSelectionRange(from, to, 'backward');
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', words);
+      const given = document.createElement('span');
+      given.style.whiteSpace = 'pre';
+      given.textContent = words;
+      if (el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))) document.execCommand('insertHTML', false, given.outerHTML);
+    },
+    { from: pick[0], to: pick[1], words: text }
+  );
+  const early = await placed();
+  await wait(300);
+  await at.shot(tab, 'pasted');
+  if (back) await tab.keyboard.press('Backspace');
+  await tab.keyboard.type('X', DELAY);
+  await wait(1700);
+  await tab.keyboard.type('Y', DELAY);
+  const kept = field.trim().split(/\s+/).join(' ');
+  await until(() => bios.kept === kept, `the whole bio is saved: ${bios.kept}, right after the paste ${early}`);
+  await wait(300);
+  same([await placed(), `#${await focus(at)}`], [`${field.slice(0, caret)}[]${field.slice(caret)}`, BIO], `the words round the cursor and the focus (right after the paste: ${early})`);
+};
+const LONG_BIO = 'abcdefgh '.repeat(21).trim();
 const leavesSettings = async ({ tab, phone }) => {
   await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
   await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
@@ -1835,6 +1865,10 @@ const CASES = {
   'the bio, a word and a space, a pause, settings closed: nothing is sent or told': spaceClosed,
   'the bio, a word and a space, another window for a moment, a word': spaceElsewhere,
   'the bio, a word and a space, a pause, a composed word': spaceComposed,
+  'the bio, two lines pasted in the middle, typing goes on behind them': pasted({ start: 'one day', pick: [3, 3], text: ' two\nlines', field: 'one two linesXY day', caret: 15 }),
+  'the bio, four lines pasted at the start, typing goes on behind them': pasted({ start: 'one day', pick: [0, 0], text: 'two\n\nlines\r\nand\nmore', field: 'two lines and moreXYone day', caret: 20 }),
+  'the bio, two lines pasted over a pick made backwards, typing goes on behind them': pasted({ start: 'one old day', pick: [4, 7], text: 'two\nlines', field: 'one two linesXY day', caret: 15 }),
+  'the bio, more lines pasted than fit, the cursor stands behind what fitted': pasted({ start: LONG_BIO, pick: [8, 8], text: ' two\nlines and many\nmore', back: true, field: `abcdefgh two lines X${LONG_BIO.slice(8)}`, caret: 20 }),
   'the notice of the bio was closed, typing goes on and the bio is left: told once more': toldAtBlur,
   'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,

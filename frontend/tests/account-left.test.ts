@@ -617,3 +617,20 @@ test('a press before the name is known is for the account that turns up', async 
   store.set(meAtom, 'bob')
   assert.equal(same(), false)
 })
+
+test('a bio put in one line keeps the cursor behind what was put in', () => {
+  const at = (marked: string) => {
+    const { words, caret } = profile.bioInOneLine(marked.replace('|', ''), marked.indexOf('|'))
+    return `${words.slice(0, caret)}|${words.slice(caret)}`
+  }
+  assert.equal(at('one two\nlines| day'), 'one two lines| day')
+  assert.equal(at('\n\n two\r\n\r\nlines\n|one day'), '  two lines |one day')
+  assert.equal(at('one day two\nlines|'), 'one day two lines|')
+  assert.equal(at('one\n|\nday'), 'one |day', 'in the middle of a row of breaks')
+  assert.equal(at('one|\nday'), 'one| day', 'in front of a break')
+  assert.equal(at('one 🐸\n🐸| day'), 'one 🐸 🐸| day')
+  assert.equal(at('one  two| day'), 'one  two| day', 'no break: nothing moves')
+  profile.typeMyBio('one two\r\nlines day')
+  assert.equal(status(), profile.bioInOneLine('one two\r\nlines day', 0).words, 'the same words as typed')
+  profile.typeMyBio('')
+})
