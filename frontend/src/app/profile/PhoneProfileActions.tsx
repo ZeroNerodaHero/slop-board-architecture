@@ -29,9 +29,9 @@ const LOOKS: Record<FriendState, { icon: RemixiconComponentType | typeof UserClo
   friends: { icon: RiUserFollowLine, tone: 'text-increase' }
 };
 
-export function ActionsRoom({ busy, children }: { busy?: boolean; children?: ReactNode }) {
+export function ActionsRoom({ busy, one = false, children }: { busy?: boolean; one?: boolean; children?: ReactNode }) {
   return (
-    <div id="profile-actions" aria-busy={busy || undefined} className={ACTIONS}>
+    <div id="profile-actions" aria-busy={busy || undefined} className={cn(ACTIONS, one && 'w-[44px]')}>
       {children}
     </div>
   );
@@ -109,7 +109,7 @@ export function PhoneProfileActions({ name, ready, peek }: { name: string; ready
 
   if (!ready || unknown) return <ActionsRoom busy={ready} />;
   return (
-    <ActionsRoom>
+    <ActionsRoom one={!friend}>
       <FriendButton name={name} addedYou={card?.follows_you} />
       {friend && (
         <Tooltip content="message" hideOnPress>

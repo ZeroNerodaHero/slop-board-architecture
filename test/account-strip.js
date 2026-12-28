@@ -473,17 +473,17 @@ const CASES = {
     const now = await settles(() => seen(page), (one) => one.strength === 1);
     expect(now.open && now.strength === 1, `the shade is at ${now.strength} after the finger left`);
   },
-  'the group drawer is as it was': async (start) => {
+  'the group drawer comes from the left, over a dim page': async (start) => {
     const { page } = await start('/groups/club');
     await page.locator('#group-drawer-open').tap();
-    await page.waitForFunction(() => document.querySelector('#group-drawer').getBoundingClientRect().left < innerWidth * 0.11);
+    await page.waitForFunction(() => document.querySelector('#group-drawer').getBoundingClientRect().left > -0.5);
     const now = await page.evaluate(() => {
       const drawer = document.querySelector('#group-drawer');
       const at = drawer.getBoundingClientRect();
-      return { left: at.left, right: at.right, shade: !!document.querySelector('[data-drawer="right"]:has(#group-drawer) [data-drawer-shade]'), dim: getComputedStyle(drawer.previousElementSibling).backgroundColor, line: getComputedStyle(drawer).borderLeftWidth };
+      return { left: at.left, right: at.right, shade: !!document.querySelector('[data-drawer]:has(#group-drawer) [data-drawer-shade]'), dim: getComputedStyle(drawer.previousElementSibling).backgroundColor, line: getComputedStyle(drawer).borderRightWidth };
     });
-    expect(Math.abs(now.left - 39) < 0.6 && Math.abs(now.right - 390) < 0.6 && !now.shade && now.dim === 'rgba(0, 0, 0, 0.6)' && now.line === '1px', JSON.stringify(now));
-    await page.touchscreen.tap(12, 400);
+    expect(Math.abs(now.left) < 0.6 && Math.abs(now.right - 351) < 0.6 && !now.shade && now.dim === 'rgba(0, 0, 0, 0.6)' && now.line === '1px', JSON.stringify(now));
+    await page.touchscreen.tap(378, 400);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#group-drawer')).visibility === 'hidden');
   }
 };

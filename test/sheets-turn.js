@@ -492,7 +492,7 @@ const CASES = {
       ]))
     )
   ),
-  'the group drawer lies over the account page': {
+  'the side panel opened sideways does not come back beside the group drawer': {
     ...CLUB,
     run: async (at) => {
       await steps.group(at);
@@ -502,7 +502,7 @@ const CASES = {
         await at.page.mouse.move(30, 150);
         await until(() => at.page.evaluate(() => document.querySelector('#user-panel').dataset.open === 'true'), 'the side panel opens');
       });
-      await at.closes('group', 'account');
+      await at.closes('group');
     }
   }
 };

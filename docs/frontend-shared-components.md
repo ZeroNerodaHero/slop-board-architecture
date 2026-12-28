@@ -977,8 +977,8 @@ left out then); a save hands the kept document back and closes it.
 ## `frontend/src/shared-components/SwipeDrawer.tsx`
 
 `export function SwipeDrawer`: A phone's drawer (below 768px, mobile.ts): a panel 90% of the window's width that slides in
-from one side over the page, the 10% left over the page dimmed. A button opens it (the menu
-at the left of the title row, a group's at the right), never a swipe in from the edge: the
+from one side over the page, the 10% left over the page dimmed. A button opens it (your
+picture at the right of the title row opens the account page from the right, a group's menu button at the left the group's from the left), never a swipe in from the edge: the
 left one is the browser's back swipe. A tap on the dim sliver shuts it, and so do Escape and a swipe back toward its edge: the panel follows the finger and, let
 go, shuts once it has come `SNAP` of the way (or was flicked). A swipe that starts mostly
 down is a scroll and is left alone. The page under it does not scroll (globals.css,
@@ -1068,9 +1068,6 @@ A native <dialog>: the browser keeps focus in it, closes it on escape and hands 
 to what opened it; a click on the backdrop closes it too.
 
 ## `frontend/src/shared-components/UserPanel.tsx`
-
-`export function DrawerOpener`: A phone's way into the sidebar's drawer (UserPanel below), at the left of every page's title
-row (PageFrame.tsx): the menu glyph, a 44px square. Who you are is the drawer's head.
 
 `export function UserPanel`: A column beside every page (left, or the right from settings). Collapsed it is only as wide as
 the pictures, and the page uses the rest: the search box as its icon, then friends and the groups you are in, a line between them, in the order settings put
@@ -1316,6 +1313,6 @@ Below 768px (mobile.ts) only; desktop keeps the panel, the chat window and the f
 - `PhoneRows.tsx`: the section, face, words and count those lists share, and `useChats`, the dms newest first.
 - `ChatList.tsx`: friend requests, requests sent (`sentRequestsAtom` and the ones to a post, each with cancel) and recent chats, the half-height view of the chat sheet. `openChats` (dm-atoms.ts) opens it with no chat picked, so nothing is marked read. `openFriendManager` on a phone lands here.
 - The sheet itself is `MobileSheet` in `FriendChat.tsx`: the list is half height, a chat is full. Dragging up or tapping the handle on the list opens the newest chat; dragging down or tapping the handle on a chat closes the sheet, and so does dragging down on the list. A short drag springs back. Back on the phone goes from a chat picked in the list to the list, and closes a chat opened from anywhere else.
-- `app/profile/PhoneProfileBar.tsx`: the profile's bar, 64px in every state at text size 100, and it grows with the text size setting, name and bio included: back, the picture with the status square, the name over the bio and, on your own page, edit, on somebody else's the friend and message icons. There is no bell: a phone's notifications are on the account page. While editing it lends its slots to the about editor; what the editor puts in the last one hangs under the whole bar, the call bar included. The picture is shared with the desktop header (`ProfileHeader.tsx`); your own opens a menu for the picture and the status. When the bio line is cut, the name and bio open the whole bio in a small stacked panel (`app/profile/PhoneBio.tsx`, window id `profile-bio`); a bio that fits is plain text.
+- `app/profile/PhoneProfileBar.tsx`: the profile's bar, 56px in every state at text size 100, and it grows with the text size setting, name and bio included: back, the picture with the status square, the name over the bio and, on your own page, edit, on somebody else's the friend and message icons. There is no bell: a phone's notifications are on the account page. While editing it lends its slots to the about editor; what the editor puts in the last one hangs under the whole bar, the call bar included. The picture is shared with the desktop header (`ProfileHeader.tsx`); your own opens a menu for the picture and the status. When the bio line is cut, the name and bio open the whole bio in a small stacked panel (`app/profile/PhoneBio.tsx`, window id `profile-bio`); a bio that fits is plain text.
 - `app/profile/PhoneProfileActions.tsx`: the two icons (`#profile-actions`) at the right of somebody else's bar, 44px each at every text size. The friend icon has a shape for each state of `friend-words.ts`: a plus to add, a filled person with an arrow for a request to accept, a clock for one you sent, a check for friends. A press adds, or asks before unfriending or cancelling. The message icon is only there for a friend. The room is always as wide as both, so the name keeps its cut when an answer arrives or the two become friends; until the state is known it is empty. The phone preview of the about editor (`PhoneProfileSample.tsx`) draws the same room with the plus.
 - `app/profile/PhoneProfile.tsx`: the about, right under the bar, or under the words of the phone home. The room around the first block is 12px, the same as at the sides. The loading shapes (`PhoneProfileLoading`, and `ProfileBones` in `app/home/phone-profile-tab.tsx` until the file is there) have the same places, and draw nothing under the bar until it is known whose page it is. There are no tabs: a phone shows nobody else's socials or groups.

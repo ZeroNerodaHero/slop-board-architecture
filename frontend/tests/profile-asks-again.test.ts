@@ -165,7 +165,7 @@ const see = async (state: 'visible' | 'hidden') => {
   page.dispatchEvent(new Event('visibilitychange'))
   await pass(50)
 }
-const onScreen = () => shown.filter((what) => what !== 'edit')
+const onScreen = () => shown.filter((what) => what !== 'edit' && what !== 'log in')
 const gaps = () => asks.slice(1).map((ask, i) => ask.at - asks[i]!.at)
 
 let go: (to: string) => void = nothing

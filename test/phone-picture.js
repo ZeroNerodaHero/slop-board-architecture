@@ -5,9 +5,49 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const NOW = Date.now();
 const LONG = 'a-board-with-a-very-long-name-that-never-fits';
+const CLUB = 'a-group-with-quite-a-long-name';
 const WIDTHS = [320, 390, 430];
 const WHO = { 'signed in': 'ann', 'signed out': null, loading: undefined };
-const PAGES = ['/', '/board/tech', `/board/${LONG}`, '/board/tech/archive', `/board/${LONG}/archive`, '/board/tech/one', `/board/${LONG}/one`, '/news', '/news/hello', '/board', '/groups', '/people'];
+const LOOKS = [['square', 100], ['square', 125], ['bubble', 100], ['bubble', 125]];
+const PAGES = {
+  '/': '#home-pages',
+  '/?view=boards': '#home-page-1',
+  '/?view=groups': '#home-page-2',
+  '/?view=profile': '#home-page-3',
+  '/board/tech': '#phone-board-rule',
+  [`/board/${LONG}`]: '#phone-board-rule',
+  '/board/tech/archive': '#phone-board-rule',
+  [`/board/${LONG}/archive`]: '#phone-board-rule',
+  '/board/tech/one': '[data-post]',
+  [`/board/${LONG}/one`]: '[data-post]',
+  '/board/nope': '#phone-you',
+  '/news': '#news-title',
+  '/news/hello': '#news-post',
+  '/board': '#board-index-title',
+  '/groups': '#groups-title',
+  '/people': '#people-title',
+  '/groups/club': '#group-chat, #chat-lines, #chat',
+  '/groups/club/side': 'text=side',
+  '/groups/club?voice=lounge': '#voice-room',
+  '/groups/club/nope': 'text=no such channel',
+  '/groups/club/a.b': 'text=no such channel',
+  '/groups/nope': 'text=no such group',
+  '/groups/a.b': 'text=no such group',
+  '/groups/slow': '#group-loading',
+  '/groups/club?manage=1': '#group-drawer-open',
+  [`/groups/${CLUB}`]: '#group-drawer-open',
+  '/profile/ann': '#phone-profile-bar',
+  '/profile/mia': '#phone-profile-bar',
+  '/profile/slow': '#phone-profile-bar',
+  '/profile/ghost': '#profile-gone',
+  '/admin': 'text=errors from the pages',
+  '/join/abc': '#join-title',
+  '/link': '#link-title',
+  '/oauth?error=no': '#oauth-error',
+  '/login': '#auth-dialog',
+  '/not/here': 'text=that page does not exist'
+};
+const WAITS = { '/login': '#phone-you', '/groups/club': '#group-loading', '/groups/club/side': '#group-loading', '/groups/club?voice=lounge': '#group-loading', '/groups/club/nope': '#group-loading', '/groups/club?manage=1': '#group-loading', [`/groups/${CLUB}`]: '#group-loading', '/groups/nope': '#group-loading', '/people': '#people-title' };
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -19,6 +59,13 @@ const card = (board, i) => ({
   excerpt: 'a few words', opText: 'a few words', thumb: null, last: []
 });
 const post = (i) => ({ id: i + 1, text: `post ${i} with a few words`, at: NOW - 9e6 + i * 60000, op: i === 0, images: [], audio: null, file: null, reply: null });
+const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const members = ['ann', 'mia', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
+const group = (name) => ({
+  name, slug: name, title: name === CLUB ? 'a group with a very long name that never fits' : 'game club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 3, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], owner: true, owner_role: 'owner',
+  perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null,
+  channels: [{ name: name === CLUB ? 'a-very-long-channel-name-too' : 'general', about: 'talk', home: true, can_delete: false, can_edit: true }, { name: 'side', about: '', can_delete: true, can_edit: true }, { name: 'lounge', about: '', kind: 'voice', can_delete: true, can_edit: true }]
+});
 const news = [{ id: 'hello', slug: 'hello', title: 'hello', body: 'words', publishedAt: NOW - 9e6 }];
 
 function answer(p, me) {
@@ -36,24 +83,34 @@ function answer(p, me) {
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/oauth/providers') return { providers: [] };
+  const club = p.match(/^\/api\/groups\/([^/]+)(\/.*)?$/);
+  if (club && ['club', CLUB].includes(club[1])) return club[2] === undefined ? group(club[1]) : club[2] === '/messages' ? {} : club[2] === '/members' ? { members, next: null } : club[2] === '/pins' ? { pins: [] } : undefined;
+  if (p.endsWith('/about-blocks') && !p.includes('/ghost/')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, changed: false, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
   if (p.startsWith('/api/users/')) return { name: me, bio: '', verified: true, avatar: me === 'mia' ? 7 : null, presence: 'online', followers: 0, joined_at: '2026-01-01T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
+  if (p === '/api/groups' && me) return [group('club')];
+  if (p === '/api/explore') return { yours: me ? [group('club')] : [], discover: [], groups_per_owner: 2 };
   if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
   return undefined;
 }
 
-async function open(browser, me, width = 390, held = false) {
+async function open(browser, me, width = 390, held = false, [shape, text] = LOOKS[0]) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
   const context = await browser.newContext({ ...phone, viewport: { width, height: 760 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
-  await context.addInitScript(() => {
-    delete window.SharedWorker;
-    delete window.RTCPeerConnection;
-  });
+  await context.addInitScript(
+    ([shape, text]) => {
+      delete window.SharedWorker;
+      delete window.RTCPeerConnection;
+      localStorage.setItem('settings.shape', JSON.stringify(shape));
+      localStorage.setItem('settings.textSize', JSON.stringify(text));
+    },
+    [shape, text]
+  );
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const p = new URL(route.request().url()).pathname;
-    if ((p === '/api/me' && me === undefined) || (held && p.startsWith('/api/boards'))) return undefined;
+    if ((p === '/api/me' && me === undefined) || /\/slow(\/|$)/.test(p) || (held && p.startsWith('/api/boards'))) return undefined;
     if (/avatar/.test(p)) return route.fulfill({ contentType: 'image/svg+xml', headers: { 'cache-control': 'max-age=600' }, body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#d63"/></svg>' });
     const body = answer(p, me);
     const status = p === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
@@ -65,8 +122,9 @@ async function open(browser, me, width = 390, held = false) {
 }
 
 const PART = { ann: 'button#user-drawer-open canvas', mia: 'button#user-drawer-open img', null: 'button#user-drawer-open', undefined: '#phone-you [aria-busy]' };
-const visit = async (page, path, me) => {
+const visit = async (page, path, me, held = false) => {
   await page.goto(BASE + path);
+  await page.locator((me === undefined && WAITS[path]) || (!held && PAGES[path]) || '#phone-you').first().waitFor({ state: 'attached' });
   await page.locator(`#phone-you ${PART[me].replace('#phone-you ', '')}`).waitFor();
   await page.evaluate(() => document.fonts.ready);
 };
@@ -100,28 +158,53 @@ const read = (page) =>
       title: document.querySelector('#board-title')?.textContent,
       said: bar?.getAttribute('aria-label'),
       header: document.querySelector('header').textContent,
+      over: [...you.closest('header').querySelectorAll('a, button, h1')]
+        .filter((el) => !you.contains(el) && !el.closest('[inert], .invisible, [role=tablist]') && !el.classList.contains('sr-only'))
+        .filter((el) => el.getBoundingClientRect().right > you.getBoundingClientRect().left + 0.5)
+        .map((el) => `${el.id || el.textContent} runs into the picture`)
+        .join(', '),
       rule: box(document.querySelector('#phone-board-rule')),
       wide: document.documentElement.scrollWidth - innerWidth
     };
   });
 
+const watch = (page) =>
+  page.evaluate(() => {
+    window.seen = new Set();
+    window.frames = 0;
+    const look = () => {
+      const face = document.querySelector('#user-drawer-open canvas, #user-drawer-open img');
+      const at = face?.getBoundingClientRect();
+      const drawn = face?.tagName === 'IMG' ? face.complete && face.naturalWidth > 0 && face.decoding === 'sync' : face?.getContext('2d').getImageData(0, 0, face.width, face.height).data.some(Boolean);
+      window.seen.add(face ? `${at.left} ${at.top} ${at.width} ${drawn}` : 'gone');
+      window.frames += 1;
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+
 const TESTS = {
   ...Object.fromEntries(
     WIDTHS.flatMap((width) =>
-      Object.entries(WHO).map(([who, me]) => [
-        `${width} wide, ${who}: the same picture in the same place on every page`,
+      [...Object.entries(WHO).map(([who, me]) => [who, me, LOOKS[0]]), ...LOOKS.slice(1).map((look) => ['signed in', 'ann', look])].map(([who, me, look]) => [
+        `${width} wide, ${look.join(' ')}, ${who}: the same picture in the same place on every page`,
         async (start) => {
-          const page = await start(me, width);
+          const page = await start(me, width, false, look);
           let home;
-          for (const path of PAGES) {
+          const moved = [];
+          for (const path of Object.keys(PAGES)) {
+            if (me === undefined && path === '/login') continue;
             await visit(page, path, me);
-            if (/^\/board\/[^/]+(\/(one|archive))?$/.test(path)) await page.locator('#phone-board-rule').waitFor();
+            if (path !== '/board/nope' && /^\/board\/[^/]+(\/(one|archive))?$/.test(path)) await page.locator('#phone-board-rule').waitFor();
             if (/one$/.test(path)) await page.locator('[data-post]').first().waitFor();
             const now = await read(page);
             home ??= now.you;
-            expect(now.you === home, `${path}: ${now.you}, at home ${home}`);
-            expect(now.buttons === (me === undefined ? 0 : 1), `${path}: ${now.buttons} buttons open the account`);
-            expect(now.wide <= 0, `${path}: ${now.wide}px too wide`);
+            if (process.env.LIST) console.log(`${width} ${look.join(' ')} ${who} ${path}: ${now.you}`);
+            if (now.you !== home) moved.push(`${path}: ${now.you}, at home ${home}`);
+            if (now.buttons !== (me === undefined ? 0 : 1)) moved.push(`${path}: ${now.buttons} buttons open the account`);
+            if (now.wide > 0) moved.push(`${path}: ${now.wide}px too wide`);
+            if (now.over) moved.push(`${path}: ${now.over}`);
+            if (look !== LOOKS[0] || path === '/board/nope') continue;
             const board = /^\/board\/[^/]+$/.test(path);
             expect(!!now.plus === board, `${path}: the + is ${now.plus ? 'there' : 'missing'}`);
             if (now.rule) expect(now.rule.left === 0 && now.rule.right === width, `${path}: the coloured line is ${JSON.stringify(now.rule)}`);
@@ -138,9 +221,10 @@ const TESTS = {
               expect(now.back === `/${slug}/${archive ? 'archive' : ''}`, `${path}: the header says ${now.back}`);
               expect(now.title === (/one$/.test(path) ? undefined : `/${slug}/`) && now.said.includes(`/${slug}/`), `${path}: the title is ${now.title}, the arrow ${now.said}`);
             }
-            if (path.includes(LONG)) expect(now.name.right <= now.left && (now.cut || width > 390), `${path}: the long name is not cut`);
+            if (path.startsWith(`/board/${LONG}`)) expect(now.name.right <= now.left && (now.cut || width > 390), `${path}: the long name is not cut`);
             if (/one$/.test(path)) expect(!/\d+ re|view/.test(now.header) && !(await page.locator('#phone-thread-meta').count()), `the counts are still there: ${now.header}`);
           }
+          expect(!moved.length, moved.join('\n  '));
         }
       ])
     )
@@ -153,19 +237,7 @@ const TESTS = {
         await visit(page, '/?view=boards', me);
         await page.waitForFunction(() => document.querySelector('#user-drawer-open img')?.complete ?? true);
         await page.locator('#home-page-1 a[href="/board/tech"]').first().waitFor();
-        await page.evaluate(() => {
-          window.seen = new Set();
-          window.frames = 0;
-          const look = () => {
-            const face = document.querySelector('#user-drawer-open canvas, #user-drawer-open img');
-            const at = face?.getBoundingClientRect();
-            const drawn = face?.tagName === 'IMG' ? face.complete && face.naturalWidth > 0 && face.decoding === 'sync' : face?.getContext('2d').getImageData(0, 0, face.width, face.height).data.some(Boolean);
-            window.seen.add(face ? `${at.left} ${at.top} ${at.width} ${drawn}` : 'gone');
-            window.frames += 1;
-            requestAnimationFrame(look);
-          };
-          look();
-        });
+        await watch(page);
         await page.locator('#home-page-1 a[href="/board/tech"]').first().tap();
         await page.locator('#phone-board-list a').first().waitFor();
         await page.locator('#phone-board-list a').first().tap();
@@ -180,10 +252,38 @@ const TESTS = {
       }
     ])
   ),
+  ...Object.fromEntries(
+    ['ann', 'mia'].map((me) => [
+      `home, group, profile and back: ${me === 'mia' ? 'an uploaded picture' : 'a drawn face'} is there in every frame and asked for once`,
+      async (start) => {
+        const page = await start(me);
+        const asked = [];
+        page.on('request', (one) => /avatar/.test(one.url()) && asked.push(one.url()));
+        await visit(page, '/?view=groups', me);
+        await page.waitForFunction(() => document.querySelector('#user-drawer-open img')?.complete ?? true);
+        await page.locator('#home-page-2 a[href="/groups/club"]').first().waitFor();
+        await watch(page);
+        await page.locator('#home-page-2 a[href="/groups/club"]').first().tap();
+        await page.locator('#group-drawer-open:not([disabled])').waitFor();
+        await page.locator('#user-drawer-open').tap();
+        await page.waitForFunction(() => document.querySelector('#user-drawer')?.getBoundingClientRect().right <= innerWidth + 0.5);
+        await page.locator('#user-drawer #you').tap();
+        await page.locator('#about-edit:not([disabled])').waitFor();
+        await page.locator('#phone-back').tap();
+        await page.locator('#group-drawer-open:not([disabled])').waitFor();
+        await page.locator('#home').tap();
+        await page.locator('#home-page-2').waitFor();
+        await wait(200);
+        const { seen, frames } = await page.evaluate(() => ({ seen: [...window.seen], frames: window.frames }));
+        expect(frames > 10 && seen.length === 1 && seen[0].endsWith('true'), `${frames} frames: ${seen.join(', ')}`);
+        expect(asked.length === (me === 'mia' ? 1 : 0), `the picture was asked for ${asked.length} times: ${asked}`);
+      }
+    ])
+  ),
   'a board, its archive and a thread load with one bone on the centre line': async (start) => {
     const page = await start('ann', 390, true);
     for (const path of ['/board/tech', '/board/tech/archive', '/board/tech/one']) {
-      await visit(page, path, 'ann');
+      await visit(page, path, 'ann', true);
       const at = await page.evaluate(() => [...document.querySelectorAll('#user-drawer-open canvas, #phone-back svg, #phone-back .animate-pulse, #board-new-thread')].map((el) => (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2));
       expect(at.length === (path === '/board/tech' ? 4 : 3) && at.every((one) => Math.abs(one - at[0]) < 0.3), `${path}: centred at ${at}`);
     }
@@ -246,8 +346,8 @@ const TESTS = {
           const [name, run] = job;
           const pages = [];
           try {
-            await run(async (me, width, held) => {
-              const page = await open(browser, me, width, held);
+            await run(async (me, width, held, look) => {
+              const page = await open(browser, me, width, held, look);
               pages.push(page);
               return page;
             });

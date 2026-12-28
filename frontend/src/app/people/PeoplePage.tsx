@@ -62,7 +62,6 @@ export function PeoplePage() {
   return (
     <PageFrame
       wide
-      phoneYou
       title="people"
       titleId="people-title"
       aside={

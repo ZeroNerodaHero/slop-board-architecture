@@ -1,49 +1,61 @@
 import { RiArrowLeftLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { ActionsRoom, PhoneProfileActions } from '@/app/profile/PhoneProfileActions';
 import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
+import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { backWords, type PhoneBack } from '@/infra/back-trail';
 import { focusFromNowhere } from '@/infra/focus-back';
 import { EditAboutIcon } from '@/shared-components/EditAboutIcon';
+import { PhoneYou } from '@/shared-components/PhoneYou';
 import { useProfileCard } from '@/shared-components/ProfilePopup';
 import { Bone } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { signPieces } from '@/shared-components/direction-marks';
+import { cn } from '@/utils/cn';
 
 export const WORDS = 'relative ml-0.5 mr-2.5 flex h-9 min-w-0 flex-1 flex-col justify-center';
 export const NAME = 'truncate text-[0.9375rem] font-semibold leading-[1.125rem]';
 export const BIO = 'truncate text-left text-[0.8125rem] leading-[1.125rem] text-textSecondary';
 const SLOT = 'rounded-control empty:bg-backgroundTertiary';
 
-function Bar({ back, children }: { back: PhoneBack; children?: ReactNode }) {
+function Bar({ back, you = false, children }: { back: PhoneBack; you?: boolean; children?: ReactNode }) {
   return (
     <div
       id="phone-profile-bar"
-      className="-mt-[var(--safe-top,0px)] flex h-[calc(4rem+var(--safe-top,0px))] min-w-0 items-center bg-backgroundSecondary pl-0.5 pr-0.5 pt-[var(--safe-top,0px)]"
+      className={cn('-mt-[var(--safe-top,0px)] flex h-[calc(3.5rem+var(--safe-top,0px))] min-w-0 items-start bg-backgroundSecondary pl-0.5 pt-[var(--safe-top,0px)]', !you && 'pr-0.5')}
     >
-      <Tooltip content="back">
-        <Link
-          id="phone-back"
-          to={back.to}
-          onClick={back.onClick}
-          aria-label={backWords(back.label)}
-          className="flex size-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
-        >
-          <RiArrowLeftLine aria-hidden size={18} />
-        </Link>
-      </Tooltip>
-      {children}
+      <div className="flex h-14 min-w-0 flex-1 items-center pb-[5px]">
+        <Tooltip content="back">
+          <Link
+            id="phone-back"
+            to={back.to}
+            onClick={back.onClick}
+            aria-label={backWords(back.label)}
+            className="flex size-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary hover:bg-backgroundTertiary hover:text-textPrimary focus-visible:border-primaryBlue focus-visible:outline-none"
+          >
+            <RiArrowLeftLine aria-hidden size={18} />
+          </Link>
+        </Tooltip>
+        {children}
+      </div>
+      {you && <PhoneYou />}
     </div>
   );
 }
 
-function PersonLoading({ name }: { name: string }) {
+function useTight(): string | false {
+  return useAtomValue(textSizeAtom) > 100 && 'max-[359px]:hidden';
+}
+
+function PersonLoading({ name, mine }: { name: string; mine: boolean }) {
+  const tight = useTight();
   return (
     <>
-      <span className="flex size-11 shrink-0 items-center justify-center">
+      <span className={cn('flex size-11 shrink-0 items-center justify-center', !mine && tight)}>
         <Bone className="size-9 rounded-avatar" />
       </span>
       <div className={WORDS}>
@@ -59,6 +71,7 @@ function PersonLoading({ name }: { name: string }) {
 
 function Person({ name, mine, avatar, state }: { name: string; mine: boolean; avatar: number | null; state: PhoneProfileBarProps['state'] }) {
   const loading = state === 'loading';
+  const tight = useTight();
   const peek = useProfileCard(name);
   const { card, presence, failed, gone, retry } = peek;
   const bio = card?.bio;
@@ -71,7 +84,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
   if ((!card && !failed && !gone) || (!real && loading)) {
     return (
       <>
-        <PersonLoading name={name} />
+        <PersonLoading name={name} mine={mine} />
         {!mine && <ActionsRoom busy />}
       </>
     );
@@ -82,7 +95,7 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
       {mine ? (
         <MyPicture name={name} avatar={version} phone />
       ) : (
-        <span className="flex size-11 shrink-0 items-center justify-center">
+        <span className={cn('flex size-11 shrink-0 items-center justify-center', tight)}>
           {real && <PhonePicture name={name} version={version} presence={presence} labelled />}
         </span>
       )}
@@ -152,7 +165,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
     );
   }
   return (
-    <Bar back={back}>
+    <Bar back={back} you>
       {state === 'gone' ? (
         <div className={WORDS}>
           <h1 id="profile-title" className={NAME}>
@@ -163,7 +176,7 @@ export function PhoneProfileBar({ name, back, state, known, mine, avatar, pendin
         <Person key={String(mine)} name={name} mine={mine} avatar={avatar} state={state} />
       ) : (
         <>
-          <PersonLoading name={name} />
+          <PersonLoading name={name} mine={false} />
           <ActionsRoom busy />
         </>
       )}
