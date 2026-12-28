@@ -1376,6 +1376,17 @@ test('enter over picked empty bold lines leaves an empty line that has a break',
   assert.equal(box().children.length, lines - 1);
 });
 
+test('enter over picked empty bold lines of a quote puts no quote inside a quote', () => {
+  open('> one\n\n> **two** three');
+  pick([0, 3]);
+  press('insertParagraph');
+  press('insertParagraph');
+  for (const line of [1, 2]) box().children[line]!.innerHTML = '<b><br></b>';
+  pickFrom(1, 3);
+  assert.equal(press('insertParagraph'), false);
+  assert.equal(html(), '<blockquote>one</blockquote><blockquote><b><br></b></blockquote><blockquote><strong>two</strong> three</blockquote>');
+});
+
 for (const md of [RED_BOLD, '**red** green blue'])
   test(`letters put there with the caret inside them keep the space behind them in ${JSON.stringify(md)}`, () => {
     enter(md, 0, 3);
