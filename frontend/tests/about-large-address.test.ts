@@ -73,3 +73,11 @@ test('a large address that was saved with backslashes stays as it is', () => {
   const md = `see {lg|${site}\\{id\\}}`;
   assert.deepEqual(new Set(opened(markdownToHtml(md))), new Set([md]));
 });
+
+test('a large address with braces that touches another address is saved as it was typed', () => {
+  for (const words of ['https://a.example|https://b.example/{id}', 'see https://a.example|https://{u}.b.example/ now']) {
+    const saved = opened(large(words));
+    assert.deepEqual(new Set(saved), new Set([`{lg|${words}}`]));
+    assert.equal(coded(markdownToHtml(saved[0] ?? '')).replace(/<\/?a\b[^>]*>/g, ''), large(words));
+  }
+});
