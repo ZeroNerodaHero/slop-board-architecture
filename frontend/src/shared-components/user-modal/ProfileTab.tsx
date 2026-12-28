@@ -33,9 +33,11 @@ import { clearPresenceNote, type PresenceChoice, presenceChoiceAtom, presenceCho
 import { profileTabUp, startSave, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
+  BIO_LATE_MS,
   bioInOneLine,
   canEditProfileAtom,
   clearAvatarStatus,
+  closeMyBio,
   holdMyBio,
   identityChanged,
   keepMyBio,
@@ -333,7 +335,6 @@ const MAX_BIO_CHARS = 200;
 const COUNTER_FROM = 100;
 const SAVE_DELAY_MS = 800;
 const BUBBLE_LINE = 22;
-const BIO_LATE_MS = 10_000;
 
 function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
@@ -407,13 +408,18 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
     keepMyBio(left);
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     openMyBio();
-    return () => {
+    return closeMyBio;
+  }, []);
+
+  useEffect(
+    () => () => {
       letGoOfMyBio();
       if ((timer.current !== undefined || myBioWaits()) && store.get(profileForAtom) === store.get(myNameAtom)) flush(true);
-    };
-  }, []);
+    },
+    []
+  );
 
   function change(value: string) {
     typeMyBio(value);
