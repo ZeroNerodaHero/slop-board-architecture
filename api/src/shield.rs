@@ -518,14 +518,15 @@ pub(crate) async fn may_see(db: &PgPool, me: Uuid, them: Uuid) -> Result<bool, s
     if me == them || follows::friends(db, me, them).await? {
         return Ok(true);
     }
-    sqlx::query_scalar(
+    let near: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM memberships a JOIN memberships b ON b.group_name = a.group_name WHERE a.user_id = $1 AND b.user_id = $2)
             OR EXISTS (SELECT 1 FROM dms WHERE LEAST(from_id, to_id) = LEAST($1, $2) AND GREATEST(from_id, to_id) = GREATEST($1, $2))",
     )
     .bind(me)
     .bind(them)
     .fetch_one(db)
-    .await
+    .await?;
+    Ok(near || crate::shield_groups::may_answer_an_ask_of(db, me, them).await?)
 }
 
 async fn config(State(s): State<AppState>, Me(me): Me) -> Response {
@@ -703,7 +704,7 @@ pub(crate) async fn delete_keys(State(s): State<AppState>, Me(me): Me) -> Result
     Ok(r)
 }
 
-async fn keys_of(State(s): State<AppState>, Me(me): Me, Name(name): Name) -> Result<Response, ApiError> {
+pub(crate) async fn keys_of(State(s): State<AppState>, Me(me): Me, Name(name): Name) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let name = crate::auth::renamed_to(&s.db, &name).await?.unwrap_or(name);
     let them: Option<Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE name = $1").bind(&name).fetch_optional(&s.db).await?;
@@ -716,7 +717,7 @@ async fn keys_of(State(s): State<AppState>, Me(me): Me, Name(name): Name) -> Res
     Ok(no_store(row.json()))
 }
 
-async fn key_history(State(s): State<AppState>, Me(me): Me, Path(kid): Path<String>) -> Result<Response, ApiError> {
+pub(crate) async fn key_history(State(s): State<AppState>, Me(me): Me, Path(kid): Path<String>) -> Result<Response, ApiError> {
     let me = gate(&s, me, s.shield.keys)?;
     let kid: [u8; 16] = fixed("kid", &kid).map_err(|_| not_found())?;
     let row: Option<(Uuid, String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>, i64, Option<DateTime<Utc>>)> = sqlx::query_as(&format!(
