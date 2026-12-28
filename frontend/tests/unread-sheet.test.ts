@@ -7,6 +7,8 @@ const SHEET = 'about-status-notice';
 const nothing = () => undefined;
 class Box {
   id = SHEET;
+  matches = () => false;
+  closest = () => null;
 }
 const nodeOf = (name: string): Record<string, unknown> =>
   Object.assign(new Box(), {

@@ -10,7 +10,7 @@ const shown = new Map<string, El>()
 const jumps: string[] = []
 const lights: (boolean | undefined)[] = []
 const win = new EventTarget()
-Object.assign(globalThis, { document: page, window: win })
+Object.assign(globalThis, { document: page, window: win, Element: class {} })
 
 const { idsNear, KeepRowFocus } = await import('../src/app/explore/KeepRowFocus.ts')
 type Props = ConstructorParameters<typeof KeepRowFocus>[0]

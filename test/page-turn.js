@@ -218,6 +218,41 @@ const STEPS = {
     return () => page.evaluate(() => history.forward());
   }
 };
+const SAME_PRESS_MS = 500;
+const twoClicks = async (page, spots, gap) => {
+  await page.evaluate(() => {
+    window.downs = [];
+    window.addEventListener('pointerdown', (e) => window.downs.push(e.timeStamp), { capture: true });
+  });
+  const [first, second] = spots;
+  await page.mouse.click(...first);
+  await wait(gap);
+  await page.mouse.click(...second);
+  await wait(700);
+  const [from, to] = await page.evaluate(() => window.downs);
+  return to - from;
+};
+const middle = async (page, what) => {
+  const box = await page.locator(what).boundingBox();
+  return [box.x + box.width / 2, box.y + box.height / 2];
+};
+const shadeAt = async (page, spot, dialog) => same(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, spot), dialog.slice(1), 'what is under the mouse');
+const CROP_BUTTONS = { use: '#crop-use', cancel: '#crop-cancel' };
+const filled = async (page, { dialog, open, file }) => {
+  await open(page);
+  if (dialog === '#groups-make') {
+    await page.locator('#groups-make-name').fill('recipes');
+    await page.locator('#groups-make-about').fill(WORDS);
+  }
+  await page.locator(file).setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: PNG });
+  await page.locator('#crop-use:not([disabled]):not([aria-disabled=true])').waitFor();
+  await wait(300);
+};
+const windowNow = (page, dialog) =>
+  page.evaluate((dialog) => {
+    const at = document.querySelector(dialog);
+    return at && { open: at.matches('dialog:modal'), crop: Boolean(document.querySelector('#crop')), words: [...at.querySelectorAll('input:not([type=file]):not([type=radio])')].map((one) => one.value).filter(Boolean).slice(0, 2), picture: at.querySelector('img[src^="blob:"]') !== null };
+  }, dialog);
 const PICTURE_CLOSERS = { ...CLOSERS, cancel: (page) => page.locator('#avatar-dialog-cancel').click() };
 
 const CASES = {
@@ -398,6 +433,51 @@ const CASES = {
         }
       ])
     )
+  ),
+  ...Object.fromEntries(
+    Object.entries(ASKERS).flatMap(([where, asker]) => {
+      const { path, dialog } = asker;
+      const words = dialog === '#groups-make' ? ['recipes', WORDS] : [];
+      return [
+        ...Object.entries(CROP_BUTTONS).flatMap(([way, button]) =>
+          [30, 150, 400].map((gap) => [
+            `${where}: a double click on ${way} in the crop step, ${gap} ms apart, closes only the crop step`,
+            {
+              path,
+              only: 'window narrowed',
+              run: async ({ page }) => {
+                for (let left = 5; ; left--) {
+                  await filled(page, asker);
+                  const spot = await middle(page, button);
+                  const real = await twoClicks(page, [spot, spot], gap);
+                  if (real < SAME_PRESS_MS) {
+                    same(await windowNow(page, dialog), { open: true, crop: false, words, picture: way === 'use' }, `the window under it, ${Math.round(real)} ms apart`);
+                    await shadeAt(page, spot, dialog);
+                    await page.mouse.click(...spot);
+                    await page.waitForFunction((dialog) => !document.querySelector(dialog), dialog);
+                    return;
+                  }
+                  if (left === 1) throw new Error(`the second click came ${Math.round(real)} ms after the first`);
+                  await page.reload();
+                }
+              }
+            }
+          ])
+        ),
+        [
+          `${where}: a quick click elsewhere on the dark area after the crop step closes the window`,
+          {
+            path,
+            only: 'window narrowed',
+            run: async ({ page }) => {
+              await filled(page, asker);
+              await twoClicks(page, [await middle(page, '#crop-cancel'), [60, 60]], 100);
+              same(await windowNow(page, dialog), null, 'the window under it');
+            }
+          }
+        ]
+      ];
+    })
   ),
   'link this phone keeps the code': {
     path: '/link',
