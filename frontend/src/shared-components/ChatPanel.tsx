@@ -758,7 +758,7 @@ const ChatLog = memo(function ChatLog({
   const unplace = useRef<(() => void) | null>(null);
   const cameDown = useRef(false);
   const resized = useRef<Resized | null>(null);
-  const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
+  const holding = useRef<{ was: Resized; ends?: () => boolean; stop: () => void } | null>(null);
   const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
   const unpaid = useRef<(() => number) | null>(null);
   const lastTop = useRef(0);
@@ -1279,13 +1279,13 @@ const ChatLog = memo(function ChatLog({
     shown.current = lines;
   }, [lines, room]);
 
-  const holdResized = useCallback((was: Resized) => {
+  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!el || !list) return;
     unshift.current?.stop();
     holding.current?.stop();
-    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el)) };
+    holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
   }, []);
 
   const dropHeld = useCallback(() => {
@@ -1305,7 +1305,7 @@ const ChatLog = memo(function ChatLog({
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
-    if (holding.current) return holdResized(holding.current.was);
+    if (holding.current) return holdResized(holding.current.was, holding.current.ends);
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
@@ -1342,6 +1342,7 @@ const ChatLog = memo(function ChatLog({
       const grew = Math.abs(by - owed);
       return grew <= 0.5 || grew < added / 2 ? by : null;
     };
+    const goes = () => following.current || !!aim.current || landing.current !== 0;
     let frame = 0;
     let held = false;
     let put = false;
@@ -1359,14 +1360,14 @@ const ChatLog = memo(function ChatLog({
       held = true;
       list.style.transform = `translateY(${-slip}px)`;
       const pay = () => {
-        const drop = following.current || aim.current || landing.current;
+        const drop = goes();
         if (!drop && margin()) {
           frame = requestAnimationFrame(pay);
           return;
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop) correct(el, slip);
+        if (!drop && correct(el, slip)) holdResized(resizedNow(el), () => goes() || handOn(el) || turning(el));
       };
       frame = requestAnimationFrame(() => {
         put = true;

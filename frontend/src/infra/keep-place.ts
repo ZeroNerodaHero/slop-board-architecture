@@ -87,7 +87,7 @@ export function shiftToStay(was: readonly { id: string }[], now: readonly { id: 
 const RESIZED_FRAMES = 6;
 const MOST_RESIZED_FRAMES = 30;
 
-export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void, waits: () => boolean = () => false): () => void {
+export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, done: () => void, waits: () => boolean = () => false, ends: () => boolean = () => false): () => void {
   let frame = 0;
   let left = RESIZED_FRAMES;
   let most = MOST_RESIZED_FRAMES;
@@ -98,11 +98,13 @@ export function keepResized(el: HTMLElement, list: HTMLElement, was: Resized, do
   };
   const beforePaint = new ResizeObserver(() => {
     beforePaint.disconnect();
+    if (ends()) return done();
     const by = slip();
     list.style.transform = Math.abs(by) > 0.5 ? `translateY(${-by}px)` : '';
     frame = requestAnimationFrame(() => {
       const off = slip();
       list.style.transform = '';
+      if (ends()) return done();
       if (waits()) {
         left = Math.max(left, 2);
         beforePaint.observe(list);
