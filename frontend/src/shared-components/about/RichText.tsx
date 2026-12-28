@@ -22,6 +22,7 @@ import {
   caretPastBreak,
   caretPastRedo,
   enterAtLink,
+  followLines,
   followSpace,
   GAP,
   gapAt,
@@ -377,7 +378,7 @@ function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], lost: Lost
   const moved = wordsOf(first) ? [] : splits.filter((s) => s.second === second.innerHTML);
   const space = wordsOf(first) ? undefined : lost.get(second);
   const joined = writeLine(root, picks, at, first, second, html, known?.after ?? spotsAfter(spaced));
-  if (joined && space) lost.set(joined, { ...space, above: joined.previousElementSibling, over: joined.previousElementSibling?.textContent ?? '' });
+  if (joined && space) lost.set(joined, { ...space, above: joined.previousElementSibling, over: joined.previousElementSibling?.textContent ?? '', near: true });
   const now = joined?.innerHTML;
   if (now !== undefined) for (const s of moved) keepSplit(splits, { ...s, second: now });
   return true;
@@ -884,6 +885,7 @@ export function RichText({
           else if (!kept.current) followSpace(e.currentTarget, lost.current);
           kept.current = null;
           if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);
+          if (!history) followLines(e.currentTarget, lost.current);
           if (!history) keepSpaces(e.currentTarget, e.currentTarget.innerHTML, lost.current, times.current);
           if (!history) {
             ahead.current = [];
