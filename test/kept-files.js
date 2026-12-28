@@ -7,6 +7,7 @@ const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 
 const POST = { id: 1, text: 'first', at: 1765000000000, op: true, images: [], audio: null, file: null, reply: null };
 const THREAD = '/board/random/hello';
 const AWAY = '/board/random';
+const FRIENDS = ['bob', 'cat'];
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -36,7 +37,7 @@ const attach = (page, input, count) =>
 async function open(browser, path, { login = true, postMs = 0, postStatus = 201 } = {}) {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
-  const seen = { uploads: 0, posts: [], answered: 0 };
+  const seen = { uploads: 0, posts: [], answered: 0, dms: [], refuses: false, login };
   await context.addInitScript((named) => {
     delete window.SharedWorker;
     if (named) localStorage.setItem('nick', JSON.stringify('billy'));
@@ -56,7 +57,21 @@ async function open(browser, path, { login = true, postMs = 0, postStatus = 201 
       seen.answered += 1;
       return;
     }
-    if (p === '/api/me') return login ? json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ error: 'not logged in' }, 401);
+    if (p === '/api/me') return seen.login ? json({ id: UID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true }) : json({ error: 'not logged in' }, 401);
+    if (p === '/api/logout' || p === '/api/login') {
+      seen.login = p === '/api/login';
+      return json(seen.login ? { name: 'billy' } : null);
+    }
+    if (p === '/api/chat-images') return json({ id: `chat-image-${++seen.uploads}` }, 201);
+    if (p === '/api/following') return json(FRIENDS.map((name) => ({ name, bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followed_at: '2026-12-02T00:00:00Z', mutual: true })));
+    const [, peer] = /^\/api\/dm\/(\w+)$/.exec(p) ?? [];
+    if (peer && req.method() === 'POST') {
+      const { text, images = [] } = req.postDataJSON();
+      seen.dms.push([peer, text, images, seen.refuses ? 503 : 201]);
+      if (seen.refuses) return json({ error: 'down' }, 503);
+      return json({ id: seen.dms.length, from: 'billy', to: peer, text, at: 1765000000000, images, reply: null }, 201);
+    }
+    if (peer) return json({ name: peer, friends: true, lines: [] });
     if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (p === '/api/explore') return json({ yours: [], discover: [], groups_per_owner: 3 });
@@ -67,7 +82,7 @@ async function open(browser, path, { login = true, postMs = 0, postStatus = 201 
     if (p.endsWith('/mine')) return json({ postIds: [] });
     if (/\/threads\/[^/]+$/.test(p)) return json({ board: BOARD, thread: { subject: 'hello', archived: false, closed: false, posts: [POST], hasMoreAfter: false } });
     if (p.endsWith('/threads')) return json({ board: BOARD, threads: [], next: null });
-    if (['/api/following', '/api/groups', '/api/search', '/api/dms'].includes(p)) return json([]);
+    if (['/api/groups', '/api/search', '/api/dms'].includes(p)) return json([]);
     return json(null, 404);
   });
   const page = await context.newPage();
@@ -126,6 +141,52 @@ const fillThread = async (page, count) => {
   await page.fill('#thread-subject', 'pictures');
   await attach(page, '#thread-image-file', count);
   await waitIn(page, (n) => JSON.parse(localStorage.getItem('board.drafts') ?? '[]')[0]?.media.length === n, count);
+};
+const press = (page, selector) => page.locator(selector).evaluate((el) => el.click());
+const boxHas = (page, text, pictures) =>
+  waitIn(page, ([want, count]) => document.querySelector('#friend-chat-text')?.value === want && document.querySelectorAll('#friend-chat button[aria-label^="remove"]').length === count, [text, pictures]);
+const openChat = async (page, name) => {
+  if (!(await page.locator('#friend-chat').count())) {
+    await press(page, '#friends-manage');
+    await press(page, `#friend-row-${name}-chat`);
+  } else if (await page.locator(`#friend-chat-tab-${name}`).count()) await press(page, `#friend-chat-tab-${name}`);
+  else {
+    await press(page, '#friend-chat-new');
+    await press(page, `#friend-chat-pick-${name}`);
+  }
+  await waitIn(page, (want) => document.querySelector('#friend-chat')?.dataset.with === want, name);
+};
+const closeChat = async (page) => {
+  await press(page, '#friend-chat-close');
+  await page.locator('#friend-chat').waitFor({ state: 'detached' });
+};
+const sendChat = async (page, seen) => {
+  const before = seen.dms.length;
+  await page.press('#friend-chat-text', 'Enter');
+  await until(page, () => seen.dms.length > before, 'the private message never went out');
+};
+const failPrivate = async (page, seen) => {
+  seen.refuses = true;
+  for (const name of FRIENDS) {
+    await openChat(page, name);
+    await page.locator('#friend-chat-picture-file').waitFor({ state: 'attached' });
+    await attach(page, '#friend-chat-picture-file', 1);
+    await page.fill('#friend-chat-text', `for ${name}`);
+    await boxHas(page, `for ${name}`, 1);
+    await sendChat(page, seen);
+    await page.locator('#friend-chat-send[aria-busy="true"]').waitFor({ state: 'detached' });
+    await boxHas(page, `for ${name}`, 1);
+  }
+  seen.refuses = false;
+};
+const logInAgain = async (page) => {
+  await press(page, '#logout');
+  await page.locator('#logout').waitFor({ state: 'detached' });
+  await press(page, '#login-link');
+  await page.fill('#auth-name', 'billy');
+  await page.fill('#auth-password', 'correct-horse-9');
+  await page.press('#auth-password', 'Enter');
+  await page.locator('#logout').waitFor({ state: 'attached' });
 };
 (async () => {
   const browser = await chromium.launch();
@@ -221,6 +282,22 @@ const fillThread = async (page, count) => {
       expect(seen.posts[0].imageIds.length === 2, `pictures in the post ${seen.posts[0].imageIds.length}`);
       await page.locator('#reply-text').waitFor();
       await leave(page);
+      return `${kept}, then ${await holds(page, cdp, 0)}`;
+    }),
+    run('failed private messages sent after logging in again', AWAY, {}, async ({ page, cdp, seen }) => {
+      await failPrivate(page, seen);
+      await closeChat(page);
+      await logInAgain(page);
+      const kept = await holds(page, cdp, FRIENDS.length);
+      for (const name of FRIENDS) {
+        await openChat(page, name);
+        await boxHas(page, `for ${name}`, 1);
+        await sendChat(page, seen);
+        await boxHas(page, '', 0);
+      }
+      const [failed, sent] = [503, 201].map((status) => seen.dms.filter((one) => one[3] === status).map((one) => JSON.stringify(one.slice(0, 3))));
+      expect(sent.length === FRIENDS.length && sent.join() === failed.join(), `sent ${sent.join()}, want ${failed.join()}`);
+      await closeChat(page);
       return `${kept}, then ${await holds(page, cdp, 0)}`;
     })
   ]);

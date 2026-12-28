@@ -12,7 +12,7 @@ import {
   RiShieldCheckFill,
   RiShieldLine
 } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
+import { atom, useAtomValue } from 'jotai';
 import {
   type CSSProperties,
   type DOMAttributes,
@@ -25,6 +25,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react';
@@ -979,6 +980,22 @@ function CallLine({ line }: { line: DmLine }) {
   );
 }
 
+function useFailedKeys(me: string | null | undefined, name: string | undefined): string {
+  const keysAtom = useMemo(
+    () =>
+      atom((get) => {
+        if (!me || !name) return '';
+        const here = dmPlace(name);
+        return get(failedLinesAtom)
+          .filter((line) => line.who === me && line.place === here)
+          .map((line) => line.key)
+          .join();
+      }),
+    [me, name]
+  );
+  return useAtomValue(keysAtom);
+}
+
 export function FriendChat() {
   const account = useAtomValue(accountAtom);
   const me = useAtomValue(meAtom);
@@ -1148,7 +1165,7 @@ export function FriendChat() {
   const stillShown = useRef<Out[]>([]);
   const backs = useRef<Record<string, BoxedLine>>({});
   const again = useRef<Way | undefined>(undefined);
-  const failed = useAtomValue(failedLinesAtom);
+  const failedHere = useFailedKeys(me, name);
   const boxEmpty = !draft && !replyTo && pictures.length === 0 && !video && !voice;
 
   const boxOf = useCallback((peer: string): Attached & { text: string; reply: DmLine | null } => {
@@ -1259,7 +1276,7 @@ export function FriendChat() {
   useEffect(() => {
     if (!name || !boxEmpty || recording || sending) return;
     delete backs.current[name];
-    if (!failed.some((line) => line.who === me && line.place === dmPlace(name))) return;
+    if (!failedHere) return;
     const timer = setTimeout(() => {
       const here = dmPlace(name);
       const line = takeFailed((one) => one.who === me && one.place === here) as DmFailed | null;
@@ -1274,7 +1291,7 @@ export function FriendChat() {
       keepKey(here, dmBackAs(name, line), line.key);
     }, BOX_REST_MS);
     return () => clearTimeout(timer);
-  }, [name, me, boxEmpty, recording, sending, failed, fillBox]);
+  }, [name, me, boxEmpty, recording, sending, failedHere, fillBox]);
 
   useEffect(() => {
     for (const [peer, back] of Object.entries(backs.current)) {
