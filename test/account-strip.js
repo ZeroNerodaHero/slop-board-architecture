@@ -36,6 +36,7 @@ const ROOM = [
   { width: 360, height: 740, text: 125, counts: 6, bar: 10.5 },
   { width: 390, height: 844, text: 125, counts: 8, bar: 14 }
 ];
+const NEXT_TAP_MS = 550;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -532,6 +533,7 @@ const CASES = {
           await closed(page);
           const now = await seen(page);
           expect(now.steps === steps + 1 && now.place === place, `${now.steps} steps after closing, at ${now.place}`);
+          await wait(NEXT_TAP_MS);
         }
         await wait(100);
         await page.evaluate(() => history.back());

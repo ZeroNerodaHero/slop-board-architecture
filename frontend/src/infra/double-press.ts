@@ -26,18 +26,27 @@ export class RowPress {
   private acted = false;
   private actedAt = -Infinity;
   private cross: Cross | null = null;
+  private sheets = false;
+  private broken = false;
 
   get crossGone(): boolean {
     return this.cross !== null && !this.cross.isConnected;
   }
 
-  down(x: number, y: number, at: number) {
+  get sheetMoved(): boolean {
+    return this.sheets;
+  }
+
+  down(x: number, y: number, at: number): boolean {
     const goesOn = this.last !== null && at - this.last.at < DOUBLE_MS && Math.hypot(x - this.last.x, y - this.last.y) <= SAME_PLACE_PX;
     if (!goesOn) {
       this.acted = false;
       this.cross = null;
+      this.sheets = false;
     }
+    this.broken = false;
     this.last = { x, y, at, clicked: false };
+    return goesOn;
   }
 
   again(x: number, y: number, at: number, anywhere = true): boolean {
@@ -53,28 +62,46 @@ export class RowPress {
   pressed(cross: Cross) {
     this.cross = cross;
   }
+
+  moveSheet() {
+    this.sheets = !this.broken;
+  }
+
+  breakOff() {
+    this.sheets = false;
+    this.broken = true;
+  }
 }
 
 const rows = new RowPress();
 let held = false;
+let fingerAgain = false;
 
 const holdBack = (e: Event) => {
+  const pointer = e.type.startsWith('pointer');
+  if (!pointer) held ||= fingerAgain && rows.sheetMoved;
+  if (e.type === 'click') fingerAgain = false;
   if (!held || (e.type === 'click' && (e as MouseEvent).detail === 0)) return;
   e.stopPropagation();
-  if (!e.type.startsWith('pointer')) e.preventDefault();
+  if (!pointer) e.preventDefault();
 };
 
 if (typeof window !== 'undefined') {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      rows.down(e.clientX, e.clientY, pressTime(e));
-      held = rows.crossGone;
+      fingerAgain = rows.down(e.clientX, e.clientY, pressTime(e)) && e.pointerType !== 'mouse';
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved);
     },
     { capture: true }
   );
+  for (const type of ['keydown', 'input']) window.addEventListener(type, () => rows.breakOff(), { capture: true });
   for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick']) window.addEventListener(type, holdBack, { capture: true });
 }
+
+export const sheetMoved = () => rows.moveSheet();
+
+export const actedBetween = () => rows.breakOff();
 
 function pressedTwice(e: MouseEvent, anywhere: boolean): boolean {
   if (e.detail === 0) return false;

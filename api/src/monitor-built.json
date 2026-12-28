@@ -4276,7 +4276,8 @@
       "how": [
         "Drag it down by its top, or flick it, to close it.",
         "A short drag lets it spring back.",
-        "A sheet that is busy saving stays open."
+        "A sheet that is busy saving stays open.",
+        "A quick second tap presses nothing behind a sheet that just closed or opened."
       ],
       "also": [
         "bottom sheet",
