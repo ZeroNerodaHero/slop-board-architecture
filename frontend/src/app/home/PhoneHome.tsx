@@ -311,7 +311,7 @@ export function PhoneHome() {
               <PhoneBoards restore={restore} />
             </Page>
             <Page at={2} name="groups" restore={restore}>
-              <PhoneGroups {...groups} />
+              <PhoneGroups {...groups} restore={restore} />
             </Page>
             <Page at={PROFILE} name="profile" restore={restore} className="flex min-h-full flex-col px-0 [&_.overflow-x-auto]:overscroll-x-contain">
               <PhoneProfileTab near={near} seen={at === PROFILE} onDraft={onDraft} />

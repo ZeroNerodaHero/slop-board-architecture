@@ -21,11 +21,13 @@ function save() {
   }
 }
 
+export const keptTop = (name: string): number => tops.get(name) ?? 0
+
 export function useKeptTop(ref: RefObject<HTMLElement | null>, name: string, restore: boolean) {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
-    let want = restore ? (tops.get(name) ?? 0) : 0
+    let want = restore ? keptTop(name) : 0
     const land = () => {
       if (!want) return
       el.scrollTop = want
