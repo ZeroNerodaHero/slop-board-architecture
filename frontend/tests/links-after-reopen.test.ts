@@ -299,3 +299,133 @@ test('the sections of the settings tab have keys of their own', async () => {
   await answer();
   assert.deepEqual(warnings.filter((line) => /key/.test(line)), []);
 });
+
+const label = (value: string) => change('socials-label-0', value);
+const saveAgain = async (value: string) => {
+  await label(value);
+  await click('socials-save');
+};
+const editing = () => Boolean(at('socials-editor'));
+const TOLD = 'not saved: down for a moment';
+
+test('links corrected and saved again before the first answer: the newest go out once it is there, then the editor shuts', async () => {
+  await open();
+  await saveLinks('one');
+  await saveAgain('two');
+  assert.deepEqual(sent, ['one']);
+  await answer();
+  assert.deepEqual([sent, typed(), at('socials-cancel').props.disabled], [['one', 'two'], 'two', true]);
+  await answer();
+  assert.deepEqual([sent, listed(), kept.links[0]!.label, notices(), editing()], [['one', 'two'], ['two'], 'two', [], false]);
+});
+
+test('links corrected and saved again, settings closed before the first answer: the newest are saved', async () => {
+  await open();
+  await saveLinks('one');
+  await saveAgain('two');
+  await reopen();
+  assert.deepEqual(listed(), ['two']);
+  await draw(false);
+  await answer();
+  await answer();
+  assert.deepEqual([sent, kept.links[0]!.label, notices()], [['one', 'two'], 'two', []]);
+  await draw(true);
+  await wait(200);
+  assert.deepEqual(listed(), ['two']);
+});
+
+test('save links pressed again with the same words, or blanks around them, sends nothing more and shuts the editor', async () => {
+  for (const again of [null, 'one', ' one ']) {
+    await open();
+    await saveLinks('one');
+    if (again) await label(again);
+    await click('socials-save');
+    await click('socials-save');
+    await answer();
+    assert.deepEqual([sent, held.length, listed(), editing()], [['one'], 0, ['one'], false]);
+    sent.length = 0;
+    await stage!.drop();
+  }
+  stage = null;
+});
+
+test('links put back as they were while a save is on its way, and saved again: the older ones win', async () => {
+  await open();
+  await saveLinks('one');
+  await saveAgain('old');
+  await answer();
+  await answer();
+  assert.deepEqual([sent, listed(), kept.links[0]!.label], [['one', 'old'], ['old'], 'old']);
+});
+
+test('links typed on after the second press stay in the editor, what was there at the press is saved', async () => {
+  await open();
+  await saveLinks('one');
+  await saveAgain('two');
+  await label('two and');
+  await answer();
+  await answer();
+  assert.deepEqual([sent, typed(), kept.links[0]!.label, at('socials-cancel').props.disabled], [['one', 'two'], 'two and', 'two', false]);
+  await click('socials-cancel');
+  await press('socials-discard-confirm-yes');
+  await wait(100);
+  assert.deepEqual(listed(), ['two']);
+});
+
+for (const closed of [false, true])
+  for (const [older, newer, shown] of [
+    [true, false, 'two'],
+    [false, true, 'one'],
+    [true, true, 'old']
+  ] as const)
+    test(`links saved twice, settings ${closed ? 'closed' : 'open'}, the first ${older ? 'refused' : 'saved'}, the second ${newer ? 'refused' : 'saved'}: told once at most`, async () => {
+      await open();
+      await saveLinks('one');
+      await saveAgain('two');
+      if (closed) await draw(false);
+      await answer(older);
+      assert.deepEqual([sent, notices()], [['one', 'two'], []]);
+      if (!closed) assert.equal(typed(), 'two');
+      await answer(newer);
+      assert.deepEqual([notices(), kept.links[0]!.label], [newer ? [closed ? `links ${TOLD}` : TOLD] : [], shown]);
+      if (newer) await press(closed ? 'links-refused-dialog-ok' : 'socials-status-dialog-ok');
+      if (newer && !closed) {
+        assert.equal(typed(), 'two');
+        await click('socials-save');
+        await answer();
+        assert.deepEqual([sent, listed(), notices()], [['one', 'two', 'two'], ['two'], []]);
+        return;
+      }
+      await reopen();
+      assert.deepEqual([listed(), notices()], [[shown], []]);
+    });
+
+test('links saved twice, the account left before the first answer: the second is never sent and nobody is told', async () => {
+  for (const refused of [false, true]) {
+    await open();
+    await saveLinks('one');
+    await saveAgain('two');
+    me = { id: 'id-2', name: 'bob' };
+    kept = doc('of bob');
+    await reloadMe();
+    await wait(200);
+    const mine = kept;
+    await answer(refused);
+    kept = mine;
+    assert.deepEqual([sent, held.length, listed(), notices()], [['one'], 0, ['of bob'], []]);
+    sent.length = 0;
+    await stage!.drop();
+  }
+  stage = null;
+});
+
+test('a second press on a link that is no address: said at once, and the answer of the first leaves that notice up', async () => {
+  await open();
+  await saveLinks('one');
+  await change('socials-url-0', 'javascript:alert(1)');
+  await click('socials-save');
+  assert.deepEqual(notices(), ['link 1 is not a url']);
+  await answer();
+  assert.deepEqual([sent, notices(), String(at('socials-url-0').props.value)], [['one'], ['link 1 is not a url'], 'javascript:alert(1)']);
+  await press('socials-status-dialog-ok');
+});

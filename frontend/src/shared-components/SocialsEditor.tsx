@@ -34,6 +34,7 @@ import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
+const NOT_SAVED = 'not saved: ';
 const SAMPLE_KINDS: readonly SocialKind[] = ['youtube', 'discord', 'x', 'github', 'web'];
 
 function withUrl(link: SocialLink, url: string): SocialLink {
@@ -158,7 +159,7 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
   const given = useRef<SocialsDoc | null>(draft);
   const known = useRef(doc);
   const own = useRef<SocialsDoc | null>(null);
-  const saving = useRef(false);
+  const saving = useRef<{ draft: SocialsDoc; words: SocialsDoc } | null>(null);
   const here = useWindowUp();
   const [busy, setBusy] = useState(false);
   const dirty = socialsKey(draft) !== socialsKey(saved);
@@ -181,7 +182,6 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
   });
 
   const save = async () => {
-    if (saving.current) return;
     const sent = latest.current;
     const links: SocialLink[] = [];
     for (const [i, link] of sent.links.entries()) {
@@ -192,23 +192,31 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
       }
       links.push(saved);
     }
-    saving.current = true;
+    const words = { layout: sent.layout, size: sent.size, links };
+    if (saving.current && socialsKey(saving.current.words) === socialsKey(words)) {
+      saving.current.draft = sent;
+      return;
+    }
+    const mine = { draft: sent, words };
+    saving.current = mine;
     const same = sameAccount();
     const turn = startSave('links');
     setBusy(true);
     try {
-      own.current = await saveMySocials(name, { layout: sent.layout, size: sent.size, links });
+      own.current = await saveMySocials(name, words);
       if (same()) turn.saved();
-      setNotice('');
-      if (latest.current === sent) onDone();
-      else setSaved(sent);
+      setNotice((up) => (up.startsWith(NOT_SAVED) ? '' : up));
+      if (latest.current === mine.draft) onDone();
+      else setSaved(mine.draft);
     } catch (err) {
-      const news = same() && turn.refused();
-      if (here.current) setNotice(`not saved: ${messageOf(err)}`);
-      else if (news) tellLate('links', messageOf(err));
+      if (!same() || !turn.refused()) return;
+      if (here.current) setNotice(`${NOT_SAVED}${messageOf(err)}`);
+      else tellLate('links', messageOf(err));
     } finally {
-      saving.current = false;
-      setBusy(false);
+      if (saving.current === mine) {
+        saving.current = null;
+        setBusy(false);
+      }
     }
   };
   const root = useRef<HTMLDivElement | null>(null);
@@ -226,7 +234,7 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
   }, [doc, sending]);
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => heading.current?.focus(), []);
-  const saveRef = useSaveShortcut({ dirty, root, press: false, save });
+  const saveRef = useSaveShortcut({ dirty: dirty || busy, root, press: false, save: () => void save() });
   const SizeIcon = SOCIAL_ICON[kinds[0] ?? 'web'];
 
   return (
