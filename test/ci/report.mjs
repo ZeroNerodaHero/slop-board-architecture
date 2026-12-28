@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { again, list, shardsOf, tasks } from './plan.mjs';
+import { lateName, list, shardsOf, tasks } from './plan.mjs';
 
 const IN = process.env.IN || 'browser-results';
 const only = new RegExp(process.env.SCRIPTS || '');
@@ -53,7 +53,7 @@ function resultOf(task) {
     const dir = join(IN, 'second');
     const second = read(dir);
     if (second && second.result !== 'unrun') return { ...second, late: `${why}; ran at the second try` };
-    const late = again({ name }).name;
+    const late = lateName(name, task);
     reasons.push(`${late}: ${second?.why ?? whyNot(task, late, dir)}`);
   }
   return { result: 'unrun', why: reasons.join('; '), tries: [] };

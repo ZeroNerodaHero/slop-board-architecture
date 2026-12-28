@@ -234,7 +234,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.second)[format('ran{0}{1}', needs.pages.outputs.mac_1, needs.pages.outputs.mac_2)] }}
     name: ${{ matrix.shard.name }}
-    runs-on: macos-15
+    runs-on: ${{ matrix.shard.runner }}
     timeout-minutes: 40
     env:
       OUT: browser-results/second

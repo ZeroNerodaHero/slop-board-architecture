@@ -24,14 +24,14 @@ const valueOf = (text, known) => {
   return new Function(...Object.keys(names), `return ${inside}`)(...Object.values(names));
 };
 
-function bed(t, { shards = 1, seconds = 5 } = {}) {
+function bed(t, { shards = 1, seconds = 5, intel = [] } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'mac-again-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'test/ci'), { recursive: true });
   mkdirSync(join(dir, 'browser-results'));
   for (const file of ['plan.mjs', 'run.mjs', 'report.mjs', 'why.mjs']) copyFileSync(at(file), join(dir, 'test/ci', file));
   writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
-  const runs = ['fonts', 'video', 'plain'].map((script) => ({ script, on: 'build', engines: ['webkit'], seconds, ...(script !== 'plain' && { mac: ['webkit'] }) }));
+  const runs = ['fonts', 'video', 'plain'].map((script) => ({ script, on: 'build', engines: ['webkit'], seconds, ...(script !== 'plain' && { mac: ['webkit'] }), ...(intel.includes(script) && { intel: ['webkit'] }) }));
   for (const { script } of runs) writeFileSync(join(dir, `test/${script}.js`), "console.log('PASS  it works');");
   writeFileSync(join(dir, 'test/ci/scripts.json'), JSON.stringify({ shards: { mac: shards, pages: 1 }, job: { minutes: 40, start: 150, spare: 180, closing: 90 }, lanes: {}, helpers: {}, skipped: {}, runs }));
   writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> "${dir}/asked"\ncat "${dir}/jobs.json"\n`);
@@ -165,6 +165,26 @@ test('of two mac jobs only the one without results is made again', (t) => {
   assert.deepEqual(names('mac 1', 'mac 2'), []);
 });
 
+test('a script that needs intel is made again on intel, apart from the others', (t) => {
+  const { plan, runJob, jobs, report } = bed(t, { intel: ['video'] });
+  const planned = plan();
+  const again = secondOf(planned, {});
+  assert.deepEqual(again.map(({ name, runner, ids }) => [name, runner, ids]), [
+    ['mac 1, second try', 'macos-15', 'fonts-webkit'],
+    ['mac 1, second try on intel', 'macos-15-intel', 'video-webkit']
+  ]);
+  assert.deepEqual(outputsOf(again, { 'mac 1, second try': { results: 'yes' } }), {});
+  runJob(JSON.parse(planned.pages).find((shard) => shard.name === 'pages 1'));
+  runJob(again[0], late.env.OUT);
+  jobs(job('mac 1', 15), job('mac 1, second try on intel', 16));
+  const { status, said } = report('cancelled');
+  assert.equal(status, 1, said);
+  assert.match(said, /2 passed, 0 passed on rerun, 0 failed, 1 not run/);
+  assert.match(said, /\| video \| webkit \| 🚧 not run \|  \| mac 1: GitHub had no mac free for 15 minutes; mac 1, second try on intel: GitHub had no mac free for 16 minutes \|/);
+  runJob(again[1], late.env.OUT);
+  assert.equal(report('success').status, 0);
+});
+
 test('no second try without a page or without a mac script', (t) => {
   const { plan, node } = bed(t);
   assert.deepEqual(secondOf(plan(), {}, 'failure'), []);
@@ -175,7 +195,7 @@ test('no second try without a page or without a mac script', (t) => {
 
 test('the second try waits for the pages, asks for the other mac and keeps its results apart', () => {
   assert.deepEqual(late.needs, ['plan', 'frontend', 'pages']);
-  assert.deepEqual([valueOf(pages['runs-on'], { matrix: { shard: { pool: 'mac' } } }), late['runs-on']], ['macos-15-intel', 'macos-15']);
+  assert.deepEqual([valueOf(pages['runs-on'], { matrix: { shard: { pool: 'mac' } } }), valueOf(late['runs-on'], { matrix: { shard: { runner: 'macos-15' } } })], ['macos-15-intel', 'macos-15']);
   assert.equal(late.env.OUT, 'browser-results/second');
   assert.deepEqual(late.steps, pages.steps);
   assert.ok(flow.jobs.report.needs.includes('mac-again'));
