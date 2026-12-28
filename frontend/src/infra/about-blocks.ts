@@ -1095,7 +1095,10 @@ function besideLinks(nodes: HNode[], outer: HEl): HNode[] {
 
 function sizedBraces(text: string): string {
   const paired = new Set<number>();
-  for (const { 0: address, index } of text.includes(TYPED_SLASH) ? [] : text.matchAll(/https?:\/\/[^\s\\/?#]+[/?#](?:(?!https?:\/\/)[^\s\\])*/g)) {
+  const addresses = /https?:\/\/[^\s\\/?#]+[/?#](?:(?!https?:\/\/)[^\s\\])*/g;
+  for (let hit = text.includes(TYPED_SLASH) || !text.includes('{') ? null : addresses.exec(text); hit; hit = addresses.exec(text)) {
+    const { 0: address, index } = hit;
+    addresses.lastIndex = index + 1;
     if (!httpUrl(address)) continue;
     const lone = loneSigns(address, '{', '}');
     for (const { index: at } of address.matchAll(/[{}]/g)) if (!lone.has(at)) paired.add(index + at);
