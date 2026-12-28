@@ -88,6 +88,9 @@ class FakeElement {
   get lines() {
     return this.children[0]?.children ?? []
   }
+  get offsetHeight() {
+    return this.getBoundingClientRect().height
+  }
   get scrollHeight() {
     return Math.max(VIEW, this.lines.length * globalThis.row)
   }
@@ -542,6 +545,19 @@ test('older lines aim at the line of a jump again only while it is not at rest a
     draw()
   }
   older = Promise.resolve([])
+})
+
+test('the line of a jump counts for the trim only while the chat holds it', () => {
+  const list = (room as unknown as { list: { seen: (holds: (id: string) => boolean) => { first: string; last: string } | null } }).list
+  jumpTo(20)
+  const { id } = line(20)
+  assert.deepEqual(list.seen(() => true), { first: id, last: id })
+  log().scrollTop = middleOf(40)
+  const onScreen = list.seen((held) => held !== id)
+  assert.notEqual(firstShown(), id)
+  assert.equal(onScreen?.first, firstShown(), 'what is on screen counts')
+  act(() => room.resume(false))
+  draw()
 })
 
 test('a jump given up for the newest line stays at the newest line', () => {
