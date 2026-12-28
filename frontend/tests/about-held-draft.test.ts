@@ -1805,6 +1805,37 @@ for (const hands of ['a block', 'the block picker'] as const)
     assert.deepEqual([idsOf(draft), idsOf(live)], ['a,mine', 'a,mine']);
   });
 
+test('back in the editor, done is pressed as the block closes and the newer draft is still read: the editor stays and shows it', async () => {
+  const tab = await visit();
+  const e = await tab.open();
+  e.set('a', 'mine');
+  await settle(5);
+  answers = [];
+  const late = answers;
+  const pressed = e.publish();
+  await settle(5);
+  e.close();
+  elsewhere('a', 'theirs');
+  const back = tab.show(tab.desks.heldDesk('ann')!);
+  shut.push(back.close);
+  back.inBlock(true);
+  await back.desk.check();
+  await release(late);
+  await pressed;
+  await settle(20);
+  assert.deepEqual([back.shows(), back.desk.holdsBack(), back.desk.changed], ['a,mine', true, false]);
+  reads = [];
+  const read = reads;
+  back.inBlock(false);
+  back.desk.finish(false);
+  const saved = back.desk.flush().then((all) => (all ? back.desk.close(null, back.desk.waits()) : back.desk.stop('not saved')));
+  await settle(5);
+  reads = 'ok';
+  await release(read);
+  await saved;
+  assert.deepEqual([closedOn(back.said), back.shows(), back.desk.tells], [[], 'a,theirs', true]);
+});
+
 const doneWaits = async () => {
   draft = null;
   mark(`start-page-${++made}`);
@@ -1822,7 +1853,7 @@ const doneWaits = async () => {
     flush: async (asked) => void assert.ok(await e.desk.flush(asked)),
     changed: () => e.desk.changed,
     publish: () => assert.fail('done publishes'),
-    live: null
+    live: pageOf(live)
   });
   await settle();
   const lands = async () => {
@@ -1845,6 +1876,6 @@ for (const hand of ['typed', 'a block is open', 'nothing'] as const)
     e.placed = (part) => e.desk.edit(e.desk.latest.current.map((b) => (b.id === 'a' ? { ...b, ...part } : b)), 16, true);
     await lands();
     const words = hand === 'typed' ? 'a,more' : 'a';
-    assert.deepEqual([closedOn(e.said), e.desk.finishing, e.desk.changed, e.shows()], [hand === 'nothing' ? ['closed on null'] : [], false, true, words]);
+    assert.deepEqual([closedOn(e.said), e.desk.finishing, e.desk.changed, e.shows()], [hand === 'nothing' ? ['closed on a'] : [], false, true, words]);
     assert.deepEqual([idsOf(draft), draft?.blocks[0]?.file, idsOf(live), calls.filter((call) => call.startsWith('publish'))], [words, 77, 'a', []]);
   });

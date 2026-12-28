@@ -377,6 +377,29 @@ const tests = {
     await draws(at, CUT, 2);
     await says(at, CUT);
   }],
+  'notice: the words are short before a narrower window is drawn': ['odd', async (at) => {
+    await textSize(at, 125);
+    await edit(at, FIRST);
+    const width = await narrow(at, 3);
+    await at.page.setViewportSize({ width: 480, height: 640 });
+    await paste(at, FIRST, paths(12000));
+    await until(async () => (await heard(at)) === CUT, 'the notice is there');
+    await roomy(at);
+    await draws(at, CUT, 2);
+    await at.page.evaluate((what) => {
+      const line = document.querySelector(what);
+      window.tallest = 0;
+      new ResizeObserver(() => {
+        window.tallest = Math.max(window.tallest, Math.round(line.offsetHeight / parseFloat(getComputedStyle(line).lineHeight)));
+      }).observe(line.firstElementChild);
+    }, notice);
+    await wait(200);
+    await at.page.evaluate(() => (window.tallest = 0));
+    await at.page.setViewportSize({ width, height: 640 });
+    await until(async () => (await drawn(at)).text === FULL, 'the short words');
+    const tallest = await at.page.evaluate(() => window.tallest);
+    expect(tallest > 0 && tallest <= 2, `the notice took ${tallest} lines as the window shrank`);
+  }],
   'notice: two lines are enough for the full words': ['odd', async (at) => {
     await at.page.setViewportSize({ width: 320, height: 640 });
     await edit(at, FIRST);

@@ -105,3 +105,23 @@ test('a size that has no room is told without words about an end', () => {
   assert.equal(text(), `${words(MD_MAX - 3)}b`);
   assert.deepEqual(told, ['look', null]);
 });
+
+test('the undo of a cut paste over picked words ends the notice, though the box is as full as before', () => {
+  open(words(MD_MAX));
+  pick([0, 5], [0, 9]);
+  paste('bbbbb');
+  assert.deepEqual([text().length, told], [MD_MAX, ['words']]);
+  undo([0, 5], [0, 9]);
+  assert.equal(text(), words(MD_MAX));
+  assert.deepEqual(told, ['words', null]);
+});
+
+test('letters typed over a pick from one line into a larger one are told when they do not fit', () => {
+  const [above, below] = [words(4999), 'c'.repeat(MD_MAX - 5007)];
+  open(`${above}\n\n{lg|c${below}}`);
+  assert.equal(text().length, MD_MAX);
+  pick([0, 4999], [1, 1]);
+  press('insertText', 'b'.repeat(9));
+  assert.equal(text(), `${above}bbb{lg|${below}}`);
+  assert.deepEqual(told, ['words']);
+});

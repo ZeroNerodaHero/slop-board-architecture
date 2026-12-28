@@ -861,6 +861,20 @@ const CASES = {
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
   'a long pause in the middle of a sentence, another device saved before it': sentence({ pause: 2500 }),
   'a pause in the middle of a sentence, another device saves after the first words': sentence({ pause: 1000, first: 'own' }),
+  'computer only: own words wait for the end of the open block: the bar goes on saying saving…': async (at) => {
+    const { tab } = at;
+    const saving = async () => (await tab.getByText('saving…', { exact: true }).count()) > 0;
+    await at.edit();
+    await otherTypes(at, ' THEIRS');
+    expect(!(await saving()), 'it says saving… with nothing typed');
+    await at.write(' first words');
+    await until(() => at.api.log.includes('save 409'), 'the save is refused');
+    await wait(1500);
+    expect(await saving(), 'the bar says nothing of the words that are not saved');
+    await shut(at);
+    await isGiven(at, 'old words first words|second', ' THEIRS');
+    await until(async () => !(await saving()), 'the bar stops saying saving…');
+  },
   'a sentence with a pause and a reload in the open block': async (at) => {
     await at.edit();
     await otherTypes(at, ' THEIRS');
