@@ -271,5 +271,13 @@
   {"md":"2. a\nmore\n3. b\n- c\n4. d","html":"<ol start=\"2\"><li>a</li></ol><p>more</p><ol start=\"3\"><li>b</li></ol><ul><li>c</li></ul><ol start=\"4\"><li>d</li></ol>"},
   {"md":"2. 1. a\n\n  3.  b","html":"<ol start=\"2\"><li>1. a</li></ol><ol start=\"3\"><li>b</li></ol>"},
   {"md":"2. {lg|a}\n\n3. שלום\n\n4. **b**","html":"<ol start=\"2\"><li><span data-size=\"lg\">a</span></li></ol><ol start=\"3\"><li>שלום</li></ol><ol start=\"4\"><li><strong>b</strong></li></ol>"},
-  {"md":"2 onclick=x. a\n\n٣. b\n\n2.b\n\n-3. c\n\n4. start=9 a","html":"<p>2 onclick=x. a</p><p>٣. b</p><p>2.b</p><p>-3. c</p><ol start=\"4\"><li>start=9 a</li></ol>"}
+  {"md":"2 onclick=x. a\n\n٣. b\n\n2.b\n\n-3. c\n\n4. start=9 a","html":"<p>2 onclick=x. a</p><p>٣. b</p><p>2.b</p><p>-3. c</p><ol start=\"4\"><li>start=9 a</li></ol>"},
+  {"md":"***a*","html":"<p><em>**a</em></p>"},
+  {"md":"***a **b**c***","html":"<p><em>**a <strong>b</strong>c**</em></p>"},
+  {"md":"**a *b***","html":"<p><strong>a <em>b</em></strong></p>"},
+  {"md":"*a **b***","html":"<p><em>a <strong>b</strong></em></p>"},
+  {"md":"*a **b* c**","html":"<p><em>a **b</em> c**</p>"},
+  {"md":"{lg|*a **b}** c*","html":"<p><span data-size=\"lg\">*a **b</span>** c*</p>"},
+  {"md":"[**a *b](https://x.example)** c*","html":"<p><a href=\"https://x.example/\">**a *b</a>** c*</p>"},
+  {"md":"{lg|a _b} c_ ~~{lg|d~~}","html":"<p><span data-size=\"lg\">a _b</span> c_ <s>{lg|d</s>}</p>"}
 ]
