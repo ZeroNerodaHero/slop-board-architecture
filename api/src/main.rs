@@ -805,7 +805,7 @@ async fn run_role() {
         log::error!("{e}");
         std::process::exit(1);
     });
-    s3::ensure(&s3).await;
+    s3::start(&s3, &db).await;
 
     let state = AppState {
         health_db: db_pool::apart(&db),

@@ -378,6 +378,11 @@ message's are for those who may read them.
 bytes' sha256 and the uploader's address), then the bytes; a failed save deletes the row.
 The upload's way in, and a chat video's poster's (chat_videos.rs), which the api drew itself.
 
+`async fn some_stored`: The storage names of a few posted pictures, for health at the start of an api (s3.rs `start`).
+From a random id on, and round to the first ones, so it reads a few rows by the primary key however big the table is:
+there is no index on `posted_at`, and the newest ones would read all of it. Pictures taken down keep their row while a
+board post shows their place, so those are left out. Each api gets others, so damage in one spot is not the whole storage.
+
 `async fn take_down`: `DELETE /api/chat-images/:id`: a site admin's takedown. The bytes out of the bucket, the row
 gone (a video it was the poster of keeps no poster), and the lines naming it say "removed".
 204; 401 nobody, 403 anyone else, 404 no such picture.

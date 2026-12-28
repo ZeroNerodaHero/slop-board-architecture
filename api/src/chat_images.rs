@@ -478,6 +478,22 @@ fn sizes_of(ids: &[&str], rows: Vec<(Uuid, i32, i32)>) -> Sizes {
     out
 }
 
+pub(crate) fn some_stored_sql() -> String {
+    let side = |than: &str| {
+        format!(
+            "(SELECT i.id, i.mime FROM chat_images i
+              WHERE i.id {than} $1 AND i.posted_at IS NOT NULL AND (SELECT r.id FROM media_removed r WHERE r.id = i.id) IS NULL
+              ORDER BY i.id LIMIT $2)"
+        )
+    };
+    format!("{} UNION ALL {} LIMIT $2", side(">="), side("<"))
+}
+
+pub(crate) async fn some_stored(db: &mut sqlx::PgConnection, most: usize) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(&some_stored_sql()).bind(Uuid::from_u128(rand::random())).bind(most as i64).fetch_all(db).await?;
+    Ok(rows.into_iter().map(|(id, mime)| key_of(id, &mime)).collect())
+}
+
 pub(crate) fn key_of(id: Uuid, mime: &str) -> String {
     let ext = if mime == "image/webp" { "webp" } else { "jpg" };
     format!("chat/{id}.{ext}")
