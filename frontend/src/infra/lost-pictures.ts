@@ -10,6 +10,7 @@ import { store } from '@/infra/store';
 interface Reader {
   back: () => void;
   refused: () => void;
+  spent?: () => void;
   forAnyone: boolean;
 }
 interface Lost {
@@ -77,9 +78,14 @@ function load(src: string, one: Lost) {
   img.src = src;
 }
 
+function countMiss(one: Lost) {
+  one.tries += 1;
+  if (one.tries === TRIES) for (const reader of one.readers) reader.spent?.();
+}
+
 function missed(src: string, one: Lost) {
   if (lost.get(src) !== one) return;
-  one.tries += 1;
+  countMiss(one);
   if (!looking && !asks.waiting()) asks.missed(NOT_YET);
 }
 
@@ -121,7 +127,7 @@ async function look() {
     }
   } catch (err) {
     if (looking !== mine) return;
-    first[1].tries += 1;
+    countMiss(first[1]);
     why = err;
   }
   looking = null;

@@ -45,7 +45,7 @@ class Node extends EventTarget {
     return this.attributes.get('src') ?? ''
   }
   set src(value: string) {
-    if (this.nodeName === 'IMG' && value !== this.src) asked.push(value)
+    if (this.nodeName === 'IMG' && value !== this.src && !here.has(value)) asked.push(value)
     this.attributes.set('src', value)
   }
   setAttribute(name: string, value: string) {
@@ -79,6 +79,27 @@ class Node extends EventTarget {
 }
 
 const asked: string[] = []
+let status = 200
+const looks: string[] = []
+const here = new Set<string>()
+class Picture {
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null
+  decoding = ''
+  set src(src: string) {
+    asked.push(src)
+    const well = status === 200
+    if (well) here.add(src)
+    queueMicrotask(() => (well ? this.onload?.() : this.onerror?.()))
+  }
+  removeAttribute = () => undefined
+}
+const look = async (src: string, init?: RequestInit) => {
+  if (init?.method !== 'HEAD') return new Promise<Response>(() => undefined)
+  looks.push(src)
+  return new Response(null, { status })
+}
+
 const line = { onLine: true, userAgent: 'test' }
 Object.assign(page, {
   nodeType: 9,
@@ -111,7 +132,8 @@ Object.assign(globalThis, {
   },
   getComputedStyle: () => ({ overflowY: 'visible' }),
   matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }),
-  fetch: () => new Promise(() => undefined),
+  Image: Picture,
+  fetch: look,
   addEventListener: frame.addEventListener.bind(frame),
   removeEventListener: frame.removeEventListener.bind(frame)
 })
@@ -127,8 +149,12 @@ const { boardKeys } = await import('../src/app/board/data.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 
 const online = () => flushSync(() => frame.dispatchEvent(new Event('online')))
-const pass = (ms: number) => {
-  for (let left = ms; left > 0; left -= 100) flushSync(() => mock.timers.tick(Math.min(100, left)))
+const pass = async (ms: number) => {
+  for (let left = ms; left > 0; left -= 250) {
+    flushSync(() => mock.timers.tick(Math.min(250, left)))
+    for (let i = 0; i < 5; i++) await new Promise((done) => setImmediate(done))
+    flushSync(() => undefined)
+  }
 }
 
 let made = 0
@@ -159,10 +185,13 @@ function open() {
 
 beforeEach(() => {
   asked.length = 0
+  looks.length = 0
+  here.clear()
+  status = 200
   banner = SEEN
   page.images = []
   line.onLine = true
-  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 })
 })
 afterEach(() => {
   leave()
@@ -170,108 +199,102 @@ afterEach(() => {
   queryClient.clear()
 })
 
-test('a board banner that failed while the line was down comes back once it is online', () => {
+test('a board banner that failed while the line was down comes back once it is online', async () => {
   const { src, img, answer } = open()
   line.onLine = false
+  status = 503
   answer('error')
   const failed = img()
-  pass(300_000)
+  await pass(60_000)
   assert.equal(img(), failed)
   assert.deepEqual(asked, [src])
   line.onLine = true
+  status = 200
   online()
+  await pass(2_250)
   assert.deepEqual(asked, [src, src])
   const back = img()
   assert.notEqual(back, failed)
   answer('load')
-  pass(300_000)
   online()
-  pass(300_000)
+  await pass(60_000)
   assert.equal(img(), back)
   assert.deepEqual(asked, [src, src])
 })
 
-test('a banner that is really gone is asked for four times a moment, then no more', () => {
-  const { img, answer } = open()
+test('a banner that is really gone is looked for once, then no more', async () => {
+  const { src, img, answer } = open()
+  status = 404
+  const failed = img()
   answer('error')
+  await pass(60_000)
   online()
-  const counts = [0, 2_000, 4_000, 9_000].map((ms) => {
-    pass(ms)
-    answer('error')
-    return asked.length
-  })
-  assert.deepEqual(counts, [2, 3, 4, 5])
-  const last = img()
-  pass(300_000)
-  assert.equal(asked.length, 5)
-  assert.equal(img(), last)
+  await pass(60_000)
+  assert.deepEqual([asked, looks], [[src], [src]])
+  assert.equal(img(), failed)
 })
 
-test('a banner that loaded is left alone', () => {
+test('a banner that loaded is left alone', async () => {
   const { src, img, answer } = open()
   const first = img()
   answer('load')
   online()
-  pass(300_000)
+  await pass(60_000)
   assert.equal(img(), first)
-  assert.deepEqual(asked, [src])
+  assert.deepEqual([asked, looks], [[src], []])
 })
 
-test('a new banner in the place of a failed one is not asked for twice', () => {
+test('a new banner in the place of a failed one is not asked for twice', async () => {
   const { src, img, answer, cards } = open()
   answer('error')
   cards(`${src}-new`)
-  pass(100)
+  await pass(100)
   assert.equal(img()?.src, `${src}-new`)
   answer('load')
   const second = img()
   online()
-  pass(300_000)
+  await pass(60_000)
   assert.equal(img(), second)
-  assert.deepEqual(asked, [src, `${src}-new`])
+  assert.deepEqual([asked, looks], [[src, `${src}-new`], []])
 })
 
-test('a failed banner out of sight waits for the pictures on screen before each new try', () => {
+test('a failed banner out of sight waits for the pictures on screen before it is looked for', async () => {
   const { src, img, answer } = open()
-  answer('error')
-  const failed = img()
   banner = HIDDEN
   const tile = Object.assign(new Node('img'), { complete: false })
   page.images = [tile]
-  online()
-  pass(1_500)
+  const failed = img()
+  answer('error')
+  await pass(3_000)
   assert.equal(img(), failed)
+  assert.equal(looks.length, 0)
   tile.complete = true
-  pass(100)
-  assert.deepEqual(asked, [src, src])
+  await pass(3_000)
+  assert.deepEqual([asked, looks], [[src, src], [src]])
   answer('load')
-  pass(300_000)
+  await pass(60_000)
   assert.deepEqual(asked, [src, src])
 })
 
-test('a picture on screen that never answers holds a failed banner back for 6 seconds at most', () => {
+test('a picture on screen that never answers holds a failed banner back for 4 seconds at most', async () => {
   const { answer } = open()
-  answer('error')
   banner = HIDDEN
   page.images = [Object.assign(new Node('img'), { complete: false })]
-  online()
-  pass(5_900)
-  assert.equal(asked.length, 1)
-  pass(100)
-  assert.equal(asked.length, 2)
   answer('error')
-  pass(300_000)
-  assert.equal(asked.length, 3)
+  await pass(3_900)
+  assert.equal(looks.length, 0)
+  await pass(3_000)
+  assert.equal(looks.length, 1)
 })
 
-test('leaving the board ends a waiting try', () => {
+test('leaving the board ends a waiting try', async () => {
   const { answer } = open()
-  answer('error')
   banner = HIDDEN
   page.images = [Object.assign(new Node('img'), { complete: false })]
-  online()
+  answer('error')
   leave()
   leave = () => undefined
-  pass(300_000)
-  assert.equal(asked.length, 1)
+  online()
+  await pass(60_000)
+  assert.deepEqual([asked.length, looks.length], [1, 0])
 })

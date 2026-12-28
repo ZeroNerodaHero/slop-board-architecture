@@ -10,6 +10,7 @@ const ROOTS = { group: '#chat-lines', phone: '#chat-lines', private: '#friend-ch
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#cc3366"/></svg>';
 const PICTURES = /^\/api\/(emotes|chat-images)\/[0-9a-f]{8}-/;
 const FACES = /^\/api\/(users\/[^/]+\/(avatar|about-file\/\d+)|groups\/[^/]+\/(icon|banner))$/;
+const LEADS = /^\/api\/chat-images\/99999999-/;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -51,10 +52,10 @@ const serve = (net) =>
     const { pathname, searchParams } = new URL(req.url, BASE);
     const say = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     if (PICTURES.test(pathname) || FACES.test(pathname)) {
-      net.asks.push({ how: req.method, path: FACES.test(pathname) ? req.url : pathname, at: Date.now() });
+      net.asks.push({ how: req.method, path: FACES.test(pathname) || LEADS.test(pathname) ? req.url : pathname, at: Date.now() });
       if (net.answer !== 200) return say(net.answer, { error: 'no picture' });
       await wait(req.method === 'GET' ? 40 : 0);
-      return res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': !pathname.includes('chat-images') ? 'public, max-age=86400' : 'private, no-store' }).end(PICTURE);
+      return res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': !pathname.includes('chat-images') || LEADS.test(pathname) ? 'public, max-age=86400' : 'private, no-store' }).end(PICTURE);
     }
     if (pathname === '/api/emotes') return say(200, { emotes: searchParams.get('ids').split(',').map((id) => ({ id, name: 'face', group: 'band', by: 'bob', badge: null })) });
     if (/^\/(api|chat|rt|events)(\/|$)/.test(pathname)) return say((net.own[pathname] ?? ANSWERS[pathname]) ? 200 : 404, searchParams.get('before') ? { name: 'bob', friends: true, lines: [] } : (net.own[pathname] ?? ANSWERS[pathname] ?? null));
@@ -69,6 +70,7 @@ async function open(browser, where, { answer, own = {}, at = '/groups/club/gener
   const site = await new Promise((done) => server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`)));
   const context = await browser.newContext({ viewport: where === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   context.on('close', () => server.close());
+  if (own === TALK) await context.addInitScript(() => void (Math.random = () => 0.42));
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -203,6 +205,72 @@ const facesReturn = async ({ page, net }, before = async () => undefined, what =
   return `${was.lost} in ${took} ms, ${net.asks.length - asked} asks`;
 };
 
+const TALKS = ['random', 'tech', 'music'].map((slug, i) => ({ ...BOARD, slug, title: slug, hue: 30 + i * 110, threads: 4, posts: 20, images: 4, category: 'main' }));
+const leadOf = (board, i) => `/api/chat-images/${idOf(9, board * 10 + i)}`;
+const cardOf = (board, i) => ({ slug: `c${board}${i}`, board: TALKS[board].slug, subject: `talk ${board}${i}`, opNum: i + 1, opName: null, createdAt: NOW - i * 36e5, bumpedAt: NOW - i * 6e5, lastPostAt: NOW - i * 6e5, replies: 4, images: 1, views: 9, sticky: false, sunk: false, archived: false, closed: false, excerpt: 'a few words', opText: 'a few words', thumb: leadOf(board, i), video: board === 1 && i === 1, last: [] });
+const LISTS = TALKS.map((talk, board) => ({ slug: talk.slug, threads: Array.from({ length: 4 }, (_, i) => cardOf(board, i)), next: null }));
+const VISITED = LISTS.flatMap(({ slug, threads }, board) => threads.map((one, i) => ({ board: slug, hue: TALKS[board].hue, slug: one.slug, subject: one.subject, archived: false, excerpt: 'a few words', text: 'a few words', thumb: one.thumb, video: one.video, no: i + 1, replies: 4, images: 1, at: one.createdAt })));
+const TALK = {
+  '/api/groups/trending': { updated_at: 1, groups: [] },
+  '/api/explore': { yours: [], discover: [], groups_per_owner: 3 },
+  '/api/boards': { boards: TALKS, totals: { threads: 12, posts: 60, images: 12, archived: 0 }, at: NOW },
+  '/api/board-threads': { boards: LISTS },
+  '/api/boards/random/threads': { board: TALKS[0], threads: LISTS[0].threads, next: null },
+  '/api/boards/random/threads/c00': { board: TALKS[0], thread: { subject: 'talk 00', archived: false, closed: false, posts: [{ ...postOf(0), author: undefined }], hasMoreAfter: false } },
+  '/api/feed': { posts: LISTS.flatMap(({ slug, threads }, board) => threads.map((one, i) => ({ postId: 500 - board * 10 - i, board: slug, slug: one.slug, subject: one.subject, text: 'a few words', kind: 'thread', at: one.createdAt, images: [{ id: `p${board}${i}`, src: one.thumb }], audio: null, file: null, reply: null, closed: false, sunk: false }))) },
+  '/api/me/board-filters': { hiddenBoards: [], words: [], hiddenThreads: [] },
+  '/api/me/threads': { opened: [], posted: VISITED.slice(0, 10) }
+};
+const leads = (page) =>
+  page.evaluate(() => ({
+    drawn: [...document.querySelectorAll('img[src^="/api/chat-images/"]')].filter((img) => img.getClientRects().length && img.complete && img.naturalWidth).length,
+    places: JSON.stringify([...document.querySelectorAll('a[href^="/board/"], #home-boards, #board-threads')].map((box) => Object.values(box.getBoundingClientRect().toJSON()).map(Math.round)))
+  }));
+const lookBack = (page) =>
+  page.evaluate(async () => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      document.dispatchEvent(new Event('visibilitychange'));
+      await new Promise((done) => setTimeout(done, 300));
+    }
+  });
+const quiet = async (net) => {
+  for (let last = -1; last !== net.asks.length || !last; await wait(700)) last = net.asks.length;
+};
+const leadsReturn = async ({ page, net }, until, before = async () => undefined) => {
+  await quiet(net);
+  await before({ page, net });
+  const lost = await leads(page);
+  expect(lost.drawn === 0, `${lost.drawn} pictures while the server is down`);
+  const down = net.asks.length;
+  await lookBack(page);
+  await wait(7500);
+  const tried = net.asks.slice(down);
+  expect(tried.length >= 1 && tried.length < 10 && tried.every(({ how }) => how === 'HEAD'), `${tried.length} asks in 8 seconds after a look back at a server that is down`);
+  const asked = net.asks.length;
+  net.answer = 200;
+  const well = Date.now();
+  let now = await leads(page);
+  while (Date.now() - well < 40000 && !now.drawn) {
+    await wait(50);
+    now = await leads(page);
+  }
+  const took = Date.now() - well;
+  await wait(1500);
+  now = await leads(page);
+  expect(now.places === lost.places, 'something moved');
+  const gets = net.asks.slice(asked).filter(({ how }) => how === 'GET').map(({ path }) => path);
+  expect(gets.length === new Set(gets).size, `${gets.length - new Set(gets).size} were asked for twice`);
+  const asks = net.asks.length - asked;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator(until).last().waitFor({ state: 'attached' });
+  await wait(2500);
+  const healthy = await leads(page);
+  expect(healthy.drawn > 0 && now.drawn === healthy.drawn, `${now.drawn} pictures came back in ${took} ms, a page that was never down has ${healthy.drawn}`);
+  return `${now.drawn} in ${took} ms, ${asks} asks`;
+};
+const talk = (at, until, places, before) => ({ answer: 503, own: TALK, at, until, places, run: (opened) => leadsReturn(opened, until, before) });
+
 const MOJIS = Array.from({ length: 9 }, (_, i) => ({ id: idOf(8, i + 1), name: `face${i}`, group: 'club', by: 'bob', at: 1, badge: null }));
 const emoteLine = { ...lineOf(1), id: `${NOW}-0`, text: `hello ${emote(8, 1)}`, reactions: MOJIS.slice(0, 5).map(({ id }) => ({ emoji: id, count: 1, who: ['bob'] })), verified: true, oauth_verified: false, groups: [], avatar: null, channel: 'general' };
 const PINNED = { ...emoteLine, text: 'look at these', reactions: [], images: [1, 2, 3].map((i) => idOf(IMAGE, i)), sizes: {}, pinned_by: 'bob', pinned_at: NOW };
@@ -261,6 +329,12 @@ const CASES = {
   'the faces and badges of a thread come back': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back after a log out': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: (opened) => facesReturn(opened, logOut), places: ['group'] },
   'the icons and banners of the home page come back': { answer: 503, own: HOME, at: '/', until: '[id^="home-group-row-"] img', run: facesReturn, places: ['group', 'phone'], go: (page, where) => where === 'phone' && page.locator('#home-tab-2').click() },
+  'the thread pictures of the home page come back': talk('/', 'a[href^="/board/"]', ['group']),
+  'the thread pictures of the home page come back after a log out': talk('/', 'a[href^="/board/"]', ['group'], logOut),
+  'the pictures of the bulletin come back': talk('/', 'a[href^="/board/"]', ['phone']),
+  'the pictures of the boards page come back': talk('/?view=boards', '#home-boards-map a', ['phone']),
+  'the pictures of a board come back': talk('/board/random', 'a[href^="/board/random/"]', ['group', 'phone']),
+  'the pictures beside a thread come back': talk('/board/random/c00', 'a[href="/board/random/c01"]', ['group']),
   'broken pictures come back and the line being read stays': {
     answer: 503,
     run: async ({ page, net, root }) => {

@@ -1,36 +1,32 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 
 import { type LeadMark, LeadThumb } from '@/app/board/lead-thumb'
-import { afterLoss, onPictureMoments } from '@/app/home/picture-moments'
-import { firstTries, pictureDrawn, pictureLayers, pictureLost, triedAgain } from '@/app/home/picture-tries'
+import { useBoardPictureBack } from '@/app/board/lost-picture'
+import { firstTries, pictureBack, pictureDrawn, pictureLayers, pictureLost, picturePassed, picturesWaited } from '@/app/home/picture-tries'
 import { whyPictureGone } from '@/infra/kept-pictures'
-import type { ThumbSide } from '@/infra/thumb'
-
-export function usePictureRound(): number {
-  const [round, setRound] = useState(0)
-  const again = useCallback(() => setRound((was) => was + 1), [])
-  useEffect(() => onPictureMoments(again), [again])
-  return round
-}
+import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 
 type Look = { side?: ThumbSide; mark: LeadMark | null; still: boolean; video?: boolean; className?: string }
 
-type LayerProps = Look & { src: string; round: number; over: boolean; onLost: (src: string, since: number) => void; onDrawn: (src: string) => void }
+type LayerProps = Look & { src: string; over: boolean; onLost: (src: string) => void; onDrawn: (src: string) => void }
 
-function PictureLayer({ round, over, onLost, ...look }: LayerProps) {
-  const [since] = useState(round)
+function PictureLayer({ over, onLost, ...look }: LayerProps) {
   return (
     <span className={over ? 'absolute inset-0' : 'block h-full w-full'}>
-      <LeadThumb {...look} eager={look.still} home={look.still} onBroken={(src) => onLost(src, since)} />
+      <LeadThumb {...look} eager={look.still} home={look.still} onBroken={onLost} />
     </span>
   )
 }
 
-type Props = Look & { srcs: readonly string[]; round: number; near: boolean; spare?: ReactNode }
+function Waiting({ src, onBack, onPassed }: { src: string; onBack: () => void; onPassed: () => void }) {
+  useBoardPictureBack(src, onBack, onPassed)
+  return null
+}
 
-export function BoardPicture({ srcs, round, near, spare, mark, ...look }: Props) {
-  const [tries, setTries] = useState(() => firstTries(round, srcs.length > 0 && srcs.every((src) => whyPictureGone(src) !== null)))
-  if (tries.round !== round) setTries(triedAgain(tries, srcs, round))
+type Props = Look & { srcs: readonly string[]; near: boolean; spare?: ReactNode }
+
+export function BoardPicture({ srcs, near, spare, mark, ...look }: Props) {
+  const [tries, setTries] = useState(() => firstTries(srcs.length > 0 && srcs.every((src) => whyPictureGone(src) !== null)))
   const shown = pictureLayers(tries, srcs)
   return (
     <>
@@ -42,13 +38,21 @@ export function BoardPicture({ srcs, round, near, spare, mark, ...look }: Props)
             {...look}
             src={src}
             mark={shown.spare ? null : mark}
-            round={round}
             over={shown.spare || at > 0}
-            onLost={(lost, since) => {
-              const then = afterLoss()
-              setTries((was) => pictureLost(was, srcs, lost, since, then))
+            onLost={(lost) => {
+              const hidden = document.visibilityState !== 'visible'
+              setTries((was) => pictureLost(was, srcs, lost, hidden))
             }}
             onDrawn={(drawn) => setTries((was) => pictureDrawn(was, drawn))}
+          />
+        ))}
+      {near &&
+        picturesWaited(tries, srcs).map((src) => (
+          <Waiting
+            key={`wait ${src}`}
+            src={look.side ? thumbSrc(src, look.side) : src}
+            onBack={() => setTries((was) => pictureBack(was, srcs, src))}
+            onPassed={() => setTries((was) => picturePassed(was, srcs, src))}
           />
         ))}
     </>

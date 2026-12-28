@@ -24,8 +24,9 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
 }
 
 export function RowThumb({ src, className }: { src: string; className?: string }) {
-  const { asks, lost, drawn } = useLostPicture(src, true)
-  return <KeptImage key={asks} src={thumbSrc(src, 160)} onLoad={drawn} onError={lost} className={className} />
+  const small = thumbSrc(src, 160)
+  const { asks, lost, drawn } = useLostPicture(small, true)
+  return <KeptImage key={asks} src={small} onLoad={drawn} onError={lost} className={className} />
 }
 
 export function LeadThumb({
@@ -51,18 +52,17 @@ export function LeadThumb({
   still?: boolean
   className?: string
 }) {
-  const picture = useLostPicture(src, !onBroken)
-  const { shown, again } = picture
-  if (!shown && !video) return null
+  const picture = useLostPicture(src && side ? thumbSrc(src, side) : src, !onBroken)
+  const { shown: from, again } = picture
+  if (!from && !video) return null
   const lost = () => {
     picture.lost()
-    if (shown) onBroken?.(shown)
+    if (src) onBroken?.(src)
   }
   const drawn = () => {
     picture.drawn()
-    if (shown) onDrawn?.(shown)
+    if (src) onDrawn?.(src)
   }
-  const from = shown && side ? thumbSrc(shown, side) : shown
   const tile = video && (!from || again)
   return (
     <>
@@ -76,7 +76,7 @@ export function LeadThumb({
       ) : from ? (
         <KeptImage key={picture.asks} src={from} eager={eager} home={home} onLoad={drawn} onError={lost} className={cn(tile && 'absolute inset-0', className)} />
       ) : null}
-      {video && shown && !again && mark && <PlayMark mark={mark} />}
+      {video && from && !again && mark && <PlayMark mark={mark} />}
     </>
   )
 }

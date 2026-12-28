@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { Ago } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
-import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { BoardPicture } from '@/app/home/board-picture'
 import { textOf } from '@/app/search/found-text'
 import { CARD_MARK, Marked } from '@/app/search/Marked'
 import { placeOf } from '@/infra/my-threads'
@@ -37,7 +37,6 @@ const SUBJECT: Record<Size, string> = {
 }
 
 function Card({ thread, words, bare, size, right }: { thread: CardThread; words: string; bare: boolean; size: Size; right: boolean }) {
-  const round = usePictureRound()
   const { board, hue, subject, archived, thumb = null, video = false, no, unread = 0 } = thread
   const small = size === 'half' || size === 'mini'
   const text = textOf(thread)
@@ -62,7 +61,6 @@ function Card({ thread, words, bare, size, right }: { thread: CardThread; words:
           {thumb !== null ? (
             <BoardPicture
               srcs={[thumb]}
-              round={round}
               near
               side={small ? 320 : undefined}
               video={video}
