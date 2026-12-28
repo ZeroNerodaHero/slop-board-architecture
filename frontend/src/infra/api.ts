@@ -1091,9 +1091,9 @@ export const api = {
   search: (q: string, options?: RequestOptions) => request<SearchHit[]>('GET', `/api/search?q=${encodeURIComponent(q)}`, undefined, options),
   mentions: (ctx: string, q: string, limit: number, signal?: AbortSignal) =>
     request<Mention[]>('GET', `/api/mentions?ctx=${encodeURIComponent(ctx)}&q=${encodeURIComponent(q)}&limit=${limit}`, undefined, { signal }),
-  uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress) =>
-    uploadToChat<{ id: string; width?: number | null; height?: number | null }>(withKind('/api/chat-images', kind), picture, onProgress),
-  uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress, gone?: AbortSignal) =>
+  uploadChatImage: (picture: Blob, kind: UploadKind, onProgress?: Progress, stop?: AbortSignal) =>
+    uploadToChat<{ id: string; width?: number | null; height?: number | null }>(withKind('/api/chat-images', kind), picture, onProgress, null, undefined, {}, stop),
+  uploadChatVideo: (video: Blob, kind: UploadKind, onProgress?: Progress, gone?: AbortSignal, stop?: AbortSignal) =>
     againIfCut(
       (again) =>
         uploadToChat<{ id: string; poster: string; duration_ms?: number; width?: number | null; height?: number | null; bytes?: number }>(
@@ -1103,17 +1103,19 @@ export const api = {
           'video too big. 10 mb at most',
           'could not send the video',
           LATE_OK,
-          again
+          again ?? stop
         ),
       gone
     ),
-  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress) =>
+  uploadChatAudio: (audio: Blob, peaks: readonly number[] | undefined, kind: UploadKind, onProgress?: Progress, stop?: AbortSignal) =>
     uploadToChat<{ id: string; duration_ms: number; peaks?: number[] | null }>(
       withKind(`/api/chat-audio${peaksQuery(peaks)}`, kind),
       audio,
       onProgress,
       'voice message too big. 2 mb at most',
-      'could not send the voice message'
+      'could not send the voice message',
+      {},
+      stop
     ),
   people: () => request<Person[]>('GET', '/api/people'),
   dms: (again = false) => linesInTime((wait) => request<DmThread[]>('GET', '/api/dms', undefined, { ...wait, report: !again })),

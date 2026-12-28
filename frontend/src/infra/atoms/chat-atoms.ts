@@ -2091,7 +2091,7 @@ export class ChatRoom {
 
   private unpark(dropFor: string | null) {
     for (const { who, channel, turn, text, reply, held } of this.parked.splice(0)) {
-      this.attach.landed(held);
+      this.attach.drop(held);
       if (who === dropFor) releaseAttached(held);
       else keepFailed({ text, reply, ...settledAttached(held), who, place: this.placeOf(channel), uid: this.uids.get(channel), turn, key: crypto.randomUUID(), after: null });
     }

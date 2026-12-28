@@ -1,7 +1,7 @@
 import { atom, type Atom, type PrimitiveAtom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
-import { accountAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, meAtom } from '@/infra/atoms/auth-atoms';
 import { type ChatAudio, markPlayed, MAX_AUDIO_BYTES, peaksOf } from '@/infra/chat-audio';
 import { type ChatVideo, readVideo, videoOf } from '@/infra/chat-video';
 import { isHeic } from '@/infra/heic';
@@ -70,21 +70,21 @@ export interface Attached {
 }
 
 export interface Sealing {
-  picture: (file: Blob, onProgress: (sent: number) => void) => Promise<unknown>;
-  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal) => Promise<unknown>;
-  voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void) => Promise<unknown>;
+  picture: (file: Blob, onProgress: (sent: number) => void, stop: AbortSignal) => Promise<unknown>;
+  video: (file: File, onProgress: (sent: number) => void, gone: AbortSignal, stop: AbortSignal) => Promise<unknown>;
+  voice: (blob: Blob, durationMs: number, peaks: number[] | undefined, onProgress: (sent: number) => void, stop: AbortSignal) => Promise<unknown>;
 }
 
-export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void, gone?: AbortSignal): Promise<ChatVideo> {
+export async function uploadVideo(file: File, kind: UploadKind, onProgress: (sent: number) => void, gone?: AbortSignal, stop?: AbortSignal): Promise<ChatVideo> {
   await readVideo(file);
-  const saved = await api.uploadChatVideo(file, kind, onProgress, gone);
+  const saved = await api.uploadChatVideo(file, kind, onProgress, gone, stop);
   return videoOf(saved) ?? { id: saved.id, poster: saved.poster };
 }
 
-export async function uploadVoice(blob: Blob, peaks: number[] | undefined, kind: UploadKind, onProgress: (sent: number) => void): Promise<ChatAudio> {
+export async function uploadVoice(blob: Blob, peaks: number[] | undefined, kind: UploadKind, onProgress: (sent: number) => void, stop?: AbortSignal): Promise<ChatAudio> {
   if (blob.size === 0) throw new Error('nothing was recorded');
   if (blob.size > MAX_AUDIO_BYTES) throw new Error('voice message too big. 2 mb at most');
-  const saved = await api.uploadChatAudio(blob, peaks, kind, onProgress);
+  const saved = await api.uploadChatAudio(blob, peaks, kind, onProgress, stop);
   markPlayed(saved.id);
   const kept = peaksOf(saved.peaks);
   return kept ? { id: saved.id, duration_ms: saved.duration_ms, peaks: kept } : { id: saved.id, duration_ms: saved.duration_ms };
@@ -128,6 +128,8 @@ export class Attachments {
 
   private uploads = new Map<string, Promise<void>>();
   private leaving = new Map<string, () => void>();
+  private runs = new Set<{ key: string; stop: AbortController }>();
+  private sends = new Set<() => Attached>();
   private away = new Set<Attached>();
   private notice: (text: string) => void;
   private sealing: () => Sealing | null | Promise<Sealing | null>;
@@ -251,12 +253,17 @@ export class Attachments {
   }
 
   async settle(what: () => Attached) {
-    for (;;) {
-      const waits = attachedKeys(what())
-        .map((key) => this.uploads.get(key))
-        .filter((p): p is Promise<void> => p !== undefined);
-      if (waits.length === 0) return;
-      await Promise.allSettled(waits);
+    this.sends.add(what);
+    try {
+      for (;;) {
+        const waits = attachedKeys(what())
+          .map((key) => this.uploads.get(key))
+          .filter((p): p is Promise<void> => p !== undefined);
+        if (waits.length === 0) return;
+        await Promise.allSettled(waits);
+      }
+    } finally {
+      this.sends.delete(what);
     }
   }
 
@@ -269,6 +276,11 @@ export class Attachments {
 
   landed(held: Attached) {
     this.away.delete(held);
+  }
+
+  drop(held: Attached) {
+    this.landed(held);
+    this.stopRuns(attachedKeys(held));
   }
 
   take(): Attached {
@@ -322,6 +334,7 @@ export class Attachments {
       this.uploads.delete(key);
       this.leaving.delete(key);
     }
+    this.stopRuns([...this.runs].map(({ key }) => key).filter((key) => !this.holds(key)));
   }
 
   private startUpload(key: string) {
@@ -329,25 +342,25 @@ export class Attachments {
     if (!picture) return;
     this.choose(
       key,
-      (sealing) => (sealing ? this.sealPicture(key, picture.file, sealing) : this.plainPicture(key, picture.file)),
+      (sealing) => this.whileWanted(key, (stop) => (sealing ? this.sealPicture(key, picture.file, sealing, stop) : this.plainPicture(key, picture.file, stop))),
       (error) => this.patchPicture(key, { status: 'error', error: wordsOf(error) })
     );
   }
 
-  private sealPicture(key: string, file: File, sealing: Sealing): Promise<void> {
+  private sealPicture(key: string, file: File, sealing: Sealing, stop: AbortSignal): Promise<void> {
     return sealing
-      .picture(file, (sent) => this.sentPicture(key, sent))
+      .picture(file, (sent) => this.sentPicture(key, sent), stop)
       .then(
         (sealed) => this.patchPicture(key, { status: 'ready', sealed, error: undefined, sent: 1 }),
         (err: unknown) => this.patchPicture(key, { status: 'error', error: wordsOf(messageOf(err)) })
       );
   }
 
-  private plainPicture(key: string, file: File): Promise<void> {
+  private plainPicture(key: string, file: File, stop: AbortSignal): Promise<void> {
     return compressChatImage(file)
       .then(async (blob) => {
         if (await isHeic(file)) this.showPicture(key, blob);
-        const [saved, measured] = await Promise.all([api.uploadChatImage(blob, this.kind(), (sent) => this.sentPicture(key, sent)), measurePicture(blob)]);
+        const [saved, measured] = await Promise.all([api.uploadChatImage(blob, this.kind(), (sent) => this.sentPicture(key, sent), stop), measurePicture(blob)]);
         return { id: saved.id, size: sizeOf([saved.width, saved.height]) ?? measured ?? undefined };
       })
       .then(
@@ -361,22 +374,22 @@ export class Attachments {
     if (!clip || clip.key !== key) return;
     this.choose(
       key,
-      (sealing) => this.whileHeld(key, (gone) => (sealing ? this.sealVideo(key, clip, sealing, gone) : this.plainVideo(key, clip, gone))),
+      (sealing) => this.whileWanted(key, (stop) => this.whileHeld(key, (gone) => (sealing ? this.sealVideo(key, clip, sealing, gone, stop) : this.plainVideo(key, clip, gone, stop)))),
       (error) => this.patchVideo(key, { status: 'error', error: wordsOf(error) })
     );
   }
 
-  private sealVideo(key: string, clip: PendingClip, sealing: Sealing, gone: AbortSignal): Promise<void> {
+  private sealVideo(key: string, clip: PendingClip, sealing: Sealing, gone: AbortSignal, stop: AbortSignal): Promise<void> {
     return sealing
-      .video(clip.file, (progress) => this.patchVideo(key, { progress }), gone)
+      .video(clip.file, (progress) => this.patchVideo(key, { progress }), gone, stop)
       .then(
         (sealed) => this.patchVideo(key, { status: 'ready', sealed, progress: 1, error: undefined }),
         (err: unknown) => this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) })
       );
   }
 
-  private plainVideo(key: string, clip: PendingClip, gone: AbortSignal): Promise<void> {
-    return uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress }), gone).then(
+  private plainVideo(key: string, clip: PendingClip, gone: AbortSignal, stop: AbortSignal): Promise<void> {
+    return uploadVideo(clip.file, this.kind(), (progress) => this.patchVideo(key, { progress }), gone, stop).then(
       (video) => this.patchVideo(key, { status: 'ready', video, progress: 1, error: undefined }),
       (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVideo(key) : this.patchVideo(key, { status: 'error', error: wordsOf(messageOf(err)) }))
     );
@@ -387,22 +400,22 @@ export class Attachments {
     if (!voice || voice.key !== key) return;
     this.choose(
       key,
-      (sealing) => (sealing ? this.sealVoice(key, voice, sealing) : this.plainVoice(key, voice)),
+      (sealing) => this.whileWanted(key, (stop) => (sealing ? this.sealVoice(key, voice, sealing, stop) : this.plainVoice(key, voice, stop))),
       (error) => this.patchVoice(key, { status: 'error', error })
     );
   }
 
-  private sealVoice(key: string, voice: PendingVoice, sealing: Sealing): Promise<void> {
+  private sealVoice(key: string, voice: PendingVoice, sealing: Sealing, stop: AbortSignal): Promise<void> {
     return sealing
-      .voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress }))
+      .voice(voice.blob, voice.durationMs, voice.peaks, (progress) => this.patchVoice(key, { progress }), stop)
       .then(
         (sealed) => this.patchVoice(key, { status: 'ready', sealed, progress: 1, error: undefined }),
         (err: unknown) => this.patchVoice(key, { status: 'error', error: messageOf(err) })
       );
   }
 
-  private plainVoice(key: string, voice: PendingVoice): Promise<void> {
-    return uploadVoice(voice.blob, voice.peaks, this.kind(), (progress) => this.patchVoice(key, { progress })).then(
+  private plainVoice(key: string, voice: PendingVoice, stop: AbortSignal): Promise<void> {
+    return uploadVoice(voice.blob, voice.peaks, this.kind(), (progress) => this.patchVoice(key, { progress }), stop).then(
       (audio) => this.patchVoice(key, { status: 'ready', audio, progress: 1, error: undefined }),
       (err: unknown) => (isVpn(err) && !this.heldWith(key) ? this.dropVoice(key) : this.patchVoice(key, { status: 'error', error: messageOf(err) }))
     );
@@ -423,6 +436,28 @@ export class Attachments {
     } catch (err) {
       refuse(messageOf(err));
     }
+  }
+
+  private async whileWanted(key: string, run: (stop: AbortSignal) => Promise<void>): Promise<void> {
+    const one = { key, stop: new AbortController() };
+    this.runs.add(one);
+    let who = store.get(meAtom);
+    const off = store.sub(accountAtom, () => {
+      if (who !== undefined && !this.isSent(key)) one.stop.abort();
+      who = store.get(meAtom);
+    });
+    await run(one.stop.signal).finally(() => {
+      off();
+      this.runs.delete(one);
+    });
+  }
+
+  private stopRuns(keys: string[]) {
+    for (const { key, stop } of this.runs) if (keys.includes(key)) stop.abort();
+  }
+
+  private isSent(key: string): boolean {
+    return [...this.sends].some((what) => attachedKeys(what()).includes(key));
   }
 
   private async whileHeld(key: string, run: (gone: AbortSignal) => Promise<void>): Promise<void> {
@@ -460,6 +495,7 @@ export class Attachments {
     this.leaving.get(key)?.();
     this.leaving.delete(key);
     this.uploads.delete(key);
+    this.stopRuns([key]);
   }
 
   private heldWith(key: string): Attached | undefined {

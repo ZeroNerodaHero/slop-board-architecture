@@ -106,8 +106,8 @@ test('uploads say where they are going', () => {
   assert.match(attach, /api\.uploadChatImage\(blob, this\.kind\(\),/);
   assert.match(attach, /uploadVideo\(clip\.file, this\.kind\(\),/);
   assert.match(attach, /uploadVoice\(voice\.blob, voice\.peaks, this\.kind\(\),/);
-  assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress, gone\)/);
-  assert.match(attach, /api\.uploadChatAudio\(blob, peaks, kind, onProgress\)/);
+  assert.match(attach, /api\.uploadChatVideo\(file, kind, onProgress, gone, stop\)/);
+  assert.match(attach, /api\.uploadChatAudio\(blob, peaks, kind, onProgress, stop\)/);
   const chat = src('infra/atoms/chat-atoms.ts');
   assert.match(chat, /new Attachments\(\s*\(\) => 'group',/, 'group chat is group');
   const dm = src('infra/atoms/dm-atoms.ts');
