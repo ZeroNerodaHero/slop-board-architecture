@@ -1357,11 +1357,21 @@ const ChatLog = memo(function ChatLog({
       owes = slip;
       held = true;
       list.style.transform = `translateY(${-slip}px)`;
-      frame = requestAnimationFrame(() => {
+      const pay = () => {
+        const drop = following.current || aim.current || landing.current;
+        if (!drop && margin()) {
+          frame = requestAnimationFrame(pay);
+          return;
+        }
         list.style.transform = '';
-        put = true;
         owes = 0;
-        if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) correct(el, slip);
+        if (!drop) correct(el, slip);
+      };
+      frame = requestAnimationFrame(() => {
+        put = true;
+        if (Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) return pay();
+        list.style.transform = '';
+        owes = 0;
       });
     });
     seen.observe(list);
@@ -1401,7 +1411,7 @@ const ChatLog = memo(function ChatLog({
     unshift.current = own;
     return () => {
       if (unshift.current !== own) return;
-      unpaid.current = put ? 0 : held ? owes : (early(el.scrollHeight - tall) ?? owes);
+      unpaid.current = held ? owes : put ? 0 : (early(el.scrollHeight - tall) ?? owes);
       stop();
     };
   }, [pre, holdResized]);
