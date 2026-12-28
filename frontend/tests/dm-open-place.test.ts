@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { after, afterEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 
 import ts from 'typescript'
 
@@ -161,6 +163,7 @@ class Sizes {
 }
 Object.assign(globalThis, {
   window: globalThis,
+  location: new URL('http://localhost/'),
   innerWidth: 1280,
   CSS: { escape: String },
   getComputedStyle: () => ({ rowGap: '0px' }),
@@ -242,7 +245,7 @@ const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { append, closeAllDms, dmNoticeAtom, dmsAtom, dmThreadsAtom, hideDms, lineOf, openDm, openDmLine, pickDm, selectDm, showDms } = await import('../src/infra/atoms/dm-atoms.ts')
 const { eventsPhaseAtom } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
-const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
+const { shieldLocksAtom, shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const pass = async (ms: number, step = 5) => {
@@ -831,4 +834,64 @@ test('newer lines still owed or on their way never reach the next account', asyn
     first = -Infinity
     lateNewer = null
   }
+})
+
+const shuts = () =>
+  act(() => {
+    store.set(shieldStateAtom, 'locked')
+    store.set(shieldLocksAtom, (n) => n + 1)
+  })
+
+test('a video that plays on out of the list follows the state of its line', async () => {
+  const LINK = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+  const putAway = () => log().all().filter((node) => node.attributes['data-put-away'])
+  for (const kept of [true, false]) {
+    await reading()
+    scrollTo(log().scrollHeight)
+    act(() => {
+      store.set(shieldStateAtom, 'ready')
+      append('bob', { ...lineOf(raw(NEWEST + 1, 'bob')), text: `look ${LINK}`, ...(kept ? {} : { sealed: { mid: 'x' }, lock: 'ok' as const }) }, NEWEST + 1)
+    })
+    const play = log().all().find((node) => node.attributes['data-embed-play'] !== undefined)!
+    act(() => (play.props!.onClick as () => void)())
+    act(() => {
+      for (let id = NEWEST + 2; id <= NEWEST + 320; id++) append('bob', lineOf(raw(id, 'bob')), id)
+    })
+    await pass(400)
+    assert.ok(store.get(dmThreadsAtom).bob!.lines[0]!.id > NEWEST + 1, 'its line is no longer among the loaded ones')
+    const player = () => log().all().find((node) => node.nodeName === 'IFRAME')
+    const was = player()
+    assert.equal(putAway().length, 1)
+    assert.ok(was, 'it plays on')
+    shuts()
+    assert.equal(putAway().length, kept ? 1 : 0)
+    assert.equal(player() === was, kept, kept ? 'the same player goes on' : 'its player goes with the line')
+    act(() => store.set(shieldStateAtom, 'hidden'))
+  }
+})
+
+test('an earlier drawing is let go once the chat has closed', async () => {
+  setFlagsFromString('--expose-gc')
+  const gc = runInNewContext('gc') as () => void
+  sealed = true
+  link('open')
+  await reading()
+  act(() => {
+    store.set(shieldStateAtom, 'ready')
+    store.set(dmThreadsAtom, { bob: { ...store.get(dmThreadsAtom).bob!, lines: store.get(dmThreadsAtom).bob!.lines.map((line) => ({ ...line, lock: 'ok' as const })) } })
+  })
+  const before = store.get(dmThreadsAtom).bob!.lines.map((line) => new WeakRef(line))
+  act(() => selectDm('cat'))
+  await until(() => held('cat') === PAGE)
+  act(() => selectDm('bob'))
+  link('closed')
+  link('open')
+  await pass(50)
+  shuts()
+  act(hideDms)
+  for (const phase of ['closed', 'open', 'closed'] as const) link(phase)
+  await pass(500)
+  gc()
+  assert.equal(before.filter((line) => line.deref()).length, 0, 'nothing of it is held')
+  act(() => store.set(shieldStateAtom, 'hidden'))
 })
