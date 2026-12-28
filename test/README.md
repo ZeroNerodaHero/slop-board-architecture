@@ -23,6 +23,7 @@ the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, no
 - on a mac, run webkit only with the playwright of `test/package-lock.json`. webkit seals stored keys with a master key in the login keychain, and that entry trusts only the webkit build that made it. another build makes macos ask the owner for the keychain, and with the screens off it is refused: no key can be stored (`DataCloneError`), and `chat-older.js` says so.
 - a reload that cuts off files still on their way makes webkit write `due to access control checks` or `Importing a module script failed`, also for files playwright never named or saw finish. `about-mock.js` leaves out those two lines between its reload and the new page, and no other error.
 - playwright's webkit as a phone draws a sticky bar 6 px too high once the page is scrolled, because of our `::-webkit-scrollbar` rule, and the page then takes a button in that bar for one out of view. safari on an iphone ignores the rule and keeps the bar at 0 (seen in the iOS 27.2 simulator), so `menu-escape.js` takes the rule out for the profile picture.
+- the save key is ctrl+s or cmd+s by what the page takes the browser for, not by the machine. playwright's webkit names itself a Mac on linux too, so `ControlOrMeta+s` saves nothing there. ask in the page, as `saveByKeys` in `notice-typing.js` does. `ControlOrMeta+a` is the browser's own key and is right on both.
 
 ## undo in webkit
 
