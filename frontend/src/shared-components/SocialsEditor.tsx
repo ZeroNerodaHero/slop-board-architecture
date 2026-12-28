@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, messageOf } from '@/infra/api';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
-import { tellLate } from '@/infra/atoms/profile-refusals';
+import { startSave, tellLate } from '@/infra/atoms/profile-refusals';
 import {
   cleanSocials,
   kindOfUrl,
@@ -191,16 +191,19 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
     }
     saving.current = true;
     const same = sameAccount();
+    const turn = startSave('links');
     setBusy(true);
     try {
       const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
+      if (same()) turn.saved();
       setNotice('');
       onSaved(kept);
       if (latest.current === sent) onDone();
       else setSaved(sent);
     } catch (err) {
+      const news = same() && turn.refused();
       if (here.current) setNotice(`not saved: ${messageOf(err)}`);
-      else if (same()) tellLate('links', messageOf(err));
+      else if (news) tellLate('links', messageOf(err));
     } finally {
       saving.current = false;
       setBusy(false);

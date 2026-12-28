@@ -7,7 +7,30 @@ export type ProfileSave = 'links' | 'username' | 'presence' | 'picture';
 
 export const lateRefusalsAtom = atom<Readonly<Partial<Record<ProfileSave, string>>>>({});
 
+export const standingAtom = atom<Readonly<Partial<Record<ProfileSave, number>>>>({});
+
+const newest: Partial<Record<ProfileSave, number>> = {};
+
 let tabsUp = 0;
+
+export function startSave(save: ProfileSave): { saved: () => void; refused: () => boolean } {
+  const mine = (newest[save] ?? 0) + 1;
+  newest[save] = mine;
+  return {
+    saved() {
+      const { [save]: refused = 0, ...rest } = store.get(standingAtom);
+      if (mine < refused) return;
+      store.set(standingAtom, rest);
+      closeLate(save);
+    },
+    refused() {
+      if (newest[save] !== mine) return false;
+      store.set(standingAtom, { ...store.get(standingAtom), [save]: mine });
+      closeLate(save);
+      return true;
+    }
+  };
+}
 
 export function profileTabUp(): () => void {
   tabsUp += 1;
@@ -32,4 +55,7 @@ export function closeLate(save: ProfileSave) {
   store.set(lateRefusalsAtom, rest);
 }
 
-onAccountLeft(() => store.set(lateRefusalsAtom, {}));
+onAccountLeft(() => {
+  store.set(lateRefusalsAtom, {});
+  store.set(standingAtom, {});
+});

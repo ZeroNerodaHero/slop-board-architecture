@@ -7,6 +7,7 @@ import { askWhoAfresh, meAtom, nameChanged, onAccountLeft, onNameBack, onViewerC
 import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
+import { startSave } from '@/infra/atoms/profile-refusals';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { lastWho, tellWho } from '@/infra/last-who';
@@ -265,10 +266,12 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
   if (!isValidName(name)) return false;
   store.set(profileAvatarStatusAtom, '');
   const same = sameAccount();
+  const turn = startSave('picture');
   try {
     const now = await api.useAvatar(name, pick);
     saves += 1;
     if (same()) {
+      turn.saved();
       store.set(profileAvatarAtom, now.avatar);
       store.set(profileCustomAvatarAtom, now.custom_avatar);
     }
@@ -276,7 +279,9 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
     refaceLines(name, now.avatar);
     return true;
   } catch (err) {
-    if (same()) store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
+    if (!same()) return false;
+    if (!turn.refused()) return true;
+    store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
     return false;
   }
 }

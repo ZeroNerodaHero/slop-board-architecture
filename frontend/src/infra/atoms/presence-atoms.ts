@@ -2,6 +2,7 @@ import { atom, type Atom } from 'jotai';
 
 import { api, messageOf } from '@/infra/api';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { startSave } from '@/infra/atoms/profile-refusals';
 import type { Presence, PresenceChoice } from '@/infra/frames';
 import { isValidName } from '@/infra/names';
 import { store } from '@/infra/store';
@@ -57,15 +58,17 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
   const same = sameAccount();
   store.set(presenceChoiceAtom, choice);
   store.set(presenceChoiceNoteAtom, '');
+  const turn = startSave('presence');
   try {
     const saved = await api.setPresence(name, choice);
     if (!same()) return true;
+    turn.saved();
     savedChoice = saved.status;
     store.set(presenceChoiceAtom, saved.status);
     store.set(myPresenceAtom, saved.presence);
     return true;
   } catch (err) {
-    if (!same()) return true;
+    if (!same() || !turn.refused()) return true;
     store.set(presenceChoiceAtom, savedChoice);
     store.set(presenceChoiceNoteAtom, `not saved: ${messageOf(err)}`);
     return false;

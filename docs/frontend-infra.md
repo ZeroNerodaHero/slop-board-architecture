@@ -317,7 +317,9 @@ Who tells a refused save of the links, the username, the presence or the picture
 so does a refusal of links whose editor is gone (`tellLate`); the shell tells it (`ProfileNotices.tsx`), one notice for each
 kind of save, so opening settings again says nothing a second time. Leaving the account empties it. Only a save that was
 itself refused, by the account that asked, moves its note. A status picked on the profile page is told by that page, or
-here once the person has left it. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
+here once the person has left it. `startSave` counts the saves of each kind: only a refusal of the newest one is told
+(`refused`), an older one says nothing and moves nothing, and a notice that is up goes when a later save goes through
+(`saved`), on the profile page too (`standingAtom`). The bio needs none of this, its saves go out one after another. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
 may work that long on one. An uploaded picture keeps the limits of `upload-limit.ts`.
 
 ## `atoms/profile-popup-atoms.ts`

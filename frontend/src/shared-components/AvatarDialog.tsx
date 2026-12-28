@@ -6,7 +6,7 @@ import { type AvatarChoice, type AvatarPick, avatarSaveOf, firstChoice } from '@
 import { messageOf } from '@/infra/api';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropAvatar, pickMyAvatar, profileAvatarStatusAtom, saveMyAvatar } from '@/infra/atoms/profile-atoms';
-import { tellIfTabGone } from '@/infra/atoms/profile-refusals';
+import { startSave, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { store } from '@/infra/store';
 import { FADE_MS, HOLD_MS, useUpload } from '@/infra/upload';
 import { Avatar } from '@/shared-components/Avatar';
@@ -103,11 +103,15 @@ function AvatarBox({ name, version, custom, onClose }: AvatarDialogProps) {
 
   async function sendAvatar(picture: Blob): Promise<boolean> {
     const same = sameAccount();
+    const turn = startSave('picture');
     const sent = await up.run(null, (onProgress) =>
       saveMyAvatar(picture, onProgress).then(
-        () => true,
+        () => {
+          if (same()) turn.saved();
+          return true;
+        },
         (err: unknown) => {
-          if (!here.current && same()) {
+          if (same() && turn.refused() && !here.current) {
             store.set(profileAvatarStatusAtom, `not saved: ${messageOf(err)}`);
             tellIfTabGone('picture', profileAvatarStatusAtom);
           }

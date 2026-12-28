@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 
+import './fetch-xhr.ts';
 import { body, createElement, find, mount, nothing, page, press, wait } from './fake-dialog.ts';
 
 const text = (status: number, data: unknown) => new Response(JSON.stringify(data), { status });
@@ -21,7 +22,10 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (init?.method === 'PUT' || init?.method === 'POST') {
     sent.push(path);
     if (silent) await new Promise((_, stop) => init.signal?.addEventListener('abort', () => stop(init.signal!.reason)));
-    await new Promise<void>((done) => held.push(done));
+    await new Promise<void>((done, stop) => {
+      held.push(done);
+      init.signal?.addEventListener('abort', () => stop(init.signal!.reason));
+    });
     return failure();
   }
   if (path === '/api/me') return text(200, me);
@@ -40,6 +44,7 @@ const { MemoryRouter } = await import('react-router-dom');
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs, presenceChoiceAtom } = await import('../src/infra/atoms/presence-atoms.ts');
+const { cropRequestAtom } = await import('../src/infra/atoms/crop-atoms.ts');
 const { ProfileTab } = await import('../src/shared-components/user-modal/ProfileTab.tsx');
 const { MyPicture } = await import('../src/app/profile/ProfileHeader.tsx');
 const { WindowKeeper } = await import('../src/shared-components/WindowKeeper.tsx');
@@ -70,7 +75,7 @@ const words = (node: unknown): string => {
   const { children } = ((node as { props?: { children?: unknown } })?.props ?? {}) as { children?: unknown };
   return [children].flat(9).map((one) => (typeof one === 'string' ? one : one ? words(one) : '')).join('');
 };
-const notices = () => all().filter((node) => node.nodeName === 'DIALOG' && node.open && String(node.props.id).endsWith('-dialog') && node.props.id !== 'avatar-dialog').map((node) => {
+const notices = () => all().filter((node) => node.nodeName === 'DIALOG' && node.open && /-(dialog|error)$/.test(String(node.props.id)) && node.props.id !== 'avatar-dialog').map((node) => {
   const id = String(node.props.id);
   return [words(find(`${id}-title`)), words(find(`${id}-message`))].filter(Boolean).join(': ');
 });
@@ -239,3 +244,225 @@ for (const [where, stays] of [['the profile page is left', false], ['the profile
     const told = all().filter((node) => node.nodeName === 'DIALOG' && node.open).map((node) => node.props.id);
     assert.deepEqual(told, [stays ? 'profile-status-error' : 'presence-refused-dialog']);
   });
+
+const REFUSALS = {
+  'an answer': { why: 'down for a moment', end: async () => answer(1) },
+  'the connection cut': {
+    why: 'could not reach the server',
+    end: async () => {
+      failure = () => {
+        throw new TypeError('Failed to fetch');
+      };
+      await answer(1);
+    }
+  },
+  'the time limit': {
+    why: 'no answer',
+    end: async () => {
+      held.shift();
+      limits.splice(0, 1)[0]!.end();
+      await wait(300);
+    }
+  }
+};
+const ACCEPTED: Record<string, unknown> = {
+  links: { name: 'ann', socials: LINKS },
+  username: { id: 'id-1', name: 'annie', renamed_at: '2026-12-01T00:00:00Z' },
+  picture: { avatar: null, custom_avatar: 5 }
+};
+const saveIt = async (data: unknown) => {
+  failure = () => text(200, data);
+  limits.shift();
+  await answer(1);
+  failure = () => text(503, { error: 'down for a moment' });
+};
+const laterFirst = () => {
+  held.reverse();
+  limits.reverse();
+};
+const tellings = async () => {
+  const told = notices();
+  for (const node of all().filter((one) => one.nodeName === 'DIALOG' && one.open && String(one.props.id) !== 'avatar-dialog')) await press(`${node.props.id}-ok`);
+  assert.deepEqual(notices(), []);
+  return told;
+};
+
+for (const [kind, { why, end }] of Object.entries(REFUSALS))
+  for (const tab of [true, false]) {
+    const said = [`${tab ? '' : 'presence '}not saved: ${why}`];
+    const twoPicks = async () => {
+      await open();
+      sent.length = 0;
+      limits = [];
+      await change('presence-dnd');
+      await change('presence-invisible');
+      assert.deepEqual([sent.length, limits.length], [2, 2]);
+      if (!tab) await draw(false);
+    };
+    const later = { status: 'invisible', presence: 'offline' };
+    const where = `settings ${tab ? 'open' : 'closed'}, two quick picks of the presence, refused by ${kind}`;
+
+    test(`${where}: the first refused, then the second saved, nothing is told`, async () => {
+      await twoPicks();
+      await end();
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
+      await saveIt(later);
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
+    });
+
+    test(`${where}: the second saved, then the first refused, nothing is told`, async () => {
+      await twoPicks();
+      laterFirst();
+      await saveIt(later);
+      await end();
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], 'invisible']);
+    });
+
+    test(`${where}: both refused, told once`, async () => {
+      for (const turned of [false, true]) {
+        await twoPicks();
+        if (turned) laterFirst();
+        await end();
+        const first = await tellings();
+        await end();
+        assert.deepEqual([...first, ...(await tellings()), store.get(presenceChoiceAtom)], [...said, 'online']);
+        await stage!.drop();
+      }
+      stage = null;
+    });
+
+    test(`${where}: the first saved, then the second refused, told once`, async () => {
+      await twoPicks();
+      await saveIt({ status: 'dnd', presence: 'dnd' });
+      await end();
+      assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [said, 'dnd']);
+    });
+  }
+
+for (const [save, start] of Object.entries(SAVES)) {
+  test(`${save}: a notice that is up goes once a later save goes through, and not before`, async () => {
+    await open();
+    await start();
+    await draw(false);
+    await answer();
+    await draw(true);
+    await wait(200);
+    await start();
+    assert.deepEqual([sent.length, notices()], [2, [`${save} not saved: down for a moment`]]);
+    await saveIt(ACCEPTED[save] ?? { status: 'dnd', presence: 'dnd' });
+    assert.deepEqual(notices(), []);
+  });
+
+  test(`${save}: a later refusal takes the place of the notice that is up`, async () => {
+    await open();
+    await start();
+    await draw(false);
+    await answer();
+    await draw(true);
+    await wait(200);
+    await start();
+    await answer();
+    assert.equal(notices().length, 1);
+  });
+}
+
+const UPLOAD = async () => {
+  await click('profile-avatar-open');
+  (at('avatar-dialog-file').props.onChange as (e: unknown) => void)({ target: { files: [new Blob(['x'], { type: 'image/jpeg' })], value: '' } });
+  await wait(50);
+  store.get(cropRequestAtom)!.resolve(new Blob(['x'], { type: 'image/jpeg' }));
+  await wait(50);
+  await click('avatar-dialog-save');
+};
+for (const [what, save, start] of [
+  ['links', 'links', SAVES.links],
+  ['a pick of the picture', 'picture', SAVES.picture],
+  ['an upload of the picture', 'picture', UPLOAD]
+] as const)
+  test(`${what} refused after a newer save went through: nothing is told`, async () => {
+    for (const older of [true, false]) {
+      await open();
+      await start();
+      await draw(false);
+      await draw(true);
+      await wait(200);
+      await SAVES[save]();
+      await draw(false);
+      assert.deepEqual([sent.length, held.length], [2, 2]);
+      if (older) await answer(1);
+      else held.reverse();
+      assert.deepEqual(notices(), []);
+      await saveIt(ACCEPTED[save]);
+      await answer();
+      assert.deepEqual(notices(), []);
+      sent.length = 0;
+      await stage!.drop();
+    }
+    stage = null;
+  });
+
+test('a second rename waits for the answer of the first', async () => {
+  await open();
+  await SAVES.username();
+  await draw(false);
+  await draw(true);
+  await wait(200);
+  await SAVES.username();
+  assert.equal(sent.length, 1);
+  await answer();
+});
+
+test('two picks on the profile page, the second refused and closed, then the first: told once', async () => {
+  for (const saved of [false, true]) {
+    await open();
+    await draw(false);
+    await stage!.draw(createElement(MemoryRouter, null, createElement(WindowKeeper, null, createElement(MyPicture, { name: 'ann', avatar: null })), createElement(ProfileNotices)));
+    for (const choice of ['dnd', 'invisible']) {
+      await click('profile-picture');
+      await click(`profile-status-${choice}`);
+    }
+    assert.equal(sent.length, 2);
+    laterFirst();
+    await answer(1);
+    assert.deepEqual(await tellings(), ['not saved: down for a moment']);
+    if (saved) await saveIt({ status: 'dnd', presence: 'dnd' });
+    else await answer();
+    assert.deepEqual([await tellings(), store.get(presenceChoiceAtom)], [[], saved ? 'dnd' : 'online']);
+    sent.length = 0;
+    await stage!.drop();
+  }
+  stage = null;
+});
+
+test('a notice on the profile page goes once a later pick in settings is saved', async () => {
+  await open();
+  const both = (tab: boolean) =>
+    stage!.draw(createElement(MemoryRouter, null, createElement(WindowKeeper, null, createElement(MyPicture, { name: 'ann', avatar: null })), tab && createElement(ProfileTab), createElement(ProfileNotices)));
+  await both(false);
+  await click('profile-picture');
+  await click('profile-status-dnd');
+  await answer();
+  const up = () => all().filter((node) => node.nodeName === 'DIALOG' && node.open).map((node) => node.props.id);
+  assert.deepEqual(up(), ['profile-status-error']);
+  await both(true);
+  assert.deepEqual(up(), ['profile-status-error']);
+  await change('presence-invisible');
+  await saveIt({ status: 'invisible', presence: 'offline' });
+  assert.deepEqual(up(), []);
+});
+
+test('the bio: newer words go out after the answer, and once they are saved the notice of the older ones goes', async () => {
+  await open();
+  const type = async (value: string) => {
+    await change('profile-bio', value);
+    (at('profile-bio').props.onBlur as () => void)();
+    await wait(50);
+  };
+  await type('one');
+  await type('two');
+  assert.equal(sent.length, 1);
+  await answer(1);
+  assert.deepEqual([sent.length, notices()], [2, ['not saved: down for a moment']]);
+  await saveIt({ name: 'ann', bio: 'two' });
+  assert.deepEqual(notices(), []);
+});
