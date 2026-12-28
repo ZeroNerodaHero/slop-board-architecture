@@ -22,6 +22,12 @@ const kept = new Map<string, string>()
 type Disk = Map<string, Map<string, unknown>>
 let disk: Disk = new Map()
 let holdPeer: Promise<void> | null = null
+let peersFull = false
+const refusedPut = (tx: { onerror?: (() => void) | null; error?: unknown }) => {
+  tx.error = new Error('full')
+  setImmediate(() => tx.onerror?.())
+  return {}
+}
 const answer = <T>(result: T, tx?: { oncomplete?: (() => void) | null }, wait: Promise<void> | null = null) => {
   const request = { result, onsuccess: null as (() => void) | null, onerror: null }
   setImmediate(async () => {
@@ -39,11 +45,11 @@ const databaseOn = (disk: Disk) => ({
   createObjectStore: (name: string) => void disk.set(name, new Map()),
   close: () => undefined,
   transaction: () => {
-    const tx = { oncomplete: null as (() => void) | null, objectStore: (name: string) => {
+    const tx = { oncomplete: null as (() => void) | null, onerror: null as (() => void) | null, objectStore: (name: string) => {
       const rows = disk.get(name)!
       return {
         get: (key: string) => answer(rows.get(key), tx, name === 'peers' ? holdPeer : null),
-        put: (value: unknown, key: string) => answer(void rows.set(key, value), tx),
+        put: (value: unknown, key: string) => (name === 'peers' && peersFull ? refusedPut(tx) : answer(void rows.set(key, value), tx)),
         delete: (key: string) => answer(void rows.delete(key), tx),
         clear: () => answer(rows.clear(), tx),
         getAll: ({ lo, hi }: { lo: string; hi: string }) => answer([...rows].filter(([key]) => key >= lo && key <= hi).sort().map(([, row]) => row), tx)
@@ -241,6 +247,7 @@ beforeEach(async () => {
   failing = null
   hold = null
   holdPeer = null
+  peersFull = false
   answers = null
   calls = []
   sentFor = []
@@ -1340,3 +1347,113 @@ for (const [what, start, press] of [
     await press(tab)
     assert.deepEqual([onScreen, drawnTo], [[true], [7]])
   })
+
+test('a message goes out sealed when their key cannot be stored', async () => {
+  peersFull = true
+  const tab = await shielded()
+  assert.equal(await tab.send(), null)
+  assert.equal(await tab.send(), null)
+  assert.deepEqual([sentFor, tab.words(), tab.thread()?.keysChanged], [[OLD_BEN.wire.kid, OLD_BEN.wire.kid], undefined, undefined])
+  assert.equal(disk.get('peers')!.size, 0)
+})
+
+for (const known of [false, true])
+  test(`a changed key that cannot be stored is told once${known ? ', also against one stored before' : ''}`, async () => {
+    peersFull = !known
+    const tab = await shielded()
+    peersFull = true
+    assert.equal(await tab.send(), null)
+    await newKey(tab)
+    await until(() => !!tab.thread()?.keysChanged, 'the words never came')
+    tab.dms.seenKeysChanged('ben')
+    const next = person('ben', BEN.id).wire
+    answers = (path) => (path === '/api/dm/ben' ? Response.json({ error: 'keys changed', keys: { me: ANN.wire, them: next } }, { status: 409 }) : null)
+    assert.equal(await tab.send(), TAP_AGAIN)
+    answers = null
+    assert.equal(tab.thread()?.keysChanged, true)
+    assert.equal(await tab.send(), null)
+    assert.equal(await tab.send(), null)
+    assert.deepEqual(sentFor, [OLD_BEN.wire.kid, next.kid, next.kid])
+    if (known) assert.ok(pinIs(OLD_BEN.wire))
+  })
+
+test('a message pressed before a changed key that cannot be stored was told waits for another press', async () => {
+  peersFull = true
+  const tab = await shielded()
+  tab.store.set(tab.dms.dmThreadsAtom, {})
+  bensKey = BEN.wire
+  const loading = tab.dms.loadThread('ben')
+  assert.equal(await tab.send(), TAP_AGAIN)
+  await loading
+  assert.deepEqual([sentFor, tab.thread()?.keysChanged], [[], true])
+  assert.equal(await tab.send(), null)
+  assert.deepEqual(sentFor, [BEN.wire.kid])
+})
+
+test('a key stored on an earlier visit is told as changed on every visit that cannot store the new one', async () => {
+  await shielded()
+  peersFull = true
+  bensKey = BEN.wire
+  for (let visit = 0; visit < 2; visit++) {
+    const tab = await open()
+    assert.equal(tab.thread()?.keysChanged, true)
+    assert.ok(pinIs(OLD_BEN.wire))
+  }
+})
+
+test('a key held for the visit is stored as soon as it can be, and a later visit compares with it', async () => {
+  peersFull = true
+  const tab = await shielded()
+  assert.equal(await tab.send(), null)
+  peersFull = false
+  assert.equal(await tab.send(), null)
+  assert.ok(pinIs(OLD_BEN.wire))
+  bensKey = BEN.wire
+  const later = await open()
+  assert.equal(later.thread()?.keysChanged, true)
+})
+
+test('an accept and a turn on work when their key cannot be stored', async () => {
+  peersFull = true
+  const tab = await askedAfterOpening()
+  assert.equal(await tab.dms.acceptShield('ben'), true)
+  assert.deepEqual([did(ACCEPT), on, tab.words()], [1, true, undefined])
+  asked = true
+  assert.equal(await tab.dms.toggleShield('ben', true), 'ok')
+})
+
+test('an accept with a changed key that cannot be stored stops first', async () => {
+  const tab = await askedAfterOpening()
+  disk.get('peers')!.set(BEN.id, pinned(OLD_BEN.wire))
+  peersFull = true
+  assert.equal(await tab.dms.acceptShield('ben'), false)
+  assert.deepEqual([did(ACCEPT), on, tab.thread()?.keysChanged, tab.words()], [0, false, true, CHECK_CODE])
+  assert.equal(await tab.dms.acceptShield('ben'), true)
+})
+
+for (const [how, leave] of [
+  ['a lock', (tab: Tab) => tab.shield.lockShield()],
+  ['a log out', (tab: Tab) => tab.auth.logout()],
+  ['another account', (tab: Tab) => catComesIn(tab, null)]
+] as const)
+  for (const late of [false, true])
+    test(`${how} empties the keys held for the visit${late ? ', also one still being checked' : ''}`, async () => {
+      peersFull = true
+      const tab = await shielded()
+      const { pinPeer } = await tab.src<typeof import('../src/infra/shield/dm-store.ts')>('shield/dm-store.ts')
+      const { fromWire } = await import('../src/infra/shield/keys.ts')
+      const [old, now] = [fromWire(OLD_BEN.wire)!, fromWire(BEN.wire)!]
+      assert.equal((await pinPeer(old)).pin, 'same')
+      assert.equal((await pinPeer(now)).pin, 'changed')
+      const other = fromWire(CAT.wire)!
+      const go = slowCheck()
+      const checking = late ? pinPeer(other) : null
+      await settle()
+      if (!late) go()
+      await leave(tab)
+      go()
+      await checking
+      await settle()
+      assert.equal((await pinPeer(old)).pin, 'first')
+      assert.equal((await pinPeer({ ...other, kid: old.kid })).pin, 'first')
+    })
