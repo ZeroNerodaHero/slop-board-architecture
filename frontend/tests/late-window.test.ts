@@ -155,8 +155,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
-  if (init?.method === 'PUT' && /\/channels\/\w+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
-  if (init?.method === 'PUT' && /\/channels\/\w+\/roles$/.test(ask)) {
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
     const { roles, uid } = JSON.parse(String(init.body))
     seers.push(roles)
     meantFor = uid
