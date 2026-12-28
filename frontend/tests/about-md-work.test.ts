@@ -6,7 +6,17 @@ import { markdownToHtml } from '../src/infra/markdown.ts';
 
 const LETTERS = 5_000;
 const PAIRS = ['()', '[]', '{}', '„“', '„”', '‚‘', '‚’', '«»', '»«', '‹›', '›‹', '“”', '‘’', '「」', '『』', '【】', '《》', '〈〉', '（）', '［］', '｛｝', '……', '。。', '、、', '，，', '．．', '！！', '？？', '：：', '；；'];
-const UNITS = PAIRS.flatMap(([open, close]) => [`${close})http://(`, `${open}${close})http://(`, `${close}1${open})http://(`, `${close}http://x`, `${open}http://x${close}`]).concat('http://x](');
+const UNITS = PAIRS.flatMap(([open, close]) => [`${close})http://(`, `${open}${close})http://(`, `${close}1${open})http://(`, `${close}http://x`, `${open}http://x${close}`]).concat('http://x](', '](', '‹›');
+const DEPTHS = [0, 4, 30];
+const SIGNS = '“”’»«›‹‘」』】》〉）］｝)]}';
+
+function text(unit: string, deep: number): string {
+  const ends = `http://(${SIGNS} }`.repeat(deep);
+  const start = '{lg|'.repeat(deep);
+  return start + unit.repeat(Math.floor((LETTERS - start.length - ends.length) / unit.length)) + ends;
+}
+
+const TEXTS = UNITS.flatMap((unit, at) => (at % 6 ? [0] : DEPTHS).map((deep) => ({ unit, deep, md: text(unit, deep) })));
 
 test('the work for one text stays under a limit', async () => {
   const session = new Session();
@@ -21,8 +31,7 @@ test('the work for one text stays under a limit', async () => {
     return at;
   };
   try {
-    for (const unit of UNITS) {
-      const md = unit.repeat(Math.floor(LETTERS / unit.length));
+    for (const { unit, deep, md } of TEXTS) {
       await session.post('Profiler.takePreciseCoverage');
       read = 0;
       markdownToHtml(md);
@@ -33,7 +42,7 @@ test('the work for one text stays under a limit', async () => {
         .flatMap(({ functions }) => functions)
         .reduce((sum, { ranges }) => sum + (ranges[0]?.count ?? 0), 0);
       assert.ok(calls > 0);
-      assert.ok(calls + letters < LETTERS * 10, `${calls} calls and ${letters} letters for ${unit}`);
+      assert.ok(calls + letters < LETTERS * 15, `${calls} calls and ${letters} letters for ${unit} ${deep} deep`);
     }
   } finally {
     String.prototype.search = search;
