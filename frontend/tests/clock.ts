@@ -4,6 +4,12 @@ const TICK_MS = 10
 
 export const startClock = () => mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() })
 
+export function dropTimers() {
+  const now = Date.now()
+  mock.timers.reset()
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now })
+}
+
 export async function pass(ms: number) {
   for (let left = ms; left > 0; left -= TICK_MS) {
     mock.timers.tick(Math.min(TICK_MS, left))
