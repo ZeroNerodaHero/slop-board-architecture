@@ -41,10 +41,35 @@ jobs:
       digest_voice: ${{ steps.images.outputs.voice }}
     steps:
       - &checkout
+        id: checkout
+        timeout-minutes: 1
+        continue-on-error: true
         uses: actions/checkout@v4
-        with:
+        with: &whole_history
           fetch-depth: 0
           filter: blob:none
+
+      - &stop_checkout
+        name: stop what is left of a hung checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: |
+          for _ in 1 2 3; do
+            for dir in /proc/[0-9]*; do
+              case "$(cat "$dir/comm" 2>/dev/null || true)" in git*) ;; *) continue ;; esac
+              if [ "$dir/cwd" -ef "$GITHUB_WORKSPACE" ]; then kill -9 "${dir#/proc/}" || true; fi
+            done
+            sleep 1
+          done
+
+      - &checkout_again
+        name: try the checkout again
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 8
+        uses: actions/checkout@v4
+        with: *whole_history
 
       - &login
         name: log in to the registry
@@ -241,6 +266,8 @@ jobs:
       pages: ${{ steps.pages.outputs.digest }}
     steps:
       - *checkout
+      - *stop_checkout
+      - *checkout_again
       - *login
       - *meta
 
@@ -325,6 +352,8 @@ jobs:
       version: ${{ steps.publish.outputs.version }}
     steps:
       - *checkout
+      - *stop_checkout
+      - *checkout_again
 
       - name: refuse an old commit
         run: |

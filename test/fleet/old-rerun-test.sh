@@ -25,7 +25,7 @@ ruby -ryaml -e '
   dir = ARGV[1]
   steps = job["steps"]
   last = steps.index { |s| s["id"] == "publish" } or abort "no publish step"
-  steps[0..last].each_with_index { |s, i| File.write("#{dir}/#{format("%02d", i)}.sh", s["run"]) if s["run"] }
+  steps[0..last].each_with_index { |s, i| File.write("#{dir}/#{format("%02d", i)}.sh", s["run"]) if s["run"] && !s["if"] }
   checkout = steps.find { |s| s["uses"].to_s.start_with?("actions/checkout@") } or abort "no checkout"
   File.write("#{dir}/depth", checkout.dig("with", "fetch-depth") || 1)
   File.write("#{dir}/filter", checkout.dig("with", "filter") || "")
