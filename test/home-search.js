@@ -101,6 +101,7 @@ async function open(browser, me, { width = 390, height = 760, scheme = 'dark', m
 
 const OPENER = '#home-search-open';
 const FIELD = '#home-search';
+const REFUSED = '#friends-note';
 const visit = async (page, path = '/') => {
   await page.goto(BASE + path);
   await page.locator('#home-tab-1').waitFor();
@@ -717,10 +718,36 @@ const TESTS = {
     expect(page.server.posts.join(' ') === '/api/users/apple3/follow /api/users/apple1/unfollow /api/users/apple2/follow', `sent ${page.server.posts}`);
     expect(!/follow/i.test((await seen(page)).text), 'the word follow is shown');
     page.server.refuses = 'too many changes. wait an hour';
-    await tap(4);
-    await page.locator('dialog:modal').waitFor();
-    expect((await page.locator('dialog:modal').count()) === 1 && (await page.locator('dialog:modal').textContent()).includes('wait an hour'), 'the refusal is not shown once');
-    expect((await seen(page)).states === 'friends none friends sent none', 'a refused press changed the state');
+    const last = page.locator('[data-found=people] li').nth(4).locator('button');
+    const ways = {
+      'a tap': () => last.tap(),
+      'a press that leaves the cursor in the field': async () => {
+        await page.locator(FIELD).focus();
+        await last.evaluate((button) => button.click());
+      }
+    };
+    for (const [how, press] of Object.entries(ways)) {
+      const { length } = page.server.posts;
+      await press();
+      await page.locator(REFUSED).waitFor();
+      await wait(300);
+      const told = await page.evaluate((refused) => {
+        const inFront = (el) => {
+          const { left, top, right, bottom } = el.getBoundingClientRect();
+          const corners = [[left + 1, top + 1], [right - 1, top + 1], [left + 1, bottom - 1], [right - 1, bottom - 1], [(left + right) / 2, (top + bottom) / 2]];
+          return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight && corners.every(([x, y]) => document.elementFromPoint(x, y)?.closest(refused));
+        };
+        const open = [...document.querySelectorAll('dialog[open]')];
+        return { ids: open.map((one) => `#${one.id}`).join(), words: open[0].querySelector('p').textContent, whole: inFront(open[0].querySelector('p')) && inFront(open[0].querySelector(`${refused}-ok`)) };
+      }, REFUSED);
+      expect(told.ids === REFUSED && told.words === page.server.refuses && told.whole, `${how}: the refusal is not shown once and whole: ${JSON.stringify(told)}`);
+      await page.locator(`${REFUSED}-ok`).tap();
+      await page.locator('dialog[open]').waitFor({ state: 'detached' });
+      await wait(600);
+      expect((await page.locator('dialog[open]').count()) === 0, `${how}: the refusal came again`);
+      expect(page.server.posts.slice(length).join(' ') === '/api/users/apple4/follow', `${how} sent ${page.server.posts.slice(length)}`);
+      expect((await seen(page)).states === 'friends none friends sent none', `${how}: a refused press changed the state`);
+    }
   },
   'two quick taps on add friend add once, and a later tap takes it back': async (open) => {
     const page = await open('ann');
