@@ -339,7 +339,7 @@ function Tab({ dm, selected, reachable, side, bare, onKey }: TabProps) {
           </span>
         )}
       </button>
-      <Tooltip content="close this chat">
+      <Tooltip content="close chat">
         <button
           id={`friend-chat-remove-${dm.name}`}
           type="button"

@@ -2092,7 +2092,7 @@
       "date": "2026-10-27",
       "how": [
         "Drag it to move, and drag an edge to resize. It opens in the same place next time.",
-        "Open chats are faces in a row, with new chat and close this chat.",
+        "Open chats are faces in a row, with new chat and close chat.",
         "Click it and it comes in front of other windows.",
         "Older messages load as you scroll up, and by themselves in a very tall window. If they do not load, try again loads them in place."
       ],
@@ -3213,7 +3213,7 @@
       "pr": 349,
       "how": [
         "Move the box, drag its corners, or zoom with the slider, the wheel or two fingers, up to 4 times.",
-        "There are buttons to turn it a quarter, reset it, pick another picture, cancel or use it.",
+        "There are buttons to turn it a quarter, reset it, pick another picture, cancel or use.",
         "The arrow keys move the box too.",
         "Leaving the page closes it, and no picture is changed."
       ],

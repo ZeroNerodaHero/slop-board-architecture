@@ -477,12 +477,12 @@ function CropBox({ request }: { request: CropRequest }) {
               <RiCloseLine aria-hidden size={18} />
             </Button>
           </Tooltip>
-          <Tooltip content={named ? 'save' : 'use it'}>
+          <Tooltip content={named ? 'save' : 'use'}>
             <Button
               id="crop-use"
               variant="primary"
               size="sm"
-              aria-label={named ? (busy ? 'saving' : 'save') : busy ? 'cutting' : 'use it'}
+              aria-label={named ? (busy ? 'saving' : 'save') : busy ? 'cutting' : 'use'}
               disabled={!loaded || !rect || busy}
               onClick={() => void use()}
               className={FOOT_BUTTON}

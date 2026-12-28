@@ -1542,8 +1542,15 @@ function ChannelDialog({
           <button type="button" className="text-sm text-textTertiary" onClick={close}>
             cancel
           </button>
-          <Button ref={submitRef} id={`${id}-submit`} type="submit" variant="primary" className="px-4 py-2" disabled={!ok || sending}>
-            {editing ? (sending ? 'saving…' : 'save') : sending ? 'adding…' : 'add it'}
+          <Button
+            ref={submitRef}
+            id={`${id}-submit`}
+            type="submit"
+            variant="primary"
+            className="relative px-4 py-2 before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']"
+            disabled={!ok || sending}
+          >
+            {editing ? (sending ? 'saving…' : 'save') : sending ? 'adding…' : 'add'}
           </Button>
         </div>
       </form>
