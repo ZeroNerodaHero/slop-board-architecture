@@ -512,13 +512,13 @@ test('a closing sign between an address and a word with a look is not in the lin
         }
 });
 
-test('a look ends an address where a space would', () => {
-  const linked = (words: string) => /<a href="[^"]*">([^<]*)<\/a>/.exec(inline(line(words)))?.[1];
+test('a look ends an address where a space would, but not behind a slash', () => {
+  const linked = (words: string) => /<a href="[^"]*">(.*?)<\/a>/.exec(inline(line(words)))?.[1]?.replace(/<[^>]*>/g, '');
   for (const site of ['https://x.example/ab', 'https://x.example/ab/', 'https://x.example/a(b', 'https://x.example/ab\\', 'https://x.example/q?a=1'])
     for (const signs of ['', '.', ',', ';', ':', '!', '?', ')', "'", '_', '*', '~', '-', '/', ']', '\u201d', '?!', ')).'])
       for (const before of ['', '(', '(see ']) {
         const typed = `${before}${site}${signs}`;
-        for (const tag of ['strong', 'em', 's', 'u']) assert.equal(linked(`${typed}<${tag}>Next</${tag}>`), linked(`${typed} next`), `${typed} ${tag}`);
+        for (const tag of ['strong', 'em', 's', 'u']) assert.equal(linked(`${typed}<${tag}>Next</${tag}>`), linked(typed.endsWith('/') && tag !== 'u' ? `${typed}Next` : `${typed} next`), `${typed} ${tag}`);
       }
 });
 

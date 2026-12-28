@@ -2584,6 +2584,30 @@ for (const [what, md, act, box, want, html] of [
   ]);
 
 const SONGS = 'https://x.example/songs';
+for (const phone of [false, true])
+  for (const [look, key, open, close, mark, end] of [
+    ['bold', 'ControlOrMeta+b', '<strong>', '</strong>', '**', '**'],
+    ['bigger', 'ControlOrMeta+Shift+Period', '<span data-size="lg">', '</span>', '{lg|', '}']
+  ])
+    for (const [text, behind] of [
+      [SONGS, ''],
+      [`${SONGS}/new end`, '/new']
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: songs made ${look} in a fresh ${text} stays in the link`,
+        async (browser, user) => {
+          const site = 'https://x.example/';
+          const rest = text.slice(SONGS.length + behind.length);
+          const page = await edit(browser, user, phone, 'see', async (box) => {
+            await box.caret('see');
+            await box.page.keyboard.type(` ${text}`, { delay: 25 });
+            await box.caret('songs');
+            await presses(box.page, ...Array(5).fill('Shift+ArrowLeft'), key);
+            return `see [${site}${mark}songs${end}${behind}](${SONGS}${behind})${rest}`;
+          });
+          expect(page === `<p>see <a href="${SONGS}${behind}">${site}${open}songs${close}${behind}</a>${rest}</p>`, `the page has ${page}`);
+        }
+      ]);
 const pickBack = (count) => Array(count).fill('Shift+ArrowLeft');
 const linkTo = (address, words = address) => `<a href="${address}">${words}</a>`;
 for (const phone of [false, true])

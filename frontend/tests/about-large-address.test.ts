@@ -94,13 +94,13 @@ test('a large full stop behind an address stays out of the link', () => {
       }
 });
 
-test('a size ends an address where a space would', () => {
-  const linked = (html: string) => /<a href="[^"]*">([^<]*)<\/a>/.exec(markdownToHtml(htmlToMarkdown(html)))?.[1];
+test('a size ends an address where a space would, but not behind a slash', () => {
+  const linked = (html: string) => /<a href="[^"]*">(.*?)<\/a>/.exec(markdownToHtml(htmlToMarkdown(html)))?.[1]?.replace(/<[^>]*>/g, '');
   for (const address of [`${site}ab`, `${site}ab/`, `${site}a(b`, `${site}q?a=1`, 'https://x.example'])
     for (const signs of ['', '.', ',', ':', '?', ')', "'", '-', '/', ']', '”', '?!', ')).'])
       for (const before of ['', '(', '(see ', '“']) {
         const typed = `${before}${address}${signs}`;
-        for (const size of sizes) assert.equal(linked(`<p>${typed}${sizedAs(size, 'Next')}</p>`), linked(`<p>${typed} next</p>`), typed);
+        for (const size of sizes) assert.equal(linked(`<p>${typed}${sizedAs(size, 'Next')}</p>`), linked(typed.endsWith('/') ? `<p>${typed}Next</p>` : `<p>${typed} next</p>`), typed);
       }
 });
 
