@@ -290,6 +290,9 @@ async function landsOn(page, n, press) {
   await comeToRest(page);
   const start = Date.now();
   await press();
+  return reaches(page, n, start);
+}
+async function reaches(page, n, start) {
   const there = atLine(page, n);
   while (!(await there())) {
     expect(Date.now() - start < LAND_MS, `line ${await firstSeen(page)} is on screen, not ${n}, ${LAND_MS / 1000} s after the jump`);
@@ -860,6 +863,43 @@ const CASES = {
         took.push(await jumpsTo(page, how, 205));
       }
     return `landed after ${took.join(', ')} ms`;
+  },
+  'a jump right after an older page landed keeps its line in the chat': async ({ page, net }) => {
+    const held = () => page.evaluate(async (name) => (await import('/src/infra/store.ts')).store.get((await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).linesAtom).length, NAME);
+    expect(await wheelUntil(page, async () => (await held()) >= 200), 'the chat never held 200 lines');
+    await comeToRest(page);
+    let open;
+    net.gate = new Promise((done) => (open = done));
+    const asked = net.older.length;
+    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+    await comeToRest(page);
+    const had = await held();
+    const wanted = 230;
+    const jumped = page.evaluate(
+      async ([name, id]) => {
+        const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+        const { store } = await import('/src/infra/store.ts');
+        const had = store.get(room.linesAtom).length;
+        await new Promise((done) => {
+          const off = store.sub(room.linesAtom, () => {
+            if (store.get(room.linesAtom).length <= had) return;
+            off();
+            setTimeout(done, 90);
+          });
+          window.readyToJump = true;
+        });
+        const jump = room.jumpToReply(id);
+        const busy = performance.now() + 30;
+        while (performance.now() < busy);
+        await jump;
+      },
+      [NAME, lineOf(wanted).id]
+    );
+    await page.waitForFunction(() => window.readyToJump);
+    open();
+    await jumped;
+    const took = await reaches(page, wanted, Date.now());
+    return `${had} lines held, landed after ${took} ms`;
   },
   'a link preview above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
