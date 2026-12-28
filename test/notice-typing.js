@@ -1315,13 +1315,13 @@ const waitingPickLeft = async (at) => {
 const TWICE = {
   links: {
     url: '**/api/users/ann/socials',
-    save: async (at) => {
+    save: async (at, count) => {
       await openProfile(at);
       await at.press('#socials-edit');
       if (!(await at.tab.locator('#socials-url-0').count())) await at.press('#socials-add-github');
       await at.press('#socials-url-0');
       await at.tab.keyboard.press('ControlOrMeta+a');
-      await at.tab.keyboard.type('github.com/ann');
+      await at.tab.keyboard.type(`github.com/ann${count}`);
       await at.press('#socials-save');
     },
     takes: ({ route, sent }) => json(route, { name: 'ann', socials: sent }, 200)
@@ -1350,7 +1350,7 @@ const olderRefused = (what) => async (at) => {
   });
   const oneByOne = what === 'links';
   for (const count of [1, 2]) {
-    await save(at);
+    await save(at, count);
     if (count === 1 || !oneByOne) await until(() => saves.length === count, `save ${count} is out`);
     await shutsSettings(at);
   }

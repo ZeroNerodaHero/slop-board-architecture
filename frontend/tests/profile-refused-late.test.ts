@@ -92,13 +92,14 @@ afterEach(async () => {
   failure = () => text(503, { error: 'down for a moment' });
 });
 
+const saveLinks = async (url: string) => {
+  await click('socials-edit');
+  if (!at('socials-url-0')) await click('socials-add-github');
+  await change('socials-url-0', url);
+  await click('socials-save');
+};
 const SAVES = {
-  links: async () => {
-    await click('socials-edit');
-    if (!at('socials-url-0')) await click('socials-add-github');
-    await change('socials-url-0', 'github.com/ann');
-    await click('socials-save');
-  },
+  links: () => saveLinks('github.com/ann'),
   username: async () => {
     await change('profile-new-name', 'annie');
     const form = all().find((node) => node.nodeName === 'FORM')!;
@@ -380,7 +381,7 @@ for (const [what, save, start] of [
       await draw(false);
       await draw(true);
       await wait(200);
-      await SAVES[save]();
+      await (save === 'links' ? saveLinks('github.com/annie') : SAVES[save]());
       await draw(false);
       assert.deepEqual([sent.length, held.length], [out, out]);
       if (older) await answer(1);

@@ -298,6 +298,22 @@ for (const closed of [false, true])
       assert.deepEqual([listed(), notices(), sent.length], [[shown], [], 2]);
     });
 
+for (const last of [false, true])
+  test(`letters typed after the correction was saved stay, not sent, the correction ${last ? 'refused' : 'saved'}`, async () => {
+    await open();
+    await saveLinks('on');
+    await again('one');
+    await change('socials-label-0', 'one and more');
+    await answer();
+    assert.equal(typed(), 'one and more');
+    await answer(last);
+    assert.deepEqual([sent, typed(), notices().length], [['on', 'one'], 'one and more', last ? 1 : 0]);
+    if (last) await press('socials-status-dialog-ok');
+    await click('socials-save');
+    await answer();
+    assert.deepEqual([sent.at(-1), listed(), !!at('socials-editor')], ['one and more', ['one and more'], false]);
+  });
+
 for (const closed of [false, true])
   test(`three saves of the links, settings ${closed ? 'closed' : 'open'}: the one in the middle is never sent`, async () => {
     await open();
@@ -365,7 +381,7 @@ test('a correction that waits is not sent, told or shown to the next account, an
     await saveLinks('on');
     assert.deepEqual(sent, ['on']);
     await answer(refused);
-    assert.deepEqual([sent, notices()], [['on', 'on'], []]);
+    assert.deepEqual([sent, notices(), puts.at(-1)], [['on', 'on'], [], '/api/users/bob/socials']);
     await answer();
     assert.deepEqual([listed(), notices(), held.length], [['on'], [], 0]);
     await stage!.drop();
