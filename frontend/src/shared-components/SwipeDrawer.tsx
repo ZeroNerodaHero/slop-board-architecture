@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { drawDrawer } from '@/infra/drawers';
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -166,6 +167,10 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
   }, [side]);
 
   const shown = open || sliding;
+  useLayoutEffect(() => {
+    if (shown && root.current) return drawDrawer(root.current);
+  }, [shown]);
+
   const fraction = drag ?? (open ? 1 : 0);
   const offset = (side === 'left' ? fraction - 1 : 1 - fraction) * 100;
 

@@ -54,7 +54,7 @@ function layer(el: Element): number {
 
 const blocksPage = (cover: Element) => cover.closest('dialog:modal, [data-notice-room][popover]') !== null;
 
-function above(cover: Element, lines: Element): boolean {
+export function above(cover: Element, lines: Element): boolean {
   if (cover.contains(lines)) return false;
   if (blocksPage(cover)) return true;
   const by = layer(cover) - layer(lines);

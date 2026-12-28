@@ -1056,7 +1056,8 @@ bell's goes under), and then it is pushed back in from the edges whatever the si
 Escape hides it. The children are laid out as if it were not there. The box is drawn into
 the body, `fixed`, so no scrolling list clips it and it sits over every panel, and it follows
 the children through a scroll or a resize; inside a modal <dialog> it is drawn into the
-dialog instead, since nothing in the body reaches the top layer. Where this is used the
+dialog instead, since nothing in the body reaches the top layer. While a phone's drawer is
+drawn, a label of what lies under it goes under it too (drawers.ts). Where this is used the
 native `title` goes: two tooltips for one button is one too many. For the name of an
 icon-only button on the page (the sidebar's chat and ×); over a video, VideoControls'
 ControlTip is the one that reads on the picture.
