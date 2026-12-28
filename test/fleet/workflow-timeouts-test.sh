@@ -96,6 +96,49 @@ pushes() {
   ' "$@"
 }
 
+checkouts() {
+  ruby -ryaml -e '
+    ARGV.each do |path|
+      doc = YAML.parse_file(path)
+      doc = doc.to_ruby if doc
+      jobs = doc["jobs"] if doc.is_a?(Hash)
+      abort "#{path}: no jobs" unless jobs.is_a?(Hash) && !jobs.empty?
+      jobs.each do |name, job|
+        steps = job["steps"] || []
+        checkout = ->(s) { s && s["uses"].to_s.start_with?("actions/checkout@") }
+        at = 0
+        while at < steps.size
+          first = steps[at]
+          at += 1
+          next unless checkout.(first)
+          failed = "steps.#{first["id"]}.outcome != \x27success\x27"
+          stop = steps[at] unless checkout.(steps[at])
+          again = steps[at + (stop ? 1 : 0)]
+          again = nil unless checkout.(again) && again["if"] == failed
+          wrong = []
+          wrong << "nothing stops it" unless first["timeout-minutes"].is_a?(Integer) && first["timeout-minutes"].between?(1, 2)
+          wrong << "its failure ends the job" unless first["continue-on-error"] == true
+          if again.nil?
+            wrong << "no second try"
+          else
+            at += stop ? 2 : 1
+            wrong << "the second try gets something else" unless again.values_at("uses", "with") == first.values_at("uses", "with")
+            wrong << "a failed second try is let through" if again.key?("continue-on-error")
+            wrong << "the second try stops too early or never" unless again["timeout-minutes"].is_a?(Integer) && again["timeout-minutes"].between?(7, 10)
+            wrong << "the first try is still running" unless stop && stop["if"] == failed && stop["run"].to_s.include?("kill -9") && stop["continue-on-error"] == true
+          end
+          puts "#{wrong.empty? ? "ok" : "bad"} #{File.basename(path)} #{name} #{wrong.empty? ? "tried twice" : wrong.join(", ")}"
+        end
+      end
+    end
+  ' "$@"
+}
+
+checkout_fixture() {
+  cat > "$D/$1.yml"
+  checkouts "$D/$1.yml" 2>/dev/null || echo unreadable
+}
+
 push_fixture() {
   cat > "$D/$1.yml"
   pushes "$D/$1.yml" 2>/dev/null || echo unreadable
@@ -261,6 +304,102 @@ if out="$(pushes ${files[@]+"${files[@]}"} 2>&1)"; then
   done <<< "$out"
 else
   bad "$out"
+fi
+
+echo "the checkout check itself"
+is_eq "a checkout that nothing stops is caught, also beside one that is tried twice" "$(checkout_fixture once <<'YML'
+jobs:
+  a:
+    steps:
+      - uses: actions/checkout@v4
+      - run: make
+  b:
+    steps:
+      - &first
+        id: files
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with: &with
+          fetch-depth: 0
+      - if: steps.files.outcome != 'success'
+        continue-on-error: true
+        run: kill -9 1
+      - if: steps.files.outcome != 'success'
+        timeout-minutes: 8
+        uses: actions/checkout@v4
+        with: *with
+      - run: make
+YML
+)" "bad once.yml a nothing stops it, its failure ends the job, no second try
+ok once.yml b tried twice"
+is_eq "a limit alone is caught: it turns a slow release into a failed one" "$(checkout_fixture alone <<'YML'
+jobs:
+  a:
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 1
+YML
+)" "bad alone.yml a its failure ends the job, no second try"
+is_eq "a second try that is different, early, let through or beside the first is caught" "$(checkout_fixture weak <<'YML'
+jobs:
+  a:
+    steps:
+      - id: files
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: steps.files.outcome != 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/checkout@v4
+YML
+)" "bad weak.yml a the second try gets something else, a failed second try is let through, the second try stops too early or never, the first try is still running"
+
+echo "every checkout of a release"
+if out="$(checkouts "$ROOT/.github/workflows/images.yml" 2>&1)" && [ -n "$out" ]; then
+  while read -r verdict file job why; do
+    if [ "$verdict" = ok ]; then ok "$file: $job stops a checkout that hangs and tries again"; else bad "$file: $job, checkout: $why"; fi
+  done <<< "$out"
+else
+  bad "no checkout in images.yml: $out"
+fi
+
+echo "images.yml after a checkout that hung"
+ruby -ryaml -e '
+  steps = YAML.parse_file(ARGV[0]).to_ruby["jobs"].values.flat_map { |j| j["steps"] }.select { |s| s["run"].to_s.include?("/proc/") }
+  abort "no step stops it" if steps.empty?
+  abort "the jobs differ" if steps.uniq.size > 1
+  File.write(ARGV[1], steps[0]["run"])
+' "$ROOT/.github/workflows/images.yml" "$D/stop.sh" 2> "$D/stop-said" || true
+if [ ! -s "$D/stop.sh" ]; then
+  bad "the first try is stopped before the second ($(cat "$D/stop-said"))"
+elif [ ! -e /proc/self/cwd ]; then
+  echo "  skip the stop itself: it needs /proc"
+else
+  mkdir -p "$D/work" "$D/elsewhere" "$D/other"
+  ln -s "$D/work" "$D/link"
+  mkfifo "$D/never"
+  exec 8<> "$D/never"
+  waits() { (cd "$1" && shift && exec "$@" <&8 > /dev/null 2>&1) & }
+  waits "$D/work" git hash-object --stdin; hung=$!
+  waits "$D/elsewhere" git hash-object --stdin; elsewhere=$!
+  waits "$D/work" cat; other=$!
+  sleep 1
+  alive() { if kill -0 "$1" 2>/dev/null; then echo runs; else echo gone; fi; }
+  is_eq "before the stop all three run" "$(alive "$hung") $(alive "$elsewhere") $(alive "$other")" "runs runs runs"
+  rc=0
+  (cd "$D/other" && GITHUB_WORKSPACE="$D/link" bash -e "$D/stop.sh") > "$D/stop-said" 2>&1 || rc=$?
+  for _ in $(seq 30); do kill -0 "$hung" 2>/dev/null || break; sleep 0.1; done
+  is_eq "the git of the first try is stopped, and nothing else" "exit $rc, $(alive "$hung") $(alive "$elsewhere") $(alive "$other")" "exit 0, gone runs runs"
+  rc=0
+  (cd "$D/other" && GITHUB_WORKSPACE='' bash -e "$D/stop.sh") > "$D/stop-said" 2>&1 || rc=$?
+  is_eq "with nothing left to stop the step passes" "exit $rc, $(alive "$elsewhere") $(alive "$other")" "exit 0, runs runs"
+  kill "$hung" "$elsewhere" "$other" 2>/dev/null || true
+  { wait "$hung" "$elsewhere" "$other" || true; } 2>/dev/null
+  exec 8>&-
 fi
 
 echo "images.yml with an upload that does not work"
