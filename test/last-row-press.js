@@ -62,6 +62,7 @@ function site({ asks = 1, sealed = false } = {}) {
     if (p === '/api/groups/club/join-requests') return left.requests.map((name) => ({ name, avatar: null, requested_at: 1, invite: null, kid: 'k', note: '' }));
     if (p === '/api/groups/club/invites') return left.invites.map((one) => ({ code: one, url: `/i/${one}`, max_uses: null, uses: 0, auto_approve: false, expires_at: null, revoked: false, created_at: 1, created_by: 'ann' }));
     if (p === '/api/groups/club/timeouts') return { items: left.timeouts.map((name) => ({ name, avatar: null, until: Math.floor(NOW / 1000) + 3000, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: left.timeouts.length };
+    if (p === '/api/groups/club/bans') return { items: [], next_cursor: null, total: 0 };
     if (p.endsWith('/pins')) return { pins: [] };
     if (p === '/api/groups') return [GROUP];
     if (p === '/api/explore') return { yours: [GROUP], discover: [] };
@@ -174,7 +175,8 @@ const manage = (tab, phone) => async ({ page }) => {
 
 const LISTS = {
   members: { rows: 'ul#manage-members li:not([data-owner])', button: 'button[aria-label^="kick"]', list: 'members', left: 1 },
-  requests: { rows: '#manage-requests li', button: 'button[id^="request-deny-"]', list: 'requests', left: 0 },
+  requests: { rows: '#manage-requests li', button: 'button[id^="request-deny-"]', list: 'requests', left: 0, sealed: true },
+  bans: { rows: '#bans-asks li', button: 'button[id^="request-deny-"]', list: 'requests', left: 0 },
   invites: { rows: '#manage-invites li', button: 'button[id^="invite-revoke-"]', list: 'invites', left: 0, sealed: true },
   timeouts: { rows: '[id^="timeout-pal"]', button: 'button[id^="timeouts-lift-"]', list: 'timeouts', left: 0 }
 };

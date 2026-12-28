@@ -1,29 +1,72 @@
-import { useAtomValue } from 'jotai';
-import { type MouseEvent, useEffect, useState } from 'react';
+import { RiErrorWarningLine, RiUserAddLine } from '@remixicon/react';
+import { type MouseEvent, useState } from 'react';
 
-import { approveJoin, joinTickAtom } from '@/infra/atoms/shield-group-atoms';
+import { EmptyNote } from '@/app/explore/ModLists';
+import { approveJoin } from '@/infra/atoms/shield-group-atoms';
 import { rowPressedTwice } from '@/infra/double-press';
 import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
 import { signPieces } from '@/shared-components/direction-marks';
+import type { Run } from '@/shared-components/late-error';
+import type { JoinAsks } from '@/shared-components/shield/join-asks';
+import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 
-export function JoinRequests({ server, sealed = true, run }: { server: string; sealed?: boolean; run: (work: () => Promise<unknown>, doing?: string) => Promise<void> }) {
-  const tick = useAtomValue(joinTickAtom);
-  const [asks, setAsks] = useState<JoinRequest[] | null>(null);
+interface Props {
+  server: string;
+  asks: JoinAsks;
+  run: Run;
+}
+
+const NOTE = 'flex flex-col items-center gap-2 px-4 text-center';
+
+const MIDDLE = 'flex grow flex-col items-center justify-center gap-3 max-md:pt-4 md:pb-12';
+
+export function JoinRequests({ server, sealed, asks, run }: Props & { sealed: boolean }) {
+  const { list, failed, asking, again, drop } = asks;
+  if (list?.length) return <AskRows server={server} sealed={sealed} list={list} drop={drop} run={run} />;
+  if (failed)
+    return (
+      <div className={MIDDLE}>
+        <EmptyNote id="manage-requests-failed" empty={{ icon: <RiErrorWarningLine aria-hidden size={22} />, text: "couldn't load" }} query="" className={NOTE} />
+        <Button id="manage-requests-retry" size="sm" disabled={asking} onClick={again}>
+          try again
+        </Button>
+      </div>
+    );
+  if (list === null) return null;
+  return (
+    <div className={MIDDLE}>
+      <EmptyNote id="manage-requests-empty" empty={{ icon: <RiUserAddLine aria-hidden size={22} />, text: 'no requests' }} query="" className={NOTE} />
+    </div>
+  );
+}
+
+export function BannedAsks({ server, asks, run }: Props) {
+  const { list, failed, asking, again, drop } = asks;
+  if (!list?.length && !failed) return null;
+  return (
+    <section id="bans-asks" aria-labelledby="bans-asks-title" className="flex flex-col gap-2 pb-2">
+      <h3 id="bans-asks-title" className={SECTION_TITLE}>
+        asking to be let in
+      </h3>
+      {list?.length ? (
+        <AskRows server={server} sealed={false} list={list} drop={drop} run={run} />
+      ) : (
+        <div id="bans-asks-failed" className="flex items-center gap-3">
+          <span className="text-textSecondary">couldn't load</span>
+          <Button id="bans-asks-retry" size="sm" disabled={asking} onClick={again}>
+            try again
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: boolean; list: JoinRequest[]; drop: (name: string) => void; run: Run }) {
   const [busy, setBusy] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    groupApi
-      .requests(server)
-      .then((got) => live && setAsks(got))
-      .catch(() => live && setAsks([]));
-    return () => {
-      live = false;
-    };
-  }, [server, tick]);
 
   const handle = (e: MouseEvent, name: string, doing: string, work: () => Promise<void>) => {
     if (rowPressedTwice(e.nativeEvent)) return;
@@ -31,64 +74,60 @@ export function JoinRequests({ server, sealed = true, run }: { server: string; s
     void run(async () => {
       try {
         await work();
-        setAsks((now) => now?.filter((a) => a.name !== name) ?? null);
+        drop(name);
       } finally {
         setBusy(null);
       }
     }, doing);
   };
 
-  if (asks === null) return null;
   return (
-    <section id="manage-requests-section" className="flex flex-col gap-2">
-      {asks.length === 0 && <p className="text-textTertiary">no requests.</p>}
-      <ul id="manage-requests" className="flex flex-col gap-2">
-        {asks.map((ask) => (
-          <li key={ask.name} data-request={ask.name} className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5">
-            <Face name={ask.name} version={ask.avatar} className="h-8 w-8 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <span className="font-semibold">{ask.name}</span>
-              {sealed && !ask.kid && <span className="ml-2 text-xs text-textTertiary">no keys yet</span>}
-              {ask.ip_banned && <IpBannedChip id={`request-ip-banned-${ask.name}`} className="ml-2" />}
-              {ask.possible_alt && <AltChip id={`request-alt-${ask.name}`} className="ml-2" />}
-              {ask.note && <p className="whitespace-pre-wrap break-words text-textSecondary">{signPieces(ask.note)}</p>}
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <Button
-                  id={`request-approve-${ask.name}`}
-                  size="sm"
-                  variant="outline"
-                  disabled={busy !== null}
-                  onClick={(e) =>
-                    handle(e, ask.name, 'approved', async () => {
-                      if (!sealed) {
-                        await groupApi.approve(server, ask.name, []);
-                        return;
-                      }
-                      const failed = await approveJoin(server, ask.name, ask.kid);
-                      if (failed) throw new Error(failed);
-                    })
-                  }
-                >
-                  approve
-                </Button>
-                <Button
-                  id={`request-deny-${ask.name}`}
-                  size="sm"
-                  variant="outline-danger"
-                  disabled={busy !== null}
-                  onClick={(e) =>
-                    handle(e, ask.name, 'denied', async () => {
-                      await groupApi.deny(server, ask.name);
-                    })
-                  }
-                >
-                  deny
-                </Button>
-              </div>
+    <ul id="manage-requests" className="flex flex-col gap-2">
+      {list.map((ask) => (
+        <li key={ask.name} data-request={ask.name} className="flex items-start gap-2 rounded-card border border-primaryStroke px-2 py-1.5">
+          <Face name={ask.name} version={ask.avatar} className="h-8 w-8 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <span className="font-semibold">{ask.name}</span>
+            {sealed && !ask.kid && <span className="ml-2 text-xs text-textTertiary">no keys yet</span>}
+            {ask.ip_banned && <IpBannedChip id={`request-ip-banned-${ask.name}`} className="ml-2" />}
+            {ask.possible_alt && <AltChip id={`request-alt-${ask.name}`} className="ml-2" />}
+            {ask.note && <p className="whitespace-pre-wrap break-words text-textSecondary">{signPieces(ask.note)}</p>}
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Button
+                id={`request-approve-${ask.name}`}
+                size="sm"
+                variant="outline"
+                disabled={busy !== null}
+                onClick={(e) =>
+                  handle(e, ask.name, 'approved', async () => {
+                    if (!sealed) {
+                      await groupApi.approve(server, ask.name, []);
+                      return;
+                    }
+                    const failed = await approveJoin(server, ask.name, ask.kid);
+                    if (failed) throw new Error(failed);
+                  })
+                }
+              >
+                approve
+              </Button>
+              <Button
+                id={`request-deny-${ask.name}`}
+                size="sm"
+                variant="outline-danger"
+                disabled={busy !== null}
+                onClick={(e) =>
+                  handle(e, ask.name, 'denied', async () => {
+                    await groupApi.deny(server, ask.name);
+                  })
+                }
+              >
+                deny
+              </Button>
             </div>
-          </li>
-        ))}
-      </ul>
-    </section>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -8,7 +8,7 @@ const PRINT = process.env.PRINT === '1';
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const UID = '00000000-0000-0000-0000-000000000001';
 const TABS = ['profile', 'groups', 'security', 'notifications', 'appearance', 'chat', 'voice', 'sidebar'];
-const MANAGE = ['about', 'channels', 'roles', 'emotes', 'members', 'requests', 'timeouts', 'bans', 'automod'];
+const MANAGE = ['about', 'channels', 'roles', 'emotes', 'members', 'timeouts', 'bans', 'automod'];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const few = { ...perms, roles: false, ban: false, appearance: false };
@@ -39,6 +39,7 @@ function answer(p, passkeys) {
   if (p === '/api/groups/garden/emotes') return { emotes: [], max: 50, manage: true };
   if (p === '/api/groups/garden/bans') return paged([{ name: 'rude1', avatar: null, reason: 'spam', banned_at: NOW / 1000, by: 'ann' }]);
   if (p === '/api/groups/garden/timeouts') return paged([{ name: 'otto', avatar: null, until: NOW / 1000 + 3600, reason: '', by: 'ann', member: true, created_at: NOW / 1000 }]);
+  if (p === '/api/groups/garden/join-requests') return [];
   if (p === '/api/groups/garden/automod') return { enabled: true, mode: 'block', warns_before_timeout: 2, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 3 };
   if (p === '/api/groups/garden/automod/words') return paged([{ word: 'badword', normalized: 'badword', created_at: NOW / 1000 }]);
   if (p.endsWith('/pins')) return { pins: [] };

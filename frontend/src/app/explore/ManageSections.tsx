@@ -30,7 +30,7 @@ import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
-import { NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
+import { asksWithBans, NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import {
   api,
   canEditChannel,
@@ -71,7 +71,8 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { useLateError } from '@/shared-components/late-error';
 import { GroupShieldSection } from '@/shared-components/shield/GroupShieldSection';
 import { InvitesSection } from '@/shared-components/shield/InvitesSection';
-import { JoinRequests } from '@/shared-components/shield/JoinRequests';
+import type { JoinAsks } from '@/shared-components/shield/join-asks';
+import { BannedAsks, JoinRequests } from '@/shared-components/shield/JoinRequests';
 import { Face } from '@/shared-components/Face';
 import { GROUP_SWATCHES, GroupColorPick, GroupTextPick } from '@/shared-components/GroupColorPick';
 import { groupTitle } from '@/shared-components/group-card';
@@ -1182,7 +1183,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
   );
 }
 
-function BansSection({ server, run }: ManageProps) {
+function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks }) {
   const late = useLateError(run);
   const [name, setName] = useState('');
   const [reason, setReason] = useState('');
@@ -1242,6 +1243,7 @@ function BansSection({ server, run }: ManageProps) {
 
   return (
     <div className="flex flex-col gap-2.5">
+      {asksWithBans(room) && <BannedAsks server={server} asks={asks} run={run} />}
       <form
         className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto] slim:flex slim:flex-wrap"
         onSubmit={(e) => {
@@ -2331,7 +2333,8 @@ export function ManageBody({
   room,
   me,
   run,
-  head
+  head,
+  asks
 }: {
   tab: ManageTab;
   server: string;
@@ -2340,6 +2343,7 @@ export function ManageBody({
   me: string | null;
   run: Run;
   head: HTMLElement | null;
+  asks: JoinAsks;
 }) {
   return (
     <div data-slim className="contents">
@@ -2357,10 +2361,10 @@ export function ManageBody({
       {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={head} />}
       {tab === 'emotes' && <EmotesSection server={server} run={run} />}
       {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
-      {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} run={run} />}
+      {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} asks={asks} run={run} />}
       {tab === 'invites' && <InvitesSection server={server} run={run} />}
       {tab === 'timeouts' && <TimeoutsSection server={server} room={room} run={run} />}
-      {tab === 'bans' && <BansSection server={server} room={room} run={run} />}
+      {tab === 'bans' && <BansSection server={server} room={room} run={run} asks={asks} />}
       {tab === 'automod' && <AutomodSection server={server} run={run} />}
     </div>
   );
