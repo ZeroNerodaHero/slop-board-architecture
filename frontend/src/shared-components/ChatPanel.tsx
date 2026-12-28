@@ -1342,6 +1342,7 @@ const ChatLog = memo(function ChatLog({
       const grew = Math.abs(by - owed);
       return grew <= 0.5 || grew < added / 2 ? by : null;
     };
+    const goes = () => following.current || !!aim.current || landing.current !== 0;
     let frame = 0;
     let held = false;
     let put = false;
@@ -1359,14 +1360,14 @@ const ChatLog = memo(function ChatLog({
       held = true;
       list.style.transform = `translateY(${-slip}px)`;
       const pay = () => {
-        const drop = following.current || aim.current || landing.current;
+        const drop = goes();
         if (!drop && margin()) {
           frame = requestAnimationFrame(pay);
           return;
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop && correct(el, slip)) holdResized(resizedNow(el), () => handOn(el) || turning(el));
+        if (!drop && correct(el, slip)) holdResized(resizedNow(el), () => goes() || handOn(el) || turning(el));
       };
       frame = requestAnimationFrame(() => {
         put = true;
