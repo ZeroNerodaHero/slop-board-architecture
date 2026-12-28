@@ -14,10 +14,12 @@ console.error = (...args: unknown[]) => void warnings.push(args.map(String).join
 const WHO = { id: 'id-1', name: 'ann', renamed_at: null, has_password: false, held: [], oauth_verified: true };
 let me: typeof WHO | { id: string; name: string } = WHO;
 const sent: string[] = [];
+const puts: string[] = [];
 const held: ((refused: boolean) => void)[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (init?.method === 'PUT' || init?.method === 'POST') {
     const body = JSON.parse(String(init.body)) as Doc & { name: string };
+    puts.push(path);
     sent.push(path.endsWith('/socials') ? body.links.map((link) => link.label).join(' ') : path);
     if (await new Promise<boolean>((done) => held.push(done))) return text(503, { error: 'down for a moment' });
     if (path === '/api/name') {
@@ -265,6 +267,124 @@ test('a second save of the links that waits is not sent once the account is left
   assert.deepEqual(listed(), ['of bob']);
   await answer(true);
   assert.deepEqual([sent, listed(), notices()], [['new'], ['of bob'], []]);
+});
+
+const again = async (label: string) => {
+  await change('socials-label-0', label);
+  await click('socials-save');
+};
+
+for (const closed of [false, true])
+  for (const [older, newer, told, shown] of [
+    [false, false, 0, 'one'],
+    [true, false, 0, 'one'],
+    [false, true, 1, 'on'],
+    [true, true, 1, 'old']
+  ] as const)
+    test(`a correction saved while the first save is out, settings ${closed ? 'closed' : 'open'}: the first ${older ? 'refused' : 'saved'}, the correction ${newer ? 'refused' : 'saved'}`, async () => {
+      await open();
+      await saveLinks('on');
+      await again('one');
+      assert.deepEqual(sent, ['on']);
+      if (closed) await draw(false);
+      await answer(older);
+      assert.deepEqual([sent, notices()], [['on', 'one'], []]);
+      if (!closed) assert.equal(typed(), 'one');
+      await answer(newer);
+      const id = closed ? 'links-refused-dialog' : 'socials-status-dialog';
+      assert.deepEqual([notices().length, kept.links[0]!.label, !closed && !!at('socials-editor')], [told, shown, !closed && newer]);
+      if (told) await press(`${id}-ok`);
+      await reopen();
+      assert.deepEqual([listed(), notices(), sent.length], [[shown], [], 2]);
+    });
+
+for (const closed of [false, true])
+  test(`three saves of the links, settings ${closed ? 'closed' : 'open'}: the one in the middle is never sent`, async () => {
+    await open();
+    await saveLinks('on');
+    await again('onn');
+    await again('one');
+    if (closed) await draw(false);
+    await answer();
+    await answer();
+    if (closed) await draw(true);
+    await wait(200);
+    assert.deepEqual([sent, listed(), notices(), held.length], [['on', 'one'], ['one'], [], 0]);
+  });
+
+for (const refused of [false, true])
+  test(`links corrected and put back while the save is out, that save ${refused ? 'refused: sent again' : 'saved: not sent again'}`, async () => {
+    await open();
+    await saveLinks('on');
+    await click('socials-save');
+    await again('one');
+    await again('on');
+    await answer(refused);
+    if (refused) {
+      assert.deepEqual([sent, notices()], [['on', 'on'], []]);
+      await answer();
+    }
+    assert.deepEqual([sent.length, listed(), notices(), kept.links[0]!.label], [refused ? 2 : 1, ['on'], [], 'on']);
+  });
+
+for (const refused of [false, true])
+  test(`links on their way, pressed again unchanged in settings opened again, ${refused ? 'refused' : 'saved'}: sent once, told once`, async () => {
+    await open();
+    await saveLinks('on');
+    await reopen();
+    await click('socials-edit');
+    await click('socials-save');
+    await answer(refused);
+    assert.deepEqual([sent, notices().length, !!at('socials-editor')], [['on'], refused ? 1 : 0, refused]);
+    if (refused) await press('socials-status-dialog-ok');
+  });
+
+test('a second save with a link that is no address says so, also once the first is saved', async () => {
+  await open();
+  await saveLinks('on');
+  await change('socials-url-0', 'no address');
+  await click('socials-save');
+  assert.deepEqual(notices(), ['link 1 is not a url']);
+  await answer();
+  assert.deepEqual([sent, notices(), !!at('socials-editor')], [['on'], ['link 1 is not a url'], true]);
+  await press('socials-status-dialog-ok');
+});
+
+test('a correction that waits is not sent, told or shown to the next account, and its links are sent though they are the same', async () => {
+  for (const refused of [false, true]) {
+    await open();
+    await saveLinks('on');
+    await again('one');
+    await draw(false);
+    me = { id: 'id-2', name: 'bob' };
+    await reloadMe();
+    await wait(100);
+    kept = doc('of bob');
+    await draw(true);
+    await wait(200);
+    await saveLinks('on');
+    assert.deepEqual(sent, ['on']);
+    await answer(refused);
+    assert.deepEqual([sent, notices()], [['on', 'on'], []]);
+    await answer();
+    assert.deepEqual([listed(), notices(), held.length], [['on'], [], 0]);
+    await stage!.drop();
+    sent.length = 0;
+  }
+  stage = null;
+});
+
+test('a correction that waits through a rename is sent under the new name', async () => {
+  await open();
+  await saveLinks('on');
+  await again('one');
+  await rename();
+  held.splice(1, 1)[0]!(false);
+  await wait(300);
+  assert.equal(store.get(meAtom), 'annie');
+  await answer();
+  await answer();
+  assert.deepEqual([puts.at(-1), listed(), kept.links[0]!.label], ['/api/users/annie/socials', ['one'], 'one']);
 });
 
 test('a rename that is accepted keeps one links section, with the links typed in it', async () => {
