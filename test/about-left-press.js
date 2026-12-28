@@ -16,6 +16,10 @@ const back = async (at) => {
   await go(at.tab, '/profile/ann');
   await at.tab.locator('#about-edit:not([disabled])').waitFor();
 };
+const backWithDraftRead = async (at) => {
+  const read = at.tab.waitForResponse((res) => res.url().endsWith('/about-blocks/draft'));
+  await Promise.all([read.then((res) => res.finished()), back(at)]);
+};
 const pressAndLeave = async (at) => {
   const answer = at.hold('publishes');
   await at.edit();
@@ -250,7 +254,7 @@ runAll({
   ),
   'words the server never had: the dot shows after a reload, until they are published': async (at) => {
     await keptFromBefore(at);
-    await go(at.tab, '/profile/ann');
+    await backWithDraftRead(at);
     await at.reload();
     await at.tab.locator('#about-edit:not([disabled])').waitFor();
     await until(() => dot(at), 'the dot');
