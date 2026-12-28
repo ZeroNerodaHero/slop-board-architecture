@@ -32,16 +32,18 @@ import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
   canEditProfileAtom,
   identityChanged,
+  keepMyBio,
   loadMyProfile,
   myAvatarVersionAtom,
+  myBioWaits,
+  openMyBio,
   myCustomAvatarAtom,
   myNameAtom,
   profileAvatarStatusAtom,
   profileBioAtom,
-  profileBioDirtyAtom,
   profileBioStatusAtom,
   profileForAtom,
-  saveMyBio,
+  typeMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
 import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
@@ -328,7 +330,6 @@ function fitBubble(el: HTMLTextAreaElement) {
 function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const timer = useRef<number | undefined>(undefined);
-  const failed = useRef<string | null>(null);
   const used = chars(bio.trim());
   const left = MAX_BIO_CHARS - used;
   const live = bio.length > 0 && canEdit;
@@ -346,28 +347,23 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
     return () => watch.disconnect();
   }, []);
 
-  async function flush() {
+  function flush(left: boolean) {
     window.clearTimeout(timer.current);
     timer.current = undefined;
-    const typed = store.get(profileBioAtom).trim();
-    if (!store.get(profileBioDirtyAtom)) store.set(profileBioStatusAtom, '');
-    if (!store.get(canEditProfileAtom) || !store.get(profileBioDirtyAtom) || typed === failed.current) return;
-    await saveMyBio();
-    failed.current = store.get(profileBioStatusAtom) ? typed : null;
+    keepMyBio(left);
   }
 
-  useEffect(
-    () => () => {
-      if (timer.current !== undefined && store.get(profileForAtom) === store.get(myNameAtom)) void flush();
-    },
-    []
-  );
+  useEffect(() => {
+    openMyBio();
+    return () => {
+      if ((timer.current !== undefined || myBioWaits()) && store.get(profileForAtom) === store.get(myNameAtom)) flush(true);
+    };
+  }, []);
 
   function change(value: string) {
-    store.set(profileBioAtom, value.replace(/[\r\n]+/g, ' '));
-    failed.current = null;
+    typeMyBio(value);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => void flush(), SAVE_DELAY_MS);
+    timer.current = window.setTimeout(() => flush(false), SAVE_DELAY_MS);
   }
 
   return (
@@ -379,11 +375,11 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           rows={1}
           value={bio}
           onChange={(e) => change(e.target.value)}
-          onBlur={() => void flush()}
+          onBlur={() => flush(true)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
             e.preventDefault();
-            void flush();
+            flush(false);
           }}
           aria-label="status"
           placeholder="status"
@@ -563,7 +559,9 @@ export function ProfileTab() {
           )}
         </div>
         <StatusBubble bio={bio} canEdit={canEdit} />
-        <Status id="profile-bio-status" text={bioStatus} quiet />
+        <p id="profile-bio-status" aria-live="polite" className="sr-only">
+          {bioStatus}
+        </p>
       </section>
 
       <Block title="presence">

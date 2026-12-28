@@ -254,7 +254,9 @@ focus, unless it has `late="typing"`: then it stands beside somebody who has typ
 the same three pieces from `NoticeRoom.tsx`: `useNoticePlace`, `useBeside` and the room itself. A chat that opens by itself asks
 `typesElsewhere` before it puts the cursor in its box.
 In the profile part of settings typing does not take such a notice away. A press does, and for the bio and the links a save that
-goes through. The one of the bio, once closed, does not come again for the same reason until then, while the tab stays open.
+goes through. The one of the bio (`BioNotice.tsx`, mounted once in the shell, so it also comes after settings is closed), once closed,
+does not come again for the same reason while the person types on. When they leave the field or settings with other words that
+are not saved, it comes once more.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with

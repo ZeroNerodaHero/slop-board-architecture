@@ -29,6 +29,7 @@ import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
 import { RENAMED } from '@/infra/page-turns';
 import { isAt } from '@/infra/same-page';
 import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
+import { BioNotice } from '@/shared-components/BioNotice';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -262,6 +263,7 @@ function Shell() {
         <ShieldUnlockWhenUsed />
         <IpBannedDialog />
         <VpnDialog />
+        <BioNotice />
         <FriendManager />
         <InspectorWhenUsed />
         <TimingsWhenUsed />

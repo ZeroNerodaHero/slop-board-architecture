@@ -294,6 +294,11 @@ the name I am (`myNameAtom`: the login, else the nick lowercased), written only 
 in. The user modal's profile tab edits them and the corner panel shows the picture.
 A read that fails (cut, 429, 5xx) is made again by `ask-again.ts`, at the pace of the message list
 (docs/dms.md), and one that is older than a save made meanwhile is thrown away and made again.
+One save of the status is out at a time: a save asked for meanwhile waits for the answer and then sends what the
+field holds, if that differs, so an older save never lands on a newer one, here or on the server. A save without an
+answer is given up after 20 seconds, so it does not hold the newest words back. The words last refused are kept: they are not sent again until they
+change, settings is opened again, or the person leaves with words the closed notice was not about (`keepMyBio`,
+`closeBioNotice`). After a lost answer the server may hold those words, so typing the old ones back writes them again.
 
 ## `atoms/profile-popup-atoms.ts`
 

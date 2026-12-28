@@ -93,43 +93,213 @@ test('a status text that was not saved stays for the same person', async () => {
   assert.deepEqual([store.get(meAtom), status(), store.get(profile.profileBioDirtyAtom)], ['anna', 'typed by ann', true])
 })
 
-for (const [name, answers, last] of [
-  ['refused after a newer one was saved says nothing', [[1, true], [0, false]], false],
-  ['saved after a newer one was refused leaves the notice', [[1, false], [0, true]], true],
-  ['refused leaves the notice until the next one is saved', [[0, false], [1, true]], false],
-  ['refused twice keeps the notice', [[0, false], [1, false]], true]
-] as [string, [number, boolean][], boolean][])
-  test(`a save of the status text ${name}`, async () => {
-    profiles()
-    await become(null)
-    await become('ann')
-    const land: ((works: boolean) => void)[] = []
-    const inner = globalThis.fetch
-    globalThis.fetch = (async (path: string, init?: RequestInit) => {
-      if (init?.method !== 'PUT') return inner(path, init)
-      const { bio } = JSON.parse(String(init.body)) as { bio: string }
-      const works = await new Promise<boolean>((done) => land.push(done))
-      return works ? says(200, { name: 'ann', bio }) : says(400, { error: 'broke' })
-    }) as typeof fetch
-    try {
-      const told = () => notes()[0] !== ''
-      const seen: boolean[] = []
-      store.set(profile.profileBioAtom, 'one day')
-      const sent = [profile.saveMyBio()]
+const { peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts')
+const bioServer = async (words: Record<string, boolean | 'cut' | 'silent'>, work: (at: { sent: string[]; kept: () => string; answer: (which: 'oldest' | 'newest') => Promise<void> }) => Promise<void>) => {
+  profiles()
+  await become(null)
+  await become('ann')
+  const sent: string[] = []
+  const out: (() => void)[] = []
+  let kept = 'words of ann'
+  const inner = globalThis.fetch
+  globalThis.fetch = (async (path: string, init?: RequestInit) => {
+    if (init?.method !== 'PUT') return inner(path, init)
+    const { bio } = JSON.parse(String(init.body)) as { bio: string }
+    sent.push(bio)
+    await new Promise<void>((done) => out.push(done))
+    const works = words[bio]
+    if (!works) return says(400, { error: 'broke' })
+    kept = bio.replace(/ +/g, ' ')
+    if (works === 'cut') throw new TypeError('failed to fetch')
+    if (works === 'silent') throw new DOMException('signal timed out', 'TimeoutError')
+    return says(200, { name: 'ann', bio: kept })
+  }) as typeof fetch
+  const answer = async (which: 'oldest' | 'newest') => {
+    const go = which === 'oldest' ? out.shift() : out.pop()
+    assert.ok(go, 'a save waits for its answer')
+    go()
+    await settle()
+  }
+  try {
+    await work({ sent, kept: () => kept, answer })
+  } finally {
+    for (const go of out) go()
+    await settle()
+    globalThis.fetch = inner
+  }
+}
+const notice = () => store.get(profile.profileBioNoticeAtom)
+
+for (const first of ['oldest', 'newest'] as const)
+  for (const [older, newer] of [
+    [true, true],
+    [false, true],
+    [true, false],
+    [false, false]
+  ] as const)
+    test(`two saves of the status text, the older ${older ? 'saved' : 'refused'}, the newer ${newer ? 'saved' : 'refused'}, the ${first} answered first`, () =>
+      bioServer({ 'one day': older, 'one day we go': newer }, async ({ sent, kept, answer }) => {
+        store.set(peeksAtom, { ann: { card: { bio: 'words of ann' } } } as never)
+        store.set(profile.profileBioAtom, 'one day')
+        void profile.saveMyBio()
+        await settle()
+        store.set(profile.profileBioAtom, 'one day we go')
+        void profile.saveMyBio()
+        await settle()
+        await answer(first)
+        if (first === 'oldest') assert.equal(notes()[0] !== '', !older, 'the older answer is told')
+        await answer(first)
+        const saved = newer ? 'one day we go' : older ? 'one day' : 'words of ann'
+        assert.deepEqual([sent, kept(), store.get(peeksAtom).ann?.card.bio, status(), notes()[0] !== ''], [['one day', 'one day we go'], saved, saved, 'one day we go', !newer])
+      }))
+
+test('words asked for twice while a save is out are sent once', () =>
+  bioServer({ 'one day': true }, async ({ sent, answer }) => {
+    profile.typeMyBio('one day')
+    profile.keepMyBio(false)
+    await settle()
+    profile.keepMyBio(true)
+    profile.keepMyBio(true)
+    await answer('oldest')
+    assert.deepEqual([sent, status(), notice(), profile.myBioWaits()], [['one day'], 'one day', '', false])
+  }))
+
+test('words typed back while a save is out are written again', () =>
+  bioServer({ 'one day': true, 'words of ann': true }, async ({ sent, kept, answer }) => {
+    profile.typeMyBio('one day')
+    profile.keepMyBio(false)
+    await settle()
+    profile.typeMyBio('words of ann')
+    profile.keepMyBio(true)
+    await answer('oldest')
+    await answer('oldest')
+    assert.deepEqual([sent, kept(), status()], [['one day', 'words of ann'], 'words of ann', 'words of ann'])
+  }))
+
+test('a refusal closed by the person is told again once, when they leave with other words', () =>
+  bioServer({}, async ({ sent, answer }) => {
+    const told: boolean[] = []
+    const keeps = async (left: boolean) => {
+      const before = sent.length
+      profile.keepMyBio(left)
       await settle()
-      store.set(profile.profileBioAtom, 'one day we go')
-      sent.push(profile.saveMyBio())
-      await settle()
-      for (const [at, works] of answers) {
-        land[at]?.(works)
-        await sent[at]
-        seen.push(told())
-      }
-      assert.deepEqual([status(), land.length, seen], ['one day we go', 2, [!answers[0]?.[1], last]])
-    } finally {
-      globalThis.fetch = inner
+      if (sent.length > before) await answer('oldest')
+      told.push(notice() !== '')
     }
-  })
+    profile.typeMyBio('one')
+    await keeps(false)
+    profile.closeBioNotice()
+    await keeps(true)
+    profile.typeMyBio('one day')
+    await keeps(false)
+    await keeps(true)
+    profile.closeBioNotice()
+    await keeps(true)
+    assert.deepEqual([told, sent], [[true, false, false, true, false], ['one', 'one day', 'one day']])
+  }))
+
+test('leaving while the save is out tells its refusal, typing on after it does not', () =>
+  bioServer({}, async ({ answer }) => {
+    const told: boolean[] = []
+    profile.typeMyBio('one')
+    profile.keepMyBio(false)
+    await answer('oldest')
+    profile.closeBioNotice()
+    for (const goesOn of [true, false]) {
+      profile.typeMyBio(goesOn ? 'one day' : 'one day we')
+      profile.keepMyBio(false)
+      await settle()
+      profile.keepMyBio(true)
+      if (goesOn) profile.typeMyBio('one day w')
+      await answer('oldest')
+      if (goesOn) await answer('oldest')
+      told.push(notice() !== '')
+    }
+    assert.deepEqual(told, [false, true])
+  }))
+
+test('words typed on beside the notice and refused after it was closed are told when the person leaves', () =>
+  bioServer({}, async ({ sent, answer }) => {
+    profile.typeMyBio('one')
+    profile.keepMyBio(false)
+    await answer('oldest')
+    profile.typeMyBio('one day')
+    profile.closeBioNotice()
+    profile.keepMyBio(false)
+    await answer('oldest')
+    assert.equal(notice(), '')
+    profile.keepMyBio(true)
+    await answer('oldest')
+    assert.deepEqual([notice(), sent], ['not saved: broke', ['one', 'one day', 'one day']])
+  }))
+
+test('words refused before are sent and told again once settings is opened again', () =>
+  bioServer({}, async ({ sent, answer }) => {
+    profile.typeMyBio('one')
+    profile.keepMyBio(true)
+    await answer('oldest')
+    profile.closeBioNotice()
+    profile.keepMyBio(true)
+    assert.equal(sent.length, 1)
+    profile.openMyBio()
+    assert.equal(notice(), '')
+    profile.keepMyBio(false)
+    await answer('oldest')
+    assert.deepEqual([notice(), sent], ['not saved: broke', ['one', 'one']])
+  }))
+
+for (const [lost, why] of [
+  ['cut', 'could not reach the server'],
+  ['silent', 'no answer']
+] as const)
+  test(`words typed back after a save whose answer was lost (${lost}) are written again`, () =>
+    bioServer({ one: lost, 'words of ann': true }, async ({ sent, kept, answer }) => {
+      profile.typeMyBio('one')
+      profile.keepMyBio(false)
+      await answer('oldest')
+      assert.deepEqual([kept(), notice()], ['one', `not saved: ${why}`])
+      profile.typeMyBio('words of ann')
+      profile.keepMyBio(false)
+      await answer('oldest')
+      profile.keepMyBio(true)
+      assert.deepEqual([sent, kept(), notice()], [['one', 'words of ann'], 'words of ann', ''])
+    }))
+
+test('words typed back while a save is refused are saved words: nothing is sent or told', () =>
+  bioServer({}, async ({ sent, answer }) => {
+    profile.typeMyBio('one')
+    profile.keepMyBio(false)
+    await settle()
+    profile.typeMyBio('words of ann')
+    profile.keepMyBio(true)
+    await answer('oldest')
+    assert.deepEqual([sent, notice(), notes()[0]], [['one'], '', ''])
+  }))
+
+test('words the server tidies up are sent once', () =>
+  bioServer({ 'one  two': true }, async ({ sent, answer }) => {
+    profile.typeMyBio('one  two')
+    profile.keepMyBio(false)
+    await settle()
+    profile.keepMyBio(true)
+    await answer('oldest')
+    assert.deepEqual([sent, status(), profile.myBioWaits()], [['one  two'], 'one two', false])
+  }))
+
+test('a save that hangs for one account does not hold back the next one', () =>
+  bioServer({ 'typed by bob': true }, async ({ sent, answer }) => {
+    profile.typeMyBio('typed by ann')
+    profile.keepMyBio(false)
+    await settle()
+    await become('bob')
+    profile.typeMyBio('typed by bob')
+    profile.keepMyBio(false)
+    await settle()
+    await answer('oldest')
+    assert.deepEqual([sent, status(), notice(), profile.myBioWaits()], [['typed by ann', 'typed by bob'], 'typed by bob', '', true])
+    await answer('oldest')
+    assert.deepEqual([store.get(profile.profileBioDirtyAtom), notice(), profile.myBioWaits()], [false, '', false])
+  }))
 
 for (const works of [true, false])
   test(`a status text and a picture ${works ? 'saved' : 'refused'} late leave the next account as it is`, async () => {
