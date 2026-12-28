@@ -412,6 +412,46 @@ async function clearOfTheEdge(page) {
   throw new Error('a line still starts at the top edge');
 }
 
+async function waitsForOlder(page, net) {
+  let open;
+  net.gate = new Promise((done) => (open = done));
+  const asked = net.older.length;
+  expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+  await settled(page);
+  const { first } = await heldBy(page);
+  await wheel(page, OLDER_AT_PX + 12 - (await look(page)).top);
+  await settled(page);
+  const now = await look(page);
+  expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+  return { open, first };
+}
+
+async function twoOlderPages({ page, net }, frames) {
+  const { open, first } = await waitsForOlder(page, net);
+  const { read, at } = await lineInView(page);
+  const second = run(numberOf(first) - PAGE * 2, PAGE);
+  await page.exposeFunction('landsToo', async () => {
+    await page.evaluate(
+      async ([name, second, frames]) => {
+        const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+        const { store } = await import('/src/infra/store.ts');
+        const land = (left) => (left ? requestAnimationFrame(() => land(left - 1)) : room.putAbove(second));
+        const stop = store.sub(room.linesAtom, () => {
+          stop();
+          land(frames);
+        });
+      },
+      [NAME, second, frames]
+    );
+    open();
+    return olderThan(page, second[1].id);
+  });
+  const { tops } = await lands(page, read, [[{ type: 'none' }]], 30, 60);
+  net.gate = null;
+  expect((await heldBy(page)).first === second[0].id, 'the second older page did not arrive');
+  return stood(mostMoved(tops, at));
+}
+
 async function landsInTurn(page, change) {
   await wheelUntil(page, atLine(page, 150));
   await settled(page);
@@ -1039,16 +1079,7 @@ const LONG = {
     return stood(most);
   },
   'an older page that lands with no new line drawn above does not move the line being read': async ({ page, net }) => {
-    let open;
-    net.gate = new Promise((done) => (open = done));
-    const asked = net.older.length;
-    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
-    await settled(page);
-    const { first } = await heldBy(page);
-    await wheel(page, OLDER_AT_PX + 12 - (await look(page)).top);
-    await settled(page);
-    const now = await look(page);
-    expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+    const { open, first } = await waitsForOlder(page, net);
     const { read, at } = await lineInView(page);
     await page.exposeFunction('landsToo', () => {
       open();
@@ -1059,6 +1090,8 @@ const LONG = {
     expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
     return stood(mostMoved(tops, at));
   },
+  'two older pages that land in one frame with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 1),
+  'two older pages that land a frame apart with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 2),
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));
