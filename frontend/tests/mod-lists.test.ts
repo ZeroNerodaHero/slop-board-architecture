@@ -216,7 +216,7 @@ test('every action is a labelled button with a tooltip', () => {
   assert.match(timeouts, /head=\{\s*item\.member && more\.length > 0\s*\? \(marked\) => \(\s*<Tooltip content="extend">\s*<HoverMenu label=\{`extend \$\{item\.name\}`\} items=\{more\} onPick=\{\(add\) => extend\(item, add\)\} className=\{NAME_MENU\}>\s*\{marked\}/);
   assert.doesNotMatch(timeouts, />\s*extend\s*<\/HoverMenu>/);
   assert.match(bans, /<Tooltip content="unban">\s*<Button[^>]*?aria-label=\{`unban \$\{item\.name\}`\}/);
-  assert.match(bans, /<Button id="ban-submit" type="submit" size="sm" variant="danger" disabled=\{!who \|\| listed \|\| banning\} className="w-16 shrink-0 slim:ml-auto">/);
+  assert.match(bans, /<Button id="ban-submit" type="submit" size="sm" variant="danger" disabled=\{!who \|\| listed \|\| banning === who\} className="w-16 shrink-0 slim:ml-auto">/);
   assert.match(bans, /<ConfirmDialog\s+id="unban-confirm"/);
   assert.match(bans, /onKeyDown=\{opensOnDelete\(\(\) => setUnbanning\(item\)\)\}/);
 });

@@ -57,7 +57,7 @@ test('one field searches and adds', () => {
   assert.match(section, /const duplicate = settled && listedTwin\(words\.items \?\? \[\], words\.last, dropped\?\.page === words\.last \? dropped\.key : null\);/);
   assert.match(section, /setDropped\(\{ page: words\.last, key: item\.normalized \}\);/);
   assert.match(api, /q_normalized\?: string;\s*exact\?: boolean;/);
-  assert.match(section, /words\.putFull\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
+  assert.match(section, /words\.putFull\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(\(now\) => \(now === draft \? '' : now\)\);/);
   assert.match(section, /onKeyDown=\{clearOnEscape\(draft, \(\) => setDraft\(''\)\)\}/);
   assert.match(section, /useSlashFocus\(\(\) => field\.current\);/);
   assert.match(section, /count=\{words\.count === null \? '—' : `\$\{words\.count\}\/\$\{WORD_CAP\}`\}/);
@@ -86,8 +86,8 @@ test('after an add the field clears onto the full list, never a skeleton', () =>
 });
 
 test('a duplicate or a full list opens a modal instead of adding', () => {
-  const add = section.slice(section.indexOf('async function add()'), section.indexOf('async function remove('));
-  assert.match(add, /if \(!word \|\| sending\.current \|\| !settings\?\.enabled\) return;/);
+  const add = section.slice(section.indexOf('function add()'), section.indexOf('async function remove('));
+  assert.match(add, /if \(!word \|\| sending\.current === word \|\| !settings\?\.enabled\) return;/);
   assert.match(add, /if \(duplicate\) \{\s*setAlready\(word\);\s*return;\s*\}/);
   assert.match(add, /if \(words\.count !== null && words\.count >= WORD_CAP\) \{\s*setFull\(true\);\s*return;\s*\}/);
   assert.ok(add.indexOf('setFull(true)') < add.indexOf('api.addBannedWord'));
@@ -125,8 +125,8 @@ test('turning the filter off locks everything below the toggle', () => {
   }
   assert.equal(below.match(/disabled=\{!on\}/g)?.length, 3);
   assert.equal(below.match(/disabled=\{!escalates\}/g)?.length, 4);
-  assert.match(below, /disabled=\{!on \|\| !term \|\| adding\}/);
-  assert.match(section, /!word \|\| sending\.current \|\| !settings\?\.enabled/);
+  assert.match(below, /disabled=\{!on \|\| !term \|\| adding === term\}/);
+  assert.match(section, /!word \|\| sending\.current === word \|\| !settings\?\.enabled/);
   assert.doesNotMatch(section, /(?<!enabled:)\bhover:border-decrease|(?<!enabled:|motion-reduce:)\bactive:scale/);
 });
 

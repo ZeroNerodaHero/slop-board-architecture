@@ -14,7 +14,7 @@ await setStage(
     [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
     [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
     [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
-    [/GroupColorPick\.tsx$/, "export const GROUP_SWATCHES = [{ hex: '#112233' }]"],
+    [/GroupColorPick\.tsx$/, "import { createElement } from 'react'; export const GROUP_SWATCHES = [{ hex: '#112233' }]; export const GroupColorPick = ({ id, value, onChange }) => createElement('input', { id, value, onChange: (e) => onChange(e.target.value) }); export const GroupTextPick = () => null"],
     [/VoiceRoom\.tsx$/, 'export const useVoiceView = () => ({ view: null, open: () => {} })'],
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
@@ -152,6 +152,7 @@ let lost: [RegExp, () => Response] | null = null
 let older = false
 const roleSaves: [string, object][] = []
 const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
+const fieldSaves: string[] = []
 const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
@@ -160,6 +161,15 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
   if (lost?.[0].test(ask)) return lost[1]()
+  const field = /^PUT .*\/slop\/(about|tab-title|name|badge|color|owner-role)$/.exec(ask)?.[1] ?? /^POST .*\/(ban|words)$/.exec(ask)?.[1]
+  if (field) {
+    const body = JSON.parse(String(init!.body))
+    fieldSaves.push(`${field}: ${Object.values(body)[0]}`)
+    if (field === 'name') return says(200, { title: body.name, renamed_at: body.name === 'slop' ? null : Math.floor(Date.now() / 1000), slug: 'slop' })
+    if (field === 'badge') return says(200, { badge: body.badge, badge_changed_at: Math.floor(Date.now() / 1000) })
+    if (field === 'words') return says(201, { word: body.word, normalized: body.word })
+    return says(200, field === 'color' ? { color: body.color, text_color: null } : body)
+  }
   const roleId = /^(PUT|PATCH) .*\/roles\/(\w+)$/.exec(ask)?.[2]
   if (roleId && older && init?.method === 'PATCH') return says(405, {})
   if (roleId) {
@@ -234,6 +244,7 @@ beforeEach(() => {
   said.length = 0
   seers.length = 0
   puts.length = 0
+  fieldSaves.length = 0
   roleSaves.length = 0
   parts.length = 0
   older = false
@@ -956,17 +967,19 @@ test('who sees a channel is asked for the channel that was opened, not for the o
   await pass(300)
   assert.equal(meantFor, 'one')
   assert.ok(said.includes('GET /api/groups/slop'), 'the group is read again')
-  assert.equal(has('channel-name'), false)
+  assert.deepEqual([propsAt('channel-name').value, lit('role-red')], ['solo', [true]])
 })
 
-test('an open channel closes when another one takes its name', async () => {
+test('an open channel stays the one that was opened when another one takes its name', async () => {
   await openOne()
   await press('channel-role-red')
   room = NAME_TAKEN()
   heard({ what: 'channel_renamed', channel: 'one', name: 'solo', uid: 'one' })
   heard({ what: 'channel_renamed', channel: 'two', name: 'one', uid: 'two' })
   await pass(300)
-  assert.equal(has('channel-name'), false)
+  assert.deepEqual([propsAt('channel-name').value, lit('role-red')], ['solo', [true]])
+  await submit('channel-name')
+  assert.deepEqual([seers.at(-1), meantFor], [['red'], 'one'])
   await press('channel-open-one')
   assert.equal(propsAt('channel-role-red')['aria-pressed'], false)
   await press('channel-role-blue')
@@ -1366,8 +1379,9 @@ test('a channel saved with the keys and not touched meanwhile is saved', async (
   assert.deepEqual([propsAt('channel-name').value, propsAt('channel-cooldown-15')['aria-pressed'], keys.save!.dirty], ['renamed', true, false])
 })
 
-for (const early of [false, true])
-  test(`typing on while a channel is renamed keeps the words and the caret${early ? ', also when the rename is heard first' : ''}`, async (t) => {
+for (const [early, plain] of [[false, false], [true, false], [false, true]])
+  test(`typing on while a channel is renamed keeps the words and the caret${early ? ', also when the rename is heard first' : plain ? ', also from an api without channel ids' : ''}`, async (t) => {
+    if (plain) room = { ...room, channels: room.channels.map((one) => ({ ...one, uid: undefined as never })) }
     const was = { HTMLElement: globalThis.HTMLElement, HTMLInputElement: globalThis.HTMLInputElement, getElementById: document.getElementById, activeElement: document.activeElement }
     t.after(() => {
       Object.assign(globalThis, { HTMLElement: was.HTMLElement, HTMLInputElement: was.HTMLInputElement })
@@ -1392,13 +1406,12 @@ for (const early of [false, true])
     type('channel-name', 'renxamed')
     if (early) {
       heard({ what: 'channel_renamed', channel: 'one', name: 'renamed', uid: 'one' })
-      Object.assign(document, { activeElement: null })
       await settle()
-      assert.equal(has('channel-name'), false)
+      assert.equal(propsAt('channel-name').value, 'renxamed')
     }
     placed.length = 0
     await land()
-    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, placed], ['renxamed', true, [['channel-name', 3, 3]]])
+    assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty, placed], ['renxamed', true, plain ? [['channel-name', 3, 3]] : []])
   })
 
 const become = async (who: string | null) => {
@@ -1712,9 +1725,7 @@ test('every save of a role that stays open sends only what changed since the one
   await press('role-cooldown-15')
   await saveKey()
   await land()
-  assert.deepEqual([propsAt('role-name').value, litRole('perm-kick', 'cooldown-15'), keys.save!.dirty], ['crew ', [true, true], true])
-  await saveKey()
-  assert.equal(keys.save!.dirty, false)
+  assert.deepEqual([propsAt('role-name').value, litRole('perm-kick', 'cooldown-15'), keys.save!.dirty], ['crew ', [true, true], false])
   await roleBy({ name: 'crew', cooldown: 60 })
   await submit('role-name')
   assert.deepEqual(roleSaves, [
@@ -1774,4 +1785,282 @@ for (const [field, change, arrived, back, again, theirs] of ROLE_BACK) {
       await submit('role-name')
       assert.deepEqual(roleSaves, [])
     })
+}
+
+const focus = (id: string) => flushSync(() => propsAt(id).onFocus?.(EVENT))
+const blur = (id: string) => flushSync(() => propsAt(id).onBlur?.(EVENT))
+const shows = (id: string) => String(propsAt(id).value)
+const inAbout = () => manage('/groups/slop', 'about')
+const FREE: [string, string, RegExp, string, string, (words: string) => void][] = [
+  ['about', 'group-about', /\/slop\/about$/, 'about', '', (about) => heard({ what: 'about', about })],
+  ['tab title', 'group-tab-title', /\/tab-title$/, 'tab-title', '', (tab_title) => heard({ what: 'tab_title', tab_title })],
+  ['owner role', 'owner-role-name', /\/owner-role$/, 'owner-role', 'owner', (name) => heard({ what: 'owner_role', name })]
+]
+const openField = async (id: string) => {
+  if (id === 'owner-role-name') {
+    await inRoles()
+    await press('role-row-owner')
+  } else await inAbout()
+  focus(id)
+}
+
+for (const [what, id, path, sent, , news] of FREE) {
+  for (const early of [false, true])
+    test(`${what}: what is typed while it is saved stays and is saved by the next save${early ? ', the news before the answer' : ''}`, async () => {
+      await openField(id)
+      type(id, 'two')
+      slow = path
+      await submit(id)
+      type(id, 'two m')
+      if (early) news('two')
+      assert.equal(shows(id), 'two m')
+      type(id, 'two more ')
+      await land()
+      if (!early) news('two')
+      assert.deepEqual([shows(id), fieldSaves], ['two more ', [`${sent}: two`]])
+      await submit(id)
+      await pass(100)
+      assert.deepEqual(fieldSaves, [`${sent}: two`, `${sent}: two more`])
+    })
+
+  test(`${what}: a save asked for while one is out waits, and the last words win`, async () => {
+    await openField(id)
+    type(id, 'two')
+    slow = path
+    await submit(id)
+    type(id, 'three')
+    await submit(id)
+    type(id, 'four')
+    await submit(id)
+    assert.deepEqual([waits.length, fieldSaves], [1, []])
+    await land()
+    assert.deepEqual(fieldSaves, [`${sent}: two`, `${sent}: four`])
+  })
+
+  test(`${what}: a second save of the same words is not sent`, async () => {
+    await openField(id)
+    type(id, 'two')
+    slow = path
+    await submit(id)
+    await submit(id)
+    await land()
+    assert.deepEqual(fieldSaves, [`${sent}: two`])
+  })
+
+  test(`${what}: a refused save is told and what is typed since stays`, async () => {
+    await openField(id)
+    type(id, 'two')
+    refused = path
+    slow = path
+    await submit(id)
+    type(id, 'two more')
+    await land()
+    assert.deepEqual([shows(id), inManage()], ['two more', 'broke'])
+    refused = null
+    await submit(id)
+    await pass(100)
+    assert.deepEqual([fieldSaves, inManage()], [[`${sent}: two more`], ''])
+  })
+
+  test(`${what}: a refused save with a newer one waiting sends the newer one and tells nothing`, async () => {
+    await openField(id)
+    type(id, 'two')
+    lost = [path, () => says(400, { error: 'broke' })]
+    slow = path
+    await submit(id)
+    type(id, 'three')
+    await submit(id)
+    const answers = lost
+    lost = [path, () => ((lost = null), answers[1]())]
+    await land()
+    assert.deepEqual([fieldSaves, inManage()], [[`${sent}: three`], ''])
+  })
+}
+
+for (const [what, id, path, sent, before, news] of FREE.slice(0, 2)) {
+  test(`${what}: somebody else's change leaves what is typed, and shows once the field is left unchanged`, async () => {
+    await openField(id)
+    type(id, 'mine')
+    news('theirs')
+    assert.equal(shows(id), 'mine')
+    type(id, before)
+    assert.equal(shows(id), before)
+    blur(id)
+    assert.equal(shows(id), 'theirs')
+    focus(id)
+    type(id, 'theirs and mine')
+    await submit(id)
+    await pass(100)
+    assert.deepEqual(fieldSaves, [`${sent}: theirs and mine`])
+  })
+
+  test(`${what}: an answer after somebody else's newer change does not bring the older words back`, async () => {
+    await openField(id)
+    type(id, 'mine')
+    slow = path
+    await submit(id)
+    news('mine')
+    news('theirs')
+    blur(id)
+    await land()
+    assert.equal(shows(id), 'theirs')
+  })
+
+  test(`${what}: the old words are sent again after a save without an answer`, async () => {
+    await openField(id)
+    type(id, 'two')
+    lost = [path, () => says(503, { error: 'down' })]
+    await submit(id)
+    lost = null
+    assert.equal(shows(id), 'two')
+    type(id, before)
+    await submit(id)
+    await pass(100)
+    assert.deepEqual(fieldSaves, [`${sent}: ${before}`])
+  })
+
+  test(`${what}: a waiting save is sent after settings is closed`, async () => {
+    await openField(id)
+    type(id, 'two')
+    slow = path
+    await submit(id)
+    type(id, 'three')
+    await submit(id)
+    await shut()
+    await land()
+    assert.deepEqual(fieldSaves, [`${sent}: two`, `${sent}: three`])
+  })
+
+  test(`${what}: a save from settings opened again waits for the one before`, async () => {
+    await openField(id)
+    type(id, 'two')
+    slow = path
+    await submit(id)
+    await shut()
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-about')
+    type(id, 'three')
+    await submit(id)
+    assert.equal(waits.length, 1)
+    await land()
+    assert.deepEqual([fieldSaves, shows(id)], [[`${sent}: two`, `${sent}: three`], 'three'])
+  })
+}
+
+for (const [what, id, path, sent, typed, more] of [
+  ['name', 'group-name', /\/slop\/name$/, 'name', 'slopper', 'sloppers'],
+  ['badge', 'group-badge', /\/badge$/, 'badge', 'ABC', 'ABCD']
+] as const) {
+  test(`${what}: a refused save keeps what is typed since`, async () => {
+    await inAbout()
+    focus(id)
+    type(id, typed)
+    refused = path
+    slow = path
+    await submit(id)
+    type(id, more)
+    await land()
+    assert.deepEqual([shows(id), propsAt(id).disabled, inManage()], [more, false, 'broke'])
+  })
+
+  test(`${what}: a stored save locks the field on the stored word`, async () => {
+    await inAbout()
+    focus(id)
+    type(id, typed)
+    slow = path
+    await submit(id)
+    type(id, more)
+    await land()
+    assert.deepEqual([shows(id), propsAt(id).disabled, fieldSaves], [typed, true, [`${sent}: ${typed}`]])
+  })
+}
+
+test('color: a color picked while the one before is saved stays picked', async () => {
+  await inAbout()
+  type('group-color', '#aa0000')
+  slow = /\/color$/
+  await submit('group-color')
+  type('group-color', '#00aa00')
+  await land()
+  assert.deepEqual([shows('group-color'), propsAt('group-color-save').disabled], ['#00aa00', false])
+  await submit('group-color')
+  await pass(100)
+  assert.deepEqual([fieldSaves, propsAt('group-color-save').disabled], [['color: #aa0000', 'color: #00aa00'], true])
+})
+
+for (const [what, tab, id, path, sent] of [
+  ['filter word', 'automod', 'automod-word', /\/words$/, 'words'],
+  ['ban', 'bans', 'ban-name', /\/ban$/, 'ban']
+] as const) {
+  test(`${what}: the answer empties the field only when nothing was typed since`, async () => {
+    await manage('/groups/slop', tab)
+    type(id, 'first')
+    slow = path
+    await submit(id)
+    type(id, 'second')
+    await land()
+    assert.deepEqual([shows(id), fieldSaves], ['second', [`${sent}: first`]])
+    await submit(id)
+    await pass(100)
+    assert.deepEqual([shows(id), fieldSaves], ['', [`${sent}: first`, `${sent}: second`]])
+  })
+
+  test(`${what}: another one asked for while one is out is sent as it was asked for`, async () => {
+    await manage('/groups/slop', tab)
+    type(id, 'first')
+    slow = path
+    await submit(id)
+    await submit(id)
+    type(id, 'second')
+    await submit(id)
+    type(id, 'second and more')
+    await land()
+    assert.deepEqual([shows(id), fieldSaves], ['second and more', [`${sent}: first`, `${sent}: second`]])
+  })
+}
+
+for (const [what, open, id, path] of [
+  ['channel', openOne, 'channel-name', /\/channels\/one$/],
+  ['role', openRole, 'role-name', /\/roles\/red$/]
+] as const) {
+  const names = () => (what === 'channel' ? puts.map((one) => one.split(' ')[1]) : roleSaves.map(([, part]) => JSON.stringify((part as { name: string }).name)))
+  test(`${what}: save closes the form only when nothing was typed since`, async () => {
+    await open()
+    type(id, 'first')
+    slow = path
+    await submit(id)
+    type(id, 'first-more')
+    await land()
+    assert.deepEqual([shows(id), keys.save!.dirty, names()], ['first-more', true, ['"first"']])
+    await submit(id)
+    await pass(100)
+    assert.deepEqual([has(id), names()], [false, ['"first"', '"first-more"']])
+  })
+
+  test(`${what}: a save asked for while one is out waits, then sends the newest and closes`, async () => {
+    await open()
+    type(id, 'first')
+    slow = path
+    await submit(id)
+    type(id, 'second')
+    await submit(id)
+    type(id, 'third')
+    await submit(id)
+    assert.equal(waits.length, 1)
+    await land()
+    assert.deepEqual([has(id), names()], [false, ['"first"', '"third"']])
+  })
+
+  test(`${what}: a waiting save is sent after the form is left`, async () => {
+    await open()
+    type(id, 'first')
+    slow = path
+    await submit(id)
+    type(id, 'second')
+    await submit(id)
+    await press(`${what}-cancel`)
+    await land()
+    assert.deepEqual([has(id), names()], [false, ['"first"', '"second"']])
+  })
 }
