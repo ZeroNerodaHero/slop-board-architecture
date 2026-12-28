@@ -3,7 +3,10 @@ import { atom } from 'jotai';
 import { api } from '@/infra/api';
 import { meAtom, onAccountLeft, onOwnRename, sameAccount } from '@/infra/atoms/auth-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
-import { cleanSocials, type Socials } from '@/infra/socials';
+import { loadMyProfile } from '@/infra/atoms/profile-atoms';
+import { type Newest, newestOf, type Sent } from '@/infra/newest';
+import { onOwnReads } from '@/infra/own-reads';
+import { cleanSocials, type Socials, socialsKey } from '@/infra/socials';
 import { store } from '@/infra/store';
 
 export const savedSocialsAtom = atom<Record<string, Socials>>({});
@@ -12,19 +15,31 @@ export const sendingSocialsAtom = atom<Socials | null>(null);
 let turn: Promise<unknown> = Promise.resolve();
 let newest = 0;
 
-function socialsAreSaved(name: string, socials: Socials) {
-  store.set(savedSocialsAtom, { ...store.get(savedSocialsAtom), [name]: socials });
+const heard = new Map<string, Newest<Socials>>();
+
+function linksOf(name: string): Newest<Socials> {
+  const links = heard.get(name) ?? newestOf(socialsKey, () => void loadMyProfile());
+  heard.set(name, links);
+  return links;
+}
+
+function showSocials(name: string) {
+  const socials = heard.get(name)?.now();
+  if (!socials) return;
+  if (store.get(savedSocialsAtom)[name] !== socials) store.set(savedSocialsAtom, { ...store.get(savedSocialsAtom), [name]: socials });
   const peeks = store.get(peeksAtom);
   const had = peeks[name];
-  if (had?.card) store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, socials } } });
+  if (had?.card && had.card.socials !== socials) store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, socials } } });
 }
 
 export async function saveMySocials(name: string, doc: Socials): Promise<Socials> {
   const same = sameAccount();
   const mine = ++newest;
   const nameNow = () => (same() && store.get(meAtom)) || name;
+  let out: Sent<Socials> | null = null;
   const send = () => {
     if (!same()) throw new Error('logged out');
+    out = linksOf(nameNow()).send();
     return api.saveSocials(nameNow(), doc);
   };
   store.set(sendingSocialsAtom, doc);
@@ -32,16 +47,31 @@ export async function saveMySocials(name: string, doc: Socials): Promise<Socials
   turn = sent;
   try {
     const kept = cleanSocials((await sent).socials);
-    socialsAreSaved(nameNow(), kept);
+    out!.landed(kept);
+    showSocials(nameNow());
     return kept;
   } finally {
     if (mine === newest) store.set(sendingSocialsAtom, null);
   }
 }
 
+onOwnReads((name, what) => {
+  if (store.get(meAtom) !== name && !(what === 'page' && heard.has(name))) return null;
+  const links = linksOf(name);
+  const hear = links.ask();
+  return ({ socials }) => {
+    if (!socials) return;
+    hear(cleanSocials(socials));
+    if (heard.get(name) === links) showSocials(name);
+  };
+});
+
 onOwnRename((was, now) => {
-  const saved = store.get(savedSocialsAtom);
-  if (saved[was]) store.set(savedSocialsAtom, { ...saved, [now]: saved[was] });
+  const links = heard.get(was);
+  if (links) heard.set(now, links);
+  heard.delete(was);
+  const { [was]: saved, ...others } = store.get(savedSocialsAtom);
+  if (saved) store.set(savedSocialsAtom, { ...others, [now]: saved });
 });
 
 onAccountLeft(() => {

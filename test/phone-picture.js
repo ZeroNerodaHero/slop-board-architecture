@@ -86,7 +86,7 @@ function answer(p, me) {
   if (p === '/api/oauth/providers') return { providers: [] };
   const club = p.match(/^\/api\/groups\/([^/]+)(\/.*)?$/);
   if (club && ['club', CLUB].includes(club[1])) return club[2] === undefined ? group(club[1]) : club[2] === '/messages' ? {} : club[2] === '/members' ? { members, next: null } : club[2] === '/pins' ? { pins: [] } : undefined;
-  if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, changed: false, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
+  if (p.endsWith('/about-blocks')) return { cols: 16, pcols: 3, followers: 3, joined: null, avatar: me === 'mia' ? 7 : null, changed: false, socials: { layout: 'row', size: 'medium', links: [] }, blocks: [] };
   if (p.startsWith('/api/users/')) return { name: me, bio: '', verified: true, avatar: me === 'mia' ? 7 : null, presence: 'online', followers: 0, joined_at: '2026-01-01T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } };
   if (p === '/api/groups' && me) return [group('club')];
   if (p === '/api/explore') return { yours: me ? [group('club')] : [], discover: [], groups_per_owner: 2 };

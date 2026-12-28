@@ -1,0 +1,547 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { startClock } from './clock.ts';
+import './fetch-xhr.ts';
+import { nothing, page, wait } from './fake-dialog.ts';
+
+startClock();
+const text = (status: number, data: unknown) => new Response(JSON.stringify(data), { status });
+const doc = (label: string) => ({ layout: 'row' as const, size: 'medium' as const, links: label ? [{ kind: 'web' as const, url: 'https://example.com/', label }] : [] });
+interface Held {
+  what: string;
+  store: () => void;
+  answer: () => void;
+}
+const WHO = { id: 'id-1', name: 'ann', renamed_at: null, has_password: false, held: [], oauth_verified: true };
+let me = WHO;
+let server = { links: 'old', bio: 'old', avatar: 1 as number | null, presence: 'online' };
+let holds: RegExp | null = null;
+let fails = false;
+const out: Held[] = [];
+const asked: string[] = [];
+const SAVES: Record<string, (body: Record<string, never>) => void> = {
+  socials: ({ links }) => void (server.links = (links as { label: string }[]).map((link) => link.label).join()),
+  presence: ({ status }) => void (server.presence = status),
+  avatar: () => void (server.avatar = 9),
+  use: () => void (server.avatar = null),
+  ann: ({ bio }) => void (server.bio = bio)
+};
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  const last = path.split('/').at(-1)!;
+  const puts = init?.method === 'PUT';
+  const what = `${puts ? 'put' : 'get'} ${last}`;
+  asked.push(what);
+  if (path === '/api/me') return text(200, me);
+  const work = () => {
+    if (puts) SAVES[last]!(last === 'avatar' ? {} : JSON.parse(String(init!.body)));
+    const { avatar, bio, presence } = server;
+    const socials = doc(server.links);
+    if (last === 'presence') return { status: presence, presence: presence === 'invisible' ? 'offline' : presence };
+    if (last === 'avatar') return { name: me.name, avatar };
+    if (last === 'about-blocks' || last === 'draft') return { cols: 16, pcols: 3, blocks: [], avatar, socials, followers: 0, joined: null };
+    if (last === 'use') return { avatar, custom_avatar: avatar };
+    return { name: me.name, bio, avatar, socials };
+  };
+  let data: unknown;
+  let worked = false;
+  const run = () => {
+    if (!worked) data = work();
+    worked = true;
+  };
+  if (holds?.test(what)) await new Promise<void>((answer) => out.push({ what, store: run, answer }));
+  run();
+  if (fails && puts) throw new TypeError('failed to fetch');
+  return text(200, data);
+}) as typeof fetch;
+Object.assign(page, { getElementById: () => null });
+Object.assign(globalThis, { location: new URL('http://local/'), localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing } });
+
+const { store } = await import('../src/infra/store.ts');
+const { meAtom, nameChanged, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
+const { identifiedAs, myPresenceAtom, presenceChoiceAtom, presenceLost, setPresenceChoice } = await import('../src/infra/atoms/presence-atoms.ts');
+const { loadMyProfile, myAvatarVersionAtom, pickMyAvatar, profileBioAtom, saveMyAvatar, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
+const { savedSocialsAtom, saveMySocials } = await import('../src/infra/atoms/socials-atoms.ts');
+const { askPeek, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
+const { askDraft, readPage } = await import('../src/infra/about-held.ts');
+const { AboutDesk } = await import('../src/infra/about-desk.ts');
+const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts');
+const { newestOf } = await import('../src/infra/newest.ts');
+
+const sign = async (who: typeof WHO) => {
+  me = who;
+  store.set(meAtom, undefined);
+  await reloadMe();
+  await wait(20);
+};
+const open = async () => {
+  server = { links: 'old', bio: 'old', avatar: 1, presence: 'online' };
+  store.set(peeksAtom, {});
+  await sign(WHO);
+  identifiedAs('ann', 'online', 'online');
+  await loadMyProfile();
+  await askPeek('ann');
+  await readPage('ann');
+  asked.length = 0;
+};
+const go = async (what: string) => {
+  const at = out.findIndex((one) => one.what === what);
+  assert.notEqual(at, -1, `${what} is out`);
+  out.splice(at, 1)[0]!.answer();
+  await wait(30);
+};
+const stored = (what: string) => out.find((one) => one.what === what)!.store();
+const label = (socials: unknown) => (socials as ReturnType<typeof doc> | undefined)?.links.map((link) => link.label).join();
+const links = () => label(store.get(savedSocialsAtom)[me.name]);
+const card = () => store.get(peeksAtom).ann!.card;
+const save = (words: string) => saveMySocials('ann', doc(words));
+afterEach(async () => {
+  holds = null;
+  fails = false;
+  for (const { answer } of out.splice(0)) answer();
+  await wait(50);
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+});
+
+const READS = { 'the own page': () => readPage('ann'), 'the profile': () => loadMyProfile() };
+for (const [name, read] of Object.entries(READS)) {
+  test(`links saved here, changed elsewhere, then ${name} is read: the changed ones`, async () => {
+    await open();
+    await save('one');
+    assert.equal(links(), 'one');
+    server.links = 'elsewhere';
+    await read();
+    assert.deepEqual([links(), label(card().socials)], ['elsewhere', 'elsewhere']);
+  });
+
+  test(`links changed elsewhere and read by ${name} while a save is out: its answer is not put over them`, async () => {
+    await open();
+    holds = /put socials/;
+    const saving = save('one');
+    await wait(20);
+    stored('put socials');
+    server.links = 'elsewhere';
+    await read();
+    assert.equal(links(), 'elsewhere');
+    holds = /get/;
+    await go('put socials');
+    await saving;
+    assert.equal(links(), 'elsewhere');
+    holds = null;
+    await go('get ann');
+    assert.equal(links(), 'elsewhere');
+  });
+
+  test(`links changed elsewhere before the save was stored, read by ${name} meanwhile: the saved ones win`, async () => {
+    await open();
+    holds = /put socials/;
+    const saving = save('one');
+    await wait(20);
+    server.links = 'elsewhere';
+    await read();
+    await go('put socials');
+    await saving;
+    await wait(50);
+    assert.deepEqual([server.links, links()], ['one', 'one']);
+  });
+}
+
+test('the former links read while a save is out: the answer is shown, and asked once more', async () => {
+  await open();
+  holds = /put socials/;
+  const saving = save('one');
+  await wait(20);
+  await readPage('ann');
+  asked.length = 0;
+  await go('put socials');
+  await saving;
+  await wait(50);
+  assert.deepEqual([links(), asked], ['one', ['get ann', 'get use']]);
+});
+
+test('a read asked before the save and answered after it does not bring the former links back', async () => {
+  await open();
+  holds = /get about-blocks/;
+  const reading = readPage('ann');
+  stored('get about-blocks');
+  await save('one');
+  await go('get about-blocks');
+  await reading;
+  assert.equal(links(), 'one');
+});
+
+test('links changed elsewhere in a read asked before the save and answered after it: asked again', async () => {
+  await open();
+  holds = /get about-blocks/;
+  const reading = readPage('ann');
+  await save('one');
+  server.links = 'elsewhere';
+  await go('get about-blocks');
+  await reading;
+  await wait(50);
+  assert.equal(links(), 'elsewhere');
+});
+
+test('two reads answered the other way round: the one asked last counts', async () => {
+  await open();
+  holds = /get about-blocks/;
+  const first = readPage('ann');
+  stored('get about-blocks');
+  holds = null;
+  server.links = 'elsewhere';
+  await loadMyProfile();
+  await go('get about-blocks');
+  await first;
+  assert.equal(links(), 'elsewhere');
+});
+
+test('renamed: links saved under the former name give way to a later read', async () => {
+  await open();
+  await save('one');
+  me = { ...WHO, name: 'annie' };
+  await nameChanged('annie');
+  assert.equal(links(), 'one');
+  server.links = 'elsewhere';
+  await readPage('annie');
+  assert.equal(links(), 'elsewhere');
+});
+
+test('a bio and a picture changed elsewhere and read by the profile are on the card', async () => {
+  await open();
+  Object.assign(server, { bio: 'elsewhere', avatar: 7 });
+  await loadMyProfile();
+  assert.deepEqual([card().bio, card().avatar], ['elsewhere', 7]);
+});
+
+test('a bio and a picture changed elsewhere and read by the card are in the settings field and the corner', async () => {
+  await open();
+  Object.assign(server, { bio: 'elsewhere', avatar: 7 });
+  store.set(peeksAtom, {});
+  await askPeek('ann');
+  assert.deepEqual([store.get(profileBioAtom), store.get(myAvatarVersionAtom)], ['elsewhere', 7]);
+});
+
+test('a picture changed elsewhere and read with the own page is on the card and in the corner', async () => {
+  await open();
+  server.avatar = 7;
+  await readPage('ann');
+  assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom)], [7, 7]);
+});
+
+test('a card asked before a bio was saved and answered after it does not bring the former one back', async () => {
+  await open();
+  holds = /get ann/;
+  store.set(peeksAtom, {});
+  const reading = askPeek('ann');
+  stored('get ann');
+  typeMyBio('one');
+  await saveMyBio();
+  await go('get ann');
+  await reading;
+  assert.deepEqual([card().bio, store.get(profileBioAtom)], ['one', 'one']);
+});
+
+test('a bio changed elsewhere and read while a save is out: the answer is not put over it', async () => {
+  await open();
+  holds = /put ann/;
+  typeMyBio('one');
+  const saving = saveMyBio();
+  await wait(20);
+  stored('put ann');
+  server.bio = 'elsewhere';
+  await loadMyProfile();
+  assert.equal(card().bio, 'elsewhere');
+  holds = /get/;
+  await go('put ann');
+  await saving;
+  assert.deepEqual([card().bio, store.get(profileBioAtom)], ['elsewhere', 'elsewhere']);
+  holds = null;
+  await go('get ann');
+  assert.deepEqual([card().bio, store.get(profileBioAtom)], ['elsewhere', 'elsewhere']);
+});
+
+test('a picture changed elsewhere and read while a save is out: the answer is not put over it', async () => {
+  await open();
+  holds = /put use/;
+  const saving = pickMyAvatar('generated');
+  await wait(20);
+  stored('put use');
+  server.avatar = 7;
+  await loadMyProfile();
+  holds = /get/;
+  await go('put use');
+  await saving;
+  assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom)], [7, 7]);
+  holds = null;
+  await go('get ann');
+  assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom)], [7, 7]);
+});
+
+test('a bio save with a lost answer: a card asked before it does not count', async () => {
+  await open();
+  holds = /get ann/;
+  store.set(peeksAtom, {});
+  const reading = askPeek('ann');
+  stored('get ann');
+  fails = true;
+  typeMyBio('one');
+  await saveMyBio();
+  await go('get ann');
+  await reading;
+  holds = null;
+  await go('get ann');
+  assert.equal(card().bio, 'one');
+});
+
+test('links put back elsewhere to the former ones while a save is out: those show in the end', async () => {
+  await open();
+  holds = /put socials/;
+  const saving = save('one');
+  await wait(20);
+  stored('put socials');
+  server.links = 'old';
+  await readPage('ann');
+  await go('put socials');
+  await saving;
+  await wait(50);
+  assert.equal(links(), 'old');
+});
+
+test('two pictures out at once, answered in turn: the last one shows, nothing is asked again', async () => {
+  await open();
+  server.avatar = 4;
+  await loadMyProfile();
+  asked.length = 0;
+  holds = /put (use|avatar)/;
+  const first = saveMyAvatar(new Blob(['x']));
+  await wait(20);
+  const second = pickMyAvatar('generated');
+  await wait(20);
+  await go('put avatar');
+  await first;
+  assert.equal(store.get(myAvatarVersionAtom), 9);
+  await go('put use');
+  await second;
+  assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom), asked.filter((what) => what.startsWith('get'))], [null, null, []]);
+});
+
+for (const next of [{ ...WHO, id: 'id-2', name: 'bob' }, null]) {
+  test(`links read by ann, then ${next ? 'bob logs in' : 'nobody is logged in'} and ann changes them elsewhere: her page shows the changed ones`, async () => {
+    await open();
+    assert.equal(links(), 'old');
+    if (next) await sign(next);
+    else store.set(meAtom, null);
+    await wait(20);
+    server.links = 'elsewhere';
+    await readPage('ann');
+    assert.equal(label(store.get(savedSocialsAtom).ann), 'elsewhere');
+  });
+}
+
+test('the name ann had before a rename holds no links of hers', async () => {
+  await open();
+  me = { ...WHO, name: 'annie' };
+  await nameChanged('annie');
+  assert.deepEqual([links(), store.get(savedSocialsAtom).ann], ['old', undefined]);
+});
+
+test('links changed elsewhere come with the draft of the about page', async () => {
+  await open();
+  server.links = 'elsewhere';
+  await askDraft('ann');
+  assert.equal(links(), 'elsewhere');
+});
+
+test('renamed while links are being saved: the saved ones show under the new name', async () => {
+  await open();
+  holds = /put socials/;
+  const saving = save('one');
+  await wait(20);
+  me = { ...WHO, name: 'annie' };
+  await nameChanged('annie');
+  await go('put socials');
+  await saving;
+  assert.equal(links(), 'one');
+});
+
+test('a page read under the name ann had before a rename holds no links', async () => {
+  await open();
+  me = { ...WHO, name: 'annie' };
+  await nameChanged('annie');
+  await readPage('ann');
+  assert.equal(store.get(savedSocialsAtom).ann, undefined);
+});
+
+test('nobody is logged in: a card, which may come from a cache, does not change the links held from ann', async () => {
+  await open();
+  store.set(meAtom, null);
+  await wait(20);
+  server.links = 'cached';
+  store.set(peeksAtom, {});
+  await askPeek('ann');
+  assert.equal(label(store.get(savedSocialsAtom).ann), 'old');
+});
+
+test('a bio of ann answered after bob logged in does not cover what bob is told', async () => {
+  await open();
+  holds = /put ann/;
+  typeMyBio('one');
+  const saving = saveMyBio();
+  await wait(20);
+  holds = /get bob/;
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  void loadMyProfile();
+  await wait(20);
+  server.bio = 'words of bob';
+  await go('put ann');
+  await saving;
+  server.bio = 'words of bob';
+  holds = null;
+  for (const { answer } of out.splice(0)) answer();
+  await wait(50);
+  assert.equal(store.get(profileBioAtom), 'words of bob');
+});
+
+test('a page read before ann logged out and in again does not bring the former picture back', async () => {
+  await open();
+  holds = /get about-blocks/;
+  const reading = readPage('ann').catch(nothing);
+  stored('get about-blocks');
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  server.avatar = 7;
+  await sign(WHO);
+  await loadMyProfile();
+  await go('get about-blocks');
+  await reading;
+  assert.equal(store.get(myAvatarVersionAtom), 7);
+});
+
+test('a picture changed elsewhere and read while an upload is out: the answer is not put over it', async () => {
+  await open();
+  holds = /put avatar/;
+  const saving = saveMyAvatar(new Blob(['x']));
+  await wait(20);
+  stored('put avatar');
+  server.avatar = 7;
+  await loadMyProfile();
+  holds = /get/;
+  await go('put avatar');
+  await saving;
+  assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom)], [7, 7]);
+});
+
+test('newest: the first value heard while a save is out does not hold the answer back, and is asked for again', () => {
+  let again = 0;
+  const one = newestOf<string>(String, () => (again += 1));
+  const save = one.send();
+  one.ask()('read');
+  assert.deepEqual([save.landed('saved'), one.now(), again], [true, 'saved', 1]);
+});
+
+test('newest: reads from before a save that bring the former or the standing value ask nothing', () => {
+  let again = 0;
+  const one = newestOf<string>(String, () => (again += 1));
+  one.ask()('old');
+  const early = one.ask();
+  const plain = one.send();
+  plain.landed('one');
+  assert.deepEqual([early('old'), one.now(), again], [false, 'one', 0]);
+  const save = one.send();
+  const beside = one.ask();
+  one.ask()('elsewhere');
+  assert.deepEqual([save.landed('two'), one.now(), again], [false, 'elsewhere', 1]);
+  assert.deepEqual([beside('elsewhere'), one.now(), again], [false, 'elsewhere', 1]);
+});
+
+test('links changed elsewhere come with the answer of a publish', async () => {
+  await open();
+  const live = await askDraft('ann');
+  const desk = new AboutDesk('ann', { ...live.draft, version: 'v1' });
+  server.links = 'elsewhere';
+  assert.equal(links(), 'old');
+  await desk.goLive(async () => ({ ...live.draft, socials: doc('elsewhere'), version: 'v2' }));
+  assert.equal(links(), 'elsewhere');
+});
+
+test('a picture changed elsewhere and read by the profile is beside my lines in an open chat', async () => {
+  await open();
+  const room = serverChat('fo3');
+  const line = { id: '1-0', from: 'ann', text: 'hi', at: 1, verified: true, avatar: 1 };
+  store.set(room.linesAtom, [line, { ...line, id: '2-0', from: 'pal1', avatar: 5 }] as never);
+  server.avatar = 7;
+  await loadMyProfile();
+  assert.deepEqual(store.get(room.linesAtom).map((one) => one.avatar), [7, 5]);
+});
+
+const pick = async (choice: 'online' | 'dnd' | 'invisible') => {
+  const done = setPresenceChoice('ann', choice);
+  await wait(20);
+  return done;
+};
+const choice = () => [store.get(presenceChoiceAtom), store.get(myPresenceAtom)];
+
+test('another tab picks a presence after this one was stored: the late answer is not put over it', async () => {
+  await open();
+  holds = /put presence/;
+  const picking = pick('dnd');
+  await wait(30);
+  identifiedAs('ann', 'dnd', 'dnd');
+  identifiedAs('ann', 'offline', 'invisible');
+  assert.equal(choice()[0], 'dnd');
+  await go('put presence');
+  await picking;
+  assert.deepEqual(choice(), ['invisible', 'offline']);
+});
+
+test('another tab picks a presence before this one is stored: this one stands once the line tells it', async () => {
+  await open();
+  holds = /put presence/;
+  const picking = pick('dnd');
+  await wait(30);
+  identifiedAs('ann', 'offline', 'invisible');
+  identifiedAs('ann', 'dnd', 'dnd');
+  await go('put presence');
+  await picking;
+  assert.deepEqual(choice(), ['dnd', 'dnd']);
+});
+
+test('the answer comes first, the other tab after it: the other tab stands', async () => {
+  await open();
+  await pick('dnd');
+  assert.deepEqual(choice(), ['dnd', 'dnd']);
+  identifiedAs('ann', 'offline', 'invisible');
+  assert.deepEqual(choice(), ['invisible', 'offline']);
+});
+
+test('the line tells the first of two picks late: the second stays marked at its answer', async () => {
+  await open();
+  holds = /put presence/;
+  const first = pick('dnd');
+  await wait(30);
+  const second = pick('invisible');
+  await go('put presence');
+  await first;
+  identifiedAs('ann', 'dnd', 'dnd');
+  await go('put presence');
+  await second;
+  assert.deepEqual(choice(), ['invisible', 'offline']);
+});
+
+test('the line comes back while a pick is out and tells the choice of another tab: it stands', async () => {
+  await open();
+  holds = /put presence/;
+  const picking = pick('dnd');
+  await wait(30);
+  presenceLost();
+  identifiedAs('ann', 'online', 'online');
+  await go('put presence');
+  await picking;
+  assert.deepEqual(choice(), ['online', 'online']);
+});
+
+test('no live line: the answer of a pick is what is shown', async () => {
+  await open();
+  presenceLost();
+  await pick('dnd');
+  assert.deepEqual(choice(), ['dnd', 'dnd']);
+});

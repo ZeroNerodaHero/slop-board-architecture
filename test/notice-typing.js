@@ -1301,6 +1301,112 @@ const lastPickStays = (phase, ...picks) => async (at) => {
   await at.shot(at.tab, 'answered');
   same([server.kept, await markedStatus(at), await notices(at), server.sent], [last, last, [], [picks[0][1], last]], 'the server, the choice, the notices and what was sent');
 };
+const OWN_LINK = 'main a[href^="https://example.com"][aria-label]';
+const linksElsewhere = async (at) => {
+  const { tab, api } = at;
+  Object.assign(api.live.blocks[0], { kind: 'socials', md: '', title: '' });
+  api.draft = null;
+  const server = await linksServer(at, true);
+  const page = async () => (await tab.locator(OWN_LINK).evaluateAll((all) => all.map((a) => a.getAttribute('aria-label').split(',')[0]))).join(' ');
+  const visits = async () => {
+    await go(at, '/board');
+    await tab.locator('#about-edit').waitFor({ state: 'detached' });
+    await wait(400);
+    await go(at, '/profile/ann');
+    await tab.locator('#about-edit:not([disabled])').waitFor();
+    await wait(700);
+    return page();
+  };
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await server.answer();
+  await shutsSettings(at);
+  const saved = await page();
+  server.kept = { ...server.kept, links: [{ ...server.kept.links[0], label: 'lake' }] };
+  const seen = [await visits(), await visits()];
+  await openProfile(at);
+  await wait(500);
+  await at.shot(tab, 'settings');
+  const settings = await linksShown(at);
+  await shutsSettings(at);
+  await at.shot(tab, 'page');
+  same([saved, ...seen, settings, await page()], ['sea', 'lake', 'lake', 'lake', 'lake'], 'the own page once saved, twice after the change, settings, and the own page behind it');
+  server.kept = { ...server.kept, links: [{ ...server.kept.links[0], label: 'river' }] };
+  await openProfile(at);
+  await wait(500);
+  await shutsSettings(at);
+  same(await page(), 'river', 'the own page once settings has read newer links');
+};
+const twoTabs = (phase) => async (at) => {
+  const { context, tab, phone } = at;
+  const server = { kept: 'online', sent: [], lines: new Set() };
+  const tells = (line) => line.send(JSON.stringify({ type: 'me', name: 'ann', presence: server.kept === 'invisible' ? 'offline' : server.kept, status: server.kept }));
+  const stores = (status) => {
+    server.kept = status;
+    for (const line of server.lines) tells(line);
+  };
+  let answer;
+  const held = new Promise((done) => (answer = done));
+  await context.routeWebSocket(/.*/, (line) => {
+    line.onMessage((data) => {
+      if (!/"hello"/.test(String(data))) return;
+      line.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      server.lines.add(line);
+      tells(line);
+    });
+    line.onClose(() => server.lines.delete(line));
+  });
+  await context.route('**/api/users/ann/presence', async (route) => {
+    const { status } = route.request().postDataJSON();
+    const first = server.sent.push(status) === 1;
+    if (first && phase === 'before') await held;
+    stores(status);
+    if (first && phase === 'after') await held;
+    return takes({ route, sent: { status } });
+  });
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  const second = await context.newPage();
+  await second.goto(at.home);
+  await second.locator('#about-edit:not([disabled])').waitFor();
+  const other = { ...at, tab: second, press: (selector) => (phone ? second.locator(selector).first().tap() : second.locator(selector).first().click()) };
+  await until(() => server.lines.size >= 2, 'both tabs have a line');
+  await tab.bringToFront();
+  await picksStatus(at, 'settings', 'dnd');
+  await until(() => server.sent.length === 1, 'the pick of the first tab is out');
+  await second.bringToFront();
+  await picksStatus(other, 'settings', 'invisible');
+  await until(() => server.sent.length === 2, 'the pick of the second tab is out');
+  await wait(500);
+  await tab.bringToFront();
+  same(await markedStatus(at), 'dnd', 'the first tab while its save is out');
+  answer();
+  await wait(700);
+  const last = phase === 'after' ? 'invisible' : 'dnd';
+  await at.shot(tab, 'answered');
+  const marked = [server.kept, await markedStatus(at)];
+  await shutsSettings(at);
+  const mark = await tab.locator('#profile-picture').getAttribute('aria-label');
+  await second.bringToFront();
+  same([...marked, mark.includes(last === 'dnd' ? 'do not disturb' : 'offline'), await markedStatus(other)], [last, last, true, last], 'the server, the first tab, the mark on its page and the second tab');
+};
+const bioElsewhere = async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'old words');
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(500);
+  same((await cardOf(at)).trim(), 'old words', 'the bio on the own page');
+  server.kept = 'new words';
+  await openProfile(at);
+  await wait(500);
+  same(await valueOf(at, BIO), 'new words', 'the bio in settings');
+  await shutsSettings(at);
+  await at.shot(tab, 'page');
+  same([(await cardOf(at)).trim(), server.sent], ['new words', []], 'the bio on the own page behind settings, and the saves');
+};
 const waitingPickLeft = async (at) => {
   const server = await presenceServer(at, 'before');
   await picksStatus(at, 'settings', 'dnd');
@@ -1366,7 +1472,7 @@ const olderRefused = (what) => async (at) => {
   await wait(1000);
   same(await notices(at), [], 'the notices after the newer save');
 };
-const linksServer = async (at) => {
+const linksServer = async (at, onPage = false) => {
   const { tab, api } = at;
   const kept = { layout: 'row', size: 'medium', links: [{ kind: 'web', url: 'https://example.com/hill', label: 'hill' }] };
   const server = { kept, puts: [], waits: [], renames: [], renamed: null };
@@ -1380,6 +1486,11 @@ const linksServer = async (at) => {
     server.kept = doc;
     return json(route, { name: api.who.name, socials: doc });
   });
+  if (onPage) {
+    await tab.route('**/api/users/ann/about-blocks', async (route) =>
+      route.request().method() === 'GET' ? json(route, { ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: server.kept }) : route.fallback()
+    );
+  }
   await tab.route('**/api/me', (route) => json(route, { ...api.who, renamed_at: server.renamed, has_password: false, held: [], oauth_verified: true }));
   await tab.route('**/api/name', async (route) => {
     const { name } = route.request().postDataJSON();
@@ -2534,6 +2645,10 @@ const CASES = {
   'a pick of the presence on the profile, then one in settings, the first is answered late: the last one stays': lastPickStays('after', ['page', 'dnd'], ['settings', 'invisible']),
   'a pick of the presence in settings, then one on the profile, the first is stored late: the last one stays': lastPickStays('before', ['settings', 'dnd'], ['page', 'invisible']),
   'two quick picks of the presence, logged out before the first answer: the waiting one is not sent': waitingPickLeft,
+  'two tabs, the presence picked in the first is answered after a pick in the second: both show the stored one': twoTabs('after'),
+  'two tabs, the presence picked in the first is stored after a pick in the second: both show the stored one': twoTabs('before'),
+  'links saved here, then changed on another device: the own page shows the changed ones': linksElsewhere,
+  'a bio changed on another device and read by settings: the own page shows it': bioElsewhere,
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
   'settings closed and opened again before the answer, saved links: they show at once': linksKept,

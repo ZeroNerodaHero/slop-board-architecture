@@ -63,6 +63,7 @@ import { savedSocialsAtom, sendingSocialsAtom } from '@/infra/atoms/socials-atom
 import { focusFromNowhere } from '@/infra/focus-back';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
+import { askOwn } from '@/infra/own-reads';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { AvatarDialog } from '@/shared-components/AvatarDialog';
@@ -90,7 +91,7 @@ function Links({ me }: { me: string }) {
   const [editing, setEditing] = useState(false);
   const saved = useAtomValue(savedSocialsAtom)[me];
   const sending = useAtomValue(sendingSocialsAtom);
-  const [before, setBefore] = useState(saved);
+  const [before] = useState(saved);
   const editRef = useRef<HTMLButtonElement | null>(null);
   const wasEditing = useRef(editing);
   useEffect(() => {
@@ -99,13 +100,12 @@ function Links({ me }: { me: string }) {
   }, [editing]);
   useEffect(() => {
     let live = true;
-    const asked = store.get(savedSocialsAtom)[me];
+    const hear = askOwn(me);
     api
       .user(me)
       .then((card) => {
-        if (!live) return;
-        setBefore(asked);
-        setLoad({ kind: 'ready', doc: cleanSocials(card.socials) });
+        hear(card);
+        if (live) setLoad({ kind: 'ready', doc: cleanSocials(card.socials) });
       })
       .catch(() => {
         if (live) setLoad((had) => (had.kind === 'ready' ? had : { kind: 'failed' }));
@@ -114,7 +114,7 @@ function Links({ me }: { me: string }) {
       live = false;
     };
   }, [me, tries]);
-  const shown: LinksLoad = saved && saved !== before ? { kind: 'ready', doc: saved } : load;
+  const shown: LinksLoad = saved && (load.kind === 'ready' || saved !== before) ? { kind: 'ready', doc: saved } : load;
   const doc = shown.kind === 'ready' ? (sending ?? shown.doc) : null;
   return (
     <Block title="links">

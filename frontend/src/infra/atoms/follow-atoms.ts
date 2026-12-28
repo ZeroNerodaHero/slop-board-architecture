@@ -9,6 +9,7 @@ import { onEvents } from '@/infra/events';
 import { markFoundPerson } from '@/infra/found-marks';
 import { lastLogin } from '@/infra/login-mark';
 import { isValidName } from '@/infra/names';
+import { askOwn } from '@/infra/own-reads';
 import { store } from '@/infra/store';
 import { storedAtom } from '@/infra/stored-atom';
 
@@ -208,11 +209,13 @@ export function askPeek(name: string, options?: RequestOptions): Promise<void> {
   let peek = peeking.get(name);
   if (!peek) {
     const from = viewer;
+    const hear = askOwn(name);
     const mine: Promise<void> = api
       .user(name, options)
       .then((card) => {
         if (from !== viewer) return askPeek(name, options);
         store.set(peeksAtom, { ...store.get(peeksAtom), [name]: { card, at: Date.now() } });
+        hear(card);
         if (store.get(goneNamesAtom)[name]) {
           const rest = { ...store.get(goneNamesAtom) };
           delete rest[name];

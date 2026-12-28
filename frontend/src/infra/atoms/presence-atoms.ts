@@ -19,6 +19,8 @@ export const myPresenceAtom = atom<Presence>('offline');
 export const presenceChoiceAtom = atom<PresenceChoice>('online');
 export const presenceChoiceNoteAtom = atom('');
 let savedChoice: PresenceChoice = 'online';
+let toldChoice: PresenceChoice | null = null;
+let news = 0;
 let onItsWay = false;
 let turn: Promise<unknown> = Promise.resolve();
 
@@ -44,11 +46,14 @@ export function presenceChanged(name: string, presence: Presence) {
 
 export function identifiedAs(name: string | null, presence: Presence, choice: PresenceChoice) {
   store.set(myPresenceAtom, name === null ? 'offline' : presence);
+  if (choice !== toldChoice) news += 1;
+  toldChoice = choice;
   savedChoice = choice;
   if (!onItsWay || name !== store.get(meAtom)) store.set(presenceChoiceAtom, choice);
 }
 
 export function presenceLost() {
+  toldChoice = null;
   store.set(myPresenceAtom, 'offline');
 }
 
@@ -62,18 +67,25 @@ export async function setPresenceChoice(name: string, choice: PresenceChoice): P
   store.set(presenceChoiceNoteAtom, '');
   const save = startSave('presence');
   onItsWay = true;
-  const send = () => (same() && save.isNewest() ? api.setPresence(store.get(meAtom) || name, choice) : null);
+  let before = news;
+  const send = () => {
+    before = news;
+    return same() && save.isNewest() ? api.setPresence(store.get(meAtom) || name, choice) : null;
+  };
   const sent = turn.then(send, send);
   turn = sent;
   try {
     const saved = await sent;
     if (!saved || !same()) return true;
     save.saved();
-    savedChoice = saved.status;
-    store.set(myPresenceAtom, saved.presence);
+    if (news === before) {
+      if (toldChoice) toldChoice = saved.status;
+      savedChoice = saved.status;
+      store.set(myPresenceAtom, saved.presence);
+    }
     if (!save.isNewest()) return true;
     onItsWay = false;
-    store.set(presenceChoiceAtom, saved.status);
+    store.set(presenceChoiceAtom, savedChoice);
     return true;
   } catch (err) {
     if (!same() || !save.refused()) return true;
@@ -90,6 +102,7 @@ export function clearPresenceNote() {
 
 onAccountLeft(() => {
   savedChoice = 'online';
+  toldChoice = null;
   onItsWay = false;
   turn = Promise.resolve();
   clearPresenceNote();
