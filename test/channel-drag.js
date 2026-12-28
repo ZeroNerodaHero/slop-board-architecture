@@ -224,8 +224,14 @@ async function open(browser, engine, { wide, hand, texts = TEXTS.slice(0, 8), lo
       };
     });
   at.settled = async () => {
-    await page.waitForFunction(() => ![...document.querySelectorAll('[data-reorder-item]')].some((li) => li.getAnimations().length));
-    await wait(80);
+    await page.waitForFunction(() => {
+      const busy = [...document.querySelectorAll('[data-reorder-item]')].some((li) => li.style.transform || li.style.transition || li.getAnimations().length);
+      window.__calm = busy ? 0 : (window.__calm ?? 0) + 1;
+      return window.__calm > 6;
+    });
+    await page.evaluate(() => {
+      window.__calm = 0;
+    });
   };
   at.hear = async (change) => {
     net.sockets.at(-1).send(JSON.stringify({ type: 'group', group: 'club', ...change }));
@@ -582,7 +588,7 @@ if (require.main === module)
     let failed = 0;
     for (const engine of ENGINES) {
       const browser = await playwright[engine].launch();
-      const jobs = CASES.filter(([name]) => ONLY.test(name));
+      const jobs = Array.from({ length: Number(process.env.TIMES || 1) }, () => CASES.filter(([name]) => ONLY.test(name))).flat();
       await Promise.all(
         Array.from({ length: LANES }, async () => {
           for (let job = jobs.shift(); job; job = jobs.shift()) {
