@@ -1366,7 +1366,7 @@ const ChatLog = memo(function ChatLog({
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop) correct(el, slip);
+        if (!drop && correct(el, slip)) holdResized(resizedNow(el));
       };
       frame = requestAnimationFrame(() => {
         put = true;
