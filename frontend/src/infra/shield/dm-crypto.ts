@@ -487,12 +487,14 @@ async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
   return { ...(inner ? withoutHiddenCard(line, await shownOf(name, inner, from)) : {}), lock: 'ok', ...(skew ? { skew } : {}) };
 }
 
+const lastShown = (last: DmLine, { sealed }: DmLine, shown: Partial<DmLine>): DmLine => ({ ...last, ...shown, ...(shown.lock === 'ok' ? { sealed } : {}) });
+
 export async function openLast(name: string, line: DmLine) {
   const shown = await openLine(name, line);
   if (!shown) return;
   store.set(
     dmsAtom,
-    store.get(dmsAtom).map((d) => (d.name === name && d.last?.id === line.id ? { ...d, last: { ...d.last, ...shown } } : d))
+    store.get(dmsAtom).map((d) => (d.name === name && d.last?.id === line.id ? { ...d, last: lastShown(d.last, line, shown) } : d))
   );
 }
 
@@ -555,7 +557,7 @@ export async function openThread(name: string): Promise<void> {
       if (!shown) continue;
       patchOpened(name, line.id, shown);
       const dm = find(name);
-      if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: { ...dm.last!, ...shown } } : d)));
+      if (dm?.last?.id === line.id) store.set(dmsAtom, store.get(dmsAtom).map((d) => (d === dm ? { ...d, last: lastShown(dm.last!, line, shown) } : d)));
     } finally {
       opening.delete(key);
     }

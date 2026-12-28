@@ -147,6 +147,8 @@ let hold: ((url: string, method: string) => Promise<unknown> | null) | null = nu
 let failing: ((url: string, method: string) => boolean) | null = null
 let posted: Row[] = []
 
+const inList = (row: Row): Row => (row.sealed ? { ...row, sealed: true } : row)
+
 const say = async (id: number, from: typeof ANN, to: typeof ANN, inner: ReturnType<typeof textInner>, notice?: string) => {
   mail.push({ id, from: from.name, to: to.name, text: '', at: Date.now(), sealed: (await sealDm(from.signer, to.pub, inner)).wire, ...(notice ? { notice } : {}) })
   return mail.at(-1)!
@@ -172,7 +174,7 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   if (path === '/api/shield/me') return Response.json({ key: who.wire, history: [], logins: 1 })
   const kid = path.match(/^\/api\/shield\/keys\/history\/(.+)$/)?.[1]
   if (kid) return Response.json(all.find((p) => p.wire.kid === decodeURIComponent(kid))!.wire)
-  if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0, last: rows.at(-1), shield_on: true }])
+  if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0, last: inList(rows.at(-1)!), shield_on: true }])
   if (path === '/api/dm/ben/search') return Response.json({ lines: [] })
   if (path === '/api/dm/ben' && method === 'POST') {
     const body = JSON.parse(String(init.body)) as Row
@@ -778,6 +780,72 @@ test('a line being opened when the lock comes stays locked, and opens with the n
   assert.deepEqual(holds(one), [])
   await one.shield.unlockShield(ANN.phrase)
   await until(() => one.line(5)?.text === 'halfway', 'never opened again')
+})
+
+const newestSaid = (tab: Tab) => {
+  const said = (line: { text: string; lock?: string } | undefined) => `${line?.lock}:${line?.text}`
+  return { list: said(tab.last()), chat: said(tab.lines().at(-1)) }
+}
+const bothSay = (tab: Tab, words: string) => assert.deepEqual(newestSaid(tab), { list: words, chat: words })
+
+test('the list and the chat say the same about the newest line', async () => {
+  await unlocked()
+  await say(5, BEN, ANN, textInner('newest'))
+  const one = await open()
+  await until(() => one.last()?.text === 'newest', 'never opened')
+  bothSay(one, 'ok:newest')
+  for (let round = 0; round < 2; round++) {
+    await one.shield.lockShield()
+    await settle()
+    bothSay(one, 'locked:')
+    assert.equal(JSON.stringify(one.store.get(one.dms.dmsAtom)).includes('newest'), false)
+    assert.equal(await one.shield.unlockShield(ANN.phrase), 'ok')
+    await until(() => one.last()?.text === 'newest' && one.lines().at(-1)?.text === 'newest', 'never opened again')
+    bothSay(one, 'ok:newest')
+  }
+})
+
+for (const [name, work] of [
+  ['the chat is still opening', (tab: Tab) => tab.crypto.openThread('ben')],
+  ['the list is still opening', (tab: Tab) => tab.crypto.openLast('ben', tab.line(5)!)]
+] as const)
+  test(`the list and the chat say the same about the newest line: ${name}`, async () => {
+    await unlocked()
+    await say(5, BEN, ANN, textInner('newest'))
+    const row = mail.at(-1)!
+    for (let turns = 0; turns < 40; turns += 3) {
+      mail = mail.filter((line) => line.id !== 5)
+      const one = await open()
+      await until(() => one.lines().every((l) => l.lock === 'ok'), 'not open')
+      mail = [...mail, row]
+      one.dms.append('ben', one.dms.lineOf(row as never))
+      await one.dms.loadDms()
+      assert.equal(one.last()?.id, 5)
+      const going = work(one)
+      for (let turn = 0; turn < turns; turn++) await new Promise((done) => setImmediate(done))
+      await Promise.all([going, one.shield.lockShield()])
+      await settle()
+      assert.equal(JSON.stringify([one.store.get(one.dms.dmsAtom), one.lines()]).includes('newest'), false, `after ${turns} turns`)
+      assert.equal(await one.shield.unlockShield(ANN.phrase), 'ok')
+      await until(() => one.lines().at(-1)?.text === 'newest', 'never opened again')
+      await settle()
+    }
+  })
+
+test('the list says nothing of its own about a chat that was not opened', async () => {
+  await unlocked()
+  await say(5, BEN, ANN, textInner('newest'))
+  const one = await open()
+  await until(() => one.last()?.text === 'newest', 'never opened')
+  await one.dms.loadDms()
+  const asked = one.last()
+  assert.deepEqual([asked?.text, asked?.sealed, asked?.lock], ['', undefined, undefined])
+  await one.shield.lockShield()
+  await settle()
+  assert.deepEqual(one.last(), asked)
+  const two = await open()
+  assert.equal(two.state(), 'locked')
+  assert.deepEqual([two.last()?.text, two.last()?.sealed], ['', undefined])
 })
 
 test('a message on its way when the lock comes is sent once and shown locked', async () => {
