@@ -309,6 +309,9 @@ The server trims a status and makes one space of several. That answer never goes
 (`holdMyBio`, `letGoOfMyBio`): `one `, a pause and `day` stay `one day`. The words last sent count as saved as well as the ones
 the server made of them, so a space alone starts no second save and no notice. The field shows what is saved once it is left;
 another tab or window is not leaving.
+A status is one line: pasted or dropped line breaks become a space, several in a row one space. The field is written again for
+that, which puts the cursor at the end, so `putInOneLine` sets it back behind what was put in (`bioInOneLine` counts where that is).
+A rewritten field has no undo for the paste, in Chromium and in WebKit: undo leaves the words and the cursor as they are.
 
 ## `atoms/profile-refusals.ts`
 

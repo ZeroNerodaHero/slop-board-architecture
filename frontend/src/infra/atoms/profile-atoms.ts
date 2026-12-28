@@ -154,8 +154,14 @@ export function closeBioNotice() {
   store.set(profileBioNoticeAtom, '');
 }
 
+const inOneLine = (words: string) => words.replace(/[\r\n]+/g, ' ');
+
+export function bioInOneLine(words: string, caret: number): { words: string; caret: number } {
+  return { words: inOneLine(words), caret: inOneLine(words.slice(0, caret)).length };
+}
+
 export function typeMyBio(value: string) {
-  store.set(profileBioAtom, value.replace(/[\r\n]+/g, ' '));
+  store.set(profileBioAtom, inOneLine(value));
   bioRefused = null;
   if (bioTurn) bioTurn.left = false;
 }

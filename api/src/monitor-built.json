@@ -3236,7 +3236,7 @@
       "date": "2026-12-15",
       "pr": 899,
       "how": [
-        "It can be 200 characters on one line.",
+        "It can be 200 characters on one line. Lines you paste are joined, and you type on right behind them.",
         "It saves by itself shortly after you stop typing, and the x clears it.",
         "If it is not saved, one notice says so. It never takes your letters while you type.",
         "It shows on your profile header."
