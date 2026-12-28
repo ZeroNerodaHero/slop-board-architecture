@@ -26,11 +26,19 @@ const draw = (given: { strip?: boolean; open?: boolean }) => {
   return renderToStaticMarkup(createElement(SwipeDrawer, props));
 };
 
-test('a drawer with a strip leaves 12% of the page, at least 32px, plain dark, and dims nothing', () => {
+test('a drawer with a strip leaves 12% of the page, at least 32px, under a light shade that lies still behind the panel', () => {
   const html = draw({ strip: true });
   assert.match(html, /w-\[calc\(100%-max\(32px,12vw\)\)\]/);
-  assert.match(html, /<div aria-hidden="true" data-drawer-strip="" class="pointer-events-none [^"]*w-\[calc\(max\(32px,12vw\)\+1px\)\] border-primaryStroke bg-\[#0a0b0e\] right-full border-r"/);
-  assert.match(html, /background-color:rgb\(0 0 0 \/ 0\)/);
+  assert.match(html, /<div aria-hidden="true" data-drawer-shade="" class="absolute inset-0 touch-none bg-black\/35 transition-opacity duration-200 [^"]*motion-reduce:transition-none" style="opacity:1"><\/div><div /);
+  assert.match(html, /role="dialog"[^>]*? class="[^"]* right-0 border-l border-primaryStroke /);
+  assert.doesNotMatch(html, /background-color:|backdrop-blur|#0a0b0e/);
+});
+
+test('the shade of a drawer with a strip fades by opacity alone, and is gone when it is closed', () => {
+  assert.match(draw({ strip: true, open: false }), /data-drawer-shade="" class="[^"]*" style="opacity:0"/);
+  const src = read('shared-components/SwipeDrawer.tsx');
+  assert.match(src, /style=\{strip \? \{ opacity: fraction \} : /);
+  assert.match(src, /drag === null && cn\(strip \? 'transition-opacity' : 'transition-colors', SLIDE\)/);
 });
 
 test('an open drawer with a strip covers the whole page, so nothing under it counts as read', () => {
@@ -47,8 +55,8 @@ test('the drawer itself is not see-through', () => {
   }
 });
 
-test('a closed drawer with a strip is off the screen with its strip', () => {
-  assert.match(draw({ strip: true, open: false }), /transform:translateX\(calc\(100% \+ 1 \* max\(32px, 12vw\)\)\)/);
+test('a closed drawer with a strip is off the screen', () => {
+  assert.match(draw({ strip: true, open: false }), /transform:translateX\(100%\)/);
 });
 
 test('a drawer without a strip looks as it always did', () => {
@@ -56,7 +64,7 @@ test('a drawer without a strip looks as it always did', () => {
   assert.match(html, /class="absolute inset-y-0 flex flex-col [^"]* w-\[90%\] right-0 border-l /);
   assert.match(html, /background-color:rgb\(0 0 0 \/ 0\.6\)/);
   assert.match(html, /transform:translateX\(0%\)/);
-  assert.doesNotMatch(html, /data-drawer-strip|backdrop-blur/);
+  assert.doesNotMatch(html, /data-drawer-shade|transition-opacity|backdrop-blur/);
 });
 
 test('only the account page has the strip, and it has a back arrow and no x', () => {

@@ -55,6 +55,6 @@ A gif or a moving webp costs more behind a window than without one: the window b
 | the small pills over a picture or a video's still, and on the big card of the groups page | a few small boxes that go along with their picture. The controls of a playing video stand under it, not on it |
 | a picture that is covered until you press it | the picture itself is blurred, once, and then moved along |
 
-The strip beside the phone's account page was the page blurred by 3 px, and the blur was made again on every frame of the slide. It is plain dark now.
+The strip beside the phone's account page was the page blurred by 3 px, and the blur was made again on every frame of the slide. It is the page itself now, sharp, under a black shade of 35% that lies still over the whole screen and fades by `opacity` alone.
 
-Looked at and kept: the dim behind a window changes its background colour, not its opacity, because Safari takes the tint of its bars from it (`tests/scrim-tint.test.ts`). The performance overlay counts frames, so it has to run per frame; it is off unless switched on. Dragging near an edge scrolls per frame until the release.
+Looked at and kept: the dim behind a window changes its background colour, not its opacity, because Safari takes the tint of its bars from it (`tests/scrim-tint.test.ts`). The shade beside the account page may fade by opacity because its black is see-through to begin with: Safari reads that colour and leaves its bars light. The performance overlay counts frames, so it has to run per frame; it is off unless switched on. Dragging near an edge scrolls per frame until the release.

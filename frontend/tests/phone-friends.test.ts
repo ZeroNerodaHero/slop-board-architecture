@@ -63,7 +63,7 @@ test('the account page takes no focus while a sheet is over it', () => {
   assert.match(drawer, /const isCovered = useCallback\(\(\) => closesFirst\(stack\), \[stack\]\);/);
   assert.match(drawer, /if \(!closesFirst\(stack\)\) panel\.current\?\.focus\(/);
   assert.match(drawer, /aria-modal=\{open && !covered\}/);
-  assert.match(drawer, /inert=\{!shown \|\| covered\}/);
+  assert.match(drawer, /inert=\{!open \|\| covered\}/);
 });
 
 test('an empty account search that is no longer in use gives the whole page back, after the tap that left it', () => {

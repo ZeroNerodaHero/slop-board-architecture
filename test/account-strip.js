@@ -5,7 +5,9 @@ const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 3);
 const TIMES = Number(process.env.TIMES || 20);
 const SLIDE_MS = 200;
-const DARK = 'rgb(10, 11, 14)';
+const SHADE = 0.35;
+const EDGE = 3;
+const BLACK = `rgba(0, 0, 0, ${SHADE})`;
 const BEFORE = '/before';
 const NOW = Date.now();
 const SIZES = [
@@ -37,12 +39,13 @@ const group = {
 const members = ['ann', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const posts = Array.from({ length: 30 }, (_, i) => ({ postId: 30 - i, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${i}`, images: [], audio: null, file: null, reply: null, at: NOW - i * 1000, closed: false, sunk: false }));
+const lines = Array.from({ length: 20 }, (_, i) => ({ id: `m${10 + i}`, from: ['ann', 'pal1'][i % 2], text: `words number ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: 1765000000000 + i * 1000, images: [], channel: 'general', reactions: [] }));
 
 function answer(p) {
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (p === '/api/following') return ['fo3', ...Array.from({ length: 30 }, (_, i) => `pal${i}`)].map(person);
   if (p === '/api/groups/club') return room;
-  if (p === '/api/groups/club/messages') return { general: [] };
+  if (p === '/api/groups/club/messages') return { general: lines };
   if (p === '/api/groups/club/members') return { members, next: null };
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
   if (p.endsWith('/pins')) return { pins: [] };
@@ -88,17 +91,19 @@ async function open(browser, engine, path, motion, text = 100) {
 const seen = (page) =>
   page.evaluate(() => {
     const drawer = document.querySelector('#user-drawer');
-    const strip = document.querySelector('[data-drawer-strip]');
+    const shade = document.querySelector('[data-drawer-shade]');
     const at = drawer.getBoundingClientRect();
-    const beside = strip.getBoundingClientRect();
-    const look = getComputedStyle(strip);
+    const whole = shade.getBoundingClientRect();
+    const look = getComputedStyle(shade);
     return {
       open: !!document.querySelector('[data-drawer-open]'),
       hidden: getComputedStyle(drawer).visibility === 'hidden',
       left: at.left,
       right: innerWidth - at.right,
-      strip: { left: beside.left, width: beside.width, height: beside.height },
+      shade: { left: whole.left, top: whole.top, width: whole.width, height: whole.height },
       back: look.backgroundColor,
+      strength: Number(look.opacity),
+      line: getComputedStyle(drawer).borderLeftWidth,
       blur: look.backdropFilter || look.webkitBackdropFilter,
       close: !!drawer.querySelector('#user-drawer-close, [aria-label="close"]'),
       inert: document.querySelector('#page').inert,
@@ -149,6 +154,29 @@ async function colours(page, picture) {
   return found;
 }
 
+async function apart(page, before, after, shade) {
+  const blank = await page.context().newPage();
+  const found = await blank.evaluate(
+    async ([pictures, shade]) => {
+      const [was, now] = await Promise.all(
+        pictures.map(async (data) => {
+          const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+          const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height }).getContext('2d');
+          canvas.drawImage(image, 0, 0);
+          return canvas.getImageData(0, 0, image.width, image.height).data;
+        })
+      );
+      let most = was.length === now.length ? 0 : 255;
+      for (let i = 0; i < was.length; i += 1) if (i % 4 < 3) most = Math.max(most, Math.abs(now[i] - was[i] * (1 - shade)));
+      return most;
+    },
+    [[before, after].map((one) => one.toString('base64')), shade]
+  );
+  await blank.close();
+  return found;
+}
+
 async function closed(page) {
   await page.waitForFunction(() => !document.querySelector('[data-drawer-open]') && getComputedStyle(document.querySelector('#user-drawer')).visibility === 'hidden' && !history.state?.mobileSheet);
 }
@@ -188,7 +216,7 @@ const WAYS = {
 };
 
 const CASES = {
-  'the sheet has no x and leaves a dark strip beside it': async (start) => {
+  'the sheet has no x and leaves a strip of the page beside it': async (start) => {
     const { page } = await start('/');
     await show(page);
     for (const [width, height] of SIZES) {
@@ -198,8 +226,9 @@ const CASES = {
       const want = Math.max(32, width * 0.12);
       expect(now.open && !now.close, `an x is in the sheet at ${width}`);
       expect(Math.abs(now.left - want) < 0.6 && Math.abs(now.right) < 0.6, `the sheet starts at ${now.left}, not at ${want}, at ${width}`);
-      expect(Math.abs(now.strip.left) < 1.1 && Math.abs(now.strip.width - want - 1) < 0.6 && now.strip.height === height, `the strip is ${JSON.stringify(now.strip)} at ${width}`);
-      expect(now.back === DARK && now.blur === 'none', `the strip is ${now.back} with the filter ${now.blur}`);
+      expect(now.shade.left === 0 && now.shade.top === 0 && now.shade.width === width && now.shade.height === height, `the shade is ${JSON.stringify(now.shade)} at ${width}`);
+      expect(now.back === BLACK && now.strength === 1 && now.blur === 'none', `the shade is ${now.back} at ${now.strength} with the filter ${now.blur}`);
+      expect(now.line === '1px', `the edge of the sheet is ${now.line}`);
       const cut = await page.evaluate(() =>
         [...document.querySelectorAll('#friends-manage, #dms-open, #notifications-new, #user-drawer-tools button')]
           .filter((b) => {
@@ -283,32 +312,53 @@ const CASES = {
       expect((await settles(drawn, (n) => n === 1)) === 1, `something is drawn in the top right at ${width}`);
     }
   },
-  'nothing of the page shows through the sheet or the strip': async (start) => {
-    const { page } = await start('/');
+  'the page shows in the strip as it was, sharp and a little darker, and not through the sheet': async (start) => {
+    const { page } = await start('/groups/club');
+    await page.getByText('words number 19').waitFor();
+    await wait(700);
+    const clip = { x: 0, y: 0, width: 45, height: 842 };
+    const bare = () => page.screenshot({ clip, animations: 'disabled' });
+    let was = null;
+    const calm = async (take) => {
+      let last = null;
+      return settles(async () => {
+        const before = last;
+        last = await take();
+        return !!before?.equals(last);
+      }, Boolean).then((still) => still && last);
+    };
+    was = await calm(bare);
+    expect(was, 'the page does not stay still');
+    expect((await colours(page, was)) > 20, 'there is nothing of the page to see beside the sheet');
     await show(page);
-    let sheet = null;
-    const still = await settles(async () => {
-      const last = sheet;
-      sheet = await part(page, 'sheet');
-      return !!last?.equals(sheet);
-    }, Boolean);
-    expect(still, 'the sheet does not stay still');
-    const strip = await part(page, 'strip');
+    const off = await settles(async () => apart(page, was, await bare(), SHADE), (now) => now <= 2);
+    expect(off <= 2, `the page in the strip is ${off} levels off the page as it was, ${SHADE * 100}% darker`);
+    const sheet = await calm(() => part(page, 'sheet'));
+    expect(sheet, 'the sheet does not stay still');
     await page.evaluate(() => {
       const under = document.querySelector('#page');
       for (const el of [document.documentElement, document.body, under]) el.style.background = '#f0f';
       for (const el of under.children) el.style.visibility = 'hidden';
     });
-    const cover = (shown) => page.evaluate((shown) => (document.querySelector('[data-drawer-strip]').style.visibility = shown), shown);
-    await cover('hidden');
-    const bare = await settles(() => part(page, 'strip'), (now) => !strip.equals(now));
-    expect(!strip.equals(bare), 'the page beside the sheet did not change');
-    await cover('');
-    const strips = await settles(() => part(page, 'strip'), (now) => strip.equals(now));
-    expect(strip.equals(strips), 'the page shows through the strip');
-    expect((await colours(page, strips)) === 1, 'the strip is not one plain colour');
-    const after = await settles(() => part(page, 'sheet'), (now) => sheet.equals(now));
-    expect(sheet.equals(after), 'the page shows through the sheet');
+    const changed = await settles(async () => apart(page, was, await bare(), SHADE), (now) => now > 20);
+    expect(changed > 20, 'the page beside the sheet did not change');
+    const through = await settles(async () => apart(page, sheet, await part(page, 'sheet'), 0), (now) => now <= EDGE);
+    expect(through <= EDGE, `the page shows through the sheet, by ${through} levels`);
+  },
+  'the page is as it was once the sheet is closed': async (start) => {
+    const { page } = await start('/groups/club');
+    await page.getByText('words number 19').waitFor();
+    await wait(700);
+    const whole = () => page.screenshot({ animations: 'disabled' });
+    const was = await whole();
+    for (let i = 0; i < 3; i += 1) {
+      await show(page);
+      await page.touchscreen.tap(8, 400);
+      await closed(page);
+      await page.evaluate(() => document.activeElement?.blur());
+      const off = await settles(async () => apart(page, was, await whole(), 0), (now) => now <= 2);
+      expect(off <= 2, `the page is ${off} levels off after closing ${i + 1}`);
+    }
   },
   'a tap on the strip only closes the sheet': async (start) => {
     const { page } = await start('/');
@@ -360,40 +410,68 @@ const CASES = {
       }
     ])
   ),
-  'the strip comes in with the sheet and is never late': async (start) => {
+  'the shade comes and goes with the sheet, over a page that stays still': async (start) => {
     const { page } = await start('/', true);
+    const film = (press) =>
+      page.evaluate(async (press) => {
+        const drawer = document.querySelector('#user-drawer');
+        const shade = document.querySelector('[data-drawer-shade]');
+        const under = document.querySelector('#page');
+        const still = under.getBoundingClientRect();
+        const out = [];
+        document.querySelector(press).click();
+        for (const end = performance.now() + 500; performance.now() < end; ) {
+          await new Promise(requestAnimationFrame);
+          const at = drawer.getBoundingClientRect();
+          const whole = shade.getBoundingClientRect();
+          const look = getComputedStyle(shade);
+          const now = under.getBoundingClientRect();
+          out.push({ left: at.left, strength: Number(look.opacity), back: look.backgroundColor, drawn: look.visibility === 'visible', moves: shade.getAnimations().map((one) => one.transitionProperty).join(), whole: whole.left === 0 && whole.width === innerWidth && whole.height === innerHeight, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+        }
+        return out;
+      }, press);
+    for (const [press, way, left, strength] of [['#user-drawer-open', 1, 46.8, 1], ['#user-drawer-back', -1, 390, 0]]) {
+      const read = await film(press);
+      const rest = read.at(-1);
+      expect(Math.abs(rest.left - left) < 0.6 && rest.strength === strength, `the sheet rests at ${rest.left} with the shade at ${rest.strength}`);
+      expect(rest.drawn === (way > 0), 'the sheet is drawn when it is closed, or not when it is open');
+      expect(read.every((f, i) => !i || ((read[i - 1].left - f.left) * way > -0.6 && (f.strength - read[i - 1].strength) * way > -0.01)), 'the sheet or the shade went back on its way');
+      const off = Math.max(...read.map((f) => Math.abs(f.strength - (390 - f.left) / 343.2)));
+      expect(off < 0.05, `the shade is ${off.toFixed(2)} off the way of the sheet`);
+      expect(read.every((f) => f.drawn || f.strength < 0.02), 'the sheet was gone before its slide was over');
+      expect(read.every((f) => f.whole && f.back === BLACK), 'the shade moved or changed its colour');
+      expect(read.every((f) => f.moves === '' || f.moves === 'opacity'), `the shade moves ${[...new Set(read.map((f) => f.moves))].join(' ')}`);
+      expect(read.every((f) => !f.moved), 'the page under the sheet moved');
+    }
+  },
+  'the shade goes with the finger': async (start) => {
+    const { page } = await start('/', true);
+    await show(page);
+    await wait(SLIDE_MS + 100);
     const read = await page.evaluate(async () => {
+      const at = document.querySelector('#account-page');
       const drawer = document.querySelector('#user-drawer');
-      const under = document.querySelector('#page');
-      const still = under.getBoundingClientRect();
+      const shade = document.querySelector('[data-drawer-shade]');
+      const wide = drawer.offsetWidth;
+      const tell = (type, x) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: x === undefined ? [] : [{ clientX: x, clientY: 500, identifier: 1, target: at }] });
+        at.dispatchEvent(event);
+      };
       const out = [];
-      document.querySelector('#user-drawer-open').click();
-      for (const end = performance.now() + 500; performance.now() < end; ) {
-        await new Promise(requestAnimationFrame);
-        const time = drawer.getAnimations()[0]?.currentTime ?? null;
-        const at = drawer.getBoundingClientRect();
-        const strip = document.querySelector('[data-drawer-strip]');
-        const beside = strip ? strip.getBoundingClientRect().right - 1 : -innerWidth;
-        const later = drawer.getBoundingClientRect();
-        const gap = Math.max(0, beside - Math.max(at.left, later.left), Math.min(at.left, later.left) - beside);
-        const now = under.getBoundingClientRect();
-        const look = strip ? getComputedStyle(strip) : {};
-        let strength = 1;
-        for (let el = strip; el; el = el.parentElement) strength *= Number(getComputedStyle(el).opacity);
-        out.push({ time, strength, left: at.left, gap, back: look.backgroundColor, moved: now.left !== still.left || now.top !== still.top || now.width !== still.width });
+      tell('touchstart', 60);
+      for (const x of [100, 160, 220, 120, 80]) {
+        tell('touchmove', x);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const look = getComputedStyle(shade);
+        out.push({ off: drawer.getBoundingClientRect().left - (innerWidth - wide + x - 60), want: 1 - (x - 60) / wide, strength: Number(look.opacity), back: look.backgroundColor, left: shade.getBoundingClientRect().left, moves: shade.getAnimations().length });
       }
+      tell('touchcancel');
       return out;
     });
-    const rest = read.at(-1).left;
-    const neverDrawn = (f, next) => f.time >= SLIDE_MS - 2 && f.time < SLIDE_MS && Math.abs(next?.left - rest) < 0.6;
-    const frames = read.filter((f, i) => !neverDrawn(f, read[i + 1]));
-    expect(read.length - frames.length <= 1, 'more than the last frame of the slide was left out');
-    expect(Math.abs(rest - 46.8) < 0.6, `the sheet rests at ${rest}`);
-    expect(frames.every((f) => f.left >= rest - 0.6), 'the sheet covered the strip on its way');
-    expect(frames.every((f, i) => !i || f.left <= frames[i - 1].left + 0.6), 'the sheet went back on its way');
-    expect(frames.every((f) => f.gap < 1.6 && f.back === DARK), 'the dark strip is not beside the sheet all the way');
-    expect(frames.every((f) => f.strength === 1), 'the strip grows after the sheet');
-    expect(frames.every((f) => !f.moved), 'the page under the sheet moved');
+    expect(read.every((f) => Math.abs(f.off) < 1 && Math.abs(f.strength - f.want) < 0.01 && f.back === BLACK && f.left === 0 && f.moves === 0), `the sheet and the shade are not with the finger: ${JSON.stringify(read)}`);
+    const now = await settles(() => seen(page), (one) => one.strength === 1);
+    expect(now.open && now.strength === 1, `the shade is at ${now.strength} after the finger left`);
   },
   'the group drawer is as it was': async (start) => {
     const { page } = await start('/groups/club');
@@ -402,9 +480,9 @@ const CASES = {
     const now = await page.evaluate(() => {
       const drawer = document.querySelector('#group-drawer');
       const at = drawer.getBoundingClientRect();
-      return { left: at.left, right: at.right, strip: !!drawer.querySelector('[data-drawer-strip]'), dim: getComputedStyle(drawer.previousElementSibling).backgroundColor, line: getComputedStyle(drawer).borderLeftWidth };
+      return { left: at.left, right: at.right, shade: !!document.querySelector('[data-drawer="right"]:has(#group-drawer) [data-drawer-shade]'), dim: getComputedStyle(drawer.previousElementSibling).backgroundColor, line: getComputedStyle(drawer).borderLeftWidth };
     });
-    expect(Math.abs(now.left - 39) < 0.6 && Math.abs(now.right - 390) < 0.6 && !now.strip && now.dim === 'rgba(0, 0, 0, 0.6)' && now.line === '1px', JSON.stringify(now));
+    expect(Math.abs(now.left - 39) < 0.6 && Math.abs(now.right - 390) < 0.6 && !now.shade && now.dim === 'rgba(0, 0, 0, 0.6)' && now.line === '1px', JSON.stringify(now));
     await page.touchscreen.tap(12, 400);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#group-drawer')).visibility === 'hidden');
   }
