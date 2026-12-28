@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactNode, useMemo } from 'react';
 
-import { httpUrl, sitePath, textSize } from '@/infra/markdown';
+import { httpUrl, listStart, sitePath, textSize } from '@/infra/markdown';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
@@ -34,6 +34,8 @@ const TAGS: Record<string, string> = {
   s: 'line-through',
   code: 'rounded-control bg-backgroundTertiary px-1 py-0.5 font-code text-[0.875em] text-textPrimary'
 };
+
+const NUMBER_FITS = 'marker:text-[length:min(1em,calc((20px+var(--side,12px))/(var(--digits)*0.6+var(--dot,0.46))))] [.font-mono_&]:[--dot:1.3] [.font-serif_&]:[--dot:0.58]';
 
 const LINK = 'text-primaryBlue underline-offset-2 hover:underline';
 
@@ -89,11 +91,14 @@ function render(node: Node, key: string, look: Look): ReactNode {
         {kids}
       </span>
     );
-  const start = look.site && tag === 'ol' ? node.getAttribute('start') : null;
-  if (start) {
-    const from = Number(start);
+  const from = tag === 'ol' ? listStart(node.getAttribute('start')) : 1;
+  if (from !== 1) {
+    const next = from + node.children.length;
+    const shape = look.site
+      ? { 'data-wide': next > 100 || undefined, className: TAGS.ol, style: { '--from': from - 1 } as CSSProperties }
+      : { className: cn(TAGS.ol, next > 10 && NUMBER_FITS), style: { ...style, '--digits': `${next - 1}`.length } as CSSProperties };
     return (
-      <ol key={key} start={from} data-wide={from + node.children.length > 100 || undefined} className={TAGS.ol} style={{ '--from': from - 1 } as CSSProperties}>
+      <ol key={key} start={from} {...shape}>
         {kids}
       </ol>
     );

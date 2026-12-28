@@ -2,7 +2,7 @@ use std::cell::{OnceCell, RefCell};
 
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
-use crate::about_files::{cut_to, http_url, sanitized, Cleaned, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
+use crate::about_files::{cut_to, http_url, list_start, sanitized, Cleaned, PAGE_HTML_MAX, SIZES, TEXT_HTML_LEAST};
 
 pub(crate) fn render_page<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Cleaned> {
     let mut page: Vec<Cleaned> = texts.map(|md| sanitized(&to_html(md))).collect();
@@ -39,7 +39,7 @@ fn most_of(mut sizes: Vec<usize>) -> usize {
 enum Open {
     None,
     Para(Vec<String>),
-    List(&'static str, Vec<String>),
+    List(&'static str, u16, Vec<String>),
     Quote(Vec<String>),
 }
 
@@ -51,9 +51,12 @@ fn close(open: &mut Open, out: &mut String) {
             out.push_str(&lines.join("<br>"));
             out.push_str("</p>");
         }
-        Open::List(tag, items) => {
+        Open::List(tag, from, items) => {
             out.push('<');
             out.push_str(tag);
+            if from != 1 {
+                out.push_str(&format!(" start=\"{from}\""));
+            }
             out.push('>');
             for item in items {
                 out.push_str("<li>");
@@ -104,13 +107,13 @@ pub(crate) fn to_html(md: &str) -> String {
             }
             continue;
         }
-        if let Some((tag, rest)) = item(marked) {
-            let same = matches!(&open, Open::List(t, _) if *t == tag);
+        if let Some((tag, from, rest)) = item(marked) {
+            let same = matches!(&open, Open::List(t, ..) if *t == tag);
             if !same {
                 close(&mut open, &mut out);
-                open = Open::List(tag, Vec::new());
+                open = Open::List(tag, from, Vec::new());
             }
-            if let Open::List(_, items) = &mut open {
+            if let Open::List(_, _, items) = &mut open {
                 items.push(inline(rest, true));
             }
             continue;
@@ -149,20 +152,18 @@ fn quoted(line: &str) -> Option<&str> {
     (!rest.is_empty()).then_some(rest)
 }
 
-fn item(line: &str) -> Option<(&'static str, &str)> {
+fn item(line: &str) -> Option<(&'static str, u16, &str)> {
     for mark in ["- ", "* ", "+ "] {
         if let Some(rest) = line.strip_prefix(mark) {
             let rest = rest.trim();
-            return (!rest.is_empty()).then_some(("ul", rest));
+            return (!rest.is_empty()).then_some(("ul", 1, rest));
         }
     }
     let digits = line.bytes().take_while(|b| b.is_ascii_digit()).count();
-    if digits == 0 || digits > 3 {
-        return None;
-    }
+    let from = list_start(&line[..digits])?;
     let rest = &line[digits..];
     let rest = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))?.trim();
-    (!rest.is_empty()).then_some(("ol", rest))
+    (!rest.is_empty()).then_some(("ol", from, rest))
 }
 
 fn push_escaped(out: &mut String, c: char) {

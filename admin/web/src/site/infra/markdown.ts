@@ -238,6 +238,12 @@ export function textSize(raw: string | null | undefined): TextSize | null {
   return TEXT_SIZES.find((s) => s === raw) ?? null;
 }
 
+export const LIST_MOST = 999;
+
+export function listStart(raw: string | null | undefined): number {
+  return /^\d{1,3}$/.test(raw ?? '') ? Number(raw) : 1;
+}
+
 export function sizeLevel(size: TextSize | null): number {
   return size ? SIZE_LEVELS.indexOf(size) : SIZE_BASE;
 }
@@ -715,7 +721,7 @@ export function markdownToHtml(md: string, headHtml = pageHead, site = false): s
     }
     const numbered = /^(\d{1,3})[.)] (.*)$/.exec(words);
     if (numbered && numbered[2]?.trim()) {
-      push('ol', line(numbered[2].trim(), site), site ? Number(numbered[1]) : 1);
+      push('ol', line(numbered[2].trim(), site), Number(numbered[1]));
       continue;
     }
     push('p', line(words, site));

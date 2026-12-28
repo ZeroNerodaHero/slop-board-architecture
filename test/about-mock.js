@@ -30,7 +30,7 @@ const FRIENDS = {
 };
 const newApi = () => ({ live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 });
 
-async function open(browser, engine, phone, shot, { friends = false, api = newApi() } = {}) {
+async function open(browser, engine, phone, shot, { friends = false, read = false, api = newApi() } = {}) {
   const { defaultBrowserType, ...device } = phone ? playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'] : {};
   const viewport = phone ? { width: 390, height: 844 } : { width: 1280, height: 860 };
   const context = await browser.newContext({ ...device, viewport, screen: viewport, serviceWorkers: 'block', colorScheme: 'dark' });
@@ -50,7 +50,7 @@ async function open(browser, engine, phone, shot, { friends = false, api = newAp
     const method = req.method();
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     const down = () => json({ error: 'down for a moment' }, 503);
-    const drawn = (doc) => ({ ...doc, blocks: doc.blocks.map((b) => ({ ...b, html: `<p>${b.md}</p>` })) });
+    const drawn = (doc) => ({ ...doc, blocks: doc.blocks.map((b) => (read ? b : { ...b, html: `<p>${b.md}</p>` })) });
     const whole = (doc) => ({ pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...drawn(doc) });
     const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id });
     if (friends && FRIENDS[p]) return json(FRIENDS[p]);
