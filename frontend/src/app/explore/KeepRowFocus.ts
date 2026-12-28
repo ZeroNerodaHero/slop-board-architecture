@@ -1,5 +1,8 @@
 import { Component } from 'react';
 
+import { QUIET } from '@/infra/focus-trap';
+import { pressBefore } from '@/infra/press-before';
+
 export type FocusRow = { key: string; ids: string[] };
 type Props = { lists: FocusRow[][]; open: string | null; hold?: boolean };
 type Place = { key: string; part: number; el: Element | null; lists: FocusRow[][] };
@@ -44,9 +47,10 @@ export class KeepRowFocus extends Component<Props> {
     const { owed } = this;
     this.owed = null;
     if (owed.key === open || !focusNowhere()) return;
+    const how = pressBefore()?.key === undefined ? QUIET : { preventScroll: true };
     for (const id of [...idsNear(owed, lists), TITLE]) {
       const el = document.getElementById(id);
-      el?.focus({ preventScroll: true });
+      el?.focus(how);
       if (el && document.activeElement === el) return;
     }
   }

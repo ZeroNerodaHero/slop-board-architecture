@@ -158,6 +158,11 @@ async function open(browser, phone, how) {
       await press(`#role-row-${id}`);
       await page.locator('#role-form').waitFor();
     },
+    lit: () => page.evaluate(() => document.activeElement.matches(':focus-visible')),
+    enter: async (selector) => {
+      await page.locator(selector).focus();
+      await page.keyboard.press('Enter');
+    },
     write: async (box, words) => {
       await press(box);
       await page.keyboard.press('End');
@@ -245,6 +250,48 @@ const CASES = {
       await it.press('#manage-channel-delete-music-yes');
       await it.gone('[data-channel="music"]');
       await it.rests('channel-open-films', 'after it was deleted');
+    }
+  ],
+  'after a touch or a mouse press the row with the focus is not lit': [
+    { wait: 200 },
+    async (it) => {
+      await it.openChannel('music');
+      await it.press('#channel-delete');
+      await it.press('#manage-channel-delete-music-yes');
+      await it.gone('[data-channel="music"]');
+      await it.rests('channel-open-films', 'after a channel was deleted');
+      same(await it.lit(), false, 'lit after a channel was deleted');
+      it.at.drop('films');
+      await it.rests('channel-open-games', 'after somebody deleted the next');
+      same(await it.lit(), false, 'lit after somebody deleted the next');
+      await renamed(it, 'games');
+      await it.rests('channel-open-games-two', 'after a rename');
+      same(await it.lit(), false, 'lit after a rename');
+      await it.openRole('r2');
+      await it.press('#role-delete');
+      await it.gone('#role-form');
+      await it.rests('role-row-r3', 'after a role was deleted');
+      same(await it.lit(), false, 'lit after a role was deleted');
+    }
+  ],
+  'after a key the row with the focus is lit': [
+    { wait: 200 },
+    async (it) => {
+      await it.tab('channels');
+      await it.enter('#channel-open-music');
+      await it.seen('#channel-form');
+      await it.enter('#channel-delete');
+      await it.enter('#manage-channel-delete-music-yes');
+      await it.gone('[data-channel="music"]');
+      await it.rests('channel-open-films', 'after a channel was deleted');
+      same(await it.lit(), true, 'lit after a channel was deleted');
+      await it.tab('roles');
+      await it.enter('#role-row-r2');
+      await it.seen('#role-form');
+      await it.enter('#role-delete');
+      await it.gone('#role-form');
+      await it.rests('role-row-r3', 'after a role was deleted');
+      same(await it.lit(), true, 'lit after a role was deleted');
     }
   ],
   'cancel puts the focus on the row': [
