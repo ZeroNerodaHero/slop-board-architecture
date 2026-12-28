@@ -29,7 +29,7 @@ import {
 } from '@/infra/atoms/auth-atoms';
 import { chars } from '@/infra/atoms/chat-atoms';
 import { clearPresenceNote, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
-import { profileTabUp, tellIfTabGone } from '@/infra/atoms/profile-refusals';
+import { profileTabUp, startSave, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
   canEditProfileAtom,
@@ -201,8 +201,11 @@ function Rename({ me }: { me: string }) {
       return;
     }
     const same = sameAccount();
-    if (await renameMe(wanted, password)) identityChanged();
-    else if (same()) tellIfTabGone('username', renameStatusAtom);
+    const turn = startSave('username');
+    if (await renameMe(wanted, password)) {
+      turn.saved();
+      identityChanged();
+    } else if (same() && turn.refused()) tellIfTabGone('username', renameStatusAtom);
   }
 
   async function submit(e: FormEvent) {

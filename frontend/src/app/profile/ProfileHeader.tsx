@@ -7,7 +7,7 @@ import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
-import { tellIfTabGone } from '@/infra/atoms/profile-refusals';
+import { standingAtom, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { focusFromNowhere } from '@/infra/focus-back';
 import { store } from '@/infra/store';
@@ -61,6 +61,10 @@ function MyAvatarDialog({ name, avatar, onClose }: { name: string; avatar: numbe
 
 function StatusRefused({ text, onClose }: { text: string; onClose: () => void }) {
   const keeps = useUnreadSheet('profile-status-error', true, true);
+  const stands = useAtomValue(standingAtom).presence !== undefined;
+  useEffect(() => {
+    if (!stands) onClose();
+  }, [stands]);
   return <TextNotice id="profile-status-error" text={text} keeps={keeps} onClose={onClose} />;
 }
 
@@ -72,6 +76,7 @@ export function MyPicture({ name, avatar, phone = false }: { name: string; avata
     const settled = await setPresenceChoice(name, next);
     if (store.get(meAtom) !== name) return;
     const notice = store.get(presenceChoiceNoteAtom);
+    if (settled && notice) return;
     const shown = show('notice', notice && <StatusRefused text={notice} onClose={() => show('notice', null)} />);
     if (!shown && !settled) tellIfTabGone('presence', presenceChoiceNoteAtom);
   };

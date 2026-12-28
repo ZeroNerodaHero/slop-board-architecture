@@ -1027,6 +1027,101 @@ const toldAfterLogout = (what) => async (at) => {
   await wait(1500);
   same(await notices(at), [], 'the notices once ann is gone');
 };
+const heldSaves = async ({ tab }, url) => {
+  const saves = [];
+  await tab.route(url, (route) => (route.request().method() === 'PUT' ? void saves.push({ route, sent: route.request().postDataJSON() }) : route.fallback()));
+  return saves;
+};
+const CHOICES = ['online', 'dnd', 'invisible'];
+const LIMIT_MS = 2000;
+const ENDS = {
+  'down for a moment': ({ route }) => json(route, DOWN, 503),
+  'could not reach the server': ({ route }) => route.abort().catch(() => undefined),
+  'no answer': async ({ route }) => {
+    await until(() => route.request().failure(), 'the limit ends the save');
+  }
+};
+const takes = ({ route, sent }) => json(route, { status: sent.status, presence: sent.status === 'invisible' ? 'offline' : sent.status }, 200);
+const twoPicks = (closed, order, tellings, keeps) => async (at) => {
+  const { tab } = at;
+  const saves = await heldSaves(at, '**/api/users/ann/presence');
+  await tab.evaluate((ms) => {
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    window.shortLimit = false;
+    AbortSignal.timeout = (wanted) => limit(window.shortLimit && wanted === 20000 ? ms : wanted);
+  }, LIMIT_MS);
+  let kept = 'online';
+  for (const [why, refuses] of Object.entries(ENDS)) {
+    await openProfile(at);
+    const picks = CHOICES.filter((choice) => choice !== kept);
+    saves.length = 0;
+    for (const [n, choice] of picks.entries()) {
+      await tab.evaluate((short) => (window.shortLimit = short), why === 'no answer' && order.some(([pick, saved]) => pick === n && !saved));
+      await at.press(`label:has(#presence-${choice})`);
+    }
+    await until(() => saves.length === 2, 'both picks are out');
+    if (closed) await shutsSettings(at);
+    const told = [];
+    for (const [n, saved] of order) {
+      await (saved ? takes : refuses)(saves[n]);
+      await wait(500);
+      for (const [title, message] of await notices(at)) {
+        told.push([title, message]);
+        await tab.keyboard.press('Enter');
+        await wait(300);
+      }
+    }
+    kept = [kept, ...picks][keeps + 1];
+    await openProfile(at);
+    await wait(500);
+    const shown = await tab.locator('input[name=presence]:checked').getAttribute('id');
+    same([told, shown, await notices(at)], [Array.from({ length: tellings }, () => [closed ? 'presence not saved' : 'not saved', why]), `presence-${kept}`, []], `refused by ${why}: what is told, the choice and the notices left`);
+  }
+};
+const TWICE = {
+  links: {
+    url: '**/api/users/ann/socials',
+    save: async (at) => {
+      await openLinks(at);
+      await at.press('#socials-url-0');
+      await at.tab.keyboard.type('github.com/ann');
+      await at.press('#socials-save');
+    },
+    takes: ({ route, sent }) => json(route, { name: 'ann', socials: sent }, 200)
+  },
+  avatar: {
+    url: '**/api/users/ann/avatar/use',
+    save: async (at) => {
+      await openProfile(at);
+      await at.press('#profile-avatar-open');
+      await at.press('label:has(#avatar-dialog-generated)');
+      await at.press('#avatar-dialog-save');
+      await at.tab.locator('#avatar-dialog-cancel:not([disabled])').waitFor();
+      await at.press('#avatar-dialog-cancel');
+      await at.tab.locator('#avatar-dialog').waitFor({ state: 'detached' });
+    },
+    takes: ({ route }) => json(route, { avatar: null, custom_avatar: 5 }, 200)
+  }
+};
+const olderRefused = (what) => async (at) => {
+  const { url, save, takes: taken } = TWICE[what];
+  if (what === 'avatar') await at.tab.route(url, (route) => json(route, { avatar: 5, custom_avatar: 5 }, 200));
+  const saves = await heldSaves(at, url);
+  await at.tab.evaluate(() => {
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (ms) => limit(ms * 5);
+  });
+  for (const count of [1, 2]) {
+    await save(at);
+    await until(() => saves.length === count, `save ${count} is out`);
+    await shutsSettings(at);
+  }
+  await taken(saves[1]);
+  await wait(300);
+  await json(saves[0].route, DOWN, 503);
+  await wait(1000);
+  same(await notices(at), [], 'the notices after the newer save');
+};
 const CROP_LINE = 'go - to the = sea';
 const CROP_LINK = 'example.com/go-to-the=sea';
 const PICTURE = 'held9';
@@ -1540,6 +1635,16 @@ const CASES = {
   'settings closed and logged out before the answer, a refused picture: nobody is told': toldAfterLogout('avatar'),
   'computer only: settings closed before the answer, typing in the friends search, a refused presence': typing('search', 'presenceLeft'),
   'computer only: settings opened on another tab before the answer, typing a password, a refused rename': typing('window', 'renameLeft'),
+  'settings open, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(false, [[0, false], [1, true]], 0, 1),
+  'settings open, two quick picks of the presence, the second saved, then the first refused: nobody is told': twoPicks(false, [[1, true], [0, false]], 0, 1),
+  'settings open, two quick picks of the presence, both refused: told once': twoPicks(false, [[0, false], [1, false]], 1, -1),
+  'settings open, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(false, [[0, true], [1, false]], 1, 0),
+  'settings closed, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(true, [[0, false], [1, true]], 0, 1),
+  'settings closed, two quick picks of the presence, the second saved, then the first refused: nobody is told': twoPicks(true, [[1, true], [0, false]], 0, 1),
+  'settings closed, two quick picks of the presence, both refused: told once': twoPicks(true, [[0, false], [1, false]], 1, -1),
+  'settings closed, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(true, [[0, true], [1, false]], 1, 0),
+  'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
+  'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
   'typing in the link of a picture, its crop window comes': cropOver('link'),
   'typing in another block, the crop window of a picture comes': cropOver('text'),
   'nobody types, a crop window comes': cropAtRest,

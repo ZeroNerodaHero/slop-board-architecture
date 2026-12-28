@@ -3260,7 +3260,7 @@
         "The small square on a pfp shows it.",
         "Appear offline makes you look offline to everyone else.",
         "Do not disturb only changes what others see, it does not mute your sounds.",
-        "If your choice is not saved, a notice says so, also after you closed settings."
+        "If your last pick is not saved, a notice says so once, also after you closed settings."
       ],
       "also": [
         "presence",
