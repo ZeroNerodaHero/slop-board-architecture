@@ -1,6 +1,7 @@
-import { type Bytes, cat, L, random, uuid16 } from './codec.ts';
-import { del, get, put } from './db.ts';
+import { b64u, type Bytes, cat, L, random, uuid16 } from './codec.ts';
+import { del, get, put, putBeside } from './db.ts';
 import { SEED_BYTES } from './keys.ts';
+import type { SelfRecord } from './keystore.ts';
 import { gcmOpen, gcmSeal } from './primitives.ts';
 
 export type DeviceStore = {
@@ -14,9 +15,14 @@ export type DeviceEntry = { accountId: string; kid: string; key: CryptoKey; iv: 
 export const SEED_KEY = 'seed';
 export const PREF_KEY = 'pref';
 
+const putSeed = async (entry: DeviceEntry): Promise<void> => {
+  const kept = await putBeside<SelfRecord>('device', SEED_KEY, entry, (self) => self.accountId === entry.accountId && b64u.encode(self.kid) === entry.kid);
+  if (!kept) throw new Error('no longer wanted');
+};
+
 export const deviceStore: DeviceStore = {
   get: <T>(key: string) => get<T>('device', key),
-  put: (key, value) => put('device', key, value),
+  put: (key, value) => (key === SEED_KEY ? putSeed(value as DeviceEntry) : put('device', key, value)),
   del: (key) => del('device', key)
 };
 

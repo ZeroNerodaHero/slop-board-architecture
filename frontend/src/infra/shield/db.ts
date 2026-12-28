@@ -50,8 +50,9 @@ function open(): Promise<IDBDatabase> {
   return opened;
 }
 
-const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
+const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>, still = () => true): Promise<T> => {
   const db = await open();
+  if (!still()) throw new Error('no longer wanted');
   return new Promise<T>((resolve, reject) => {
     const tx = db.transaction(store, mode);
     const request = act(tx.objectStore(store));
@@ -62,9 +63,44 @@ const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObject
 };
 
 export const get = <T>(store: Store, key: IDBValidKey) => run<T | undefined>(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
-export const put = (store: Store, key: IDBValidKey, value: unknown) => run(store, 'readwrite', (s) => s.put(value, key));
+export const put = (store: Store, key: IDBValidKey, value: unknown, still?: () => boolean) => run(store, 'readwrite', (s) => s.put(value, key), still);
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
+
+const withSelf = async (stores: Store[], act: (tx: IDBTransaction, held: boolean, self: unknown) => boolean): Promise<boolean> => {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const tx = db.transaction(stores, 'readwrite');
+    const held = tx.objectStore('self').getKey('self');
+    const self = tx.objectStore('self').get('self');
+    self.onsuccess = () => {
+      try {
+        done = act(tx, held.result !== undefined, self.result);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    tx.oncomplete = () => resolve(done);
+    tx.onerror = () => reject(tx.error ?? new Error('indexeddb failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('indexeddb aborted'));
+  });
+};
+
+export const putBeside = <T>(store: Store, key: IDBValidKey, value: unknown, fits: (self: T) => boolean): Promise<boolean> =>
+  withSelf(store === 'self' ? ['self'] : ['self', store], (tx, held, self) => {
+    if (!held || (self && !fits(self as T))) return false;
+    tx.objectStore(store).put(value, key);
+    return true;
+  });
+
+export const dropKeys = (still: () => boolean): Promise<boolean> =>
+  withSelf(SHIELD_REMEMBER ? ['self', 'device'] : ['self'], (tx) => {
+    if (!still()) return false;
+    tx.objectStore('self').delete('self');
+    if (SHIELD_REMEMBER) tx.objectStore('device').delete('seed');
+    return true;
+  });
 
 export const wipe = async (owner?: string, still?: () => boolean): Promise<boolean> => {
   try {
