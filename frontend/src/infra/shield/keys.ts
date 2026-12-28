@@ -117,7 +117,8 @@ export const webCryptoSupport = (): Promise<Support> => {
         return false;
       }
     };
-    return { x25519: await tryKey('X25519', ['deriveBits']), ed25519: await tryKey('Ed25519', ['sign', 'verify']) };
+    const askTwice = async (name: 'X25519' | 'Ed25519', usages: KeyUsage[]) => (await tryKey(name, usages)) || tryKey(name, usages);
+    return { x25519: await askTwice('X25519', ['deriveBits']), ed25519: await askTwice('Ed25519', ['sign', 'verify']) };
   })();
   return support;
 };
