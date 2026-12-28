@@ -37,6 +37,7 @@ const ROOM = [
   { width: 390, height: 844, text: 125, counts: 8, bar: 14 }
 ];
 const NEXT_TAP_MS = 550;
+const FRAMES = 4;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -283,12 +284,13 @@ async function pinch(page, list) {
 
 async function goesUnder(page, what, sheet) {
   await page.evaluate(() => {
+    cancelAnimationFrame(window.stepping);
     window.steps = [];
     const look = () => {
       const at = document.querySelector('[data-reaction-picker], [data-emote-sheet]');
       const drawer = document.querySelector('[data-drawer-open]');
       if (drawer) window.steps.push(!!at);
-      requestAnimationFrame(look);
+      window.stepping = requestAnimationFrame(look);
     };
     look();
   });
@@ -297,8 +299,11 @@ async function goesUnder(page, what, sheet) {
   await page.keyboard.press('Enter');
   await page.waitForFunction((sheet) => document.querySelector(sheet).closest('[data-drawer-open]'), sheet);
   await wait(SLIDE_MS + 200);
+  await page.waitForFunction((enough) => window.steps.length >= enough, FRAMES).catch(() => undefined);
   const steps = await page.evaluate(() => window.steps);
-  expect(steps.length > 3 && steps.slice(1).every((there) => !there), `${what} lies over ${sheet} in ${steps.filter(Boolean).length} of ${steps.length} frames`);
+  expect(steps.length >= FRAMES, `too few frames to judge: ${steps.length} painted with ${sheet} open, ${FRAMES} wanted`);
+  const over = steps.slice(1).filter(Boolean).length;
+  expect(over === 0, `${what} lies over ${sheet} in ${over} of ${steps.length - 1} frames after the first`);
   expect(await page.evaluate((sheet) => document.activeElement === document.querySelector(sheet), sheet), `the focus is not in ${sheet}`);
   await page.keyboard.press('Escape');
   await page.waitForFunction((sheet) => getComputedStyle(document.querySelector(sheet)).visibility === 'hidden', sheet);
