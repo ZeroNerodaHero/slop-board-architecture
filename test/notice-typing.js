@@ -97,7 +97,7 @@ const openSettings = async ({ tab }) => {
   await tab.locator('#sec-new').waitFor();
   await wait(500);
 };
-const openProfile = async (at) => {
+const openProfile = async (at, field = '#profile-bio:not([disabled])') => {
   const { tab, press, phone } = at;
   if (await tab.locator('#profile-bio').count()) return;
   if (phone) {
@@ -113,7 +113,7 @@ const openProfile = async (at) => {
     await tab.keyboard.press('Enter');
   }
   if (!(await tab.locator('#profile-bio').count())) await press('#tab-profile');
-  await tab.locator('#profile-bio:not([disabled])').waitFor();
+  await tab.locator(field).waitFor();
   await wait(500);
 };
 const openLinks = async (at) => {
@@ -708,6 +708,7 @@ const wholeBio = async (at) => {
     if (route.request().method() !== 'PUT') return route.fallback();
     const sent = route.request().postDataJSON();
     at.bios.push(route.request());
+    at.api.bio = sent.bio;
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'ann', bio: sent.bio }) });
   };
   await tab.route('**/api/users/ann', saves);
@@ -730,6 +731,7 @@ const bioServer = async (at, words, start = '') => {
     if (bios.held) await new Promise((done) => bios.out.push(done));
     if (!words(bio)) return json(route, DOWN, 503);
     bios.kept = bio;
+    at.api.bio = bio;
     return json(route, { name: 'ann', bio });
   });
   bios.answer = async (which) => {
@@ -908,6 +910,98 @@ const pasted = ({ start, pick, text, back = false, field, caret }) => async (at)
   same([await placed(), `#${await focus(at)}`], [`${field.slice(0, caret)}[]${field.slice(caret)}`, BIO], `the words round the cursor and the focus (right after the paste: ${early})`);
 };
 const LONG_BIO = 'abcdefgh '.repeat(21).trim();
+const savedBio = async (at, start) => {
+  const { tab, api } = at;
+  const server = { kept: start, sent: [], late: false, waits: [], renamed: null, down: false };
+  await tab.route(/\/api\/users\/ann(ie)?$/, async (route) => {
+    const put = route.request().method() === 'PUT';
+    if (put && server.down) {
+      await wait(700);
+      return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'down for a moment' }) });
+    }
+    if (put) server.kept = route.request().postDataJSON().bio.trim();
+    if (put) server.sent.push(server.kept);
+    const bio = server.kept;
+    if (!put && server.late) await new Promise((done) => server.waits.push(done));
+    return json(route, { name: api.who.name, bio, verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
+  });
+  await tab.route('**/api/me', (route) => json(route, { ...api.who, renamed_at: server.renamed, has_password: false, held: [], oauth_verified: true }));
+  await tab.route('**/api/name', (route) => {
+    api.who = { ...api.who, name: route.request().postDataJSON().name };
+    server.renamed = new Date().toISOString();
+    return json(route, { id: api.who.id, name: api.who.name, renamed_at: server.renamed });
+  });
+  server.land = async () => {
+    server.late = false;
+    for (const go of server.waits.splice(0)) go();
+    await wait(700);
+  };
+  return server;
+};
+const pressesBio = async ({ tab, phone }) => {
+  const { x, y, width, height } = await tab.locator(BIO).boundingBox();
+  await (phone ? tab.touchscreen.tap(x + width / 2, y + height / 2) : tab.mouse.click(x + width / 2, y + height / 2));
+  await wait(300);
+  await tab.locator(BIO).evaluate((el) => document.activeElement === el && el.setSelectionRange(el.value.length, el.value.length));
+};
+const newerBio = ({ open, typed, wins }) => async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'old words');
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  same(await valueOf(at, BIO), 'old words', 'the bio when settings opens');
+  if (!open) await shutsSettings(at);
+  server.kept = 'new words';
+  if (!open) await openProfile(at);
+  if (wins) server.late = true;
+  await pressesBio(at);
+  if (typed) await tab.keyboard.type(typed, DELAY);
+  if (wins) await server.land();
+  await wait(1200);
+  await at.press('#profile-new-name');
+  await wait(1200);
+  await at.shot(tab, 'left');
+  const kept = `${wins ? 'old' : 'new'} words${typed}`;
+  same([await valueOf(at, BIO), server.kept, server.sent, await count(at, TOLD)], [kept, kept, typed ? [kept] : [], 0], 'the field, the server, the saves and the notice');
+};
+const bioNotYet = async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'old words');
+  server.late = true;
+  await at.reload();
+  await openProfile(at, BIO);
+  await at.shot(tab, 'loading');
+  await pressesBio(at);
+  await tab.keyboard.type('hi', DELAY);
+  await wait(1200);
+  same([server.sent, await valueOf(at, BIO)], [[], ''], 'the saves and the field before the bio is there');
+  await server.land();
+  same(await valueOf(at, BIO), 'old words', 'the field once the bio is there');
+  await pressesBio(at);
+  await tab.keyboard.type(' x', DELAY);
+  await until(() => server.sent.length, 'the bio is saved');
+  same([server.sent, await valueOf(at, BIO), await count(at, TOLD)], [['old words x'], 'old words x', 0], 'the saves, the field and the notice');
+};
+const bioAfterRename = async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'old words');
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  server.late = true;
+  await at.press('#profile-new-name');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('annie');
+  await at.press('#profile-rename');
+  await until(() => server.renamed, 'the rename is accepted');
+  await wait(700);
+  await pressesBio(at);
+  await tab.keyboard.type(' x', DELAY);
+  await wait(1200);
+  await server.land();
+  same([server.sent, server.kept, await valueOf(at, BIO), await count(at, TOLD)], [['old words x'], 'old words x', 'old words x', 0], 'the saves, the server, the field and the notice');
+};
 const leavesSettings = async ({ tab, phone }) => {
   await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
   await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
@@ -916,6 +1010,40 @@ const leavesSettings = async ({ tab, phone }) => {
 const okGone = async (at) => {
   await at.press(`#${TOLD}-ok`);
   await at.tab.locator(`#${TOLD}`).waitFor({ state: 'detached' });
+};
+const toldAtOpen = async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'before');
+  server.down = true;
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  await pressesBio(at);
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('one day', DELAY);
+  await tab.locator(`#${TOLD}`).waitFor();
+  await wait(600);
+  await okGone(at);
+  await shutsSettings(at);
+  same(await count(at, TOLD), 0, 'the notice once settings is closed');
+  server.down = false;
+  for (const time of ['first', 'second']) {
+    await openProfile(at);
+    await tab.locator(`#${TOLD}`).waitFor({ timeout: 3000 });
+    await wait(600);
+    await at.shot(tab, `opened again, ${time} time`);
+    same([await valueOf(at, BIO), server.kept, server.sent], ['one day', 'before', []], `the field, the server and the saves, ${time} time`);
+    await okGone(at);
+    if (time === 'first') await shutsSettings(at);
+  }
+  await pressesBio(at);
+  await at.press('#profile-new-name');
+  await until(() => server.kept === 'one day', 'pressed and left, the words are saved');
+  await wait(300);
+  await shutsSettings(at);
+  await openProfile(at);
+  await wait(900);
+  same([await valueOf(at, BIO), server.sent, await count(at, TOLD)], ['one day', ['one day'], 0], 'the field, the saves and the notice once the words are saved');
 };
 const enterRefused = async (at) => {
   const { tab } = at;
@@ -959,7 +1087,10 @@ const toldAtClose = async (at) => {
     await tab.locator(BIO).waitFor();
   }
   await openProfile(at);
-  same(await valueOf(at, BIO), 'one day we go', 'the words wait in settings');
+  if (!phone) await tab.locator(`#${TOLD}`).waitFor({ timeout: 3000 });
+  await at.shot(tab, 'told again');
+  same([await valueOf(at, BIO), await count(at, TOLD), bios.sent.length], ['one day we go', phone ? 0 : 1, sent], 'the words that wait in settings, the notice and the saves');
+  if (!phone) await okGone(at);
   await leavesSettings(at);
   same([await count(at, TOLD), bios.sent.length], [0, sent], 'the notice and the saves the next time');
   if (!phone) same(await tab.locator('#user-modal').count(), 0, 'settings');
@@ -1939,6 +2070,13 @@ const CASES = {
   'the bio, four lines pasted at the start, typing goes on behind them': pasted({ start: 'one day', pick: [0, 0], text: 'two\n\nlines\r\nand\nmore', field: 'two lines and moreXYone day', caret: 20 }),
   'the bio, two lines pasted over a pick made backwards, typing goes on behind them': pasted({ start: 'one old day', pick: [4, 7], text: 'two\nlines', field: 'one two linesXY day', caret: 15 }),
   'the bio, more lines pasted than fit, the cursor stands behind what fitted': pasted({ start: LONG_BIO, pick: [8, 8], text: ' two\nlines and many\nmore', back: true, field: `abcdefgh two lines X${LONG_BIO.slice(8)}`, caret: 20 }),
+  'the bio changed on another device, settings opened again, the bio pressed and left: the newer one stays': newerBio({ typed: '' }),
+  'the bio changed on another device, settings opened again, a word typed behind it': newerBio({ typed: ' x' }),
+  'the bio changed on another device while settings is open, the bio pressed, a word typed behind it': newerBio({ open: true, typed: ' x' }),
+  'the bio changed on another device, a word typed before the newer one has come: the typed words stay': newerBio({ open: true, typed: ' x', wins: true }),
+  'the bio has not come yet: nothing can be typed over it, and then it is there': bioNotYet,
+  'the bio right after a rename, the profile comes late, a word typed behind it': bioAfterRename,
+  'the notice of the bio was closed, settings opened again: told again, and pressed and left it is saved': toldAtOpen,
   'the notice of the bio was closed, typing goes on and the bio is left: told once more': toldAtBlur,
   'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
