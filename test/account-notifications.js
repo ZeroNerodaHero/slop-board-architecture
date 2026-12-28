@@ -18,6 +18,12 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
+const lands = (page, what, there, arg) =>
+  page.waitForFunction(there, arg, { timeout: 8000 }).catch(async (e) => {
+    if (e.name !== 'TimeoutError') throw e;
+    const now = await page.evaluate(() => ({ steps: history.length, onSheetStep: !!history.state?.mobileSheet, path: location.pathname }));
+    throw new Error(`${what} did not come in 8 seconds, open: ${(await layers(page)) || 'nothing'}, ${JSON.stringify(now)}`);
+  });
 const same = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 const person = (name) => ({ name, bio: '', verified: true, avatar: null, presence: 'online', followed_at: '2026-12-01T00:00:00Z', mutual: true });
 const perms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
@@ -2032,11 +2038,13 @@ const CASES = {
     await account(page);
     for (let i = 0; i < TIMES; i += 1) {
       const [id, name] = i % 2 ? ['settings', 'settings'] : ['drawer-notifications', 'news'];
-      await page.locator(`#${id}`).tap();
-      await page.waitForFunction((sel) => !!document.querySelector(sel), LAYERS[name]);
+      await page.locator(`#${id}`).tap({ timeout: 8000 }).catch((e) => {
+        throw new Error(`time ${i + 1}: the press on ${id}: ${e.message}`);
+      });
+      await lands(page, `time ${i + 1}: ${name}`, (sel) => !!document.querySelector(sel), LAYERS[name]);
       same(await layers(page), `${name} account`, `open, time ${i + 1}`);
       await back(page);
-      await page.waitForFunction((sel) => !document.querySelector(sel) && history.state?.mobileSheet, LAYERS[name]);
+      await lands(page, `time ${i + 1}: the step back from ${name}`, (sel) => !document.querySelector(sel) && history.state?.mobileSheet, LAYERS[name]);
       same(await layers(page), 'account', `closed, time ${i + 1}`);
       same(await page.evaluate(() => history.length), steps + 1, `the steps after time ${i + 1}`);
     }
@@ -2044,6 +2052,37 @@ const CASES = {
     await shows(page, '', 'the account sheet closed');
     await leaves(page);
   },
+  ...Object.fromEntries(
+    [['drawer-notifications', 'news'], ['settings', 'settings']].map(([id, name]) => [
+      `back in the moment ${name} is drawn closes it, not the account sheet`,
+      async (start) => {
+        const { page } = await start('/news');
+        const steps = await page.evaluate(() => history.length);
+        await account(page);
+        await page.evaluate((sel) => {
+          window.__drawn = 0;
+          const post = MessagePort.prototype.postMessage;
+          MessagePort.prototype.postMessage = function (...words) {
+            setTimeout(() => post.apply(this, words), 100);
+          };
+          const seen = new MutationObserver(() => {
+            if (!document.querySelector(sel)) return;
+            seen.disconnect();
+            window.__drawn += 1;
+            history.back();
+          });
+          seen.observe(document, { subtree: true, childList: true });
+        }, LAYERS[name]);
+        await page.locator(`#${id}`).tap();
+        await lands(page, `the step back from ${name}`, (sel) => window.__drawn === 1 && !document.querySelector(sel) && history.state?.mobileSheet, LAYERS[name]);
+        await shows(page, 'account', 'after the back');
+        same(await page.evaluate(() => history.length), steps + 1, 'the steps after the back');
+        await back(page);
+        await shows(page, '', 'the account sheet closed');
+        await leaves(page);
+      }
+    ])
+  ),
   'a link in settings shows its page, also from that page': async (start) => {
     const { page } = await start('/groups', ['/api/groups']);
     await account(page);

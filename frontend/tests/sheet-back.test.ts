@@ -133,7 +133,7 @@ test('a marked entry with nothing behind it becomes a plain one', async () => {
 test('the site installs it at the start, and every sheet goes through it', () => {
   const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8');
   assert.match(read('main.tsx'), /^installSheetBack\(\);$/m);
-  assert.match(read('shared-components/MobileSheet.tsx'), /const letGo = holdBack\(/);
+  assert.match(read('shared-components/MobileSheet.tsx'), /const mine = sheetComes\(make\);/);
 });
 
 test('back closes the about preview through the same code', () => {
@@ -620,4 +620,59 @@ test('a step on that never lands writes the entry after one second', async (t) =
   assert.deepEqual([closed, on.where()], [['window'], 1]);
   t.mock.timers.tick(1000);
   assert.deepEqual([on.where(), on.history.state], [2, sheet('profile')]);
+});
+
+for (const [when, early] of [['while the browser steps back', true], ['after the step back', false]] as const) {
+  test(`a back before the window just drawn holds its place closes that window, held ${when}`, async () => {
+    const on = tab([page('people'), page('profile')]);
+    const code = await load(on);
+    const closed: string[] = [];
+    let hold = () => undefined as unknown;
+    code.watchSheetPages();
+    on.window.addEventListener('popstate', () => void (early && hold()));
+    code.installSheetBack();
+    code.holdBack({ dismiss: () => void closed.push('account') });
+    const settings = code.sheetComes(() => ({ dismiss: () => void closed.push('settings') }));
+    let letGo: ((turned?: boolean) => void) | null = null;
+    hold = () => (letGo ??= settings.hold());
+    on.history.back();
+    await on.settle();
+    hold();
+    letGo!();
+    await on.settle();
+    assert.deepEqual(closed, ['settings']);
+    assert.deepEqual([on.where(), on.history.state, on.list.length], [2, sheet('profile'), 3]);
+    on.history.back();
+    await on.settle();
+    assert.deepEqual([closed, on.where()], [['settings', 'account'], 1]);
+    on.history.back();
+    await on.settle();
+    assert.equal(on.where(), 0);
+  });
+}
+
+test('a window that goes before it holds its place is not closed by a later back', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack, sheetComes } = await boot(on);
+  const closed: string[] = [];
+  holdBack({ dismiss: () => void closed.push('account') });
+  sheetComes(() => ({ dismiss: () => void closed.push('settings') })).drop();
+  on.history.back();
+  await on.settle();
+  assert.deepEqual([closed, on.where()], [['account'], 1]);
+});
+
+test('a window that goes after a back counted it in, and never held its place, takes no later back', async () => {
+  const on = tab([page('people'), page('profile')]);
+  const { holdBack, sheetComes } = await boot(on);
+  const closed: string[] = [];
+  holdBack({ dismiss: () => void closed.push('account') });
+  const under = sheetComes(() => ({ dismiss: () => void closed.push('under') }));
+  sheetComes(() => ({ dismiss: () => void closed.push('top') }));
+  on.history.back();
+  await on.settle();
+  under.drop();
+  on.history.back();
+  await on.settle();
+  assert.deepEqual([closed, on.where()], [['top', 'account'], 1]);
 });
