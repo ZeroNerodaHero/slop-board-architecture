@@ -92,7 +92,7 @@ test('scan stands at the start of the words row, and above the words link in the
   const unlock = src('shield/WordsUnlock.tsx');
   assert.match(sheet, /start=\{view === 'words' && scan\}/);
   assert.equal(sheet.match(/id="shield-sheet-scan"/g)?.length, 1);
-  const scan = sheet.slice(sheet.indexOf('id="shield-sheet-scan"'), sheet.indexOf('return (\n    <dialog'));
+  const scan = sheet.slice(sheet.indexOf('id="shield-sheet-scan"'), sheet.indexOf('const box = (\n    <dialog'));
   assert.match(scan, /aria-label="scan qr code"/);
   assert.match(scan, /<RiQrCodeLine aria-hidden size=\{row \? 16 : 18\} \/>\s*scan\s*<\/Button>/);
   assert.doesNotMatch(scan, /variant=/);

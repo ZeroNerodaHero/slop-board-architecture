@@ -48,7 +48,9 @@ export function standBeside(room: HTMLElement, { front, close }: Beside): () => 
     if (performance.now() - typedAt < REST_MS) front();
     else close();
   };
-  const keepFocus = (e: MouseEvent) => e.preventDefault();
+  const keepFocus = (e: MouseEvent) => {
+    if (!typedIn(e.target as Element)) e.preventDefault();
+  };
   const changes = new MutationObserver(() => {
     if (!typingBeside(room)) lookSoon();
   });

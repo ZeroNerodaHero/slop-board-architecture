@@ -15,7 +15,7 @@ registerHooks({
   }
 })
 await import('./alias.ts')
-Object.assign(globalThis, { window: globalThis, HTMLIFrameElement: class {} })
+Object.assign(globalThis, { window: globalThis, HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => true })
 const { focusManager, QueryClientProvider } = await import('@tanstack/react-query')
 const { Provider } = await import('jotai')
 const { createElement } = await import('react')

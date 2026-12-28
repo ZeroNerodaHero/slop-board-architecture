@@ -115,17 +115,29 @@ const FIELDS = {
   title: { sel: '#about-modal-ink-held9-title', first: withHeading, open: openBlock('held9') },
   link: { sel: '#about-set-href', open: openBlock('held1') }
 };
-const refused = async ({ tab }, url) => {
+const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+const DOWN = { error: 'down for a moment' };
+const refused = async ({ tab }, url, method = 'PUT') => {
   let let_;
   let asked = false;
   const held = new Promise((done) => (let_ = done));
   await tab.route(url, async (route) => {
-    if (route.request().method() !== 'PUT') return route.fallback();
+    if (route.request().method() !== method) return route.fallback();
     asked = true;
     await held;
-    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'down for a moment' }) }).catch(() => undefined);
+    await json(route, DOWN, 503);
   });
   return { let_, out: () => until(() => asked, 'the press is out') };
+};
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const SHIELD = { enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: true, link: true, optin: true }, allowed: true, rp_id: 'localhost', moderation_keys: [], limits: {} };
+const asked = async ({ tab, reload }) => {
+  const from = { name: 'pal', avatar: null, verified: true };
+  await tab.route('**/api/notifications', (route) => json(route, { settings: {}, items: [{ id: 9, kind: 'friend_ask', name: 'pal', actor: 'pal', verified: true, avatar: null, at: Date.now() - 60000, read: false, text: 'ask1', session: null }] }));
+  await tab.route('**/api/anon-requests', (route) => json(route, { requests: [{ id: 'ask1', board: 'random', slug: 'hello', postId: 7, status: 'pending', incoming: true, from }] }));
+  await reload();
+  await tab.locator('#notifications').waitFor();
+  await wait(700);
 };
 const LANDS = {
   newer: {
@@ -188,6 +200,32 @@ const LANDS = {
       await out();
       return let_;
     }
+  },
+  picture: {
+    id: 'friend-chat-picture-error',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, /\/api\/[^?]*(images|pictures|media)[^?]*\?(.*&)?kind=dm/, 'POST');
+      await openChat(at);
+      await at.tab.locator('#friend-chat-picture-file').setInputFiles({ name: 'sea.png', mimeType: 'image/png', buffer: DOT });
+      await out();
+      return let_;
+    }
+  },
+  unlock: {
+    id: 'shield-unlock-sheet',
+    lands: async (at) => {
+      const { tab } = at;
+      const let_ = at.hold('shield');
+      const held = at.api.shield;
+      await tab.route('**/api/dm/pal', (route) => json(route, { name: 'pal', friends: true, lines: [], shield: { on: true, by: 'pal', at: 1, pending: null } }));
+      await tab.route('**/api/shield/**', async (route) => {
+        await held;
+        return json(route, route.request().url().endsWith('/config') ? SHIELD : { passkeys: [], key: { kid: 'A'.repeat(22), created_ms: 1 }, history: [], logins: 2 });
+      });
+      await at.reload();
+      await openChat(at);
+      return let_;
+    }
   }
 };
 const valueOf = ({ tab }, sel) => tab.locator(sel).first().evaluate((el) => (el.value ?? el.innerText).replace(/\u200b|\n/g, '').replace(/\u00a0/g, ' '));
@@ -216,14 +254,15 @@ const stays = async (at, { notice, id, sel }, line = LINE) => {
   await wait(700);
   same([await valueOf(at, sel), await notice.count(), `#${await focus(at)}`], [line, 1, sel], 'the words, the notice and the cursor');
   const said = await at.tab.evaluate(() => [...document.querySelectorAll('[role=alert]')].map((el) => el.textContent).join(' '));
-  expect(/newer draft|not published|not saved/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
+  expect(/newer draft|not published|not saved|did not go up|down for a moment|unlock private/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
 };
 
+const CLOSERS = { 'shield-unlock-sheet': '#shield-sheet-close' };
 const typing = (field, what) => async (at) => {
   const up = await typesIn(field, what, wholeLine)(at);
   await stays(at, up);
   await at.shot(at.tab, 'typed');
-  await at.press(`#${up.id}-ok`);
+  await at.press(CLOSERS[up.id] ?? `#${up.id}-ok`);
   await up.notice.waitFor({ state: 'detached' });
   same([await valueOf(at, up.sel), `#${await focus(at)}`], [LINE, up.sel], 'the words and the cursor after ok');
   await at.tab.keyboard.type(' go');
@@ -301,6 +340,67 @@ const leftField = async (at) => {
   same([await at.tab.locator(CHAT).count(), await valueOf(at, CHAT)], [1, LINE], 'the chat and its words');
 };
 
+const pictureAtRest = async (at) => {
+  const { tab } = at;
+  const land = await LANDS.picture.lands(at);
+  await tab.evaluate(() => document.activeElement?.blur());
+  land();
+  await tab.locator('#friend-chat-picture-error').waitFor();
+  await until(async () => (await focus(at)) === 'friend-chat-picture-error-ok', 'the notice has the focus');
+  await wait(700);
+  await tab.keyboard.press('Enter');
+  await tab.locator('#friend-chat-picture-error').waitFor({ state: 'detached', timeout: 3000 });
+};
+const sentLate = async (at) => {
+  const { tab } = at;
+  let land;
+  const held = new Promise((done) => (land = done));
+  await tab.route('**/api/dm/pal', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    await held;
+    await json(route, { id: 2, from: 'ann', to: 'pal', text: 'hello', at: Date.now(), images: [], reply: null });
+  });
+  await openChat(at);
+  await tab.locator(CHAT).click();
+  await tab.keyboard.type('hello');
+  await tab.keyboard.press('Enter');
+  await tab.locator(SEARCH).click();
+  await wholeLine(at, land);
+  await wait(700);
+  same([await valueOf(at, SEARCH), await valueOf(at, CHAT), `#${await focus(at)}`], [LINE, '', SEARCH], 'the search, the chat box and the cursor');
+};
+const accepted = async (at) => {
+  const { tab } = at;
+  await asked(at);
+  let land;
+  const held = new Promise((done) => (land = done));
+  await tab.route('**/api/anon-requests/ask1/accept', async (route) => {
+    await held;
+    await json(route, { name: 'pal' });
+  });
+  await at.press('#notifications');
+  await at.press('#notification-9-yes');
+  await tab.locator(SEARCH).click();
+  await wholeLine(at, land);
+  await tab.locator(CHAT).waitFor();
+  await wait(700);
+  same([await valueOf(at, SEARCH), await valueOf(at, CHAT), `#${await focus(at)}`], [LINE, '', SEARCH], 'the search, the chat box and the cursor');
+  await tab.locator(CHAT).click();
+  await tab.keyboard.type('hi', DELAY);
+  same(await valueOf(at, CHAT), 'hi', 'the chat takes words once it is pressed');
+};
+const passwordSent = async (at) => {
+  const { tab } = at;
+  await tab.route('**/api/password', (route) => json(route, { error: 'wrong password' }, 403));
+  await openSettings(at);
+  for (const [field, words] of [['old', 'old-words-1!'], ['new', 'new-words-1!'], ['again', 'new-words-1!']]) await tab.locator(`#sec-${field}`).fill(words);
+  await tab.locator('#sec-again').press('Enter');
+  await until(async () => (await focus(at)) === 'sec-status-dialog-ok', 'the refusal has the focus');
+  await wait(700);
+  await tab.keyboard.press('Enter');
+  await tab.locator('#sec-status-dialog').waitFor({ state: 'detached', timeout: 3000 });
+};
+
 const CASES = {
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
   'a long pause in the middle of a sentence, another device saved before it': sentence({ pause: 2500 }),
@@ -352,6 +452,13 @@ const CASES = {
   'computer only: typing in the friends search, a refused status': typing('search', 'status'),
   'typing in a private chat, a refused status': typing('chat', 'status'),
   'nobody types, a refused status': atRest('status'),
+  'computer only: typing in the friends search, a message of the chat goes out late': sentLate,
+  'typing in a private chat, its picture does not go up': typing('chat', 'picture'),
+  'computer only: typing in the friends search, a picture of the chat does not go up': typing('search', 'picture'),
+  'nobody types, a picture of the chat does not go up': pictureAtRest,
+  'computer only: typing in the friends search, a chat turns out to be locked': typing('search', 'unlock'),
+  'computer only: typing in the friends search, an accepted request opens its chat': accepted,
+  'computer only: a password sent by enter is refused': passwordSent,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'phone only: back while typing closes only the notice': async (at) => {

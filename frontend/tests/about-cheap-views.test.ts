@@ -75,7 +75,7 @@ const parse = (html: string) => {
 const rooms: Room[] = [];
 Object.assign(globalThis, {
   rooms,
-  window: { innerWidth: 1_280 },
+  window: { innerWidth: 1_280, addEventListener: () => undefined },
   Element: Piece,
   Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
   document: { addEventListener: () => undefined, createElement: (name: string) => new Piece(name.toUpperCase()) },

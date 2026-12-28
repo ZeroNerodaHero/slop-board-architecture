@@ -170,6 +170,8 @@ Object.assign(globalThis, {
   history: { state: null, pushState: nothing, back: nothing },
   HTMLIFrameElement: class {},
   HTMLElement: FakeElement,
+  HTMLInputElement: class {},
+  HTMLTextAreaElement: class {},
   Element: FakeElement,
   MutationObserver: watcher,
   ResizeObserver: Sizes,

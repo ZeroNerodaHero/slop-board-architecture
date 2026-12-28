@@ -1530,7 +1530,7 @@
       "date": "2026-10-27",
       "how": [
         "Up to 10 pictures in one message, 10 mb each. In a group, drag them into the order you want.",
-        "Pictures are made smaller and saved as webp, up to 1 mb. One that did not load is tried again by itself.",
+        "Pictures are made smaller and saved as webp, up to 1 mb. One that did not load is tried again by itself. If one does not go up, a notice says so and never takes your letters while you type.",
         "iPhone heic photos are turned into a normal picture first.",
         "A picture that the check calls sensitive is covered until you press show sensitive picture, and some are refused."
       ],
@@ -2238,7 +2238,7 @@
       "how": [
         "Use a passkey, your secret phrase, or scan a code from a device that is already open.",
         "On a phone, scan is at the bottom left, under the twelve words.",
-        "Until then private messages show as locked.",
+        "Until then private messages show as locked. If the unlock window opens by itself while you type somewhere else, your cursor stays there.",
         "Text sent from a device that is still locked goes out unencrypted."
       ],
       "also": [
@@ -3931,7 +3931,7 @@
       "how": [
         "A request from someone who posted without a name shows as \"someone\".",
         "When the same person also added you, the two become one row.",
-        "The row and its number go away when the request ends.",
+        "The row and its number go away when the request ends. An accepted request opens the chat, and your cursor stays where you type.",
         "A double click on accept or decline answers once and presses nothing behind it, also in the chats list on a phone."
       ],
       "also": [

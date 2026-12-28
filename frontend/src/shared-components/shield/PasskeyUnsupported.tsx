@@ -12,6 +12,7 @@ export function PasskeyUnsupported({ id, onClose }: { id: string; onClose: () =>
       alone
       message="try another browser or device"
       yes="ok"
+      late="cursor"
       onYes={onClose}
       onNo={onClose}
     />
