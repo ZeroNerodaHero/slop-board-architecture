@@ -1462,7 +1462,7 @@ const dropAll = async (ctx, names) => {
     expect(puts.length === 0, `picking told the api before save: ${puts.join(', ')}`);
     await q.click('#channel-save');
     await closed();
-    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
+    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid, add: [staffersId], remove: [] })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
     await q.waitForSelector('#group-channels [aria-label="only staffers"]', { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
     const keptRoom = await body(await manager.get(`/api/groups/${madeName}`));
