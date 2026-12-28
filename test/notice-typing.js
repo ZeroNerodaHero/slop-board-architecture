@@ -117,7 +117,9 @@ const FIELDS = {
 };
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
 const DOWN = { error: 'down for a moment' };
-const refused = async ({ tab }, url, method = 'PUT') => {
+const VPN = { error: 'turn off your vpn to post. you can still read.', code: 'vpn' };
+const FULL = { error: 'this channel is full' };
+const refused = async ({ tab }, url, method = 'PUT', body = DOWN) => {
   let let_;
   let asked = false;
   const held = new Promise((done) => (let_ = done));
@@ -125,7 +127,7 @@ const refused = async ({ tab }, url, method = 'PUT') => {
     if (route.request().method() !== method) return route.fallback();
     asked = true;
     await held;
-    await json(route, DOWN, 503);
+    await (body ? json(route, body, body === DOWN ? 503 : 403) : route.abort().catch(() => undefined));
   });
   return { let_, out: () => until(() => asked, 'the press is out') };
 };
@@ -139,6 +141,12 @@ const asked = async ({ tab, reload }) => {
   await tab.locator('#notifications').waitFor();
   await wait(700);
 };
+const GROUP = {
+  name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [],
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }, { name: 'talk', kind: 'voice', about: '', home: false, can_delete: true, can_edit: true }]
+};
+const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const ROOM = { ...GROUP, owner: true, owner_role: 'owner', perms: PERMS, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const LANDS = {
   newer: {
     id: 'about-newer-draft',
@@ -211,6 +219,56 @@ const LANDS = {
       return let_;
     }
   },
+  vpn: {
+    id: 'vpn',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/dm/pal', 'POST', VPN);
+      await openChat(at);
+      await at.tab.locator(CHAT).click();
+      await at.tab.keyboard.type('hello');
+      await at.tab.keyboard.press('Enter');
+      await out();
+      return let_;
+    }
+  },
+  offline: {
+    id: 'offline',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, /\/assets\/UserModal-[^/]*\.js/, 'GET', null);
+      await at.reload();
+      await at.tab.locator('#you').waitFor();
+      await at.tab.keyboard.press('Tab');
+      await at.tab.locator('#you').focus();
+      await wait(300);
+      await at.tab.locator('#settings').first().focus();
+      await at.tab.keyboard.press('Enter');
+      await out();
+      return async () => {
+        await at.tab.route(/\/assets\//, (route) => route.abort().catch(() => undefined));
+        let_();
+      };
+    }
+  },
+  call: {
+    id: 'voice-fail',
+    lands: async (at) => {
+      const { tab } = at;
+      await tab.route(/\/api\/groups\/club([/?]|$)/, (route) => {
+        const p = new URL(route.request().url()).pathname;
+        if (p === '/api/groups/club') return json(route, ROOM);
+        if (p.endsWith('/messages')) return json(route, { general: [] });
+        if (p.endsWith('/members')) return json(route, { members: ROOM.roster, next: null });
+        if (p.endsWith('/emotes')) return json(route, { emotes: [], max: 50, manage: true });
+        return json(route, null, 404);
+      });
+      const { let_, out } = await refused(at, /\/api\/groups\/club\/voice\//, 'POST', FULL);
+      await go(at, '/groups/club');
+      await tab.locator('#group-voice-talk').first().click();
+      await tab.locator('#voice-room-join').click();
+      await out();
+      return let_;
+    }
+  },
   unlock: {
     id: 'shield-unlock-sheet',
     lands: async (at) => {
@@ -254,10 +312,10 @@ const stays = async (at, { notice, id, sel }, line = LINE) => {
   await wait(700);
   same([await valueOf(at, sel), await notice.count(), `#${await focus(at)}`], [line, 1, sel], 'the words, the notice and the cursor');
   const said = await at.tab.evaluate(() => [...document.querySelectorAll('[role=alert]')].map((el) => el.textContent).join(' '));
-  expect(/newer draft|not published|not saved|did not go up|down for a moment|unlock private/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
+  expect(/newer draft|not published|not saved|did not go up|down for a moment|unlock private|vpn detected|offline|failed to join/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
 };
 
-const CLOSERS = { 'shield-unlock-sheet': '#shield-sheet-close' };
+const CLOSERS = { 'shield-unlock-sheet': '#shield-sheet-close', 'voice-fail': '#voice-fail-close', offline: '#offline-close' };
 const typing = (field, what) => async (at) => {
   const up = await typesIn(field, what, wholeLine)(at);
   await stays(at, up);
@@ -350,6 +408,11 @@ const pictureAtRest = async (at) => {
   await wait(700);
   await tab.keyboard.press('Enter');
   await tab.locator('#friend-chat-picture-error').waitFor({ state: 'detached', timeout: 3000 });
+};
+const vpnAtOnce = async (at) => {
+  const land = await LANDS.vpn.lands(at);
+  land();
+  await until(async () => (await focus(at)) === 'vpn-ok', 'the answer to the message has the focus');
 };
 const sentLate = async (at) => {
   const { tab } = at;
@@ -458,6 +521,10 @@ const CASES = {
   'nobody types, a picture of the chat does not go up': pictureAtRest,
   'computer only: typing in the friends search, a chat turns out to be locked': typing('search', 'unlock'),
   'computer only: typing in the friends search, an accepted request opens its chat': accepted,
+  'computer only: typing in the friends search, a message is refused for a vpn': typing('search', 'vpn'),
+  'a message is refused for a vpn right after enter': vpnAtOnce,
+  'computer only: typing in the friends search, settings cannot load': typing('search', 'offline'),
+  'computer only: typing in the friends search, a call does not start': typing('search', 'call'),
   'computer only: a password sent by enter is refused': passwordSent,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,

@@ -1,4 +1,4 @@
-import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useIsMobile } from '@/infra/mobile';
@@ -6,6 +6,7 @@ import { failTitle } from '@/infra/voice-call';
 import { voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { cn } from '@/utils/cn';
 
 interface VoiceFailDialogProps {
@@ -16,36 +17,41 @@ interface VoiceFailDialogProps {
 }
 
 export function VoiceFailDialog(props: VoiceFailDialogProps) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    setHost(anchor.current?.ownerDocument.body ?? null);
-  }, []);
+  const { anchor, host, beside, move } = useNoticePlace('typing');
   return (
     <>
       <span ref={anchor} hidden />
-      {host && createPortal(<FailBox {...props} />, host)}
+      {host && createPortal(<FailBox {...props} beside={beside} onMove={move} />, host)}
     </>
   );
 }
 
-function FailBox({ error, ended, onClose, onRetry }: VoiceFailDialogProps) {
+function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDialogProps & { beside: boolean; onMove: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const retrying = useRef(false);
   const pressedBackdrop = useRef(false);
   const mobile = useIsMobile();
 
+  const close = () => {
+    leave();
+    dialogRef.current?.close();
+  };
+  const { room, unfocused, show, leave } = useBeside({
+    move: onMove,
+    focus: (dialog) => dialog.querySelector<HTMLElement>('#voice-fail-close')?.focus(),
+    close: () => close()
+  });
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
-    dialog.showModal();
-    dialog.querySelector<HTMLElement>('#voice-fail-close')?.focus();
+    show(dialog);
     return () => {
+      leave();
       if (dialog.open) dialog.close();
     };
   }, []);
 
-  const close = () => dialogRef.current?.close();
   useSheetBack(close);
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
@@ -54,7 +60,7 @@ function FailBox({ error, ended, onClose, onRetry }: VoiceFailDialogProps) {
     if (pressedBackdrop.current && e.target === e.currentTarget) close();
   };
 
-  return (
+  const box = (
     <dialog
       ref={dialogRef}
       id="voice-fail"
@@ -100,5 +106,21 @@ function FailBox({ error, ended, onClose, onRetry }: VoiceFailDialogProps) {
         </Button>
       </div>
     </dialog>
+  );
+  if (!beside) return box;
+  return (
+    <NoticeRoom
+      id="voice-fail"
+      room={room}
+      onDown={() => {
+        pressedBackdrop.current = true;
+      }}
+      onPress={() => {
+        if (pressedBackdrop.current) close();
+      }}
+      said={unfocused && `${failTitle(ended)} ${voiceFailWords(error)}`}
+    >
+      {box}
+    </NoticeRoom>
   );
 }

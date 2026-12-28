@@ -433,7 +433,7 @@
       "date": "2026-12-24",
       "pr": 1701,
       "how": [
-        "A small window opens with a try again button.",
+        "A small window opens with a try again button. If you are typing by then, your cursor stays where it is.",
         "Once you are back online the part you pressed opens."
       ],
       "also": [
@@ -5157,7 +5157,8 @@
       "pr": 890,
       "how": [
         "The message is \"turn off your vpn to post. you can still read.\"",
-        "Turn the vpn off and send it again."
+        "Turn the vpn off and send it again.",
+        "If you already type somewhere else when it comes, your cursor stays there."
       ],
       "also": [
         "vpn block",

@@ -249,7 +249,7 @@ The late refusal of an earlier press is such a notice too (`about-preset-error`,
 the cursor is when it comes, not what asked for it. With the cursor in no field it is modal at once, as after any press.
 The one exception (`infra/late-notice.ts`): an enter or a press in the same form or window as the field, with no letter since,
 and the notice is the answer to it, so it takes the focus (a wrong password). A window with a question in it is no notice and takes the
-focus, unless it has `late="typing"`: then it stands beside somebody who has typed since their last press or enter, like the unlock sheet. A notice that brings its own `keeps`
+focus, unless it has `late="typing"`: then it stands beside somebody who has typed since their last press or enter, like the unlock sheet and the vpn, offline, network ban, call and last device windows. A notice that brings its own `keeps`
 (`useUnreadSheet`, to watch presses from before it shows) only looks at the cursor. A window with its own `<dialog>` takes
 the same three pieces from `NoticeRoom.tsx`: `useNoticePlace`, `useBeside` and the room itself. A chat that opens by itself asks
 `typesElsewhere` before it puts the cursor in its box.
