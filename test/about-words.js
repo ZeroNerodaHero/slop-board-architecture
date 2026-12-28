@@ -2188,6 +2188,47 @@ for (const [key, mark] of MARK_KEYS)
       }
     ]);
 
+const TO_BREAK = { and: ['Shift+ArrowLeft'], here: ['Shift+ArrowRight'] };
+for (const phone of [false, true])
+  for (const [key, mark] of MARK_KEYS)
+    for (const [how, at, keys, joint] of [
+      ['a picked break deleted', 'and', ['Backspace'], ''],
+      ['a picked break deleted, undone and redone', 'and', ['Backspace', UNDO, REDO], ''],
+      ['a break picked from the line above and deleted', 'here', ['Delete'], ''],
+      ['a letter typed over a picked break', 'and', ['k'], 'k'],
+      ['a word pasted over a picked break', 'and', [], ' elk ']
+    ])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${how}, ${key} on all and off one word is saved as shown`,
+        async (browser, user) => {
+          let shown = '';
+          const html = await edit(browser, user, phone, `plain words here\n\nand ${mark('moss')} too`, async ({ page, caret }) => {
+            await caret(at, at === 'and' ? 0 : at.length);
+            await pressAll(page, [...TO_BREAK[at], ...keys]);
+            if (!keys.length)
+              await page.evaluate(
+                ([where, text]) => {
+                  const data = new DataTransfer();
+                  data.setData('text/plain', text);
+                  document.querySelector(where).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+                },
+                [INK, joint]
+              );
+            await pressAll(page, ['ControlOrMeta+a', `ControlOrMeta+${key}`]);
+            await caret('too', 0);
+            await pressAll(page, ['Shift+ArrowRight', 'Shift+ArrowRight', 'Shift+ArrowRight', `ControlOrMeta+${key}`]);
+            shown = await looks(page.locator(INK));
+            return `${mark(`plain words here${joint}and moss`)} too`;
+          });
+          const context = await browser.newContext();
+          const page = await context.newPage();
+          await page.setContent(`<div id="live">${html}</div>`);
+          const live = await looks(page.locator('#live'));
+          await context.close();
+          expect(live === shown, `the editor shows ${shown}, the page ${live}`);
+        }
+      ]);
+
 const sizesOf = (root) =>
   root.evaluate((el) => {
     const seen = [];

@@ -909,25 +909,34 @@ const STYLED: readonly [string, ReadonlySet<string>, RegExp][] = [
   ['i', new Set(['i', 'em']), /(?:^|;)\s*font-style\s*:\s*italic/i],
   ['s', new Set(['s', 'strike', 'del']), /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*line-through/i]
 ];
-const STYLED_TAGS = new Set(['a', 'u', ...STYLED.flatMap(([, tags]) => [...tags])]);
+const STYLED_TAGS = new Set(['p', 'a', 'u', 'span', ...STYLED.flatMap(([, tags]) => [...tags])]);
 export const STYLE_SIZES: Record<string, TextSize> = { '0.75em': 'xs', '0.875em': 'sm', 'min(1.25em, 8rem)': 'lg', 'min(1.5em, 8rem)': 'xl', 'min(2em, 8rem)': '2xl' };
 const STYLE_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s])/i;
 
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const written = /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] ?? '';
-  const style = el.size || STYLED_TAGS.has(el.tag) ? written : '';
+  const style = STYLED_TAGS.has(el.tag) ? written : '';
   const above = open[open.length - 1]?.worn ?? [];
   const own = STYLED.filter(([, , on]) => on.test(style));
   el.worn = [...above, ...own.map(([tag]) => tag)];
   const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
   const inside = (tags: ReadonlySet<string>) => open.some((n) => n.head < 0 && tags.has(n.tag));
   const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look[1]) || (own.includes(look) && lit(look))));
-  const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(el.tag === 'span' ? written : style)?.[1] ?? ''];
-  const kid = again ? { ...el, tag: 'span' } : el;
-  return own.reduce<HEl>(
+  const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(style)?.[1] ?? ''];
+  const line = el.tag === 'p';
+  const kid = again || line ? { ...el, tag: 'span' } : el;
+  const drawn = own.reduce<HEl>(
     (inner, look) => (lit(look) || look[1].has(el.tag) ? inner : { tag: look[0], href: '', size: null, head: -1, kids: [inner] }),
     size ? { tag: 'span', href: '', size, head: -1, kids: [kid] } : kid
   );
+  return line ? { ...el, kids: drawn === kid ? el.kids : [drawn] } : drawn;
+}
+
+function addWorn(kids: HNode[], n: HNode) {
+  const last = kids.at(-1);
+  const look = typeof n === 'string' || n.worn ? undefined : STYLED.find(([tag]) => tag === n.tag);
+  if (!look || typeof n === 'string' || typeof last !== 'object' || last.head >= 0 || !look[1].has(last.tag)) kids.push(n);
+  else for (const kid of n.kids) addWorn(last.kids, kid);
 }
 
 function parseHtml(html: string): HNode[] {
@@ -964,7 +973,7 @@ function parseHtml(html: string): HNode[] {
       from: tag === 'ol' ? listStart(/(?:^|\s)start="([^"]*)"/i.exec(m[3] ?? '')?.[1]) : undefined,
       kids: []
     };
-    top.kids.push(inStyle(el, m[3] ?? '', stack));
+    addWorn(top.kids, inStyle(el, m[3] ?? '', stack));
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
   }
   return root.kids;
