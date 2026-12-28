@@ -2583,6 +2583,72 @@ for (const [what, md, act, box, want, html] of [
     }
   ]);
 
+const SONGS = 'https://x.example/songs';
+const pickBack = (count) => Array(count).fill('Shift+ArrowLeft');
+const linkTo = (address, words = address) => `<a href="${address}">${words}</a>`;
+for (const phone of [false, true])
+  for (const [what, md, at, steps, want, html] of [
+    ['its last word typed over', `see ${SONGS} now`, 'songs', [...pickBack(5), { type: 'music' }], 'see https://x.example/music now', `<p>see ${linkTo('https://x.example/music')} now</p>`],
+    ['a word pasted over its last word', `see ${SONGS} now`, 'songs', [...pickBack(5), { paste: 'music' }], 'see https://x.example/music now', `<p>see ${linkTo('https://x.example/music')} now</p>`],
+    ['two backspaces at its end', `see ${SONGS} now`, 'songs', ['Backspace', 'Backspace'], 'see https://x.example/son now', `<p>see ${linkTo('https://x.example/son')} now</p>`],
+    ['more typed behind it', `see ${SONGS} now`, 'songs', [{ type: '/new' }], `see ${SONGS}/new now`, `<p>see ${linkTo(`${SONGS}/new`)} now</p>`],
+    ['more typed behind it at the line end', SONGS, 'songs', ['End', { type: '/new' }], `${SONGS}/new`, `<p>${linkTo(`${SONGS}/new`)}</p>`],
+    ['another address typed over it', `see ${SONGS} now`, 'songs', [...pickBack(SONGS.length), { type: 'https://y.example/other' }], 'see https://y.example/other now', `<p>see ${linkTo('https://y.example/other')} now</p>`],
+    ['words typed over it', `see ${SONGS} now`, 'songs', [...pickBack(SONGS.length), { type: 'my page' }], 'see my page now', '<p>see my page now</p>'],
+    ['a letter typed inside it', `see ${SONGS} now`, 'https://x', [{ type: 'y' }], 'see https://xy.example/songs now', `<p>see ${linkTo('https://xy.example/songs')} now</p>`],
+    ['enter inside it and backspace', `see ${SONGS} now`, '/so', ['Enter', 'Backspace', { type: 'a' }], 'see https://x.example/soangs now', `<p>see ${linkTo('https://x.example/soangs')} now</p>`],
+    ['its last word cut, undone and redone', `see ${SONGS} now`, 'songs', [...pickBack(5), 'ControlOrMeta+x', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z'], 'see https://x.example/ now', `<p>see ${linkTo('https://x.example/')} now</p>`],
+    ['a bold one with more typed behind it', `**see ${SONGS}**`, 'songs', [{ type: '/new' }], `**see ${SONGS}/new**`, `<p><strong>see ${linkTo(`${SONGS}/new`)}</strong></p>`],
+    ['a word typed beside a link that says another address', `see [https://y.example/](${SONGS}) now`, 'now', [{ type: 'here' }], `see [https://y.example/](${SONGS}) nowhere`, `<p>see ${linkTo(SONGS, 'https://y.example/')} nowhere</p>`]
+  ])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: a saved address, ${what}, leads where it says`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async (box) => {
+          await box.caret(at);
+          for (const step of steps) {
+            if (step.paste) await pasteWords(box.page, step.paste);
+            else if (step.type) await box.page.keyboard.type(step.type, { delay: 25 });
+            else await box.page.keyboard.press(step);
+          }
+          return want;
+        });
+        expect(page === html, `the page has ${page}`);
+      }
+    ]);
+CASES.push([
+  'a saved address copied and cut carries a plain address, and then leads where it says',
+  async (browser, user) => {
+    const page = await edit(browser, user, false, `see ${SONGS} now`, async ({ page, caret }) => {
+      for (const key of ['c', 'x']) {
+        await caret('see');
+        await presses(page, 'ControlOrMeta+a', `ControlOrMeta+${key}`);
+        await page.locator(INK).evaluate((el) => el.addEventListener('paste', (e) => (el.dataset.copied = e.clipboardData.getData('text/html')), { capture: true, once: true }));
+        await presses(page, 'ControlOrMeta+v', 'ControlOrMeta+z', ...(key === 'x' ? ['ControlOrMeta+z'] : []));
+        const copied = await page.locator(INK).evaluate((el) => el.dataset.copied);
+        expect(copied.includes(`href="${SONGS}"`), `copied ${copied}`);
+      }
+      await caret('songs');
+      await page.keyboard.type('/new');
+      return `see ${SONGS}/new now`;
+    });
+    expect(page === `<p>see ${linkTo(`${SONGS}/new`)} now</p>`, `the page has ${page}`);
+  }
+]);
+if (ENGINE === 'chromium')
+  CASES.push([
+    'a saved address, its last word composed over, leads where it says',
+    async (browser, user) => {
+      const page = await edit(browser, user, false, `see ${SONGS} now`, async (box) => {
+        await box.caret('songs');
+        await presses(box.page, ...pickBack(5));
+        await commit(await compose(box.page, ['m', 'mu', 'mus', 'music']), 'music');
+        return 'see https://x.example/music now';
+      });
+      expect(page === `<p>see ${linkTo('https://x.example/music')} now</p>`, `the page has ${page}`);
+    }
+  ]);
+
 for (const phone of [false, true])
   for (const [md, at, keys, want, html] of [
     ['**summer sale**', 'sale', ' **now**', '**summer sale now**', '<p><strong>summer sale now</strong></p>'],

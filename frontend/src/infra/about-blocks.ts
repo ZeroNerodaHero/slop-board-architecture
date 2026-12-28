@@ -1456,6 +1456,184 @@ function writtenSigns(signed: string, guard: Guard = 'none'): string {
   return now;
 }
 
+const OWN_WORDS = ' ';
+const HELD_WORDS = '  ';
+const GROUP = '#group';
+const HTTP = /https?:\/\//gi;
+const HTTP_OR_SPACE = /https?:\/\/|\s/gi;
+const LETTER = /[\p{L}\p{N}]/u;
+const LINK_TAG = /<a href="([^"]*)">([\s\S]*?)<\/a>/g;
+
+const lead = (n: HEl) => (n.tag === 'a' ? /^ {0,2}/.exec(n.href)![0] : '');
+
+const plainCodes = (address: string) => address.replace(/%(?:2[89A]|5F|7[BDE])/g, decodeURIComponent);
+
+const saysAddress = (words: string, href: string) => plainCodes(httpUrl(words) ?? words) === plainCodes(href.trim());
+
+type Leaf = { kids: HNode[]; i: number; link: HEl | null; look: string };
+type AddressLink = { el: HEl; from: number; to: number; last: number };
+
+const leafText = ({ kids, i }: Leaf) => kids[i] as string;
+
+function leafLines(nodes: HNode[], lines: Leaf[][] = [[]], link: HEl | null = null, look: readonly string[] = []): Leaf[][] {
+  nodes.forEach((n, i) => {
+    if (typeof n === 'string') {
+      nodes[i] = n.replace(/\u200b/g, '');
+      if (nodes[i]) lines.at(-1)!.push({ kids: nodes, i, link, look: look.join() });
+      return;
+    }
+    const block = n.tag === 'br' || BLOCK_TAGS.has(n.tag);
+    if (block) lines.push([]);
+    if (lead(n) && holdsBlock(n)) n.href = n.href.trim();
+    const rows = lead(n) ? splitAtBreaks(n.kids) : [];
+    if (rows.length > 1)
+      Object.assign(n, {
+        tag: GROUP,
+        kids: rows
+          .flatMap((kids) => [
+            { ...n, tag: 'br', kids: [] },
+            { ...n, kids }
+          ])
+          .slice(1)
+      });
+    const worn = isBold(n) ? 'b' : LEAN_TAGS.has(n.tag) ? 'i' : (MD_MARKS[n.tag] ?? (n.tag === 'span' ? n.size : null));
+    leafLines(n.kids, lines, n.tag === 'a' ? n : link, worn && !look.includes(worn) ? [...look, worn].sort() : look);
+    if (block) lines.push([]);
+  });
+  return lines;
+}
+
+function cutKids(kids: HNode[], at: number): [HNode[], HNode[]] {
+  const before: HNode[] = [];
+  const behind: HNode[] = [];
+  let left = at;
+  const lengthOf = (n: HNode): number => (typeof n === 'string' ? n.length : n.kids.reduce((sum, k) => sum + lengthOf(k), 0));
+  for (const n of kids) {
+    const size = lengthOf(n);
+    if (left >= size) before.push(n);
+    else if (left <= 0) behind.push(n);
+    else if (typeof n === 'string') {
+      before.push(n.slice(0, left));
+      behind.push(n.slice(left));
+    } else {
+      const [first, second] = cutKids(n.kids, left);
+      before.push({ ...n, kids: first });
+      behind.push({ ...n, kids: second });
+    }
+    left -= size;
+  }
+  return [before, behind];
+}
+
+function addressLine(leaves: Leaf[]): { text: string; links: AddressLink[]; endOf: (from: number) => number } {
+  const links: AddressLink[] = [];
+  const gaps = new Set<number>();
+  let text = '';
+  let behind: string | null = null;
+  leaves.forEach((leaf, last) => {
+    const { link, look } = leaf;
+    const own = link !== null && lead(link) !== '';
+    const from = text.length;
+    const known = links.at(-1);
+    const inside = own && known?.el === link;
+    if (behind !== null && !inside && (behind !== look || (link && !own))) {
+      gaps.add(from);
+      behind = null;
+    }
+    text += leafText(leaf);
+    if (inside) Object.assign(known, { to: text.length, last });
+    else if (own) links.push({ el: link, from, to: text.length, last });
+    if (own) behind = look;
+    else if (/\s/.test(leafText(leaf))) behind = null;
+  });
+  let next = 0;
+  let space = -1;
+  for (const { 0: sign, index } of text.matchAll(HTTP_OR_SPACE)) {
+    if (sign.length === 1) {
+      space = index;
+      continue;
+    }
+    while (next < links.length && links[next]!.to <= index) next += 1;
+    const link = links[next];
+    if (link && link.from < index) continue;
+    if ((links[next - 1]?.to ?? -1) > space + 1 || (link?.from === index && LETTER.test(text[index - 1] ?? ''))) gaps.add(index);
+  }
+  const at = [...gaps].sort((a, b) => a - b);
+  const spaced = [0, ...at].map((from, i) => text.slice(from, at[i] ?? text.length)).join(' ');
+  const { bareEnd } = addressFinder(spaced.replace(HTTP, (sign) => sign.toLowerCase()));
+  let passed = 0;
+  return {
+    text,
+    links,
+    endOf: (from) => {
+      while (passed < at.length && at[passed]! <= from) passed += 1;
+      return bareEnd(from + passed) - passed;
+    }
+  };
+}
+
+function settleLine(leaves: Leaf[]): boolean[] {
+  if (!leaves.some(({ link }) => link && lead(link))) return [];
+  const { text, links, endOf } = addressLine(leaves);
+  let taken = 0;
+  return links.map(({ el, from: start, to, last }) => {
+    const from = Math.max(start, taken);
+    const same = from === start && saysAddress(text.slice(from, to), el.href);
+    if (same && lead(el) === HELD_WORDS) return false;
+    const end = from < to ? endOf(from) : from;
+    if (same && end === to) return false;
+    taken = end;
+    if (end === from) {
+      el.tag = GROUP;
+      return true;
+    }
+    el.href = httpUrl(text.slice(from, end)) ?? '';
+    if (end < to) {
+      const [inside, outside] = cutKids(el.kids, end - from);
+      Object.assign(el, { tag: GROUP, kids: [{ ...el, kids: inside }, ...outside] });
+    }
+    const home = leaves[last]!;
+    for (let i = last + 1, left = end - to; left > 0; i += 1) {
+      const leaf = leaves[i]!;
+      const words = leafText(leaf);
+      home.kids[home.i] = leafText(home) + words.slice(0, left);
+      leaf.kids[leaf.i] = words.slice(left);
+      left -= words.length;
+    }
+    return true;
+  });
+}
+
+function ungrouped(nodes: HNode[], out: HNode[] = []): HNode[] {
+  for (const n of nodes) {
+    if (typeof n !== 'string') {
+      if (n.tag === GROUP) ungrouped(n.kids, out);
+      else out.push({ ...n, kids: ungrouped(n.kids) });
+    } else if (typeof out.at(-1) === 'string') out.push(`${out.pop()}${n}`);
+    else out.push(n);
+  }
+  return out;
+}
+
+const settle = (nodes: HNode[]) => leafLines(nodes).flatMap(settleLine);
+
+function settledNodes(html: string): HNode[] {
+  const nodes = parseHtml(html);
+  if (!html.includes(`href="${OWN_WORDS}`)) return nodes;
+  settle(nodes);
+  return ungrouped(nodes);
+}
+
+export function openedHtml(html: string): string {
+  const marked = html.replace(LINK_TAG, (link, href: string, words: string) =>
+    saysAddress(decodeEntities(words.replace(/<[^>]*>/g, '')), decodeEntities(href)) ? link.replace('"', `"${OWN_WORDS}`) : link
+  );
+  if (marked === html) return html;
+  const moved = settle(parseHtml(marked));
+  let next = 0;
+  return marked.replaceAll(`<a href="${OWN_WORDS}`, (tag) => (moved[next++] ? `<a href="${HELD_WORDS}` : tag));
+}
+
 type MdBlock = { kind: 'p' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'; lines: string[] };
 
 function linesOf(s: string): string[] {
@@ -1523,7 +1701,7 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
 export function htmlToMarkdown(html: string): string {
   lastLines = theseLines;
   theseLines = new Map();
-  return mdBlocks(parseHtml(html), [])
+  return mdBlocks(settledNodes(html), [])
     .map((b) => {
       if (b.kind === 'h2') return `## ${b.lines[0]}`;
       if (b.kind === 'h3') return `### ${b.lines[0]}`;

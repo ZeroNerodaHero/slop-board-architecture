@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, SPANS_MAX } from '@/infra/about-blocks';
+import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, openedHtml, SPANS_MAX } from '@/infra/about-blocks';
 import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, sameWords, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-text';
@@ -290,6 +290,18 @@ function keepsLinkLine(root: HTMLElement, over: StaticRange) {
   };
   for (const [link] of links) link.removeAttribute('href');
   root.addEventListener('input', put, { capture: true });
+  setTimeout(put);
+}
+
+function copiesPlainLinks(root: HTMLElement) {
+  const links = [...root.querySelectorAll('a[href^=" "]')].map((link) => [link, link.getAttribute('href') ?? ''] as const);
+  if (!links.length) return;
+  const put = () => {
+    root.removeEventListener('beforeinput', put, { capture: true });
+    for (const [link, address] of links.splice(0)) link.setAttribute('href', address);
+  };
+  for (const [link, address] of links) link.setAttribute('href', address.trim());
+  root.addEventListener('beforeinput', put, { capture: true });
   setTimeout(put);
 }
 
@@ -725,7 +737,7 @@ export function RichText({
     steps.current?.forget();
     pastes.forget();
     hasRoom();
-    el.innerHTML = editable ? html || FIRST_LINE : html;
+    el.innerHTML = editable ? openedHtml(html) || FIRST_LINE : html;
     if (cheap) drawCheaply(el, weightOf(html), room, true);
     if (deep) boxWords(el, wayOf(html));
     if (face === 'parts') wrapSigns(el);
@@ -923,6 +935,9 @@ export function RichText({
           emit(true, false, 'words');
           if (over) tellFull('words');
         }}
+        onCopy={(e) => copiesPlainLinks(e.currentTarget)}
+        onCut={(e) => copiesPlainLinks(e.currentTarget)}
+        onDragStart={(e) => copiesPlainLinks(e.currentTarget)}
         onBlur={finishStep}
         onKeyUp={finishStep}
         onKeyDown={(e) => {
