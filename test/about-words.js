@@ -3029,6 +3029,35 @@ for (const [md, behind, taken, keys, box, want] of [
         expect(page.length > 0 && typedIn(page).replace('x', '').startsWith(box), `the page has ${page}`);
       }
     ]);
+const GAP_ROWS = (page) => page.locator(INK).evaluate((el) => [...el.children].map((line) => line.textContent.replace(/\u00a0/g, ' ').replace(/\u200b/g, '')).join('|'));
+const GAP_MARKS = [(w) => `**${w}**`, (w) => `*${w}*`, (w) => `~~${w}~~`, (w) => `{lg|${w}}`, (w) => `[${w}]${LINK}`, (w) => `***${w}***`];
+for (const [keys, box, want] of [
+  [['Enter'], 'love| blue green', (m) => `love\n\nx ${m} green`],
+  [['Enter', 'Backspace'], 'love blue green', (m) => `lovex ${m} green`],
+  [['Enter', ...PICK_BACK], 'love blue green', (m) => `lovex ${m} green`],
+  [['Enter', ...PICK_BACK, 'ArrowRight', 'Backspace'], 'loveblue green', (m) => `lovex${m} green`],
+  [['Enter', BREAK_BACK, 'q'], 'loveq blue green', (m) => `loveqx ${m} green`],
+  [['Enter', UNDO], 'love blue green', (m) => `lovex ${m} green`],
+  [['Enter', UNDO, REDO, ...PICK_BACK], 'love blue green', (m) => `lovex ${m} green`],
+  [['Space', 'Enter', ...PICK_BACK], 'love  blue green', (m) => `love x ${m} green`],
+  ...(process.platform === 'darwin' && ENGINE === 'chromium' ? [[['Enter', 'Alt+Backspace'], 'love blue green', (m) => `lovex ${m} green`]] : [])
+])
+  for (const phone of [false, true])
+    for (const mark of phone || keys.length !== 3 ? GAP_MARKS.slice(0, 1) : GAP_MARKS)
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${keys.join(', ')} behind a plain word show the spaces that are there in ${JSON.stringify(`love ${mark('blue')} green`)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, `love ${mark('blue')} green`, async ({ page }) => {
+            await page.locator(INK).click();
+            await pressAll(page, [...Array(16).fill('ArrowLeft'), ...Array(4).fill('ArrowRight'), ...keys]);
+            const now = await GAP_ROWS(page);
+            expect(now === box, `the box shows ${JSON.stringify(now)}`);
+            await page.keyboard.type('x');
+            return want(mark('blue'));
+          });
+          expect(!/ {2}|&nbsp;|\u00a0/.test(page), `the page has ${page}`);
+        }
+      ]);
 CASES.push([
   'enter, two lines pasted over the picked break keep the space behind them',
   async (browser, user) => {

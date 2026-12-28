@@ -17,6 +17,11 @@ export function shotOf(html: string): number {
   return (high & 0x1fffff) * 0x100000000 + (low >>> 0);
 }
 
+export function knows(picks: Pick[], ahead: Pick[], html: string): boolean {
+  const now = shotOf(html);
+  return [...picks, ...ahead].some((p) => p.was === now || p.now === now || p.halves.includes(now));
+}
+
 export function oneStep(picks: Pick[], start: number, more: Partial<Pick> = {}) {
   const made = picks.splice(start);
   const [first, last] = [made[0], made.at(-1)];

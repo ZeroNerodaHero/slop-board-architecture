@@ -56,10 +56,10 @@ function turn(line: number, words: string, caret: number, inputType = 'insertTex
   happen('input', { inputType, data: null });
 }
 
-function enter(md: string, line = 0, at = 7) {
+function enter(md: string, line = 0, at = 7, key = 'insertParagraph') {
   open(md);
   pick([line, at]);
-  press('insertParagraph');
+  press(key);
 }
 
 function join(back = true) {
@@ -1131,3 +1131,125 @@ for (const md of ['two six', 'one\n\ntwo six', '- one\n- **two six**'])
       redo(...want.map(([at, letters]) => [at, letters === 7 ? 8 : letters] as Spot));
       assert.deepEqual(beyond(), [0, 0]);
     });
+
+const GAPS = [
+  ['love **blue** green', 'lovex **blue** green'],
+  ['love *blue* green', 'lovex *blue* green'],
+  ['love ~~blue~~ green', 'lovex ~~blue~~ green'],
+  ['love {lg|blue} green', 'lovex {lg|blue} green'],
+  [`love [blue]${A} green`, `lovex [blue]${A} green`],
+  ['love ***blue*** green', 'lovex ***blue*** green'],
+  ['- love **blue** green\n- tea', '- lovex **blue** green\n- tea'],
+  ['> love **blue** green', '> lovex **blue** green']
+] as const;
+
+const shownRows = () =>
+  box()
+    .querySelectorAll('p,li,h2,blockquote')
+    .map((line) => line.textContent.replace(/\u00a0/g, ' '));
+
+for (const [md, typed] of GAPS) {
+  for (const key of ['insertParagraph', 'insertLineBreak'])
+    test(`${key} behind a plain word puts one space in front of the marked one in ${JSON.stringify(md)}`, () => {
+      enter(md, 0, 4, key);
+      assert.equal(shownRows()[key === 'insertParagraph' ? 1 : 0], key === 'insertParagraph' ? ' blue green' : 'love blue green');
+    });
+  for (const how of Object.keys(TAKES) as (keyof typeof TAKES)[])
+    test(`a break behind a plain word taken back with ${how} shows one space in ${JSON.stringify(md)}`, () => {
+      enter(md, 0, 4);
+      const { line, end } = lineWith('blue');
+      const letter = how === 'a pick and a letter';
+      if (TAKES[how](line, end) && !letter) assert.equal(takeOut('deleteContentBackward', [0, 4], [1, 0]), true);
+      assert.equal(shownRows()[0], letter ? 'lovex blue green' : 'love blue green');
+      assert.equal(text(), letter ? typed : md);
+    });
+}
+
+test('letters picked in front of the space and enter leave one space', () => {
+  open('love *blue* green');
+  pick([0, 2], [0, 4]);
+  press('insertParagraph');
+  assert.deepEqual(shownRows(), ['lo', ' blue green']);
+});
+
+for (const [what, md, line] of [
+  ['two spaces typed by hand stay two', 'love\u00a0 *blue* green', '  blue green'],
+  ['no space comes where there was none', 'love*blue* green', 'blue green'],
+  ['plain words keep their one space', 'love blue green', ' blue green']
+] as const)
+  test(`enter behind a plain word: ${what}`, () => {
+    enter(md, 0, 4);
+    assert.equal(shownRows()[1], line);
+  });
+
+test('a space at the end of a line stays the space it was', () => {
+  open('love blue');
+  box().children[0]!.innerHTML = 'love ';
+  pick([0, 4]);
+  press('insertParagraph');
+  assert.equal(box().children[1]!.textContent, '\u00a0 ');
+});
+
+const { firmSpace, mendSpaces } = await import('../src/shared-components/about/text-room.ts');
+
+const firmed = (...words: string[]) => {
+  const root = pageOf('<p>love <em>blue</em> green <b>days</b></p>') as unknown as HTMLElement;
+  const was = root.innerHTML;
+  const firm = new Set<Text>();
+  const texts = root.querySelector('p')!.childNodes;
+  for (const word of words) {
+    const node = [...texts].find((one) => one.textContent!.trim() === word) as Text;
+    const endOffset = node.data.trimEnd().length;
+    firmSpace(root, { startContainer: node, startOffset: endOffset, endContainer: node, endOffset }, firm);
+  }
+  return { root, was, firm };
+};
+
+test('the firm space of an enter is the old one again after its undo', () => {
+  const { root, was, firm } = firmed('love');
+  assert.equal(root.innerHTML, was.replace('love ', 'love&nbsp;'));
+  mendSpaces(root, firm, () => root.innerHTML === was);
+  assert.equal(root.innerHTML, was);
+});
+
+test('one undo of two enters gives both old spaces back', () => {
+  const { root, was, firm } = firmed('green', 'love');
+  assert.equal(firm.size, 2);
+  mendSpaces(root, firm, () => root.innerHTML === was);
+  assert.equal(root.innerHTML, was);
+});
+
+test('one undo of the last of two enters leaves the space of the first alone', () => {
+  const { root, was, firm } = firmed('green', 'love');
+  const first = was.replace('green ', 'green&nbsp;');
+  mendSpaces(root, firm, () => root.innerHTML === first);
+  assert.equal(root.innerHTML, first);
+});
+
+test('a redo makes the space at the start of the line firm again', () => {
+  const { root, firm } = firmed('love');
+  const [text] = firm;
+  text!.data = ' ';
+  text!.parentNode!.insertBefore(document.createElement('br'), text!);
+  const split = root.innerHTML.replace('<br> ', '<br>&nbsp;');
+  mendSpaces(root, firm, () => root.innerHTML === split);
+  assert.equal(root.innerHTML, split);
+});
+
+test('a text the box never had keeps its spaces as they are', () => {
+  const { root, firm } = firmed('green', 'love');
+  const now = root.innerHTML;
+  mendSpaces(root, firm, () => false);
+  assert.equal(root.innerHTML, now);
+});
+
+test('the caret behind the space stays behind it when an undo turns the space back', () => {
+  const { root, was, firm } = firmed('love');
+  const [text] = firm;
+  for (const known of [() => root.innerHTML === was, () => false]) {
+    text!.data = 'love\u00a0';
+    getSelection()!.collapse(text!, 5);
+    mendSpaces(root, firm, known);
+    assert.deepEqual([getSelection()!.anchorNode === text, getSelection()!.anchorOffset], [true, 5]);
+  }
+});

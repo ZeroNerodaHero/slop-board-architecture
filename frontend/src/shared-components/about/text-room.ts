@@ -115,6 +115,47 @@ export function caretPastRedo(root: HTMLElement, before: string) {
   if (line && lineSpot(line, at) > 0 && root.querySelectorAll('br').length >= before.split('<br').length) caretPastBreak(root);
 }
 
+function turnSpace(text: Text, sign: string) {
+  const s = window.getSelection();
+  const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = s ?? {};
+  text.replaceData(text.length - 1, 1, sign);
+  if (s && anchorNode && focusNode && (anchorNode === text || focusNode === text)) s.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+}
+
+export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>) {
+  const { endContainer: text, endOffset } = spot;
+  const line = lineAt(root, text);
+  if (!line || !(text instanceof Text) || text.data.slice(endOffset) !== ' ') return;
+  const past = document.createRange();
+  past.setStart(text, text.length);
+  if (!/^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)))) return;
+  turnSpace(text, '\u00a0');
+  firm.add(text);
+}
+
+export function mendSpaces(root: HTMLElement, firm: Set<Text>, known: () => boolean) {
+  if (!firm.size || known()) return;
+  const wrong = [...firm].reverse().flatMap((text) => {
+    const line = root.contains(text) && /[ \u00a0]$/.test(text.data) ? lineAt(root, text) : null;
+    const was = text.data.slice(-1);
+    const sign = line && startsRow(line, text) ? '\u00a0' : ' ';
+    return line && was !== sign ? [{ text, was, sign }] : [];
+  });
+  for (const { text, was, sign } of wrong) {
+    turnSpace(text, sign);
+    if (known()) return;
+    turnSpace(text, was);
+  }
+  for (const { text, sign } of wrong) turnSpace(text, sign);
+  if (!known()) for (const { text, was } of wrong) turnSpace(text, was);
+}
+
+function startsRow(line: HTMLElement, text: Text): boolean {
+  const at = document.createRange();
+  at.setStart(text, text.length - 1);
+  return /(?:^|\n)\u200b*$/.test(plainRows(partOf(line, at, true)));
+}
+
 function breakBefore(root: HTMLElement): Spot | null {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
