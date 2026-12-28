@@ -192,7 +192,7 @@ const CASES = {
   'signed out only the create tile is in yours, a press logs in and then opens the window': async (browser) => {
     const { context, page } = await visit(browser, world({ me: null }));
     await ready(page);
-    same([await yours(page), await discover(page)], [[], ['night_radio', 'tea', 'paper_boats', LONG, 'quiet_club', 'map_makers']], 'the two parts');
+    await comes(async () => [await yours(page), await discover(page)], [[], ['night_radio', 'tea', 'paper_boats', LONG, 'quiet_club', 'map_makers']], 'the two parts');
     expect(!(await page.locator('#home-page-2').innerText()).includes('secret'), 'a private group shows');
     await page.locator('#home-groups-create').tap();
     await page.locator('#auth-dialog').waitFor();

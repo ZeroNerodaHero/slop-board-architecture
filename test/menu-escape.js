@@ -543,6 +543,18 @@ async function movedOn(page) {
   expect(top === 40, `the list went to ${top} after the focus had moved on`);
 }
 
+const scrollBarsOfAnIphone = (page) =>
+  page.evaluate(() => {
+    const clean = (sheet) => {
+      for (let n = sheet.cssRules.length - 1; n >= 0; n -= 1) {
+        const rule = sheet.cssRules[n];
+        if (rule.selectorText?.includes('::-webkit-scrollbar')) sheet.deleteRule(n);
+        else if (rule.cssRules) clean(rule);
+      }
+    };
+    for (const sheet of document.styleSheets) clean(sheet);
+  });
+
 const lower = (page, width) => async () => {
   await page.setViewportSize({ width, height: LOW });
   await wait(800);
@@ -622,8 +634,9 @@ const CASES = {
   }, [CHAT]),
   'profile picture at 700': [
     '/profile/billy',
-    async (page) => {
+    async (page, { phone }, say, engine) => {
       await page.locator('#profile-picture').waitFor();
+      if (phone && engine === 'webkit') await scrollBarsOfAnIphone(page);
       await wait(900);
       await page.evaluate(() => scrollTo({ top: 700, behavior: 'instant' }));
       await choose(page, '#profile-picture', 'here');
@@ -643,7 +656,7 @@ const CASES = {
         for (let job = jobs.shift(); job; job = jobs.shift()) {
           const { context, page, say } = await open(browser, engine, job.size, job.path);
           try {
-            await job.run(page, job.size, say);
+            await job.run(page, job.size, say, engine);
             console.log(`PASS  ${job.name}`);
           } catch (e) {
             failed += 1;

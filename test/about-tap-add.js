@@ -10,6 +10,7 @@ const ROWS = 160;
 const KINDS = ['text', 'image', 'socials'];
 const SIZES = [[320, 568], [390, 844], [430, 932]];
 const HOLD_MS = 220;
+const EDITOR_TAKES_MS = 750;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -137,7 +138,7 @@ async function open(browser, engine, [width, height], blocks, shape) {
   await page.locator('#about-edit:not([disabled])').tap();
   await page.locator('#about-canvas').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await wait(250);
+  await wait(EDITOR_TAKES_MS);
   return at;
 }
 

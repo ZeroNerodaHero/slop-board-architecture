@@ -46,6 +46,7 @@ function answer(p) {
   if (p === '/api/following') return ['fo3', ...Array.from({ length: 30 }, (_, i) => `pal${i}`)].map(person);
   if (p === '/api/groups/club') return room;
   if (p === '/api/groups/club/messages') return { general: lines };
+  if (p === '/chat/club/general/before') return { lines: [], next: null };
   if (p === '/api/groups/club/members') return { members, next: null };
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
   if (p.endsWith('/pins')) return { pins: [] };
