@@ -1050,15 +1050,20 @@ function boldMd(n: HEl, sized: boolean, bold: Bold): string {
 
 const holdsBlock = (n: HEl): boolean => n.kids.some((k) => typeof k !== 'string' && (BLOCK_TAGS.has(k.tag) || holdsBlock(k)));
 
-function pairedAddress(href: string): string {
-  const open: number[] = [];
+function loneSigns(s: string, open: string, close: string): Set<number> {
+  const opens: number[] = [];
   const lone = new Set<number>();
-  for (const { 0: c, index } of href.matchAll(/[()]/g)) {
-    if (c === '(') open.push(index);
-    else if (open.pop() === undefined) lone.add(index);
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === open) opens.push(i);
+    else if (s[i] === close && opens.pop() === undefined) lone.add(i);
   }
-  for (const at of open) lone.add(at);
-  const out = href.replace(/[()]/g, (c, at: number) => (!lone.has(at) ? c : c === '(' ? '%28' : '%29'));
+  for (const at of opens) lone.add(at);
+  return lone;
+}
+
+function pairedAddress(href: string, sized = false): string {
+  const lone = new Set([...loneSigns(href, '(', ')'), ...(sized ? loneSigns(href.replace(/\\./g, 'xx'), '{', '}') : [])]);
+  const out = href.replace(/[(){}]/g, (c, at: number) => (lone.has(at) ? `%${c.charCodeAt(0).toString(16).toUpperCase()}` : c));
   return out.length <= LINK_MAX ? out : href;
 }
 
@@ -1088,6 +1093,16 @@ function besideLinks(nodes: HNode[], outer: HEl): HNode[] {
   return parts;
 }
 
+function sizedBraces(text: string): string {
+  const paired = new Set<number>();
+  for (const { 0: address, index } of text.includes(TYPED_SLASH) ? [] : text.matchAll(/https?:\/\/[^\s\\/?#]+[/?#](?:(?!https?:\/\/)[^\s\\])*/g)) {
+    if (!httpUrl(address)) continue;
+    const lone = loneSigns(address, '{', '}');
+    for (const { index: at } of address.matchAll(/[{}]/g)) if (!lone.has(at)) paired.add(index + at);
+  }
+  return text.replace(/(?<!\\)\{|\}/g, (c, at: number) => (paired.has(at) ? c : `\\${c}`));
+}
+
 function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
   let out = '';
   for (const n of nodes) {
@@ -1099,7 +1114,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
         .replace(/[\t\n\r]+/g, ' ')
         .replace(SIGNS_IN_TEXT, (sign) => TYPED_AS[sign] ?? sign)
         .replace(/\{(?=(?:xs|sm|lg|xl|2xl)\|)/g, '\\{');
-      out += sized ? text.replace(/(?<!\\)\{/g, '\\{').replace(/\}/g, '\\}') : text;
+      out += sized ? sizedBraces(text) : text;
       continue;
     }
     if (n.tag === 'br') {
@@ -1123,7 +1138,7 @@ function markedMd(nodes: HNode[], sized: boolean, bold: Bold): string {
     else if (n.tag === 'a') {
       const href = httpUrl(n.href);
       const words = inner.trim();
-      out += href && words ? wrapMark(`${LINK_EDGE}[`, holdsBlock(n) ? words : inner, `${LINK_EDGE}](${addressSigns(pairedAddress(href))})${LINK_EDGE}`) : inner;
+      out += href && words ? wrapMark(`${LINK_EDGE}[`, holdsBlock(n) ? words : inner, `${LINK_EDGE}](${addressSigns(pairedAddress(href, sized))})${LINK_EDGE}`) : inner;
     } else if (BLOCK_TAGS.has(n.tag)) out += ` ${inner} `;
     else out += inner;
   }
