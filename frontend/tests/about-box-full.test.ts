@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { MD_MAX } from '../src/infra/about-blocks.ts';
 import { BOX_FULL, END_LEFT_OUT } from '../src/infra/about-finish.ts';
-import { composeHere, open, paste, pick, press, redo, resize, takeOut, text, told, undo } from './fake-editor.ts';
+import { composeHere, engine, open, paste, pick, press, redo, resize, takeOut, text, told, undo } from './fake-editor.ts';
 
 const words = (n: number) => 'a'.repeat(n);
 const later = () => new Promise((done) => setTimeout(done, 5));
@@ -190,4 +190,71 @@ test('letters typed over a pick from one line into a larger one are told when th
   press('insertText', 'b'.repeat(9));
   assert.equal(text(), `${above}bbb{lg|${below}}`);
   assert.deepEqual(told, ['words']);
+});
+
+const HEAD = '## head **wolf** end';
+const headed = (free: number) => `${HEAD}\n\n${words(MD_MAX - HEAD.length - 2 - free)}`;
+const above = () => text().slice(0, text().indexOf('\n\na'));
+
+const splitting = (name: string, run: () => void) =>
+  test(name, () => {
+    engine.splits = true;
+    try {
+      run();
+    } finally {
+      engine.splits = false;
+    }
+  });
+
+splitting('a cut paste that splits a heading and shortens the saved text keeps the words, with undo and redo', () => {
+  open(headed(20));
+  pick([0, 7]);
+  paste('alpha one\nomega two');
+  assert.equal(above(), '## head **woalpha one**\n\n**omlf end**');
+  assert.ok(text().length < MD_MAX);
+  assert.deepEqual(told, ['words']);
+  undo([0, 7]);
+  assert.ok(text() === headed(20), above());
+  assert.deepEqual(told, ['words', null]);
+  redo([1, 1]);
+  assert.deepEqual(told, ['words', null, 'words']);
+});
+
+splitting('a cut paste with no room for its new lines in bold keeps the words, and its undo takes it back', () => {
+  open(headed(19));
+  pick([0, 13]);
+  paste('x\ny\nz\nomega');
+  assert.equal(above(), '## head **wolf** endx\n\n## y\n\n## z\n\n## o');
+  assert.deepEqual(told, ['words']);
+  undo([0, 13]);
+  assert.ok(text() === headed(19), above());
+  assert.deepEqual(told, ['words', null]);
+  redo([3, 1]);
+  assert.equal(above(), '## head **wolf** endx\n\n## y\n\n## z\n\n## o');
+  assert.deepEqual(told, ['words', null, 'words']);
+});
+
+splitting('a paste that splits a heading and just fits is not told as cut', () => {
+  open(headed(19));
+  pick([0, 13]);
+  paste('x\ny\nz\n!');
+  assert.equal(above(), '## head **wolf** endx\n\n## y\n\n## z\n\n## !');
+  assert.deepEqual(told, ['look']);
+  undo([0, 13]);
+  assert.deepEqual(told, ['look', null]);
+
+  open(headed(100));
+  pick([0, 7]);
+  paste('alpha one\nomega two');
+  assert.equal(above(), '## head **woalpha one**\n\n**omega twolf end**');
+  assert.deepEqual(told, []);
+});
+
+splitting('lines pasted into a heading of a box opened over the limit are saved once they fit', () => {
+  open(headed(-40));
+  pick([0, 11], [1, 60]);
+  paste('x\ny\nz\nomega');
+  assert.ok(text() !== headed(-40), 'nothing was saved');
+  assert.ok(text().length <= MD_MAX, `${text().length}`);
+  assert.match(text().slice(0, 60), /x\n\n.*y.*\n\n.*z.*\n\n.*omega/);
 });

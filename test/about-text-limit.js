@@ -171,6 +171,9 @@ const notice = '#about-box-full';
 
 const paths = (n) => 'C:\\Users\\ann\\notes\\'.repeat(Math.ceil(n / 19)).slice(0, n);
 
+const HEAD = '## head **wolf** end\n\n';
+const heading = (free) => HEAD + words(MAX - HEAD.length - free);
+
 const listen = ({ page }) =>
   page.evaluate((what) => {
     const line = document.querySelector(what);
@@ -583,6 +586,37 @@ const tests = {
       gone = !full;
       await says(at, full ? CUT : '', times);
     }
+  }],
+  ...Object.fromEntries([['before', 0, 19], ['inside the bold word of', 7, 25], ['behind', 13, 30]].map(([where, caret, free]) => [
+    `notice: a paste of lines ${where} a heading whose end is cut is told, with undo and redo`,
+    [heading(free), async (at) => {
+      await edit(at, FIRST, caret);
+      await listen(at);
+      await paste(at, FIRST, 'alpha one\nbeta two\nomega three');
+      await wait(300);
+      await says(at, CUT);
+      const cut = await letters(at);
+      expect(cut.includes('alpha one') && !cut.includes('omega three'), `the box begins ${cut.slice(0, 60)}`);
+      await at.page.keyboard.press(`${mod}+z`);
+      await says(at, '');
+      expect(!(await letters(at)).includes('alpha'), 'the undo left pasted words');
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await says(at, CUT, 2);
+      expect((await letters(at)) === cut, 'the redo gave other words');
+      await wait(900);
+      near(md(at, FIRST).length);
+      await enter(at);
+      await edit(at, FIRST);
+      expect((await letters(at)) === cut, 'a reload shows other words');
+    }]
+  ])),
+  'notice: a paste of lines into a heading that fits says nothing': [heading(100), async (at) => {
+    await edit(at, FIRST, 7);
+    await listen(at);
+    await paste(at, FIRST, 'alpha one\nomega two');
+    await wait(300);
+    await says(at, '', 0);
+    await until(() => md(at, FIRST).startsWith('**head woalpha one**\n\n## **omega twolf** end\n\n'), 'the pasted lines were saved');
   }],
   'notice: a word composed as in safari is told once': [words(MAX - 5), async (at) => {
     await edit(at, FIRST);

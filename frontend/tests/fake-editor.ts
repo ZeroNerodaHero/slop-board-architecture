@@ -670,7 +670,7 @@ function put(words: string) {
   if (last) selection.collapse(last instanceof FakeText ? last : last.parentNode!, last instanceof FakeText ? last.length : last.spot + 1);
 }
 
-function breakLine() {
+function breakLine(marked = false) {
   const at = clear();
   const line = linesOf().find((one) => one.contains(at.startContainer))!;
   const rest = new FakeRange();
@@ -680,11 +680,18 @@ function breakLine() {
   second.append(rest.cloneContents());
   rest.deleteContents();
   line.after(second);
-  for (const one of [line, second]) if (!one.textContent) one.replaceChildren(new FakeElement('br'));
-  selection.collapse(second.textContent ? second.all.find((node) => node instanceof FakeText)! : second, 0);
+  for (const one of [line, second]) if (!one.textContent && !marked) one.replaceChildren(new FakeElement('br'));
+  selection.collapse(second.textContent || marked ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
-export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false };
+function putSplit(words: string) {
+  for (const [i, line] of words.split('\n').entries()) {
+    if (i) breakLine(true);
+    put(line);
+  }
+}
+
+export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false };
 let held: (() => void)[] | null = null;
 
 function breakInside() {
@@ -718,8 +725,8 @@ function step(back: boolean) {
 function command(name: string, value: string) {
   if (name === 'undo' || name === 'redo') step(name === 'undo');
   else if (name === 'insertHTML') edit(() => put(value));
-  else if (name === 'insertText') edit(() => put(escaped(value, /[&<>]/g)));
-  else if (name === 'insertParagraph') edit(breakLine);
+  else if (name === 'insertText') edit(() => (engine.splits ? putSplit : put)(escaped(value, /[&<>]/g)));
+  else if (name === 'insertParagraph') edit(() => breakLine());
   else if (name === 'insertLineBreak') edit(breakInside);
   else if (name === 'delete') edit(clear);
   else return false;
@@ -754,6 +761,7 @@ export function pasteAs(words: string, left: string) {
 
 export function paste(words: string) {
   fire('paste', { clipboardData: { getData: (type: string) => (type === 'text/plain' ? words : '') } });
+  if (engine.splits && past.length) past.at(-1)!.now = html();
   show(text());
 }
 
