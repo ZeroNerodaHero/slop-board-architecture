@@ -15,6 +15,7 @@ import { Face } from '@/shared-components/Face';
 import { SHEET_FLICK, SHEET_MS, SHEET_SNAP, useSheetBack } from '@/shared-components/MobileSheet';
 import { COUNT } from '@/shared-components/NotificationsBell';
 import { OAuthMark } from '@/shared-components/OAuthMark';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { hearEscape, pageIsCovered } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
@@ -60,7 +61,7 @@ function PinRow({ line, canPin, onJump, onUnpin }: { line: PinnedLine; canPin: b
         {pictures.length > 0 && (
           <span data-pin-pictures={line.id} aria-hidden className="mt-1 flex gap-1">
             {pictures.map((id) => (
-              <img key={id} src={pictureSrc(id)} alt="" draggable={false} loading="lazy" className="h-8 w-8 shrink-0 rounded-card bg-backgroundTertiary object-cover" />
+              <PlainPicture key={id} src={pictureSrc(id)} forAnyone={false} draggable={false} loading="lazy" className="h-8 w-8 shrink-0 rounded-card bg-backgroundTertiary object-cover" />
             ))}
           </span>
         )}

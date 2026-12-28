@@ -15,6 +15,7 @@ import { INPUT } from '@/shared-components/input';
 import { type Run, useLateError } from '@/shared-components/late-error';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -199,7 +200,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                   )}
                 >
                   <span className="absolute inset-2 flex items-center justify-center">
-                    <img src={emoteSrc(emote.id)} alt="" draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+                    <PlainPicture src={emoteSrc(emote.id)} forAnyone={false} draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
                   </span>
                   <span
                     aria-hidden

@@ -9,6 +9,7 @@ import { type Emote, emoteCardWords, emoteSrc } from '@/infra/emotes';
 import { emoteGroupInk } from '@/infra/group-ink';
 import { groupTitle } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { cn } from '@/utils/cn';
 
 export const EMOTE_TIP = 'w-auto max-w-[calc(100vw-16px)] whitespace-normal p-0 text-sm font-normal';
@@ -28,9 +29,9 @@ export function EmotePicture({ id, onSize, lazy, className }: { id: string; onSi
     onSize?.(next);
   };
   return (
-    <img
+    <PlainPicture
       src={emoteSrc(id)}
-      alt=""
+      forAnyone={false}
       draggable={false}
       loading={lazy ? 'lazy' : undefined}
       onLoad={loaded}

@@ -1512,7 +1512,7 @@
         "The emotes of your primary group work everywhere.",
         "A group's own emotes also work inside that group if you are a member.",
         "You can search them in the + menu, or type a colon and part of the name in the box.",
-        "A message with only emotes shows them bigger."
+        "A message with only emotes shows them bigger. An emote that did not load is tried again by itself."
       ],
       "also": [
         "emoji picker",
@@ -1832,7 +1832,7 @@
       "how": [
         "Up to 50 pins in a channel.",
         "Owners and roles with the channels power can pin and unpin.",
-        "Pictures show in the list, and jump to message takes you to it.",
+        "Pictures show in the list, and one that did not load is tried again by itself. Jump to message takes you to it.",
         "On a phone the list opens as a sheet."
       ],
       "also": [
@@ -3456,7 +3456,7 @@
       "date": "2026-12-10",
       "how": [
         "A picture can be 2 MB and a video 12 MB.",
-        "Big pictures are shrunk to fit when they can be.",
+        "Big pictures are shrunk to fit when they can be. A picture that did not load is tried again by itself.",
         "You can also drop or paste a picture.",
         "One person can have 60 files, and uploads go through the picture check."
       ],

@@ -9,7 +9,7 @@ const COUNT = 100;
 const ROOTS = { group: '#chat-lines', phone: '#chat-lines', private: '#friend-chat-log' };
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#cc3366"/></svg>';
 const PICTURES = /^\/api\/(emotes|chat-images)\/[0-9a-f]{8}-/;
-const FACES = /^\/api\/(users\/[^/]+\/avatar|groups\/[^/]+\/(icon|banner))$/;
+const FACES = /^\/api\/(users\/[^/]+\/(avatar|about-file\/\d+)|groups\/[^/]+\/(icon|banner))$/;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -160,36 +160,38 @@ const FACED = {
   '/api/groups/club/messages': { general: [] },
   '/api/boards/random/threads/hello': { board: BOARD, thread: { subject: 'hello', archived: false, closed: false, posts: Array.from({ length: 9 }, (_, i) => postOf(i)), hasMoreAfter: false } }
 };
-const plain = (page) =>
-  page.evaluate(() => {
-    const seen = [...document.images].filter((img) => /\/(avatar|icon|banner)\?/.test(img.src) && img.complete && img.getClientRects().length);
-    return { whole: seen.filter((img) => img.naturalWidth).length, lost: seen.filter((img) => !img.naturalWidth).length, places: seen.map((img) => Object.values(img.getBoundingClientRect().toJSON()).map(Math.round).join()).join(' ') };
-  });
+const FACE = { imgs: 'img:is([src*="/avatar?"], [src*="/icon?"], [src*="/banner?"])', least: 2 };
+const plain = (page, { imgs, around }) =>
+  page.evaluate(([imgs, around]) => {
+    const seen = [...document.querySelectorAll(imgs)].filter((img) => img.complete && img.getClientRects().length);
+    const boxes = around ? document.querySelectorAll(around) : seen;
+    return { whole: seen.filter((img) => img.naturalWidth).length, lost: seen.filter((img) => !img.naturalWidth).length, places: [...boxes].map((box) => Object.values(box.getBoundingClientRect().toJSON()).map(Math.round).join()).join(' ') };
+  }, [imgs, around]);
 const logOut = async ({ page, net }) => {
   net.own = { ...net.own, '/api/logout': {}, '/api/me': { id: null, name: null } };
   await page.locator('#logout').waitFor({ state: 'attached' });
   await page.evaluate(() => document.querySelector('#logout').click());
   await page.locator('#logout').waitFor({ state: 'detached' });
 };
-const facesReturn = async ({ page, net }, before = async () => undefined) => {
+const facesReturn = async ({ page, net }, before = async () => undefined, what = FACE) => {
   const from = Date.now();
-  let was = await plain(page);
-  for (let last = null; Date.now() - from < 15000 && (was.lost === 0 || was.lost !== last); was = await plain(page)) {
+  let was = await plain(page, what);
+  for (let last = null; Date.now() - from < 15000 && (was.lost === 0 || was.lost !== last); was = await plain(page, what)) {
     last = was.lost;
     await wait(700);
   }
-  expect(was.lost > 1 && was.whole === 0, `${was.lost} lost and ${was.whole} whole faces, icons and banners at the start`);
+  expect(was.lost >= what.least && was.whole === 0, `${was.lost} lost and ${was.whole} whole pictures at the start`);
   await before({ page, net });
   const down = net.asks.length;
   await wait(3000);
   const tried = net.asks.slice(down);
   expect(tried.length <= 4 && tried.every(({ how }) => how === 'HEAD'), `${tried.length} asks in three seconds while the server is down`);
-  expect((await plain(page)).lost === was.lost, 'some came back from a server that is down');
+  expect((await plain(page, what)).lost === was.lost, 'some came back from a server that is down');
   const asked = net.asks.length;
   net.answer = 200;
   const well = Date.now();
-  let now = await plain(page);
-  for (; Date.now() - well < 30000 && now.lost > 0; now = await plain(page)) await wait(50);
+  let now = await plain(page, what);
+  for (; Date.now() - well < 30000 && now.lost > 0; now = await plain(page, what)) await wait(50);
   const took = Date.now() - well;
   expect(now.lost === 0, `${now.lost} of ${was.lost} are still lost after ${took} ms`);
   expect(now.whole >= was.lost, `${now.whole} are there, ${was.lost} were lost`);
@@ -201,7 +203,57 @@ const facesReturn = async ({ page, net }, before = async () => undefined) => {
   return `${was.lost} in ${took} ms, ${net.asks.length - asked} asks`;
 };
 
+const MOJIS = Array.from({ length: 9 }, (_, i) => ({ id: idOf(8, i + 1), name: `face${i}`, group: 'club', by: 'bob', at: 1, badge: null }));
+const emoteLine = { ...lineOf(1), id: `${NOW}-0`, text: `hello ${emote(8, 1)}`, reactions: MOJIS.slice(0, 5).map(({ id }) => ({ emoji: id, count: 1, who: ['bob'] })), verified: true, oauth_verified: false, groups: [], avatar: null, channel: 'general' };
+const PINNED = { ...emoteLine, text: 'look at these', reactions: [], images: [1, 2, 3].map((i) => idOf(IMAGE, i)), sizes: {}, pinned_by: 'bob', pinned_at: NOW };
+const OWNER = { ...ROOM, owner: true, perms: { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true } };
+const MOJI = {
+  '/api/groups/club': OWNER,
+  '/api/groups/club/messages': { general: [emoteLine] },
+  '/api/groups/club/emotes': { emotes: MOJIS, max: 50, manage: true },
+  '/api/groups/club/channels/general/pins': { pins: [PINNED] },
+  '/api/emotes/mine': { emotes: MOJIS, group: 'club', sections: [{ group: 'club', badge: null, emotes: MOJIS }] }
+};
+const cell = (over) => ({ phone: 'full', fill: 'none', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '', font: 'geist', align: 'left', valign: 'middle', pad: 12, href: '', title: '', sub: '', md: '', file: 0, bg: 0, ...over });
+const ABOUT = {
+  '/api/users/bob': { name: 'bob', bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true },
+  '/api/users/bob/about-blocks': {
+    cols: 16, pcols: 3, followers: 3, joined: '2026-11-02T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
+    blocks: [
+      cell({ id: 'text1', kind: 'text', col: 1, row: 1, w: 16, h: 2, fill: 'card', md: 'words above', html: '<p>words above</p>' }),
+      cell({ id: 'image1', kind: 'image', col: 1, row: 3, w: 9, h: 7, file: 7, title: 'a hill' }),
+      cell({ id: 'image2', kind: 'image', col: 10, row: 3, w: 7, h: 4, file: 8, href: 'https://example.com/' }),
+      cell({ id: 'text2', kind: 'text', col: 1, row: 10, w: 16, h: 2, fill: 'card', md: 'words below', html: '<p>words below</p>' })
+    ]
+  }
+};
+const moji = (imgs, around, least, go, places) => ({ answer: 503, own: MOJI, until: '[data-reactions] img', run: (opened) => facesReturn(opened, undefined, { imgs, around, least }), go, places });
+const picker = async (page) => {
+  await page.locator('#chat-picture').click();
+  await page.locator('#chat-picture-emotes').click();
+};
+const typing = async (page) => {
+  await page.locator('#chat-text').click();
+  await page.keyboard.type(':fa');
+};
+const reacting = async (page) => {
+  await page.locator('[data-reactions] img').first().waitFor({ state: 'attached' });
+  await wait(800);
+  await page.locator('[data-line-action="react-more"]').click({ force: true });
+};
+const settings = async (page) => {
+  await page.locator('#manage-tab-emotes').click();
+};
+
 const CASES = {
+  'the emotes of the picker come back': moji('[data-emote-cell] img', '[data-emote-cell]', 3, picker, ['group', 'phone']),
+  'the emotes of the list while typing come back': moji('[data-emote-option] img', '[data-emote-option], [data-emote-option] span', 5, typing, ['group', 'phone']),
+  'the emotes under a message come back': moji('[data-reaction] img', '[data-reaction], [data-reaction] span', 5, undefined, ['group', 'phone']),
+  'the emotes of the reaction picker come back': moji('[data-reaction-picker] img', '[data-reaction-picker] button', 9, reacting, ['group', 'phone']),
+  'the emote on its card comes back': moji('[data-emote-card] img', '[data-emote-card-picture]', 1, (page) => page.locator('#chat-lines [data-media-box]').first().hover(), ['group']),
+  "the emotes in a group's settings come back": { ...moji('#emote-grid img', '#emote-grid li', 9, settings, ['group', 'phone']), at: '/groups/club?manage', until: '#emote-grid img' },
+  'the pictures of the pins come back': { ...moji('#pin-sheet [data-pin-pictures] img', undefined, 3, (page) => page.locator('#pin-sheet-open').click(), ['phone']), until: '#pin-sheet [data-pin-pictures] img' },
+  'the pictures of an about page come back': { ...moji('[data-kind="image"] img', '[data-kind], [data-kind] *:not(img)', 2, undefined, ['group', 'phone']), own: ABOUT, at: '/profile/bob', until: '[data-kind="image"] img' },
   'the icon and the banner of a group come back': { answer: 503, own: FACED, at: '/groups/club', until: '#group-banner img', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back after a log out': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: (opened) => facesReturn(opened, logOut), places: ['group'] },

@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import type { ReactNode } from 'react'
+import type { FunctionComponent, ReactNode } from 'react'
 
 import type { Server } from '../src/infra/api.ts'
-import { focus, hold, link, pass, release, see, setStage, settle, stage } from './fake-page.ts'
+import { focus, hold, link, pass, release, says, see, setStage, settle, stage } from './fake-page.ts'
 
-await setStage([], '/', /(MediaBox|BlurredPicture|PlainPicture|Avatar|GroupMark|GroupSquare)\.tsx$/)
+const KIDS = '({ children }) => children ?? null'
+await setStage(
+  [
+    [/\/Button\.tsx$/, `export const Button = ${KIDS}; export const buttonClassName = () => ''`],
+    [/\/Tooltip\.tsx$/, `export const Tooltip = ${KIDS}`],
+    [/\/ExternalLink\.tsx$/, `export const ExternalLink = ${KIDS}`],
+    [/\/UploadProgress\.tsx$/, `export const UploadProgress = ${KIDS}`],
+    [/\/MobileSheet\.tsx$/, 'export const useSheetBack = () => () => undefined; export const SHEET_MS = 300']
+  ],
+  '/',
+  /(MediaBox|BlurredPicture|PlainPicture|Avatar|GroupMark|GroupSquare|EmoteCard|EmoteComplete|Reactions|AttachViews|EmotesSection|PinSheet|BlockView)\.tsx$/
+)
 
 type Node = Record<string, unknown> & { nodeName: string; childNodes: Node[]; attributes: Record<string, string> }
 type Answer = 'ok' | 'cut' | number
@@ -55,6 +66,7 @@ const nodeOf = (name: string): Node => {
   return Object.assign(node, {
     childNodes: [],
     attributes: {},
+    closest: () => null,
     appendChild: put,
     insertBefore: put,
     removeChild: (child: Node) => node.childNodes.splice(node.childNodes.indexOf(child), 1),
@@ -89,6 +101,7 @@ const { Avatar } = await import('../src/shared-components/Avatar.tsx')
 const { GroupMark } = await import('../src/shared-components/GroupMark.tsx')
 const { GroupSquareFace } = await import('../src/shared-components/GroupSquare.tsx')
 
+document.body = nodeOf('body') as unknown as HTMLElement
 const host = nodeOf('div')
 const root = createRoot(host as unknown as Element)
 const show = async (srcs: readonly string[], onError?: (src: string) => void) => {
@@ -96,7 +109,8 @@ const show = async (srcs: readonly string[], onError?: (src: string) => void) =>
   await settle()
 }
 const empty = async () => show([])
-const all = (node: Node = host): Node[] => (node.childNodes ? [node, ...node.childNodes.flatMap(all)] : [])
+const under = (node: Node): Node[] => (node.childNodes ? [node, ...node.childNodes.flatMap(under)] : [])
+const all = () => [...under(host), ...under(document.body as unknown as Node).slice(1)]
 const broken = () => all().filter((node) => 'data-media-broken' in node.attributes).length
 const boxes = () => all().flatMap((node) => node.attributes['data-media-box'] ?? [])
 let made = 0
@@ -105,7 +119,9 @@ const many = (n: number) => Array.from({ length: n }, srcOf)
 const since = (before: number) => asks.length - before
 const become = (name: string | null) => store.set(meAtom, name)
 
+const lists: Record<string, object> = {}
 stage.answer = (src) => {
+  if (lists[src]) return says(200, lists[src])
   asks.push({ how: 'HEAD', src, at: Date.now() })
   const answer = answerOf(src)
   if (answer === 'cut') throw new TypeError('failed to fetch')
@@ -410,19 +426,22 @@ test('a broken face is left as it is until its picture is there', async () => {
   assert.equal(writes, before)
 })
 
-test('500 healthy faces start no timer, listen to nothing and are drawn once', async () => {
+async function costOf(...kids: ReactNode[]) {
   const real = { timer: globalThis.setTimeout, window: globalThis.addEventListener, page: document.addEventListener }
   let started = 0
   let draws = 0
   const count = <T extends (...all: never[]) => unknown>(call: T) => ((...all: Parameters<T>) => ((started += 1), call(...all))) as unknown as T
-  const row = faces(500).map((name) => face(name))
   Object.assign(globalThis, { setTimeout: count(real.timer), addEventListener: count(real.window.bind(globalThis)) })
   document.addEventListener = count(real.page.bind(document))
-  await draw(createElement(Profiler, { key: 'all', id: 'all', onRender: () => void (draws += 1) }, row))
+  await draw(createElement(Profiler, { key: 'all', id: 'all', onRender: () => void (draws += 1) }, kids))
   Object.assign(globalThis, { setTimeout: real.timer, addEventListener: real.window })
   document.addEventListener = real.page
+  return { started, draws }
+}
+
+test('500 healthy faces start no timer, listen to nothing and are drawn once', async () => {
+  assert.deepEqual(await costOf(faces(500).map((name) => face(name))), { started: 0, draws: 1 })
   assert.equal(whole(), 500)
-  assert.deepEqual({ started, draws }, { started: 0, draws: 1 })
 })
 
 test('a face that was removed is looked for once, however often its row comes back', async () => {
@@ -611,4 +630,152 @@ test('what stands in for a lost banner leaves when the banner is there', async (
   await pass(3_000)
   assert.deepEqual(drawn(), ['IMG'])
   assert.equal(whole(), 1)
+})
+
+const { blankBlock, fileSrc } = await import('../src/infra/about-blocks.ts')
+const { emoteSrc, loadMyEmotes } = await import('../src/infra/emotes.ts')
+const { pictureSrc } = await import('../src/infra/chat-video.ts')
+const { EmoteCard, EmotePicture } = await import('../src/shared-components/EmoteCard.tsx')
+const { useEmoteComplete } = await import('../src/shared-components/EmoteComplete.tsx')
+const { ReactionChips } = await import('../src/shared-components/Reactions.tsx')
+const { EmotesView } = await import('../src/shared-components/AttachViews.tsx')
+const { EmotesSection } = await import('../src/app/explore/EmotesSection.tsx')
+const { PinSheet } = await import('../src/app/explore/PinSheet.tsx')
+const { BlockView } = await import('../src/shared-components/about/BlockView.tsx')
+const { useEffect } = await import('react')
+
+const none = () => undefined
+const uuids = (n: number) => Array.from({ length: n }, () => `00000000-0000-4000-8000-${String((made += 1)).padStart(12, '0')}`)
+const emotesOf = (ids: readonly string[]) => ids.map((id, i) => ({ id, name: `face${i}`, group: 'club', by: 'bob', at: 1, badge: null }))
+const Typing: FunctionComponent = () => {
+  const { list, setCaret } = useEmoteComplete({ value: ':fa', onChange: none, input: { current: null } })
+  useEffect(() => setCaret(3), [setCaret])
+  return list
+}
+const reactionsOf = (ids: readonly string[]) => createElement(ReactionChips, { key: 'chips', reactions: ids.map((emoji) => ({ emoji, count: 1, who: ['bob'] })), me: 'ann' })
+const pins = (ids: readonly string[], open = true) => {
+  lists['/api/groups/club/channels/general/pins'] = { pins: [{ id: '1-0', from: 'bob', text: 'look', at: 1, images: ids, groups: [], verified: true, avatar: null }] }
+  return createElement(PinSheet, { key: 'pins', server: 'club', channel: 'general', open, place: { current: null } as never, onOpenChange: none, canPin: false, onUnpin: none })
+}
+const aboutPicture = (file: number) => createElement(BlockView, { key: 'about', b: blankBlock('image', { file, title: 'a hill' }), name: 'ann', meta: { avatar: null, socials: { links: [] } } as never })
+const PLACES: Record<string, { ids?: () => string[]; src?: (id: string) => string; draw: (ids: string[]) => ReactNode }> = {
+  'the picker': { draw: () => createElement(EmotesView, { key: 'picker', id: 'a', composer: { current: null }, onBack: none, onDone: none }) },
+  'the list while typing': { draw: () => createElement(Typing, { key: 'typing' }) },
+  'the emote card': { draw: (ids) => ids.map((id) => createElement(EmoteCard, { key: id, id, name: 'face', info: undefined })) },
+  'the reactions of a line': { draw: reactionsOf },
+  "a group's emote settings": { draw: () => createElement(EmotesSection, { key: 'section', server: 'club', run: none as never }) },
+  'the pins on a phone': { src: pictureSrc, draw: (ids) => pins(ids) },
+  'an about page': { ids: () => [`${(made += 1)}`], src: (id) => fileSrc('ann', Number(id)), draw: ([id]) => aboutPicture(Number(id)) }
+}
+const drawnIn = async (place: keyof typeof PLACES) => {
+  const { ids = () => uuids(3), src = emoteSrc, draw: draws } = PLACES[place]!
+  const shown = ids()
+  const emotes = emotesOf(shown)
+  lists['/api/emotes'] = { emotes }
+  lists['/api/emotes/mine'] = { emotes, group: 'club', sections: [{ group: 'club', badge: null, emotes }] }
+  lists['/api/groups/club/emotes'] = { emotes, max: 50, manage: false }
+  await loadMyEmotes()
+  await draw(draws(shown))
+  await pass(50)
+  return shown.map(src).sort()
+}
+
+for (const place of Object.keys(PLACES))
+  test(`a picture that failed once is there a few seconds later: ${place}`, async () => {
+    answerOf = () => 503
+    const srcs = await drawnIn(place)
+    assert.equal(images().length, srcs.length)
+    assert.equal(whole(), 0)
+    answerOf = () => 'ok'
+    const before = asks.length
+    await pass(4_000)
+    assert.equal(whole(), srcs.length)
+    assert.deepEqual(gets(before).sort(), srcs)
+  })
+
+for (const place of Object.keys(PLACES))
+  test(`a picture that is gone is looked for once: ${place}`, async () => {
+    answerOf = () => 404
+    const srcs = await drawnIn(place)
+    await pass(600_000)
+    focus()
+    await pass(5_000)
+    assert.deepEqual(asks.filter(({ how }) => how === 'HEAD').map(({ src }) => src).sort(), srcs)
+    assert.equal(images().length, srcs.length)
+  })
+
+for (const place of Object.keys(PLACES))
+  test(`a log out while a lost picture is asked for ends its wait: ${place}`, async () => {
+    answerOf = () => 503
+    const srcs = await drawnIn(place)
+    answerOf = () => 'ok'
+    slow = []
+    await pass(1_000)
+    const [held, before] = [slow, asks.length]
+    assert.equal(held.length, srcs.length)
+    become(null)
+    slow = null
+    await release(held)
+    become('bob')
+    await pass(120_000)
+    focus()
+    await pass(5_000)
+    assert.deepEqual(asks.slice(before).filter(({ src }) => srcs.includes(src)), [])
+  })
+
+test('500 healthy emotes start no timer, listen to nothing and are drawn once, and once more for their size', async () => {
+  const [small, large] = [uuids(500), uuids(500)]
+  lists['/api/emotes'] = { emotes: emotesOf(small) }
+  await draw(reactionsOf(small))
+  await pass(50)
+  await empty()
+  assert.deepEqual(await costOf(reactionsOf(small)), { started: 0, draws: 1 })
+  assert.equal(whole(), 500)
+  await empty()
+  assert.deepEqual(await costOf(large.map((id) => createElement(EmotePicture, { key: id, id, lazy: true }))), { started: 0, draws: 2 })
+  assert.equal(whole(), 500)
+})
+
+test('one lost emote in a reaction, on its card and in the picker is asked for once', async () => {
+  const ids = uuids(1)
+  lists['/api/emotes'] = { emotes: emotesOf(ids) }
+  answerOf = () => 503
+  await draw(reactionsOf(ids), createElement(EmoteCard, { key: 'card', id: ids[0]!, name: 'face', info: undefined }), createElement(EmotePicture, { key: 'cell', id: ids[0]!, lazy: true }))
+  await pass(50)
+  answerOf = () => 'ok'
+  const before = asks.length
+  await pass(4_000)
+  assert.equal(whole(), 3)
+  assert.deepEqual(asks.slice(before).map(({ how }) => how), ['HEAD', 'GET'])
+})
+
+test('pins that were closed ask for none of their lost pictures', async () => {
+  const ids = uuids(3)
+  answerOf = () => 503
+  await draw(pins(ids))
+  assert.equal(images().length, 3)
+  await draw(pins(ids, false))
+  await pass(500)
+  const before = asks.length
+  await pass(120_000)
+  focus()
+  await pass(5_000)
+  assert.equal(images().length, 0)
+  assert.equal(since(before), 0)
+})
+
+test('the picture of an about page comes back in the box it was lost in, and every other one is not measured', async () => {
+  answerOf = () => 503
+  await draw(aboutPicture((made += 1)), createElement(EmotePicture, { key: 'cell', id: uuids(1)[0]!, lazy: true }))
+  const measured: unknown[] = []
+  for (const img of images()) img.getBoundingClientRect = () => (measured.push(img), { width: 300, height: 200 })
+  const [lost] = images()
+  await pass(20_000)
+  assert.deepEqual(measured, [])
+  answerOf = () => 'ok'
+  focus()
+  await pass(5_000)
+  assert.equal(whole(), 2)
+  assert.deepEqual(measured, [lost])
+  assert.deepEqual(images().map((img) => Number((img.style as Record<string, unknown>).aspectRatio ?? 0)), [1.5, 0])
 })
