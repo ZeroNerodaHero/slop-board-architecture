@@ -268,6 +268,11 @@ by the Shell; it renders nothing until `cropPicture` asks, and remounts per requ
 <dialog> opened modal on mount, the way ConfirmDialog is: the browser keeps focus in it, closes
 it on escape and hands focus back to the button that picked the file. Over the user modal it
 sits on top, in the top layer.
+It can come late (the picture or its own code was still loading) while somebody types on. Then it shows at once and works,
+but the cursor stays in the field (`standBeside` with `untilRest`): it becomes modal and takes the focus a second after the
+last key, never in the middle of a composed word, or at once with a press, a tap or when the field is left. Escape, back and
+a press outside close it as ever. Inside the window the box does not take the focus from the name of an emote.
+`test/notice-typing.js` (`ONLY='crop window'`) covers it.
 
 ## `frontend/src/shared-components/Emote.tsx`
 

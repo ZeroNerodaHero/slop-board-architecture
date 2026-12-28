@@ -1,10 +1,13 @@
 import { RiAddLine, RiCheckLine, RiClockwiseLine, RiCloseLine, RiImageLine, RiRefreshLine, RiSubtractLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
 import { isHeic } from '@/infra/heic';
+import { typedIn } from '@/infra/keyboard';
+import { canStandBeside, noticeHost, standBeside, typingBeside } from '@/infra/notice-focus';
 import {
   aspectOf,
   centredRect,
@@ -67,14 +70,32 @@ interface Loaded {
 
 export function CropDialog() {
   const request = useAtomValue(cropRequestAtom);
-  return request ? <CropBox key={request.id} request={request} /> : null;
+  return request ? <CropPlace key={request.id} request={request} /> : null;
 }
 
-function CropBox({ request }: { request: CropRequest }) {
+function CropPlace({ request }: { request: CropRequest }) {
+  const [typing] = useState(() => typingBeside(document.getElementById('crop')) !== null);
+  const [host] = useState(() => (typing ? noticeHost() : document.body));
+  const { id } = request;
+  useEffect(() => {
+    if (host === document.body) return;
+    const look = new MutationObserver(() => {
+      if (!host.isConnected) answerCrop(id, null);
+    });
+    look.observe(document, { childList: true, subtree: true });
+    return () => look.disconnect();
+  }, [host, id]);
+  const box = <CropBox request={request} typing={typing} />;
+  return host === document.body ? box : createPortal(box, host);
+}
+
+function CropBox({ request, typing }: { request: CropRequest; typing: boolean }) {
   const { id, file, spec, named } = request;
   const [name, setName] = useState(named?.initial ?? '');
   const aspect = aspectOf(spec);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const room = useRef<HTMLDivElement | null>(null);
+  const beside = useRef<(() => void) | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const pressedBackdrop = useRef(false);
@@ -91,12 +112,32 @@ function CropBox({ request }: { request: CropRequest }) {
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ from: Rect; span: number } | null>(null);
 
+  const besideNoMore = () => {
+    beside.current?.();
+    beside.current = null;
+  };
+  const close = () => {
+    besideNoMore();
+    dialogRef.current?.close();
+  };
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
-    dialog.showModal();
+    const front = () => {
+      const at = document.activeElement;
+      besideNoMore();
+      dialog.removeAttribute('open');
+      dialog.showModal();
+      (at instanceof HTMLElement && dialog.contains(at) ? at : boxRef.current)?.focus();
+    };
+    if (typing && canStandBeside(room.current)) {
+      dialog.setAttribute('open', '');
+      beside.current = standBeside(room.current, { front, close, untilRest: true });
+    } else front();
     return () => {
       if (!dialog.open) return;
+      besideNoMore();
       dialog.close();
       answerCrop(id, null);
     };
@@ -182,10 +223,9 @@ function CropBox({ request }: { request: CropRequest }) {
   }, [loaded, turns]);
 
   useEffect(() => {
-    if (rect && k > 0) boxRef.current?.focus();
+    if (rect && k > 0 && !typedIn(document.activeElement)) boxRef.current?.focus();
   }, [rect !== null && k > 0]);
 
-  const close = () => dialogRef.current?.close();
   useSheetBack(close);
 
   const press = (e: ReactPointerEvent<HTMLElement>, kind: 'move' | 'resize', sx = 0, sy = 0) => {
@@ -286,10 +326,10 @@ function CropBox({ request }: { request: CropRequest }) {
     }
   };
 
-  const onBackdropDown = (e: ReactPointerEvent<HTMLDialogElement>) => {
+  const onBackdropDown = (e: ReactPointerEvent<HTMLElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
   };
-  const onBackdropClick = (e: MouseEvent<HTMLDialogElement>) => {
+  const onBackdropClick = (e: MouseEvent<HTMLElement>) => {
     if (pressedBackdrop.current && e.target === e.currentTarget) close();
   };
 
@@ -305,193 +345,203 @@ function CropBox({ request }: { request: CropRequest }) {
   const atMost = !ready || zoom >= zoomMost * 0.9995;
 
   return (
-    <dialog
-      ref={dialogRef}
-      id="crop"
-      data-sheet=""
-      aria-labelledby="crop-title"
-      onPointerDown={onBackdropDown}
+    <div
+      ref={room}
+      id="crop-room"
+      data-notice-room=""
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) pressedBackdrop.current = true;
+      }}
       onClick={onBackdropClick}
-      onClose={() => answerCrop(id, answer.current)}
-      className={cn(
-        'm-auto max-h-[calc(100dvh-2rem)] w-[min(720px,calc(100vw-2rem))] overflow-y-auto md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 sm:p-6',
-        SHEET_DIALOG
-      )}
     >
-      <SheetGrab onDismiss={close} />
-      <h2 id="crop-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
-        {spec.title}
-      </h2>
-
-      <div
-        ref={stageRef}
-        onPointerDownCapture={touch}
-        className={cn('relative mt-4 flex h-[min(56dvh,440px)] w-full items-center justify-center overflow-hidden bg-black', GRIP)}
+      <dialog
+        ref={dialogRef}
+        id="crop"
+        data-sheet=""
+        aria-labelledby="crop-title"
+        onPointerDown={onBackdropDown}
+        onClick={onBackdropClick}
+        onClose={() => answerCrop(id, answer.current)}
+        className={cn(
+          'm-auto max-h-[calc(100dvh-2rem)] w-[min(720px,calc(100vw-2rem))] overflow-y-auto md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 sm:p-6',
+          SHEET_DIALOG
+        )}
       >
-        {loaded && size && rect && k > 0 ? (
-          <div className="relative overflow-hidden" style={{ width: size.width * k, height: size.height * k }}>
-            <img
-              id="crop-picture"
-              src={loaded.url}
-              alt=""
-              draggable={false}
-              className="absolute block max-w-none"
-              style={{
-                width: loaded.picture.width * k,
-                height: loaded.picture.height * k,
-                left: ((size.width - loaded.picture.width) * k) / 2,
-                top: ((size.height - loaded.picture.height) * k) / 2,
-                transform: turns ? `rotate(${turns * 90}deg)` : undefined
-              }}
-            />
-            <div aria-hidden className="pointer-events-none absolute inset-0 bg-black/60" style={{ clipPath: cutOut(rect.x * k, rect.y * k, rect.w * k, rect.h * k) }} />
-            <div
-              ref={boxRef}
-              id="crop-box"
-              role="button"
-              tabIndex={0}
-              aria-label="crop area"
-              style={{ left: rect.x * k, top: rect.y * k, width: rect.w * k, height: rect.h * k }}
-              onPointerDown={(e) => press(e, 'move')}
-              onKeyDown={keys}
-              onDragStart={(e) => e.preventDefault()}
-              className={cn('absolute cursor-move outline outline-2 -outline-offset-2 outline-primaryBlue focus-visible:outline-white', GRIP)}
-            >
-              {CORNERS.map((c) => (
-                <div
-                  key={c.id}
-                  id={`crop-resize-${c.id}`}
-                  aria-hidden
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    press(e, 'resize', c.sx, c.sy);
-                  }}
-                  className={cn('absolute z-10 h-4 w-4 border-primaryBlue', GRIP, c.className)}
-                />
-              ))}
+        <SheetGrab onDismiss={close} />
+        <h2 id="crop-title" className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+          {spec.title}
+        </h2>
+
+        <div
+          ref={stageRef}
+          onPointerDownCapture={touch}
+          className={cn('relative mt-4 flex h-[min(56dvh,440px)] w-full items-center justify-center overflow-hidden bg-black', GRIP)}
+        >
+          {loaded && size && rect && k > 0 ? (
+            <div className="relative overflow-hidden" style={{ width: size.width * k, height: size.height * k }}>
+              <img
+                id="crop-picture"
+                src={loaded.url}
+                alt=""
+                draggable={false}
+                className="absolute block max-w-none"
+                style={{
+                  width: loaded.picture.width * k,
+                  height: loaded.picture.height * k,
+                  left: ((size.width - loaded.picture.width) * k) / 2,
+                  top: ((size.height - loaded.picture.height) * k) / 2,
+                  transform: turns ? `rotate(${turns * 90}deg)` : undefined
+                }}
+              />
+              <div aria-hidden className="pointer-events-none absolute inset-0 bg-black/60" style={{ clipPath: cutOut(rect.x * k, rect.y * k, rect.w * k, rect.h * k) }} />
+              <div
+                ref={boxRef}
+                id="crop-box"
+                role="button"
+                tabIndex={0}
+                aria-label="crop area"
+                style={{ left: rect.x * k, top: rect.y * k, width: rect.w * k, height: rect.h * k }}
+                onPointerDown={(e) => press(e, 'move')}
+                onKeyDown={keys}
+                onDragStart={(e) => e.preventDefault()}
+                className={cn('absolute cursor-move outline outline-2 -outline-offset-2 outline-primaryBlue focus-visible:outline-white', GRIP)}
+              >
+                {CORNERS.map((c) => (
+                  <div
+                    key={c.id}
+                    id={`crop-resize-${c.id}`}
+                    aria-hidden
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      press(e, 'resize', c.sx, c.sy);
+                    }}
+                    className={cn('absolute z-10 h-4 w-4 border-primaryBlue', GRIP, c.className)}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : (
+            <p className="px-4 text-center text-sm text-textTertiary">{error || 'reading the picture…'}</p>
+          )}
+        </div>
+
+        <div className="mt-2 flex items-center gap-2">
+          <Tooltip content="reset">
+            <Button id="crop-reset" size="sm" aria-label="reset" aria-disabled={!ready || busy} onClick={reset} className={ZOOM_BUTTON}>
+              <RiRefreshLine aria-hidden size={16} />
+            </Button>
+          </Tooltip>
+          <Slider
+            id="crop-zoom"
+            label="zoom"
+            ariaLabel="zoom"
+            min={1}
+            max={zoomMost}
+            step={0.01}
+            value={zoom}
+            format={(v) => `${v.toFixed(1)}x`}
+            valueText={`${zoom.toFixed(1)} times`}
+            valueId="crop-zoom-value"
+            disabled={!ready}
+            onChange={zoomTo}
+            onKeyDown={(e) => {
+              const factor = ZOOM_KEYS[e.key];
+              if (factor === undefined && e.key !== 'Home' && e.key !== 'End') return;
+              e.preventDefault();
+              if (factor !== undefined) scaleBy(factor);
+              else zoomTo(e.key === 'Home' ? 1 : zoomMost);
+            }}
+            className="flex-1"
+          />
+          <Tooltip content="zoom out">
+            <Button id="crop-zoom-out" size="sm" aria-label="zoom out" aria-disabled={atFit} onClick={() => !atFit && scaleBy(STEP)} className={ZOOM_BUTTON}>
+              <RiSubtractLine aria-hidden size={16} />
+            </Button>
+          </Tooltip>
+          <Tooltip content="zoom in">
+            <Button id="crop-zoom-in" size="sm" aria-label="zoom in" aria-disabled={atMost} onClick={() => !atMost && scaleBy(1 / STEP)} className={ZOOM_BUTTON}>
+              <RiAddLine aria-hidden size={16} />
+            </Button>
+          </Tooltip>
+          <Tooltip content="rotate">
+            <Button id="crop-rotate" size="sm" aria-label="rotate" aria-disabled={!ready || busy} onClick={rotate} className={ZOOM_BUTTON}>
+              <RiClockwiseLine aria-hidden size={16} />
+            </Button>
+          </Tooltip>
+        </div>
+
+        {named && (
+          <div className="mt-4 flex flex-col gap-1">
+            <label htmlFor="crop-name" className="text-sm font-semibold">
+              name
+            </label>
+            <div className="flex items-center gap-1 text-textTertiary">
+              <span aria-hidden>:</span>
+              <input
+                id="crop-name"
+                value={name}
+                onChange={(e) => setName(named.clean(e.target.value))}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
+                  e.preventDefault();
+                  void use();
+                }}
+                placeholder="name"
+                maxLength={32}
+                autoComplete="off"
+                spellCheck={false}
+                className={cn(INPUT, 'w-auto min-w-0 flex-1')}
+              />
+              <span aria-hidden>:</span>
             </div>
           </div>
-        ) : (
-          <p className="px-4 text-center text-sm text-textTertiary">{error || 'reading the picture…'}</p>
         )}
-      </div>
 
-      <div className="mt-2 flex items-center gap-2">
-        <Tooltip content="reset">
-          <Button id="crop-reset" size="sm" aria-label="reset" aria-disabled={!ready || busy} onClick={reset} className={ZOOM_BUTTON}>
-            <RiRefreshLine aria-hidden size={16} />
-          </Button>
-        </Tooltip>
-        <Slider
-          id="crop-zoom"
-          label="zoom"
-          ariaLabel="zoom"
-          min={1}
-          max={zoomMost}
-          step={0.01}
-          value={zoom}
-          format={(v) => `${v.toFixed(1)}x`}
-          valueText={`${zoom.toFixed(1)} times`}
-          valueId="crop-zoom-value"
-          disabled={!ready}
-          onChange={zoomTo}
-          onKeyDown={(e) => {
-            const factor = ZOOM_KEYS[e.key];
-            if (factor === undefined && e.key !== 'Home' && e.key !== 'End') return;
-            e.preventDefault();
-            if (factor !== undefined) scaleBy(factor);
-            else zoomTo(e.key === 'Home' ? 1 : zoomMost);
-          }}
-          className="flex-1"
-        />
-        <Tooltip content="zoom out">
-          <Button id="crop-zoom-out" size="sm" aria-label="zoom out" aria-disabled={atFit} onClick={() => !atFit && scaleBy(STEP)} className={ZOOM_BUTTON}>
-            <RiSubtractLine aria-hidden size={16} />
-          </Button>
-        </Tooltip>
-        <Tooltip content="zoom in">
-          <Button id="crop-zoom-in" size="sm" aria-label="zoom in" aria-disabled={atMost} onClick={() => !atMost && scaleBy(1 / STEP)} className={ZOOM_BUTTON}>
-            <RiAddLine aria-hidden size={16} />
-          </Button>
-        </Tooltip>
-        <Tooltip content="rotate">
-          <Button id="crop-rotate" size="sm" aria-label="rotate" aria-disabled={!ready || busy} onClick={rotate} className={ZOOM_BUTTON}>
-            <RiClockwiseLine aria-hidden size={16} />
-          </Button>
-        </Tooltip>
-      </div>
-
-      {named && (
-        <div className="mt-4 flex flex-col gap-1">
-          <label htmlFor="crop-name" className="text-sm font-semibold">
-            name
-          </label>
-          <div className="flex items-center gap-1 text-textTertiary">
-            <span aria-hidden>:</span>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
             <input
-              id="crop-name"
-              value={name}
-              onChange={(e) => setName(named.clean(e.target.value))}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
-                e.preventDefault();
-                void use();
+              ref={fileRef}
+              id="crop-file"
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const next = e.target.files?.[0];
+                e.target.value = '';
+                if (next) void swapCropFile(id, next);
               }}
-              placeholder="name"
-              maxLength={32}
-              autoComplete="off"
-              spellCheck={false}
-              className={cn(INPUT, 'w-auto min-w-0 flex-1')}
             />
-            <span aria-hidden>:</span>
+            <Tooltip content="swap image">
+              <Button id="crop-pick" size="sm" aria-label="swap image" disabled={busy} onClick={() => fileRef.current?.click()} className={FOOT_BUTTON}>
+                <SwapImageIcon />
+              </Button>
+            </Tooltip>
+            <span id="crop-status" className="text-sm text-decrease" aria-live="polite">
+              {loaded ? error : ''}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <Tooltip content="cancel">
+              <Button id="crop-cancel" size="sm" aria-label="cancel" onClick={close} className={FOOT_BUTTON}>
+                <RiCloseLine aria-hidden size={18} />
+              </Button>
+            </Tooltip>
+            <Tooltip content={named ? 'save' : 'use'}>
+              <Button
+                id="crop-use"
+                variant="primary"
+                size="sm"
+                aria-label={named ? (busy ? 'saving' : 'save') : busy ? 'cutting' : 'use'}
+                disabled={!loaded || !rect || busy}
+                onClick={() => void use()}
+                className={FOOT_BUTTON}
+              >
+                <RiCheckLine aria-hidden size={18} />
+              </Button>
+            </Tooltip>
           </div>
         </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
-          <input
-            ref={fileRef}
-            id="crop-file"
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const next = e.target.files?.[0];
-              e.target.value = '';
-              if (next) void swapCropFile(id, next);
-            }}
-          />
-          <Tooltip content="swap image">
-            <Button id="crop-pick" size="sm" aria-label="swap image" disabled={busy} onClick={() => fileRef.current?.click()} className={FOOT_BUTTON}>
-              <SwapImageIcon />
-            </Button>
-          </Tooltip>
-          <span id="crop-status" className="text-sm text-decrease" aria-live="polite">
-            {loaded ? error : ''}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Tooltip content="cancel">
-            <Button id="crop-cancel" size="sm" aria-label="cancel" onClick={close} className={FOOT_BUTTON}>
-              <RiCloseLine aria-hidden size={18} />
-            </Button>
-          </Tooltip>
-          <Tooltip content={named ? 'save' : 'use'}>
-            <Button
-              id="crop-use"
-              variant="primary"
-              size="sm"
-              aria-label={named ? (busy ? 'saving' : 'save') : busy ? 'cutting' : 'use'}
-              disabled={!loaded || !rect || busy}
-              onClick={() => void use()}
-              className={FOOT_BUTTON}
-            >
-              <RiCheckLine aria-hidden size={18} />
-            </Button>
-          </Tooltip>
-        </div>
-      </div>
-    </dialog>
+      </dialog>
+    </div>
   );
 }

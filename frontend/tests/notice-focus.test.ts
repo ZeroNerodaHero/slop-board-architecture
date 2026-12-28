@@ -66,11 +66,11 @@ const key = (name: string, more: object = {}) => {
   heard.dispatchEvent(e);
   return { stopped: e.defaultPrevented, went };
 };
-const stand = (at: El = field()) => {
+const stand = (at: El = field(), untilRest = false) => {
   page.activeElement = at;
   room = new El().in(noticeHost() as unknown as El);
   assert.equal(canStandBeside(room as unknown as HTMLElement), true);
-  stop = standBeside(room as unknown as HTMLElement, { front: () => void said.push('front'), close: () => void said.push('close') });
+  stop = standBeside(room as unknown as HTMLElement, { front: () => void said.push('front'), close: () => void said.push('close'), untilRest });
 };
 
 beforeEach(() => {
@@ -192,4 +192,78 @@ test('only keys typed outside the notice belong to the typing', () => {
   const notice = Object.assign(new El(), { id: 'about-newer-draft' }).in(body);
   const is = (target: El, name: string, more: object = {}) => isTypingKey({ target, key: name, isComposing: false, keyCode: 0, ...more } as unknown as KeyboardEvent, 'about-newer-draft');
   assert.deepEqual([is(field(), ' '), is(field(), 'Escape'), is(field(), 'Escape', { isComposing: true }), is(new El().in(notice), ' '), is(field().in(notice), ' '), is(body, 'Enter')], [true, false, true, false, false, false]);
+});
+
+const touch = (kind: string, fingers: number) => room.dispatchEvent(Object.assign(new Event(kind), { touches: { length: fingers } }));
+const pointer = (pointerType: string) => room.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType }));
+
+test('a window that waits for a rest takes the focus a second after the last key, word or correction', () => {
+  stand(field(), true);
+  for (const more of ['a', ' ', 'Enter', '-', 'ArrowLeft']) {
+    pass(REST_MS - 10);
+    assert.deepEqual(key(more), { stopped: false, went: true }, more);
+  }
+  pass(REST_MS - 10);
+  page.dispatchEvent(new Event('input'));
+  pass(REST_MS - 10);
+  assert.deepEqual(said, []);
+  pass(100);
+  assert.deepEqual(said, ['front']);
+});
+
+test('keys that waited behind a stall of the page are still typed', () => {
+  stand(field(), true);
+  pass(REST_MS * 3);
+  assert.deepEqual(said, []);
+  key('a');
+  pass(REST_MS - 100);
+  assert.deepEqual(said, []);
+});
+
+test('a word being composed keeps the focus however long it takes', () => {
+  const at = field();
+  page.activeElement = at;
+  const compose = (kind: string) => heard.dispatchEvent(Object.defineProperty(new Event(kind), 'target', { value: at }));
+  compose('compositionstart');
+  stand(at, true);
+  for (let i = 0; i < 5; i++) pass(REST_MS);
+  assert.deepEqual(said, []);
+  compose('compositionend');
+  for (let i = 0; i < 3; i++) pass(REST_MS);
+  assert.equal(said[0], 'front');
+});
+
+test('a mouse press in a window that waits brings it to the front at once, a finger when it lifts', () => {
+  stand(field(), true);
+  pointer('mouse');
+  assert.deepEqual(said, ['front']);
+  stop();
+  said = [];
+  stand(field(), true);
+  pointer('touch');
+  touch('touchstart', 1);
+  for (let i = 0; i < 4; i++) pass(REST_MS);
+  assert.deepEqual(said, []);
+  touch('touchend', 0);
+  pass(100);
+  assert.deepEqual(said, ['front']);
+});
+
+test('escape closes a window that waits for a rest at once', () => {
+  stand(field(), true);
+  key('a');
+  assert.deepEqual([key('Escape'), said], [{ stopped: true, went: false }, ['close']]);
+});
+
+test('escape belongs to a notice over the window, and the window waits until it is gone', () => {
+  stand(field(), true);
+  const over = new El().in(body);
+  const heard: string[] = [];
+  const leave = standBeside(over as unknown as HTMLElement, { front: () => void heard.push('front'), close: () => void heard.push('close') });
+  for (let i = 0; i < 4; i++) pass(REST_MS);
+  key('Escape');
+  assert.deepEqual([said, heard], [[], ['close']]);
+  leave();
+  for (let i = 0; i < 3; i++) pass(REST_MS);
+  assert.equal(said[0], 'front');
 });
