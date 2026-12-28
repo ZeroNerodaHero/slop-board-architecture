@@ -44,6 +44,7 @@ import {
   homeChannel,
   isVoice,
   messageOf,
+  statusOf,
   type GroupRoom,
   type Page,
   type RolePerms,
@@ -1357,9 +1358,17 @@ interface ChannelDraft {
   opened?: boolean;
   unhides?: boolean;
   cooldown: number;
-  was: { roles: string[]; cooldown: number };
+  was: { roles: string[]; cooldown: number; hidden?: boolean };
+  tried: Tried;
   fresh?: boolean;
 }
+
+interface Tried {
+  seers: string[];
+  cooldown: number[];
+}
+
+const UNTRIED: Tried = { seers: [], cooldown: [] };
 
 type Caret = { id: string; start: number | null; end: number | null };
 
@@ -1392,6 +1401,35 @@ function freshChannelName(channels: Channel[], kind: ChannelKind = 'text'): stri
 function seersChanged({ roles, was, opened, unhides }: ChannelDraft): boolean {
   if ([...roles].sort().join(' ') !== [...was.roles].sort().join(' ')) return true;
   return roles.length === 0 && opened === true && unhides === true;
+}
+
+function seersWord(roles: string[], hidden = false): string {
+  return [...roles].sort().join(' ') || (hidden ? 'hidden' : 'everyone');
+}
+
+function mayHaveArrived<T>(tried: T[], now: T, wanted: T): boolean {
+  return tried.length > 0 && (now === wanted || tried.includes(now));
+}
+
+function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' | 'pick' | null {
+  if (seersChanged(open)) return 'send';
+  const now = seersWord(
+    keptTo(room, item.name).map((role) => role.id),
+    item.hidden
+  );
+  const wanted = seersWord(open.roles, open.was.hidden && !open.opened);
+  if (!mayHaveArrived(open.tried.seers, now, wanted)) return null;
+  if (wanted !== 'hidden') return 'send';
+  return now === 'everyone' ? null : 'pick';
+}
+
+function cooldownOwed({ cooldown, was, tried }: ChannelDraft, item: Channel): boolean {
+  return cooldown !== was.cooldown || mayHaveArrived(tried.cooldown, item.cooldown ?? 0, cooldown);
+}
+
+function refusedForSure(err: unknown): boolean {
+  const status = statusOf(err) ?? 0;
+  return status >= 400 && status < 500;
 }
 
 function withinKind(channels: Channel[], voice: boolean, kindOrder: string[]): string[] {
@@ -1471,8 +1509,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   });
 
   function draftOf(item: Channel): ChannelDraft {
-    const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0 };
-    return { from: item.name, uid: item.uid, name: item.name, ...was, was };
+    const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
+    return { from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, was, tried: UNTRIED };
   }
 
   useLayoutEffect(() => {
@@ -1484,7 +1522,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     typedAt.current = caretNow();
   }, [draft]);
 
-  const channelDirty = !!open && (cleanName(open.name) !== open.from || open.cooldown !== open.was.cooldown || seersChanged(open));
+  const channelDirty = !!open && !!draftItem && (cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
   const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
@@ -1494,7 +1532,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
         const was = { roles: [], cooldown: made.cooldown ?? 0 };
-        setDraft({ from: made.name, uid: made.uid, name: made.name, ...was, was, fresh: true });
+        setDraft({ from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -1508,22 +1546,42 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     typedAt.current = caretNow();
     const same = sameAccount();
     const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => setDraft((now) => (now?.from === open.from && now.uid === open.uid ? edit(now) : now));
+    const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried): Promise<T> => {
+      try {
+        return await sent;
+      } catch (err) {
+        if (!refusedForSure(err)) inOpen((now) => ({ ...now, tried: add(now.tried) }));
+        throw err;
+      }
+    };
     setSaving(true);
     try {
       await run(async () => {
-        if (orders && seersChanged(open)) {
-          const done = await setChannelRoles(server, open.from, open.roles, open.uid);
+        const seers = orders ? seersOwed(open, room, item) : null;
+        if (seers === 'pick') throw new Error('pick everyone or a role');
+        if (seers === 'send') {
+          const roles = await orTried(
+            setChannelRoles(server, open.from, open.roles, open.uid).then((done) => done.roles),
+            (tried) => ({ ...tried, seers: [...tried.seers, seersWord(open.roles)] })
+          );
           if (!same()) return;
           patchRoom(server, (now) => ({
             ...now,
             channels: now.channels?.map((c) => (c.name === open.from ? { ...c, hidden: false } : c)),
-            roles: keptBy(now.roles, open.from, done.roles)
+            roles: keptBy(now.roles, open.from, roles)
           }));
         }
-        inOpen((now) => ({ ...now, opened: now.opened && now.roles !== open.roles, was: { ...now.was, roles: open.roles } }));
-        if (orders && !isVoice(item) && open.cooldown !== open.was.cooldown) await api.setChannelCooldown(server, open.from, open.cooldown);
+        inOpen((now) => ({
+          ...now,
+          opened: now.opened && now.roles !== open.roles,
+          was: { ...now.was, roles: open.roles, hidden: seers ? false : now.was.hidden },
+          tried: { ...now.tried, seers: [] }
+        }));
+        const live = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
+        if (orders && !isVoice(item) && cooldownOwed(open, live))
+          await orTried(api.setChannelCooldown(server, open.from, open.cooldown), (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] }));
         if (!same()) return;
-        inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown } }));
+        inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         if (openNow.current?.from !== open.from) return;
         if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
@@ -1564,7 +1622,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       const everyone = open.roles.length === 0 && (open.opened === true || !item.hidden);
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
-        <li key={name} data-channel={name} data-open {...reorder.item(name)} className={cn('rounded-card border border-primaryBlue bg-background', reorder.held === name && 'z-[1]')}>
+        <li
+          key={name}
+          data-channel={name}
+          data-open
+          {...reorder.item(name)}
+          className={cn('rounded-card border border-primaryBlue bg-background', reorder.held === name && 'z-[1]')}
+        >
           <form id="channel-form" onSubmit={(e) => void save(e)}>
             <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2 slim:flex-wrap slim:gap-y-2">
               {handle}
@@ -1579,7 +1643,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
               </span>
               <SeersMark roles={shown} hidden={!everyone} />
               {canDelete && (
-                <Button id="channel-delete" size="sm" variant="outline-danger" className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm" onClick={() => setSure(item)}>
+                <Button
+                  id="channel-delete"
+                  size="sm"
+                  variant="outline-danger"
+                  className="gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm"
+                  onClick={() => setSure(item)}
+                >
                   <RiDeleteBinLine aria-hidden size={14} />
                   delete
                 </Button>
