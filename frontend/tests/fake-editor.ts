@@ -154,6 +154,13 @@ class FakeText extends FakeNode {
   override copy() {
     return new FakeText(this.data);
   }
+  replaceData(at: number, count: number, data: string) {
+    this.data = this.data.slice(0, at) + data + this.data.slice(at + count);
+    for (const end of ['from', 'to'] as const) {
+      const [node, offset] = selection.range?.[end] ?? [];
+      if (node === this && offset! > at && offset! <= at + count) selection.range![end] = [node, at];
+    }
+  }
   splitText(at: number) {
     const tail = new FakeText(this.data.slice(at));
     this.data = this.data.slice(0, at);
@@ -670,8 +677,12 @@ function put(words: string) {
   if (last) selection.collapse(last instanceof FakeText ? last : last.parentNode!, last instanceof FakeText ? last.length : last.spot + 1);
 }
 
+const lastSpace = ([node, offset]: Point) => node instanceof FakeText && offset > 0 && node.data.slice(offset) === ' ';
+
 function breakLine(marked = false) {
   const at = clear();
+  const [text, offset] = at.from;
+  if (lastSpace(at.from)) (text as FakeText).replaceData(offset, 1, '\u00a0 ');
   const line = linesOf().find((one) => one.contains(at.startContainer))!;
   const rest = new FakeRange();
   rest.from = at.from;
@@ -697,6 +708,7 @@ let held: (() => void)[] | null = null;
 function breakInside() {
   const { startContainer: node, startOffset: offset } = clear();
   const inside = node instanceof FakeText && offset < node.length;
+  if (lastSpace([node, offset])) (node as FakeText).replaceData(offset, 1, '\u00a0 ');
   if (inside) node.splitText(offset);
   const mark = node.parentElement!;
   const end = mark.nodeName === 'A' && !inside ? mark : node;

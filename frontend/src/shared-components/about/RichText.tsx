@@ -22,6 +22,7 @@ import {
   caretPastBreak,
   caretPastRedo,
   enterAtLink,
+  firmSpace,
   followLines,
   followSpace,
   GAP,
@@ -39,6 +40,7 @@ import {
   looksNew,
   type Lost,
   markedLink,
+  mendSpaces,
   moveSpace,
   nodeAt,
   noteSpace,
@@ -55,7 +57,7 @@ import {
   type Times
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
-import { oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
+import { knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -579,6 +581,7 @@ export function RichText({
   const lost = useRef<Lost>(new Map());
   const times = useRef<Times>({ at: 0, seen: [] });
   const kept = useRef<Left | null>(null);
+  const firm = useRef(new Set<Text>());
   const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
@@ -767,6 +770,7 @@ export function RichText({
     lost.current.clear();
     times.current = { at: 0, seen: [] };
     kept.current = null;
+    firm.current.clear();
     steps.current?.forget();
     pastes.forget();
     hasRoom();
@@ -812,6 +816,8 @@ export function RichText({
       if (over && breaks && whole(() => joinPicked(el, e.inputType === 'insertParagraph' ? [] : splits.current, picks.current, lost.current, over, ''))) {
         e.preventDefault();
         split.current = splitAt(el);
+        const at = spotIn(el);
+        if (at) firmSpace(el, at, firm.current);
         document.execCommand(e.inputType);
         oneStep(picks.current, noted);
         return;
@@ -831,6 +837,7 @@ export function RichText({
         return;
       }
       if (cut === data) {
+        if (over && breaks) firmSpace(el, over, firm.current);
         if (e.inputType !== 'insertText' || inserting.current || composing.current || !mayEnd(kit, spot, data)) return;
         e.preventDefault();
         endMark(el, data);
@@ -897,8 +904,10 @@ export function RichText({
         onInput={(e) => {
           const native = e.nativeEvent as InputEvent;
           if (native.inputType.startsWith('history')) {
+            const el = e.currentTarget;
             keepInText();
             putSizesOn();
+            mendSpaces(el, firm.current, () => knows(picks.current, ahead.current, el.innerHTML));
           }
           if (SIZE_INPUTS.has(native.inputType)) keepSizes(e.currentTarget, { again: native.inputType === 'historyRedo' });
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
