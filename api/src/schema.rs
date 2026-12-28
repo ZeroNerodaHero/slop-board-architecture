@@ -169,8 +169,12 @@ mod tests {
     async fn a_start_finds_stored_pictures_by_their_key() {
         let pool = crate::auth::tests::test_db().await;
         let mut tx = pool.begin().await.unwrap();
-        tx.execute("INSERT INTO chat_images (id, mime, posted_kind, posted_at) SELECT gen_random_uuid(), 'image/webp', 'public', now() FROM generate_series(1, 20000)").await.unwrap();
-        tx.execute("INSERT INTO media_removed (id, kind) SELECT id, 'image' FROM chat_images LIMIT 2000").await.unwrap();
+        tx.execute(
+            "WITH made AS (INSERT INTO chat_images (id, mime, posted_kind, posted_at) SELECT gen_random_uuid(), 'image/webp', 'public', now() FROM generate_series(1, 20000) RETURNING id)
+             INSERT INTO media_removed (id, kind) SELECT id, 'image' FROM made LIMIT 2000",
+        )
+        .await
+        .unwrap();
         tx.execute("ANALYZE chat_images; ANALYZE media_removed").await.unwrap();
         for from in ["00000000", "7a3f0000", "ffffffff"] {
             let sql = crate::chat_images::some_stored_sql().replace("$1", &format!("'{from}-0000-4000-8000-000000000000'::uuid")).replace("$2", "4");
