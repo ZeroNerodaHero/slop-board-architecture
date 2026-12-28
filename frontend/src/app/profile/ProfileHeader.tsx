@@ -7,7 +7,7 @@ import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { myPresenceAtom, type Presence, PRESENCE_CHOICES, PRESENCE_TEXT, PRESENCE_WORD, type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } from '@/infra/atoms/presence-atoms';
 import { loadMyProfile, myCustomAvatarAtom } from '@/infra/atoms/profile-atoms';
-import { standingAtom, tellIfTabGone } from '@/infra/atoms/profile-refusals';
+import { settingsTells, standingAtom, tellIfTabGone } from '@/infra/atoms/profile-refusals';
 import { openProfilePopup } from '@/infra/atoms/profile-popup-atoms';
 import { focusFromNowhere } from '@/infra/focus-back';
 import { store } from '@/infra/store';
@@ -74,11 +74,10 @@ export function MyPicture({ name, avatar, phone = false }: { name: string; avata
   const show = useContext(KeptWindow);
   const choose = async (next: PresenceChoice) => {
     const settled = await setPresenceChoice(name, next);
-    if (store.get(meAtom) !== name) return;
-    const notice = store.get(presenceChoiceNoteAtom);
-    if (settled && notice) return;
+    if (settled || store.get(meAtom) !== name) return;
+    const notice = settingsTells() ? '' : store.get(presenceChoiceNoteAtom);
     const shown = show('notice', notice && <StatusRefused text={notice} onClose={() => show('notice', null)} />);
-    if (!shown && !settled) tellIfTabGone('presence', presenceChoiceNoteAtom);
+    if (!shown) tellIfTabGone('presence', presenceChoiceNoteAtom);
   };
   const items: MenuItem[] = [
     {

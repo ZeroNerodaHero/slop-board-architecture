@@ -1244,6 +1244,39 @@ const renamedWhileTyping = async (at) => {
   await server.answer();
   same([server.puts, await linksShown(at)], [['sea and hill'], 'sea and hill'], 'the links that are sent');
 };
+const openSecurity = async (at) => {
+  await openProfile(at);
+  await at.press('#tab-security');
+  await at.tab.locator('#profile-bio').waitFor({ state: 'detached' });
+  await wait(500);
+};
+const backToProfile = async (at) => {
+  await at.press('#tab-profile');
+  await at.tab.locator('#profile-bio:not([disabled])').waitFor();
+  await wait(500);
+};
+const pickedOnPage = (id, ...steps) => async (at) => {
+  const { tab, phone } = at;
+  const land = await LANDS.status.lands(at);
+  for (const step of steps) await step(at);
+  const settings = await count(at, 'user-modal');
+  same(await notices(at), [], 'the notices before the answer');
+  land();
+  await tab.locator(`#${id}`).waitFor({ timeout: 3000 });
+  await wait(700);
+  const told = () => tab.evaluate(() => [...document.querySelectorAll('dialog[open]')].map((el) => el.id).filter((one) => one !== 'user-modal'));
+  same(await told(), [id], 'the notices');
+  same(await tab.locator(`#${id}`).innerText().then((words) => words.includes('down for a moment')), true, 'the reason in the notice');
+  await at.shot(tab, 'told');
+  await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator(`#${id}`).waitFor({ state: 'detached', timeout: 3000 });
+  await wait(700);
+  same([await told(), await count(at, 'user-modal')], [[], settings], 'the notices and settings after one escape or back');
+  if (settings) await shutsSettings(at);
+  await openProfile(at);
+  await wait(900);
+  same([await told(), await KEPT.presence[0](at)], [[], true], 'the notices and the presence once settings is opened again');
+};
 const CROP_LINE = 'go - to the = sea';
 const CROP_LINK = 'example.com/go-to-the=sea';
 const PICTURE = 'held9';
@@ -1773,6 +1806,10 @@ const CASES = {
   'settings closed and opened again, two saves of the links, both saved: the newest stay': linksTwice(false),
   'settings closed and opened again, two saves of the links, the older refused: the newest stay': linksTwice(true),
   'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
+  'a status picked on the profile, settings opened before the answer: only settings tells it': pickedOnPage('presence-note-dialog', openProfile),
+  'a status picked on the profile, settings opened on another tab, then on the profile one: only settings tells it': pickedOnPage('presence-note-dialog', openSecurity, backToProfile),
+  'a status picked on the profile, settings opened on another tab before the answer: told once': pickedOnPage('profile-status-error', openSecurity),
+  'a status picked on the profile, settings opened and closed before the answer: told once': pickedOnPage('profile-status-error', openProfile, shutsSettings),
   'typing in the link of a picture, its crop window comes': cropOver('link'),
   'typing in another block, the crop window of a picture comes': cropOver('text'),
   'nobody types, a crop window comes': cropAtRest,

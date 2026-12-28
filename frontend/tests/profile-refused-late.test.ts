@@ -230,6 +230,14 @@ test('a refusal told to the next account is not told again by a save of the one 
   assert.deepEqual(notices(), []);
 });
 
+const both = (header: boolean, tab: boolean) =>
+  stage!.draw(createElement(MemoryRouter, null, header && createElement(WindowKeeper, null, createElement(MyPicture, { name: 'ann', avatar: null })), tab && createElement(ProfileTab), createElement(ProfileNotices)));
+const told = () => all().filter((node) => node.nodeName === 'DIALOG' && node.open).map((node) => node.props.id);
+const pickOnPage = async (choice: string) => {
+  await click('profile-picture');
+  await click(`profile-status-${choice}`);
+};
+
 for (const [where, stays] of [['the profile page is left', false], ['the profile page is still there', true]] as const)
   test(`a status picked on the profile page and refused once ${where}: told once`, async () => {
     await open();
@@ -466,4 +474,87 @@ test('the bio: newer words go out after the answer, and once they are saved the 
   assert.deepEqual([sent.length, notices()], [2, ['not saved: down for a moment']]);
   await saveIt({ name: 'ann', bio: 'two' });
   assert.deepEqual(notices(), []);
+});
+
+for (const phase of ['opened', 'opened, closed and opened again'])
+  test(`a status picked on the profile page and refused once settings is ${phase}: only settings tells it`, async () => {
+    await open();
+    await both(true, false);
+    await pickOnPage('dnd');
+    assert.equal(sent.length, 1);
+    await both(true, true);
+    if (phase !== 'opened') {
+      await both(true, false);
+      await both(true, true);
+    }
+    await answer();
+    assert.deepEqual(told(), ['presence-note-dialog']);
+    await press('presence-note-dialog-ok');
+    assert.deepEqual([told(), store.get(presenceChoiceAtom)], [[], 'online']);
+    await both(true, false);
+    await both(true, true);
+    await wait(300);
+    assert.deepEqual(told(), []);
+  });
+
+test('a status picked on the profile page and refused once settings was opened and closed: only the page tells it', async () => {
+  await open();
+  await both(true, false);
+  await pickOnPage('dnd');
+  await both(true, true);
+  await both(true, false);
+  await answer();
+  assert.deepEqual(told(), ['profile-status-error']);
+  await press('profile-status-error-ok');
+  await both(true, true);
+  await wait(300);
+  assert.deepEqual(told(), []);
+});
+
+test('a status picked in settings over the profile page and refused: only settings tells it', async () => {
+  await open();
+  await both(true, true);
+  await change('presence-dnd');
+  await answer();
+  assert.deepEqual(told(), ['presence-note-dialog']);
+});
+
+test('a status picked on the profile page and refused once settings is open is not told to the next account', async () => {
+  await open();
+  await both(true, false);
+  await pickOnPage('dnd');
+  await both(true, true);
+  me = { id: 'id-2', name: 'bob' };
+  await reloadMe();
+  await wait(100);
+  await answer();
+  assert.deepEqual(told(), []);
+});
+
+test('two statuses picked on the profile page and refused for the same reason once settings is open: the last one is told, once', async () => {
+  await open();
+  await both(true, false);
+  await pickOnPage('dnd');
+  await pickOnPage('invisible');
+  assert.equal(sent.length, 2);
+  await both(true, true);
+  await answer(1);
+  if (told().length) await press('presence-note-dialog-ok');
+  await answer();
+  assert.deepEqual(told(), ['presence-note-dialog']);
+  await press('presence-note-dialog-ok');
+  assert.deepEqual([told(), store.get(presenceChoiceAtom)], [[], 'online']);
+});
+
+test('a refusal told on the profile page stays when settings is opened and an older pick is refused', async () => {
+  await open();
+  await both(true, false);
+  await pickOnPage('dnd');
+  await pickOnPage('invisible');
+  held.reverse();
+  await answer(1);
+  assert.deepEqual(told(), ['profile-status-error']);
+  await both(true, true);
+  await answer();
+  assert.deepEqual(told(), ['profile-status-error']);
 });

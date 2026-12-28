@@ -39,13 +39,15 @@ export function profileTabUp(): () => void {
   };
 }
 
+export const settingsTells = (): boolean => tabsUp > 0;
+
 export function tellLate(save: ProfileSave, why: string) {
   store.set(lateRefusalsAtom, { ...store.get(lateRefusalsAtom), [save]: why });
 }
 
 export function tellIfTabGone(save: ProfileSave, note: PrimitiveAtom<string>) {
   const why = store.get(note);
-  if (!why || tabsUp > 0) return;
+  if (!why || settingsTells()) return;
   store.set(note, '');
   tellLate(save, why.replace(/^not saved: /, ''));
 }
