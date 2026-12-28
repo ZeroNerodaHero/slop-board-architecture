@@ -291,7 +291,6 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
   const img = (
     <PlainPicture
       src={fileSrc(name, b.file)}
-      forAnyone={false}
       keepsShape
       alt={b.title}
       loading={still ? 'lazy' : undefined}
