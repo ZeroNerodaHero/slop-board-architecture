@@ -646,15 +646,18 @@ const steady = async (at) => {
   expect((await look(low)).bar > 0 && roomy.bar === 0, 'the window has no height where its scrollbar comes');
   while (high - low > 1) {
     const middle = (low + high) >> 1;
-    const { bar, changes } = await look(middle);
-    if (bar || changes > 2) low = middle;
+    if ((await look(middle)).bar > 0) low = middle;
     else high = middle;
   }
   const heights = Array.from({ length: 17 }, (_, i) => high - 8 + i);
+  const [short, tall] = [heights[0], heights.at(-1)];
+  expect(tall - short <= 16, `the heights go from ${short} to ${tall}, too far for one edge`);
   const shaken = [];
   let last;
   for (const height of [...heights, ...heights.toReversed(), ...heights]) {
     last = await look(height);
+    if (height === short) expect(last.bar > 0, `no scrollbar at ${short}, so the heights up to ${tall} miss its edge`);
+    if (height === tall) expect(last.bar === 0, `a scrollbar at ${tall}, so the heights from ${short} miss its edge`);
     if (last.changes > 2) shaken.push(`${last.changes} in 12 frames at ${height}`);
   }
   expect(shaken.length === 0, `the preview changes its size: ${shaken.join(', ')}`);
