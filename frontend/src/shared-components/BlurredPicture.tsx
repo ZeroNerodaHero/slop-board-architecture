@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { usePictureBack } from '@/infra/lost-pictures';
 import { Face } from '@/shared-components/Face';
 import { cn } from '@/utils/cn';
 
@@ -20,6 +21,7 @@ export function BlurredPicture({ name, version, src = null, className, loading, 
   const blurred = strong ? BLURRED_STRONG : BLURRED;
   const [broken, setBroken] = useState<string | null>(null);
   const picture = src !== broken ? src : null;
+  usePictureBack(picture ? null : src, () => setBroken(null));
   return (
     <span aria-hidden className={cn('absolute inset-0 overflow-hidden', className)}>
       {picture ? (

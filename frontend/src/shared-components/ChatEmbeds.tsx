@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from 'react';
 import { showEmbedsAtom } from '@/infra/atoms/settings-atoms';
 import { codeFree } from '@/infra/code-text';
 import { embedImageSrc, type LinkEmbed } from '@/infra/link-embed';
+import { usePictureBack } from '@/infra/lost-pictures';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { splitLinks, TALK_FROM } from '@/shared-components/LinkedText';
@@ -170,6 +171,7 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
   useLineInUse(playing);
   const [broken, setBroken] = useState<string | null>(null);
   const poster = picture === broken ? null : picture;
+  usePictureBack(poster ? null : picture, () => setBroken(null));
   const { name, bg, Icon } = LOOKS[embed.provider];
   const site = siteOf(embed.href);
   return (

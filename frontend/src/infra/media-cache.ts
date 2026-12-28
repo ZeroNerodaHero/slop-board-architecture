@@ -6,7 +6,7 @@ export function wasLoaded(src: string): boolean {
   return held.has(src);
 }
 
-export function keepLoaded(src: string) {
+export function keepLoaded(src: string, loaded?: HTMLImageElement) {
   if (typeof Image === 'undefined') return;
   const had = held.get(src);
   held.delete(src);
@@ -14,9 +14,11 @@ export function keepLoaded(src: string) {
     held.set(src, had);
     return;
   }
-  const img = new Image();
-  img.decoding = 'async';
-  img.src = src;
+  const img = loaded ?? new Image();
+  if (!loaded) {
+    img.decoding = 'async';
+    img.src = src;
+  }
   held.set(src, img);
   while (held.size > LIMIT) {
     const oldest = held.keys().next().value;
