@@ -47,11 +47,13 @@ function site(at) {
     const [, kind, key] = p.match(/^\/api\/groups\/garden\/(channels|roles)\/([\w-]+)$/) ?? [];
     if (kind && method !== 'GET') {
       if (at.wait) await wait(at.wait);
-      if (kind === 'roles' && method === 'PUT') {
-        const saved = { ...at.roles.find((one) => one.id === key), ...sent };
-        return [200, at.changeRole(saved)];
+      if (kind === 'roles' && method === 'PATCH') {
+        const was = at.roles.find((one) => one.id === key);
+        if (!was) return [404, { error: 'no such role' }];
+        return [200, at.changeRole({ ...was, ...sent, perms: { ...was.perms, ...sent.perms } })];
       }
-      if (kind === 'roles') return at.dropRole(key), [204, null];
+      if (kind === 'roles' && method === 'DELETE') return at.dropRole(key), [204, null];
+      if (kind === 'roles') return [405, null];
       if (method === 'DELETE') return at.drop(key), [204, null];
       const name = at.writes(sent.name);
       if (at.tells) at.rename(key, name);

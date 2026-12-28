@@ -68,15 +68,21 @@ async function open(browser, size, path) {
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host && url.protocol !== 'blob:', (route) => route.fulfill({ status: 404, body: '' }));
   const sent = [];
-  const server = { name: 'ann', told: 0 };
+  const server = { name: 'ann', told: 0, face: false };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const request = route.request();
     const p = new URL(request.url()).pathname;
     const say = (body, status) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
-    if (request.method() !== 'GET') {
-      if (p !== '/api/errors') sent.push(`${request.method()} ${p}`);
+    const method = request.method();
+    if (method !== 'GET' && p !== '/api/errors') sent.push(`${method} ${p}`);
+    if (server.face && p.endsWith('/avatar') && (method === 'GET' || method === 'HEAD')) return route.fulfill({ contentType: 'image/png', body: method === 'GET' ? PNG : '' }).catch(() => undefined);
+    if (method === 'HEAD') return route.fulfill({ status: ANSWERS[p] === undefined ? 404 : 200, body: '' }).catch(() => undefined);
+    if (method !== 'GET') {
       if (p.endsWith('/presence')) return say({ error: 'the server is busy' }, 400);
-      if (p.endsWith('/avatar')) return say({ name: server.name, avatar: 7 }, 200);
+      if (p.endsWith('/avatar')) {
+        server.face = method === 'PUT';
+        return say({ name: server.name, avatar: 7 }, 200);
+      }
       return say(p === '/api/shield/links/join' ? { link_id: LINK } : { ok: true }, 200);
     }
     if (p === '/api/me') {
