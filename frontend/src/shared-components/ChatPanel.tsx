@@ -981,11 +981,15 @@ const ChatLog = memo(function ChatLog({
     Reflect.deleteProperty(el, 'scrollTo');
   }, []);
 
-  const letGo = useCallback(() => {
-    hand.current = true;
+  const dropAim = useCallback(() => {
     aim.current = null;
     if (listAims.current) dropListAim();
   }, [dropListAim]);
+
+  const letGo = useCallback(() => {
+    hand.current = true;
+    dropAim();
+  }, [dropAim]);
 
   const setScroller = useCallback(
     (el: HTMLElement | null) => {
@@ -1240,6 +1244,7 @@ const ChatLog = memo(function ChatLog({
         }
         if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS && (!undrawn || looks >= CHASE_LOOKS))))) {
           stopLanding();
+          if (row?.seen) dropAim();
           if (el && cameDown.current && atEnd(el)) reachEnd();
           else noteSpot();
           return;
@@ -1253,7 +1258,7 @@ const ChatLog = memo(function ChatLog({
       };
       look();
     },
-    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, isAway]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, dropAim, isAway]
   );
 
   const onScroll = useCallback(

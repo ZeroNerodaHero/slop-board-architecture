@@ -16,6 +16,10 @@ const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const OPEN_MS = 120000;
+const LAND_MS = 3000;
+const STAY_MS = 700;
+const PAGE_MS = 4000;
+const AFTER_PAGE_MS = 1000;
 const BUSY_MS = 400;
 const EDGE_PX = 6;
 const OLDER_AT_PX = 900;
@@ -281,6 +285,23 @@ async function wheel(page, dy) {
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, dy);
 }
+
+async function landsOn(page, n, press) {
+  const start = Date.now();
+  await press();
+  const there = atLine(page, n);
+  while (!(await there())) {
+    expect(Date.now() - start < LAND_MS, `line ${await firstSeen(page)} is on screen, not ${n}, ${LAND_MS / 1000} s after the jump`);
+    await page.waitForTimeout(25);
+  }
+  const took = Date.now() - start;
+  await page.waitForTimeout(STAY_MS);
+  await comeToRest(page);
+  expect(await there(), `the jump reached line ${n} and left it, line ${await firstSeen(page)} is on screen`);
+  return took;
+}
+const jumpsTo = (page, how, n) =>
+  landsOn(page, n, () => page.evaluate(async ([name, how, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name)[how](id), [NAME, how, lineOf(n).id]));
 
 async function wheelUntil(page, done, dy = -300, limit = 160) {
   for (let i = 0; i < limit; i++) {
@@ -824,18 +845,20 @@ const CASES = {
     return `${asked} older pages`;
   },
   'a jump to an old line can be read up from': async ({ page, net }) => {
-    await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).jumpToReply(id), [NAME, lineOf(100).id]);
-    await page.waitForTimeout(700);
-    expect(await atLine(page, 100)(), `line ${await firstSeen(page)} is on screen, not 100`);
-    await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).jumpToReply(id), [NAME, lineOf(130).id]);
-    await page.waitForTimeout(700);
-    expect(await atLine(page, 130)(), `line ${await firstSeen(page)} is on screen, not 130`);
+    const took = [await jumpsTo(page, 'jumpToReply', 100), await jumpsTo(page, 'jumpToReply', 130)];
     expect(await wheelUntil(page, atLine(page, 0)), `stopped at line ${await firstSeen(page)}`);
-    await page.evaluate(async ([name, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).openLine(id), [NAME, lineOf(205).id]);
-    await page.waitForTimeout(700);
-    expect(await atLine(page, 205)(), `line ${await firstSeen(page)} is on screen, not 205`);
+    took.push(await jumpsTo(page, 'openLine', 205));
     expect(await wheelUntil(page, atLine(page, 120)), `after a second jump, stopped at line ${await firstSeen(page)}`);
-    return `${net.older.length} older pages`;
+    return `${net.older.length} older pages, landed after ${took.join(', ')} ms`;
+  },
+  'a jump lands from the newest line, the middle and the first line': async ({ page }) => {
+    const took = [await jumpsTo(page, 'openLine', 100)];
+    for (const how of ['openLine', 'jumpToReply'])
+      for (const from of [60, 0]) {
+        expect(await wheelUntil(page, atLine(page, from)), `stopped at line ${await firstSeen(page)}`);
+        took.push(await jumpsTo(page, how, 205));
+      }
+    return `landed after ${took.join(', ')} ms`;
   },
   'a link preview above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
@@ -1072,10 +1095,8 @@ const CASES = {
       return hit.contains(document.elementFromPoint(left + width / 2, top + height / 2));
     }, null, { timeout: 5000 });
     const wanted = numberOf(await first.getAttribute('data-id'));
-    await first.click();
-    await page.waitForTimeout(700);
-    expect(await atLine(page, wanted)(), `line ${await firstSeen(page)} is on screen, not ${wanted}`);
-    return `line ${wanted}`;
+    const took = await landsOn(page, wanted, () => first.click());
+    return `line ${wanted}, landed after ${took} ms`;
   },
   'a failed page is not asked for in a loop': async ({ page, net }) => {
     net.fail = true;
@@ -1635,7 +1656,7 @@ const watchPull = (page, ms, moving = false) => {
         first.observe(outer);
         last.observe(inner);
         const turn = () => {
-          if (performance.now() >= end) {
+          if (performance.now() >= (window.watchUntil ?? end)) {
             first.disconnect();
             last.disconnect();
             outer.remove();
@@ -1653,7 +1674,52 @@ const watchPull = (page, ms, moving = false) => {
   return pull;
 };
 
+async function olderLands(page, had, open) {
+  const start = Date.now();
+  open();
+  while ((await look(page)).height <= had + 500) {
+    expect(Date.now() - start < PAGE_MS, `the older page did not arrive in ${PAGE_MS / 1000} s`);
+    await page.waitForTimeout(25);
+  }
+  return Date.now() - start;
+}
+const midRests = (page, id) =>
+  page.waitForFunction(
+    (id) => {
+      const box = document.querySelector('#chat-lines [data-virtuoso-scroller]').getBoundingClientRect();
+      const row = document.querySelector(`#chat-lines [data-id="${id}"]`)?.getBoundingClientRect();
+      const off = row ? (row.top + row.bottom - box.top - box.bottom) / 2 : null;
+      window.midFrames = off !== null && Math.abs(off) <= 60 && off === window.midWas ? window.midFrames + 1 : 0;
+      window.midWas = off;
+      return window.midFrames >= 8;
+    },
+    id,
+    { polling: 'raf', timeout: LAND_MS }
+  );
+
 const AWAY = {
+  'an older page that lands after a jump has ended leaves its line in place': async ({ page, net }) => {
+    const moves = [];
+    for (let round = 0; round < 3; round++) {
+      let open;
+      net.gate = new Promise((done) => (open = done));
+      const asked = net.older.length;
+      expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+      await comeToRest(page);
+      const { id } = lineOf((await firstSeen(page)) + 35);
+      const had = (await look(page)).height;
+      await tell(page, [{ jump: id, frames: 1 }]);
+      await midRests(page, id);
+      const was = await topOf(page, id);
+      await olderLands(page, had, open);
+      await page.waitForTimeout(STAY_MS);
+      await comeToRest(page);
+      const now = await topOf(page, id);
+      moves.push(now === null ? 'off the list' : Math.round(now - was));
+    }
+    expect(moves.every((by) => Math.abs(by) <= EDGE_PX), `the line moved by ${moves.join(', ')} px`);
+    return `moved by ${moves.join(', ')} px`;
+  },
   'a wheel away over new lines after a jump is not pulled back': async ({ page }) => {
     const start = await loadMany(page);
     const pulls = [];
@@ -1679,17 +1745,19 @@ const AWAY = {
     expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
     const had = (await look(page)).height;
     await tell(page, [{ jump: lineOf(790).id, frames: 8 }]);
-    const watch = watchPull(page, 2000);
+    const watch = watchPull(page, PAGE_MS + LAND_MS);
+    watch.catch(() => {});
     for (let left = 900; left > 0; left -= 120) {
       await page.mouse.wheel(0, -Math.min(left, 120));
       await page.waitForTimeout(16);
     }
     await page.waitForTimeout(50);
-    open();
+    const took = await olderLands(page, had, open);
+    await page.evaluate((ms) => (window.watchUntil = performance.now() + ms), AFTER_PAGE_MS);
     const pull = await watch;
-    expect((await look(page)).height > had + 500, 'the older page did not arrive');
     expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
     expect(await wheelUntil(page, atLine(page, 590)), `stopped at line ${await firstSeen(page)}`);
+    return `the page landed after ${took} ms`;
   }
 };
 
