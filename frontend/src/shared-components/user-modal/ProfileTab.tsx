@@ -231,7 +231,6 @@ function Rename({ me }: { me: string }) {
               disabled={locked}
               onChange={(e) => {
                 setNext(e.target.value);
-                if (status) clearRenameStatus();
               }}
               aria-label="name"
               aria-invalid={bad || undefined}
@@ -301,7 +300,6 @@ function Rename({ me }: { me: string }) {
                 onChange={(v) => {
                   setPassword(v);
                   if (short) setShort(0);
-                  if (status) clearRenameStatus();
                 }}
                 autoComplete="current-password"
                 placeholder="password"
@@ -352,6 +350,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
     window.clearTimeout(timer.current);
     timer.current = undefined;
     const typed = store.get(profileBioAtom).trim();
+    if (!store.get(profileBioDirtyAtom)) store.set(profileBioStatusAtom, '');
     if (!store.get(canEditProfileAtom) || !store.get(profileBioDirtyAtom) || typed === failed.current) return;
     await saveMyBio();
     failed.current = store.get(profileBioStatusAtom) ? typed : null;
@@ -366,7 +365,6 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
 
   function change(value: string) {
     store.set(profileBioAtom, value.replace(/[\r\n]+/g, ' '));
-    if (store.get(profileBioStatusAtom)) store.set(profileBioStatusAtom, '');
     failed.current = null;
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void flush(), SAVE_DELAY_MS);

@@ -253,6 +253,8 @@ focus, unless it has `late="typing"`: then it stands beside somebody who has typ
 (`useUnreadSheet`, to watch presses from before it shows) only looks at the cursor. A window with its own `<dialog>` takes
 the same three pieces from `NoticeRoom.tsx`: `useNoticePlace`, `useBeside` and the room itself. A chat that opens by itself asks
 `typesElsewhere` before it puts the cursor in its box.
+In the profile part of settings typing does not take such a notice away. A press does, and for the bio and the links a save that
+goes through. The one of the bio, once closed, does not come again for the same reason until then, while the tab stays open.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
