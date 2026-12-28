@@ -17,6 +17,7 @@ type Who = { id: string | null; name: string | null };
 type Refuses = 'nothing' | 'keys' | 'writes' | 'everything';
 
 const { deriveFromSeed, seedOf } = await import('../src/infra/shield/keys.ts');
+const { linkPayload } = await import('../src/infra/shield/link.ts');
 const { newPhrase } = await import('../src/infra/shield/phrase.ts');
 const U = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'shield-unlock-vectors.json'), 'utf8'));
 const ANN: Who = { id: U.account, name: 'ann' };
@@ -25,6 +26,7 @@ const NOBODY: Who = { id: null, name: null };
 const START = 1_800_000_000_000;
 const LOCK_MARK = 'shield-lock';
 const nothing = () => undefined;
+const isLocked = (shown: string) => shown === 'locked';
 const turnOver = () => new Promise<void>((done) => setImmediate(done));
 
 const marks = new Map<string, string>();
@@ -46,6 +48,23 @@ let line: Promise<unknown> = Promise.resolve();
 
 const holdsKey = (value: unknown): boolean => value instanceof CryptoKey || (!!value && typeof value === 'object' && !ArrayBuffer.isView(value) && Object.values(value).some(holdsKey));
 
+let onStep: (() => void) | null = null;
+let oldKeys = false;
+let hidesKeys = false;
+for (const name of ['generateKey', 'importKey', 'encrypt', 'decrypt', 'deriveBits'] as const) {
+  const real = crypto.subtle[name].bind(crypto.subtle) as (...given: unknown[]) => Promise<unknown>;
+  Object.defineProperty(crypto.subtle, name, {
+    configurable: true,
+    value: async (...given: unknown[]) => {
+      if (oldKeys && JSON.stringify(given).includes('25519')) throw new DOMException('Unrecognized name.', 'NotSupportedError');
+      onStep?.();
+      const made = await real(...given);
+      onStep?.();
+      return made;
+    }
+  });
+}
+
 function transaction() {
   const waiting: { req: Req; act: () => unknown }[] = [];
   const own = tables!;
@@ -59,7 +78,12 @@ function transaction() {
   tx.objectStore = (name: string) => {
     const table = () => own.get(name)!;
     return {
-      get: (key: string) => add(() => table().get(key)),
+      get: (key: string) =>
+        add(() => {
+          const found = table().get(key);
+          return hidesKeys && (found as { x?: unknown } | undefined)?.x ? undefined : found;
+        }),
+      getKey: (key: string) => add(() => (table().has(key) ? key : undefined)),
       put: (value: unknown, key: string) => {
         offered.push(value);
         if (refuses === 'keys' && holdsKey(value)) throw new DOMException('The object can not be cloned.', 'DataCloneError');
@@ -72,8 +96,10 @@ function transaction() {
       getAll: () => add(() => [...table().values()])
     };
   };
+  onStep?.();
   line = line.then(async () => {
     await turnOver();
+    onStep?.();
     if (refuses === 'writes' && writes) {
       tx.error = new DOMException('The disk is full.', 'QuotaExceededError');
       return (tx.onabort as (() => void) | undefined)?.();
@@ -81,9 +107,11 @@ function transaction() {
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       next.req.result = next.act();
       next.req.onsuccess?.();
+      onStep?.();
       await turnOver();
     }
     (tx.oncomplete as (() => void) | undefined)?.();
+    onStep?.();
   });
   return tx;
 }
@@ -122,6 +150,8 @@ const keyOf: Record<string, unknown> = { [ANN.id!]: wireOf(ANN, U.kid_b64u), [BO
 let cookie: Who = ANN;
 let meFails = false;
 let shieldMeGate: Promise<void> | null = null;
+let keysGate: Promise<void> | null = null;
+let keysFail = false;
 let posted: string[] = [];
 const says = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -136,6 +166,15 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
     await shieldMeGate;
     return says({ key: keyOf[asked.id ?? ''] ?? null, history: [], logins: 1 });
   }
+  if (url === '/api/shield/keys') {
+    const { kid } = JSON.parse(String(init!.body)) as { kid: string };
+    onStep?.();
+    await keysGate;
+    if (keysFail) return says({ error: 'down' }, 500);
+    keyOf[ANN.id!] = wireOf(ANN, kid);
+    onStep?.();
+    return says({ key: keyOf[ANN.id!] });
+  }
   if (url === '/api/logout') {
     cookie = NOBODY;
     return says(null);
@@ -149,7 +188,7 @@ AbortSignal.timeout = (ms) => {
   return end.signal;
 };
 
-const heard = new EventTarget();
+let heard = new EventTarget();
 Object.assign(globalThis, {
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
@@ -158,8 +197,8 @@ Object.assign(globalThis, {
   IDBKeyRange: { bound: nothing },
   location: new URL('http://localhost/'),
   __BUILD__: 'test',
-  addEventListener: heard.addEventListener.bind(heard),
-  removeEventListener: heard.removeEventListener.bind(heard),
+  addEventListener: (...given: Parameters<EventTarget['addEventListener']>) => heard.addEventListener(...given),
+  removeEventListener: (...given: Parameters<EventTarget['removeEventListener']>) => heard.removeEventListener(...given),
   SharedWorker: class {
     port = { onmessage: null, start: nothing, close: nothing, postMessage: nothing };
   }
@@ -178,7 +217,7 @@ const until = async (done: () => boolean, what: string) => {
 };
 
 let tabs = 0;
-async function visit() {
+async function visit(ready: (shown: string) => boolean = isLocked) {
   const tag = `n${++tabs}`;
   const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);
   const auth = (await src('atoms/auth-atoms.ts')) as typeof import('../src/infra/atoms/auth-atoms.ts');
@@ -191,8 +230,8 @@ async function visit() {
     assert.equal(await auth.login(who.name!, 'password'), true);
   };
   await auth.loadMe();
-  await until(() => shown() === 'locked', 'locked');
-  return { auth, shield, store, shown, logIn };
+  await until(() => ready(shown()), 'the first look');
+  return { auth, state, shield, store, shown, logIn };
 }
 
 const opened = async () => {
@@ -207,6 +246,7 @@ beforeEach(() => {
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: START });
   marks.clear();
   marks.set('login-mark', `${START - 1_000}.first 0`);
+  heard = new EventTarget();
   tables = null;
   refuses = 'nothing';
   offered = [];
@@ -214,6 +254,12 @@ beforeEach(() => {
   cookie = ANN;
   meFails = false;
   shieldMeGate = null;
+  keysGate = null;
+  keysFail = false;
+  onStep = null;
+  oldKeys = false;
+  hidesKeys = false;
+  keyOf[ANN.id!] = wireOf(ANN, U.kid_b64u);
 });
 afterEach(async () => {
   await settle();
@@ -350,3 +396,290 @@ async function visitAgain() {
   await until(() => store.get(state.shieldStateAtom) === 'ready', 'ready');
   return store.get(state.shieldStateAtom);
 }
+
+type Tab = Awaited<ReturnType<typeof visit>>;
+type Lock = (tab: Tab) => Promise<unknown>;
+const opens = (shown: string) => shown === 'locked' || shown === 'ready';
+const hear = () => heard.dispatchEvent(new Event('storage'));
+
+const lockHere: Lock = (tab) => tab.shield.lockShield();
+const lockElsewhere = async (): Promise<Lock> => {
+  const other = await visit(opens);
+  return async () => {
+    await other.shield.lockShield();
+    hear();
+  };
+};
+const LOCKS: [string, () => Promise<Lock>][] = [
+  ['here', async () => lockHere],
+  ['in another tab', lockElsewhere]
+];
+
+const stored = () => [tables?.get('self')?.get('self'), tables?.get('device')?.get('seed')].filter(Boolean).length;
+const staysLocked = async (tab: Tab, when: string) => {
+  assert.deepEqual(
+    [tab.shown(), tab.shield.shieldSigner(), tab.shield.shieldCacheKey(), await tab.shield.hasLinkCopy(), stored()],
+    ['locked', null, null, false, 0],
+    when
+  );
+  assert.equal(marks.get(LOCK_MARK)?.split(' ')[0], 'locked', when);
+  assert.deepEqual([tab.store.get(tab.shield.shieldErrorAtom), tab.store.get(tab.shield.shieldBusyAtom), tab.store.get(tab.shield.shieldRememberedAtom)], ['', false, false], when);
+};
+
+async function atEachStep(tab: Tab, stop: Lock, before: (tab: Tab) => Promise<unknown>, work: (tab: Tab) => Promise<unknown>, after: (when: string) => Promise<void>) {
+  for (let at = 1; ; at++) {
+    assert.ok(at < 200, 'the work never ends');
+    await before(tab);
+    await settle();
+    let steps = 0;
+    let stopped: Promise<unknown> | null = null;
+    onStep = () => {
+      if (++steps !== at) return;
+      onStep = null;
+      stopped = stop(tab);
+    };
+    await work(tab);
+    onStep = null;
+    const ended = !stopped;
+    await (stopped ?? stop(tab));
+    await settle();
+    await after(`stopped at step ${at}`);
+    if (ended) return at;
+  }
+}
+
+for (const [fault, words] of [['nothing', 'stores keys'], ...FAULTS] as [Refuses, string][]) {
+  for (const [where, locker] of LOCKS) {
+    test(`a browser that ${words} stays locked when a new phrase is answered after a lock ${where}`, async () => {
+      refuses = fault;
+      const tab = await opened();
+      const lock = await locker();
+      let answer = nothing as () => void;
+      keysGate = new Promise((done) => (answer = done));
+      const phrase = newPhrase();
+      const reset = tab.shield.resetShield(phrase);
+      await settle();
+      await lock(tab);
+      await settle();
+      assert.equal(tab.shown(), 'locked');
+      answer();
+      await reset;
+      await settle();
+      await staysLocked(tab, 'answered');
+      assert.equal(tab.store.get(tab.state.shieldMeAtom)?.key?.kid, (keyOf[ANN.id!] as { kid: string }).kid);
+      const next = await visit(opens);
+      assert.equal(next.shown(), 'locked');
+      assert.equal(await tab.shield.unlockShield(U.phrase), 'mismatch');
+      assert.equal(await tab.shield.unlockShield(phrase), 'ok');
+      assert.equal(tab.shown(), 'ready');
+    });
+  }
+
+  test(`a browser that ${words} is signed out when a new phrase is answered after that`, async () => {
+    refuses = fault;
+    const tab = await opened();
+    let answer = nothing as () => void;
+    keysGate = new Promise((done) => (answer = done));
+    const reset = tab.shield.resetShield(newPhrase());
+    await settle();
+    await tab.auth.logout();
+    await settle();
+    answer();
+    await reset;
+    await settle();
+    assert.deepEqual([tab.shown(), tab.shield.shieldSigner(), await tab.shield.hasLinkCopy(), stored()], ['hidden', null, false, 0]);
+  });
+}
+
+test('a new phrase that fails after a lock shows no error', async () => {
+  const tab = await opened();
+  let answer = nothing as () => void;
+  keysGate = new Promise((done) => (answer = done));
+  keysFail = true;
+  const reset = tab.shield.resetShield(newPhrase());
+  await settle();
+  await tab.shield.lockShield();
+  answer();
+  await reset;
+  await settle();
+  await staysLocked(tab, 'failed');
+});
+
+test('the old phrase typed before a new one is answered does not stay open', async () => {
+  const tab = await opened();
+  let answer = nothing as () => void;
+  keysGate = new Promise((done) => (answer = done));
+  const phrase = newPhrase();
+  const reset = tab.shield.resetShield(phrase);
+  await settle();
+  await tab.shield.lockShield();
+  assert.equal(await tab.shield.unlockShield(U.phrase), 'ok');
+  answer();
+  await reset;
+  await until(() => tab.shown() === 'locked', 'locked by the new key');
+  assert.equal(await tab.shield.unlockShield(phrase), 'ok');
+  assert.equal(tab.shown(), 'ready');
+});
+
+test('words typed after a lock open at once when the lock is heard late', async () => {
+  const tab = await opened();
+  const other = await visit(opens);
+  await tab.shield.lockShield();
+  await settle();
+  hear();
+  await settle();
+  assert.equal(await other.shield.unlockShield(U.phrase), 'ok');
+  await other.shield.lockShield();
+  const unlock = tab.shield.unlockShield(U.phrase);
+  hear();
+  assert.equal(await unlock, 'ok');
+  hear();
+  await settle();
+  assert.equal(tab.shown(), 'ready');
+  assert.equal(stored(), 2);
+  assert.equal((await visit(opens)).shown(), 'ready');
+});
+
+const WORKS: [string, (tab: Tab) => Promise<unknown>, ((tab: Tab) => Promise<unknown>)?][] = [
+  ['a new phrase is saved', (tab) => tab.shield.resetShield(newPhrase())],
+  ['the phrase is given to link a phone', (tab) => tab.shield.seedFromWords(U.phrase)],
+  ['linking phones is turned off', (tab) => tab.shield.setLinkPhones(false)],
+  ['this device is remembered', (tab) => tab.shield.setShieldRemember(true), (tab) => tab.shield.setShieldRemember(false)],
+  ['settings asks again', (tab) => tab.shield.loadShield()],
+  [
+    'a phone is linked',
+    (tab) => {
+      const seed = seedOf(U.phrase);
+      return tab.shield.unlockWithLink(linkPayload(seed, deriveFromSeed(seed, ANN.id!).kid, 1_767_225_600_000));
+    },
+    (tab) => tab.shield.lockShield()
+  ],
+  ['the phrase is typed', (tab) => tab.shield.unlockShield(U.phrase), (tab) => tab.shield.lockShield()]
+];
+
+for (const [what, work, before] of WORKS) {
+  const begin = async (tab: Tab) => {
+    keyOf[ANN.id!] = wireOf(ANN, U.kid_b64u);
+    if (!cookie.id) await tab.logIn(ANN);
+    await until(() => tab.shown() !== 'hidden', 'signed in');
+    await settle();
+    await tab.shield.setLinkPhones(true);
+    await tab.shield.loadShield();
+    assert.equal(await tab.shield.unlockShield(U.phrase), 'ok');
+    await before?.(tab);
+  };
+  for (const [fault, how, old, hides] of [
+    ['nothing', '', false],
+    ['keys', ' in a browser that cannot store keys', false],
+    ['nothing', ' in a browser without the newer keys', true],
+    ['nothing', ' in a browser that does not read its keys back', false, true]
+  ] as [Refuses, string, boolean, boolean?][]) {
+    for (const [where, locker] of LOCKS) {
+      test(`a lock ${where} counts at each step while ${what}${how}`, async () => {
+        refuses = fault;
+        oldKeys = old;
+        hidesKeys = !!hides;
+        const tab = await visit();
+        const steps = await atEachStep(tab, await locker(), begin, work, (when) => staysLocked(tab, when));
+        assert.ok(fault === 'keys' || hides || steps > 3, 'the work has steps');
+        refuses = 'nothing';
+        assert.equal((await visit(opens)).shown(), 'locked');
+      });
+    }
+
+    test(`logging out counts at each step while ${what}${how}`, async () => {
+      refuses = fault;
+      oldKeys = old;
+      hidesKeys = !!hides;
+      const tab = await visit();
+      await atEachStep(
+        tab,
+        () => tab.auth.logout(),
+        begin,
+        work,
+        async (when) => assert.deepEqual([tab.shown(), tab.shield.shieldSigner(), await tab.shield.hasLinkCopy(), stored(), tab.store.get(tab.shield.shieldRememberedAtom)], ['hidden', null, false, 0, false], when)
+      );
+      refuses = 'nothing';
+      cookie = ANN;
+      assert.equal((await visit(opens)).shown(), 'locked');
+    });
+  }
+}
+
+test('a tab that was remembered stays locked by a lock at each step while it opens', async () => {
+  const other = await visit();
+  for (let at = 1, ended = false; !ended; at++) {
+    assert.ok(at < 200, 'the work never ends');
+    heard = new EventTarget();
+    assert.equal(await other.shield.unlockShield(U.phrase), 'ok');
+    tables!.get('self')!.clear();
+    let steps = 0;
+    let stopped: Promise<unknown> | null = null;
+    onStep = () => {
+      if (++steps !== at) return;
+      onStep = null;
+      stopped = other.shield.lockShield().then(hear);
+    };
+    const tab = await visit(opens);
+    ended = !stopped;
+    onStep = null;
+    await (stopped ?? other.shield.lockShield().then(hear));
+    await tab.shield.loadShield();
+    await settle();
+    await staysLocked(tab, `stopped at step ${at}`);
+  }
+  assert.equal((await visit(opens)).shown(), 'locked');
+});
+
+test('a first setup answered after a lock ends locked and its phrase opens', async () => {
+  delete keyOf[ANN.id!];
+  const tab = await visit((shown) => shown === 'off');
+  let answer = nothing as () => void;
+  keysGate = new Promise((done) => (answer = done));
+  const phrase = newPhrase();
+  const setup = tab.shield.confirmSetup(phrase);
+  await settle();
+  marks.set(LOCK_MARK, 'locked elsewhere');
+  hear();
+  answer();
+  await setup;
+  await settle();
+  await staysLocked(tab, 'answered');
+  assert.equal(await tab.shield.unlockShield(phrase), 'ok');
+  assert.equal(tab.shown(), 'ready');
+});
+
+test('a lock in another tab counts before this tab hears of it', async () => {
+  const tab = await opened();
+  const other = await visit(opens);
+  let answer = nothing as () => void;
+  keysGate = new Promise((done) => (answer = done));
+  const reset = tab.shield.resetShield(newPhrase());
+  await settle();
+  await other.shield.lockShield();
+  const states: string[] = [];
+  tab.store.sub(tab.state.shieldStateAtom, () => states.push(tab.shown()));
+  answer();
+  await reset;
+  await settle();
+  assert.deepEqual(states, ['locked']);
+  await staysLocked(tab, 'answered');
+});
+
+test('a lock that is heard after another unlock leaves the new keys alone', async () => {
+  const tab = await opened();
+  marks.set(LOCK_MARK, 'locked elsewhere');
+  hear();
+  marks.set(LOCK_MARK, 'open elsewhere');
+  await settle();
+  assert.equal(stored(), 2);
+  hear();
+  await until(() => tab.shown() === 'ready', 'open again');
+});
+
+test('a browser that does not read its keys back opens them from the remembered copy', async () => {
+  hidesKeys = true;
+  const tab = await opened();
+  assert.equal(tab.store.get(tab.shield.shieldRememberedAtom), true);
+  assert.equal((await visit(opens)).shown(), 'ready');
+});

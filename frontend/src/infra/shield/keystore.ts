@@ -1,5 +1,5 @@
-import { type Bytes, cat, L, random, uuid16 } from './codec.ts';
-import { get, put, wipe as wipeStored } from './db.ts';
+import { type Bytes, cat, L, random, sameBytes, uuid16 } from './codec.ts';
+import { get, put, putBeside, wipe as wipeStored } from './db.ts';
 import { type Derived, importAesGcm, importEd25519, importX25519, SEED_BYTES, webCryptoSupport } from './keys.ts';
 import { cryptoKeySigner, gcmOpen, gcmSeal, rawSigner, type Signer } from './primitives.ts';
 
@@ -79,18 +79,18 @@ let unstored: SelfRecord | null = null;
 
 export const loadSelf = async (): Promise<SelfRecord | undefined> => unstored ?? get<SelfRecord>('self', 'self');
 
-const store = async (record: SelfRecord): Promise<void> => {
+const store = async (record: SelfRecord, still: () => boolean): Promise<void> => {
   try {
-    await put('self', 'self', record);
+    await put('self', 'self', record, still);
     unstored = null;
   } catch {
-    unstored = record;
+    if (still()) unstored = record;
   }
 };
 
 const replace = async (was: SelfRecord, now: SelfRecord): Promise<void> => {
   if (was === unstored) unstored = now;
-  else await put('self', 'self', now);
+  else await putBeside<SelfRecord>('self', 'self', now, (self) => self.accountId === was.accountId && sameBytes(self.kid, was.kid));
 };
 
 export const forgetUnstored = (): void => {
@@ -102,7 +102,7 @@ export const wipe = (owner?: string): Promise<boolean> => {
   return wipeStored(owner);
 };
 
-export const keepSelf = async (k: Derived, accountId: string, createdMs: number, seed?: Uint8Array, linkable = canLinkPhones()): Promise<SelfRecord> => {
+export const keepSelf = async (k: Derived, accountId: string, createdMs: number, seed?: Uint8Array, linkable = canLinkPhones(), still = () => true): Promise<SelfRecord> => {
   const link = await linkFor(seed, accountId, linkable);
   const support = await webCryptoSupport();
   const cache = await importAesGcm(k.cacheKey);
@@ -119,7 +119,7 @@ export const keepSelf = async (k: Derived, accountId: string, createdMs: number,
     secrets.fill(0);
     record = { id: 'self', accountId, kid: k.kid, xpk: k.xpk, edpk: k.edpk, createdMs, cache, x: null, ed: null, basic: { dk, iv, sealed }, link };
   }
-  await store(record);
+  await store(record, still);
   return record;
 };
 

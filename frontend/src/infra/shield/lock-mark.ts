@@ -16,6 +16,35 @@ const changeOf = (mark: string | null): LockChange | null => {
 };
 
 let seen = read();
+let locks = 0;
+let onChange: ((change: LockChange) => void) | null = null;
+
+const look = () => {
+  const now = read();
+  const change = changeOf(now);
+  if (now === seen || !change) return;
+  seen = now;
+  if (change === 'locked') locks++;
+  onChange?.(change);
+};
+
+export const countLock = (): void => {
+  locks++;
+};
+
+export const noLockSince = (): (() => boolean) => {
+  look();
+  const from = locks;
+  return () => {
+    look();
+    return locks === from;
+  };
+};
+
+export const lastLockStands = (): (() => boolean) => {
+  const mark = seen;
+  return () => read() === mark;
+};
 
 export function tellLock(change: LockChange): void {
   if (change === 'open' && changeOf(read()) !== 'locked') return;
@@ -27,14 +56,8 @@ export function tellLock(change: LockChange): void {
 
 export function onLockElsewhere(run: (change: LockChange) => void): void {
   if (typeof window === 'undefined') return;
-  const check = () => {
-    const now = read();
-    const change = changeOf(now);
-    if (now === seen || !change) return;
-    seen = now;
-    run(change);
-  };
-  window.addEventListener('storage', check);
-  window.addEventListener('pageshow', check);
-  document.addEventListener('visibilitychange', check);
+  onChange = run;
+  window.addEventListener('storage', look);
+  window.addEventListener('pageshow', look);
+  document.addEventListener('visibilitychange', look);
 }

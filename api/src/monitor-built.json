@@ -2261,7 +2261,7 @@
       "date": "2026-12-15",
       "pr": 898,
       "how": [
-        "Open messages are covered at once, in other tabs too.",
+        "Open messages are covered at once, in other tabs too, also while something is still loading.",
         "remember passkey is the other choice: it keeps this device unlocked."
       ],
       "also": [
