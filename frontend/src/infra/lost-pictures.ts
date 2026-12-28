@@ -10,6 +10,7 @@ import { store } from '@/infra/store';
 interface Reader {
   back: () => void;
   refused: () => void;
+  forAnyone: boolean;
 }
 interface Lost {
   readers: Set<Reader>;
@@ -145,7 +146,12 @@ export function waitForPicture(src: string, reader: Reader): () => void {
 }
 
 onAccountLeft(() => {
-  for (const [src, one] of lost) drop(src, one);
+  for (const [src, one] of lost) {
+    for (const reader of one.readers) if (!reader.forAnyone) one.readers.delete(reader);
+    if (one.readers.size === 0) drop(src, one);
+  }
+  giveBack();
+  asks.returned();
 });
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) asks.returned();
@@ -157,10 +163,13 @@ onEvents((event) => {
   asks.returned();
 });
 
-export function usePictureBack(src: string | null, back: () => void, refused?: () => void) {
+export function usePictureBack(src: string | null, back: () => void, refused?: () => void, forAnyone = false) {
   const reader = useRef({ back, refused });
   useEffect(() => {
     reader.current = { back, refused };
   });
-  useEffect(() => (src ? waitForPicture(src, { back: () => reader.current.back(), refused: () => reader.current.refused?.() }) : undefined), [src]);
+  useEffect(
+    () => (src ? waitForPicture(src, { back: () => reader.current.back(), refused: () => reader.current.refused?.(), forAnyone }) : undefined),
+    [src, forAnyone]
+  );
 }

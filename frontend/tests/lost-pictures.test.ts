@@ -453,26 +453,142 @@ test('a face that was changed meanwhile never comes back as the old one', async 
   assert.equal(asks.filter(({ how, src }) => how === 'GET' && src.endsWith('v=1')).length, 1)
 })
 
-for (const late of ['the check', 'the picture'] as const)
-  test(`changing the account while ${late} of a face is out asks for nothing more`, async () => {
+const gets = (from: number) => asks.slice(from).filter(({ how }) => how === 'GET').map(({ src }) => src)
+const LEAVES: Record<string, () => void> = {
+  'a log out': () => become(null),
+  'a log out and a login': () => (become(null), become('bob')),
+  'another account in another tab': () => {
+    store.set(viewerUnsureAtom, true)
+    become(undefined)
+    store.set(viewerUnsureAtom, false)
+    become('bob')
+  }
+}
+
+for (const [what, leave] of Object.entries(LEAVES))
+  test(`400 faces lost before ${what} come back after it, each asked for once, and a server that is down hears one question at a time`, async () => {
     answerOf = () => 503
-    await draw(face(faces(1)[0]!))
+    await draw(...faces(400).map((name) => face(name)))
+    await pass(20_000)
+    const left = asks.length
+    leave()
+    await pass(60_000)
+    const more = asks.slice(left)
+    assert.ok(more.length >= 1 && more.length <= 6, `${more.length} asks in a minute`)
+    assert.ok(more.every(({ how }, i) => how === 'HEAD' && (i === 0 || more[i - 1]!.at < more[i]!.at)))
     answerOf = () => 'ok'
+    const well = asks.length
+    await pass(50_000)
+    assert.equal(whole(), 400)
+    assert.equal(gets(well).length, 400)
+    assert.equal(new Set(gets(well)).size, 400)
+  })
+
+for (const late of ['the check', 'the picture'] as const)
+  test(`changing the account while ${late} of a face is out brings the face back, asked for once`, async () => {
+    const [name] = faces(1) as [string]
+    answerOf = () => 503
+    await draw(face(name))
+    answerOf = () => 'ok'
+    const before = asks.length
     const held = late === 'the check' ? hold() : (slow = [])
     await pass(1_000)
     assert.equal(held.length, 1)
-    const before = asks.length
     become(null)
     slow = null
     await release(held)
     become('bob')
-    await pass(300_000)
-    focus()
-    link(true)
-    await pass(5_000)
-    assert.equal(since(before), 0)
-    assert.equal(whole(), 0)
+    await pass(30_000)
+    assert.equal(whole(), 1)
+    assert.deepEqual(gets(before), [`/api/users/${name}/avatar?v=1`])
   })
+
+test('after a log out nothing is asked while it is unsure who is here, then the face comes back', async () => {
+  answerOf = () => 503
+  await draw(face(faces(1)[0]!))
+  store.set(viewerUnsureAtom, true)
+  become(null)
+  answerOf = () => 'ok'
+  const before = asks.length
+  await pass(120_000)
+  focus()
+  await pass(3_000)
+  assert.equal(since(before), 0)
+  store.set(viewerUnsureAtom, false)
+  await pass(3_000)
+  assert.equal(whole(), 1)
+})
+
+test('after a log out a server that said how long to wait is still not asked sooner', async () => {
+  answerOf = () => 429
+  wait = 20
+  await draw(face(faces(1)[0]!))
+  await pass(1_000)
+  const before = asks.length
+  become(null)
+  await pass(18_000)
+  assert.equal(since(before), 0)
+  answerOf = () => 'ok'
+  await pass(5_000)
+  assert.equal(whole(), 1)
+})
+
+test('a face that is gone is looked for once by each account at most', async () => {
+  answerOf = () => 404
+  await draw(face(faces(1)[0]!))
+  const looks = () => asks.filter(({ how }) => how === 'HEAD').length
+  for (const [i, name] of ['ann', null, 'bob', null].entries()) {
+    become(name)
+    await pass(60_000)
+    focus()
+    await pass(5_000)
+    assert.ok(looks() >= 1 && looks() <= i + 1, `${looks()} looks by ${i + 1} viewers`)
+  }
+})
+
+test('a face that was given up is asked for once more after a log out', async () => {
+  answerOf = () => 503
+  await draw(face(faces(1)[0]!))
+  await pass(600_000)
+  const quiet = asks.length
+  await pass(600_000)
+  assert.equal(since(quiet), 0)
+  become(null)
+  await pass(600_000)
+  assert.equal(since(quiet), 1)
+  answerOf = () => 'ok'
+  become('bob')
+  become(null)
+  await pass(5_000)
+  assert.equal(whole(), 1)
+})
+
+test('a log out leaves a lost emote alone and brings the face beside it back', async () => {
+  const src = srcOf()
+  answerOf = () => 503
+  await draw(createElement(MediaBox, { key: 'emote', src }), face(faces(1)[0]!))
+  become(null)
+  const before = asks.length
+  answerOf = () => 'ok'
+  await pass(60_000)
+  focus()
+  await pass(5_000)
+  assert.equal(broken(), 1)
+  assert.equal(whole(), 1)
+  assert.ok(asks.slice(before).every((ask) => ask.src !== src))
+})
+
+test('one address in a private and a public place: after a log out only the public one comes back', async () => {
+  const { PlainPicture } = await import('../src/shared-components/PlainPicture.tsx')
+  const src = srcOf()
+  answerOf = () => 503
+  await draw(createElement(MediaBox, { key: 'private', src }), createElement(PlainPicture, { key: 'public', src }))
+  become(null)
+  answerOf = () => 'ok'
+  await pass(5_000)
+  assert.equal(broken(), 1)
+  assert.equal(whole(), 1)
+})
 
 test('the face of who logs in after a loss is asked for as usual', async () => {
   answerOf = () => 503
