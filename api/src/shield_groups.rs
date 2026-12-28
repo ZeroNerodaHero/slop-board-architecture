@@ -649,19 +649,33 @@ pub(crate) async fn keeper_names<'e>(db: impl sqlx::PgExecutor<'e>, group: &str)
     sqlx::query_scalar("SELECT u.name FROM group_keepers k JOIN users u ON u.id = k.user_id WHERE k.group_name = $1 ORDER BY u.name").bind(group).fetch_all(db).await
 }
 
-async fn who_may_answer(db: &PgPool, group: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id
-         WHERE m.group_name = $1 AND (m.owner
+const MAY_ANSWER: &str = "(m.owner
            OR EXISTS (SELECT 1 FROM group_keepers k WHERE k.group_name = m.group_name AND k.user_id = m.user_id)
            OR (EXISTS (SELECT 1 FROM groups g WHERE g.name = m.group_name AND g.shield_id IS NULL)
              AND EXISTS (SELECT 1 FROM role_members rm JOIN roles r ON r.id = rm.role_id
-                         WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.perms & $2 <> 0)))
-         ORDER BY u.name",
-    )
+                         WHERE rm.user_id = m.user_id AND r.group_name = m.group_name AND r.perms & $2 <> 0)))";
+
+async fn who_may_answer(db: &PgPool, group: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT u.name FROM memberships m JOIN users u ON u.id = m.user_id
+         WHERE m.group_name = $1 AND {MAY_ANSWER}
+         ORDER BY u.name"
+    ))
     .bind(group)
     .bind(crate::group_mod::BAN)
     .fetch_all(db)
+    .await
+}
+
+pub(crate) async fn may_answer_an_ask_of(db: &PgPool, me: Uuid, them: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(&format!(
+        "SELECT EXISTS (SELECT 1 FROM memberships m JOIN group_join_requests a ON a.group_name = m.group_name
+         WHERE m.user_id = $1 AND a.user_id = $3 AND {MAY_ANSWER})"
+    ))
+    .bind(me)
+    .bind(crate::group_mod::BAN)
+    .bind(them)
+    .fetch_one(db)
     .await
 }
 
@@ -2665,6 +2679,126 @@ mod tests {
                 [taken_back.clone(), taken_back, [format!("join_handled false: {asked}"), format!("join_handled true: {asked}")]].concat()
             };
             assert_eq!(got, [want("ban k", "ban g k"), want("k", "g k")]);
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn somebody_who_asks_can_be_let_in_by_those_who_may_answer_and_nobody_else() {
+            async fn said(answer: Result<Response, ApiError>) -> (StatusCode, String) {
+                let res = answer.unwrap_or_else(IntoResponse::into_response);
+                let status = res.status();
+                (status, String::from_utf8(axum::body::to_bytes(res.into_body(), 4096).await.unwrap().to_vec()).unwrap())
+            }
+
+            let mut got = Vec::new();
+            for open in [false, true] {
+                let mut a = sealed(if open { "ko" } else { "ks" }).await;
+                a.s.shield = std::sync::Arc::new(crate::shield::Config::from_vars(|k| ["SHIELD_KEYS", "SHIELD_GROUPS"].contains(&k).then(|| "1".to_owned())));
+                if open {
+                    sqlx::query("UPDATE groups SET shield_id = NULL, shield_epoch = NULL, public = true WHERE name = $1").bind(&a.group).execute(&a.watch).await.unwrap();
+                }
+                let other = format!("{}2", a.group);
+                sqlx::query("INSERT INTO groups (name, badge, color, public, shield_id, shield_epoch) VALUES ($1, 'SEB', '#5865f2', false, $2, 1)").bind(&other).bind(Uuid::from_u128(rand::random())).execute(&a.watch).await.unwrap();
+                let mut people = vec![("owner", Account { id: a.keeper, name: format!("{}-k", a.group) })];
+                for (who, home, member, keeps, perms) in [
+                    ("keeper", &a.group, true, true, 0),
+                    ("ban", &a.group, true, false, crate::group_mod::BAN),
+                    ("kick", &a.group, true, false, crate::group_mod::KICK),
+                    ("plain", &a.group, true, false, 0),
+                    ("former", &a.group, false, true, crate::group_mod::BAN),
+                    ("elsewhere", &other, true, true, crate::group_mod::BAN),
+                    ("stranger", &a.group, false, false, 0),
+                ] {
+                    let name = format!("{}-{who}", a.group);
+                    let id = row(&a.watch, &name, Some("hash")).await;
+                    if member || keeps {
+                        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&name).bind(home).bind(id).execute(&a.watch).await.unwrap();
+                    }
+                    if keeps {
+                        sqlx::query("INSERT INTO group_keepers (group_name, user_id, added_by) VALUES ($1, $2, $2)").bind(home).bind(id).execute(&a.watch).await.unwrap();
+                    }
+                    if perms != 0 {
+                        sqlx::query("WITH made AS (INSERT INTO roles (group_name, name, color, perms) VALUES ($1, $2, '#ffffff', $3) RETURNING id) INSERT INTO role_members (user_id, role_id) SELECT $4, id FROM made")
+                            .bind(home)
+                            .bind(who)
+                            .bind(perms)
+                            .bind(id)
+                            .execute(&a.watch)
+                            .await
+                            .unwrap();
+                    }
+                    if keeps && !member {
+                        assert!(remove(&a.s.db, id, home).await.unwrap().0);
+                    }
+                    people.push((who, Account { id, name }));
+                }
+                let kid: [u8; 16] = rand::random();
+                let readers = |step: &'static str| {
+                    let (s, people, guest) = (&a.s, &people, &a.guest);
+                    async move {
+                        let mut read = Vec::new();
+                        for (who, me) in people {
+                            let me = || Me(Some(me.clone()));
+                            let nobody = said(shield::keys_of(State(s.clone()), me(), crate::Name("nobody-of-this-name".to_owned())).await).await;
+                            assert_eq!(nobody.0, StatusCode::NOT_FOUND);
+                            let no_kid = said(shield::key_history(State(s.clone()), me(), Path(B64U.encode([0u8; 16]))).await).await;
+                            assert_eq!(no_kid.0, StatusCode::NOT_FOUND);
+                            let keys = said(shield::keys_of(State(s.clone()), me(), crate::Name(guest.name.clone())).await).await;
+                            let old = said(shield::key_history(State(s.clone()), me(), Path(B64U.encode(kid))).await).await;
+                            assert_eq!(keys.0, old.0, "{step} {who}");
+                            if keys.0 == StatusCode::OK {
+                                assert!(keys.1.contains(&B64U.encode(kid)), "{step} {who}");
+                                read.push(*who);
+                            } else {
+                                assert_eq!((keys, old), (nobody, no_kid), "{step} {who}: the same answer as for no keys");
+                            }
+                        }
+                        format!("{step}: {}", read.join(" "))
+                    }
+                };
+                let state = || State(a.s.clone());
+                let guest = || Me(Some(a.guest.clone()));
+                let ask = |group: String| {
+                    let (s, me) = (&a.s, &a.guest);
+                    async move {
+                        let filed = if open { crate::ip_bans::file_appeal(&s.db, &group, me.id).await } else { request_join(s, me, &group, None, "").await };
+                        assert!(filed.is_ok_and(|filed| filed));
+                    }
+                };
+                ask(a.group.clone()).await;
+                got.push(readers("asks, no keys").await);
+                sqlx::query("INSERT INTO shield_keys (user_id, kid, x25519, ed25519, binding_sig, created_ms) VALUES ($1, $2, $3, $4, $5, 0)")
+                    .bind(a.guest.id)
+                    .bind(&kid[..])
+                    .bind(&[9u8; 32][..])
+                    .bind(&[8u8; 32][..])
+                    .bind(&[0u8; 64][..])
+                    .execute(&a.watch)
+                    .await
+                    .unwrap();
+                got.push(readers("asks").await);
+                assert!(withdraw(state(), Path(a.group.clone()), guest()).await.is_ok());
+                got.push(readers("took it back").await);
+                ask(a.group.clone()).await;
+                assert!(deny(state(), Path((a.group.clone(), a.guest.name.clone())), Me(Some(people[0].1.clone()))).await.is_ok());
+                got.push(readers("denied").await);
+                ask(a.group.clone()).await;
+                sqlx::query("DELETE FROM group_keepers WHERE group_name = $1").bind(&a.group).execute(&a.watch).await.unwrap();
+                got.push(readers("asks, no keepers").await);
+                groups::add_member(&a.s.db, a.guest.id, &a.group).await.unwrap();
+                got.push(readers("let in").await);
+                remove(&a.s.db, a.guest.id, &a.group).await.unwrap();
+                got.push(readers("left").await);
+                ask(other.clone()).await;
+                got.push(readers("asks elsewhere").await);
+                sqlx::query("DELETE FROM groups WHERE name = $1").bind(&other).execute(&a.watch).await.unwrap();
+                sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(people[1..].iter().map(|(_, who)| who.id).collect::<Vec<_>>()).execute(&a.watch).await.unwrap();
+                a.drop().await;
+            }
+            let want = |asks: &str, unkept: &str| {
+                ["asks, no keys: ", &format!("asks: {asks}"), "took it back: ", "denied: ", &format!("asks, no keepers: {unkept}"), "let in: owner keeper ban kick plain", "left: ", "asks elsewhere: elsewhere"].map(str::to_owned)
+            };
+            assert_eq!(got, [want("owner keeper", "owner"), want("owner keeper ban", "owner ban")].concat());
         }
 
         async fn share_core(db: &PgPool, group: &str, me: Uuid) -> Result<InviteRow, Fail> {
