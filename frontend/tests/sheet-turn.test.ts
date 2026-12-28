@@ -340,3 +340,99 @@ test('the account page that closes is drawn until its slide is over, every time'
   }
   root.unmount();
 });
+
+type Drawn = { attrs: Map<string, string>; heard: Map<string, (e: unknown) => void>; style: Record<string, string>; className?: string };
+const drawer = (strip: boolean) => {
+  const made: Drawn[] = [];
+  const plain = page.createElement;
+  page.createElement = (name: string) => {
+    const attrs: Drawn['attrs'] = new Map();
+    const heard: Drawn['heard'] = new Map();
+    const node = Object.assign(nodeOf(name), {
+      attrs,
+      heard,
+      offsetWidth: 300,
+      setAttribute: (what: string, value: string) => void attrs.set(what, String(value)),
+      removeAttribute: (what: string) => void attrs.delete(what),
+      addEventListener: (what: string, run: (e: unknown) => void) => void heard.set(what, run)
+    });
+    made.push(node as unknown as Drawn);
+    return node;
+  };
+  const root = createRoot(nodeOf('div') as never);
+  const draw = (open: boolean) => {
+    const props = { side: 'right' as const, stack: 'account' as const, strip, open, onOpenChange: nothing, label: 'you', children: () => null };
+    flushSync(() => root.render(createElement(SwipeDrawer, props)));
+  };
+  const one = (what: string) => made.find((node) => node.attrs.has(what))!;
+  const classes = () => (one('data-drawer').attrs.get('class') ?? one('data-drawer').className ?? '').split(' ');
+  return {
+    draw,
+    look: () => ({ covers: one('data-drawer').attrs.has('data-covers'), passes: classes().includes('pointer-events-none'), hidden: classes().includes('invisible') }),
+    opened: () => one('data-drawer').attrs.has('data-drawer-open'),
+    panelInert: () => one('role').attrs.has('inert'),
+    panelAt: () => one('role').style.transform,
+    touch: (what: string, x: number, timeStamp: number) => flushSync(() => one('data-drawer').heard.get(what)!({ touches: [{ clientX: x, clientY: 100 }], timeStamp, preventDefault: nothing })),
+    drop: () => {
+      root.unmount();
+      page.createElement = plain;
+    }
+  };
+};
+const slideOver = () => new Promise((done) => setTimeout(done, 260));
+
+test('the account page that closes covers the page and takes the presses until its slide is over, every time', async () => {
+  const account = drawer(true);
+  try {
+    account.draw(false);
+    assert.deepEqual(account.look(), { covers: false, passes: true, hidden: true });
+    for (let i = 0; i < 3; i += 1) {
+      account.draw(true);
+      await slideOver();
+      assert.deepEqual(account.look(), { covers: true, passes: false, hidden: false });
+      assert.equal(account.panelInert(), false);
+      account.draw(false);
+      assert.deepEqual(account.look(), { covers: true, passes: false, hidden: false }, `close ${i + 1}`);
+      assert.equal(account.panelInert(), true, 'log out takes no press on the way out');
+      assert.equal(account.opened(), false);
+      await slideOver();
+      assert.deepEqual(account.look(), { covers: false, passes: true, hidden: true });
+    }
+  } finally {
+    account.drop();
+  }
+});
+
+test('a finger on the account page that slides out does not pull it back', async () => {
+  const account = drawer(true);
+  try {
+    account.draw(true);
+    await slideOver();
+    account.touch('touchstart', 100, 0);
+    account.touch('touchmove', 175, 50);
+    assert.equal(account.panelAt(), 'translateX(25%)');
+    account.touch('touchcancel', 175, 60);
+    account.draw(false);
+    assert.equal(account.panelAt(), 'translateX(100%)');
+    account.touch('touchstart', 100, 100);
+    account.touch('touchmove', 175, 150);
+    assert.equal(account.panelAt(), 'translateX(100%)');
+  } finally {
+    account.drop();
+  }
+});
+
+test('a drawer without a strip lets the presses through as soon as it closes, and never says it covers', async () => {
+  const group = drawer(false);
+  try {
+    group.draw(true);
+    await slideOver();
+    assert.equal(group.look().covers, false);
+    assert.equal(group.look().passes, false);
+    group.draw(false);
+    assert.equal(group.look().covers, false);
+    assert.equal(group.look().passes, true);
+  } finally {
+    group.drop();
+  }
+});
