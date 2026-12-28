@@ -1,6 +1,7 @@
 import { RiDraggable } from '@remixicon/react';
-import { type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type Ref, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 
+import { type Landing, type Lift, landRows, liftRow, rowsOf, slideReordered, stillMotion } from '@/infra/lift-row';
 import { nearestTo } from '@/infra/media-row';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -35,9 +36,19 @@ const GLIDE_MS = 160;
 const EDGE_PX = 36;
 const EDGE_STEP = 5;
 
-const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sameOrder = <K,>(a: readonly K[], b: readonly K[]) => a.length === b.length && a.every((key, i) => key === b[i]);
 
-const rowsOf = (list: HTMLElement) => Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-reorder-item]'));
+type Say = (text: string) => void;
+
+function Spoken({ ref }: { ref: Ref<Say> }) {
+  const [message, setMessage] = useState('');
+  useImperativeHandle(ref, () => setMessage, []);
+  return (
+    <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+      {message}
+    </span>
+  );
+}
 
 const within = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
 
@@ -96,19 +107,23 @@ export interface ReorderOptions<K extends string> {
   hold?: number;
   axis?: 'x' | 'y' | 'wrap';
   glide?: boolean;
+  lift?: boolean;
 }
 
-export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y', glide = false }: ReorderOptions<K>) {
+export function useReorder<K extends string>({ keys, name, onMove, live = false, keyedByIndex = false, onPickUp, hold = 0, axis = 'y', glide = false, lift = false }: ReorderOptions<K>) {
   const [draft, setDraft] = useState<K[] | null>(null);
   const [held, setHeld] = useState<K | null>(null);
   const [byPointer, setByPointer] = useState(false);
-  const [message, setMessage] = useState('');
+  const say = useRef<Say | null>(null);
   const listEl = useRef<HTMLElement | null>(null);
   const handles = useRef(new Map<K, HTMLButtonElement>());
   const grab = useRef<Grab<K> | null>(null);
   const wait = useRef<Wait<K> | null>(null);
   const refocus = useRef<{ key: K; at: number } | null>(null);
   const before = useRef<Map<K, Spot> | null>(null);
+  const lifted = useRef<Lift | null>(null);
+  const landing = useRef<Landing | null>(null);
+  const drawn = useRef<readonly K[] | null>(null);
   const latest = useRef({ keys, name, onMove, live, keyedByIndex, onPickUp });
   useLayoutEffect(() => {
     latest.current = { keys, name, onMove, live, keyedByIndex, onPickUp };
@@ -153,7 +168,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     const g = grab.current;
     const was = before.current;
     before.current = null;
-    if (was && !still())
+    if (was && !stillMotion())
       for (const row of rowsOf(listEl.current)) {
         const key = row.dataset.reorderItem as K;
         const from = was.get(key);
@@ -172,7 +187,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     g.now = next;
     noteSpots();
     setDraft(next);
-    setMessage(place(g.key, next));
+    say.current?.(place(g.key, next));
     if (latest.current.live) latest.current.onMove(g.key, next.indexOf(g.key));
   };
 
@@ -180,17 +195,24 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
     const g = grab.current;
     if (!g) return;
     grab.current = null;
+    const back = !!lifted.current && !(keep && sameOrder(g.start, latest.current.keys));
+    if (lifted.current) {
+      landing.current = lifted.current.stop(back ? 'back' : 'keep');
+      lifted.current = null;
+      drawn.current = order;
+    }
     noteSpots();
     if (glide && listEl.current) for (const row of rowsOf(listEl.current)) row.style.translate = '';
     setHeld(null);
     setByPointer(false);
     setDraft(null);
     const { keys: now, onMove: move } = latest.current;
-    const end = settle(keep ? g.now : g.start, now);
+    const end = back ? [...now] : settle(keep ? g.now : g.start, now);
     const to = end.indexOf(g.key);
+    if (back && to < 0) return say.current?.('move cancelled');
     if (to >= 0 && now.indexOf(g.key) !== to) move(g.key, to);
     if (g.pointerId === null) refocus.current = { key: g.key, at: to };
-    setMessage(keep ? `dropped ${place(g.key, end)}` : `move cancelled. ${place(g.key, end)}`);
+    say.current?.(keep && !back ? `dropped ${place(g.key, end)}` : `move cancelled. ${place(g.key, end)}`);
   };
   const finishRef = useRef(finish);
   useLayoutEffect(() => {
@@ -220,16 +242,53 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
   });
   useEffect(() => () => stopWaitRef.current(), []);
 
+  useLayoutEffect(() => {
+    const el = listEl.current;
+    if (!lift || !el) return;
+    const g = grab.current;
+    if (g && lifted.current && !sameOrder(g.start, keys)) return finishRef.current(false);
+    const land = landing.current;
+    const was = drawn.current;
+    landing.current = null;
+    if (was && !g) drawn.current = order;
+    if (land) landRows(el, land);
+    else if (was && !g && !sameOrder(was, order) && was.length === order.length && was.every((key) => order.includes(key))) slideReordered(el, was);
+  });
+  useLayoutEffect(
+    () => () => {
+      if (!lifted.current) return;
+      lifted.current.stop('gone');
+      lifted.current = null;
+      grab.current = null;
+    },
+    []
+  );
+
   const pickUp = (key: K, pointer: { id: number; x: number; y: number; spot: Spot; boxes: Map<K, Box> } | null) => {
     const { x, y, spot, boxes } = pointer ?? { x: 0, y: 0, spot: { x: 0, y: 0 }, boxes: new Map<K, Box>() };
     grab.current = { key, start: order, now: order, pointerId: pointer?.id ?? null, x, y, toX: x, toY: y, left: listEl.current?.scrollLeft ?? 0, top: listEl.current?.scrollTop ?? 0, spot, boxes };
+    if (!pointer) drawn.current = null;
     setHeld(key);
     setByPointer(!!pointer);
-    setMessage(`picked up ${place(key, order)}`);
+    say.current?.(`picked up ${place(key, order)}`);
     latest.current.onPickUp?.(key);
   };
 
+  const beginLift = (key: K, pointerId: number, y: number) => {
+    const el = listEl.current;
+    if (!el || grab.current) return;
+    const onPlace = (to: number) => {
+      const g = grab.current;
+      if (!g) return;
+      g.now = movedTo(g.start, key, to);
+      say.current?.(place(key, g.now));
+    };
+    lifted.current = liftRow({ list: el, key, pointerId, y, onPlace, onEnd: (keep) => finishRef.current(keep) });
+    if (lifted.current) pickUp(key, { id: pointerId, x: 0, y, spot: { x: 0, y: 0 }, boxes: new Map() });
+  };
+
   const begin = (key: K, pointerId: number, x: number, y: number) => {
+    if (lift) return beginLift(key, pointerId, y);
     const el = listEl.current;
     if (!el || grab.current) return;
     const boxes = new Map<K, Box>();
@@ -332,6 +391,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       startWait(key, e, hold);
       return;
     }
+    if (lift && !e.isPrimary) return;
     e.preventDefault();
     begin(key, e.pointerId, e.clientX, e.clientY);
   };
@@ -343,7 +403,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
 
   const onPointerMove = (e: PointerEvent<HTMLElement>) => {
     const g = grab.current;
-    if (!g || e.pointerId !== g.pointerId) return;
+    if (!g || lifted.current || e.pointerId !== g.pointerId) return;
     g.toX = e.clientX;
     g.toY = e.clientY;
     follow(g);
@@ -351,7 +411,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
 
   const onPointerEnd = (e: PointerEvent<HTMLElement>) => {
     const g = grab.current;
-    if (!g || e.pointerId !== g.pointerId) return;
+    if (!g || lifted.current || e.pointerId !== g.pointerId) return;
     finish(true);
   };
 
@@ -432,11 +492,7 @@ export function useReorder<K extends string>({ keys, name, onMove, live = false,
       onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => onKeyDown(e, key),
       onBlur: (e: FocusEvent<HTMLButtonElement>) => onBlur(e, key)
     }),
-    status: (
-      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {message}
-      </span>
-    )
+    status: <Spoken ref={say} />
   };
 }
 

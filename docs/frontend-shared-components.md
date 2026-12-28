@@ -924,6 +924,12 @@ would follow a drag is swallowed. With `glide` the held tile follows the pointer
 release it slides from under the pointer into the place it shows (no slide with reduced motion). A sideways list
 (`axis: 'x'`) scrolls by itself while the pointer is at its edge.
 
+With `lift` (a group's text and voice channels) a vertical list's held row comes off the list and stays under the pointer;
+`infra/lift-row.ts` does the moving (frontend-infra.md). The rows are drawn in the new order only at the drop, in the
+same commit as the new order, so the old one is never seen. A drag that was stopped, or a list changed by somebody else
+in the middle of one, calls no `onMove`. After a drop, an order that comes back (a failed save) slides back. The keyboard
+way is the same as in every other list.
+
 `export function DragHandle`: The handle at a reorderable row's left end (reorder.mdc): `useReorder`'s `handle(key)`, spread on.
 
 ## `frontend/src/shared-components/SearchInput.tsx`

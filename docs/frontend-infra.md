@@ -496,6 +496,26 @@ messages of that newer sign-in wait for it. The same sign-in still valid: the lo
 cleared. The mark goes only once the clearing is done, and the clearing looks at the mark again right before it
 clears, so a slow tab never clears what was unlocked since. Without a mark nothing waits.
 
+## `lift-row.ts`
+
+Moves a held row of a vertical list under the pointer, for `useReorder` with `lift`. No React in it.
+
+`export function liftRow`: Starts the drag. Everything is measured once here: the rows, the list, and the nearest pane that
+scrolls. After that a pointer move only notes where the pointer is and asks for one frame. The frame writes the held row's
+transform, and the other rows' transforms only when the place changes, so a move reads no layout. At the pane's edges the
+frame goes on by itself and scrolls, faster nearer the edge, until the end of the list is in sight. `onEnd(true)` is a
+drop. `onEnd(false)` is a cancelled or lost pointer, a second finger, a hidden page, or a list or pane that changed its
+size, because then the measures are wrong. `stop` lets go of every listener, the frame and the size watcher, and says where
+each row is drawn and where it belongs.
+
+`export function placeOf`: The place of the held row: a neighbour is passed when the held row's edge passes its middle. The
+edge and not the held row's own middle, or a tall row could never pass a short last one.
+
+`export function landRows`: After the drop is drawn, slides each row from where it was to its place, and takes the styles away.
+
+`export function slideReordered`: The same for an order that came back after a drop. Where the rows were is counted from the
+old order and the heights of now, so nothing is measured ahead.
+
 ## `mic-level.ts`
 
 How loud the mic is, many times a second, for a bar that moves with the voice. An
