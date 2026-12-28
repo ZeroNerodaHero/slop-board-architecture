@@ -37,7 +37,7 @@ export function Emote({
       setSheet(null);
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e)) setSheet(null);
+      if (e.key === 'Escape' && !e.defaultPrevented && !shouldIgnore(e)) setSheet(null);
     };
     document.addEventListener('pointerdown', away, true);
     document.addEventListener('keydown', escape);

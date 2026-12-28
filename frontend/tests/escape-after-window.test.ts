@@ -6,7 +6,7 @@ import { leave, openPage, setStage, settle } from './fake-page.ts'
 await setStage([], '/')
 
 const { createElement, useLayoutEffect, useRef } = await import('react')
-const { useLooseEscape } = await import('../src/shared-components/useLooseEscape.ts')
+const { hearEscape, useLooseEscape } = await import('../src/shared-components/useLooseEscape.ts')
 const { useStackPlace } = await import('../src/shared-components/useStackedWindow.ts')
 
 class Spot {
@@ -46,8 +46,9 @@ const dialog = new Spot('dialog')
 const chat = new Spot('section')
 chat.held = [text]
 let modal = false
+let callSheet = false
 let closed = 0
-page.querySelector = (what) => (modal && what.includes('dialog:modal') ? dialog : null)
+page.querySelector = (what) => ((modal && what.includes('dialog:modal')) || (callSheet && what === '#voice-sheet') ? dialog : null)
 page.querySelectorAll = (what) => (modal && what.includes('dialog:modal') ? [dialog] : [])
 
 const Chat = () => {
@@ -58,6 +59,8 @@ const Chat = () => {
   return null
 }
 const Block = () => (useStackPlace('about-block', true), null)
+const Call = () => (useStackPlace('voice', true), null)
+const InCall = () => [createElement(Chat, { key: 1 }), createElement(Call, { key: 2 })]
 const Both = () => [createElement(Chat, { key: 1 }), createElement(Block, { key: 2 })]
 
 const key = (name: string) => void dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: name }))
@@ -71,6 +74,7 @@ const through = (to: unknown = picture) => {
 
 beforeEach(async () => {
   modal = false
+  callSheet = false
   closed = 0
   picture.open = false
   focusOn(text)
@@ -161,4 +165,30 @@ test('a window that lies over the chat closes before it', async () => {
   through()
   key('Escape')
   assert.equal(closed, 0)
+})
+
+test('a call window that escape never closes does not hold the chat, the one of a phone does', async () => {
+  leave()
+  await openPage('/', { '/': InCall })
+  callSheet = true
+  through()
+  key('Escape')
+  assert.equal(closed, 0)
+  callSheet = false
+  through()
+  key('Escape')
+  assert.equal(closed, 1)
+})
+
+test('a sheet leaves an escape alone that something else used', () => {
+  let heard = 0
+  const used = (e: Event) => e.preventDefault()
+  addEventListener('keydown', used)
+  const stop = hearEscape(() => false, () => void (heard += 1))
+  key('Escape')
+  assert.equal(heard, 0)
+  removeEventListener('keydown', used)
+  key('Escape')
+  assert.equal(heard, 1)
+  stop()
 })

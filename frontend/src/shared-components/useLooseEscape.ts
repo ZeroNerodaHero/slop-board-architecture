@@ -30,7 +30,9 @@ export const closesFirst = (id: StackId): boolean => {
 
 export const pageIsCovered = (): boolean => windowOpen() || drawerDrawn() || !!document.querySelector('dialog:modal');
 
-const isFront = (id: StackId): boolean => stackOrder().filter((other) => !DRAWERS.includes(other)).at(-1) === id;
+const stays = (id: StackId): boolean => DRAWERS.includes(id) || (id === 'voice' && !document.querySelector('#voice-sheet'));
+
+const isFront = (id: StackId): boolean => stackOrder().filter((other) => !stays(other)).at(-1) === id;
 
 const isUnder = (el: HTMLElement, id: StackId): boolean => el.style.zIndex !== '' && Number(el.style.zIndex) < stackZ(id);
 
@@ -43,13 +45,13 @@ const focusIsBehind = (el: HTMLElement | null): boolean => {
 
 const isGiven = (back: Element | null): boolean => !!back && back === document.activeElement && !back.matches(OPENED);
 
-export function hearEscape(held: () => boolean, onEscape: (e: KeyboardEvent) => void): () => void {
+export function hearEscape(held: () => boolean, onEscape: () => void): () => void {
   let mine = false;
   const look = () => {
     mine = !held();
   };
   const onKey = (e: KeyboardEvent) => {
-    if (mine && e.key === 'Escape' && !shouldIgnore(e)) onEscape(e);
+    if (mine && e.key === 'Escape' && !e.defaultPrevented && !shouldIgnore(e)) onEscape();
   };
   window.addEventListener('keydown', look, HELD);
   window.addEventListener('keydown', onKey);

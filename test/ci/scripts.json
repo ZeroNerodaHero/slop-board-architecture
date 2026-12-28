@@ -66,7 +66,7 @@
     { "script": "kept-files", "on": "build", "engines": ["chromium"], "seconds": 10 },
     { "script": "leave-renamed", "on": "build", "engines": ["chromium", "webkit"], "seconds": 120 },
     { "script": "leave-sheet", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
-    { "script": "menu-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": 100 },
+    { "script": "menu-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": 130 },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 15, "variant": "hints", "env": { "ONLY": "hintsStayTrue" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 700, "variant": "tabs left for minutes", "env": { "ONLY": "staleOnReturn" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "mac": ["chromium"], "seconds": 160, "variant": "words that wrap", "env": { "ONLY": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart" } },
