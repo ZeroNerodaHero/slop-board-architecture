@@ -310,11 +310,42 @@ const watchPaint = (page) =>
       })
   );
 
+const paintedTop = (page, id) =>
+  page.evaluate(
+    (id) =>
+      new Promise((done) => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const kick = document.createElement('div');
+        kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+        let deep = kick;
+        for (let i = 0; i < 120; i++) deep = deep.appendChild(document.createElement('div'));
+        deep.style.cssText = 'width:1px;height:1px';
+        document.body.appendChild(kick);
+        let top = null;
+        const first = new ResizeObserver(() => (deep.style.width = '2px'));
+        const last = new ResizeObserver(() => {
+          const row = list.querySelector(`[data-id="${id}"]`);
+          top = row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+        });
+        first.observe(kick);
+        last.observe(deep);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            first.disconnect();
+            last.disconnect();
+            kick.remove();
+            done(top);
+          })
+        );
+      }),
+    id
+  );
+
 async function readLine(page) {
   const { rows } = await look(page);
   const read = rows.find(({ top }) => top >= -EDGE_PX).id;
   const above = rows.slice(0, rows.findIndex(({ id }) => id === read)).slice(-3).map(({ id }) => id);
-  return { read, above, at: await topOf(page, read) };
+  return { read, above, at: await paintedTop(page, read) };
 }
 
 const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
@@ -346,14 +377,21 @@ async function lands(page, read, steps, rest = 30, end = rest, grows = 0) {
       deep.style.cssText = 'width:1px;height:1px';
       document.body.appendChild(kick);
       let wide = false;
+      let turn = 0;
+      let told = 0;
       const first = new ResizeObserver(() => (deep.style.width = wide ? '2px' : '1px'));
-      const last = new ResizeObserver(() => tops.push(row() ? row().getBoundingClientRect().top - list.getBoundingClientRect().top : null));
+      const last = new ResizeObserver(() => {
+        if (told === turn) tops.pop();
+        told = turn;
+        tops.push(row() ? row().getBoundingClientRect().top - list.getBoundingClientRect().top : null);
+      });
       first.observe(kick);
       last.observe(deep);
       const frames = async (count) => {
         for (let i = 0; i < count; i++)
           await new Promise((done) =>
             requestAnimationFrame(() => {
+              turn += 1;
               kick.style.width = (wide = !wide) ? '2px' : '1px';
               done();
             })
@@ -412,6 +450,60 @@ async function clearOfTheEdge(page) {
   throw new Error('a line still starts at the top edge');
 }
 
+async function waitsForOlder(page, net, top = OLDER_AT_PX) {
+  let open;
+  net.gate = new Promise((done) => (open = done));
+  const asked = net.older.length;
+  expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
+  await settled(page);
+  const { first } = await heldBy(page);
+  await wheel(page, top + 12 - (await look(page)).top);
+  await settled(page);
+  const now = await look(page);
+  expect(now.top > top && now.top < top + 40 && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+  return { open, first };
+}
+
+async function twoOlderPages({ page, net }, frames, top) {
+  const { open, first } = await waitsForOlder(page, net, top);
+  const { read, at } = await lineInView(page);
+  const second = run(numberOf(first) - PAGE * 2, PAGE);
+  await page.exposeFunction('landsToo', async () => {
+    await page.evaluate(
+      async ([name, second, frames]) => {
+        const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+        const { store } = await import('/src/infra/store.ts');
+        const land = (left) => (left ? requestAnimationFrame(() => land(left - 1)) : room.putAbove(second));
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const rows = list.querySelector('[data-testid="virtuoso-item-list"]');
+        const firstDrawn = () => rows.firstElementChild.dataset.index;
+        const landOnceDrawn = () => {
+          const was = firstDrawn();
+          list.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+          const drawn = new MutationObserver(() => {
+            if (!rows.style.transform || firstDrawn() === was) return;
+            drawn.disconnect();
+            land(0);
+          });
+          drawn.observe(rows, { attributes: true, attributeFilter: ['style'] });
+        };
+        const stop = store.sub(room.linesAtom, () => {
+          stop();
+          if (frames) land(frames);
+          else landOnceDrawn();
+        });
+      },
+      [NAME, second, frames]
+    );
+    open();
+    return olderThan(page, second[1].id);
+  });
+  const { tops } = await lands(page, read, [[{ type: 'none' }]], 30, 60);
+  net.gate = null;
+  expect((await heldBy(page)).first === second[0].id, 'the second older page did not arrive');
+  return stood(mostMoved(tops, at));
+}
+
 async function landsInTurn(page, change) {
   await wheelUntil(page, atLine(page, 150));
   await settled(page);
@@ -419,7 +511,7 @@ async function landsInTurn(page, change) {
   let most = 0;
   for (const rest of [1, 2])
     for (const on of [true, false]) {
-      const at = await topOf(page, read);
+      const at = await paintedTop(page, read);
       const { tops, heights } = await lands(page, read, above.map((id, n) => [change(id, on, n)]), rest, rest, on ? 1 : -1);
       expect(on ? heights.at(-1) - heights[0] > 15 : heights[0] - heights.at(-1) > 15, `the line above is ${heights.join(', then ')}px tall`);
       expect(tops.length > 30, `only ${tops.length} frames were seen`);
@@ -434,7 +526,7 @@ const gone = (ids) => ids.map((id) => ({ type: 'delete', id }));
 async function lineInView(page) {
   const { rows } = await look(page);
   const read = rows.filter(({ top }) => top >= EDGE_PX)[1].id;
-  return { read, above: rows.filter(({ bottom }) => bottom <= 0).map(({ id }) => id), at: await topOf(page, read) };
+  return { read, above: rows.filter(({ bottom }) => bottom <= 0).map(({ id }) => id), at: await paintedTop(page, read) };
 }
 
 async function atRest(page) {
@@ -444,7 +536,7 @@ async function atRest(page) {
 }
 
 async function linesGo(page, read, steps, rest = 30) {
-  const at = await topOf(page, read);
+  const at = await paintedTop(page, read);
   const ids = steps.flat().flatMap(({ type, id }) => (type === 'delete' ? [id] : []));
   page.loses(ids);
   const { tops } = await lands(page, read, steps, rest, 30);
@@ -752,7 +844,7 @@ const CASES = {
     const id = above.at(-1);
     await lands(page, read, [[reacts(id, KINDS[0], true)]]);
     await page.waitForTimeout(200);
-    const from = await topOf(page, read);
+    const from = await paintedTop(page, read);
     const { tops, heights } = await lands(page, read, [true, false].flatMap((on) => KINDS.slice(1).map((kind) => [reacts(id, kind, on)])), 12);
     const talls = [...new Set(heights)];
     expect(talls.length > 1, `the line above stayed ${talls[0]}px tall`);
@@ -767,7 +859,7 @@ const CASES = {
     const { read, above } = await readLine(page);
     let most = 0;
     for (const on of [true, false]) {
-      const at = await topOf(page, read);
+      const at = await paintedTop(page, read);
       const { tops, heights } = await lands(page, read, [[reacts(above.at(-1), KINDS[0], on), { type: 'busy', ms: BUSY_MS }]], 30, 30, on ? 1 : -1);
       expect(Math.abs(heights.at(-1) - heights[0]) > 15, `the line above is ${heights.join(', then ')}px tall`);
       most = Math.max(most, mostMoved(tops, at));
@@ -1039,16 +1131,7 @@ const LONG = {
     return stood(most);
   },
   'an older page that lands with no new line drawn above does not move the line being read': async ({ page, net }) => {
-    let open;
-    net.gate = new Promise((done) => (open = done));
-    const asked = net.older.length;
-    expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
-    await settled(page);
-    const { first } = await heldBy(page);
-    await wheel(page, OLDER_AT_PX + 12 - (await look(page)).top);
-    await settled(page);
-    const now = await look(page);
-    expect(now.top > OLDER_AT_PX && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
+    const { open, first } = await waitsForOlder(page, net);
     const { read, at } = await lineInView(page);
     await page.exposeFunction('landsToo', () => {
       open();
@@ -1059,6 +1142,10 @@ const LONG = {
     expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
     return stood(mostMoved(tops, at));
   },
+  'two older pages that land in one frame with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 1),
+  'two older pages that land a frame apart with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 2),
+  'an older page that lands once the one before it is drawn, just after a wheel near the top, does not move the line being read': (all) => twoOlderPages(all, 0, 60),
+  'an older page that lands once the one before it is there, just after a wheel with no new line drawn above, does not move the line being read': (all) => twoOlderPages(all, 0),
   'the line being read stays put': async ({ page, net }) => {
     const moved = [];
     for (const dy of [-200, -1500, -200]) moved.push(await readsOn(page, net, dy));

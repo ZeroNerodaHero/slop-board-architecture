@@ -760,6 +760,7 @@ const ChatLog = memo(function ChatLog({
   const resized = useRef<Resized | null>(null);
   const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
   const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
+  const unpaid = useRef(0);
   const lastTop = useRef(0);
   const justJoined = useRef(false);
   const snapFrame = useRef(0);
@@ -1299,6 +1300,8 @@ const ChatLog = memo(function ChatLog({
   }, [lines, holdResized]);
 
   useLayoutEffect(() => {
+    const owed = unpaid.current;
+    unpaid.current = 0;
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
@@ -1308,13 +1311,15 @@ const ChatLog = memo(function ChatLog({
     if (!row) return;
     const shown = () => row.getBoundingClientRect().top;
     const at = () => shown() - liftOf(list);
-    let was = at();
-    let last = was;
+    let was = at() - owed;
+    let last = was + owed;
+    let owes = owed;
     let top = el.scrollTop;
     const margin = () => parseFloat(list.style.marginTop) || 0;
     const spaceAbove = () => (parseFloat(list.style.paddingTop) || 0) + margin();
     let above = spaceAbove();
     const before = margin();
+    const tall = el.scrollHeight;
     const head = list.firstElementChild;
     const numberOf = (one: Element | null) => one?.getAttribute('data-index');
     const number = numberOf(head);
@@ -1329,24 +1334,44 @@ const ChatLog = memo(function ChatLog({
       top = el.scrollTop;
       above = space;
     };
+    const early = (added: number) => {
+      if (!row.isConnected || (landed() && handOn(el))) return null;
+      const byHand = handOn(el) ? el.scrollTop - top - (spaceAbove() - above) : 0;
+      const by = at() - was + byHand;
+      const grew = Math.abs(by - owed);
+      return grew <= 0.5 || grew < added / 2 ? by : null;
+    };
     let frame = 0;
+    let held = false;
     let put = false;
     const seen = new ResizeObserver(() => {
       if (!landed()) {
-        const early = row.isConnected ? at() - was : 0;
-        const holds = Math.abs(early) > 0.5 && Math.abs(early) < (margin() - before) / 2;
-        list.style.transform = holds ? `translateY(${-early}px)` : '';
+        owes = early(margin() - before) ?? 0;
+        list.style.transform = Math.abs(owes) > 0.5 ? `translateY(${-owes}px)` : '';
         return;
       }
       drawn.disconnect();
       seen.disconnect();
       cancelAnimationFrame(frame);
       const slip = row.isConnected ? at() - was : 0;
+      owes = slip;
+      held = true;
       list.style.transform = `translateY(${-slip}px)`;
-      frame = requestAnimationFrame(() => {
+      const pay = () => {
+        const drop = following.current || aim.current || landing.current;
+        if (!drop && margin()) {
+          frame = requestAnimationFrame(pay);
+          return;
+        }
         list.style.transform = '';
+        owes = 0;
+        if (!drop) correct(el, slip);
+      };
+      frame = requestAnimationFrame(() => {
         put = true;
-        if (!parseFloat(list.style.marginTop) && Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) correct(el, slip);
+        if (Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) return pay();
+        list.style.transform = '';
+        owes = 0;
       });
     });
     seen.observe(list);
@@ -1361,6 +1386,7 @@ const ChatLog = memo(function ChatLog({
       frame = requestAnimationFrame(() => {
         if (left > 0) return giveUp(left - 1);
         put = true;
+        owes = 0;
         drawn.disconnect();
         seen.disconnect();
         list.style.transform = '';
@@ -1384,7 +1410,9 @@ const ChatLog = memo(function ChatLog({
     const own = { off, stop };
     unshift.current = own;
     return () => {
-      if (unshift.current === own) stop();
+      if (unshift.current !== own) return;
+      unpaid.current = held ? owes : put ? 0 : (early(el.scrollHeight - tall) ?? owes);
+      stop();
     };
   }, [pre, holdResized]);
 
