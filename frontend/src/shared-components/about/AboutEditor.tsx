@@ -1959,7 +1959,7 @@ export function AboutEditor({
   );
   const barEnd = compact ? (
     <>
-      <span id="about-draft" role="status" className="sr-only">
+      <span id="about-draft" role="status" className="sr-only" aria-live={sheetSays ? 'off' : undefined}>
         {long ? longLabel : sayNow}
       </span>
       {doneButton}

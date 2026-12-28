@@ -1692,6 +1692,76 @@ const leftWithTwo = async (at) => {
   await wait(400);
   same(await stateOf(at, both, SEARCH), 'newer: gone, status: gone, cursor: not typing', 'the notices after the second enter');
 };
+const listens = ({ tab }) =>
+  tab.evaluate(() => {
+    const words = () => new Map([...document.querySelectorAll('[role=alert], [role=status], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off').map((el) => [el, el.textContent.replace(/\s+/g, ' ').trim()]));
+    window.told = [];
+    let was = words();
+    new MutationObserver(() => {
+      const now = words();
+      for (const [el, says] of now) if (says && was.get(el) !== says) window.told.push(`${el.id}, ${el.getAttribute('role') === 'alert' ? 'alert' : 'polite'}: ${says}`);
+      was = now;
+    }).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+  });
+const toldSince = ({ tab }) => tab.evaluate(() => window.told.splice(0));
+const SAYS = {
+  bio: 'not saved down for a moment',
+  presence: 'not saved down for a moment',
+  avatar: 'not saved down for a moment',
+  links: 'not saved down for a moment',
+  rename: 'down for a moment',
+  confirm: 'down for a moment',
+  reason: 'not published down for a moment',
+  newer: 'newer draft saved elsewhere undo brings yours back',
+  preset: 'preset not saved',
+  status: 'not saved down for a moment'
+};
+const came = (what) => `${LANDS[what].id}-said, alert: ${SAYS[what]}`;
+const again = (what) => `${LANDS[what].id}-again, polite: ${SAYS[what]}`;
+const NEWS = { reason: ['about-draft, polite: draft'] };
+const heardInTurn = (field, whats) => async (at) => {
+  const { sel, open } = FIELDS[field];
+  const { tab } = at;
+  const land = {};
+  for (const what of [...SETS_OFF, 'avatar', 'rename', 'confirm'].filter((one) => whats.includes(one))) land[what] = await LANDS[what].lands(at);
+  await open(at);
+  await tab.locator(sel).first().click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await listens(at);
+  for (const what of whats) {
+    setTimeout(land[what], 60);
+    await tab.keyboard.type('we go', DELAY);
+    await tab.locator(`#${LANDS[what].id}`).waitFor({ timeout: 3000 });
+    await wait(400);
+    same(await toldSince(at), [came(what)], `what is told when ${what} comes`);
+  }
+  await wait(800);
+  for (let front = whats.length - 1; front >= 0; front -= 1) {
+    await tab.keyboard.press('Escape');
+    await tab.locator(`#${LANDS[whats[front]].id}`).waitFor({ state: 'detached', timeout: 3000 });
+    await wait(1100);
+    same([await toldSince(at), `#${await focus(at)}`], [front ? [again(whats[front - 1])] : (NEWS[whats[0]] ?? []), sel], `what is told once ${whats[front]} is closed, and the cursor`);
+  }
+};
+const heardByFocus = (what) => async (at) => {
+  const land = await LANDS[what].lands(at);
+  await listens(at);
+  land();
+  await until(async () => (await focus(at)) === `${LANDS[what].id}-ok`, 'the notice has the focus');
+  await wait(400);
+  same(await toldSince(at), [], 'what is told beside the focus');
+};
+const cropHeard = async (at) => {
+  const { tab } = at;
+  at.land = await asksCrop(at);
+  await listens(at);
+  await typesOver(at, HREF);
+  same([await toldSince(at), `#${await focus(at)}`], [['crop-said, polite: this picture is waiting'], HREF], 'what is told while the crop window waits, and the cursor');
+  await cropFocus(at);
+  await wait(300);
+  same(await toldSince(at), [], 'what is told once the crop window has the focus');
+};
 const NAMES = { newer: 'a newer draft', unsent: 'a refused publish', reason: 'the reason of a refused publish', preset: 'a refused preset', unlock: 'the unlock sheet', bio: 'a refused bio', presence: 'a refused presence', links: 'refused links', status: 'a refused status', left: 'a bio refused after settings is closed', follow: 'a refused unfollow' };
 const PLACES = { search: 'the friends search', window: 'the settings window', chat: 'a private chat', text: 'a block', name: 'the name in settings' };
 const TOGETHER = [
@@ -1920,6 +1990,15 @@ const CASES = {
   'a status picked on the profile, settings opened on another tab, then on the profile one: only settings tells it': pickedOnPage('presence-note-dialog', openSecurity, backToProfile),
   'a status picked on the profile, settings opened on another tab before the answer: told once': pickedOnPage('profile-status-error', openSecurity),
   'a status picked on the profile, settings opened and closed before the answer: told once': pickedOnPage('profile-status-error', openProfile, shutsSettings),
+  'typing in the name, a refused bio is told to a screen reader once': heardInTurn('name', ['bio']),
+  'typing in the name in settings, a refused picture is told to a screen reader once': heardInTurn('name', ['avatar']),
+  'typing in the name in settings, a refused rename is told to a screen reader once': heardInTurn('name', ['rename']),
+  'typing in the name, a refused presence, refused links and a refused bio: each is told to a screen reader once, and again when it is uncovered': heardInTurn('name', ['presence', 'links', 'bio']),
+  'typing the password of a rename, its refusal is told to a screen reader once': heardInTurn('password', ['confirm']),
+  'nobody types in settings, a refused presence is told to a screen reader by the focus alone': heardByFocus('presence'),
+  'typing in a private chat, a newer draft, a refused preset and a refused status: each is told to a screen reader once, and again when it is uncovered': heardInTurn('chat', ['newer', 'preset', 'status']),
+  'phone only: typing in a private chat, the reason of a refused publish is told to a screen reader once': heardInTurn('chat', ['reason']),
+  'typing in the link of a picture, a crop window that waits is told to a screen reader once': cropHeard,
   'typing in the link of a picture, its crop window comes': cropOver('link'),
   'typing in another block, the crop window of a picture comes': cropOver('text'),
   'nobody types, a crop window comes': cropAtRest,

@@ -589,7 +589,7 @@ export function ProfileTab() {
           )}
         </div>
         <StatusBubble bio={bio} canEdit={canEdit} />
-        <p id="profile-bio-status" aria-live="polite" className="sr-only">
+        <p id="profile-bio-status" className="sr-only">
           {bioStatus}
         </p>
       </section>

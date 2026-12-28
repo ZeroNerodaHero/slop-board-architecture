@@ -303,6 +303,7 @@ const many = (names: string[], at: El = field()) => {
   page.activeElement = at;
   const lies = new Map<string, () => void>();
   const went: string[] = [];
+  const again: string[] = [];
   const modals = new Map<string, { isConnected: boolean }>();
   const lose = (name: string) => void (modals.get(name)!.isConnected = false);
   const leaves = (name: string) => {
@@ -326,7 +327,7 @@ const many = (names: string[], at: El = field()) => {
       went.push(`${name} closed`);
       leaves(name);
     };
-    lies.set(name, standBeside(one as unknown as HTMLElement, { front, close }));
+    lies.set(name, standBeside(one as unknown as HTMLElement, { front, close, again: () => void again.push(name) }));
   };
   names.forEach(stands);
   stop = () => [...lies.keys()].forEach(leaves);
@@ -334,7 +335,7 @@ const many = (names: string[], at: El = field()) => {
     page.activeElement = back;
     leaves(name);
   };
-  return { went, closeModal, lose };
+  return { went, again, closeModal, lose };
 };
 
 for (const names of [['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']])
@@ -366,6 +367,61 @@ test('of three notices an escape right behind a letter gives only the one in fro
     pass(200);
     assert.deepEqual(went, wanted);
   }
+});
+
+test('each notice that comes out from under a closed one is told again once, and no other', () => {
+  const { again } = many(['a', 'b', 'c']);
+  pass(REST_MS * 2);
+  assert.deepEqual(again, []);
+  for (const told of [['b'], ['b', 'a'], ['b', 'a']]) {
+    key('Escape');
+    pass(REST_MS * 2);
+    page.dispatchEvent(new Event('focusin'));
+    pass(200);
+    assert.deepEqual(again, told);
+  }
+});
+
+test('a notice under one that takes the focus is told again only when that one is closed', () => {
+  const { went, again, closeModal } = many(['a', 'b']);
+  key('Escape');
+  pass(REST_MS * 2);
+  assert.deepEqual([went, again], [['b front'], []]);
+  closeModal('b');
+  pass(200);
+  assert.deepEqual([went, again], [['b front'], ['a']]);
+});
+
+test('a notice that takes the focus itself, moves along or was never covered is not told again', () => {
+  const left = many(['a', 'b']);
+  key('Escape');
+  left.closeModal('b', body);
+  pass(200);
+  assert.deepEqual([left.went, left.again], [['b front', 'a front'], []]);
+  stop();
+  const behind = many(['a', 'b']);
+  behind.closeModal('a');
+  pass(200);
+  assert.deepEqual(behind.again, []);
+  stop();
+  const along = many(['a', 'b']);
+  page.activeElement = field().in(new Modal().in(body));
+  page.dispatchEvent(new Event('focusin'));
+  pass(200);
+  assert.deepEqual([along.went, along.again], [['a front', 'b front'], []]);
+});
+
+test('a notice that is covered again before its turn is told only once nothing is over it', () => {
+  const { again, closeModal } = many(['a', 'b']);
+  key('Escape');
+  const over = new El().in(body);
+  const leave = standBeside(over as unknown as HTMLElement, { front: () => undefined, close: () => undefined });
+  closeModal('b');
+  pass(200);
+  assert.deepEqual(again, []);
+  leave();
+  pass(200);
+  assert.deepEqual(again, ['a']);
 });
 
 test('a notice that was covered is not closed by an escape before anybody can have read it', () => {

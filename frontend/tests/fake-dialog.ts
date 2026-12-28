@@ -47,6 +47,9 @@ export class Box {
     const key = Object.keys(this).find((name) => name.startsWith('__reactProps'));
     return (this as unknown as Record<string, Props>)[key ?? ''] ?? {};
   }
+  get parentElement() {
+    return this.parent;
+  }
   addEventListener = nothing;
   removeEventListener = nothing;
   setAttribute = (name: string) => void (name === 'open' && (this.open = true));

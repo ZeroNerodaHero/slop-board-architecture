@@ -3,18 +3,29 @@ import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } fro
 import { comesBeside, type Late } from '@/infra/late-notice';
 import { canStandBeside, noticeHost, standBeside, takesFront } from '@/infra/notice-focus';
 
-export function useNoticePlace(late?: Late, always = false) {
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [place, setPlace] = useState<{ host: Element | null; beside: boolean }>({ host: null, beside: always });
-  useLayoutEffect(() => {
-    const beside = always || (late !== undefined && comesBeside(anchor.current, late));
-    setPlace({ host: beside ? noticeHost() : (anchor.current?.ownerDocument.body ?? null), beside });
-  }, [always]);
-  return { anchor, ...place, move: () => setPlace({ host: noticeHost(), beside: true }) };
+export interface Move {
+  go: () => void;
+  made: boolean;
 }
 
+export function useNoticePlace(late?: Late, always = false) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [place, setPlace] = useState({ host: null as Element | null, beside: always, moved: false });
+  useLayoutEffect(() => {
+    const beside = always || (late !== undefined && comesBeside(anchor.current, late));
+    setPlace({ host: beside ? noticeHost() : (anchor.current?.ownerDocument.body ?? null), beside, moved: false });
+  }, [always]);
+  const { host, beside, moved } = place;
+  const move: Move = { go: () => setPlace({ host: noticeHost(), beside: true, moved: true }), made: moved };
+  return { anchor, host, beside, move };
+}
+
+export type Told = 'came' | number | null;
+
+export const toldAgain = (told: Told): Told => (typeof told === 'number' ? told + 1 : 1);
+
 interface Beside {
-  move: () => void;
+  move: Move;
   focus: (dialog: HTMLDialogElement) => void;
   close: () => void;
 }
@@ -22,7 +33,7 @@ interface Beside {
 export function useBeside({ move, focus, close }: Beside) {
   const room = useRef<HTMLDivElement | null>(null);
   const stop = useRef<(() => void) | null>(null);
-  const [unfocused, setUnfocused] = useState(false);
+  const [told, setTold] = useState<Told>(null);
   const closeNow = useRef(close);
   useLayoutEffect(() => {
     closeNow.current = close;
@@ -43,33 +54,43 @@ export function useBeside({ move, focus, close }: Beside) {
     };
     if (!canStandBeside(at)) return front();
     dialog.setAttribute('open', '');
-    setUnfocused(true);
+    if (!move.made) setTold('came');
     stop.current = standBeside(at, {
       close: () => closeNow.current(),
+      again: () => setTold(toldAgain),
       front: () => {
-        if (at.parentElement !== noticeHost()) return move();
+        if (at.parentElement !== noticeHost()) return move.go();
         leave();
         const turnedTo = dialog.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
         dialog.removeAttribute('open');
-        setUnfocused(false);
+        setTold(null);
         front();
         turnedTo?.focus();
       }
     });
   };
-  return { room, unfocused, show, leave };
+  return { room, told, show, leave };
+}
+
+export function Again({ id, told, children }: { id: string; told: Told; children: ReactNode }) {
+  return (
+    <p id={id} role="status" className="sr-only">
+      {typeof told === 'number' && <span key={told}>{children}</span>}
+    </p>
+  );
 }
 
 interface NoticeRoomProps {
   id: string;
   room: RefObject<HTMLDivElement | null>;
+  told: Told;
   said: ReactNode;
   onDown: () => void;
   onPress: () => void;
   children: ReactNode;
 }
 
-export function NoticeRoom({ id, room, said, onDown, onPress, children }: NoticeRoomProps) {
+export function NoticeRoom({ id, room, told, said, onDown, onPress, children }: NoticeRoomProps) {
   return (
     <div
       ref={room}
@@ -84,8 +105,11 @@ export function NoticeRoom({ id, room, said, onDown, onPress, children }: Notice
     >
       {children}
       <p id={`${id}-said`} role="alert" className="sr-only">
-        {said}
+        {told === 'came' && said}
       </p>
+      <Again id={`${id}-again`} told={told}>
+        {said}
+      </Again>
     </div>
   );
 }
