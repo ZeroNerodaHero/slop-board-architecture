@@ -53,7 +53,7 @@ export function runTool(tool: Exclude<Tool, 'link'>) {
   document.execCommand(COMMAND[tool]);
 }
 
-const SIZED = 'span[data-size]';
+export const SIZED = 'span[data-size]';
 const DRAWN_SIZE = `${SIZED},[style*="font-size"]`;
 const INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'A', 'SPAN', 'FONT']);
 

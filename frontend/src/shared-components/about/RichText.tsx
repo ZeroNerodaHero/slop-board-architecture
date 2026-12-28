@@ -21,12 +21,15 @@ import {
   caretIntoLine,
   caretPastBreak,
   caretPastRedo,
+  dropsLink,
   enterAtLink,
   firmSpace,
   followLines,
   followSpace,
+  freeSpace,
   GAP,
   gapAt,
+  holdSpace,
   keepInText,
   keepLook,
   keepSpaces,
@@ -185,15 +188,34 @@ function takeBack(root: HTMLElement, html: string, further: boolean) {
   restore();
 }
 
-function gapOf(root: HTMLElement, at: Parameters<typeof gapAt>[1], lost: Lost): Parameters<typeof fitGap>[1] {
-  const { copy, line } = gapAt(root, at);
-  const [before = '', after = ''] = copy.innerHTML.split(`<!--${GAP}-->`);
-  const [open = '', close = ''] = line.innerHTML.split(`<!--${GAP}-->`);
-  const space = pickOver(root, at, lost)?.spaced && !/^(?:<[^>]*>)* /.test(after) ? ' ' : '';
-  return { before, line: close + open, after: space + after };
+const sidesOf = (box: HTMLElement) => {
+  const [before = '', after = ''] = box.innerHTML.split(`<!--${GAP}-->`);
+  return { before, after };
+};
+
+function gapOf(root: HTMLElement, at: Parameters<typeof gapAt>[1], lost: Lost, text = ''): Parameters<typeof fitGap>[1] {
+  const { copy, line, rows } = gapAt(root, at, text, !inChromium());
+  const { before, after } = sidesOf(copy);
+  const { before: open, after: close } = sidesOf(line);
+  const spaced = pickOver(root, at, lost)?.spaced;
+  const withSpace = (html: string) => (spaced && !/^(?:<[^>]*>)* /.test(html) ? ` ${html}` : html);
+  const gap = { before, line: close + open, after: withSpace(after) };
+  if (!rows) return gap;
+  const next = sidesOf(rows.line);
+  const left = sidesOf(rows.from).after.length + `</${rows.from.tagName}>`.length;
+  const last = withSpace(sidesOf(rows.row).after) + after.slice(left);
+  const sizes = next.before.split('data-size=').length - 1;
+  const sized = rows.named && sizes ? Math.floor((SPANS_MAX - sizedCount(copy)) / sizes) : Infinity;
+  return { ...gap, rows: { first: close + next.before, line: next.after + next.before, last, words: rows.words, sized } };
 }
 
 const fitText = (root: HTMLElement, at: Parameters<typeof gapAt>[1], text: string, lost: Lost) => fitGap(text, gapOf(root, at, lost));
+
+function fitPaste(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: string, lost: Lost, max: number): string {
+  const cut = fitGap(text, gapOf(root, at, lost, text), max);
+  const fits = dropsLink(text) === dropsLink(cut) ? cut : fitGap(cut, gapOf(root, at, lost, cut), max);
+  return fits !== text && fits.includes('\n') ? fits.trimEnd() : fits;
+}
 
 function cutCommit(root: HTMLElement, text: string, lost: Lost) {
   const at = caretText();
@@ -331,6 +353,16 @@ function pickSpots(root: HTMLElement, from: Place, to: Place) {
 }
 
 type Over = Parameters<typeof pickOver>[1];
+
+function pickAgain(root: HTMLElement, spot: Over): () => void {
+  const { startContainer, startOffset, endContainer, endOffset } = spot;
+  const [from, to] = [spotOf(root, startContainer, startOffset), spotOf(root, endContainer, endOffset)];
+  const stands = (node: Node, offset: number, place: Place) => root.contains(node) && offset <= (node instanceof Text ? node.length : node.childNodes.length) && `${spotOf(root, node, offset)}` === `${place}`;
+  return () => {
+    if (stands(startContainer, startOffset, from) && stands(endContainer, endOffset, to)) window.getSelection()?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+    else pickSpots(root, from, to);
+  };
+}
 
 function writeOver(
   root: HTMLElement,
@@ -598,6 +630,7 @@ export function RichText({
   const first = useRef('');
   const start = useRef({ was: 0, step: 0 });
   const inserting = useRef(false);
+  const refusedAt = useRef(0);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [pastes] = useState(pastedSizes);
@@ -628,6 +661,7 @@ export function RichText({
     let html = read ?? el.innerHTML;
     let next = htmlToMarkdown(html);
     const refused = tooLong(next);
+    refusedAt.current = refused ? next.length : 0;
     if (composing.current) {
       if (refused) return;
     } else {
@@ -693,7 +727,7 @@ export function RichText({
     dropHeads(added);
     return true;
   };
-  const insert = (text: string, later = false, heads?: ReadonlySet<Element>): boolean => {
+  const insert = (text: string, later = false, heads?: ReadonlySet<Element>, held = false): boolean => {
     const nested = inserting.current;
     let fits = true;
     inserting.current = true;
@@ -701,11 +735,41 @@ export function RichText({
       document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
+      if (ref.current && held) freeSpace(ref.current);
+      if (ref.current && text.endsWith('\n')) noteSpace(ref.current, lost.current, false);
       if (ref.current) keepSizes(ref.current, { pasted: true });
       if (ref.current && heads) fits = plainHeads(ref.current, heads);
       emit(later, false, 'words', ref.current && !nested ? noteStep(ref.current) : undefined);
     }
     return fits;
+  };
+  const putPaste = (el: HTMLElement, spot: Range, pasted: string, max = MD_MAX, tries = 4): [string, boolean] => {
+    const heads = new Set(headsIn(el));
+    const words = fitPaste(el, spot, pasted, lost.current, max);
+    const picked = words && !spot.collapsed ? pickOver(el, spot, lost.current) : null;
+    const apart = words.includes('\n');
+    if (picked?.spaced && !apart) {
+      whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, words));
+      return [words, true];
+    }
+    const pickBack = pickAgain(el, spot);
+    const noted = picks.current.length;
+    const spaces = [...lost.current].map(([line, space]) => [line, { ...space }] as const);
+    kept.current = spot.collapsed && !apart ? null : keptSpace(el, spot, lost.current, apart);
+    const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
+    const fits = insert(spaced ? `${words} ` : words, false, heads, apart && !spaced && holdSpace(el, spot, words, firm.current));
+    if (words && refusedAt.current && tries > 1) {
+      const less = Math.floor((max * MD_MAX) / refusedAt.current);
+      picks.current.splice(noted);
+      lost.current = new Map(spaces);
+      pickBack();
+      const again = spotIn(el);
+      if (again) return putPaste(el, again, pasted, less, tries - 1);
+    }
+    const at = spaced ? spotIn(el) : null;
+    const line = at && lineAt(el, at.startContainer);
+    if (line) placeCaret(line, lineSpot(line, at) - 1);
+    return [words, fits];
   };
   const finishStep = () => {
     const el = ref.current;
@@ -833,7 +897,7 @@ export function RichText({
         oneStep(picks.current, noted);
         return;
       }
-      const cut = fitText(el, spot, data, lost.current);
+      const cut = inserting.current ? data : fitText(el, spot, data, lost.current);
       if (over && cut && e.inputType === 'insertParagraph' && whole(() => keepBreak(el, picks.current, over))) return e.preventDefault();
       const link = over && cut && e.inputType === 'insertParagraph' && (inChromium() || spotIn(el)?.collapsed) ? markedLink(el) : null;
       if (link) {
@@ -1040,22 +1104,8 @@ export function RichText({
           if (html && kit === 'full')
             document.execCommand('insertHTML', false, markdownToHtml(fitInsert(htmlToMarkdown(el.innerHTML), 0, 0, htmlToMarkdown(html), MD_MAX)));
           else {
-            const heads = new Set(headsIn(el));
             const pasted = text.replace(/\r\n?/g, '\n');
-            const words = fitText(el, spot, pasted, lost.current);
-            const picked = words && !spot.collapsed ? pickOver(el, spot, lost.current) : null;
-            const apart = words.includes('\n');
-            let fits = true;
-            if (picked?.spaced && !apart) {
-              whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, words));
-            } else {
-              kept.current = spot.collapsed ? null : keptSpace(el, spot, lost.current, apart);
-              const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
-              fits = insert(spaced ? `${words} ` : words, false, heads);
-              const at = spaced ? spotIn(el) : null;
-              const line = at && lineAt(el, at.startContainer);
-              if (line) placeCaret(line, lineSpot(line, at) - 1);
-            }
+            const [words, fits] = putPaste(el, spot, pasted);
             if (leavesOut(pasted, words)) tellFull('words', true);
             else if (!fits && !told.current) tellFull('look');
             if (text && KIT_KEYS[kit].includes(text) && markTyped(el)) emit();

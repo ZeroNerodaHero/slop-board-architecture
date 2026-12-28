@@ -3199,6 +3199,68 @@ CASES.push([
   }
 ]);
 
+const LINES_IN = [
+  ['behind the marked word', 7, 0, 'a\nb', [], 'we lovea|b summer', (m, link) => (link ? `we ${m('love')}a\n\nb summer` : `we ${m('lovea')}\n\nb summer`)],
+  ['behind the marked word, a break first', 7, 0, '\nand', [], 'we love|and summer', (m) => `we ${m('love')}\n\nand summer`],
+  ['behind the marked word, joined with Backspace', 7, 0, 'a\nb', ['ArrowLeft', 'Backspace'], 'we loveab summer', (m, link) => (link ? `we ${m('love')}ab summer` : `we ${m('lovea')}b summer`)],
+  ['behind the marked word, joined with a picked break', 7, 0, 'a\nb', ['ArrowLeft', BREAK_BACK, 'Backspace'], 'we loveab summer', (m, link) => (link ? `we ${m('love')}ab summer` : `we ${m('lovea')}b summer`)],
+  ['behind the marked word, undone', 7, 0, 'a\nb', [UNDO], 'we love summer', (m) => `we ${m('love')} summer`],
+  ['behind the marked word, undone and redone', 7, 0, 'a\nb', [UNDO, REDO], 'we lovea|b summer', (m, link) => (link ? `we ${m('love')}a\n\nb summer` : `we ${m('lovea')}\n\nb summer`)],
+  ['over the marked word', 3, 4, 'a\nb', [], 'we a|b summer', (m) => `we ${m('a')}\n\nb summer`],
+  ['over the word in front', 0, 2, 'a\nb', [], 'a|b love summer', (m) => `a\n\nb ${m('love')} summer`],
+  ['in front of its space', 2, 0, 'a\nb', [], 'wea|b love summer', (m) => `wea\n\nb ${m('love')} summer`]
+];
+const fromStart = async (page, right, picked) => {
+  await page.locator(INK).click();
+  await pressAll(page, [...Array(40).fill('ArrowLeft'), ...Array(right).fill('ArrowRight'), ...Array(picked).fill('Shift+ArrowRight')]);
+};
+for (const phone of [false, true])
+  for (const [what, right, picked, words, keys, box, want] of LINES_IN)
+    for (const mark of phone || keys.length > 1 ? GAP_MARKS.slice(0, 1) : GAP_MARKS)
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: lines pasted ${what} keep every space once in ${JSON.stringify(`we ${mark('love')} summer`)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, `we ${mark('love')} summer`, async ({ page }) => {
+            await fromStart(page, right, picked);
+            const was = await wordsIn(page);
+            await pasteWords(page, words);
+            const put = await wordsIn(page);
+            expect(!put.includes('&nbsp;'), `the paste leaves ${put}`);
+            await pressAll(page, keys);
+            const left = await wordsIn(page);
+            if (keys.at(-1) === UNDO) expect(left === was, `the undo leaves ${left}`);
+            if (keys.at(-1) === REDO) expect(left === put, `the redo leaves ${left}`);
+            const now = await GAP_ROWS(page);
+            expect(now === box, `the box shows ${JSON.stringify(now)}`);
+            return want(mark, mark('').startsWith('['));
+          });
+          const rows = page.split('</p>').map(typedIn).filter(Boolean).join('|');
+          expect(rows === box, `the page has ${page}`);
+        }
+      ]);
+const MANY_LINES = Array.from({ length: 1500 }, (_, i) => `line ${i + 1}`).join('\n');
+for (const [what, right, picked, end, md = 'we **love** summer'] of [
+  ['behind the bold word', 7, 0, ' summer'],
+  ['over a pick that starts at the bold word', 3, 6, 'ummer'],
+  ['in front of the bold word', 3, 0, 'love** summer'],
+  ['over the rest of the line behind the bold word', 7, 7, '**'],
+  ['over a sized word', 3, 4, '', 'we {lg|love}']
+])
+  CASES.push([
+    `too many lines pasted ${what} fill the box and are cut only at its end`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, md, async ({ page }) => {
+        await fromStart(page, right, picked);
+        const saved = page.waitForRequest((req) => req.method() === 'PUT' && req.url().endsWith('/about-blocks'));
+        await pasteWords(page, MANY_LINES);
+        const { md: kept } = (await saved).postDataJSON().blocks[0];
+        expect(kept.length > 9985 && kept.length <= 10000, `${kept.length} letters are saved`);
+        expect(kept.endsWith(end), `it ends in ${JSON.stringify(kept.slice(-30))}`);
+        expect((await page.locator('#about-box-full').count()) > 0, 'nothing says the end was left out');
+        return kept;
+      }))
+  ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);

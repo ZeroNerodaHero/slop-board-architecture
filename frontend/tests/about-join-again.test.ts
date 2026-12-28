@@ -1214,7 +1214,7 @@ test('a space at the end of a line stays the space it was', () => {
   assert.equal(box().children[1]!.textContent, '\u00a0 ');
 });
 
-const { firmSpace, mendSpaces } = await import('../src/shared-components/about/text-room.ts');
+const { firmSpace, freeSpace, holdSpace, mendSpaces } = await import('../src/shared-components/about/text-room.ts');
 
 const firmed = (...words: string[]) => {
   const root = pageOf('<p>love <em>blue</em> green <b>days</b></p>') as unknown as HTMLElement;
@@ -1417,3 +1417,179 @@ for (const md of [RED_BOLD, '{lg|red} {lg|green} blue', '- {lg|red} {lg|green} b
       takeBack('backspace', 1, 3);
       assert.deepEqual(shownRows(), [`red${letters} green blue`]);
     });
+
+for (const [what, words, spot, held] of [
+  ['behind a marked word', 'x\ny', [1, 4], 'love <em>blue</em>&nbsp;green <b>days</b>'],
+  ['in front of a marked word', 'x\ny', [0, 4], 'love&nbsp;<em>blue</em> green <b>days</b>'],
+  ['behind a marked word with a break last', 'x\n', [1, 4], null],
+  ['in front of a marked word with a break last', 'x\n', [0, 4], 'love&nbsp;<em>blue</em> green <b>days</b>'],
+  ['inside a word', 'x\ny', [0, 2], null],
+  ['at the end of the line', 'x\ny', [3, 4], null]
+] as const)
+  test(`the space a paste ${what} would lose is held, let go and mended`, () => {
+    const root = pageOf('<p>love <em>blue</em> green <b>days</b></p>') as unknown as HTMLElement;
+    const was = root.innerHTML;
+    const part = root.querySelector('p')!.childNodes[spot[0]]!;
+    const node = part.firstChild ?? part;
+    const firm = new Set<Text>();
+    getSelection()!.collapse(node, spot[1]);
+    const at = { startContainer: node, startOffset: spot[1], endContainer: node, endOffset: spot[1] };
+    assert.equal(holdSpace(root, at, words, firm), held !== null);
+    assert.equal(root.innerHTML, held === null ? was : `<p>${held}</p>`);
+    if (held === null) return;
+    freeSpace(root);
+    assert.equal(root.innerHTML, was);
+    holdSpace(root, at, words, firm);
+    mendSpaces(root, firm, () => root.innerHTML === was);
+    assert.equal(root.innerHTML, was);
+    assert.deepEqual([getSelection()!.anchorNode === node, getSelection()!.anchorOffset], [true, spot[1]]);
+  });
+
+const NEXT_TO = [
+  ['**', '**'],
+  ['*', '*'],
+  ['~~', '~~'],
+  ['{lg|', '}'],
+  ['[', `]${A}`],
+  ['***', '***']
+] as const;
+
+function pasteLines(words: string) {
+  engine.splits = true;
+  try {
+    paste(words);
+  } finally {
+    engine.splits = false;
+  }
+}
+
+for (const [open_, close] of NEXT_TO) {
+  const md = `we ${open_}love${close} summer`;
+  for (const [what, from, to, words, rows] of [
+    ['behind it', 7, 7, 'x\ny', ['we lovex', 'y summer']],
+    ['behind it with a break first', 7, 7, '\nand', ['we love', 'and summer']],
+    ['in front of its space', 2, 2, 'x\ny', ['wex', 'y love summer']],
+    ['in front of it', 3, 3, 'x\ny', ['we x', 'ylove summer']],
+    ['inside it', 5, 5, 'x\ny', ['we lox', 'yve summer']],
+    ['over it', 3, 7, 'x\ny\nz', ['we x', 'y', 'z summer']],
+    ['over its end', 5, 7, 'x\ny', ['we lox', 'y summer']],
+    ['over the word in front', 0, 2, 'x\ny', ['x', 'y love summer']],
+    ['over the space behind it', 7, 8, 'x\ny', ['we lovex', 'ysummer']]
+  ] as const)
+    test(`lines pasted ${what} keep every space once in ${JSON.stringify(md)}`, () => {
+      open(md);
+      pick([0, from], [0, to]);
+      pasteLines(words);
+      const last = rows.length - 1;
+      const typed = words.length - words.lastIndexOf('\n') - 1;
+      assert.deepEqual(shownRows(), rows);
+      assert.deepEqual(picked(), [
+        [last, typed],
+        [last, typed]
+      ]);
+      assert.ok(!html().includes('&nbsp;'), html());
+      assert.equal(text().replace(/[*~]|\{lg\||\}|\[|\]\([^)]*\)/g, ''), rows.join('\n\n'));
+      undo([0, from], [0, to]);
+      assert.deepEqual(shownRows(), ['we love summer']);
+      assert.equal(text(), md);
+      redo([last, typed]);
+      assert.deepEqual(shownRows(), rows);
+      pick([last, 0]);
+      if (press('deleteContentBackward')) takeOut('deleteContentBackward', [last - 1, rows[last - 1]!.length], [last, 0]);
+      assert.deepEqual(shownRows(), [...rows.slice(0, -2), rows.slice(-2).join('')]);
+    });
+}
+
+test('lines pasted twice between two marked words keep the space behind them', () => {
+  open('**red** *green* blue');
+  pick([0, 3]);
+  pasteLines('x\ny');
+  pasteLines('x\ny');
+  assert.deepEqual(shownRows(), ['redx', 'yx', 'y green blue']);
+  assert.equal(text(), '**redx**\n\nyx\n\ny *green* blue');
+});
+
+test('lines that end in a break leave the next line as enter does', () => {
+  open(LOVE);
+  pick([0, 7]);
+  pasteLines('x\n');
+  assert.deepEqual(shownRows(), ['we lovex', ' summer days']);
+  assert.ok(!html().includes('&nbsp;'), html());
+  join();
+  assert.equal(text(), 'we **lovex** summer days');
+});
+
+test('a letter typed behind lines that end in a break and taken away keeps the space for the join', () => {
+  open(LOVE);
+  pick([0, 7]);
+  pasteLines('x\n');
+  turn(1, 'qsummer days', 1);
+  turn(1, 'summer days', 0);
+  assert.equal(press('deleteContentBackward'), false);
+  assert.equal(text(), 'we **lovex** summer days');
+});
+
+test('lines pasted at a line that enter made keep the space for the join', () => {
+  open(LOVE);
+  breakBehind('love');
+  turn(1, 'qsummer days', 1);
+  turn(1, 'summer days', 0);
+  pasteLines('x\ny');
+  for (const line of [2, 1]) {
+    pick([line, 0]);
+    assert.equal(press('deleteContentBackward'), false);
+  }
+  assert.equal(words(), 'we lovexy summer days');
+});
+
+const FULL = 'a'.repeat(MD_MAX - 300);
+const MANY = Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join('\n');
+for (const [what, md, from, to] of [
+  ['behind a bold word', 'one **two** three', 7, 7],
+  ['over a pick that starts at a bold word', 'one **two** three', 4, 9],
+  ['in front of a bold word', 'one **two** three', 4, 4],
+  ['inside a bold word', 'one **two** three', 5, 5],
+  ['behind a sized bold word', 'one {xl|**two**} three', 7, 7],
+  ['at the end of a bold line', 'one **two three**', 13, 13],
+  ['behind a link', `one [two]${A} three`, 7, 7],
+  ['in front of a link', `one [two]${A} three`, 4, 4],
+  ['inside a link', `one [two]${A} three`, 5, 5],
+  ['inside a bold link', `one **[two]${A}** three`, 5, 5],
+  ['in a list', '- one **two** three', 7, 7],
+  ['over a plain word', 'one two three', 4, 7]
+] as const)
+  for (const tells of [false, true])
+    test(`a paste of too many lines ${what} fills the box and no more${tells ? ' when the browser tells of it first' : ''}`, () => {
+      open(`${FULL}\n\n${md}`);
+      pick([1, from], [1, to]);
+      engine.tells = tells;
+      try {
+        pasteLines(MANY);
+      } finally {
+        engine.tells = false;
+      }
+      assert.ok(text().length <= MD_MAX && text().length > MD_MAX - 8, `${text().length} letters`);
+      assert.deepEqual(told, ['words']);
+      assert.ok(text().endsWith(md.endsWith('**') ? '**' : 'hree'), text().slice(-40));
+    });
+
+test('a word too long for the box over a link is cut with the link still counted', () => {
+  open(`${'a'.repeat(MD_MAX - 28)}\n\n[two]${A}`);
+  assert.equal(text().length, MD_MAX);
+  pick([1, 0], [1, 3]);
+  paste(`${'b'.repeat(40)} more`);
+  assert.equal(text().length, MD_MAX);
+  assert.ok(text().endsWith(`[bbb]${A}`), text().slice(-40));
+});
+
+test('a heading further up keeps its count when lines are pasted into the next heading', () => {
+  const heads = '## head **wolf** end';
+  const md = (free: number) => `${heads}\n\n${'a'.repeat(MD_MAX - 44 - free)}\n\n## he **x** ad`;
+  for (const free of [2, 3, 4, 5, 6, 8, 12]) {
+    open(md(free));
+    pick([1, 4], [2, 1]);
+    pasteLines('x\ny\nz');
+    assert.ok(text().length <= MD_MAX && text() !== md(free), `${free} free`);
+    assert.ok(text().startsWith(heads));
+  }
+});
