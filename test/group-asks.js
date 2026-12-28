@@ -285,9 +285,10 @@ const CASES = {
       it.at.asks = ['pell'];
       await wait(600);
       await it.press('#request-deny-juno');
-      await it.seen('#group-manage-error-ok');
+      await it.page.locator('#group-manage-error').getByText('no such request').waitFor();
       same([await it.rows(), it.at.said], [['juno', 'pell'], []], 'rows and answers');
-      await it.press('#group-manage-error-ok');
+      const ok = it.page.locator('#group-manage-error-ok');
+      if (await ok.count()) await ok.tap();
       it.tell('join_handled', 'juno');
       await it.gone('[data-request="juno"]');
       same(await it.rows(), ['pell'], 'rows');

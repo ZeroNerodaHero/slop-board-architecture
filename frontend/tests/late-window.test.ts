@@ -215,7 +215,7 @@ stage.answer = (path) => {
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
-  return says(200, {})
+  return says(200, path.endsWith('/join-requests') ? [] : {})
 }
 const arrive = async (from: object | string) => {
   await openPage(from as string, PAGES)

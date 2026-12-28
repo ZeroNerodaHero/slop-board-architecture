@@ -2339,7 +2339,7 @@ mod tests {
         #[ignore]
         async fn denying_a_request_that_is_gone_says_so() {
             let gone = Err((StatusCode::NOT_FOUND, "no such request".to_owned()));
-            let a = asked_past_a_ban("d").await;
+            let a = asked_past_a_ban("n").await;
             assert_eq!(a.deny().await, Ok(()));
             assert_eq!(a.left().await, (false, 0, 0));
             assert_eq!(a.deny().await, gone, "a second refusal has nothing to refuse");
