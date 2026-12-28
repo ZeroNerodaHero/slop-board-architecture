@@ -149,11 +149,13 @@ const whole = async (page, which) => {
       const at = el.getBoundingClientRect();
       return { x: at.left, y: r.top, width: at.width, height: r.height - 1 };
     },
-    [which, 'gyÅẾ🎄']
+    [which, '\u00a0gyÅẾ🎄\u00a0']
   );
   const cut = await page.screenshot({ clip });
   await page.addStyleTag({ content: 'header h1, header h1 * { overflow: visible !important; }' });
-  return cut.equals(await page.screenshot({ clip }));
+  const bare = await page.screenshot({ clip });
+  if (process.env.SHOTS) for (const [name, picture] of Object.entries({ cut, bare })) require('fs').writeFileSync(`${process.env.SHOTS}/letters-${which}-${name}-${Math.round(clip.height)}.png`, picture);
+  return cut.equals(bare);
 };
 
 const LOOKS = [320, 390, 430].flatMap((width) => ['square', 'bubble'].flatMap((shape) => [100, 125].map((text) => ({ width, shape, text }))));

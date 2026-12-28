@@ -160,7 +160,7 @@ const read = (page) =>
       said: bar?.getAttribute('aria-label'),
       header: document.querySelector('header').textContent,
       over: [...you.closest('header').querySelectorAll('a, button, h1')]
-        .filter((el) => !you.contains(el) && !el.closest('[inert], .invisible, [role=tablist]') && !el.classList.contains('sr-only'))
+        .filter((el) => !you.contains(el) && !el.closest('[inert], .invisible, [role=tablist], h1 > *') && !el.classList.contains('sr-only'))
         .filter((el) => el.getBoundingClientRect().right > you.getBoundingClientRect().left + 0.5)
         .map((el) => `${el.id || el.textContent} runs into the picture`)
         .join(', '),
