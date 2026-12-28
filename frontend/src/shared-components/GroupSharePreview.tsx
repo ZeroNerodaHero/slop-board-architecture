@@ -3,6 +3,7 @@ import { RiUserLine } from '@remixicon/react';
 import { groupInk } from '@/infra/group-ink';
 import { memberWords, SHARE_CARD, shareUnit } from '@/shared-components/group-card';
 import { GroupMark } from '@/shared-components/GroupMark';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { BuryWall } from '@/shared-components/bury-wall';
 import { cn } from '@/utils/cn';
 
@@ -46,7 +47,7 @@ export function GroupSharePreview({
     >
       <span className="absolute inset-x-0 top-0 block" style={{ height: shareUnit(S.banner), backgroundColor: color }}>
         {banner ? (
-          <img src={banner} alt="" loading="lazy" decoding="async" className="block h-full w-full object-cover" />
+          <PlainPicture src={banner} loading="lazy" decoding="async" className="block h-full w-full object-cover" />
         ) : (
           <BuryWall color={color} seed={slug} box={BANNER_BOX} className="block h-full w-full" />
         )}

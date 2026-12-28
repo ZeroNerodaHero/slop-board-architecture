@@ -1,4 +1,5 @@
 import { api } from '@/infra/api';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { cn } from '@/utils/cn';
 
 interface AvatarProps {
@@ -11,9 +12,8 @@ interface AvatarProps {
 export function Avatar({ name, version, className, ready = false }: AvatarProps) {
   if (version === null || version === undefined) return null;
   return (
-    <img
+    <PlainPicture
       src={api.avatarUrl(name, version)}
-      alt=""
       draggable={false}
       loading={ready ? 'eager' : 'lazy'}
       decoding={ready ? 'sync' : 'async'}

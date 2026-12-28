@@ -22,6 +22,7 @@ import { GroupMark } from '@/shared-components/GroupMark'
 import { lazyPart, PartGate } from '@/shared-components/lazy-part'
 import { TextNotice } from '@/shared-components/NoticeDialog'
 import { OFFLINE_LINE, SECTION_TITLE } from '@/shared-components/section'
+import { PlainPicture } from '@/shared-components/PlainPicture'
 import { Skeleton } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { signPieces } from '@/shared-components/direction-marks'
@@ -160,12 +161,12 @@ function JoinButton({ group, title, onJoin }: { group: Listed; title: string; on
 function GroupCard({ ref, group, rank, eager, shown, onJoin }: Row & { ref?: Ref<HTMLLIElement>; eager: boolean; shown: boolean; onJoin?: (name: string) => void }) {
   const { title, tag } = groupWords(group)
   const banner = groupBanner(group.name, group.banner, 'wide')
-  const [broken, setBroken] = useState('')
   const palette = useAtomValue(paletteAtom)
   const share = useMemo(() => cardInkShare(group.color, palette), [group.color, palette])
   const kind = group.public === false ? 'private group' : 'open group'
   const Kind = group.public === false ? RiLockLine : RiGlobalLine
   const label = [`${title}${tag ? ` #${tag}` : ''}`, rank && `no.${rank}`, counted(group.members, 'member', 'members'), group.mine && 'joined', kind, group.about]
+  const wall = <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />
   const ink = { color: `color-mix(in oklab, ${group.color} ${share}%, rgb(var(--text-primary)))` }
   return (
     <li ref={ref} className={cn(FRAME, 'flex min-w-0 flex-col p-[3px]')} style={{ borderTopColor: group.color }}>
@@ -186,21 +187,20 @@ function GroupCard({ ref, group, rank, eager, shown, onJoin }: Row & { ref?: Ref
           </span>
         </span>
         <span aria-hidden className="relative block h-[92px] overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary group-hover/card:border-primaryBlue">
-          {banner && banner.src !== broken ? (
+          {banner ? (
             shown && (
-              <img
+              <PlainPicture
                 src={banner.src}
                 srcSet={banner.srcSet}
                 sizes="50vw"
-                alt=""
                 loading={eager ? 'eager' : 'lazy'}
                 decoding="async"
-                onError={() => setBroken(banner.src)}
+                instead={wall}
                 className="h-full w-full object-cover"
               />
             )
           ) : (
-            <BuryWall color={group.color} seed={group.name} className="block h-full w-full" />
+            wall
           )}
           <span className="absolute bottom-[5px] left-[5px] block h-[38px] w-[38px] overflow-hidden rounded-avatar border bg-backgroundSecondary" style={{ borderColor: group.color }}>
             <GroupMark name={group.name} color={group.color} icon={group.icon} className="h-full w-full" />

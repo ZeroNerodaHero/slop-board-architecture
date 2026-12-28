@@ -85,6 +85,7 @@ import { BuryWall } from '@/shared-components/bury-wall';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { INPUT } from '@/shared-components/input';
 import { PicturePick } from '@/shared-components/PicturePick';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
@@ -472,7 +473,7 @@ function PicturesSection({ server, room, run, draft, pictures }: ManageProps & {
           <div id="manage-banner" className="group/banner relative h-24 overflow-hidden rounded-card border border-primaryStroke" style={{ backgroundColor: color }}>
             <UploadProgress kind="bucket" state={bannerUp.state} onRetry={() => clickInput('manage-banner-pick')} className="h-full">
               {banner ? (
-                <img src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" alt="" className="h-full w-full object-cover" />
+                <PlainPicture src={banner.src} srcSet={banner.srcSet} sizes="max(100vw, 24rem)" className="h-full w-full object-cover" />
               ) : (
                 <BuryWall color={color} seed={server} className="block h-full w-full" />
               )}

@@ -19,6 +19,7 @@ import { MakeGroupDialog } from '@/shared-components/MakeGroupDialog';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonRow } from '@/shared-components/PersonRow';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -349,11 +350,10 @@ function FeaturedGroup({ group }: { group: Server }) {
     >
       <span aria-hidden className="absolute inset-0">
         {banner ? (
-          <img
+          <PlainPicture
             src={banner.src}
             srcSet={banner.srcSet}
             sizes="100vw"
-            alt=""
             decoding="async"
             className="h-full w-full object-cover opacity-40 transition-opacity duration-150 group-has-[>a:hover]/featured:opacity-50"
           />

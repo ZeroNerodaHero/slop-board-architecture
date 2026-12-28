@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
+import type { ReactNode } from 'react'
+
+import type { Server } from '../src/infra/api.ts'
 import { focus, hold, link, pass, release, see, setStage, settle, stage } from './fake-page.ts'
 
-await setStage([], '/', /(MediaBox|BlurredPicture)\.tsx$/)
+await setStage([], '/', /(MediaBox|BlurredPicture|PlainPicture|Avatar|GroupMark|GroupSquare)\.tsx$/)
 
 type Node = Record<string, unknown> & { nodeName: string; childNodes: Node[]; attributes: Record<string, string> }
 type Answer = 'ok' | 'cut' | number
@@ -13,6 +16,7 @@ const asks: { how: 'GET' | 'HEAD'; src: string; at: number }[] = []
 let answerOf: (src: string) => Answer = () => 'ok'
 let slow: (() => void)[] | null = null
 let wait = 0
+let writes = 0
 
 const here = new Set<string>()
 const load = (src: string, tell: (ok: boolean) => void) => {
@@ -56,9 +60,16 @@ const nodeOf = (name: string): Node => {
     removeChild: (child: Node) => node.childNodes.splice(node.childNodes.indexOf(child), 1),
     setAttribute: (key: string, value: string) => {
       node.attributes[key] = value
+      writes += 1
       if (name !== 'img' || key !== 'src') return
-      load(value, (ok) => {
-        if (node.attributes.src === value) props()[ok ? 'onLoad' : 'onError']?.({ currentTarget: node })
+      node.drawn = false
+      node.srcset = node.attributes.srcSet ?? ''
+      const picked = node.attributes.srcSet?.split(' ')[0] ?? value
+      node.currentSrc = `http://local${picked}`
+      load(picked, (ok) => {
+        if (node.attributes.src !== value) return
+        node.drawn = ok
+        props()[ok ? 'onLoad' : 'onError']?.({ currentTarget: node })
       })
     }
   })
@@ -66,7 +77,7 @@ const nodeOf = (name: string): Node => {
 page.createElement = nodeOf
 page.createElementNS = (_, name) => nodeOf(name)
 
-const { createElement } = await import('react')
+const { createElement, Profiler } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { flushSync } = await import('react-dom')
 const { startEvents } = await import('../src/infra/events.ts')
@@ -74,6 +85,9 @@ const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms
 const { store } = await import('../src/infra/store.ts')
 const { MediaBox } = await import('../src/shared-components/MediaBox.tsx')
 const { BlurredPicture } = await import('../src/shared-components/BlurredPicture.tsx')
+const { Avatar } = await import('../src/shared-components/Avatar.tsx')
+const { GroupMark } = await import('../src/shared-components/GroupMark.tsx')
+const { GroupSquareFace } = await import('../src/shared-components/GroupSquare.tsx')
 
 const host = nodeOf('div')
 const root = createRoot(host as unknown as Element)
@@ -82,7 +96,7 @@ const show = async (srcs: readonly string[], onError?: (src: string) => void) =>
   await settle()
 }
 const empty = async () => show([])
-const all = (node: Node = host): Node[] => [node, ...node.childNodes.flatMap(all)]
+const all = (node: Node = host): Node[] => (node.childNodes ? [node, ...node.childNodes.flatMap(all)] : [])
 const broken = () => all().filter((node) => 'data-media-broken' in node.attributes).length
 const boxes = () => all().flatMap((node) => node.attributes['data-media-box'] ?? [])
 let made = 0
@@ -348,4 +362,137 @@ test('the blurred copy behind a video comes back with its picture', async () => 
   answerOf = () => 'ok'
   await pass(3_000)
   assert.equal(drawn(), 2)
+})
+
+const draw = async (...kids: ReactNode[]) => {
+  flushSync(() => root.render(kids))
+  await settle()
+}
+const face = (name: string, version = 1, key: string | number = name) => createElement(Avatar, { key, name, version })
+const faces = (n: number) => Array.from({ length: n }, () => `f${(made += 1)}`)
+const images = () => all().filter((node) => node.nodeName === 'IMG')
+const whole = () => images().filter((node) => node.drawn).length
+const club = (name: string) => ({ name, slug: name, title: name, tag: null, color: '#336699', icon: 3, banner: 5, members: 2, public: true }) as unknown as Server
+
+for (const answer of [503, 429, 'cut'] as const)
+  test(`a face, a group icon and a banner whose first answer is ${answer} are there after a few seconds`, async () => {
+    const [name, group] = faces(2) as [string, string]
+    answerOf = () => answer
+    await draw(face(name), createElement(GroupMark, { key: 'mark', name: `${group}a`, color: '#336699', icon: 3 }), createElement(GroupSquareFace, { key: 'square', server: club(group) }))
+    assert.equal(images().length, 4)
+    assert.equal(whole(), 0)
+    answerOf = () => 'ok'
+    const before = asks.length
+    await pass(4_000)
+    assert.equal(whole(), 4)
+    const asked = asks.slice(before).filter(({ how }) => how === 'GET').map(({ src }) => src)
+    assert.deepEqual(asked.sort(), [`/api/users/${name}/avatar?v=1`, `/api/groups/${group}a/icon?v=3`, `/api/groups/${group}/icon?v=3`, `/api/groups/${group}/banner?v=5&sq=320`].sort())
+  })
+
+test('one face in 200 places is asked for once', async () => {
+  const [name] = faces(1) as [string]
+  answerOf = () => 503
+  await draw(...Array.from({ length: 200 }, (_, key) => face(name, 1, key)))
+  answerOf = () => 'ok'
+  const before = asks.length
+  await pass(3_000)
+  assert.equal(whole(), 200)
+  assert.deepEqual(asks.slice(before).map(({ how }) => how), ['HEAD', 'GET'])
+})
+
+test('a broken face is left as it is until its picture is there', async () => {
+  answerOf = () => 503
+  await draw(face(faces(1)[0]!))
+  const [img] = images()
+  const before = writes
+  await pass(60_000)
+  assert.equal(images()[0], img)
+  assert.equal(writes, before)
+})
+
+test('500 healthy faces start no timer, listen to nothing and are drawn once', async () => {
+  const real = { timer: globalThis.setTimeout, window: globalThis.addEventListener, page: document.addEventListener }
+  let started = 0
+  let draws = 0
+  const count = <T extends (...all: never[]) => unknown>(call: T) => ((...all: Parameters<T>) => ((started += 1), call(...all))) as unknown as T
+  const row = faces(500).map((name) => face(name))
+  Object.assign(globalThis, { setTimeout: count(real.timer), addEventListener: count(real.window.bind(globalThis)) })
+  document.addEventListener = count(real.page.bind(document))
+  await draw(createElement(Profiler, { key: 'all', id: 'all', onRender: () => void (draws += 1) }, row))
+  Object.assign(globalThis, { setTimeout: real.timer, addEventListener: real.window })
+  document.addEventListener = real.page
+  assert.equal(whole(), 500)
+  assert.deepEqual({ started, draws }, { started: 0, draws: 1 })
+})
+
+test('a face that was removed is looked for once, however often its row comes back', async () => {
+  const [name] = faces(1) as [string]
+  answerOf = () => 404
+  for (let i = 0; i < 20; i++) {
+    await draw(face(name))
+    await pass(5_000)
+    await empty()
+  }
+  assert.equal(asks.filter(({ how }) => how === 'HEAD').length, 1)
+})
+
+test('a face that was changed meanwhile never comes back as the old one', async () => {
+  const [name] = faces(1) as [string]
+  answerOf = () => 503
+  await draw(face(name, 1))
+  answerOf = () => 'ok'
+  const held = hold()
+  await pass(1_000)
+  assert.equal(held.length, 1)
+  await draw(face(name, 2))
+  const [img] = images()
+  await release(held)
+  await pass(120_000)
+  assert.deepEqual(images(), [img])
+  assert.equal(img!.attributes.src, `/api/users/${name}/avatar?v=2`)
+  assert.equal(asks.filter(({ how, src }) => how === 'GET' && src.endsWith('v=1')).length, 1)
+})
+
+for (const late of ['the check', 'the picture'] as const)
+  test(`changing the account while ${late} of a face is out asks for nothing more`, async () => {
+    answerOf = () => 503
+    await draw(face(faces(1)[0]!))
+    answerOf = () => 'ok'
+    const held = late === 'the check' ? hold() : (slow = [])
+    await pass(1_000)
+    assert.equal(held.length, 1)
+    const before = asks.length
+    become(null)
+    slow = null
+    await release(held)
+    become('bob')
+    await pass(300_000)
+    focus()
+    link(true)
+    await pass(5_000)
+    assert.equal(since(before), 0)
+    assert.equal(whole(), 0)
+  })
+
+test('the face of who logs in after a loss is asked for as usual', async () => {
+  answerOf = () => 503
+  await draw(face(faces(1)[0]!))
+  become(null)
+  become('bob')
+  await draw(face(faces(1)[0]!))
+  answerOf = () => 'ok'
+  await pass(3_000)
+  assert.equal(whole(), 1)
+})
+
+test('what stands in for a lost banner leaves when the banner is there', async () => {
+  const { PlainPicture } = await import('../src/shared-components/PlainPicture.tsx')
+  answerOf = () => 503
+  await draw(createElement(PlainPicture, { key: 'a', src: srcOf(), instead: createElement('b') }))
+  const drawn = () => all().slice(1).map((node) => node.nodeName)
+  assert.deepEqual(drawn(), ['B'])
+  answerOf = () => 'ok'
+  await pass(3_000)
+  assert.deepEqual(drawn(), ['IMG'])
+  assert.equal(whole(), 1)
 })

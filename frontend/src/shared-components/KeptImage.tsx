@@ -20,7 +20,7 @@ export function KeptImage({
   home?: boolean
   className?: string
   onLoad?: () => void
-  onError?: () => void
+  onError?: (img: HTMLImageElement) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [cover, setCover] = useState(() => ({ src, on: isKept(src) }))
@@ -44,10 +44,10 @@ export function KeptImage({
           if (cover.on) e.currentTarget.decode().then(uncover, uncover)
           onLoad?.()
         }}
-        onError={() => {
+        onError={(e) => {
           forgetPicture(src)
           uncover()
-          onError?.()
+          onError?.(e.currentTarget)
         }}
         className={cn('h-full w-full object-cover', className)}
       />

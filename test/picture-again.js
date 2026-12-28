@@ -9,6 +9,7 @@ const COUNT = 100;
 const ROOTS = { group: '#chat-lines', phone: '#chat-lines', private: '#friend-chat-log' };
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#cc3366"/></svg>';
 const PICTURES = /^\/api\/(emotes|chat-images)\/[0-9a-f]{8}-/;
+const FACES = /^\/api\/(users\/[^/]+\/avatar|groups\/[^/]+\/(icon|banner))$/;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (ok, what) => {
   if (!ok) throw new Error(what);
@@ -49,21 +50,21 @@ const serve = (net) =>
   http.createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, BASE);
     const say = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-    if (PICTURES.test(pathname)) {
-      net.asks.push({ how: req.method, path: pathname, at: Date.now() });
+    if (PICTURES.test(pathname) || FACES.test(pathname)) {
+      net.asks.push({ how: req.method, path: FACES.test(pathname) ? req.url : pathname, at: Date.now() });
       if (net.answer !== 200) return say(net.answer, { error: 'no picture' });
       await wait(req.method === 'GET' ? 40 : 0);
-      return res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': pathname.includes('emotes') ? 'public, max-age=86400' : 'private, no-store' }).end(PICTURE);
+      return res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': !pathname.includes('chat-images') ? 'public, max-age=86400' : 'private, no-store' }).end(PICTURE);
     }
     if (pathname === '/api/emotes') return say(200, { emotes: searchParams.get('ids').split(',').map((id) => ({ id, name: 'face', group: 'band', by: 'bob', badge: null })) });
-    if (/^\/(api|chat|rt|events)(\/|$)/.test(pathname)) return say(ANSWERS[pathname] ? 200 : 404, searchParams.get('before') ? { name: 'bob', friends: true, lines: [] } : (ANSWERS[pathname] ?? null));
+    if (/^\/(api|chat|rt|events)(\/|$)/.test(pathname)) return say((net.own[pathname] ?? ANSWERS[pathname]) ? 200 : 404, searchParams.get('before') ? { name: 'bob', friends: true, lines: [] } : (net.own[pathname] ?? ANSWERS[pathname] ?? null));
     const from = await fetch(BASE + req.url, { headers: { accept: req.headers.accept || '*/*' } }).catch(() => null);
     if (!from) return res.writeHead(502).end();
     return res.writeHead(from.status, { 'content-type': from.headers.get('content-type') || 'text/plain' }).end(Buffer.from(await from.arrayBuffer()));
   });
 
-async function open(browser, where, answer) {
-  const net = { asks: [], answer };
+async function open(browser, where, { answer, own = {}, at = '/groups/club/general', until = `${ROOTS[where]} [data-media-box]`, go }) {
+  const net = { asks: [], answer, own };
   const server = serve(net);
   const site = await new Promise((done) => server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${server.address().port}`)));
   const context = await browser.newContext({ viewport: where === 'phone' ? { width: 390, height: 844 } : { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
@@ -81,14 +82,15 @@ async function open(browser, where, answer) {
   );
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
-  await page.goto(`${site}/groups/club/general`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`${site}${at}`, { waitUntil: 'domcontentloaded' });
+  await go?.(page, where);
   if (where === 'private') {
     await page.locator('#user-panel').waitFor();
     await page.hover('#user-panel', { position: { x: 20, y: 300 } });
     await page.locator('#friend-chat-bob').waitFor({ state: 'attached' });
     await page.evaluate(() => document.querySelector('#friend-chat-bob').click());
   }
-  await page.locator(`${ROOTS[where]} [data-media-box]`).last().waitFor({ state: 'attached' });
+  await page.locator(until).last().waitFor({ state: 'attached' });
   return { context, page, net, root: ROOTS[where] };
 }
 
@@ -147,7 +149,52 @@ const down = async ({ page, root }) => {
   await wait(800);
 };
 
+const club = (i) => ({ ...ROOM, name: `club${i}`, slug: `club${i}`, title: `club ${i}`, icon: 3, banner: 5, mine: i < 3 });
+const CLUBS = Array.from({ length: 6 }, (_, i) => club(i));
+const HOME = { '/api/groups/trending': { updated_at: 1, groups: CLUBS }, '/api/groups': CLUBS.slice(0, 3), '/api/explore': { yours: CLUBS.slice(0, 3), discover: CLUBS.slice(3), groups_per_owner: 3 }, '/api/feed': { posts: [] } };
+const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 1, posts: 9, images: 0, archived: 0, postMax: 2000 };
+const BADGE = { name: 'club', badge: 'clb', color: '#4f8bff', text_color: null, icon: 3 };
+const postOf = (i) => ({ id: i + 1, text: `post ${i}`, at: NOW + i * 1000, op: i === 0, images: [], audio: null, file: null, reply: null, author: { name: `bob${i % 4}`, avatar: 7, verified: true, oauth_verified: false, groups: i % 2 ? [] : [BADGE] } });
+const FACED = {
+  '/api/groups/club': { ...ROOM, icon: 3, banner: 5, roster: ['bob', 'cat', 'dan'].map((name) => ({ name, owner: name === 'bob', avatar: 7, joined: 1700000000000, roles: [], timeout: null })) },
+  '/api/groups/club/messages': { general: [] },
+  '/api/boards/random/threads/hello': { board: BOARD, thread: { subject: 'hello', archived: false, closed: false, posts: Array.from({ length: 9 }, (_, i) => postOf(i)), hasMoreAfter: false } }
+};
+const plain = (page) =>
+  page.evaluate(() => {
+    const seen = [...document.images].filter((img) => /\/(avatar|icon|banner)\?/.test(img.src) && img.complete && img.getClientRects().length);
+    return { whole: seen.filter((img) => img.naturalWidth).length, lost: seen.filter((img) => !img.naturalWidth).length, places: seen.map((img) => Object.values(img.getBoundingClientRect().toJSON()).map(Math.round).join()).join(' ') };
+  });
+const facesReturn = async ({ page, net }) => {
+  const from = Date.now();
+  let was = await plain(page);
+  for (let last = null; Date.now() - from < 15000 && (was.lost === 0 || was.lost !== last); was = await plain(page)) {
+    last = was.lost;
+    await wait(700);
+  }
+  expect(was.lost > 1 && was.whole === 0, `${was.lost} lost and ${was.whole} whole faces, icons and banners at the start`);
+  await wait(3000);
+  expect((await plain(page)).lost === was.lost, 'some came back from a server that is down');
+  const asked = net.asks.length;
+  net.answer = 200;
+  const well = Date.now();
+  let now = await plain(page);
+  for (; Date.now() - well < 30000 && now.lost > 0; now = await plain(page)) await wait(50);
+  const took = Date.now() - well;
+  expect(now.lost === 0, `${now.lost} of ${was.lost} are still lost after ${took} ms`);
+  expect(now.whole >= was.lost, `${now.whole} are there, ${was.lost} were lost`);
+  const first = was.places.split(' ');
+  expect(first.every((place) => now.places.includes(place)), 'something moved');
+  await wait(1000);
+  const gets = net.asks.slice(asked).filter(({ how }) => how === 'GET').map(({ path }) => path);
+  expect(gets.length === new Set(gets).size, `${gets.length - new Set(gets).size} were asked for twice`);
+  return `${was.lost} in ${took} ms, ${net.asks.length - asked} asks`;
+};
+
 const CASES = {
+  'the icon and the banner of a group come back': { answer: 503, own: FACED, at: '/groups/club', until: '#group-banner img', run: facesReturn, places: ['group', 'phone'] },
+  'the faces and badges of a thread come back': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: facesReturn, places: ['group', 'phone'] },
+  'the icons and banners of the home page come back': { answer: 503, own: HOME, at: '/', until: '[id^="home-group-row-"] img', run: facesReturn, places: ['group', 'phone'], go: (page, where) => where === 'phone' && page.locator('#home-tab-2').click() },
   'broken pictures come back and the line being read stays': {
     answer: 503,
     run: async ({ page, net, root }) => {
@@ -213,14 +260,15 @@ const CASES = {
     const browser = await playwright[engine].launch();
     browsers.push(browser);
     for (const where of Object.keys(ROOTS))
-      for (const [name, { answer, run }] of Object.entries(CASES)) {
+      for (const [name, one] of Object.entries(CASES)) {
+        if (one.places && !one.places.includes(where)) continue;
         const title = `${engine} ${where}: ${name}`;
         if (!title.includes(ONLY)) continue;
         runs.push(async () => {
           let opened;
           try {
-            opened = await open(browser, where, answer);
-            console.log(`ok   ${title} (${await run(opened)})`);
+            opened = await open(browser, where, one);
+            console.log(`ok   ${title} (${await one.run(opened)})`);
             results.push(true);
           } catch (e) {
             console.log(`FAIL ${title}: ${e.message.split('\n')[0]}`);

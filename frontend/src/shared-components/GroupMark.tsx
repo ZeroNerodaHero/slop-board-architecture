@@ -1,5 +1,6 @@
 import { groupImage } from '@/infra/api';
 import { BuryMark } from '@/shared-components/bury-wall';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { cn } from '@/utils/cn';
 
 export function GroupMark({
@@ -19,7 +20,7 @@ export function GroupMark({
   className?: string;
 }) {
   const url = src ?? groupImage(name, 'icon', icon);
-  if (url) return <img id={id} src={url} alt="" loading="lazy" decoding="async" className={cn('shrink-0 object-cover', className)} />;
+  if (url) return <PlainPicture id={id} src={url} loading="lazy" decoding="async" className={cn('shrink-0 object-cover', className)} />;
   return (
     <span id={id} className={cn('flex shrink-0 overflow-hidden', className)}>
       <BuryMark color={color} seed={name} className="block h-full w-full" />
