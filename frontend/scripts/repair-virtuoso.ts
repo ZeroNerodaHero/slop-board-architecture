@@ -41,13 +41,15 @@ const REPAIRS = [
 `
   ],
   ['v(Re(v(n, vt(!0)), v(n, vt(!1), xn(200))), ot()),', 'v(Re(v(n, M((c) => !c.cut), vt(!0)), v(n, M((c) => !c.cut), vt(!1), xn(200))), ot()),'],
-  ['  const g = y(re);\n', '  const g = y(re);\n  const glide = y(!1);\n  z(v(glide, M((c) => c), calm(100, (still) => cutWaits && (fingers > 0 || still < 400))), glide);\n  let away = 0, own = 0, seat = 0, onlyCut = !1;\n  X(n, (c) => {\n    c.cut ? away += c.top : own = Math.max(own + c.top, -seat - away);\n  });\n'],
+  ['  const g = y(re);\n', '  const g = y(re);\n  const glide = y(!1);\n  z(v(glide, M((c) => c), calm(100, (still) => cutWaits && (fingers > 0 || still < 400))), glide);\n  let away = 0, own = 0, seat = 0, onlyCut = !1, lands = !1;\n  X(n, (c) => {\n    c.cut ? away += c.top : own = Math.max(own + c.top, -seat - away), lands ||= !!c.page;\n  });\n'],
   [
     '(c, C) => et(m) ? { direction: c.direction, prevScrollTop: C } : { direction: C < c.prevScrollTop ? de : re, prevScrollTop: C },',
     `(c, C) => {
           const by = C - c.prevScrollTop - away - own, mine = Math.abs(by) < 1.01, creeps = cutWaits && by !== 0 && !away && !own;
           C === c.prevScrollTop && away === 0 && own === 0 || (onlyCut = away !== 0 && own === 0 && mine), away = own = 0, seat = C, mine && !creeps || N(glide, !0);
-          return { direction: onlyCut ? et(g) : et(m) || mine ? c.direction : by < 0 ? de : re, prevScrollTop: C };
+          const page = lands;
+          lands = !1;
+          return { direction: page ? de : onlyCut ? et(g) : et(m) || mine ? c.direction : by < 0 ? de : re, prevScrollTop: C };
         },`
   ],
   [
@@ -120,7 +122,7 @@ function xn(t) {`
   ['  he(() => {\n    S(c);\n  }, [c, S]);\n  const w = _("EmptyPlaceholder")', '  he(() => {\n    S(c);\n  }, [c, S]), he(() => {\n    e || hold(drawn.current, n.items, c, m);\n  }, [n, c]);\n  const w = _("EmptyPlaceholder")'],
   ['    let c = null;\n    function C() {', '    let c = null, kept = 0, owed = 0, busy = !1, turn = 0;\n    cutWaits = rises = !1;\n    X(dt(u, o, b), ([S, w, L]) => {\n      rises = S === de && !w && !L;\n    });\n    function C() {'],
   ['const { offset: S } = c;', 'const { by: S } = c, end = ++turn;'],
-  ['c = null, N(n, { top: S }), requestAnimationFrame(() => {\n        N(t, 0), N(b, !1);', 'c = null, N(n, { top: S }), N(i, !1), requestAnimationFrame(() => {\n        c !== null || end !== turn || (busy = !1, N(t, kept), N(b, !1));'],
+  ['c = null, N(n, { top: S }), requestAnimationFrame(() => {\n        N(t, 0), N(b, !1);', 'c = null, wheeled ||= turning(), N(n, { top: S, page: !0 }), N(i, !1), requestAnimationFrame(() => {\n        c !== null || end !== turn || (busy = !1, N(t, kept), N(b, !1));'],
   [
     'c = { acknowledgeable: et(t) !== S, offset: S }, N(t, S), requestAnimationFrame(C);',
     `busy || (kept = et(t), owed = 0), busy = !0, owed += S;
@@ -136,7 +138,7 @@ function xn(t) {`
     'S > 0 ? (N(n, { behavior: "auto", top: -S }), N(t, 0)) : (N(t, 0), N(n, { behavior: "auto", top: -S }));',
     'S > 0 ? (N(n, { behavior: "auto", top: -S, firm: cutWaits, lifts: et(t) !== 0 }), N(t, 0)) : (N(n, { behavior: "auto", top: -S, lifts: et(t) !== 0 }), N(t, 0));'
   ],
-  ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, h.cut && told(i.current);'],
+  ['      }), i.current.scrollBy(h);', '      });\n      const from = i.current.scrollTop;\n      h.firm ? firmly(i.current, h.top) : h.lifts ? lifted(i.current, h.top) : i.current.scrollBy(h), i.current.corrected = (i.current.corrected ?? 0) + i.current.scrollTop - from, (h.cut || h.page) && told(i.current);'],
   ['        Mt(1)\n      ),\n      x\n', `        Mt(1)
       ),
       () => {

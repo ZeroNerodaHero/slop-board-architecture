@@ -118,6 +118,26 @@ for (const [when, scrolled] of [['after the list went down by its height', true]
     assert.deepEqual([paused(), space()], [false, 0]);
   });
 
+for (const [last, tops] of [['up', [900, 800]], ['down', [700, 800]]] as const)
+  test(`rows of an older page that turn out taller are taken off after a scroll ${last}`, async () => {
+    const frames: (() => void)[] = [];
+    Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => frames.push(run) });
+    const { say, scrolls, space } = await landing(repairVirtuoso(list));
+    const at = (scrollTop: number) => {
+      say('scrollContainerState', { scrollHeight: 9000, scrollTop, viewportHeight: 600 });
+      say('scrollTop', scrollTop);
+    };
+    tops.forEach(at);
+    say('totalCount', 200);
+    say('firstItemIndex', 950);
+    say('deviationCommitted', space());
+    assert.deepEqual(scrolls, [2000]);
+    at(2800);
+    for (const run of frames.splice(0)) run();
+    say('sizeRanges', [{ startIndex: 65, endIndex: 65, size: 100 }]);
+    assert.deepEqual(scrolls, [2000, 60]);
+  });
+
 for (const [browser, userAgent, waits] of [
   ['safari', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', true],
   ['chrome', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36', false]
