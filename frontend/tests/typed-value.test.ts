@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { inTurn } from '../src/infra/in-turn.ts'
-import { alikeWords, changedOf, held, landed, left, missed, outdated, shownOf, typedOn, untouched } from '../src/infra/typed-value.ts'
+import { alikeWords, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '../src/infra/typed-value.ts'
 
 const type = (from: ReturnType<typeof untouched<string>>, stored: string, words: string) => typedOn(from, stored, words, alikeWords)
 const inHand = () => held(untouched('old'))
@@ -37,9 +37,18 @@ test('typed back to the old words after an answer is a change', () => {
 
 test('a refusal changes nothing, a lost answer makes even the old words worth sending', () => {
   const back = type(inHand(), 'old', 'old')
-  assert.equal(changedOf(missed(back, true), 'old', alikeWords), false)
-  assert.equal(changedOf(missed(back, false), 'old', alikeWords), true)
-  assert.equal(changedOf(landed(missed(back, false), 'old', alikeWords), 'old', alikeWords), false)
+  assert.equal(changedOf(missed(back, true, alikeWords), 'old', alikeWords), false)
+  assert.equal(changedOf(missed(back, false, alikeWords), 'old', alikeWords), true)
+  assert.equal(changedOf(landed(missed(back, false, alikeWords), 'old', alikeWords), 'old', alikeWords), false)
+})
+
+test('the old words put back while a save is out are a change, also after the field is left', () => {
+  const back = left(type(sending(type(inHand(), 'old', 'two'), 'two'), 'old', 'old'), alikeWords)
+  assert.equal(shownOf(back, 'two'), 'old')
+  assert.equal(changedOf(back, 'old', alikeWords), true)
+  const after = landed(back, 'two', alikeWords)
+  assert.equal(shownOf(after, 'two'), 'old')
+  assert.equal(changedOf(after, 'two', alikeWords), true)
 })
 
 test('unchanged words that somebody else replaced are outdated, typed ones never', () => {

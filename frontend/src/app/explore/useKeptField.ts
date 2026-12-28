@@ -5,7 +5,7 @@ import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { inTurn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
-import { type Alike, changedOf, held, landed, left, missed, outdated, shownOf, typedOn, untouched } from '@/infra/typed-value';
+import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
 import type { Run } from '@/shared-components/late-error';
 
 type Edit<T> = T | ((now: T) => T);
@@ -43,7 +43,8 @@ export function useKeptField<T>({
   read,
   alike,
   run,
-  send
+  send,
+  fits = () => true
 }: {
   what: string;
   room: GroupRoom;
@@ -51,6 +52,7 @@ export function useKeptField<T>({
   alike: Alike<T>;
   run: Run;
   send: (value: T) => Promise<unknown>;
+  fits?: (value: T) => boolean;
 }): KeptField<T> {
   const stored = read(room);
   const [typed, box, put] = useBox(untouched(stored));
@@ -71,12 +73,14 @@ export function useKeptField<T>({
       const before = last.current;
       if (waited && before && alike(value, before.value)) return before.saved ? done() : undefined;
       if (waited && !typedNow.unsure && alike(value, now)) return done();
+      if (waited && !fits(value)) return;
+      put((is) => sending(is, value));
       await run(async () => {
         last.current = { value, saved: false };
         try {
           await send(value);
         } catch (err) {
-          put((is) => missed(is, refusedForSure(err)));
+          put((is) => missed(is, refusedForSure(err), alike));
           throw err;
         }
         last.current = { value, saved: true };

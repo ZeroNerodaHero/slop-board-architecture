@@ -575,12 +575,14 @@ async function renameGroup(server: string, name: string): Promise<void> {
   if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at, slug: done.slug });
 }
 
+const hasWords = (words: string): boolean => words.trim() !== '';
+
 const titleOf = (room: GroupRoom): string => groupTitle({ name: room.name, title: room.title });
 
 function NameSection({ server, room, run }: ManageProps) {
   const saved = titleOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'name', room, read: titleOf, alike: alikeWords, run, send: (name) => renameGroup(server, name.trim()) });
+  const field = useKeptField({ what: 'name', room, read: titleOf, alike: alikeWords, run, fits: hasWords, send: (name) => renameGroup(server, name.trim()) });
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
   const saveRef = useSaveShortcut({ dirty: field.changed, enabled: wait === 0, save: () => field.save() });
   return (
@@ -627,7 +629,7 @@ const badgeOf = (room: GroupRoom): string => room.badge;
 function BadgeSection({ server, room, run }: ManageProps) {
   const saved = badgeOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, run, send: (badge) => rebadgeGroup(server, badge) });
+  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, run, fits: hasWords, send: (badge) => rebadgeGroup(server, badge) });
   const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
   const dirty = field.value !== '' && field.changed;
   const shown = wait > 0 ? saved : field.value;
@@ -1219,7 +1221,8 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
 function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks }) {
   const late = useLateError(run);
-  const [name, setName] = useState('');
+  const [name, nameNow, setName] = useBox('');
+  const [again, setAgain] = useState(0);
   const [reason, setReason] = useState('');
   const [banning, setBanning] = useState<string | null>(null);
   const asked = useRef<string | null>(null);
@@ -1227,7 +1230,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, server);
+  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, `${server} ${again}`);
   const now = useClock(60_000, true);
   useSlashFocus(() => field.current);
 
@@ -1252,12 +1255,14 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     void inTurn(
       turnKey(server, 'ban'),
       async () => {
-        if (!same()) return;
         setBanning(who);
         try {
+          if (!same()) return;
           await api.banMember(server, who, why);
-          list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
-          setName((now) => (now === name ? '' : now));
+          if (nameNow.current === name) {
+            list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
+            setName('');
+          } else setAgain((n) => n + 1);
           setReason((now) => (now === reason ? '' : now));
         } catch (err) {
           if (!toldLate(err)) setError(messageOf(err));
@@ -1395,6 +1400,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
 }
 
 interface ChannelDraft {
+  opening: number;
   from: string;
   uid?: string;
   name: string;
@@ -1408,7 +1414,11 @@ interface ChannelDraft {
   typed?: boolean;
 }
 
-const sameChannel = (a: ChannelDraft | null, b: ChannelDraft): boolean => a !== null && a.uid === b.uid && (b.uid !== undefined || a.from === b.from);
+let openings = 0;
+
+const opened = (): number => (openings += 1);
+
+const sameOpening = (a: { opening: number } | null, b: { opening: number }): boolean => a?.opening === b.opening;
 
 const channelOf = (channels: Channel[] | undefined, { from, uid }: ChannelDraft): Channel | undefined =>
   channels?.find((item) => (uid ? item.uid === uid : item.name === from));
@@ -1545,6 +1555,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState<{ stay: boolean; draft: ChannelDraft } | null>(null);
   const last = useRef<{ draft: ChannelDraft; saved: boolean } | null>(null);
+  const wantedOf = useRef(new Map<number, ChannelDraft>());
   const [sure, setSure] = useState<Channel | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
@@ -1571,7 +1582,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
 
   function draftOf(item: Channel): ChannelDraft {
     const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
-    return { from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, was, tried: UNTRIED };
+    return { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, was, tried: UNTRIED };
   }
 
   useLayoutEffect(() => {
@@ -1591,7 +1602,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
         const was = { roles: [], cooldown: made.cooldown ?? 0 };
-        setDraft({ from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
+        setDraft({ opening: opened(), from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -1602,23 +1613,29 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     if (!open || !draftItem) return;
     const same = sameAccount();
     typedAt.current = caretNow();
+    wantedOf.current.set(open.opening, open);
     void inTurn(turnKey(server, `channel ${open.uid ?? open.from}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
   }
 
   async function send(asked: ChannelDraft, stay: boolean, waited: boolean) {
     const live = roomNow(room);
     const held = openNow.current;
-    const wanted = held && sameChannel(held, asked) ? held : asked;
+    const wanted = held && sameOpening(held, asked) ? held : (wantedOf.current.get(asked.opening) ?? asked);
     const item = channelOf(live.channels, wanted);
     if (!item) return;
-    const open = { ...wanted, from: item.name };
+    const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     const clean = cleanName(open.name);
     const same = sameAccount();
-    const inOpen = (edit: (now: ChannelDraft) => ChannelDraft | null) => setDraft((now) => (now && sameChannel(now, open) ? edit(now) : now));
-    const close = () => inOpen((now) => (alikeChannel(now, open) ? null : now));
+    const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => {
+      const kept = wantedOf.current.get(open.opening);
+      if (kept) wantedOf.current.set(open.opening, edit(kept));
+      setDraft((now) => (now && sameOpening(now, open) ? edit(now) : now));
+    };
+    const untouched = (now: ChannelDraft) => !now.typed && now.cooldown === now.was.cooldown && !seersChanged(now);
+    const close = () => setDraft((now) => (now && (sameOpening(now, open) ? alikeChannel(now, open) : now.uid === open.uid && now.from === clean && untouched(now)) ? null : now));
     if (waited) {
       const before = last.current;
-      if (before && sameChannel(before.draft, open) && alikeChannel(before.draft, open)) return before.saved && !stay ? close() : undefined;
+      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open)) return before.saved && !stay ? close() : undefined;
       if (!isValidName(clean)) return;
     }
     const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried): Promise<T> => {
@@ -1660,8 +1677,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
         last.current = { draft: open, saved: true };
-        if (!sameChannel(openNow.current, open)) return;
-        if (!stay && openNow.current && alikeChannel(openNow.current, open)) return setDraft(null);
+        if (!stay) close();
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         inOpen((now) => (now.name === open.name ? { ...now, from: clean, name: clean, typed: false } : { ...now, from: clean }));
       });
@@ -1674,6 +1690,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     e.preventDefault();
     persist(false);
   }
+
+  const typedName = (open: ChannelDraft, name: string) => ({ name, typed: name !== open.from || saving?.draft.opening === open.opening });
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
   const focusRows = (add: string, names: string[]) => [
@@ -1750,11 +1768,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                     onChange={(e) =>
                       setDraft({
                         ...open,
-                        typed: true,
-                        name: e.target.value
-                          .toLowerCase()
-                          .replace(/[^a-z0-9_-]/g, '')
-                          .slice(0, 32)
+                        ...typedName(open, e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32))
                       })
                     }
                     placeholder="name"
@@ -2013,6 +2027,7 @@ interface RoleEdit {
 type RoleEdits = Partial<Record<RoleField, RoleEdit>>;
 
 interface RoleDraft {
+  opening: number;
   id: string;
   edits: RoleEdits;
   fresh?: boolean;
@@ -2067,6 +2082,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     read: ownerRoleOf,
     alike: alikeWords,
     run,
+    fits: hasWords,
     send: async (name) => {
       const saved = await api.renameOwnerRole(server, name.trim());
       patchRoom(server, (now) => ({ ...now, owner_role: saved.name }));
@@ -2130,7 +2146,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         if (was.current) return;
         drill('role-add');
         openOwner(false);
-        setDraft({ id: made.id, edits: {}, fresh: true });
+        setDraft({ opening: opened(), id: made.id, edits: {}, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -2155,14 +2171,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
 
   async function send(asked: RoleDraft, stay: boolean, waited: boolean) {
     const live = roomNow(room);
-    const open = openNow.current?.id === asked.id ? openNow.current : asked;
+    const open = openNow.current && sameOpening(openNow.current, asked) ? openNow.current : asked;
     const openRole = live.roles.find((role) => role.id === open.id);
     if (!openRole) return;
     const owed = roleOwed(open.edits, openRole);
     const words = JSON.stringify(owed);
     const sent = new Map(owed);
     const picked = roleEditWords(open);
-    const close = () => setDraft((now) => (now?.id === open.id && roleEditWords(now) === picked ? null : now));
+    const close = () => setDraft((now) => (now && sameOpening(now, open) && roleEditWords(now) === picked ? null : now));
     if (waited) {
       const before = last.current;
       if (owed.length === 0) return stay ? undefined : close();
@@ -2171,7 +2187,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     }
     const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) =>
       setDraft((now) => {
-        if (now?.id !== open.id) return now;
+        if (!now || !sameOpening(now, open)) return now;
         const edits = roleEdits(now.edits).map(([field, one]) => [field, sent.has(field) ? edit(field, one) : one] as const);
         return { ...now, edits: Object.fromEntries(edits.filter(([, one]) => one !== null)) };
       });
@@ -2507,7 +2523,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                     onClick={() => {
                       drill(`role-row-${role.id}`);
                       openOwner(false);
-                      setDraft({ id: role.id, edits: {} });
+                      setDraft({ opening: opened(), id: role.id, edits: {} });
                     }}
                   >
                     {body}

@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
-import { turnKey } from '@/app/explore/useKeptField';
+import { turnKey, useBox } from '@/app/explore/useKeptField';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
 import { meAtom, sameAccount, untilViewerSure } from '@/infra/atoms/auth-atoms';
@@ -107,7 +107,8 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   const [error, setError] = useState('');
   const [already, setAlready] = useState('');
   const [full, setFull] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draft, draftNow, setDraft] = useBox('');
+  const [again, setAgain] = useState(0);
   const [adding, setAdding] = useState<string | null>(null);
   const sending = useRef<string | null>(null);
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
@@ -115,7 +116,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
   const saves = useRef<Saves | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
-  const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, server);
+  const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, `${server} ${again}`);
   useSlashFocus(() => field.current);
 
   useEffect(() => {
@@ -174,12 +175,13 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     void inTurn(
       turnKey(server, 'word'),
       async () => {
-        if (!same()) return;
         setAdding(word);
         try {
+          if (!same()) return;
           const made = await api.addBannedWord(server, word);
+          if (draftNow.current !== draft) return setAgain((n) => n + 1);
           words.putFull((list) => withFirst(list, made, wordKey));
-          setDraft((now) => (now === draft ? '' : now));
+          setDraft('');
         } catch (err) {
           if (toldLate(err)) return;
           if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);

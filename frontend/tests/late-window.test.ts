@@ -1976,6 +1976,83 @@ for (const [what, id, path, sent, typed, more] of [
   })
 }
 
+test('about and color: the old one put back while a save is out is saved', async () => {
+  await inAbout()
+  await submit('group-about')
+  fieldSaves.length = 0
+  focus('group-about')
+  type('group-about', 'two')
+  slow = /\/slop\/about$/
+  await submit('group-about')
+  type('group-about', '')
+  blur('group-about')
+  await submit('group-about')
+  await land()
+  assert.deepEqual([shows('group-about'), fieldSaves], ['', ['about: two', 'about: ']])
+  fieldSaves.length = 0
+  type('group-color', '#aa0000')
+  slow = /\/color$/
+  await submit('group-color')
+  type('group-color', '#112233')
+  await submit('group-color')
+  await land()
+  assert.deepEqual([shows('group-color'), fieldSaves], ['#112233', ['color: #aa0000', 'color: #112233']])
+})
+
+test('channel: a form opened again while its save is out is not written into, and a waiting save keeps its words', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-60')
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  type('channel-name', 'news')
+  await land()
+  assert.deepEqual(puts, ['one/cooldown 30', 'one/cooldown 60'])
+  assert.equal(propsAt('channel-name').value, 'news')
+})
+
+test('channel: a waiting save back to the old choice is sent after the form is left, under the name the channel has then', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await press('channel-cancel')
+  heard({ what: 'channel_renamed', channel: 'one', name: 'other', uid: 'one' })
+  await land()
+  assert.deepEqual(puts, ['one/cooldown 30', 'other/cooldown 0'])
+})
+
+test('role: a form opened again while its save is out stays, and a waiting save is sent', async () => {
+  await openRole()
+  type('role-name', 'x')
+  slow = /\/roles\/red$/
+  await submit('role-name')
+  type('role-name', 'xy')
+  await submit('role-name')
+  await press('role-back')
+  await press('role-row-red')
+  await land()
+  assert.deepEqual([has('role-name'), roleSaves.map(([, part]) => part)], [true, [{ name: 'x' }, { name: 'xy' }]])
+})
+
+test('filter word: the search for what was typed since is asked again after an add', async () => {
+  await manage('/groups/slop', 'automod')
+  type('automod-word', 'first')
+  slow = /\/words$/
+  await submit('automod-word')
+  slow = null
+  type('automod-word', 'second')
+  await pass(500)
+  said.length = 0
+  await land()
+  assert.equal(said.filter((one) => one === 'GET /api/groups/slop/automod/words').length, 1)
+})
+
 test('color: a color picked while the one before is saved stays picked', async () => {
   await inAbout()
   type('group-color', '#aa0000')

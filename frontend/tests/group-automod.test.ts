@@ -57,7 +57,7 @@ test('one field searches and adds', () => {
   assert.match(section, /const duplicate = settled && listedTwin\(words\.items \?\? \[\], words\.last, dropped\?\.page === words\.last \? dropped\.key : null\);/);
   assert.match(section, /setDropped\(\{ page: words\.last, key: item\.normalized \}\);/);
   assert.match(api, /q_normalized\?: string;\s*exact\?: boolean;/);
-  assert.match(section, /words\.putFull\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(\(now\) => \(now === draft \? '' : now\)\);/);
+  assert.match(section, /words\.putFull\(\(list\) => withFirst\(list, made, wordKey\)\);\s*setDraft\(''\);/);
   assert.match(section, /onKeyDown=\{clearOnEscape\(draft, \(\) => setDraft\(''\)\)\}/);
   assert.match(section, /useSlashFocus\(\(\) => field\.current\);/);
   assert.match(section, /count=\{words\.count === null \? '—' : `\$\{words\.count\}\/\$\{WORD_CAP\}`\}/);
