@@ -330,6 +330,7 @@ function addressStop(scan: Scan, i: number): number {
   const open: { sign: string; stop: number }[] = [];
   let stop = word;
   let idle = true;
+  let shut = '';
   for (let at = signAt(scan, i); at < last && stop === word && open.length < PAIRS_MAX; at += 1) {
     if (PLAIN[s.charCodeAt(at)]) continue;
     const c = s[at] ?? '';
@@ -345,7 +346,9 @@ function addressStop(scan: Scan, i: number): number {
     }
     const either = QUOTE_OPENS.includes(c);
     const typed = c in TYPED_PAIRS;
-    if (partners && [...partners].some((opens) => openedAt(scan, i, opens) > 0)) stop = at;
+    const asked = shut.includes(partners) ? '' : partners;
+    shut += asked;
+    if (asked && [...asked].some((opens) => openedAt(scan, i, opens) > 0)) stop = at;
     else if (typed) {
       if (skipped) scan.sign = at + 1;
       idle = skipped;
