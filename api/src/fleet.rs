@@ -1308,7 +1308,7 @@ async fn check_loop(app: App) {
 pub(crate) fn health_checks(svc: &Svc) -> Value {
     json!({
         "active": { "uri": svc.health, "interval": 5_000_000_000u64, "timeout": 2_000_000_000u64, "fails": 2 },
-        "passive": { "fail_duration": 30_000_000_000u64, "max_fails": 3 }
+        "passive": { "fail_duration": 5_000_000_000u64, "max_fails": 3 }
     })
 }
 
@@ -1932,6 +1932,18 @@ mod tests {
     fn a_check_cut_off_by_a_reload_never_takes_an_instance_out_by_itself() {
         for s in SERVICES {
             assert!(health_checks(s)["active"]["fails"].as_u64().is_some_and(|n| n >= 2), "{}: caddy takes an instance out after 1 failed check unless told otherwise, and a check cut off by a reload counts as failed", s.name);
+        }
+    }
+
+    #[test]
+    fn a_break_too_short_for_fleet_to_notice_leaves_no_instance_out_for_long() {
+        let noticed = CHECK_EVERY.as_nanos() as u64 * u64::from(DOWN_AFTER);
+        for s in SERVICES {
+            let checks = health_checks(s);
+            let left_out = checks["passive"]["fail_duration"].as_u64().unwrap();
+            assert!(checks["passive"]["max_fails"].as_u64().is_some_and(|n| n >= 3), "{}: one failed request must not take an instance out", s.name);
+            assert!(left_out > 0, "{}: without a time caddy counts no failed connect, and every visitor waits on a dead instance", s.name);
+            assert!(left_out < noticed, "{}: fleet sees a break only after {noticed} ns and pushes nothing for a shorter one, so caddy alone keeps every instance out for {left_out} ns after it", s.name);
         }
     }
 
