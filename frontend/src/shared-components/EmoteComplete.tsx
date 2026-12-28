@@ -4,6 +4,7 @@ import { type Emote, emoteQueryAt, emoteSrc, matchEmotes, notePicked, useUsableE
 import type { Edit } from '@/infra/failed-lines';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Tooltip } from '@/shared-components/Tooltip';
 import type { CaretSource, CaretTarget } from '@/shared-components/ChatTextBox';
 import { cn } from '@/utils/cn';
@@ -115,7 +116,7 @@ export function useEmoteComplete({
               className={cn(PICK_ROW, i === lit ? PICK_LIT : PICK_DIM)}
             >
               <span className="flex h-5 w-5 shrink-0 items-center justify-center">
-                <img src={emoteSrc(emote.id)} alt="" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+                <PlainPicture src={emoteSrc(emote.id)} forAnyone={false} className="h-auto max-h-full w-auto max-w-full rounded-emote" />
               </span>
               <span className="min-w-0 flex-1 truncate font-semibold">
                 :{head}

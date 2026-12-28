@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { mock } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -100,7 +100,7 @@ function emptied(source: string, written: string): string {
 
 export async function setStage(stubs: [RegExp, string][], at: string, real: RegExp | null = null) {
   registerHooks({
-    resolve: (specifier, context, next) => next(specifier.endsWith('/shared-components/About') ? `${specifier}.tsx` : /^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context),
+    resolve: (specifier, context, next) => next(specifier.endsWith('/shared-components/About') ? `${specifier}.tsx` : /^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}${existsSync(new URL(`${specifier}.tsx`, context.parentURL)) ? '.tsx' : '.ts'}` : specifier, context),
     load(url, context, next) {
       const stub = stubs.find(([file]) => file.test(url))
       if (stub && !real) return { format: 'module', source: IMPORTS + stub[1], shortCircuit: true }

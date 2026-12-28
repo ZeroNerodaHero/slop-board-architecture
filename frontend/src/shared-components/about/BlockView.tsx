@@ -24,6 +24,7 @@ import { hostOf } from '@/infra/socials';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { Face } from '@/shared-components/Face';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { Tooltip } from '@/shared-components/Tooltip';
@@ -288,8 +289,10 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
       </Shell>
     );
   const img = (
-    <img
+    <PlainPicture
       src={fileSrc(name, b.file)}
+      forAnyone={false}
+      keepsShape
       alt={b.title}
       loading={still ? 'lazy' : undefined}
       draggable={false}

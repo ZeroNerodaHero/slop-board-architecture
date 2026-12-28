@@ -634,7 +634,7 @@ test('image blocks play a video when the file is one', () => {
   const view = aboutSrc('BlockView.tsx');
   const pic = view.slice(view.indexOf('function Picture('), view.indexOf('function Chips('));
   assert.match(pic, /if \(isVideo\(b\)\)[\s\S]*<Player src=\{fileSrc\(name, b\.file\)\}/);
-  assert.match(pic, /<img/);
+  assert.match(pic, /<PlainPicture/);
   const player = view.slice(view.indexOf('function Player('), view.indexOf('function Rich('));
   assert.match(player, /preload="metadata"/);
   assert.match(player, /playsInline/);

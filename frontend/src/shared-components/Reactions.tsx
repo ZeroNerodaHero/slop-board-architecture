@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { closeUnderDrawers } from '@/infra/drawers';
 import { type Emote, emoteSrc, isEmoteId, useEmotes, useUsableEmotes } from '@/infra/emotes';
 import { Button, buttonClassName } from '@/shared-components/Button';
+import { PlainPicture } from '@/shared-components/PlainPicture';
 import { EMOJI_NAMES, EMOJIS, MAX_KINDS, QUICK, type Reaction, reacted, whoReacted } from '@/shared-components/reaction-list';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
@@ -20,7 +21,7 @@ function Glyph({ emoji, emote, size }: { emoji: string; emote: Emote | null | un
   if (emote === null) return <>?</>;
   return (
     <span className="inline-flex items-center justify-center" style={{ width: size, height: size }}>
-      <img src={emoteSrc(emoji)} alt="" draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
+      <PlainPicture src={emoteSrc(emoji)} forAnyone={false} draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
     </span>
   );
 }
