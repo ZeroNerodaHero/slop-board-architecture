@@ -165,7 +165,7 @@ test('a failed preset save or clear opens the error modal, not the draft chip', 
   assert.doesNotMatch(ed, /'preset not (saved|cleared)'/);
   assert.match(ed, /saveAboutPreset\([\s\S]*?\.catch\(\(\) => setPresetError\(PRESET_NOT_SAVED\)\)/);
   assert.match(ed, /clearAboutPreset\([\s\S]*?\.catch\(\(\) => setPresetError\(PRESET_NOT_CLEARED\)\)/);
-  assert.match(ed, /\{presetError && <NoticeDialog id="about-preset-error" title=\{presetError\} onClose=\{\(\) => setPresetError\(''\)\} \/>\}/);
+  assert.match(ed, /\{presetError && <NoticeDialog id="about-preset-error" title=\{presetError\} keeps=\{keepsPreset\} onClose=\{\(\) => setPresetError\(''\)\} \/>\}/);
   const notice = src('shared-components/NoticeDialog.tsx');
   assert.match(notice, /heroIcon=\{hero\}/);
   assert.match(notice, /closable\s+alone/);

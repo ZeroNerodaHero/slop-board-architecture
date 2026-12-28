@@ -3135,7 +3135,8 @@
       "pr": 1456,
       "how": [
         "The menu has \"change picture\" and the three choices online, do not disturb and appear offline.",
-        "It only opens on your own page. On a phone, settings has the same choices."
+        "It only opens on your own page. On a phone, settings has the same choices.",
+        "If a status picked in this menu is not saved, a notice says so. It never takes your letters while you type."
       ],
       "also": [
         "picture menu",
@@ -3559,6 +3560,7 @@
       "how": [
         "Each slot shows a small picture of the page and has save, load and clear.",
         "It asks before it saves over a full slot.",
+        "If a save fails, a notice says so. It never takes your letters while you type.",
         "Only you can see and use your presets."
       ],
       "also": [

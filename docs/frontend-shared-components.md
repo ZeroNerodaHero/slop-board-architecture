@@ -245,6 +245,8 @@ modal: its room (`data-notice-room`) is a popover in the top layer, a screen rea
 every key goes to the field, and a press in or beside it closes it with the cursor left where it is. Escape closes it a
 second after the last key; sooner it only gives the notice the focus. When the field is left or goes away, the notice becomes
 modal and takes the focus. It lies in the modal window the field is in, since anything outside that is dead to a press.
+The late refusal of an earlier press is such a notice too (`about-preset-error`, `profile-status-error`): what counts is where
+the cursor is when it comes, not what asked for it. With the cursor in no field it is modal at once, as after any press.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with

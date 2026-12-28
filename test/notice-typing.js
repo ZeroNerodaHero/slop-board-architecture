@@ -93,10 +93,39 @@ const openSettings = async ({ tab }) => {
   await tab.locator('#sec-new').waitFor();
   await wait(500);
 };
+const withHeading = async (at) => {
+  const { blocks } = at.api.draft;
+  blocks.push({ ...blocks[0], id: 'held9', kind: 'heading', title: 'my page', md: '', row: 11 });
+  await at.reload();
+  await at.tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(700);
+};
+const openBlock = (id) => async (at) => {
+  const { tab } = at;
+  if (!(await tab.locator('#about-undo').count())) await at.edit();
+  await at.press(`[data-block="${id}"] > [role=button]`);
+  await tab.locator('#about-block-modal').waitFor();
+  await wait(700);
+};
 const FIELDS = {
   window: { sel: '#sec-new', open: openSettings },
   search: { sel: SEARCH, open: async () => undefined },
-  chat: { sel: CHAT, open: openChat }
+  chat: { sel: CHAT, open: openChat },
+  text: { sel: '#about-modal-ink-held1-md', open: openBlock('held1') },
+  title: { sel: '#about-modal-ink-held9-title', first: withHeading, open: openBlock('held9') },
+  link: { sel: '#about-set-href', open: openBlock('held1') }
+};
+const refused = async ({ tab }, url) => {
+  let let_;
+  let asked = false;
+  const held = new Promise((done) => (let_ = done));
+  await tab.route(url, async (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    asked = true;
+    await held;
+    await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'down for a moment' }) }).catch(() => undefined);
+  });
+  return { let_, out: () => until(() => asked, 'the press is out') };
 };
 const LANDS = {
   newer: {
@@ -138,21 +167,44 @@ const LANDS = {
       await until(() => at.api.sent > 0, 'the publish is out');
       return let_;
     }
+  },
+  preset: {
+    id: 'about-preset-error',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/about-blocks/presets/1');
+      await at.edit();
+      await at.press('#about-save-preset');
+      await at.press('#about-save-preset-1');
+      await out();
+      return let_;
+    }
+  },
+  status: {
+    id: 'profile-status-error',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/users/ann/presence');
+      await at.press('#profile-picture');
+      await at.press('#profile-status-dnd');
+      await out();
+      return let_;
+    }
   }
 };
 const valueOf = ({ tab }, sel) => tab.locator(sel).first().evaluate((el) => (el.value ?? el.innerText).replace(/\u200b|\n/g, '').replace(/\u00a0/g, ' '));
 
 const typesIn = (field, what, type) => async (at) => {
-  const { sel, open } = FIELDS[field];
+  const { sel, first, open } = FIELDS[field];
   const { id, lands } = LANDS[what];
   const { tab } = at;
+  await first?.(at);
   const land = await lands(at);
   await open(at);
   await tab.locator(sel).first().click();
   await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
   await type(at, land, sel);
   const notice = tab.locator(`#${id}`);
-  await notice.waitFor();
+  await notice.waitFor({ timeout: 3000 }).catch(() => undefined);
   return { notice, id, sel };
 };
 const wholeLine = async ({ tab }, land) => {
@@ -164,7 +216,7 @@ const stays = async (at, { notice, id, sel }, line = LINE) => {
   await wait(700);
   same([await valueOf(at, sel), await notice.count(), `#${await focus(at)}`], [line, 1, sel], 'the words, the notice and the cursor');
   const said = await at.tab.evaluate(() => [...document.querySelectorAll('[role=alert]')].map((el) => el.textContent).join(' '));
-  expect(/newer draft|not published/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
+  expect(/newer draft|not published|not saved/.test(said), `a screen reader hears nothing of ${id}: ${said}`);
 };
 
 const typing = (field, what) => async (at) => {
@@ -191,6 +243,22 @@ const composing = (field, what) => async (at) => {
     await cdp.send('Input.insertText', { text: '日本語' });
   })(at);
   await stays(at, up, '日本語');
+};
+const atRest = (what) => async (at) => {
+  const { id, lands } = LANDS[what];
+  const { tab } = at;
+  const land = await lands(at);
+  await wait(400);
+  const before = await focus(at);
+  land();
+  const notice = tab.locator(`#${id}`);
+  await notice.waitFor();
+  await until(async () => (await focus(at)) === `${id}-ok`, 'the notice has the focus');
+  await wait(700);
+  await tab.keyboard.press('Enter');
+  await notice.waitFor({ state: 'detached', timeout: 3000 });
+  await wait(300);
+  same(await focus(at), before, 'the focus after ok');
 };
 const closes = (how) => async (at) => {
   const up = await typesIn('chat', 'newer', wholeLine)(at);
@@ -272,6 +340,18 @@ const CASES = {
   'computer only: a word composed in the friends search, a newer draft': composing('search', 'newer'),
   'a word composed in a private chat, a newer draft': composing('chat', 'newer'),
   'computer only: typing in the settings window, a newer draft': typing('window', 'newer'),
+  'typing in a block, a refused preset': typing('text', 'preset'),
+  'typing in the title of a block, a refused preset': typing('title', 'preset'),
+  'typing in the link of a block, a refused preset': typing('link', 'preset'),
+  'computer only: typing in the friends search, a refused preset': typing('search', 'preset'),
+  'typing in a private chat, a refused preset': typing('chat', 'preset'),
+  'nobody types, a refused preset': atRest('preset'),
+  'typing in a block, a refused status': typing('text', 'status'),
+  'typing in the title of a block, a refused status': typing('title', 'status'),
+  'typing in the link of a block, a refused status': typing('link', 'status'),
+  'computer only: typing in the friends search, a refused status': typing('search', 'status'),
+  'typing in a private chat, a refused status': typing('chat', 'status'),
+  'nobody types, a refused status': atRest('status'),
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'phone only: back while typing closes only the notice': async (at) => {
