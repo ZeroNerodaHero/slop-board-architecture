@@ -758,7 +758,7 @@ const ChatLog = memo(function ChatLog({
   const unplace = useRef<(() => void) | null>(null);
   const cameDown = useRef(false);
   const resized = useRef<Resized | null>(null);
-  const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
+  const holding = useRef<{ was: Resized; ends?: () => boolean; stop: () => void } | null>(null);
   const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
   const unpaid = useRef<(() => number) | null>(null);
   const lastTop = useRef(0);
@@ -1285,7 +1285,7 @@ const ChatLog = memo(function ChatLog({
     if (!el || !list) return;
     unshift.current?.stop();
     holding.current?.stop();
-    holding.current = { was, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
+    holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
   }, []);
 
   const dropHeld = useCallback(() => {
@@ -1305,7 +1305,7 @@ const ChatLog = memo(function ChatLog({
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
-    if (holding.current) return holdResized(holding.current.was);
+    if (holding.current) return holdResized(holding.current.was, holding.current.ends);
     const edge = el.getBoundingClientRect().top;
     const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
