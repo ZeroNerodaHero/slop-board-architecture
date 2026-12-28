@@ -19,7 +19,7 @@ The content between a modal's title and its footer sits in the middle of the bod
 
 - Only the hero icon or illustration (`FaceIdHero` and the like) is vertically centered, in the free space between the header and the actions, and it is big (`FaceIdHero` is 128px on phones).
 - Action buttons, and the text that goes with them (hints, "use recovery words" links), sit together near the bottom of the sheet, above the safe-area padding from `SHEET_DIALOG`. Never float them mid-sheet.
-- A sheet with no hero keeps its content with the actions at the bottom (`justify-end`), not in the middle.
+- A sheet with no hero keeps its content with the actions at the bottom (`justify-end`), not in the middle. The twelve word boxes of the unlock sheet are the exception: they begin one step under the title and share the free room between their rows (`PHONE_TALL` in `shield/WordsUnlock.tsx`).
 - A sheet that switches views keeps one fixed phone height across all of them so nothing jumps (see `SHEET` in `shield/ShieldUnlockSheet.tsx`: `open:flex flex-col` plus a fixed `h-[...]` and `max-md:h-[...]`, with the body as `flex-1`). Use `open:flex`, never a bare `flex`, on a `<dialog>`.
 - Sheets that hug their content (most confirms) have no free space, so they just stack top to bottom.
 
@@ -58,7 +58,7 @@ Good, a phone sheet with a hero (the hero grows into the free space, the actions
   </div>
   <div className="flex w-full flex-col gap-2">
     <Button variant="primary">unlock with passkey</Button>
-    <Button>scan qr code</Button>
+    <Button>scan</Button>
   </div>
 </div>
 ```

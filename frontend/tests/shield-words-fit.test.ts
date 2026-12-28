@@ -69,3 +69,34 @@ test('computed widths: 3 columns on desktop at every text size, 2 at 390px, and 
   assert.equal(columns(390 - 40, 1), 2);
   assert.ok(columns(767 - 40, 1) <= 3);
 });
+
+const NEED = 'calc(8ch_+_2.375rem_+_5px)';
+const phoneCell = (gridPx: number, scale: number, most: number) => {
+  const rem = 16 * scale;
+  const need = 8 * Math.max(rem, 16) * MONO_ADVANCE + 2.375 * rem + 5;
+  const gap = 0.5 * rem;
+  const min = Math.max(need, (gridPx - (most - 1) * gap) / most);
+  const cols = Math.max(1, Math.floor((gridPx + gap) / (min + gap) + 1e-9));
+  return { cols, spare: (gridPx - (cols - 1) * gap) / cols - need };
+};
+
+test('a phone grid measures its boxes in the letters the fields really have', () => {
+  const css = readFileSync(new URL('../src/app/globals.css', import.meta.url), 'utf8');
+  assert.match(css, /font-size: max\(16px, 1rem\) !important/);
+  assert.ok(unlock.includes('font-code text-sm max-md:text-[length:max(1rem,16px)]'));
+  assert.equal(unlock.split(NEED).length, 3);
+  assert.ok(unlock.includes('max-md:min-w-[calc(8ch_+_0.625rem_+_5px)] max-md:pr-[4px]'));
+});
+
+test('computed phone widths: every box is whole, two columns in the unlock sheet', () => {
+  for (const width of [320, 360, 375, 390, 393, 402, 412, 430, 767]) {
+    for (const scale of [0.8, 0.9, 1, 1.1, 1.25]) {
+      const at = width + ' at ' + scale;
+      const sheetBox = phoneCell(width - 32 * scale, scale, 2);
+      const giverBox = phoneCell(width - 40 * scale, scale, 3);
+      assert.ok(sheetBox.spare >= 0, 'sheet ' + at);
+      assert.ok(giverBox.spare >= 0, 'give keys ' + at);
+      assert.equal(sheetBox.cols, width === 320 && scale === 1.25 ? 1 : 2, 'columns ' + at);
+    }
+  }
+});

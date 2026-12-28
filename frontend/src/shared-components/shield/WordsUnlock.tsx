@@ -1,6 +1,6 @@
 import { RiArrowLeftLine, RiClipboardLine, RiLoader4Line } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { type ClipboardEvent, type FormEvent, type KeyboardEvent, useRef, useState } from 'react';
+import { type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
 import { shieldBusyAtom, shieldErrorAtom, unlockShield } from '@/infra/atoms/shield-atoms';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -11,13 +11,16 @@ import { INPUT, PREFIX_TAG, PREFIX_TONE } from '@/shared-components/input';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
+const PHONE_GRID = 'max-md:grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_2.375rem_+_5px),calc((100%_-_1rem)_/_3)),1fr))]';
+const PHONE_TALL = 'max-md:flex-1 max-md:grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_2.375rem_+_5px),calc((100%_-_0.5rem)_/_2)),1fr))] max-md:content-between';
 const CELL = cn(
   INPUT.replace('rounded-control', 'rounded-r-control'),
-  'h-9 min-w-[calc(8ch_+_1.25rem_+_1px)] flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9'
+  'h-9 min-w-[calc(8ch_+_1.25rem_+_1px)] flex-1 border-l-0 px-2.5 font-code text-sm font-semibold transition-colors duration-200 placeholder:font-sans placeholder:font-normal placeholder:text-textTertiary placeholder:opacity-60 max-md:min-h-9 max-md:min-w-[calc(8ch_+_0.625rem_+_5px)] max-md:pr-[4px]'
 );
 const BADGE = cn(PREFIX_TAG, 'w-7 rounded-l-control tabular-nums');
 const BADGE_TONE = PREFIX_TONE;
 const SQUARE = 'flex h-10 shrink-0 items-center justify-center px-0 max-md:h-11';
+export const WORDS_SIDE = cn(SQUARE, 'gap-1.5 px-3');
 const EMPTY = Array.from({ length: WORDS }, () => '');
 
 interface WordsUnlockProps {
@@ -29,11 +32,13 @@ interface WordsUnlockProps {
   action?: string;
   className?: string;
   onBack?: () => void;
+  start?: ReactNode;
+  tall?: boolean;
 }
 
 const canRead = () => typeof navigator !== 'undefined' && typeof navigator.clipboard?.readText === 'function';
 
-export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 'unlock', className, onBack }: WordsUnlockProps) {
+export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 'unlock', className, onBack, start, tall }: WordsUnlockProps) {
   const busy = useAtomValue(shieldBusyAtom);
   const [cells, setCells] = useState<string[]>(EMPTY);
   const [bad, setBad] = useState<boolean[]>(() => EMPTY.map(() => false));
@@ -132,12 +137,13 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
         aria-label="your secret phrase"
         onAnimationEnd={() => setShaking(false)}
         className={cn(
-          'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm max-md:my-auto',
+          'grid min-h-0 grid-cols-[repeat(auto-fill,minmax(max(calc(8ch_+_3rem_+_1px),calc((100%_-_1rem)_/_3)),1fr))] content-start gap-2 overflow-y-auto font-code text-sm max-md:text-[length:max(1rem,16px)]',
+          tall ? PHONE_TALL : PHONE_GRID,
           shaking && 'motion-safe:animate-shake'
         )}
       >
         {cells.map((value, i) => (
-          <li key={i} className="flex h-9 min-w-0">
+          <li key={i} className="relative flex h-9 min-w-0">
             <span aria-hidden className={cn(BADGE, BADGE_TONE[bad[i] ? 'bad' : value.trim() ? 'filled' : 'empty'])}>
               {i + 1}
             </span>
@@ -164,9 +170,10 @@ export function WordsUnlock({ idPrefix, first, hidden, onTry, onWords, action = 
           </li>
         ))}
       </ol>
-      <div className={cn('mt-auto flex items-center gap-1.5 max-md:mt-0', onBack ? 'justify-between' : 'justify-end')}>
+      <div className={cn('mt-auto flex items-center gap-1.5 max-md:mt-0', onBack || start ? 'justify-between' : 'justify-end')}>
+        {start}
         {onBack && (
-          <Button id={`${idPrefix}-words-back`} size="sm" className={cn(SQUARE, 'gap-1.5 px-3')} onClick={onBack}>
+          <Button id={`${idPrefix}-words-back`} size="sm" className={WORDS_SIDE} onClick={onBack}>
             <RiArrowLeftLine aria-hidden size={16} />
             back
           </Button>

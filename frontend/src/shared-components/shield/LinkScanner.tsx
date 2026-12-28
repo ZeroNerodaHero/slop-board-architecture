@@ -134,7 +134,7 @@ export function LinkScanner({ onFound, onType, onPaste }: LinkScannerProps) {
   const failed = state === 'blocked' || state === 'none' || state === 'insecure' || state === 'timeout';
 
   return (
-    <div id="shield-scan" data-state={state} className="flex flex-col gap-2">
+    <div id="shield-scan" data-state={state} className="flex min-h-0 flex-col gap-2">
       {state === 'ask' && (
         <>
           <p className="text-sm text-textSecondary">camera scans the code. nothing is recorded.</p>
