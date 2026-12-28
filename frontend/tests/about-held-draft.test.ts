@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { afterEach, beforeEach, test, type TestContext } from 'node:test';
+import { afterEach, beforeEach, mock, test, type TestContext } from 'node:test';
 
 import type { AboutBlock, AboutPage } from '../src/infra/about-blocks.ts';
+import { pass, startClock } from './clock.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -12,6 +13,10 @@ registerHooks({
   }
 });
 await import('./alias.ts');
+
+const START = Date.now();
+startClock();
+mock.method(performance, 'now', () => Date.now() - START + 1_000);
 
 type Doc = { cols: number; blocks: AboutBlock[] };
 type Turn = { stamp?: string; over?: string[] };
@@ -103,7 +108,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 }) as typeof fetch;
 
 const settle = async (ms = 0) => {
-  if (ms) await new Promise((done) => setTimeout(done, ms));
+  await pass(ms);
   for (let i = 0; i < 30; i++) await new Promise((done) => setImmediate(done));
 };
 const release = async (list: typeof reads) => {
@@ -665,6 +670,49 @@ test('no storage at all: within one page words that gave way are told once and u
   assert.deepEqual(await opens(tab), ['a,theirs', false, '', false, false]);
 });
 
+test('a machine that stands still during the first read changes nothing: words that gave way are told', async (t) => {
+  const real = globalThis.fetch;
+  let stood = false;
+  t.mock.method(globalThis, 'fetch', (url: string, init?: RequestInit) => {
+    if (!stood && url.endsWith('/draft')) {
+      stood = true;
+      for (const end = process.hrtime.bigint() + 400_000_000n; process.hrtime.bigint() < end; );
+    }
+    return real(url, init);
+  });
+  const tab = await leftUnsaved();
+  assert.ok(stood);
+  publishedElsewhere('a', 'theirs');
+  saves = publishes = 'ok';
+  assert.deepEqual(await opens(tab), TOLD);
+});
+
+test('the read was slower than the time between both, so nobody can say which came last: nothing is sent and both stay', async () => {
+  const tab = await visit();
+  reads = [];
+  const list = reads;
+  const opening = tab.open();
+  await settle(40);
+  reads = 'ok';
+  await release(list);
+  const e = await opening;
+  saves = 'down';
+  e.set('a', 'old', 'mine');
+  await settle(5);
+  e.close();
+  await settle(5);
+  publishedElsewhere('a', 'theirs');
+  saves = 'ok';
+  calls = [];
+  const again = await tab.open();
+  await settle(2_000);
+  assert.deepEqual([again.shows(), again.desk.unsaved, idsOf(live), draft, calls], ['a,old,mine', true, 'a,theirs', null, []]);
+  undoTo(again);
+  await settle(5);
+  assert.deepEqual([again.shows(), again.desk.unsaved, idsOf(live), idsOf(draft)], ['a,theirs', false, 'a,theirs', 'a,theirs']);
+  again.close();
+});
+
 test('a failed move keeps the words: the device has them as before, and the page tells them once', async () => {
   await gaveWay();
   const before = disk.get(KEPT);
@@ -992,7 +1040,6 @@ const RETURNS = {
 };
 const leftOnALostPublish = async (t: TestContext, how: typeof onPublish) => {
   const { tab, e, answer } = await lostInTheEditor();
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   onPublish = how;
   await answer();
   e.close();
@@ -1007,7 +1054,7 @@ const leftOnALostPublish = async (t: TestContext, how: typeof onPublish) => {
   const reads = async (seconds: number) => {
     const before = asked;
     for (let i = 0; i < seconds; i++) {
-      t.mock.timers.tick(1_000);
+      mock.timers.tick(1_000);
       await settle();
     }
     return asked - before;
