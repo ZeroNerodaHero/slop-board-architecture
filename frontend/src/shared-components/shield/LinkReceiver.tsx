@@ -207,7 +207,7 @@ export function LinkReceiver({ entry, onDone }: LinkReceiverProps) {
   }
 
   return (
-    <div id="shield-receive" data-phase={phase} className="flex flex-col gap-3">
+    <div id="shield-receive" data-phase={phase} className="flex min-h-0 flex-col gap-3">
       {phase === 'scan' && <LinkScanner onFound={found} onType={() => setPhase('type')} onPaste={() => void paste()} />}
       {phase === 'type' && (
         <form className="flex flex-col gap-2" onSubmit={submitCode}>

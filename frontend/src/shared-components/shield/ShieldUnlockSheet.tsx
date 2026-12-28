@@ -1,4 +1,4 @@
-import { RiCameraLine, RiCloseLine, RiKey2Line, RiShieldLine } from '@remixicon/react';
+import { RiCloseLine, RiKey2Line, RiQrCodeLine, RiShieldLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type MouseEvent, type PointerEvent, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -25,11 +25,11 @@ import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
 import { RememberCheck } from '@/shared-components/shield/RememberCheck';
-import { WordsUnlock } from '@/shared-components/shield/WordsUnlock';
+import { WORDS_SIDE, WordsUnlock } from '@/shared-components/shield/WordsUnlock';
 import { cn } from '@/utils/cn';
 
-const SHEET = 'open:flex flex-col h-[25rem] max-h-[calc(100dvh-2rem)] max-md:h-[33rem]';
-const REMEMBER_SHEET = 'h-[27.25rem] max-md:h-[35.25rem]';
+const SHEET = 'open:flex flex-col h-[25rem] max-h-[calc(100dvh-2rem)] max-md:h-[29.5rem]';
+const REMEMBER_SHEET = 'h-[27.25rem] max-md:h-[31.75rem]';
 const BODY = 'mt-4 flex min-h-0 flex-1 flex-col';
 const ZONE = 'relative flex min-h-0 flex-1 flex-col';
 
@@ -172,18 +172,18 @@ function Sheet() {
       </span>
     </Button>
   );
+  const row = view !== 'passkey';
   const scan = options.includes('scan') && (
     <Button
       id="shield-sheet-scan"
       data-first={options[0] === 'scan' || undefined}
-      variant={view === 'passkey' ? 'secondary' : 'primary'}
-      className="h-12 w-full shrink-0"
+      size={row ? 'sm' : 'md'}
+      aria-label="scan qr code"
+      className={row ? WORDS_SIDE : 'h-12 w-full shrink-0 gap-2'}
       onClick={() => setScanning(true)}
     >
-      <span className="flex items-center justify-center gap-2">
-        <RiCameraLine aria-hidden size={18} />
-        scan qr code
-      </span>
+      <RiQrCodeLine aria-hidden size={row ? 16 : 18} />
+      scan
     </Button>
   );
 
@@ -306,13 +306,14 @@ function Sheet() {
         </div>
       ) : (
         <div id="shield-sheet-words-slot" className={cn(BODY, 'gap-2')}>
-          {view === 'words' && scan}
           <WordsUnlock
             idPrefix="shield-sheet"
             className="min-h-0 flex-1"
+            tall
             hidden={view === 'pending'}
             first={view === 'words' && options[0] === 'words'}
             onBack={view === 'passkey' ? back : undefined}
+            start={view === 'words' && scan}
             onTry={(phrase) => {
               tried.current = phrase;
             }}

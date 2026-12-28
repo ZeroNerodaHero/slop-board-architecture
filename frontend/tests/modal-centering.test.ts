@@ -45,9 +45,9 @@ test('add passkey sits at the footer start of the last unlocked device modal', (
 
 test('the unlock sheet centers a big hero and pins its actions to the bottom', () => {
   const sheet = src('shield/ShieldUnlockSheet.tsx');
-  assert.match(sheet, /const SHEET = 'open:flex flex-col h-\[25rem\] max-h-\[calc\(100dvh-2rem\)\] max-md:h-\[33rem\]'/);
+  assert.match(sheet, /const SHEET = 'open:flex flex-col h-\[25rem\] max-h-\[calc\(100dvh-2rem\)\] max-md:h-\[29.5rem\]'/);
   assert.match(sheet, /SHEET_DIALOG,\s*SHEET,\s*SHIELD_REMEMBER && REMEMBER_SHEET,\s*SHEET_PINNED\n/);
-  assert.match(sheet, /const REMEMBER_SHEET = 'h-\[27.25rem\] max-md:h-\[35.25rem\]'/);
+  assert.match(sheet, /const REMEMBER_SHEET = 'h-\[27.25rem\] max-md:h-\[31.75rem\]'/);
   assert.match(sheet, /const BODY = 'mt-4 flex min-h-0 flex-1 flex-col'/);
   assert.match(
     sheet,
@@ -81,7 +81,25 @@ test('the recovery words view swaps the passkey button for a back button in the 
   assert.doesNotMatch(words, /\{passkey\}/);
   assert.match(words, /onBack=\{view === 'passkey' \? back : undefined\}/);
   const unlock = src('shield/WordsUnlock.tsx');
-  assert.match(unlock, /'mt-auto flex items-center gap-1.5 max-md:mt-0', onBack \? 'justify-between' : 'justify-end'/);
-  assert.match(unlock, /overflow-y-auto font-code text-sm max-md:my-auto'/);
+  assert.match(unlock, /'mt-auto flex items-center gap-1.5 max-md:mt-0', onBack \|\| start \? 'justify-between' : 'justify-end'/);
+  assert.match(unlock, /const PHONE_TALL =\s*'max-md:flex-1 [^']*max-md:content-between'/);
+  assert.doesNotMatch(unlock, /my-auto/);
   assert.match(unlock, /-words-back`\} size="sm"/);
+});
+
+test('scan stands at the start of the words row, and above the words link in the passkey view', () => {
+  const sheet = src('shield/ShieldUnlockSheet.tsx');
+  const unlock = src('shield/WordsUnlock.tsx');
+  assert.match(sheet, /start=\{view === 'words' && scan\}/);
+  assert.equal(sheet.match(/id="shield-sheet-scan"/g)?.length, 1);
+  const scan = sheet.slice(sheet.indexOf('id="shield-sheet-scan"'), sheet.indexOf('return (\n    <dialog'));
+  assert.match(scan, /aria-label="scan qr code"/);
+  assert.match(scan, /<RiQrCodeLine aria-hidden size=\{row \? 16 : 18\} \/>\s*scan\s*<\/Button>/);
+  assert.doesNotMatch(scan, /variant=/);
+  assert.match(unlock, /\{start\}\s*\{onBack && \(/);
+});
+
+test('the camera gives way when the sheet is short', () => {
+  assert.match(src('shield/LinkReceiver.tsx'), /id="shield-receive" data-phase=\{phase\} className="flex min-h-0 flex-col gap-3"/);
+  assert.match(src('shield/LinkScanner.tsx'), /id="shield-scan" data-state=\{state\} className="flex min-h-0 flex-col gap-2"/);
 });
