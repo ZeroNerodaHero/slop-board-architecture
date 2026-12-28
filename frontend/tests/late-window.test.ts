@@ -148,6 +148,7 @@ let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
 let refused: RegExp | null = null
 let refusal: object = { error: 'broke' }
+let lost: [RegExp, () => Response] | null = null
 const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
@@ -155,6 +156,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
+  if (lost?.[0].test(ask)) return lost[1]()
   if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
   if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
     const { roles, uid } = JSON.parse(String(init.body))
@@ -228,6 +230,7 @@ afterEach(async () => {
   slow = null
   refused = null
   refusal = { error: 'broke' }
+  lost = null
   for (const { go } of waits.splice(0)) go()
   await release([])
   leave()
@@ -1051,6 +1054,165 @@ test('what a failed channel save did not bring over is sent again', async () => 
     assert.deepEqual(puts.splice(0), sent)
   }
   assert.equal(has('channel-name'), false)
+})
+
+const NO_ANSWER: [string, () => Response][] = [
+  ['a lost link', () => { throw new TypeError('Failed to fetch') }],
+  ['a 503', () => says(503, { error: 'database error' })],
+  ['half an answer', () => new Response('{"cha', { status: 200 })]
+]
+const TAKEN_BACK: [string, string, ByOther, string, string, string, ByOther][] = [
+  ['roles', 'seers-everyone', { roles: [] }, 'one/roles []', 'role-red', 'one/roles ["red"]', { roles: ['blue'] }],
+  ['cooldown', 'cooldown-0', { cooldown: 0 }, 'one/cooldown 0', 'cooldown-60', 'one/cooldown 60', { cooldown: 15 }]
+]
+const saveLost = async (part: string, answer: () => Response) => {
+  lost = [new RegExp(`/${part}$`), answer]
+  await submit('channel-name')
+  lost = null
+}
+
+for (const [part, press1, arrived, sent, back, again, theirs] of TAKEN_BACK) {
+  for (const [how, answer] of part === 'roles' ? NO_ANSWER : NO_ANSWER.slice(0, 2))
+    for (const heardAt of ['before', 'after', 'never'])
+      test(`${part}: a choice taken back after ${how} is sent, the change is heard ${heardAt}`, async () => {
+        byOther({ roles: ['red'], cooldown: 60 })
+        await openOne()
+        await press(`channel-${press1}`)
+        await saveLost(part, answer)
+        assert.deepEqual([puts.splice(0), has('channel-name')], [[sent], true])
+        if (heardAt === 'before') await elsewhere(arrived)
+        await press(`channel-${back}`)
+        if (heardAt === 'after') await elsewhere(arrived)
+        assert.equal(keys.save!.dirty, true)
+        await submit('channel-name')
+        await pass(300)
+        assert.deepEqual([puts, has('channel-name')], [[again], false])
+      })
+
+  test(`${part}: a choice taken back after a save that did not arrive leaves what another owner changed`, async () => {
+    byOther({ roles: ['red'], cooldown: 60 })
+    await openOne()
+    await press(`channel-${press1}`)
+    await saveLost(part, NO_ANSWER[0]![1])
+    await elsewhere(theirs)
+    await press(`channel-${back}`)
+    assert.equal(keys.save!.dirty, false)
+    type('channel-name', 'solo')
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name')], [[sent, 'one "solo"'], false])
+  })
+
+  test(`${part}: a choice taken back after a clear refusal is not sent`, async () => {
+    byOther({ roles: ['red'], cooldown: 60 })
+    await openOne()
+    await press(`channel-${press1}`)
+    refused = new RegExp(`/${part}$`)
+    await submit('channel-name')
+    refused = null
+    await press(`channel-${back}`)
+    assert.equal(keys.save!.dirty, false)
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name')], [[sent], false])
+  })
+
+  test(`${part}: a choice taken back is sent until it is answered, and once`, async () => {
+    byOther({ roles: ['red'], cooldown: 60 })
+    await openOne()
+    await press(`channel-${press1}`)
+    await saveLost(part, NO_ANSWER[0]![1])
+    await press(`channel-${back}`)
+    await saveLost(part, NO_ANSWER[1]![1])
+    refused = new RegExp(`/${part}$`)
+    await submit('channel-name')
+    refused = null
+    assert.deepEqual([puts.splice(0), keys.save!.dirty], [[sent, again, again], true])
+    await saveKey()
+    assert.equal(keys.save!.dirty, false)
+    await elsewhere(arrived)
+    assert.equal(keys.save!.dirty, false)
+    await submit('channel-name')
+    assert.deepEqual(puts, [again])
+  })
+}
+
+test('a cooldown taken back is not sent over one that was changed elsewhere while the roles were saved', async () => {
+  byOther({ cooldown: 60 })
+  await openOne()
+  await press('channel-cooldown-0')
+  await saveLost('cooldown', NO_ANSWER[0]![1])
+  await press('channel-cooldown-60')
+  await press('channel-role-red')
+  puts.length = 0
+  slow = /\/roles$/
+  await submit('channel-name')
+  heard({ what: 'channel_cooldown', channel: 'one', cooldown: 15 })
+  await land()
+  assert.deepEqual([puts, has('channel-name')], [['one/roles ["red"]'], false])
+})
+
+for (const early of [false, true])
+  test(`a role taken back after a save without an answer asks for a pick${early ? ', also when the save is heard' : ''}`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[0]![1])
+    await press('channel-role-red')
+    if (early) await elsewhere({ roles: ['red'], hidden: false })
+    puts.length = 0
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name'), inManage()], [[], true, 'pick everyone or a role'])
+    await press('channel-seers-everyone')
+    await submit('channel-name')
+    assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
+  })
+
+test('a role taken back after a save without an answer keeps the role another owner picked', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'], hidden: false })
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name')], [[], false])
+})
+
+test('a role taken back after a save without an answer keeps what changed elsewhere', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual(puts, [])
+})
+
+test('a role taken back after a save without an answer goes back to the last sure save', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name')], [['one/roles []'], false])
+})
+
+test('a role taken back after the save was heard has nothing left to pick', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await elsewhere({ roles: [], hidden: false })
+  await press('channel-role-red')
+  await press('channel-role-red')
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, has('channel-name')], [[], false])
 })
 
 test('a new channel that was changed elsewhere before its first save keeps that change', async () => {
