@@ -52,6 +52,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
+import { asksWithBans, openTab } from '@/app/explore/group-privacy';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
 import { VoicePanel } from '@/app/explore/VoicePanel';
 import { useVoiceView, VoiceRoom } from '@/app/explore/VoiceRoom';
@@ -140,6 +141,7 @@ import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel'
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { useJoinAsks } from '@/shared-components/shield/join-asks';
 import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
@@ -1951,7 +1953,7 @@ const MANAGE_TABS: {
     label: 'requests',
     group: 'group',
     icon: RiUserAddLine,
-    shown: (room) => (room.shield ? room.shield.keeper : room.perms.ban)
+    shown: (room) => (room.shield ? room.shield.keeper : room.perms.ban && !asksWithBans(room))
   },
   {
     id: 'invites',
@@ -2047,11 +2049,14 @@ function ManageDialog({
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
   const words = groupWords(room);
   const tabs = MANAGE_TABS.filter((item) => item.shown(room));
-  const tab = tabs.find((item) => item.id === picked)?.id ?? tabs[0]?.id ?? null;
+  const tab = openTab(picked, tabs);
   const phone = useIsMobile();
   const [place, setPlace] = useState<'list' | 'tab' | 'direct'>(phone ? 'list' : 'direct');
   if (!phone && place !== 'direct') setPlace('direct');
   const listed = phone && place === 'list' && tab !== null;
+  const asksTab = asksWithBans(room) ? 'bans' : 'requests';
+  const answers = tabs.some((item) => item.id === asksTab);
+  const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
     () => MANAGE_TABS.filter((item) => item.shown(room)).map((item) => ({ ...item, group: PHONE_FIRST.has(item.id) ? 'group' : 'people' })),
@@ -2229,7 +2234,7 @@ function ManageDialog({
               id={tab ? `manage-panel-${tab}` : undefined}
               role={tab ? 'tabpanel' : undefined}
               aria-labelledby={tab ? `manage-tab-${tab}` : undefined}
-              className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', phone ? PHONE_PANE : 'px-8 py-5 [scrollbar-gutter:stable]')}
+              className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', phone ? PHONE_PANE : 'px-8 py-5 [scrollbar-gutter:stable]', tab === 'requests' && 'flex flex-col')}
             >
               <div ref={setRoleHead} className="max-md:[&:not(:empty)]:pb-4" />
               {!phone && (
@@ -2246,12 +2251,12 @@ function ManageDialog({
                   </p>
                 </>
               )}
-              <div className="text-sm md:pt-1">
+              <div className={cn('text-sm md:pt-1', tab === 'requests' && 'flex grow flex-col')}>
                 {tab === null ? (
                   <p className="text-textSecondary">you have no powers here now.</p>
                 ) : (
                   <Suspense fallback={<ManageBodySkeleton />}>
-                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} />
+                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} asks={asks} />
                   </Suspense>
                 )}
               </div>

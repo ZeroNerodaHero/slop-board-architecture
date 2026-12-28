@@ -5134,8 +5134,8 @@
       "how": [
         "The person sees \"this network is banned here\".",
         "They can press \"ask keepers\" to ask the people who run the group.",
-        "If a keeper says yes they are let in.",
-        "Lifting the ban lifts this too."
+        "In a public group the ask stands at the top of the bans tab, with approve and deny.",
+        "A yes lets them in for good. Lifting the ban lifts this too."
       ],
       "also": [
         "ip ban",
@@ -7098,6 +7098,13 @@
     }
   ],
   "removed": [
+    {
+      "id": "public-group-requests-tab",
+      "name": "requests tab in a public group's settings",
+      "what": "Anyone can just join a public group, so it was nearly always empty. An ask from a banned network is at the top of the bans tab now.",
+      "date": "2026-12-27",
+      "pr": 2496
+    },
     {
       "id": "phone-groups-search",
       "name": "search box in the groups tab of the phone home",

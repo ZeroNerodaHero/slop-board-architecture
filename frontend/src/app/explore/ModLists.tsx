@@ -317,7 +317,7 @@ export interface EmptyWords {
   text: string;
 }
 
-function EmptyNote({ id, empty, query, className }: { id: string; empty: EmptyWords; query: string; className: string }) {
+export function EmptyNote({ id, empty, query, className }: { id: string; empty: EmptyWords; query: string; className: string }) {
   return (
     <div id={id} className={className}>
       <span className="flex h-11 w-11 items-center justify-center rounded-card border border-primaryStroke bg-background text-textSecondary">{empty.icon}</span>
