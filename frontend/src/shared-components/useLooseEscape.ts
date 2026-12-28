@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef } from 'react';
+import { type RefObject, useCallback, useEffect, useRef } from 'react';
 
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { CLOSES, DRAWERS, type StackId, stackOrder, stackZ } from '@/infra/window-stack';
@@ -8,6 +8,7 @@ const OVER = 'dialog:modal, [data-drawer-open], [data-sheet-open], [data-emote-s
 const PLACES = '#notifications, #notifications-panel, #friend-chat, #about-block-modal, #about-preview-modal, #about-preview, #about-more, #about-canvas [data-block]';
 
 const TYPED = 'input, textarea, select, [contenteditable]';
+const OPENED = '[aria-expanded="true"]';
 
 const modalOpen = (): boolean => !!document.querySelector('dialog:modal');
 
@@ -40,6 +41,8 @@ const focusIsBehind = (el: HTMLElement | null): boolean => {
   return !!at && !!el && !at.contains(el);
 };
 
+const isGiven = (back: Element | null): boolean => !!back && back === document.activeElement && !back.matches(OPENED);
+
 export function hearEscape(held: () => boolean, onEscape: (e: KeyboardEvent) => void): () => void {
   let mine = false;
   const look = () => {
@@ -56,31 +59,34 @@ export function hearEscape(held: () => boolean, onEscape: (e: KeyboardEvent) => 
   };
 }
 
-export function useLooseEscape(ref: RefObject<HTMLElement | null>, id: StackId, onClose: () => void, held?: () => boolean) {
+export function useLooseEscape(ref: RefObject<HTMLElement | null>, id: StackId, onClose: () => void, held?: () => boolean): () => boolean {
   const close = useRef(onClose);
   const holds = useRef(held);
+  const back = useRef<Element | null>(null);
   useEffect(() => {
     close.current = onClose;
     holds.current = held;
   });
   useEffect(() => {
     let mine = false;
-    let under = false;
-    let back: Element | null = null;
-    const press = () => {
-      under = modalOpen();
+    let modal = false;
+    let opener: Element | null = null;
+    const follow = (now: Element | null) => {
+      const shut = !!opener && !opener.matches(OPENED);
+      const closed = (modal && !modalOpen()) || (shut && !!opener?.isConnected);
+      modal = modalOpen();
+      if (now?.matches(OPENED)) opener = now;
+      else if (shut || !opener?.isConnected) opener = null;
+      if (modal || now === back.current || (now && now === opener)) return;
+      back.current = closed && now && now !== document.body && !now.matches(TYPED) ? now : null;
     };
-    const focused = (e: FocusEvent) => {
-      const [el, now] = [ref.current, e.target as Element];
-      const closed = under;
-      under = modalOpen();
-      if (under || now === back) return;
-      back = closed && el && !el.contains(now) && !now.matches(TYPED) ? now : null;
-    };
+    const press = () => follow(document.activeElement);
+    const focused = (e: FocusEvent) => follow(e.target as Element);
     const look = () => {
-      under = modalOpen();
-      const given = !!back && back === document.activeElement && !back.matches('[aria-expanded="true"]');
-      mine = (given || focusIsLoose() || focusIsBehind(ref.current)) && isFront(id) && !coveredBy(id) && !ref.current?.querySelector('[aria-expanded="true"]') && !holds.current?.();
+      const [el, now] = [ref.current, document.activeElement];
+      follow(now);
+      const free = !!el && !el.contains(now) && isGiven(back.current);
+      mine = (free || focusIsLoose() || focusIsBehind(el)) && isFront(id) && !coveredBy(id) && !el?.querySelector(OPENED) && !holds.current?.();
     };
     const onKey = (e: KeyboardEvent) => {
       if (!mine || e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e)) return;
@@ -98,4 +104,5 @@ export function useLooseEscape(ref: RefObject<HTMLElement | null>, id: StackId, 
       document.removeEventListener('focusin', focused);
     };
   }, [ref, id]);
+  return useCallback(() => isGiven(back.current), []);
 }

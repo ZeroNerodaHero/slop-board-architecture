@@ -14,6 +14,7 @@ class Spot {
   held: unknown[] = []
   kind: string
   open = false
+  isConnected = true
   constructor(kind = 'button') {
     this.kind = kind
   }
@@ -116,6 +117,41 @@ test('escape stays with a field, an open menu and a button reached later', () =>
   key('Tab')
   focusOn(picture)
   key('Escape')
+  assert.equal(closed, 0)
+})
+
+test('the escape after a menu or a list that is not a dialog closes the chat', () => {
+  for (const from of [picture, new Spot()]) {
+    closed = 0
+    focusOn(text)
+    picture.open = true
+    focusOn(picture)
+    if (from !== picture) focusOn(from)
+    key('Escape')
+    assert.equal(closed, 0)
+    picture.open = false
+    key('Escape')
+    assert.equal(closed, 1)
+  }
+})
+
+test('a button beside something that stays open keeps escape', () => {
+  picture.open = true
+  focusOn(picture)
+  focusOn(new Spot())
+  key('Escape')
+  key('Escape')
+  assert.equal(closed, 0)
+})
+
+test('an opener that left the page hands nothing on', () => {
+  picture.open = true
+  focusOn(picture)
+  picture.open = false
+  picture.isConnected = false
+  focusOn(new Spot())
+  key('Escape')
+  picture.isConnected = true
   assert.equal(closed, 0)
 })
 

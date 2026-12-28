@@ -760,6 +760,7 @@ function CallBar({ room, channel, open, dm = null }: { room: GroupRoom; channel:
               aria-label={`call: ${title}`}
               onKeyDown={(e) => {
                 if (e.key !== 'Escape') return;
+                e.preventDefault();
                 go(false);
                 grabRef.current?.focus();
               }}
