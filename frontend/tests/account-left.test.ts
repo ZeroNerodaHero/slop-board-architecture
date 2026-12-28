@@ -242,6 +242,7 @@ test('words refused before are sent and told again once settings is opened again
     profile.keepMyBio(true)
     assert.equal(sent.length, 1)
     profile.openMyBio()
+    await profile.loadMyProfile()
     assert.deepEqual([notice(), sent], ['not saved: broke', ['one']])
     profile.closeBioNotice()
     profile.keepMyBio(false)

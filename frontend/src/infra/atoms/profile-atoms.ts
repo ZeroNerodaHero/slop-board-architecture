@@ -57,6 +57,7 @@ let asking = 0;
 let saves = 0;
 
 const BIO_WAIT_MS = 20_000;
+export const BIO_LATE_MS = 10_000;
 interface BioTurn {
   left: boolean;
   again: boolean;
@@ -72,6 +73,7 @@ let bioShown = '';
 let bioTold: { why: string; words: string } | null = null;
 let bioToldAgain = false;
 let bioTellsAgain = true;
+let bioUntold: { why: string; words: string; timer: ReturnType<typeof setTimeout> } | null = null;
 
 const profileAgain = askAgain(
   () => void loadMyProfile(),
@@ -149,6 +151,7 @@ export async function loadMyProfile(): Promise<void> {
     asking = 0;
     if (saved !== saves) return loadMyProfile();
     bioArrives(p.bio ?? '');
+    tellMyBio();
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     if (!store.get(canEditProfileAtom)) return;
@@ -159,7 +162,10 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileCustomAvatarAtom, now.custom_avatar);
     profileAgain.stop();
   } catch (err) {
-    if (mine === generation) asking = 0;
+    if (mine === generation) {
+      asking = 0;
+      tellMyBio();
+    }
     if (mine === generation && store.get(myNameAtom) === name && !profileAgain.missed(err)) profileAgain.stop();
   }
 }
@@ -176,7 +182,23 @@ function patchMyCard(name: string, part: { bio?: string; avatar?: number | null 
 
 const bioWords = () => store.get(profileBioAtom).trim();
 
+function takeUntold() {
+  const untold = bioUntold;
+  clearTimeout(untold?.timer);
+  bioUntold = null;
+  return untold !== null && untold.words === bioWords() && !bioTurn && !bioIsKept() ? untold : null;
+}
+
+function tellMyBio() {
+  const untold = takeUntold();
+  if (!untold) return;
+  bioToldAgain = true;
+  store.set(profileBioStatusAtom, untold.why);
+  store.set(profileBioNoticeAtom, untold.why);
+}
+
 function bioIsSaved() {
+  takeUntold();
   bioTold = null;
   bioToldAgain = false;
   store.set(profileBioStatusAtom, '');
@@ -184,6 +206,7 @@ function bioIsSaved() {
 }
 
 function bioIsRefused(why: string, words: string, left: boolean) {
+  takeUntold();
   store.set(profileBioStatusAtom, why);
   bioShown = words;
   bioToldAgain = false;
@@ -223,8 +246,17 @@ export function openMyBio() {
   }
   bioTold = null;
   if (!opened || bioTurn || bioIsKept()) return;
-  bioToldAgain = true;
-  store.set(profileBioNoticeAtom, store.get(profileBioStatusAtom));
+  const why = store.get(profileBioStatusAtom);
+  if (!why) return;
+  store.set(profileBioStatusAtom, '');
+  bioUntold = { why, words: bioWords(), timer: setTimeout(tellMyBio, BIO_LATE_MS) };
+}
+
+export function closeMyBio() {
+  if (!bioUntold) return;
+  bioTellsAgain = true;
+  const untold = takeUntold();
+  if (untold) store.set(profileBioStatusAtom, untold.why);
 }
 
 const bioIsKept = () => bioLost.size === 0 && (!store.get(profileBioDirtyAtom) || store.get(profileBioAtom) === bioOutdated);

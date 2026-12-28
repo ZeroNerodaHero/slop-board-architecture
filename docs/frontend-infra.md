@@ -321,11 +321,15 @@ stay while the cursor is in the field (`bioOutdated`); once it is left the newer
 the read has answered wins over the newer one. Until the first read has answered, for a page just loaded or another account,
 the field is shut (`profileBioWaitsAtom`) and shows a grey bar; after ten seconds it offers to try again, and the page also asks
 again by itself after a failure. A rename keeps the status in the field, since it is the same person's.
-Words that were refused and are still not saved wait in the field, so `openMyBio` tells the refusal again each time settings is
-opened. It does not send them: that could write over a status changed elsewhere without a press. Pressing into the field and
-leaving it sends them. Another settings tab and back tells nothing (`bioTellsAgain`). When the read finds on the server what the
-field holds, tidied the way `clean_bio` does it, the notice goes. No lost save counts any more then, unless the cursor is in the
-field: a read can be older than a save that answered 503, so old words typed back are still sent. A read asked for before a save was
+Words that were refused and are still not saved wait in the field, so the refusal is told again each time settings is opened,
+once the read that this opening starts has answered (`openMyBio` keeps it in `bioUntold`, `tellMyBio` tells it). Nothing is
+shown or said before: a save answered with an error may have been stored, and then nothing is told at all. It is told when the
+read fails, brings other words or has not answered after ten seconds. Settings or the tab closed before that (`closeMyBio`)
+tells nothing and leaves it to the next opening. Words typed over it, or a save asked for meanwhile, take its place. It does
+not send them: that could write over a status changed elsewhere without a press. Pressing into the field and leaving it sends
+them. Another settings tab and back tells nothing (`bioTellsAgain`). When the read finds on the server what the field holds,
+tidied the way `clean_bio` does it, the notice goes. No lost save counts any more then, unless the cursor is in the field: a
+read can be older than a save that answered 503, so old words typed back are still sent. A read asked for before a save was
 lost is thrown away and made again, like one older than a save that went through.
 
 ## `atoms/profile-refusals.ts`

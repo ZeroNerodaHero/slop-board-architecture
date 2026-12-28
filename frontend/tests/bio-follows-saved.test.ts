@@ -13,6 +13,7 @@ let slow = false;
 let refuses: number | false = false;
 let lands: 'answered 503' | 'answer lost' | null = null;
 let saveHeld: Promise<void> | null = null;
+let readsFail = false;
 const reads: (() => void)[] = [];
 const sent: string[] = [];
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
@@ -41,6 +42,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     }
     const bio = kept[name];
     if (slow) await new Promise<void>((done) => reads.push(done));
+    if (readsFail) return text(503, { error: 'down for a moment' });
     return text(200, { name, bio, avatar: 5, socials: LINKS });
   }
   return text(200, path === '/api/groups' ? [] : {});
@@ -110,6 +112,7 @@ afterEach(async () => {
   refuses = false;
   lands = null;
   saveHeld = null;
+  readsFail = false;
   page.activeElement = null;
   if (stage) await answer();
   await stage?.drop();
@@ -393,6 +396,167 @@ for (const typed of [' mine', '  mine'])
     await leave();
     assert.deepEqual([shows(), kept.ann, sent], ['old words mine', 'old words mine', []]);
   });
+
+const heard: string[] = [];
+const says = () => String(at('profile-bio-status').props.children ?? '');
+const landedOrNot = async (landed: boolean) => {
+  await refusedAndClosed(() => {
+    if (landed) lands = 'answered 503';
+    else refuses = 503;
+  });
+  assert.equal(kept.ann, landed ? 'old words mine' : 'old words');
+  slow = true;
+  heard.length = 0;
+};
+const listen = () => store.sub(profileBioNoticeAtom, () => heard.push(told()));
+const heardWhile = async (work: () => Promise<void>) => {
+  const stop = listen();
+  await work();
+  stop();
+  return heard.splice(0);
+};
+
+test('a save that landed behind a 503: settings opens and the read finds the words, nothing is told, not for a moment', async () => {
+  await landedOrNot(true);
+  const said = await heardWhile(async () => {
+    await draw(true);
+    await wait(1000);
+    assert.deepEqual([shows(), says()], ['old words mine', '']);
+    await answer();
+    await wait(300);
+  });
+  assert.deepEqual([said, says(), sent], [[], '', []]);
+  await draw(false);
+  assert.deepEqual(await heardWhile(() => draw(true)), []);
+});
+
+for (const [what, set] of [
+  ['fails', () => (readsFail = true)],
+  ['brings the older words', nothing],
+  ['brings words from another device', () => (kept.ann = 'new words')]
+] as const)
+  test(`settings opens with refused words and the read ${what}: they are told once, when it has answered`, async () => {
+    await landedOrNot(false);
+    set();
+    const said = await heardWhile(async () => {
+      await draw(true);
+      await wait(1000);
+      assert.deepEqual([heard, says()], [[], '']);
+      await answer();
+      readsFail = false;
+      slow = false;
+      await wait(4000);
+    });
+    assert.deepEqual([said, says(), shows(), sent], [[NOT_SAVED], NOT_SAVED, 'old words mine', []]);
+  });
+
+test('settings opens with refused words and the read has no answer for ten seconds: they are told once, and the notice goes if it finds them', async () => {
+  await landedOrNot(true);
+  const said = await heardWhile(async () => {
+    await draw(true);
+    await wait(9700);
+    assert.deepEqual(heard, []);
+    await wait(400);
+    assert.deepEqual(heard, [NOT_SAVED]);
+    await answer();
+  });
+  assert.deepEqual([said, says()], [[NOT_SAVED, ''], '']);
+});
+
+for (const tab of [false, true])
+  test(`${tab ? 'another settings tab' : 'settings closed'} before the read has answered: nothing is told then, and it is told at the next opening`, async () => {
+    await landedOrNot(false);
+    const said = await heardWhile(async () => {
+      await draw(true);
+      await draw(false, tab);
+      await answer();
+      await wait(11000);
+      assert.deepEqual(heard, []);
+      await draw(true, tab);
+      assert.deepEqual(heard, []);
+      await answer();
+    });
+    assert.deepEqual([said, sent], [[NOT_SAVED], []]);
+  });
+
+test('settings closed before the read has answered, and the next opening finds the words: nothing is told', async () => {
+  await landedOrNot(true);
+  const said = await heardWhile(async () => {
+    await draw(true);
+    await draw(false);
+    await draw(true);
+    await answer();
+  });
+  assert.deepEqual(said, []);
+});
+
+for (const works of [true, false])
+  test(`other words typed over the refused ones before the read has answered: only what becomes of the new ones is told (${works ? 'saved' : 'refused'})`, async () => {
+    await landedOrNot(false);
+    const said = await heardWhile(async () => {
+      await draw(true);
+      await press();
+      await type(' too');
+      await answer();
+      slow = false;
+      assert.deepEqual([heard, says(), shows()], [[], '', 'old words mine too']);
+      refuses = works ? false : 503;
+      await wait(SAVED);
+      await wait(300);
+    });
+    assert.deepEqual([said, sent, shows()], [works ? [] : [NOT_SAVED], ['ann: old words mine too'], 'old words mine too']);
+  });
+
+test('the refused words pressed and left before the read has answered are sent, and only that save is told', async () => {
+  for (const works of [true, false]) {
+    await landedOrNot(false);
+    const said = await heardWhile(async () => {
+      await draw(true);
+      refuses = works ? false : 503;
+      await press();
+      await leave();
+      slow = false;
+      await answer();
+      await wait(300);
+    });
+    assert.deepEqual([said, sent], [works ? [] : [NOT_SAVED], ['ann: old words mine']]);
+    if (works) {
+      await stage!.drop();
+      stage = null;
+      await signIn(BOB);
+    }
+  }
+});
+
+test('the read answers while the refused words are being saved again: the older refusal is not told', async () => {
+  await landedOrNot(false);
+  let go = nothing as () => void;
+  saveHeld = new Promise((done) => (go = done));
+  const said = await heardWhile(async () => {
+    await draw(true);
+    await press();
+    await leave();
+    await answer();
+    go();
+    slow = false;
+    await wait(300);
+  });
+  assert.deepEqual([said, kept.ann], [[], 'old words mine']);
+});
+
+test('the refused words refused again before the read has answered, and that notice closed: the read tells nothing more', async () => {
+  await landedOrNot(false);
+  const said = await heardWhile(async () => {
+    await draw(true);
+    refuses = 429;
+    await press();
+    await leave();
+    closeBioNotice();
+    await answer();
+    await wait(11000);
+  });
+  assert.deepEqual(said, [NOT_SAVED, '']);
+});
 
 test('refused words are not told again by another settings tab and back', async () => {
   await refusedAndClosed(plainly);

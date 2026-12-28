@@ -912,10 +912,11 @@ const pasted = ({ start, pick, text, back = false, field, caret }) => async (at)
 const LONG_BIO = 'abcdefgh '.repeat(21).trim();
 const savedBio = async (at, start) => {
   const { tab, api } = at;
-  const server = { kept: start, sent: [], late: false, waits: [], renamed: null, down: false };
+  const server = { kept: start, sent: [], late: false, waits: [], renamed: null, down: false, lands: false, fails: false };
   await tab.route(/\/api\/users\/ann(ie)?$/, async (route) => {
     const put = route.request().method() === 'PUT';
     if (put && server.down) {
+      if (server.lands) server.kept = route.request().postDataJSON().bio.trim();
       await wait(700);
       return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'down for a moment' }) });
     }
@@ -923,6 +924,7 @@ const savedBio = async (at, start) => {
     if (put) server.sent.push(server.kept);
     const bio = server.kept;
     if (!put && server.late) await new Promise((done) => server.waits.push(done));
+    if (!put && server.fails) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'down for a moment' }) });
     return json(route, { name: api.who.name, bio, verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
   });
   await tab.route('**/api/me', (route) => json(route, { ...api.who, renamed_at: server.renamed, has_password: false, held: [], oauth_verified: true }));
@@ -2053,6 +2055,55 @@ const heardByFocus = (what) => async (at) => {
   await wait(400);
   same(await toldSince(at), [], 'what is told beside the focus');
 };
+const looksFor = ({ tab }, id) =>
+  tab.evaluate((id) => {
+    window.looked = [];
+    const look = () => {
+      const notice = document.getElementById(id);
+      const now = !notice ? 'gone' : notice.contains(document.activeElement) ? 'in front' : 'drawn';
+      if (now !== (window.looked.at(-1) ?? 'gone')) window.looked.push(now);
+    };
+    new MutationObserver(look).observe(document, { attributes: true, childList: true, subtree: true });
+    document.addEventListener('focusin', look);
+  }, id);
+const bioReread = ({ finds, typing }) => async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'before');
+  Object.assign(server, { down: true, lands: finds });
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  await pressesBio(at);
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('one day', DELAY);
+  await tab.locator(`#${TOLD}`).waitFor();
+  await wait(600);
+  await okGone(at);
+  await shutsSettings(at);
+  Object.assign(server, { down: false, late: true, fails: !finds });
+  await listens(at);
+  await looksFor(at, TOLD);
+  const heard = async () => [await toldSince(at), await tab.evaluate(() => window.looked)];
+  await openProfile(at);
+  if (typing) {
+    await at.press('#profile-new-name');
+    await tab.keyboard.press('ControlOrMeta+a');
+    await tab.keyboard.type('we go', DELAY);
+  }
+  await wait(1000);
+  expect(server.waits.length, 'the read that settings starts is held');
+  same([await heard(), await valueOf(at, BIO), (await tab.locator('#profile-bio-status').textContent()).trim()], [[[], []], 'one day', ''], 'what is told and seen while the read is out, the field and its status line');
+  await at.shot(tab, 'held');
+  await server.land();
+  await wait(500);
+  await at.shot(tab, 'answered');
+  if (finds) return same([await heard(), await valueOf(at, BIO), server.sent], [[[], []], 'one day', []], 'what is told and seen once the read has found the words, the field and the saves');
+  same(await heard(), typing ? [[came('bio')], ['drawn']] : [[], ['in front']], 'what is told and seen once the read has failed');
+  if (typing) same([await valueOf(at, '#profile-new-name'), `#${await focus(at)}`], ['we go', '#profile-new-name'], 'the typed name and the cursor');
+  await okGone(at);
+  await wait(2500);
+  same([await count(at, TOLD), await valueOf(at, BIO), server.sent], [0, 'one day', []], 'the notice, the field and the saves after ok');
+};
 const cropHeard = async (at) => {
   const { tab } = at;
   at.land = await asksCrop(at);
@@ -2247,6 +2298,10 @@ const CASES = {
   'the bio has not come yet: nothing can be typed over it, and then it is there': bioNotYet,
   'the bio right after a rename, the profile comes late, a word typed behind it': bioAfterRename,
   'the notice of the bio was closed, settings opened again: told again, and pressed and left it is saved': toldAtOpen,
+  'the bio was saved behind an error, settings opened again, the read comes a second late: nothing is told': bioReread({ finds: true }),
+  'the bio was saved behind an error, settings opened again, typing in the name, the read comes a second late: nothing is told': bioReread({ finds: true, typing: true }),
+  'the bio was refused, settings opened again, the read fails a second late: told once then, in front': bioReread({ finds: false }),
+  'the bio was refused, settings opened again, typing in the name, the read fails a second late: told to a screen reader once then': bioReread({ finds: false, typing: true }),
   'the notice of the bio was closed, typing goes on and the bio is left: told once more': toldAtBlur,
   'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
