@@ -348,6 +348,77 @@ for (const [where, place] of [
   });
 }
 
+const passes = (ms: number) => {
+  for (let left = ms; left > 0; left -= 10) pass(Math.min(left, 10));
+};
+const movesTo = (at: El) => {
+  page.activeElement = at;
+  page.dispatchEvent(new Event('focusin'));
+  return at;
+};
+const otherField = { 'in the same window': () => field('area'), 'in another window': () => field().in(new Modal().in(body)) };
+
+for (const [where, make] of Object.entries(otherField)) {
+  for (const gap of [10, 80, 200, 600, REST_MS - 1])
+    test(`a field ${where} that is moved to gets every letter from ${gap} ms on, and the waiting window comes a second after the last`, () => {
+      const { went } = cropUnder();
+      pass(200);
+      key('a');
+      passes(700);
+      movesTo(make());
+      passes(gap);
+      for (const more of ['b', ' ', 'c', '-']) {
+        assert.deepEqual([key(more), went], [{ stopped: false, went: true }, ['notice closed']], more);
+        passes(REST_MS - 50);
+      }
+      assert.deepEqual(went, ['notice closed']);
+      pass(100);
+      assert.deepEqual(went, ['notice closed', 'crop front']);
+    });
+
+  test(`with no key in a field ${where} the waiting window comes a second after the move`, () => {
+    const { went } = cropUnder();
+    passes(REST_MS - 100);
+    movesTo(make());
+    passes(REST_MS - 50);
+    assert.deepEqual(went, ['notice closed']);
+    pass(100);
+    assert.deepEqual(went, ['notice closed', 'crop front']);
+  });
+}
+
+test('an escape in another window belongs to that window and not to the one that waits under it', () => {
+  const { went } = cropUnder();
+  pass(200);
+  movesTo(otherField['in another window']());
+  for (const gap of [100, REST_MS - 100]) {
+    pass(gap);
+    assert.deepEqual([key('Escape'), went], [{ stopped: false, went: true }, ['notice closed']]);
+  }
+  movesTo(body);
+  pass(100);
+  assert.deepEqual(went, ['notice closed', 'crop front']);
+});
+
+test('a window that came up over settings hears the escape of somebody who types in settings', () => {
+  page.activeElement = field().in(new Modal().in(body));
+  const went: string[] = [];
+  stop = standBeside(new El().in(new El().in(body)) as unknown as HTMLElement, { front: () => void went.push('crop front'), close: () => void went.push('crop closed'), untilRest: true });
+  pass(200);
+  assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['crop closed']]);
+});
+
+test('a window that came up over settings still hears an escape once settings is closed', () => {
+  const at = field().in(new Modal().in(body));
+  page.activeElement = at;
+  const crop = new El().in(body);
+  const went: string[] = [];
+  stop = standBeside(crop as unknown as HTMLElement, { front: () => void went.push('crop front'), close: () => void went.push('crop closed'), untilRest: true });
+  movesTo(field());
+  pass(200);
+  assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['crop closed']]);
+});
+
 for (const gap of [10, 150, 300, 500, 800, REST_MS - 1])
   test(`an escape ${gap} ms after the one that closed the notice brings the window under it to the front`, () => {
     const { went, crop } = cropUnder((up) => new El().in(up));

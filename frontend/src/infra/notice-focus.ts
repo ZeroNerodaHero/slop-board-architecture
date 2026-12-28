@@ -128,6 +128,8 @@ export const noticeHost = (): Element => typingBeside(null)?.closest('dialog:mod
 
 export function standBeside(room: HTMLElement, { front, close, again, untilRest = false }: Beside): () => void {
   const host = untilRest ? noticeHost() : room.parentElement;
+  const elsewhere = () => host !== noticeHost();
+  const underAnother = () => untilRest && elsewhere() && noticeHost() !== document.body;
   let typedAt = performance.now();
   let late: ReturnType<typeof setTimeout> | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -140,7 +142,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
   const look = () => {
     const back = uncovered && inFront();
     uncovered = false;
-    if (typingBeside(room) ? !over().some((notice) => notice.gone) && host !== noticeHost() : inFront()) front();
+    if (typingBeside(room) ? !untilRest && !over().some((notice) => notice.gone) && elsewhere() : inFront()) front();
     else if (back) again?.();
   };
   const lookSoon = () => {
@@ -187,7 +189,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
       }
       return front();
     }
-    if (!isEscape(e)) {
+    if (!isEscape(e) || underAnother()) {
       typedAt = performance.now();
       if (untilRest) restSoon();
       return;
@@ -215,6 +217,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
   document.addEventListener('focusout', lookSoon);
   if (untilRest) {
     document.addEventListener('input', restSoon, { capture: true, signal });
+    document.addEventListener('focusin', restSoon, { signal });
     room.addEventListener('pointerdown', onPointer, { capture: true, signal });
     room.addEventListener('mousedown', front, { capture: true, signal });
     room.addEventListener('touchstart', onTouch, { passive: true, signal });
