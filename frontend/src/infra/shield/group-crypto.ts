@@ -52,6 +52,7 @@ let gen = 0;
 let rotateTimer: ReturnType<typeof setTimeout> | null = null;
 let wrapTimer: ReturnType<typeof setTimeout> | null = null;
 let rotating = false;
+let missed: { group: string; reason: string } | null = null;
 const history = new Map<string, Promise<PublicKey | null>>();
 
 const jitter = (ms: number) => Math.floor(Math.random() * ms);
@@ -111,12 +112,12 @@ function keyFor(book: Map<string, PublicKey>, kid: string): Promise<PublicKey | 
 const groupKeyId = (sid: string, n: number) => `${sid}:${String(n).padStart(10, '0')}`;
 const groupKeyAad = (k: string) => utf8(`nodentity/shield/v1/groupkey:${k}`);
 
-async function keepKey(cache: CryptoKey, sid: string, n: number, K: Uint8Array) {
+async function keepKey(cache: CryptoKey, sid: string, n: number, K: Uint8Array, still?: () => boolean) {
   const k = groupKeyId(sid, n);
   if (await get('groupKeys', k).catch(() => null)) return;
   const iv = random(12);
   const ct = await gcmSeal(cache, iv, K, groupKeyAad(k));
-  await put('groupKeys', k, { k, iv, ct });
+  await put('groupKeys', k, { k, iv, ct }, still);
 }
 
 async function cachedKeys(cache: CryptoKey, sid: string): Promise<Map<number, Bytes>> {
@@ -159,9 +160,9 @@ export function close() {
   wrapTimer = null;
 }
 
-const reload = (group: string) => (current === group ? load(group) : Promise.resolve());
+const reload = (group: string, trying = false) => (current === group ? load(group, false, trying) : Promise.resolve());
 
-export async function load(group: string, fresh = false): Promise<void> {
+export async function load(group: string, fresh = false, trying = false): Promise<void> {
   const mine = ++gen;
   current = group;
   const signer = shieldSigner();
@@ -231,7 +232,7 @@ export async function load(group: string, fresh = false): Promise<void> {
   }
   setGroupKeys(group, keys.has(checked.newest) ? 'ready' : 'awaiting');
   openShown(group);
-  if (!settled) rotateSoon(group, 'remove');
+  if (!settled && !trying) rotateSoon(group, 'remove');
   if (info.keeper && info.pending.length > 0) wrapPendingSoon(group);
 }
 
@@ -424,6 +425,7 @@ export async function send(group: string, channel: string, text: string, reply: 
 }
 
 export function rotateSoon(group: string, reason: string) {
+  if (rotating) missed = { group, reason };
   if (rotateTimer || rotating) return;
   rotateTimer = setTimeout(() => {
     rotateTimer = null;
@@ -450,7 +452,7 @@ async function rotate(group: string, reason: Reason): Promise<void> {
       if (info.rotate_since == null) return;
       const held = o.keys.get(info.epoch);
       if (!held || open !== o) {
-        await reload(group);
+        await reload(group, still());
         continue;
       }
       if (!still()) return;
@@ -470,19 +472,21 @@ async function rotate(group: string, reason: Reason): Promise<void> {
         if (!(err instanceof ApiError) || err.status !== 409) throw err;
         return false;
       });
-      await reload(group);
+      await reload(group, !done && still());
       if (done) return;
     }
   } catch {
     wait = RETRY_MS;
   } finally {
     rotating = false;
+    const next = missed;
+    missed = null;
     if (wait !== null && open?.group === group) {
       rotateTimer = setTimeout(() => {
         rotateTimer = null;
         void rotate(group, reason);
       }, wait);
-    }
+    } else if (next && next.group === current) rotateSoon(next.group, next.reason);
   }
 }
 
@@ -530,20 +534,28 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
   const cache = shieldCacheKey();
   if (!signer || !cache) return LOCKED;
   const same = sameAccount();
+  const still = stillAllowed();
+  const stopped = () => (same() ? LOCKED : null);
   const shieldId = crypto.randomUUID();
   const keyed = new Map<string, PublicKey>();
   for (const key of (await bookOf(group).catch(() => new Map<string, PublicKey>())).values()) keyed.set(key.userId, key);
   keyed.set(signer.userId, selfKey(signer));
   for (let tries = 0; tries < TRIES; tries++) {
-    const { K, epoch } = await createEpoch(signer, shieldId, 1, 'create', [...keyed.keys()], null);
-    const wraps = [];
-    for (const key of keyed.values()) wraps.push(wrapWire(await wrapTo(signer, key, shieldId, 1, K)));
-    if (!same()) return null;
+    let asked = false;
     try {
-      await groupApi.flip(group, { shield_id: shieldId, epoch: epochWire(epoch), wraps, keepers: keepers.slice(0, 10) });
-      await keepKey(cache, shieldId, 1, K).catch(() => undefined);
-      return null;
+      const { K, epoch } = await createEpoch(signer, shieldId, 1, 'create', [...keyed.keys()], null);
+      const sent = await holding(K, async () => {
+        const wraps = [];
+        for (const key of keyed.values()) wraps.push(wrapWire(await wrapTo(signer, key, shieldId, 1, K)));
+        if (!still()) return false;
+        asked = true;
+        await groupApi.flip(group, { shield_id: shieldId, epoch: epochWire(epoch), wraps, keepers: keepers.slice(0, 10) });
+        await keepKey(cache, shieldId, 1, K, still).catch(() => undefined);
+        return true;
+      });
+      return sent ? null : stopped();
     } catch (err) {
+      if (!asked && !still()) return stopped();
       if (!(err instanceof ApiError) || err.status !== 409) return messageOf(err);
       const data = (err.data ?? {}) as { missing?: unknown; extra?: unknown };
       const missing = Array.isArray(data.missing) ? data.missing.filter((n): n is string => typeof n === 'string') : [];
@@ -552,11 +564,10 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
       for (const id of extra) if (id !== signer.userId) keyed.delete(id);
       for (const name of missing) {
         const key = await keyOfName(name);
+        if (!still()) return stopped();
         if (!key) return `${name}'s keys don't check out`;
         keyed.set(key.userId, key);
       }
-    } finally {
-      K.fill(0);
     }
   }
   return 'members changed. try again';

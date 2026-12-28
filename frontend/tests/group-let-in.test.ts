@@ -133,6 +133,17 @@ const everyone: Person[] = [...everybody, DAN, ...strangers]
 let cookie: Person | null = ANN
 let pending: Person[] = []
 let rotating = false
+let denToo = false
+let claiming: Gate | null = null
+let flipping: Gate | null = null
+let taking: Gate | null = null
+let showing: Gate | null = null
+let nothing = false
+let refused = false
+let claims: string[] = []
+let turnedIn: string[] = []
+let flips: Row[] = []
+let flipSays: [Row, number] | null = null
 let theirs: (typeof strangers)[number] | null = null
 let answering: Gate | null = null
 let historyFails = false
@@ -141,7 +152,7 @@ let given: Row[] = []
 let turned: Row[] = []
 let left: string[] = []
 const member = (one: Person) => ({ name: one.name, id: one.id, kid: one.wire.kid })
-const shieldOf = (sid: string) => ({ id: sid, epoch: 1, rotate_since: rotating && sid === club.sid ? 1 : null, keeper: true, keepers: [], pending_count: 0 })
+const shieldOf = (sid: string) => ({ id: sid, epoch: 1, rotate_since: (sid === club.sid ? rotating : denToo) ? 1 : null, keeper: true, keepers: [], pending_count: 0 })
 globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   const path = decodeURIComponent(new URL(String(input), 'http://local').pathname)
   const who = cookie
@@ -167,16 +178,33 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
       channels: [{ name: 'general', uid: GENERAL, about: '', home: true, can_delete: false }],
       shield: who ? shieldOf(group.sid) : null
     })
-  if (rest === '/shield')
+  if (init.method === 'POST' && rest === '/shield') {
+    flips.push(body())
+    await flipping?.pass()
+    return flipSays ? Response.json(flipSays[0], { status: flipSays[1] }) : Response.json({ shield_id: body().shield_id, epoch: 1 })
+  }
+  if (rest === '/shield') {
+    const none = nothing
+    nothing = false
+    await showing?.pass()
     return Response.json({
-      shield_id: group.sid, epoch: 1, rotate_since: shieldOf(group.sid).rotate_since, epochs: [epochWire(group.epoch)], my_wraps: [(group === club && theirs?.wrap) || group.wrap],
+      shield_id: group.sid, epoch: 1, rotate_since: none ? null : shieldOf(group.sid).rotate_since, epochs: [epochWire(group.epoch)], my_wraps: [(group === club && theirs?.wrap) || group.wrap],
       keepers: [], owners: ['ben'], keeper: true, members: everybody.map(member), pending: group === club ? pending.map(member) : [], awaiting_keys: []
     })
+  }
   if (rest === '/shield/keys') return Response.json(everybody.map((one) => one.wire))
-  if (rest?.endsWith('/claim')) return Response.json({ granted: true, lease_ms: 1000 })
+  if (rest?.endsWith('/claim')) {
+    claims.push(name)
+    await claiming?.pass()
+    return Response.json({ granted: true, lease_ms: 1000 })
+  }
   if (init.method === 'POST' && rest?.includes('/epoch')) {
+    await taking?.pass()
+    if (refused) return Response.json({ error: 'stale epoch', epoch: 1 }, { status: 409 })
     turned.push(body())
-    rotating = false
+    turnedIn.push(name)
+    if (group === club) rotating = false
+    else denToo = false
     return Response.json({ epoch: 2 })
   }
   if (rest === '/shield/wraps' || rest?.endsWith('/approve')) {
@@ -225,7 +253,7 @@ const { askWhoAfresh, loadMe } = await import('../src/infra/atoms/auth-atoms.ts'
 const { shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 const { lockShield, unlockShield } = await import('../src/infra/atoms/shield-atoms.ts')
 const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
-const { approve, load, send, wrapPendingSoon } = await import('../src/infra/shield/group-crypto.ts')
+const { approve, flip, load, rotateSoon, send, wrapPendingSoon } = await import('../src/infra/shield/group-crypto.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const until = async (what: () => boolean, why: string) => {
@@ -270,15 +298,23 @@ beforeEach(async () => {
   Math.random = () => 0
   given = []
   turned = []
+  turnedIn = []
+  claims = []
+  flips = []
   left = []
 })
 afterEach(async () => {
-  rotating = false
+  rotating = denToo = false
   answering?.open()
   keying?.open()
+  claiming?.open()
+  flipping?.open()
+  taking?.open()
+  showing?.open()
   await settle()
-  answering = keying = theirs = copies = null
-  historyFails = moved = false
+  answering = keying = claiming = flipping = taking = showing = theirs = copies = null
+  historyFails = moved = nothing = refused = false
+  flipSays = null
   pending = []
   skip = 0
   Math.random = random
@@ -414,6 +450,193 @@ test('two groups, new keys', async () => {
   await settle()
   assert.deepEqual([await say('den'), await say('club')], ['kept', 'loading keys…'])
 })
+
+const claimed = async (act: () => unknown) => {
+  leaveRoom()
+  await settle()
+  rotating = true
+  const gate = (claiming = new Gate())
+  show('club')
+  await until(() => gate.reached, 'never claimed')
+  claiming = null
+  await act()
+  await settle()
+  gate.open()
+}
+const rest = async () => {
+  for (let i = 0; i < 3; i++) {
+    await settle()
+    await new Promise((done) => setTimeout(done, 20))
+  }
+}
+
+test('new keys, claim, stop 4', async () => {
+  await claimed(stops[3]![1])
+  await until(() => turned.length > 0, 'never sent')
+  await rest()
+  assert.deepEqual([turnedIn, await linesOpen()], [['club'], true])
+})
+
+test('new keys, claim, stop 4, still opening', async () => {
+  const shown = new Gate()
+  await claimed(async () => {
+    showing = shown
+    await stops[3]![1]()
+    await until(() => shown.reached, 'never opened')
+  })
+  await settle()
+  showing = null
+  shown.open()
+  await until(() => turned.length > 0, 'never sent')
+  await rest()
+  assert.deepEqual([turnedIn, await linesOpen()], [['club'], true])
+})
+
+test('new keys, not taken, stop 4, still opening', async () => {
+  refused = true
+  const gate = (taking = new Gate())
+  await claimed(() => undefined)
+  await until(() => gate.reached, 'never sent')
+  taking = null
+  const shown = (showing = new Gate())
+  await stops[3]![1]()
+  await until(() => shown.reached, 'never opened')
+  gate.open()
+  await settle()
+  refused = false
+  showing = null
+  shown.open()
+  await until(() => turned.length > 0, 'never sent')
+  await rest()
+  assert.deepEqual([turnedIn, await linesOpen()], [['club'], true])
+})
+
+test('new keys, claim, stop 1', async () => {
+  await claimed(stops[0]![1])
+  await rest()
+  assert.deepEqual([claims, turned], [['club'], []])
+})
+
+test('new keys, nothing to do', async () => {
+  await claimed(() => (nothing = true))
+  await rest()
+  assert.deepEqual([claims, turned], [['club'], []])
+})
+
+test('new keys, not taken', async () => {
+  refused = true
+  await claimed(() => undefined)
+  await until(() => claims.length === 3, 'never tried again')
+  await rest()
+  assert.deepEqual([claims.length, turned], [3, []])
+})
+
+test('new keys, asked for twice', async () => {
+  await claimed(() => {
+    nothing = true
+    rotateSoon('club', 'leave')
+    rotateSoon('club', 'ban')
+  })
+  await until(() => turned.length > 0, 'never sent')
+  await rest()
+  assert.deepEqual([turnedIn, (turned[0]!.epoch as Row).reason], [['club'], 'ban'])
+})
+
+test('two groups, both new keys', async () => {
+  denToo = true
+  await claimed(() => (show('den'), ready('den')))
+  await until(() => turnedIn.includes('den'), 'never sent')
+  await rest()
+  assert.deepEqual(turnedIn, ['den'])
+  show('club')
+  await until(() => turnedIn.includes('club'), 'never sent')
+  await rest()
+  assert.deepEqual(turnedIn, ['den', 'club'])
+})
+
+test('two groups, both new keys, last step', async () => {
+  denToo = true
+  await change(() => (show('den'), ready('den')), 3)
+  await until(() => turnedIn.length === 2, 'never sent')
+  await rest()
+  assert.deepEqual(turnedIn, ['club', 'den'])
+})
+
+const keysKept = () => [...(disk.get('groupKeys')?.keys() ?? [])].filter((key) => !Object.values(groups).some(({ sid }) => key.startsWith(sid)))
+const toPrivate = async (act: () => unknown, sent: boolean) => {
+  const gate = new Gate()
+  if (sent) flipping = gate
+  else keying = gate
+  const before = keysKept().length
+  const done = flip('club', [])
+  await until(() => gate.reached, 'never began')
+  await act()
+  await settle()
+  gate.open()
+  const said = await done
+  await settle()
+  return [said, flips.length, keysKept().length - before]
+}
+
+for (const [what, act] of stops)
+  test(`to private, before, ${what}`, async () => {
+    assert.deepEqual(await toPrivate(act, false), ['unlock private messages first', 0, 0])
+  })
+
+for (const [what, act] of stops)
+  test(`to private, after, ${what}`, async () => {
+    assert.deepEqual(await toPrivate(act, true), [null, 1, 0])
+  })
+
+for (const sent of [false, true]) {
+  test(`to private, ${sent ? 'after' : 'before'}, way 1`, async () => {
+    assert.deepEqual(await toPrivate(() => undefined, sent), [null, 1, 1])
+  })
+
+  test(`to private, ${sent ? 'after' : 'before'}, stop 5`, async () => {
+    assert.deepEqual((await toPrivate(leaves[1], sent)).slice(0, 2), [null, sent ? 1 : 0])
+  })
+}
+
+test('to private, not taken, stop 1', async () => {
+  flipSays = [{ error: 'broke' }, 500]
+  assert.deepEqual(await toPrivate(stops[0]![1], true), ['broke', 1, 0])
+})
+
+test('to private, one more, way 1', async () => {
+  flipSays = [{ error: 'members changed', missing: ['dan'] }, 409]
+  assert.deepEqual(await toPrivate(() => undefined, true), ['members changed. try again', 3, 0])
+  assert.equal((flips[1]!.wraps as Row[]).some((wrap) => wrap.user === DAN.id), true)
+})
+
+for (const [what, act, name] of [...stops, leaves].flatMap(([what, act]) => [[what, act, 'dan'], [what, act, 'nobody']] as const))
+  test(`to private, one more, ${name}, ${what}`, async () => {
+    flipSays = [{ error: 'members changed', missing: [name] }, 409]
+    const gate = (answering = new Gate())
+    const done = flip('club', [])
+    await until(() => gate.reached, 'never asked')
+    await act()
+    await settle()
+    gate.open()
+    assert.deepEqual([await done, flips.length], [act === leaves[1] ? null : 'unlock private messages first', 1])
+  })
+
+for (const [what, act] of [stops[0]!, stops[2]!, leaves])
+  test(`to private, tidy, ${what}`, async () => {
+    const made: Uint8Array[] = []
+    const fill = crypto.getRandomValues.bind(crypto)
+    crypto.getRandomValues = (<T extends Uint8Array>(bytes: T) => {
+      if (bytes.length === 32) made.push(bytes)
+      return fill(bytes as never)
+    }) as never
+    let held = -1
+    try {
+      await toPrivate(async () => (await act(), await settle(), (held = made.filter((bytes) => bytes.some((one) => one !== 0)).length)), true)
+    } finally {
+      crypto.getRandomValues = fill as never
+    }
+    assert.deepEqual([made.length > 0, held], [true, 0])
+  })
 
 test('two groups, a line', async () => {
   moved = true
