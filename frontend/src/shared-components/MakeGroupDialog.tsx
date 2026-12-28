@@ -273,14 +273,19 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
             banner={banner?.url ?? null}
           />
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <VisibilityToggle isPublic={isPublic} onChange={setPublic} ids={['groups-make-public', 'groups-make-private']} />
-          <span className="flex items-center gap-3">
+          <span className="ml-auto flex items-center gap-3">
             <Button size="sm" onClick={onClose}>
               cancel
             </Button>
             <Button id="groups-make-submit" type="submit" variant="primary" className="px-3 py-1.5 text-sm" disabled={!ok || busy || sending}>
-              {sending ? 'creating…' : 'create'}
+              <span className="grid">
+                <span aria-hidden className="invisible col-start-1 row-start-1">
+                  creating…
+                </span>
+                <span className="col-start-1 row-start-1">{sending ? 'creating…' : 'create'}</span>
+              </span>
             </Button>
           </span>
         </div>
