@@ -1,5 +1,5 @@
 import { b64u, fromUtf8, random, utf8 } from './codec.ts';
-import { del, get, put, within } from './db.ts';
+import { del, get, put, putIf, within } from './db.ts';
 import { newSeenBook, type SeenBook, seenPairs } from './dm-logic.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
@@ -67,30 +67,52 @@ export const keepSeen = (sender: string, book: SeenBook) => put('seen', sender, 
 
 export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };
 
-let unstored = new Map<string, Pinned>();
+type Held = { pin: Pinned; over: string | undefined };
+
+let unstored = new Map<string, Held>();
 
 export const forgetBooks = () => {
   books.clear();
   unstored = new Map();
 };
 
-const keepPin = (pins: Map<string, Pinned>, userId: string, pin: Pinned): Promise<void> =>
-  put('peers', userId, pin).then(
-    () => void pins.delete(userId),
-    () => void pins.set(userId, pin)
-  );
-
 export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean; untold: boolean }> {
+  const { userId } = key;
   const kid = b64u.encode(key.kid);
   const pins = unstored;
-  const stored = pins.has(key.userId) ? undefined : await get<Pinned>('peers', key.userId);
-  const had = pins.get(key.userId) ?? stored;
-  if (had && had.kid === kid) {
-    if (pins.has(key.userId)) await keepPin(pins, key.userId, had);
-    return { pin: 'same', verified: had.verified_kid === kid, untold: had.untold === true };
+  let stored: Pinned | undefined;
+  try {
+    stored = await get<Pinned>('peers', userId);
+  } catch (err) {
+    if (!pins.has(userId)) throw err;
   }
-  await keepPin(pins, key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had });
-  return { pin: had ? 'changed' : 'first', verified: false, untold: !!had };
+  for (;;) {
+    const held = pins.get(userId);
+    const waiting = held && (!stored || stored.kid === held.over) ? held.pin : undefined;
+    const had = waiting ?? stored;
+    const same = had?.kid === kid;
+    const pin = same ? 'same' : had ? 'changed' : 'first';
+    const note = same ? had : { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had };
+    const over = stored?.kid ?? held?.over;
+    const fits = (there?: Pinned) => !there || there.kid === over;
+    let kept = note;
+    if (!same || waiting) {
+      try {
+        const there = await putIf<Pinned>('peers', userId, note, fits);
+        if (there && !fits(there)) {
+          stored = there;
+          if (there.kid !== kid) continue;
+          kept = there;
+        }
+      } catch {
+        if (pins.get(userId) !== held) continue;
+        pins.set(userId, { pin: note, over });
+        return { pin, verified: note.verified_kid === kid, untold: note.untold === true };
+      }
+    }
+    if (pins.get(userId) === held) pins.delete(userId);
+    return { pin, verified: kept.verified_kid === kid, untold: note.untold === true || kept.untold === true };
+  }
 }
 
 export async function markVerified(userId: string, kid: string | null, still = () => true): Promise<boolean> {
@@ -102,7 +124,7 @@ export async function markVerified(userId: string, kid: string | null, still = (
 
 export async function markTold(userId: string, kid: string): Promise<void> {
   const waiting = unstored.get(userId);
-  if (waiting?.kid === kid) unstored.set(userId, { ...waiting, untold: false });
+  if (waiting?.pin.kid === kid) unstored.set(userId, { ...waiting, pin: { ...waiting.pin, untold: false } });
   const had = await get<Pinned>('peers', userId);
   if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned);
 }

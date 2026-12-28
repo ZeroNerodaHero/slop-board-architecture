@@ -23,15 +23,22 @@ type Disk = Map<string, Map<string, unknown>>
 let disk: Disk = new Map()
 let holdPeer: Promise<void> | null = null
 let peersFull = false
+let peersUnread = false
 const refusedPut = (tx: { onerror?: (() => void) | null; error?: unknown }) => {
   tx.error = new Error('full')
   setImmediate(() => tx.onerror?.())
   return {}
 }
-const answer = <T>(result: T, tx?: { oncomplete?: (() => void) | null }, wait: Promise<void> | null = null) => {
-  const request = { result, onsuccess: null as (() => void) | null, onerror: null }
+const refusedGet = (tx: { onerror?: (() => void) | null; error?: unknown }) => {
+  tx.error = new Error('unread')
+  setImmediate(() => tx.onerror?.())
+  return {}
+}
+const answer = <T>(result: T | (() => T), tx?: { oncomplete?: (() => void) | null }, wait: Promise<void> | null = null) => {
+  const request = { result: undefined as T | undefined, onsuccess: null as (() => void) | null, onerror: null }
   setImmediate(async () => {
     if (wait) await wait
+    request.result = result instanceof Function ? result() : result
     request.onsuccess?.()
     setImmediate(() => tx?.oncomplete?.())
   })
@@ -46,9 +53,10 @@ const databaseOn = (disk: Disk) => ({
   close: () => undefined,
   transaction: () => {
     const tx = { oncomplete: null as (() => void) | null, onerror: null as (() => void) | null, objectStore: (name: string) => {
-      const rows = disk.get(name)!
+      const rows = disk.get(name)
+      if (!rows) throw new Error('no such store')
       return {
-        get: (key: string) => answer(rows.get(key), tx, name === 'peers' ? holdPeer : null),
+        get: (key: string) => (name === 'peers' && peersUnread ? refusedGet(tx) : answer(() => rows.get(key), tx, name === 'peers' ? holdPeer : null)),
         put: (value: unknown, key: string) => (name === 'peers' && peersFull ? refusedPut(tx) : answer(void rows.set(key, value), tx)),
         delete: (key: string) => answer(void rows.delete(key), tx),
         clear: () => answer(rows.clear(), tx),
@@ -248,6 +256,7 @@ beforeEach(async () => {
   hold = null
   holdPeer = null
   peersFull = false
+  peersUnread = false
   answers = null
   calls = []
   sentFor = []
@@ -1411,6 +1420,117 @@ test('a key held for the visit is stored as soon as it can be, and a later visit
   bensKey = BEN.wire
   const later = await open()
   assert.equal(later.thread()?.keysChanged, true)
+})
+
+const pinsOf = async (tab: Pick<Tab, 'src'>) => {
+  const { pinPeer, markVerified, markTold } = await tab.src<typeof import('../src/infra/shield/dm-store.ts')>('shield/dm-store.ts')
+  const { fromWire } = await import('../src/infra/shield/keys.ts')
+  return { check: async (key: Wire) => (await pinPeer(fromWire(key)!)).pin, look: (key: Wire) => pinPeer(fromWire(key)!), verify: (key: Wire) => markVerified(BEN.id, key.kid), told: (key: Wire) => markTold(BEN.id, key.kid) }
+}
+const noteOf = () => {
+  const { kid, verified_kid, untold } = disk.get('peers')!.get(BEN.id) as { kid: string; verified_kid: string | null; untold?: boolean }
+  return { kid, verified: verified_kid === kid, untold: !!untold }
+}
+
+for (const older of [false, true])
+  test(`a key held in one tab is compared with the one another tab stored meanwhile${older ? ', also with one stored before both' : ''}`, async () => {
+    peersFull = !older
+    const tab = await shielded()
+    const [one, two] = [await pinsOf(tab), await pinsOf(await open())]
+    const next = person('ben', BEN.id).wire
+    peersFull = true
+    if (older) assert.equal(await one.check(BEN.wire), 'changed')
+    const held = older ? BEN.wire : OLD_BEN.wire
+    peersFull = false
+    assert.equal(await two.check(next), 'changed')
+    assert.equal(await two.verify(next), true)
+    assert.deepEqual(await one.look(held), { pin: 'changed', verified: false, untold: true })
+    assert.deepEqual(noteOf(), { kid: held.kid, verified: false, untold: true })
+    bensKey = held
+    const later = await open()
+    assert.equal(await later.dms.sendDm('ben', 'hello'), TAP_AGAIN)
+    assert.deepEqual([sentFor, later.thread()?.keysChanged], [[], true])
+    assert.equal(await later.dms.sendDm('ben', 'hello'), null)
+    assert.deepEqual(sentFor, [held.kid])
+  })
+
+test('a key held in one tab leaves the same key as another tab stored it', async () => {
+  peersFull = true
+  const [one, two] = [await pinsOf(await shielded()), await pinsOf(await open())]
+  peersFull = false
+  assert.equal(await two.check(OLD_BEN.wire), 'same')
+  assert.equal(await two.verify(OLD_BEN.wire), true)
+  for (let i = 0; i < 2; i++) assert.deepEqual(await one.look(OLD_BEN.wire), { pin: 'same', verified: true, untold: false })
+  assert.deepEqual(noteOf(), { kid: OLD_BEN.wire.kid, verified: true, untold: false })
+})
+
+for (const older of [false, true])
+  test(`a key held for the visit counts alone while the stored one cannot be read${older ? ', also with one stored before' : ''}`, async () => {
+    peersFull = !older
+    const { check, look } = await pinsOf(await shielded())
+    peersFull = true
+    if (older) assert.equal(await check(BEN.wire), 'changed')
+    const held = older ? BEN.wire : OLD_BEN.wire
+    const next = person('ben', BEN.id).wire
+    peersUnread = true
+    assert.equal(await check(held), 'same')
+    assert.equal(await check(next), 'changed')
+    peersUnread = false
+    assert.equal(await check(next), 'same')
+    peersFull = false
+    assert.deepEqual(await look(next), { pin: 'same', verified: false, untold: true })
+    assert.equal(noteOf().kid, next.kid)
+  })
+
+test('a check with nothing held stops when the stored key cannot be read', async () => {
+  const { check } = await pinsOf(await shielded())
+  peersUnread = true
+  await assert.rejects(check(OLD_BEN.wire))
+  await assert.rejects(check(BEN.wire))
+})
+
+test('a key told while it was held is stored as told, and is no longer held', async () => {
+  const { check, look, told } = await pinsOf(await shielded())
+  peersFull = true
+  assert.equal(await check(BEN.wire), 'changed')
+  await told(BEN.wire)
+  peersFull = false
+  assert.deepEqual(await look(BEN.wire), { pin: 'same', verified: false, untold: false })
+  assert.deepEqual(noteOf(), { kid: BEN.wire.kid, verified: false, untold: false })
+  peersUnread = true
+  await assert.rejects(check(BEN.wire))
+})
+
+test('a key that was stored leaves another one held meanwhile', async () => {
+  const { check } = await pinsOf(await shielded())
+  const next = person('ben', BEN.id).wire
+  const rows = disk.get('peers')!
+  let reads = 0
+  peersFull = true
+  rows.get = (key) => {
+    if (++reads === 4) peersFull = false
+    return Map.prototype.get.call(rows, key)
+  }
+  assert.deepEqual(await Promise.all([check(BEN.wire), check(next)]), ['changed', 'changed'])
+  assert.equal(noteOf().kid, next.kid)
+  peersUnread = true
+  assert.equal(await check(BEN.wire), 'same')
+})
+
+for (const full of [false, true])
+  test(`two keys checked at the same moment are compared with each other${full ? ', also when none can be stored' : ''}`, async () => {
+    const { check } = await pinsOf(await shielded())
+    disk.get('peers')!.clear()
+    peersFull = full
+    assert.deepEqual((await Promise.all([check(OLD_BEN.wire), check(BEN.wire)])).sort(), ['changed', 'first'])
+  })
+
+test('a key another tab stores during a check is compared too', async () => {
+  const [one, two] = [await pinsOf(await shielded()), await pinsOf(await open())]
+  const next = person('ben', BEN.id).wire
+  assert.deepEqual(await Promise.all([one.look(BEN.wire), two.look(BEN.wire)]), Array(2).fill({ pin: 'changed', verified: false, untold: true }))
+  disk.get('peers')!.clear()
+  assert.deepEqual((await Promise.all([one.check(BEN.wire), two.check(next)])).sort(), ['changed', 'first'])
 })
 
 test('an accept and a turn on work when their key cannot be stored', async () => {
