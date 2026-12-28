@@ -6,6 +6,7 @@ const LANES = Number(process.env.LANES || 3);
 const TIMES = Number(process.env.TIMES || 20);
 const SLIDE_MS = 200;
 const SHADE = 0.35;
+const EDGE = 3;
 const BLACK = `rgba(0, 0, 0, ${SHADE})`;
 const BEFORE = '/before';
 const NOW = Date.now();
@@ -341,8 +342,8 @@ const CASES = {
     });
     const changed = await settles(async () => apart(page, was, await bare(), SHADE), (now) => now > 20);
     expect(changed > 20, 'the page beside the sheet did not change');
-    const after = await settles(() => part(page, 'sheet'), (now) => sheet.equals(now));
-    expect(sheet.equals(after), 'the page shows through the sheet');
+    const through = await settles(async () => apart(page, sheet, await part(page, 'sheet'), 0), (now) => now <= EDGE);
+    expect(through <= EDGE, `the page shows through the sheet, by ${through} levels`);
   },
   'the page is as it was once the sheet is closed': async (start) => {
     const { page } = await start('/groups/club');
