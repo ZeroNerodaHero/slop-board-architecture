@@ -10,6 +10,7 @@ const LATE_MS = 480;
 const NEXT_PRESS_MS = 560;
 const CLEAR_MS = 280;
 const HOLD_MS = 110;
+const STEPS = [300, 380, 440];
 const NOW = Date.now();
 const SIZES = [
   { width: 390, height: 844 },
@@ -98,6 +99,14 @@ async function open(browser, engine, { size, path = '/' }) {
     await wait(HOLD_MS);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
+  const drag = async ([x, y], [dx, dy], parts = [0.25, 0.5, 0.75, 1]) => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (const part of parts) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx * part, y: y + dy * part }] });
+      await wait(12);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  };
   const since = (ms) => page.waitForFunction((after) => performance.now() - window.downs.at(-1).at >= after, ms, { polling: 5 });
   const gap = () => page.evaluate(() => window.downs.at(-1).at - window.downs.at(-2).at);
   const press = async (selector, ms = 700) => {
@@ -111,7 +120,7 @@ async function open(browser, engine, { size, path = '/' }) {
       const all = { account: '#account-page', group: '#group-drawer', chat: '#friend-chat', bell: '#notifications-panel', settings: '#user-modal', manage: '#group-manage', profile: '#profile-popup' };
       return { path: location.pathname, ...Object.fromEntries(Object.entries(all).flatMap(([name, selector]) => (up(selector) ? [[name, true]] : []))) };
     });
-  return { context, page, middle, tap, finger, since, gap, press, seen };
+  return { context, page, middle, tap, finger, drag, since, gap, press, seen };
 }
 
 const account = async (it) => it.press('#user-drawer-open');
@@ -262,6 +271,47 @@ for (const size of SIZES)
       same(await it.seen(), after, `after two taps ${Math.round(gap)} ms apart`);
     }
   };
+for (const size of SIZES) {
+  for (const ms of STEPS)
+    CASES[`${size.width} px, notifications of the account page: a tap ${ms} ms after a flick of the list opens the row`] = {
+      size,
+      engines: ['chromium'],
+      run: async (it) => {
+        await account(it);
+        const spot = await it.middle('#drawer-notifications');
+        await it.tap(spot);
+        await it.since(ms);
+        await it.drag(spot, [0, -60]);
+        const first = await it.gap();
+        await it.since(ms);
+        const row = await it.page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#notifications-list li')?.textContent ?? '', spot);
+        await it.tap(spot);
+        const second = await it.gap();
+        if (Math.max(first, second) >= LATE_MS) throw late(`the steps came ${Math.round(first)} and ${Math.round(second)} ms apart`);
+        if (!row) throw new Error('no notification is under the finger');
+        await wait(900);
+        const { bell, account: still, ...rest } = await it.seen();
+        if (bell) throw new Error(`the row did not open: ${JSON.stringify({ bell, account: still, ...rest })}`);
+      }
+    };
+  CASES[`${size.width} px, the account page swiped shut: a tap where the swipe began answers`] = {
+    size,
+    engines: ['chromium'],
+    run: async (it) => {
+      const tab = '#home-tab-2';
+      const spot = await it.middle(tab);
+      await account(it);
+      await it.drag(spot, [size.width - 10 - spot[0], 0], [0.5, 1]);
+      await it.page.waitForFunction(([x, y, on]) => document.elementFromPoint(x, y)?.closest(on), [...spot, tab], { polling: 5 });
+      await it.tap(spot);
+      const gap = await it.gap();
+      if (gap >= LATE_MS) throw late(`the tap came ${Math.round(gap)} ms after the swipe began`);
+      await wait(700);
+      same(await it.seen(), { path: '/' }, 'after the swipe');
+      same(await it.page.locator(tab).getAttribute('aria-selected'), 'true', `the tab tapped ${Math.round(gap)} ms after the swipe began`);
+    }
+  };
+}
 
 (async () => {
   let failed = 0;
