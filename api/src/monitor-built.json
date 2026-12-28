@@ -1685,7 +1685,7 @@
       "how": [
         "previous and next go through the pictures of that message. They are at the ends of a row of small pictures at the bottom, and a press on one opens it.",
         "There is a download button.",
-        "It stays open when you turn the phone, and a video plays on.",
+        "It stays open when you turn the phone, and a video plays on. It closes when its message is deleted.",
         "Close it with the x, Escape or back on a phone."
       ],
       "also": [
