@@ -10,6 +10,12 @@ block is a fragment of a few tags, never html from a string: the tab parses it a
 tag it allows as its element. A picture, a clip and a track are objects the owner put up;
 the page names them by id. Scripts have no door: there is no block that takes one.
 
+## `about-shape.ts`, `about-slots.ts`
+
+The few constants and checks of an about page that `api.ts` and `about-kept.ts` need, so every page loads them.
+They import only types: `about-blocks.ts` and `markdown.ts` are 16 KB compressed that only the about page, its editor
+and the news need (`tests/first-load-about-code.test.ts`).
+
 ## `api.ts`
 
 The json api behind /api. Same origin, so the dev server and caddy both forward it.

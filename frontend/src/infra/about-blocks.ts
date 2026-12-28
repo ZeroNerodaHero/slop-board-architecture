@@ -1,7 +1,39 @@
 import { longestTitleWord } from './about-letters.ts';
-import { fitInsert } from './composer-text.ts';
+import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
+import { fitInsert } from './composer-state.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
+
+export {
+  type Align,
+  ALIGNS,
+  BLOCK_KINDS,
+  type BlockKind,
+  BLOCKS_MAX,
+  COLOR_KEYS,
+  type ColorKey,
+  colsOf,
+  type Fill,
+  FILLS,
+  type Font,
+  FONTS,
+  GRID_PRESET_NAMES,
+  GRID_PRESETS,
+  type GridPreset,
+  NEW_COLS,
+  PAD_DEFAULT,
+  PAD_MAX,
+  PAD_MIN,
+  padOf,
+  type Phone,
+  PHONES,
+  presetOf,
+  type VAlign,
+  valignOf,
+  VALIGNS,
+  withBox,
+  withCols
+} from './about-shape.ts';
 
 export {
   boldHeadsHtml,
@@ -22,8 +54,6 @@ export {
   type TextSize
 } from './markdown.ts';
 
-export const BLOCK_KINDS = ['heading', 'text', 'panel', 'image', 'gallery', 'buttons', 'socials', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider'] as const;
-export type BlockKind = (typeof BLOCK_KINDS)[number];
 export const ADD_KINDS: readonly BlockKind[] = ['text', 'image', 'socials'];
 export const OLD_KINDS: ReadonlySet<BlockKind> = new Set(['panel', 'gallery', 'buttons', 'schedule', 'clip', 'sound', 'stats', 'quote', 'divider']);
 export const WEEKDAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'] as const;
@@ -45,24 +75,9 @@ export function pickCols(n: number): number {
 
 export const PICK_COLS = pickCols(ADD_KINDS.length);
 export const PICK_GRID: Record<number, string> = { 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5' };
-export const PHONES = ['full', 'half', 'hide'] as const;
-export type Phone = (typeof PHONES)[number];
-export const FILLS = ['none', 'card', 'accent', 'image'] as const;
-export type Fill = (typeof FILLS)[number];
-export const FONTS = ['geist', 'mono', 'serif', 'display'] as const;
-export type Font = (typeof FONTS)[number];
-export const ALIGNS = ['left', 'center', 'right'] as const;
-export type Align = (typeof ALIGNS)[number];
-export const VALIGNS = ['top', 'middle', 'bottom'] as const;
-export type VAlign = (typeof VALIGNS)[number];
-export const PAD_MIN = 0;
-export const PAD_MAX = 48;
 export const PAD_STEP = 4;
-export const PAD_DEFAULT = 12;
 export const ACCENTS = ['', '#5b3ea6', '#1fa58c', '#c4772b', '#c43b5c', '#4f8bff'] as const;
 export type FileKind = 'image' | 'video';
-export const COLOR_KEYS = ['accent', 'paint', 'ink', 'edge', 'tint', 'from', 'to'] as const;
-export type ColorKey = (typeof COLOR_KEYS)[number];
 
 export interface Hsv {
   h: number;
@@ -172,10 +187,7 @@ export function inkOn(hex: string): string {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
 }
 
-export const GRID_PRESETS = { small: 8, normal: 16, large: 32 } as const;
-export type GridPreset = keyof typeof GRID_PRESETS;
 const SCALE_COLS = 10;
-export const NEW_COLS = GRID_PRESETS.normal;
 export const SPARE_ROWS = 10;
 const ROWS_MAX = 100;
 const H_MAX = 20;
@@ -183,35 +195,8 @@ const UNIT_PX = 66;
 const CHARS_PER_CELL = 9;
 const GAP = 8;
 const TIGHT_GAP = 4;
-export const BLOCKS_MAX = 60;
 export const TITLE_MAX = 80;
 export const SUB_MAX = 160;
-
-export const GRID_PRESET_NAMES = Object.keys(GRID_PRESETS) as GridPreset[];
-
-export function presetOf(cols: number): GridPreset | null {
-  return GRID_PRESET_NAMES.find((p) => GRID_PRESETS[p] === cols) ?? null;
-}
-
-export function colsOf(raw: unknown): number {
-  return typeof raw === 'number' && presetOf(raw) !== null ? raw : NEW_COLS;
-}
-
-export function valignOf(raw: unknown): VAlign {
-  return VALIGNS.find((v) => v === raw) ?? 'middle';
-}
-
-export function padOf(raw: unknown): number {
-  return typeof raw === 'number' && Number.isFinite(raw) ? Math.min(PAD_MAX, Math.max(PAD_MIN, Math.round(raw))) : PAD_DEFAULT;
-}
-
-export function withBox<T extends Partial<Pick<AboutBlock, 'valign' | 'pad'>>>(b: T): T & Pick<AboutBlock, 'valign' | 'pad'> {
-  return { ...b, valign: valignOf(b.valign), pad: padOf(b.pad) };
-}
-
-export function withCols(page: AboutPage): AboutPage {
-  return { ...page, cols: colsOf(page.cols), ...(page.blocks && { blocks: page.blocks.map(withBox) }) };
-}
 
 export interface TextFit {
   className: string;

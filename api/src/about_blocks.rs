@@ -1898,7 +1898,7 @@ mod tests {
 
     #[test]
     fn the_presets_match_the_frontend() {
-        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/src/infra/about-blocks.ts")).unwrap();
+        let ts = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../frontend/src/infra/about-shape.ts")).unwrap();
         let line = ts.lines().find(|l| l.starts_with("export const GRID_PRESETS")).unwrap();
         let inner = &line[line.find('{').unwrap() + 1..line.find('}').unwrap()];
         let theirs: Vec<(String, i64)> = inner

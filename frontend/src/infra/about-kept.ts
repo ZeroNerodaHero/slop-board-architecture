@@ -1,5 +1,6 @@
-import { type AboutBlock, type AboutItem, ALIGNS, BLOCK_KINDS, BLOCKS_MAX, COLOR_KEYS, FILLS, FONTS, PHONES } from '@/infra/about-blocks';
+import type { AboutBlock, AboutItem } from '@/infra/about-blocks';
 import { dayNow, type Span } from '@/infra/about-clock';
+import { ALIGNS, BLOCK_KINDS, BLOCKS_MAX, COLOR_KEYS, FILLS, FONTS, PHONES } from '@/infra/about-shape';
 import { lastLogin } from '@/infra/login-mark';
 
 const VERSION = 3;

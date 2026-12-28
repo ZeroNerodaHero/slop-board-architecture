@@ -328,7 +328,8 @@ export default defineConfig(({ mode }) => {
       repairedVirtuoso(),
       react(),
       preloadFirstPage(boot, [
-        { path: '^/$', module: '/src/app/home/HomePage.tsx' }
+        { path: '^/$', module: '/src/app/home/HomePage.tsx' },
+        { path: '^/profile/[^/]+/?$', module: '/src/app/profile/ProfilePage.tsx' }
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
       bootScript(join(here, 'src', 'boot'), boot),

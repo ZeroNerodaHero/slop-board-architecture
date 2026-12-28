@@ -1,6 +1,7 @@
-import { type AboutBlock, BLOCK_KINDS, colsOf, gridded, isBlank, type Rect, usedRows, withBox } from './about-blocks.ts';
+import { type AboutBlock, BLOCK_KINDS, colsOf, gridded, isBlank, type Rect, usedRows } from './about-blocks.ts';
+import { PRESET_SLOTS } from './about-slots.ts';
 
-export const PRESET_SLOTS = 3;
+export { PRESET_SLOTS, slotsOf } from './about-slots.ts';
 
 export const PRESET_NOT_SAVED = 'preset not saved';
 export const PRESET_NOT_CLEARED = 'preset not cleared';
@@ -25,18 +26,6 @@ export interface Thumb {
 }
 
 export const EMPTY_PRESETS: PresetSlots = Array.from({ length: PRESET_SLOTS }, () => null);
-
-function presetOfRaw(raw: unknown): PresetDoc | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const doc = raw as { cols?: unknown; pcols?: unknown; blocks?: unknown };
-  if (!Array.isArray(doc.blocks)) return null;
-  return { cols: colsOf(doc.cols), ...(typeof doc.pcols === 'number' && { pcols: doc.pcols }), blocks: (doc.blocks as AboutBlock[]).map(withBox) };
-}
-
-export function slotsOf(raw: unknown): PresetSlots {
-  const list = raw && typeof raw === 'object' && Array.isArray((raw as { slots?: unknown }).slots) ? (raw as { slots: unknown[] }).slots : [];
-  return Array.from({ length: PRESET_SLOTS }, (_, i) => presetOfRaw(list[i]));
-}
 
 export function presetWord(i: number): string {
   return `preset ${i + 1}`;

@@ -1,6 +1,7 @@
 import { askBeside, NoAnswer, SILENCE_MS, type Stay } from '@/infra/ask-beside';
-import { type AboutBlock, type AboutPage, withCols } from '@/infra/about-blocks';
-import { slotsOf } from '@/infra/about-presets';
+import type { AboutBlock, AboutPage } from '@/infra/about-blocks';
+import { withCols } from '@/infra/about-shape';
+import { slotsOf } from '@/infra/about-slots';
 import type { AvatarInUse, AvatarPick } from '@/infra/avatar-pick';
 import type { ChatLine } from '@/infra/atoms/chat-atoms';
 import { type ChatAudio, peaksQuery } from '@/infra/chat-audio';

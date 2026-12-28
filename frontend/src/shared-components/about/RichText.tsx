@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, openedHtml, SPANS_MAX } from '@/infra/about-blocks';
 import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, sameWords, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
-import { fitInsert } from '@/infra/composer-text';
+import { fitInsert } from '@/infra/composer-state';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
