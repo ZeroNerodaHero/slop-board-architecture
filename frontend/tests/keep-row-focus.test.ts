@@ -3,12 +3,14 @@ import { beforeEach, test } from 'node:test'
 
 await import('./alias.ts')
 
-type El = { id: string; localName: string; isConnected: boolean; focus: (how?: { preventScroll?: boolean }) => void }
+type El = { id: string; localName: string; isConnected: boolean; focus: (how?: { preventScroll?: boolean; focusVisible?: boolean }) => void }
 const body = { id: '', localName: 'body', isConnected: true, focus: () => undefined }
 const page = { body, activeElement: body as El, getElementById: (id: string) => shown.get(id) ?? null }
 const shown = new Map<string, El>()
 const jumps: string[] = []
-Object.assign(globalThis, { document: page })
+const lights: (boolean | undefined)[] = []
+const win = new EventTarget()
+Object.assign(globalThis, { document: page, window: win })
 
 const { idsNear, KeepRowFocus } = await import('../src/app/explore/KeepRowFocus.ts')
 type Props = ConstructorParameters<typeof KeepRowFocus>[0]
@@ -20,6 +22,7 @@ const add = (id: string, localName = 'button') => {
     isConnected: true,
     focus: (how) => {
       if (!how?.preventScroll) jumps.push(id)
+      lights.push(how?.focusVisible)
       page.activeElement = el
     }
   }
@@ -56,6 +59,7 @@ beforeEach(() => {
   draw()
   page.activeElement = body
   jumps.length = 0
+  lights.length = 0
 })
 
 test('the row itself comes first, then the ones under it, then the ones over it, then add', () => {
@@ -99,4 +103,21 @@ test('while a save that keeps the form is on its way the focus waits, and a form
   const refused = keeper({ lists: THREE, open: 'u2', hold: true })
   assert.equal(refused({ lists: now, open: null, hold: true }, ...ids(now)), 'body')
   assert.equal(refused({ lists: now, open: null }, ...ids(now)), 'open-new')
+})
+
+test('the row is lit only when the last press was a key', () => {
+  const without = rows(['u1', 'one'], ['u3', 'three'])
+  const lightAfter = (...presses: Event[]) => {
+    draw('channel-name')
+    page.activeElement = body
+    for (const press of presses) win.dispatchEvent(press)
+    assert.equal(keeper({ lists: THREE, open: 'u2' })({ lists: without, open: null }, ...ids(without)), 'open-three')
+    return lights.at(-1)
+  }
+  const key = () => Object.assign(new Event('keydown'), { key: 'Enter' })
+  const pointer = () => Object.assign(new Event('pointerdown'), { clientX: 1, clientY: 1 })
+  assert.equal(lightAfter(pointer()), false)
+  assert.equal(lightAfter(pointer(), key()), undefined)
+  assert.equal(lightAfter(key(), pointer()), false)
+  assert.deepEqual(jumps, [])
 })
