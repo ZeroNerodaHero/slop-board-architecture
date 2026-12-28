@@ -273,7 +273,7 @@ export function MakeGroupDialog({ onClose, onLateError, initialName = '' }: { on
             banner={banner?.url ?? null}
           />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-1.5 gap-y-3">
           <VisibilityToggle isPublic={isPublic} onChange={setPublic} ids={['groups-make-public', 'groups-make-private']} />
           <span className="ml-auto flex items-center gap-3">
             <Button size="sm" onClick={onClose}>
