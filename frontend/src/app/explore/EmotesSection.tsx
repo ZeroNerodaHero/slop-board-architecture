@@ -154,6 +154,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const slots = emoteSlots(emotes ?? [], max, canAdd, rows);
   const viewed = emotes?.find((e) => e.id === viewing) ?? null;
   const hasAdd = slots.some((slot) => slot.kind === 'add');
+  const noticed = !hasAdd || viewed !== null;
 
   return (
     <section id="manage-emotes" className="flex flex-col gap-3">
@@ -169,7 +170,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           if (file) void pick(file);
         }}
       />
-      <p id="emote-error" aria-live="polite" className="sr-only">
+      <p id="emote-error" aria-live={noticed ? undefined : 'polite'} className="sr-only">
         {error}
       </p>
       <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full grid-cols-5 gap-2.5">
@@ -284,7 +285,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           onClose={() => closeView(viewed.id)}
         />
       )}
-      {(!hasAdd || viewed) && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
+      {noticed && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"

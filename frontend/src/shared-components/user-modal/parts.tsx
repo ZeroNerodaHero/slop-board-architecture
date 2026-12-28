@@ -182,7 +182,7 @@ export function Status({ id, text, quiet, onClosed }: { id: string; text: string
   if (quiet) {
     return (
       <>
-        <p id={id} aria-live="polite" className="sr-only">
+        <p id={id} className="sr-only">
           {text}
         </p>
         {text && text !== closed && <TextNotice id={`${id}-dialog`} text={text} onClose={close} />}

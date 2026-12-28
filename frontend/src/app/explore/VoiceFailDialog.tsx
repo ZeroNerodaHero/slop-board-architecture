@@ -6,7 +6,7 @@ import { failTitle } from '@/infra/voice-call';
 import { voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
+import { type Move, NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { cn } from '@/utils/cn';
 
 interface VoiceFailDialogProps {
@@ -26,7 +26,7 @@ export function VoiceFailDialog(props: VoiceFailDialogProps) {
   );
 }
 
-function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDialogProps & { beside: boolean; onMove: () => void }) {
+function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDialogProps & { beside: boolean; onMove: Move }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const retrying = useRef(false);
   const pressedBackdrop = useRef(false);
@@ -36,7 +36,7 @@ function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDi
     leave();
     dialogRef.current?.close();
   };
-  const { room, unfocused, show, leave } = useBeside({
+  const { room, told, show, leave } = useBeside({
     move: onMove,
     focus: (dialog) => dialog.querySelector<HTMLElement>('#voice-fail-close')?.focus(),
     close: () => close()
@@ -118,7 +118,8 @@ function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDi
       onPress={() => {
         if (pressedBackdrop.current) close();
       }}
-      said={unfocused && `${failTitle(ended)} ${voiceFailWords(error)}`}
+      told={told}
+      said={`${failTitle(ended)} ${voiceFailWords(error)}`}
     >
       {box}
     </NoticeRoom>

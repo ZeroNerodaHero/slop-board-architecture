@@ -268,7 +268,7 @@ function Ready({ support }: { support: PrfSupport | null }) {
         </Button>
       </div>
       {sure && <ResetDialog onClose={() => setSure(false)} />}
-      <p id="shield-status" aria-live="polite" className="sr-only">
+      <p id="shield-status" className="sr-only">
         {error}
       </p>
       {error && <TextNotice id="shield-status-dialog" text={error} onClose={() => store.set(shieldErrorAtom, '')} />}

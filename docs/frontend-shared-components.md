@@ -265,6 +265,13 @@ When a notice takes the focus from a field, `takesFront` remembers the field wit
 notice is closed: the browser gives back only the focus, and Safari then puts the caret of a block at its start. Until then
 `givesBackTo(element)` says that the focus comes back into that element. A place that folds or empties itself when the focus
 leaves asks it first, as the side panel (`UserPanel.tsx`) does for the friends search.
+A screen reader is told each thing once. A notice with the focus is told by the focus (its title and message name it) and by no live
+region. One beside the typing puts its words into `<id>-said` (`role="alert"`) when it comes. When the one over it is closed and it
+stays beside the field, `standBeside` calls `again` and the words move to `<id>-again` (`role="status"`, so it cuts nothing off),
+once for each time. A notice that only moves to another window says nothing. A crop window that waits says its title and `is waiting`
+in `crop-said`, politely: the line is there first and its words come 100 ms later, because a polite region that arrives with its words
+can stay silent. A place that shows a refusal through a notice has no live line of its own: its hidden line (`Status` with `quiet`,
+`profile-bio-status`, `<id>-error`) is plain text, and on a phone `about-draft` is `aria-live="off"` while `about-status-notice` stands.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with

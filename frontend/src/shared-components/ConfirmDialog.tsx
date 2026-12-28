@@ -7,7 +7,7 @@ import { TOOL } from '@/shared-components/about/tool';
 import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
+import { type Move, NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { useEscapeHold, useWindowHold } from '@/shared-components/window-hold';
@@ -87,7 +87,7 @@ function ConfirmBox({
   onMove,
   onYes,
   onNo
-}: Omit<ConfirmDialogProps, 'late'> & { onMove: () => void }) {
+}: Omit<ConfirmDialogProps, 'late'> & { onMove: Move }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const yesRef = useSaveShortcut({ dirty, busy, enabled: !!onSave && stayOpen && !alone, press: false, save: () => onSave?.() });
   const held = useWindowHold(busy);
@@ -108,7 +108,7 @@ function ConfirmBox({
     leave();
     dialogRef.current?.close();
   };
-  const { room, unfocused, show, leave } = useBeside({
+  const { room, told, show, leave } = useBeside({
     move: onMove,
     focus: (dialog) =>
       (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus(),
@@ -230,7 +230,7 @@ function ConfirmBox({
           {children}
         </div>
       )}
-      <p id={`${id}-error`} role="alert" className="sr-only">
+      <p id={`${id}-error`} className="sr-only">
         {error}
       </p>
       {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
@@ -318,12 +318,11 @@ function ConfirmBox({
       onPress={() => {
         if (pressedBackdrop.current) pressed();
       }}
+      told={told}
       said={
-        unfocused && (
-          <>
-            {title} {message}
-          </>
-        )
+        <>
+          {title} {message}
+        </>
       }
     >
       {box}

@@ -21,7 +21,7 @@ import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { focusOnOpen, SHEET_ACTIONS, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
-import { NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
+import { type Move, NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
@@ -50,7 +50,7 @@ function SheetPlace() {
   );
 }
 
-function Sheet({ beside, onMove }: { beside: boolean; onMove: () => void }) {
+function Sheet({ beside, onMove }: { beside: boolean; onMove: Move }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const state = useAtomValue(shieldStateAtom);
@@ -104,7 +104,7 @@ function Sheet({ beside, onMove }: { beside: boolean; onMove: () => void }) {
     leave();
     dialogRef.current?.close();
   };
-  const { room, unfocused, show, leave } = useBeside({
+  const { room, told, show, leave } = useBeside({
     move: onMove,
     focus: (dialog) => focusOnOpen(dialog, '[data-first]'),
     close: () => close()
@@ -344,7 +344,8 @@ function Sheet({ beside, onMove }: { beside: boolean; onMove: () => void }) {
       onPress={() => {
         if (pressedBackdrop.current) close();
       }}
-      said={unfocused && 'unlock private messages'}
+      told={told}
+      said="unlock private messages"
     >
       {box}
     </NoticeRoom>

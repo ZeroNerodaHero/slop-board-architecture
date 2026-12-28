@@ -9,6 +9,7 @@ const IN_PAGE = { childList: true, subtree: true };
 export interface Beside {
   front: () => void;
   close: () => void;
+  again?: () => void;
   untilRest?: boolean;
 }
 
@@ -102,17 +103,21 @@ export const canStandBeside = (room: HTMLElement | null): room is HTMLElement =>
 
 export const noticeHost = (): Element => typingBeside(null)?.closest('dialog:modal') ?? document.body;
 
-export function standBeside(room: HTMLElement, { front, close, untilRest = false }: Beside): () => void {
+export function standBeside(room: HTMLElement, { front, close, again, untilRest = false }: Beside): () => void {
   let typedAt = performance.now();
   let late: ReturnType<typeof setTimeout> | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
   let touching = false;
+  let uncovered = false;
   const gone = new AbortController();
   const { signal } = gone;
   const over = () => shown.slice(shown.indexOf(mine) + 1).filter((notice) => !notice.gone?.());
   const inFront = () => over().length === 0;
   const look = () => {
+    const back = uncovered && inFront();
+    uncovered = false;
     if (typingBeside(room) ? !over().some((notice) => notice.gone) && room.parentElement !== noticeHost() : inFront()) front();
+    else if (back) again?.();
   };
   const lookSoon = () => {
     clearTimeout(late);
@@ -139,6 +144,7 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
   };
   const mine: Shown = {
     turn: () => {
+      uncovered = true;
       typedAt = performance.now();
       lookSoon();
       if (untilRest) restSoon();

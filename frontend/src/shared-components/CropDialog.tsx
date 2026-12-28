@@ -30,6 +30,7 @@ import { shouldIgnore } from '@/infra/save-shortcut';
 import { turnedWebp } from '@/infra/webp-turn';
 import { BadgedIcon } from '@/shared-components/BadgedIcon';
 import { Button } from '@/shared-components/Button';
+import { Again, type Told, toldAgain } from '@/shared-components/NoticeRoom';
 import { Slider } from '@/shared-components/Slider';
 import { CONTROL_HEIGHT, INPUT } from '@/shared-components/input';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
@@ -39,6 +40,7 @@ import { cn } from '@/utils/cn';
 const NUDGE = 0.01;
 const ARROWS: Record<string, readonly [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const STEP = 1.1;
+const TELL_MS = 100;
 const GRIP = 'touch-none select-none [-webkit-touch-callout:none]';
 const ZOOM_KEYS: Record<string, number> = { ArrowRight: 1 / STEP, ArrowUp: 1 / STEP, ArrowLeft: STEP, ArrowDown: STEP, PageUp: 1 / STEP ** 3, PageDown: STEP ** 3 };
 const ZOOM_BUTTON = cn(
@@ -96,6 +98,8 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const room = useRef<HTMLDivElement | null>(null);
   const beside = useRef<(() => void) | null>(null);
+  const [told, setTold] = useState<Told>(null);
+  const tells = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const pressedBackdrop = useRef(false);
@@ -115,6 +119,7 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
   const besideNoMore = () => {
     beside.current?.();
     beside.current = null;
+    clearTimeout(tells.current);
   };
   const close = () => {
     besideNoMore();
@@ -127,6 +132,7 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
     const front = () => {
       const at = document.activeElement;
       besideNoMore();
+      setTold(null);
       dialog.removeAttribute('open');
       takesFront(dialog);
       dialog.showModal();
@@ -134,7 +140,8 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
     };
     if (typing && canStandBeside(room.current)) {
       dialog.setAttribute('open', '');
-      beside.current = standBeside(room.current, { front, close, untilRest: true });
+      beside.current = standBeside(room.current, { front, close, again: () => setTold(toldAgain), untilRest: true });
+      tells.current = setTimeout(() => setTold(toldAgain), TELL_MS);
     } else front();
     return () => {
       if (!dialog.open) return;
@@ -543,6 +550,9 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
           </div>
         </div>
       </dialog>
+      <Again id="crop-said" told={told}>
+        {spec.title} is waiting
+      </Again>
     </div>
   );
 }
