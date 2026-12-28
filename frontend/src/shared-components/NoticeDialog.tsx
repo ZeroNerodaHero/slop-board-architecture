@@ -41,6 +41,7 @@ export function NoticeDialog({ id, title, message, icon, keeps, onGone, onClose 
       alone
       message={message}
       yes="ok"
+      late="cursor"
       keeps={keeps}
       onGone={onGone}
       onYes={onClose}

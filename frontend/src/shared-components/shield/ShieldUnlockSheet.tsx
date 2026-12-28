@@ -21,6 +21,7 @@ import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
 import { lazyPart } from '@/shared-components/lazy-part';
 import { focusOnOpen, SHEET_ACTIONS, SHEET_DIALOG, SHEET_PINNED, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
+import { NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { FaceIdHero } from '@/shared-components/shield/FaceIdHero';
 import { PasskeyUnsupported } from '@/shared-components/shield/PasskeyUnsupported';
@@ -36,21 +37,20 @@ const ZONE = 'relative flex min-h-0 flex-1 flex-col';
 const LinkReceiver = lazyPart(() => import('@/shared-components/shield/LinkReceiver').then((m) => ({ default: m.LinkReceiver })));
 
 export function ShieldUnlockSheet() {
-  const open = useAtomValue(unlockSheetAtom);
-  const anchor = useRef<HTMLSpanElement>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    setHost(anchor.current?.ownerDocument.body ?? null);
-  }, []);
+  return useAtomValue(unlockSheetAtom) ? <SheetPlace /> : null;
+}
+
+function SheetPlace() {
+  const { anchor, host, beside, move } = useNoticePlace('typing');
   return (
     <>
       <span ref={anchor} hidden />
-      {open && host && createPortal(<Sheet />, host)}
+      {host && createPortal(<Sheet beside={beside} onMove={move} />, host)}
     </>
   );
 }
 
-function Sheet() {
+function Sheet({ beside, onMove }: { beside: boolean; onMove: () => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const state = useAtomValue(shieldStateAtom);
@@ -100,17 +100,26 @@ function Sheet() {
     []
   );
 
+  const close = () => {
+    leave();
+    dialogRef.current?.close();
+  };
+  const { room, unfocused, show, leave } = useBeside({
+    move: onMove,
+    focus: (dialog) => focusOnOpen(dialog, '[data-first]'),
+    close: () => close()
+  });
+
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || dialog.open) return;
-    dialog.showModal();
-    focusOnOpen(dialog, '[data-first]');
+    show(dialog);
     return () => {
+      leave();
       if (dialog.open) dialog.close();
     };
   }, []);
 
-  const close = () => dialogRef.current?.close();
   useSheetBack(close);
   const onPointerDown = (e: PointerEvent<HTMLDialogElement>) => {
     pressedBackdrop.current = e.target === e.currentTarget;
@@ -126,7 +135,7 @@ function Sheet() {
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog?.open && view !== 'pending') focusOnOpen(dialog, '[data-first]');
+    if (dialog?.matches(':modal') && view !== 'pending') focusOnOpen(dialog, '[data-first]');
   }, [view]);
 
   async function tap() {
@@ -187,7 +196,7 @@ function Sheet() {
     </Button>
   );
 
-  return (
+  const box = (
     <dialog
       ref={dialogRef}
       id="shield-unlock-sheet"
@@ -323,5 +332,21 @@ function Sheet() {
       {SHIELD_REMEMBER && !scanning && !nudge && !centered && <RememberCheck id="shield-remember" className="mt-3" />}
       {nope && <PasskeyUnsupported id="shield-passkey-unsupported" onClose={() => setNope(false)} />}
     </dialog>
+  );
+  if (!beside) return box;
+  return (
+    <NoticeRoom
+      id="shield-unlock-sheet"
+      room={room}
+      onDown={() => {
+        pressedBackdrop.current = true;
+      }}
+      onPress={() => {
+        if (pressedBackdrop.current) close();
+      }}
+      said={unfocused && 'unlock private messages'}
+    >
+      {box}
+    </NoticeRoom>
   );
 }

@@ -129,7 +129,6 @@ export function AuthForm({ onDone }: AuthFormProps) {
               .replace(/[^a-z0-9_-]/g, '')
               .slice(0, 32)
           );
-          clearAuthError();
         }}
         placeholder="username"
         autoComplete="username"
@@ -156,10 +155,7 @@ export function AuthForm({ onDone }: AuthFormProps) {
             placeholder="password"
             type={show ? 'text' : 'password'}
             value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              clearAuthError();
-            }}
+            onChange={(e) => setPassword(e.target.value)}
             autoComplete={intent === 'signup' ? 'new-password' : 'current-password'}
             minLength={intent === 'signup' ? 8 : undefined}
             maxLength={128}

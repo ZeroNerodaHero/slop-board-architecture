@@ -105,6 +105,7 @@ import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
 import { handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
+import { typesElsewhere } from '@/infra/late-notice';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { isMascot, type Mascot as MascotKind, mascotSaid } from '@/infra/mascot';
@@ -617,7 +618,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
     return () => store.set(dmSheetAtom, false);
   }, []);
   useEffect(() => {
-    if (!closesFirst('dm')) box.current?.focus({ preventScroll: true });
+    if (!closesFirst('dm') && !typesElsewhere(box.current)) box.current?.focus({ preventScroll: true });
     return () => {
       const now = document.activeElement;
       if (now && now !== document.body) return;
@@ -1362,7 +1363,7 @@ export function FriendChat() {
   useEffect(() => {
     if (!name || !open || mobile) return;
     const focused = document.activeElement;
-    if (focused instanceof Element && focused.closest('#friend-chat-tabs')) return;
+    if ((focused instanceof Element && focused.closest('#friend-chat-tabs')) || typesElsewhere(ref.current)) return;
     input.current?.focus();
   }, [name, open]);
 
@@ -1695,7 +1696,7 @@ export function FriendChat() {
       return;
     }
     if (composerState.kind === 'blocked' || composerState.kind === 'busy') return;
-    if (await sendBox(peer, again.current, press)) input.current?.focus();
+    if ((await sendBox(peer, again.current, press)) && !typesElsewhere(ref.current)) input.current?.focus();
   }
 
   const isGoing = (peer: string) => going.current.some((one) => one.peer === peer && !one.held);

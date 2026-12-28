@@ -239,7 +239,7 @@ to the button that asked. Every way out goes through the element's `close`, whic
 which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing.
-A notice that comes by itself has `keeps` (`useUnreadSheet`) and never takes the focus from somebody who types
+A notice (`NoticeDialog`, `TextNotice`) never takes the focus from somebody who types. It has that by itself
 (`infra/notice-focus.ts`, the one rule for all of them). While a field has the focus the notice looks the same but is not
 modal: its room (`data-notice-room`) is a popover in the top layer, a screen reader hears its words (`role="alert"`),
 every key goes to the field, and a press in or beside it closes it with the cursor left where it is. Escape closes it a
@@ -247,6 +247,12 @@ second after the last key; sooner it only gives the notice the focus. When the f
 modal and takes the focus. It lies in the modal window the field is in, since anything outside that is dead to a press.
 The late refusal of an earlier press is such a notice too (`about-preset-error`, `profile-status-error`): what counts is where
 the cursor is when it comes, not what asked for it. With the cursor in no field it is modal at once, as after any press.
+The one exception (`infra/late-notice.ts`): an enter or a press in the same form or window as the field, with no letter since,
+and the notice is the answer to it, so it takes the focus (a wrong password). A window with a question in it is no notice and takes the
+focus, unless it has `late="typing"`: then it stands beside somebody who has typed since their last press or enter, like the unlock sheet. A notice that brings its own `keeps`
+(`useUnreadSheet`, to watch presses from before it shows) only looks at the cursor. A window with its own `<dialog>` takes
+the same three pieces from `NoticeRoom.tsx`: `useNoticePlace`, `useBeside` and the room itself. A chat that opens by itself asks
+`typesElsewhere` before it puts the cursor in its box.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with

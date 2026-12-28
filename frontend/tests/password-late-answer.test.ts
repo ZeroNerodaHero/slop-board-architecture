@@ -3,7 +3,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 
 const { setStage, settle, stage, says } = await import('./fake-page.ts');
 
-await setStage([], '/news', /user-modal\/(SecurityTab|PasswordRow|parts)\.tsx|(ConfirmDialog|NoticeDialog)\.tsx/);
+await setStage([], '/news', /user-modal\/(SecurityTab|PasswordRow|parts)\.tsx|(ConfirmDialog|NoticeDialog|NoticeRoom)\.tsx/);
 const turned = new Set<() => void>();
 Object.assign(globalThis, {
   CSS: { escape: (id: string) => id },

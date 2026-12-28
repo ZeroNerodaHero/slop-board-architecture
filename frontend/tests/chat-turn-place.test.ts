@@ -54,7 +54,7 @@ const LIST = 'virtuoso-item-list'
 const frames = new Map<number, () => void>()
 const sizes = new Set<{ run: (seen: { target: unknown }[]) => void; on: Set<unknown> }>()
 const asked = new Map<string, Set<() => void>>()
-const onWindow: { type: string; run: () => void }[] = []
+const onWindow: { type: string; run: (e: object) => void }[] = []
 let frameId = 0
 type Props = Record<string, unknown>
 
@@ -385,7 +385,7 @@ test('the line being read stays when the text wraps anew without a new list', ()
   assert.equal(log().scrollTop, 410)
 })
 
-const tellWindow = (type: string) => onWindow.filter((one) => one.type === type).forEach(({ run }) => run())
+const tellWindow = (type: string) => onWindow.filter((one) => one.type === type).forEach(({ run }) => run({ type, timeStamp: 0, target: null }))
 const middleOf = (n: number) => n * globalThis.row - (VIEW - globalThis.row) / 2
 const jumpTo = (n: number) => {
   globalThis.jumps = 0
