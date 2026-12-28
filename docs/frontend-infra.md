@@ -496,6 +496,18 @@ messages of that newer sign-in wait for it. The same sign-in still valid: the lo
 cleared. The mark goes only once the clearing is done, and the clearing looks at the mark again right before it
 clears, so a slow tab never clears what was unlocked since. Without a mark nothing waits.
 
+## `drawers.ts`
+
+Keeps the labels of the page under a phone's drawers. Labels are drawn into the body above every window (z 70), so without
+this an error at the comment box lay over the account page.
+
+`export function drawDrawer`: `SwipeDrawer` calls it for as long as it is drawn, so from the first frame of its slide in to the
+last one of its slide out, also half way under a finger.
+
+`export function keepUnderDrawers`: `Tooltip` calls it while its label is up. The label goes to z 49, right under the windows,
+while a drawer is drawn over the thing it belongs to, and back when that drawer is gone. What is over what is asked of
+`above` in `lines-covered.ts`: a label of the drawer itself, or of a window over it, stays on top.
+
 ## `lift-row.ts`
 
 Moves a held row of a vertical list under the pointer, for `useReorder` with `lift`. No React in it.

@@ -2,6 +2,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, us
 import { createPortal, flushSync } from 'react-dom';
 
 import { watchAim } from '@/infra/aim';
+import { keepUnderDrawers } from '@/infra/drawers';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
@@ -234,6 +235,10 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       window.removeEventListener('pointermove', away, true);
     };
   }, [pressed]);
+
+  useLayoutEffect(() => {
+    if (drawn && host === document.body && tip.current && wrapper.current) return keepUnderDrawers(tip.current, wrapper.current);
+  }, [drawn, host]);
 
   useLayoutEffect(() => {
     const el = tip.current;

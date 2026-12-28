@@ -9,6 +9,12 @@ const SHADE = 0.35;
 const EDGE = 3;
 const BLACK = `rgba(0, 0, 0, ${SHADE})`;
 const BEFORE = '/before';
+const ERROR = '#chat-error-tip';
+const LABEL = '[role=tooltip]:not([id$="-error-tip"])';
+const CHAT = '#user-drawer [aria-label^="message "]';
+const FOUND = '#result-chat-pal1';
+const FAR_RIGHT = [60, 120, 200, 260];
+const FAR_LEFT = [300, 240, 160, 100];
 const NOW = Date.now();
 const SIZES = [
   [320, 568],
@@ -58,6 +64,7 @@ function answer(p) {
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/dms') return [];
+  if (p === '/api/search') return [person('pal1')];
   return null;
 }
 
@@ -208,6 +215,65 @@ async function swipe(page, engine) {
     tell('touchend', 340);
   });
 }
+
+const NOTICE_MS = 3000;
+
+const keepNotices = (page) =>
+  page.context().addInitScript((ms) => {
+    const later = window.setTimeout;
+    window.setTimeout = (run, after, ...given) => (after === ms ? 0 : later(run, after, ...given));
+  }, NOTICE_MS);
+
+async function troubled(start) {
+  const { page } = await start('/groups/club', true);
+  await keepNotices(page);
+  await page.route('**/chat/club/general/before*', (route) => route.fulfill({ status: 404, body: '' }));
+  await page.reload();
+  await page.locator(ERROR).waitFor();
+  await page.waitForFunction(() => document.querySelector('#user-drawer-open')?.tagName === 'BUTTON' && !!document.querySelector('#group-drawer'));
+  await wait(SLIDE_MS + 100);
+  expect((await film(page, ERROR, '#group-drawer', null)).every((one) => one.over), 'the error does not lie over the page to begin with');
+  return page;
+}
+
+async function label(page, button) {
+  await page.keyboard.press('Tab');
+  await page.locator(button).first().focus();
+  await page.locator(LABEL).waitFor();
+}
+
+const film = (page, label, sheet, press, finger = [], ms = 400) =>
+  page.evaluate(
+    async ([label, sheet, press, finger, ms]) => {
+      const panel = document.querySelector(sheet);
+      const out = [];
+      const look = () => {
+        const at = document.querySelector(label);
+        if (!at) return out.push({ gone: true });
+        const box = at.getBoundingClientRect();
+        at.style.pointerEvents = 'auto';
+        const over = at.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        at.style.pointerEvents = '';
+        out.push({ over, left: Math.round(panel.getBoundingClientRect().left), drawn: getComputedStyle(panel).visibility === 'visible' });
+      };
+      const tell = (type, x) => {
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'touches', { value: x === undefined ? [] : [{ clientX: x, clientY: 300, identifier: 1, target: panel }] });
+        panel.dispatchEvent(event);
+      };
+      if (press) document.querySelector(press).click();
+      if (finger.length) tell('touchstart', finger[0]);
+      for (const x of finger.slice(1)) {
+        tell('touchmove', x);
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        look();
+      }
+      if (finger.length) tell('touchcancel');
+      for (const end = performance.now() + ms; performance.now() < end; look()) await new Promise(requestAnimationFrame);
+      return out;
+    },
+    [label, sheet, press, finger, ms]
+  );
 
 const WAYS = {
   strip: (page) => page.touchscreen.tap(8, 400),
@@ -473,6 +539,46 @@ const CASES = {
     expect(read.every((f) => Math.abs(f.off) < 1 && Math.abs(f.strength - f.want) < 0.01 && f.back === BLACK && f.left === 0 && f.moves === 0), `the sheet and the shade are not with the finger: ${JSON.stringify(read)}`);
     const now = await settles(() => seen(page), (one) => one.strength === 1);
     expect(now.open && now.strength === 1, `the shade is at ${now.strength} after the finger left`);
+  },
+  'an error of the page stays under both drawers, all the way in and out': async (start) => {
+    const page = await troubled(start);
+    for (const [sheet, far] of [['#user-drawer', FAR_RIGHT], ['#group-drawer', FAR_LEFT]]) {
+      for (const [way, press, finger] of [['in', `${sheet}-open`], ['with the finger', null, far], ['out', `[data-drawer]:has(${sheet}) > [aria-hidden]`]]) {
+        const read = await film(page, ERROR, sheet, press, finger);
+        const drawn = read.filter((one) => one.drawn);
+        expect(drawn.length > 0 && !read.some((one) => one.gone), `${sheet} ${way}: ${JSON.stringify(read)}`);
+        expect(drawn.every((one) => !one.over), `the error lies over ${sheet} on its way ${way}, at ${drawn.filter((one) => one.over).map((one) => one.left)}`);
+      }
+      await page.waitForFunction((sheet) => getComputedStyle(document.querySelector(sheet)).visibility === 'hidden', sheet);
+      expect((await film(page, ERROR, sheet, null)).every((one) => one.over), `the error does not come back once ${sheet} is closed`);
+      await wait(100);
+    }
+  },
+  'a label of a drawer shows over it, also under the finger': async (start) => {
+    const { page } = await start('/groups/club', true);
+    for (const [sheet, button, finger] of [['#user-drawer', FOUND, FAR_RIGHT], ['#group-drawer', '#room-leave', FAR_LEFT]]) {
+      await page.locator(`${sheet}-open`).tap();
+      await page.waitForFunction((sheet) => {
+        const at = document.querySelector(sheet).getBoundingClientRect();
+        return at.left > -0.5 && at.right < innerWidth + 0.5;
+      }, sheet);
+      if (button === FOUND) await page.locator('#friends-search').fill('pal1');
+      await label(page, button);
+      const read = await film(page, LABEL, sheet, null, finger);
+      expect(read.every((one) => one.over && one.drawn), `the label is under its own drawer: ${JSON.stringify(read)}`);
+      await page.locator(`[data-drawer]:has(${sheet}) > [aria-hidden]`).evaluate((shade) => shade.click());
+      await page.waitForFunction((sheet) => getComputedStyle(document.querySelector(sheet)).visibility === 'hidden', sheet);
+    }
+  },
+  'a label of a chat over the account page shows over both': async (start) => {
+    const { page } = await start('/', true);
+    await show(page);
+    await page.locator(CHAT).first().tap();
+    await page.locator('#friend-chat').waitFor();
+    await wait(SLIDE_MS + 200);
+    await label(page, '#friend-chat-back');
+    const read = await film(page, LABEL, '#user-drawer', null);
+    expect(read.every((one) => one.over && one.drawn), `the label is under its own window: ${JSON.stringify(read)}`);
   },
   'the group drawer comes from the left, over a dim page': async (start) => {
     const { page } = await start('/groups/club');
