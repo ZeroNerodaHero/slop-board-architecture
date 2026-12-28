@@ -49,6 +49,7 @@ function site(at) {
     }
     const answered = p.match(/^\/api\/groups\/garden\/join-requests\/(\w+)\/(approve|deny)$/);
     if (answered && method === 'POST') {
+      if (at.refuse) return [500, { error: 'server is down' }];
       if (!at.asks.includes(answered[1])) return [404, { error: 'no such request' }];
       at.asks = at.asks.filter((name) => name !== answered[1]);
       at.said.push(`${answered[2]} ${answered[1]}`);
@@ -108,6 +109,11 @@ async function open(browser, phone, how) {
     context,
     press,
     tell,
+    cut: async () => {
+      const were = [...sockets];
+      sockets.clear();
+      for (const socket of were) await socket.close();
+    },
     rows: () => page.locator('[data-request]').evaluateAll((all) => all.map((el) => el.dataset.request)),
     tabs: () => page.locator('[id^="manage-tab-"]').evaluateAll((all) => all.map((el) => el.id.slice(11))),
     seen: (selector) => page.locator(selector).waitFor(),
@@ -288,20 +294,42 @@ const CASES = {
       same(it.at.loads - before, 2, 'loads after 40 asks at once');
     }
   ],
-  'an answer to an ask that is gone says so, and only the server takes the row away': [
-    { public: false, asks: ['juno', 'pell'] },
+  'an answer to an ask that is gone says so and takes the row away, and one that failed keeps it': [
+    { public: false, asks: ['juno', 'pell', 'wren'] },
+    async (it) => {
+      const error = it.page.locator('#group-manage-error');
+      const ok = it.page.locator('#group-manage-error-ok');
+      const said = async (words) => {
+        await error.getByText(words).waitFor();
+        if (await ok.count()) await ok.tap();
+      };
+      await it.press('#manage-tab-requests');
+      await it.seen('[data-request="juno"]');
+      it.at.asks = ['wren'];
+      await wait(600);
+      await it.press('#request-deny-juno');
+      await said('no such request');
+      await it.gone('[data-request="juno"]');
+      await wait(600);
+      await it.press('#request-approve-pell');
+      await said('no such request');
+      await it.gone('[data-request="pell"]');
+      it.at.refuse = true;
+      await wait(600);
+      await it.press('#request-deny-wren');
+      await said('server is down');
+      same([await it.rows(), it.at.said], [['wren'], []], 'rows and answers');
+    }
+  ],
+  'an open list is loaded again when the lost connection returns': [
+    { public: false, asks: ['juno'] },
     async (it) => {
       await it.press('#manage-tab-requests');
       await it.seen('[data-request="juno"]');
+      await wait(1500);
       it.at.asks = ['pell'];
-      await wait(600);
-      await it.press('#request-deny-juno');
-      await it.page.locator('#group-manage-error').getByText('no such request').waitFor();
-      same([await it.rows(), it.at.said], [['juno', 'pell'], []], 'rows and answers');
-      const ok = it.page.locator('#group-manage-error-ok');
-      if (await ok.count()) await ok.tap();
-      it.tell('join_handled', 'juno');
-      await it.gone('[data-request="juno"]');
+      await it.cut();
+      await it.seen('[data-request="pell"]');
       same(await it.rows(), ['pell'], 'rows');
     }
   ],

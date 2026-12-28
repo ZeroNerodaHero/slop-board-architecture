@@ -15,7 +15,8 @@ const { meAtom, viewerUnsureAtom } = await import('../src/infra/atoms/auth-atoms
 const { roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { tellLogin } = await import('../src/infra/login-mark.ts')
 const { store } = await import('../src/infra/store.ts')
-const { useJoinAsks } = await import('../src/shared-components/shield/join-asks.ts')
+const { groupApi } = await import('../src/infra/shield/group-api.ts')
+const { askIsGone, useJoinAsks } = await import('../src/shared-components/shield/join-asks.ts')
 
 type Asks = ReturnType<typeof useJoinAsks>
 type Ask = NonNullable<Asks['list']>[number]
@@ -289,6 +290,68 @@ test('the open bans tab of a public group gets no failure from an ask, and keeps
   asks.again()
   await quiet()
   assert.equal(said(), 'juno')
+})
+
+test('an open list loads once when the connection returns, with what was missed', async () => {
+  waiting.garden = [ask('juno'), ask('pell', 2)]
+  asks.again()
+  await quiet()
+  link(false)
+  waiting.garden = [ask('pell', 2), ask('wren', 3)]
+  await pass(5_000)
+  assert.deepEqual([said(), loads()], ['juno pell', 0])
+  link(true)
+  await pass(10_000)
+  assert.deepEqual([said(), loads()], ['pell wren', 1])
+})
+
+test('a connection that comes and goes loads the list at most once a second', async () => {
+  for (let i = 0; i < 20; i += 1) {
+    link(false)
+    link(true)
+    hear('join_request')
+    await pass(50)
+  }
+  await pass(3_000)
+  assert.equal(loads(), 2)
+})
+
+test('the open bans tab of a public group loses the gone rows when the connection returns, and gets no new one and no failure', async () => {
+  waiting.garden = [ask('juno'), ask('pell', 2)]
+  store.set(window, { server: 'garden', kind: 'banned', open: true, still: true })
+  await quiet()
+  link(false)
+  waiting.garden = [ask('pell', 2), ask('wren', 3)]
+  await pass(5_000)
+  link(true)
+  await quiet()
+  assert.equal(said(), 'pell')
+  link(false)
+  broken = true
+  await pass(5_000)
+  link(true)
+  await quiet()
+  assert.equal(said(), 'pell')
+})
+
+test('who may not answer asks loads nothing when the connection returns', async () => {
+  store.set(window, { server: 'garden', kind: null, open: true })
+  await quiet()
+  link(false)
+  await pass(5_000)
+  link(true)
+  await quiet()
+  assert.equal(loads(), 0)
+})
+
+test('only the answer that the ask is gone counts as gone', async () => {
+  const answer = stage.answer
+  const answers = [says(404, { error: 'no such request' }), says(404, { error: 'no such group' }), says(403, { error: 'they are banned' }), says(409, { error: 'group_limit' }), down()]
+  stage.answer = (path, search) => (path.endsWith('/deny') ? answers.shift()! : answer(path, search))
+  const gone: boolean[] = []
+  while (answers.length) await groupApi.deny('garden', 'juno').catch((err: unknown) => gone.push(askIsGone(err)))
+  stage.answer = answer
+  assert.deepEqual([gone, askIsGone(new Error('no such request'))], [[true, false, false, false, false], true])
 })
 
 test('who may not answer asks never loads them, and another group sets nothing off', async () => {
