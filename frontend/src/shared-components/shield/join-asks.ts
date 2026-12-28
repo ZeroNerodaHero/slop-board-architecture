@@ -33,7 +33,12 @@ function withoutHandled(answer: Answer, handled: Handled): Answer {
   return { ...answer, list: answer.list?.filter(waits) ?? null };
 }
 
-export function useJoinAsks(server: string, kind: 'all' | 'banned' | null, open: boolean): JoinAsks {
+function withoutNew(was: Answer, next: Answer): Answer {
+  const list = next.list?.filter((ask) => was.list?.some(({ name }) => name === ask.name)) ?? [];
+  return { ...next, list: was.list && list, failed: was.failed && list.length !== next.list?.length };
+}
+
+export function useJoinAsks(server: string, kind: 'all' | 'banned' | null, open: boolean, still = false): JoinAsks {
   const tick = useAtomValue(joinTickAtom);
   const [tries, setTries] = useState(0);
   const [asking, setAsking] = useState(false);
@@ -41,27 +46,38 @@ export function useJoinAsks(server: string, kind: 'all' | 'banned' | null, open:
   const sent = useRef(0);
   const taken = useRef(0);
   const asked = useRef('');
+  const place = useRef('');
+  const opening = useRef(0);
   const handled = useRef<Handled>(new Map());
   const of = kind === null ? '' : `${kind}:${server}`;
 
   useEffect(() => {
     const turn = `${of} ${tick} ${tries}`;
+    const now = `${of} ${tries} ${open} ${still}`;
+    const opened = place.current !== now;
+    place.current = now;
     if (!of || (!open && asked.current === turn)) return;
     asked.current = turn;
     sent.current += 1;
     const mine = sent.current;
+    if (opened) opening.current = mine;
     const same = sameAccount();
-    const take = (next: (was: Answer | null) => Answer) => {
+    const take = (next: (was: Answer | null, holds: boolean) => Answer) => {
       if (mine <= taken.current || !same()) return;
+      const holds = still && open && taken.current >= opening.current;
       taken.current = mine;
       setAsking(false);
-      setAnswer((was) => withoutHandled(next(was), handled.current));
+      setAnswer((was) => withoutHandled(next(was?.of === of ? was : null, holds), handled.current));
     };
     groupApi.requests(server).then(
-      (list) => take(() => ({ of, server, turn: mine, list, failed: false })),
-      () => take((was) => (was?.of === of ? { ...was, failed: true } : { of, server, turn: mine, list: null, failed: true }))
+      (list) =>
+        take((was, holds) => {
+          const next = { of, server, turn: mine, list, failed: false };
+          return was && holds ? withoutNew(was, next) : next;
+        }),
+      () => take((was, holds) => (was ? { ...was, failed: was.failed || !holds } : { of, server, turn: mine, list: null, failed: true }))
     );
-  }, [server, of, open, tick, tries]);
+  }, [server, of, open, still, tick, tries]);
 
   const again = useCallback(() => {
     setAsking(true);

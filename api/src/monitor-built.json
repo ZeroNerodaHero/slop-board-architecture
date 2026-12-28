@@ -5139,7 +5139,7 @@
       "how": [
         "The person sees \"this network is banned here\".",
         "They can press \"ask keepers\" to ask the people who run the group.",
-        "In a public group the ask stands at the top of the bans tab, with approve and deny. An open list shows new asks by itself.",
+        "In a public group the ask stands at the top of the bans tab, with approve and deny. In a private group they are in the requests tab, and new ones appear by themselves.",
         "A yes lets them in for good. Lifting the ban lifts this too."
       ],
       "also": [

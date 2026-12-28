@@ -213,23 +213,34 @@ const CASES = {
       same(it.at.said, ['deny pell', 'approve juno'], 'answers');
     }
   ],
-  'public: the open bans tab hears a new ask and the answer of another owner': [
+  'public: an open bans tab never moves for a new ask, which shows when it is opened again, and answered rows go': [
     { public: true },
     async (it) => {
+      const top = async () => Math.round((await it.page.locator('#ban-name').boundingBox()).y);
+      const again = async () => {
+        await it.press((await it.page.locator('#group-manage-back').count()) ? '#group-manage-back' : '#manage-tab-timeouts');
+        await it.press('#manage-tab-bans');
+      };
       await it.press('#manage-tab-bans');
       await it.seen('#ban-rude1');
+      await wait(700);
+      const bare = await top();
       it.at.asks = ['juno', 'pell'];
       it.tell('join_request', 'pell');
+      await wait(1500);
+      same([await it.rows(), await top()], [[], bare], 'rows, and where the ban form is, after a new ask');
+      await again();
       await it.seen('#bans-asks [data-request="pell"]');
       await wait(1200);
-      it.at.asks = ['juno'];
+      const full = await top();
+      it.at.asks = ['juno', 'pell', 'wren'];
+      it.tell('join_request', 'wren');
+      await wait(1500);
+      same([await it.rows(), await top()], [['juno', 'pell'], full], 'rows, and where the ban form is, after one more');
+      it.at.asks = ['juno', 'wren'];
       it.tell('join_handled', 'pell');
       await it.gone('[data-request="pell"]');
       same(await it.rows(), ['juno'], 'rows');
-      await wait(1200);
-      it.at.asks = [];
-      it.tell('join_handled', 'juno');
-      await it.gone('#bans-asks');
     }
   ],
   'public, failed: the bans tab says so, and trying again clears it': [

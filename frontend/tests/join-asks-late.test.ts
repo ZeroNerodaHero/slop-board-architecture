@@ -21,15 +21,15 @@ type Asks = ReturnType<typeof useJoinAsks>
 type Ask = NonNullable<Asks['list']>[number]
 
 const ask = (name: string, requested_at = 1): Ask => ({ name, requested_at, avatar: null, invite: null, kid: null, note: '', ip_banned: true, possible_alt: false }) as Ask
-const window = atom<{ server: string; kind: 'all' | 'banned' | null; open: boolean }>({ server: 'garden', kind: 'banned', open: true })
+const window = atom<{ server: string; kind: 'all' | 'banned' | null; open: boolean; still?: boolean }>({ server: 'garden', kind: 'banned', open: true })
 const waiting: Record<string, Ask[]> = {}
 let broken = false
 let asks: Asks
 let drawn: string[] = []
 
 const Probe = () => {
-  const { server, kind, open } = useAtomValue(window)
-  const now = useJoinAsks(server, kind, open)
+  const { server, kind, open, still } = useAtomValue(window)
+  const now = useJoinAsks(server, kind, open, still)
   useLayoutEffect(() => {
     asks = now
     drawn.push(said())
@@ -231,6 +231,64 @@ test('a burst of asks loads the list twice, and the last one holds everything', 
   assert.equal(loads(), 2)
   await release(late)
   assert.equal(asks.list?.length, 61)
+})
+
+test('the open bans tab of a public group gets nothing new until it is opened again, and answered rows go at once', async () => {
+  const bans = { server: 'garden', kind: 'banned' as const, still: true }
+  waiting.garden = [ask('juno'), ask('pell', 2)]
+  store.set(window, { ...bans, open: false })
+  hear('join_request', 'pell')
+  await quiet()
+  assert.equal(said(), 'juno pell')
+  waiting.garden = [ask('juno'), ask('pell', 2), ask('wren', 3)]
+  store.set(window, { ...bans, open: true })
+  await quiet()
+  assert.equal(said(), 'juno pell wren')
+  waiting.garden = [ask('pell', 2), ask('wren', 3), ask('otto', 4)]
+  hear('join_request', 'otto')
+  await quiet()
+  assert.equal(said(), 'pell wren')
+  asks.drop(ask('pell', 2))
+  waiting.garden = [ask('otto', 4)]
+  hear('join_handled', 'wren')
+  await quiet()
+  assert.equal(said(), 'none')
+  store.set(window, { ...bans, open: false })
+  await settle()
+  store.set(window, { ...bans, open: true })
+  await quiet()
+  assert.equal(said(), 'otto')
+  store.set(window, { ...bans, open: false })
+  await settle()
+  waiting.garden = []
+  store.set(window, { ...bans, open: true })
+  await quiet()
+  waiting.garden = [ask('juno', 9)]
+  hear('join_request')
+  await quiet()
+  assert.equal(said(), 'none')
+})
+
+test('the open bans tab of a public group gets no failure from an ask, and keeps its own until a list is whole', async () => {
+  const bans = { server: 'garden', kind: 'banned' as const, open: true, still: true }
+  waiting.garden = []
+  store.set(window, bans)
+  await quiet()
+  broken = true
+  hear('join_request')
+  await quiet()
+  assert.equal(said(), 'none')
+  asks.again()
+  await quiet()
+  assert.equal(said(), 'failed none')
+  broken = false
+  waiting.garden = [ask('juno')]
+  hear('join_request')
+  await quiet()
+  assert.equal(said(), 'failed none')
+  asks.again()
+  await quiet()
+  assert.equal(said(), 'juno')
 })
 
 test('who may not answer asks never loads them, and another group sets nothing off', async () => {

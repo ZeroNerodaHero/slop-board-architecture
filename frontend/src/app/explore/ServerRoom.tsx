@@ -2054,9 +2054,10 @@ function ManageDialog({
   const [place, setPlace] = useState<'list' | 'tab' | 'direct'>(phone ? 'list' : 'direct');
   if (!phone && place !== 'direct') setPlace('direct');
   const listed = phone && place === 'list' && tab !== null;
-  const asksTab = asksWithBans(room) ? 'bans' : 'requests';
+  const withBans = asksWithBans(room);
+  const asksTab = withBans ? 'bans' : 'requests';
   const answers = tabs.some((item) => item.id === asksTab);
-  const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab);
+  const asks = useJoinAsks(server, !answers ? null : room.shield ? 'all' : 'banned', !listed && tab === asksTab, withBans);
   const wasListed = useRef(listed);
   const phoneTabs = useMemo(
     () => MANAGE_TABS.filter((item) => item.shown(room)).map((item) => ({ ...item, group: PHONE_FIRST.has(item.id) ? 'group' : 'people' })),
