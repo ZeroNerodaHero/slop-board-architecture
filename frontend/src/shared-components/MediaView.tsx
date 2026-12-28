@@ -206,7 +206,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         roomy && STRIP_ROOM
       )}
     >
-      <div className="flex-1" />
+      <div data-window-shade="" className="flex-1" />
       {item &&
         key !== undefined &&
         (state === 'sensitive' ? (
@@ -265,7 +265,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
             )}
           </>
         ))}
-      <div className="flex-1" />
+      <div data-window-shade="" className="flex-1" />
       {roomy && <div className="h-[var(--strip)] shrink-0" />}
       {item?.sender && (
         <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 max-w-[calc(100%-9rem)] items-center gap-2 pl-1.5 pr-3')}>

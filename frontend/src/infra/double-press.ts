@@ -22,18 +22,27 @@ const SLIP_PX = 10;
 const friends = new DoublePress();
 
 type Cross = Pick<Node, 'isConnected'>;
+type Over = Cross & { open?: boolean };
+
+const WINDOW = 'dialog, [data-notice-room], [data-modal-layer]';
+const SHADE = 'dialog, [data-notice-room], [data-window-shade]';
 
 export class RowPress {
   private last: { x: number; y: number; at: number; clicked: boolean } | null = null;
   private acted = false;
   private actedAt = -Infinity;
   private cross: Cross | null = null;
+  private over: Over | null = null;
   private sheets = false;
   private broken = false;
   private swiped = false;
 
   get crossGone(): boolean {
     return this.cross !== null && !this.cross.isConnected;
+  }
+
+  get windowGone(): boolean {
+    return this.over !== null && (!this.over.isConnected || this.over.open === false);
   }
 
   get sheetMoved(): boolean {
@@ -45,6 +54,7 @@ export class RowPress {
     if (!goesOn) {
       this.acted = false;
       this.cross = null;
+      this.over = null;
     }
     const again = goesOn && !this.swiped;
     if (!again) this.sheets = false;
@@ -80,11 +90,16 @@ export class RowPress {
     this.cross = cross;
   }
 
+  pressedIn(over: Over | null) {
+    if (!this.windowGone) this.over = over;
+  }
+
   moveSheet() {
     this.sheets = !this.broken;
   }
 
   breakOff() {
+    this.over = null;
     this.sheets = false;
     this.broken = true;
   }
@@ -109,8 +124,11 @@ if (typeof window !== 'undefined') {
     'pointerdown',
     (e) => {
       finger = e.pointerId;
-      fingerAgain = rows.down(e.clientX, e.clientY, pressTime(e)) && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved);
+      const again = rows.down(e.clientX, e.clientY, pressTime(e));
+      const at = e.target instanceof Element ? e.target : null;
+      fingerAgain = again && e.pointerType !== 'mouse';
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && rows.windowGone && at !== null && at.matches(SHADE));
+      rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null);
     },
     { capture: true }
   );

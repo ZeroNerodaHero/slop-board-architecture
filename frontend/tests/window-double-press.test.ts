@@ -1,0 +1,170 @@
+import assert from 'node:assert/strict'
+import { beforeEach, mock, test } from 'node:test'
+
+class Part {
+  isConnected = true
+  readonly marks: string[]
+  readonly up: Part | null
+  constructor(marks: string[], up: Part | null = null) {
+    this.marks = marks
+    this.up = up
+  }
+  matches(what: string): boolean {
+    return what.split(', ').some((one) => this.marks.includes(one))
+  }
+  closest(what: string): Part | null {
+    return this.matches(what) ? this : (this.up?.closest(what) ?? null)
+  }
+}
+class Dialog extends Part {
+  open = true
+  constructor(up: Part | null = null) {
+    super(['dialog'], up)
+  }
+}
+Object.assign(globalThis, { window: globalThis, Element: Part })
+const heard = new EventTarget()
+Object.assign(globalThis, { addEventListener: heard.addEventListener.bind(heard), dispatchEvent: heard.dispatchEvent.bind(heard) })
+await import('./alias.ts')
+await import('../src/infra/double-press.ts')
+
+let at = 1_000
+mock.method(performance, 'now', () => at)
+beforeEach(() => void (at += 5_000))
+
+const SPOT = { clientX: 955, clientY: 700 }
+const FAR = { clientX: 1_100, clientY: 700 }
+const PRESS = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']
+const send = (type: string, target: Part, spot: object, pointerType: string, detail: number) => {
+  let stopped = false
+  const event = Object.assign(new Event(type, { cancelable: true }), spot, { detail, pointerType, pointerId: 1, stopPropagation: () => void (stopped = true) })
+  Object.defineProperty(event, 'timeStamp', { value: at })
+  Object.defineProperty(event, 'target', { value: target })
+  heard.dispatchEvent(event)
+  return !stopped
+}
+const press = (target: Part, spot: object = SPOT, pointerType = 'mouse') => {
+  const all = PRESS.map((type) => send(type, target, spot, pointerType, type.startsWith('pointer') ? 0 : 1))
+  assert.equal(new Set(all).size, 1, 'half a press was heard')
+  return all[0]
+}
+const buttonIn = (dialog: Part) => new Part(['button'], dialog)
+
+const GONE: [string, () => { button: Part; close: () => void }][] = [
+  ['closed', () => {
+    const above = new Dialog()
+    return { button: buttonIn(above), close: () => void (above.open = false) }
+  }],
+  ['taken off the page', () => {
+    const above = new Dialog()
+    return { button: buttonIn(above), close: () => void (above.isConnected = false) }
+  }],
+  ['pressed on its own dark area', () => {
+    const above = new Dialog()
+    return { button: above, close: () => void (above.open = false) }
+  }],
+  ['a notice beside the typing, taken off the page', () => {
+    const room = new Part(['[data-notice-room]'])
+    return { button: room, close: () => void (room.isConnected = false) }
+  }],
+  ['a window of the about editor, taken off the page', () => {
+    const layer = new Part(['[data-modal-layer]'])
+    return { button: buttonIn(layer), close: () => void (layer.isConnected = false) }
+  }]
+]
+const SHADES: [string, () => Part][] = [
+  ['a dialog', () => new Dialog()],
+  ['a notice', () => new Part(['[data-notice-room]'])],
+  ['a marked dark area', () => new Part(['[data-window-shade]'])]
+]
+
+for (const [how, make] of GONE)
+  for (const [what, shade] of SHADES)
+    test(`the window above ${how}: a second press on the dark area of ${what} is not heard, a later one is`, () => {
+      for (const pointer of ['mouse', 'touch', 'pen'])
+        for (const gap of [30, 150, 400, 490]) {
+          const { button, close } = make()
+          const under = shade()
+          assert.equal(press(button, SPOT, pointer), true)
+          close()
+          at += gap
+          assert.equal(press(under, SPOT, pointer), false, `${pointer}, ${gap} ms`)
+          at += 500
+          assert.equal(press(under, SPOT, pointer), true, `${pointer}, half a second after`)
+          at += 2_000
+        }
+    })
+
+const closed = () => {
+  const [, make] = GONE[0]!
+  const { button, close } = make()
+  assert.equal(press(button), true)
+  close()
+}
+
+test('a third press of the same burst is not heard either', () => {
+  closed()
+  const under = new Dialog()
+  for (let n = 0; n < 2; n++) {
+    at += 200
+    assert.equal(press(under), false)
+  }
+})
+
+test('two windows close one after the other in one place, the third stays', () => {
+  const first = new Dialog()
+  const second = new Dialog()
+  assert.equal(press(buttonIn(first)), true)
+  at += 200
+  assert.equal(press(buttonIn(second)), true)
+  second.open = false
+  at += 200
+  assert.equal(press(new Dialog()), false)
+})
+
+test('half a second after the first press the dark area answers', () => {
+  closed()
+  at += 500
+  assert.equal(press(new Dialog()), true)
+})
+
+test('a quick press in another place answers', () => {
+  closed()
+  at += 100
+  assert.equal(press(new Dialog(), FAR), true)
+})
+
+test('a quick press on something in the window under it answers', () => {
+  closed()
+  at += 100
+  assert.equal(press(buttonIn(new Dialog())), true)
+})
+
+test('two quick presses with no window closed between them answer', () => {
+  const under = new Dialog()
+  assert.equal(press(under), true)
+  at += 100
+  assert.equal(press(under), true)
+  at += 2_000
+  assert.equal(press(new Part(['button'])), true)
+  at += 100
+  assert.equal(press(under), true)
+})
+
+test('a window closed by a key: the press after it answers', () => {
+  const above = new Dialog()
+  assert.equal(press(buttonIn(above)), true)
+  at += 100
+  heard.dispatchEvent(new Event('keydown'))
+  above.open = false
+  at += 100
+  assert.equal(press(new Dialog()), true)
+})
+
+test('a click made by a key is heard after a press that was not', () => {
+  closed()
+  at += 100
+  const under = new Dialog()
+  assert.equal(press(under), false)
+  assert.equal(send('click', under, { clientX: 0, clientY: 0 }, '', 0), true)
+})

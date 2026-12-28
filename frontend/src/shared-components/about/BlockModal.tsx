@@ -212,7 +212,7 @@ export function BlockModal({
       onKeyDown={onKey}
       className={cn('fixed inset-0 flex justify-center', small ? 'items-end' : 'items-center p-4')}
     >
-      <div ref={shade} id="about-modal-backdrop" aria-hidden onClick={onClose} className="absolute inset-0 select-none bg-black/60" />
+      <div ref={shade} id="about-modal-backdrop" data-window-shade="" aria-hidden onClick={onClose} className="absolute inset-0 select-none bg-black/60" />
       <div aria-hidden className="pointer-events-none absolute inset-0" />
       <section
         ref={box}
