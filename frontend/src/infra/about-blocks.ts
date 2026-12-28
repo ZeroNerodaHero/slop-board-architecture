@@ -1409,6 +1409,11 @@ function bareAddresses(line: string): string {
 let lastLines = new Map<string, string>();
 let theseLines = new Map<string, string>();
 
+export function dropLines(): void {
+  lastLines.clear();
+  theseLines.clear();
+}
+
 function writtenLine(signed: string): string {
   const line = theseLines.get(signed) ?? lastLines.get(signed) ?? bareAddresses(linkedLine(signed));
   theseLines.set(signed, line);

@@ -8,7 +8,7 @@ import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteTold, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
 import { type AskAgain, askAgain } from '@/infra/ask-again';
-import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
+import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onAccountLeft, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
 import { isWriterChanged } from '@/infra/page-account';
@@ -1393,6 +1393,14 @@ export class AboutDesk {
     return this.typings > 0 || this.past.length > 0 || this.finishing || this.pressing || this.dirty || this.sending || this.unsaved || uploading(this.name);
   }
 
+  isLeft(): boolean {
+    if (this.watch) return false;
+    const id = idOfThisLogin();
+    const owner = this.id ?? this.owner;
+    if (id !== null && owner !== null && id !== owner) return true;
+    return store.get(meAtom) !== this.name && !(this.out === loggedOut() && (this.dirty || this.sending || this.unsaved));
+  }
+
   owes(): boolean {
     return this.own() && !this.asks && (this.sending || this.unsaved);
   }
@@ -1489,10 +1497,23 @@ export class AboutDesk {
         if (!this.left) this.believe();
         this.leave();
         this.listen();
+        if (!this.left) void dropLeft(this);
       });
     };
   }
 }
+
+const workOf = (name: string): Promise<unknown>[] => [lines.get(name), opening.get(name), out.get(name)?.whenPressEnds(), ...[...carried.values()].filter((run) => run.desk.name === name).map((run) => run.done)].filter((work) => work !== undefined);
+
+async function dropLeft(desk: AboutDesk): Promise<void> {
+  for (let work = workOf(desk.name); work.length > 0; work = workOf(desk.name)) await Promise.allSettled(work);
+  if (newest.get(desk.name) === desk && desk.isLeft()) newest.delete(desk.name);
+}
+
+const dropAllLeft = (): void => newest.forEach((desk) => void dropLeft(desk));
+
+onAccountLeft(dropAllLeft);
+store.sub(myIdAtom, dropAllLeft);
 
 onLeaving(() => {
   const desk = newest.get(store.get(meAtom) ?? '');
