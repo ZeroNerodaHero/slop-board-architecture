@@ -310,11 +310,42 @@ const watchPaint = (page) =>
       })
   );
 
+const paintedTop = (page, id) =>
+  page.evaluate(
+    (id) =>
+      new Promise((done) => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const kick = document.createElement('div');
+        kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+        let deep = kick;
+        for (let i = 0; i < 120; i++) deep = deep.appendChild(document.createElement('div'));
+        deep.style.cssText = 'width:1px;height:1px';
+        document.body.appendChild(kick);
+        let top = null;
+        const first = new ResizeObserver(() => (deep.style.width = '2px'));
+        const last = new ResizeObserver(() => {
+          const row = list.querySelector(`[data-id="${id}"]`);
+          top = row ? row.getBoundingClientRect().top - list.getBoundingClientRect().top : null;
+        });
+        first.observe(kick);
+        last.observe(deep);
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            first.disconnect();
+            last.disconnect();
+            kick.remove();
+            done(top);
+          })
+        );
+      }),
+    id
+  );
+
 async function readLine(page) {
   const { rows } = await look(page);
   const read = rows.find(({ top }) => top >= -EDGE_PX).id;
   const above = rows.slice(0, rows.findIndex(({ id }) => id === read)).slice(-3).map(({ id }) => id);
-  return { read, above, at: await topOf(page, read) };
+  return { read, above, at: await paintedTop(page, read) };
 }
 
 const mostMoved = (tops, at) => Math.max(...tops.map((top) => (top === null ? Infinity : Math.abs(top - at))));
@@ -466,7 +497,7 @@ async function landsInTurn(page, change) {
   let most = 0;
   for (const rest of [1, 2])
     for (const on of [true, false]) {
-      const at = await topOf(page, read);
+      const at = await paintedTop(page, read);
       const { tops, heights } = await lands(page, read, above.map((id, n) => [change(id, on, n)]), rest, rest, on ? 1 : -1);
       expect(on ? heights.at(-1) - heights[0] > 15 : heights[0] - heights.at(-1) > 15, `the line above is ${heights.join(', then ')}px tall`);
       expect(tops.length > 30, `only ${tops.length} frames were seen`);
@@ -481,7 +512,7 @@ const gone = (ids) => ids.map((id) => ({ type: 'delete', id }));
 async function lineInView(page) {
   const { rows } = await look(page);
   const read = rows.filter(({ top }) => top >= EDGE_PX)[1].id;
-  return { read, above: rows.filter(({ bottom }) => bottom <= 0).map(({ id }) => id), at: await topOf(page, read) };
+  return { read, above: rows.filter(({ bottom }) => bottom <= 0).map(({ id }) => id), at: await paintedTop(page, read) };
 }
 
 async function atRest(page) {
@@ -491,7 +522,7 @@ async function atRest(page) {
 }
 
 async function linesGo(page, read, steps, rest = 30) {
-  const at = await topOf(page, read);
+  const at = await paintedTop(page, read);
   const ids = steps.flat().flatMap(({ type, id }) => (type === 'delete' ? [id] : []));
   page.loses(ids);
   const { tops } = await lands(page, read, steps, rest, 30);
@@ -799,7 +830,7 @@ const CASES = {
     const id = above.at(-1);
     await lands(page, read, [[reacts(id, KINDS[0], true)]]);
     await page.waitForTimeout(200);
-    const from = await topOf(page, read);
+    const from = await paintedTop(page, read);
     const { tops, heights } = await lands(page, read, [true, false].flatMap((on) => KINDS.slice(1).map((kind) => [reacts(id, kind, on)])), 12);
     const talls = [...new Set(heights)];
     expect(talls.length > 1, `the line above stayed ${talls[0]}px tall`);
@@ -814,7 +845,7 @@ const CASES = {
     const { read, above } = await readLine(page);
     let most = 0;
     for (const on of [true, false]) {
-      const at = await topOf(page, read);
+      const at = await paintedTop(page, read);
       const { tops, heights } = await lands(page, read, [[reacts(above.at(-1), KINDS[0], on), { type: 'busy', ms: BUSY_MS }]], 30, 30, on ? 1 : -1);
       expect(Math.abs(heights.at(-1) - heights[0]) > 15, `the line above is ${heights.join(', then ')}px tall`);
       most = Math.max(most, mostMoved(tops, at));
