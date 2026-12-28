@@ -3237,6 +3237,7 @@
       "how": [
         "It can be 200 characters on one line.",
         "It saves by itself shortly after you stop typing, and the x clears it.",
+        "If it is not saved, one notice says so. It never takes your letters while you type.",
         "It shows on your profile header."
       ],
       "also": [
@@ -3686,7 +3687,7 @@
       "pr": 1075,
       "how": [
         "You can have 20 links, each with its own label of up to 40 characters.",
-        "Drag to change the order, and choose a row or a grid and one of three sizes.",
+        "Drag to change the order, and choose a row or a grid and one of three sizes. If they are not saved, a notice says so and never takes your letters while you type.",
         "Visitors see them where you put a \"socials\" block on your about page.",
         "On a phone other people's socials do not show."
       ],
@@ -4637,7 +4638,7 @@
       "pr": 551,
       "how": [
         "You can do it once every 30 days, and a small clock shows the days left.",
-        "It asks for your password.",
+        "It asks for your password. If the new name is refused, a notice says so and never takes your letters while you type.",
         "Your old name is kept for you for 30 days, and links to it still find you.",
         "Names use a-z, 0-9, _ and -, up to 32 characters."
       ],

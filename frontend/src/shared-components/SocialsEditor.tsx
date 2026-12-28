@@ -189,6 +189,7 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
     setBusy(true);
     try {
       const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
+      setNotice('');
       onSaved(kept);
       if (latest.current === sent) onDone();
       else setSaved(sent);

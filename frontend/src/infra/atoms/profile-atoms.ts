@@ -44,6 +44,8 @@ const loadedBioAtom = atom('');
 export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
 let generation = 0;
 let saves = 0;
+let bioAsks = 0;
+let bioAnswered = 0;
 const profileAgain = askAgain(
   () => void loadMyProfile(),
   () => !!store.get(meAtom) && viewerSure()
@@ -111,19 +113,25 @@ export async function saveMyBio(): Promise<void> {
     store.set(profileBioStatusAtom, 'pick a name first');
     return;
   }
-  store.set(profileBioStatusAtom, '');
   const typed = store.get(profileBioAtom);
   const same = sameAccount();
+  const ask = ++bioAsks;
+  const says = (status: string) => {
+    if (!same() || ask < bioAnswered) return;
+    bioAnswered = ask;
+    store.set(profileBioStatusAtom, status);
+  };
   try {
     const saved = await api.saveBio(name, typed.trim());
     saves += 1;
+    says('');
     patchMyCard(name, { bio: saved.bio });
     if (same() && store.get(profileForAtom) === name) {
       store.set(loadedBioAtom, saved.bio);
       if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
     }
   } catch (err) {
-    if (same()) store.set(profileBioStatusAtom, `not saved: ${messageOf(err)}`);
+    says(`not saved: ${messageOf(err)}`);
   }
 }
 

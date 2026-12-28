@@ -93,6 +93,44 @@ test('a status text that was not saved stays for the same person', async () => {
   assert.deepEqual([store.get(meAtom), status(), store.get(profile.profileBioDirtyAtom)], ['anna', 'typed by ann', true])
 })
 
+for (const [name, answers, last] of [
+  ['refused after a newer one was saved says nothing', [[1, true], [0, false]], false],
+  ['saved after a newer one was refused leaves the notice', [[1, false], [0, true]], true],
+  ['refused leaves the notice until the next one is saved', [[0, false], [1, true]], false],
+  ['refused twice keeps the notice', [[0, false], [1, false]], true]
+] as [string, [number, boolean][], boolean][])
+  test(`a save of the status text ${name}`, async () => {
+    profiles()
+    await become(null)
+    await become('ann')
+    const land: ((works: boolean) => void)[] = []
+    const inner = globalThis.fetch
+    globalThis.fetch = (async (path: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return inner(path, init)
+      const { bio } = JSON.parse(String(init.body)) as { bio: string }
+      const works = await new Promise<boolean>((done) => land.push(done))
+      return works ? says(200, { name: 'ann', bio }) : says(400, { error: 'broke' })
+    }) as typeof fetch
+    try {
+      const told = () => notes()[0] !== ''
+      const seen: boolean[] = []
+      store.set(profile.profileBioAtom, 'one day')
+      const sent = [profile.saveMyBio()]
+      await settle()
+      store.set(profile.profileBioAtom, 'one day we go')
+      sent.push(profile.saveMyBio())
+      await settle()
+      for (const [at, works] of answers) {
+        land[at]?.(works)
+        await sent[at]
+        seen.push(told())
+      }
+      assert.deepEqual([status(), land.length, seen], ['one day we go', 2, [!answers[0]?.[1], last]])
+    } finally {
+      globalThis.fetch = inner
+    }
+  })
+
 for (const works of [true, false])
   test(`a status text and a picture ${works ? 'saved' : 'refused'} late leave the next account as it is`, async () => {
     profiles()

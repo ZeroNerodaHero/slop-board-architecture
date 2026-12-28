@@ -93,6 +93,32 @@ const openSettings = async ({ tab }) => {
   await tab.locator('#sec-new').waitFor();
   await wait(500);
 };
+const openProfile = async (at) => {
+  const { tab, press, phone } = at;
+  if (await tab.locator('#profile-bio').count()) return;
+  if (phone) {
+    await press('#user-drawer-open');
+    await wait(600);
+    await press('#settings');
+    await wait(500);
+  } else {
+    await tab.keyboard.press('Tab');
+    await tab.locator('#you').focus();
+    await wait(300);
+    await tab.locator('#settings').first().focus();
+    await tab.keyboard.press('Enter');
+  }
+  if (!(await tab.locator('#profile-bio').count())) await press('#tab-profile');
+  await tab.locator('#profile-bio:not([disabled])').waitFor();
+  await wait(500);
+};
+const openLinks = async (at) => {
+  await openProfile(at);
+  if (await at.tab.locator('#socials-url-0').count()) return;
+  await at.press('#socials-edit');
+  await at.press('#socials-add-github');
+  await at.tab.locator('#socials-url-0').waitFor();
+};
 const withHeading = async (at) => {
   const { blocks } = at.api.draft;
   blocks.push({ ...blocks[0], id: 'held9', kind: 'heading', title: 'my page', md: '', row: 11 });
@@ -113,7 +139,11 @@ const FIELDS = {
   chat: { sel: CHAT, open: openChat },
   text: { sel: '#about-modal-ink-held1-md', open: openBlock('held1') },
   title: { sel: '#about-modal-ink-held9-title', first: withHeading, open: openBlock('held9') },
-  link: { sel: '#about-set-href', open: openBlock('held1') }
+  link: { sel: '#about-set-href', open: openBlock('held1') },
+  bio: { sel: '#profile-bio', open: openProfile },
+  name: { sel: '#profile-new-name', open: openProfile },
+  url: { sel: '#socials-url-0', open: openLinks },
+  password: { sel: '#profile-rename-password', open: async () => undefined }
 };
 const json = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
 const DOWN = { error: 'down for a moment' };
@@ -122,14 +152,25 @@ const FULL = { error: 'this channel is full' };
 const refused = async ({ tab }, url, method = 'PUT', body = DOWN) => {
   let let_;
   let asked = false;
+  const got = [];
   const held = new Promise((done) => (let_ = done));
   await tab.route(url, async (route) => {
     if (route.request().method() !== method) return route.fallback();
     asked = true;
+    got.push(route.request());
     await held;
     await (body ? json(route, body, body === DOWN ? 503 : 403) : route.abort().catch(() => undefined));
   });
-  return { let_, out: () => until(() => asked, 'the press is out') };
+  return { let_, got, out: () => until(() => asked, 'the press is out') };
+};
+const startsBio = async (at, answer) => {
+  const { let_, out, got } = await refused(at, '**/api/users/ann', 'PUT', answer);
+  at.bios = got;
+  await openProfile(at);
+  await at.press('#profile-bio');
+  await at.tab.keyboard.type('one day', DELAY);
+  await out();
+  return let_;
 };
 const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const SHIELD = { enabled: { keys: true, dms: true, media: false, groups: false, unfurl: false, passkeys: true, link: true, optin: true }, allowed: true, rp_id: 'localhost', moderation_keys: [], limits: {} };
@@ -269,6 +310,20 @@ const LANDS = {
       return let_;
     }
   },
+  bio: { id: 'profile-bio-status-dialog', lands: (at) => startsBio(at) },
+  cut: { id: 'profile-bio-status-dialog', lands: (at) => startsBio(at, null) },
+  bioLeft: {
+    id: 'profile-bio-status-dialog',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/users/ann');
+      await openProfile(at);
+      await at.press('#profile-bio');
+      await at.tab.keyboard.type('one day', DELAY);
+      await at.tab.locator('label:has(#presence-online) input').focus();
+      await out();
+      return let_;
+    }
+  },
   unlock: {
     id: 'shield-unlock-sheet',
     lands: async (at) => {
@@ -282,6 +337,85 @@ const LANDS = {
       });
       await at.reload();
       await openChat(at);
+      return let_;
+    }
+  },
+  presence: {
+    id: 'presence-note-dialog',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/users/ann/presence');
+      await openProfile(at);
+      await at.press('label:has(#presence-dnd)');
+      await out();
+      return let_;
+    }
+  },
+  elsewhere: {
+    id: 'presence-note-dialog',
+    lands: async (at) => {
+      const let_ = await LANDS.status.lands(at);
+      await openProfile(at);
+      return let_;
+    }
+  },
+  rename: {
+    id: 'profile-rename-status-dialog',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/name', 'POST');
+      await at.tab.route('**/api/me', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...at.api.who, renamed_at: null, has_password: false, held: [], oauth_verified: true }) }));
+      await at.reload();
+      await at.tab.locator('#about-edit:not([disabled])').waitFor();
+      await wait(700);
+      await openProfile(at);
+      await at.press('#profile-new-name');
+      await at.tab.keyboard.press('ControlOrMeta+a');
+      await at.tab.keyboard.type('annie');
+      await at.press('#profile-rename');
+      await out();
+      return let_;
+    }
+  },
+  confirm: {
+    id: 'profile-rename-confirm-error-dialog',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/name', 'POST');
+      await openProfile(at);
+      await at.press('#profile-new-name');
+      await at.tab.keyboard.press('ControlOrMeta+a');
+      await at.tab.keyboard.type('annie');
+      await at.press('#profile-rename');
+      await at.press('#profile-rename-password');
+      await at.tab.keyboard.type('made up words');
+      await at.press('#profile-rename-confirm-yes');
+      await out();
+      return let_;
+    }
+  },
+  avatar: {
+    id: 'profile-avatar-status-dialog',
+    lands: async (at) => {
+      await at.tab.route('**/api/users/ann/avatar/use', (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', body: '{"avatar":5,"custom_avatar":5}' }) : route.fallback()));
+      const { let_, out } = await refused(at, '**/api/users/ann/avatar/use');
+      await openProfile(at);
+      await at.press('#profile-avatar-open');
+      await at.press('label:has(#avatar-dialog-generated)');
+      await at.press('#avatar-dialog-save');
+      await out();
+      await at.tab.locator('#avatar-dialog-cancel:not([disabled])').waitFor();
+      await at.press('#avatar-dialog-cancel');
+      await at.tab.locator('#avatar-dialog').waitFor({ state: 'detached' });
+      return let_;
+    }
+  },
+  links: {
+    id: 'socials-status-dialog',
+    lands: async (at) => {
+      const { let_, out } = await refused(at, '**/api/users/ann/socials');
+      await openLinks(at);
+      await at.press('#socials-url-0');
+      await at.tab.keyboard.type('github.com/ann');
+      await at.press('#socials-save');
+      await out();
       return let_;
     }
   }
@@ -463,6 +597,95 @@ const passwordSent = async (at) => {
   await tab.keyboard.press('Enter');
   await tab.locator('#sec-status-dialog').waitFor({ state: 'detached', timeout: 3000 });
 };
+const count = ({ tab }, id) => tab.locator(`#${id}`).count();
+const wholeBio = async (at) => {
+  const { id, lands } = LANDS.bio;
+  const { tab } = at;
+  const land = await lands(at);
+  await tab.evaluate((one) => {
+    window.came = 0;
+    let up = false;
+    new MutationObserver(() => {
+      const now = document.getElementById(one) !== null;
+      if (now && !up) window.came += 1;
+      up = now;
+    }).observe(document, { childList: true, subtree: true });
+  }, id);
+  const came = () => tab.evaluate(() => window.came);
+  const sends = (words) => until(() => at.bios.at(-1).postDataJSON().bio === words, 'the bio is sent whole');
+  let words = 'one day';
+  const type = async (more) => {
+    await tab.keyboard.type(more, DELAY);
+    words += more;
+  };
+  await type(' we');
+  land();
+  await type(' all go to the sea');
+  await sends(words);
+  await wait(500);
+  same([await valueOf(at, '#profile-bio'), await count(at, id), await came(), `#${await focus(at)}`], [words, 1, 1, '#profile-bio'], 'the bio, the notice, how often it came and the cursor');
+  await at.press(`#${id}-ok`);
+  await tab.locator(`#${id}`).waitFor({ state: 'detached' });
+  for (const more of [' at ten', ' or so']) {
+    await type(more);
+    await sends(words);
+    await wait(500);
+    same([await valueOf(at, '#profile-bio'), await count(at, id), await came()], [words, 0, 1], 'the bio, the notice and how often it came after ok');
+  }
+  const saves = (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const sent = route.request().postDataJSON();
+    at.bios.push(route.request());
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'ann', bio: sent.bio }) });
+  };
+  await tab.route('**/api/users/ann', saves);
+  await type(' and swim');
+  await sends(words);
+  await wait(500);
+  same([await valueOf(at, '#profile-bio'), await count(at, id)], [words, 0], 'the bio and the notice once it is saved');
+  await tab.unroute('**/api/users/ann', saves);
+  await type(' again');
+  await tab.locator(`#${id}`).waitFor();
+  same([await valueOf(at, '#profile-bio'), await came()], [words, 2], 'the bio and how often it came when the line is bad again');
+};
+const savedLinks = async (at) => {
+  const up = await typesIn('url', 'links', async ({ tab }, land) => {
+    await tab.keyboard.press('ArrowRight');
+    await tab.keyboard.type('/', DELAY);
+    setTimeout(land, 130);
+    await tab.keyboard.type('sea', DELAY);
+  })(at);
+  const { tab } = at;
+  await up.notice.waitFor();
+  let go;
+  const held = new Promise((done) => (go = done));
+  let sent = null;
+  await tab.route('**/api/users/ann/socials', async (route) => {
+    sent = route.request().postDataJSON();
+    await held;
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ name: 'ann', socials: sent }) });
+  });
+  await tab.keyboard.press('ControlOrMeta+s');
+  await until(() => sent, 'the links are sent again');
+  await tab.keyboard.type('s', DELAY);
+  same(await up.notice.count(), 1, 'the notice before the answer');
+  go();
+  await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+  same([sent.links[0].url, await valueOf(at, up.sel), `#${await focus(at)}`], ['https://github.com/ann/sea', 'github.com/ann/seas', up.sel], 'the saved link, the field and the cursor');
+};
+const closesFirst = async (at) => {
+  const up = await typesIn('bio', 'bio', wholeLine)(at);
+  const { tab, phone } = at;
+  await stays(at, up);
+  await wait(600);
+  const leave = () => (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await leave();
+  await up.notice.waitFor({ state: 'detached', timeout: 3000 });
+  await wait(700);
+  same([await count(at, 'user-modal'), await valueOf(at, up.sel), `#${await focus(at)}`], [1, LINE, up.sel], 'settings, the bio and the cursor');
+  await leave();
+  await tab.locator('#profile-bio').waitFor({ state: 'detached', timeout: 3000 });
+};
 
 const CASES = {
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
@@ -526,6 +749,32 @@ const CASES = {
   'computer only: typing in the friends search, settings cannot load': typing('search', 'offline'),
   'computer only: typing in the friends search, a call does not start': typing('search', 'call'),
   'computer only: a password sent by enter is refused': passwordSent,
+  'typing in the bio, the bio is not saved': typing('bio', 'bio'),
+  'typing in the bio, the connection is cut while it saves': typing('bio', 'cut'),
+  'typing in the name, the bio is not saved': typing('name', 'bio'),
+  'typing in a link of the links, the bio is not saved': typing('url', 'bio'),
+  'typing in the bio, a refused presence': typing('bio', 'presence'),
+  'typing in the name, a refused presence': typing('name', 'presence'),
+  'typing in a link of the links, a refused presence': typing('url', 'presence'),
+  'typing in the bio, a status refused that was picked on the profile': typing('bio', 'elsewhere'),
+  'typing in the bio, a refused rename': typing('bio', 'rename'),
+  'typing in the name, a refused rename': typing('name', 'rename'),
+  'typing in a link of the links, a refused rename': typing('url', 'rename'),
+  'typing in the password of a rename, a refused rename': typing('password', 'confirm'),
+  'typing in the bio, a refused picture': typing('bio', 'avatar'),
+  'typing in the name, a refused picture': typing('name', 'avatar'),
+  'typing in a link of the links, a refused picture': typing('url', 'avatar'),
+  'typing in the bio, refused links': typing('bio', 'links'),
+  'typing in the name, refused links': typing('name', 'links'),
+  'typing in a link of the links, refused links': typing('url', 'links'),
+  'nobody types, a refused presence': atRest('presence'),
+  'nobody types, a refused rename': atRest('rename'),
+  'nobody types, a refused picture': atRest('avatar'),
+  'nobody types, refused links': atRest('links'),
+  'nobody types, the bio is not saved': atRest('bioLeft'),
+  'the bio on a bad line: every word is sent, one notice until a save goes through': wholeBio,
+  'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,
+  'one escape or back closes the notice over settings, the next one settings': closesFirst,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'phone only: back while typing closes only the notice': async (at) => {
