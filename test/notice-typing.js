@@ -1012,9 +1012,8 @@ const reopened = (what) => async (at) => {
   await wait(500);
   same(await notices(at), [], 'the notices once settings is opened again');
 };
-const toldAfterLogout = (what) => async (at) => {
+const logsOut = async (at) => {
   const { tab, api } = at;
-  const land = await LANDS[`${what}Left`].lands(at);
   await tab.route('**/api/logout', (route) => {
     api.who = { id: null, name: null };
     return route.fulfill({ status: 204 });
@@ -1028,6 +1027,10 @@ const toldAfterLogout = (what) => async (at) => {
   await at.press('#logout');
   await until(() => api.who.name === null, 'the log out');
   await tab.locator('#logout').waitFor({ state: 'detached' });
+};
+const toldAfterLogout = (what) => async (at) => {
+  const land = await LANDS[`${what}Left`].lands(at);
+  await logsOut(at);
   land();
   await wait(1500);
   same(await notices(at), [], 'the notices once ann is gone');
@@ -1047,7 +1050,7 @@ const ENDS = {
   }
 };
 const takes = ({ route, sent }) => json(route, { status: sent.status, presence: sent.status === 'invisible' ? 'offline' : sent.status }, 200);
-const twoPicks = (closed, order, tellings, keeps) => async (at) => {
+const twoPicks = (closed, ends, tellings, keeps) => async (at) => {
   const { tab } = at;
   const saves = await heldSaves(at, '**/api/users/ann/presence');
   await tab.evaluate((ms) => {
@@ -1060,14 +1063,17 @@ const twoPicks = (closed, order, tellings, keeps) => async (at) => {
     await openProfile(at);
     const picks = CHOICES.filter((choice) => choice !== kept);
     saves.length = 0;
-    for (const [n, choice] of picks.entries()) {
-      await tab.evaluate((short) => (window.shortLimit = short), why === 'no answer' && order.some(([pick, saved]) => pick === n && !saved));
-      await at.press(`label:has(#presence-${choice})`);
-    }
-    await until(() => saves.length === 2, 'both picks are out');
+    const shorten = (saved) => tab.evaluate((short) => (window.shortLimit = short), why === 'no answer' && !saved);
+    await shorten(ends[0]);
+    await at.press(`label:has(#presence-${picks[0]})`);
+    await until(() => saves.length === 1, 'the first pick is out');
+    await shorten(ends[1]);
+    await at.press(`label:has(#presence-${picks[1]})`);
     if (closed) await shutsSettings(at);
     const told = [];
-    for (const [n, saved] of order) {
+    for (const [n, saved] of ends.entries()) {
+      await until(() => saves.length > n, `pick ${n + 1} is out`);
+      same(saves.length, n + 1, 'the saves that were sent');
       await (saved ? takes : refuses)(saves[n]);
       await wait(500);
       for (const [title, message] of await notices(at)) {
@@ -1082,6 +1088,66 @@ const twoPicks = (closed, order, tellings, keeps) => async (at) => {
     const shown = await tab.locator('input[name=presence]:checked').getAttribute('id');
     same([told, shown, await notices(at)], [Array.from({ length: tellings }, () => [closed ? 'presence not saved' : 'not saved', why]), `presence-${kept}`, []], `refused by ${why}: what is told, the choice and the notices left`);
   }
+};
+const presenceServer = async ({ tab }, phase) => {
+  const server = { kept: 'online', sent: [], first: null };
+  const first = new Promise((done) => (server.first = done));
+  await tab.route('**/api/users/ann/presence', async (route) => {
+    const { status } = route.request().postDataJSON();
+    const older = server.sent.push(status) === 1;
+    if (older && phase === 'before') await first;
+    server.kept = status;
+    if (older && phase === 'after') await first;
+    return takes({ route, sent: { status } });
+  });
+  return server;
+};
+const STATUS = '#profile-picture';
+const picksStatus = async (at, where, choice) => {
+  if (where === 'settings') {
+    await openProfile(at);
+    return at.press(`label:has(#presence-${choice})`);
+  }
+  if (await count(at, 'user-modal')) await shutsSettings(at);
+  await at.press(STATUS);
+  return at.press(`#profile-status-${choice}`);
+};
+const markedStatus = async (at) => {
+  const { tab } = at;
+  const settings = await count(at, 'user-modal');
+  if (settings) return (await tab.locator('input[name=presence]:checked').getAttribute('id')).replace('presence-', '');
+  await at.press(STATUS);
+  const marked = (await tab.locator('[id^=profile-status-][aria-checked=true]').getAttribute('id')).replace('profile-status-', '');
+  await tab.keyboard.press('Escape');
+  await tab.locator('#profile-status-dnd').waitFor({ state: 'detached' });
+  await wait(550);
+  return marked;
+};
+const lastPickStays = (phase, ...picks) => async (at) => {
+  const server = await presenceServer(at, phase);
+  for (const [where, choice] of picks) {
+    await picksStatus(at, where, choice);
+    await until(() => server.sent.length, 'the first pick is out');
+    await wait(300);
+  }
+  const last = picks.at(-1)[1];
+  same(await markedStatus(at), last, 'the choice marked before the answers');
+  await at.shot(at.tab, 'waits');
+  server.first();
+  await wait(1200);
+  await at.shot(at.tab, 'answered');
+  same([server.kept, await markedStatus(at), await notices(at), server.sent], [last, last, [], [picks[0][1], last]], 'the server, the choice, the notices and what was sent');
+};
+const waitingPickLeft = async (at) => {
+  const server = await presenceServer(at, 'before');
+  await picksStatus(at, 'settings', 'dnd');
+  await until(() => server.sent.length, 'the first pick is out');
+  await picksStatus(at, 'settings', 'invisible');
+  await shutsSettings(at);
+  await logsOut(at);
+  server.first();
+  await wait(1500);
+  same([server.sent, await notices(at)], [['dnd'], []], 'what was sent and the notices once ann is gone');
 };
 const TWICE = {
   links: {
@@ -1795,14 +1861,19 @@ const CASES = {
   'settings closed and logged out before the answer, a refused picture: nobody is told': toldAfterLogout('avatar'),
   'computer only: settings closed before the answer, typing in the friends search, a refused presence': typing('search', 'presenceLeft'),
   'computer only: settings opened on another tab before the answer, typing a password, a refused rename': typing('window', 'renameLeft'),
-  'settings open, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(false, [[0, false], [1, true]], 0, 1),
-  'settings open, two quick picks of the presence, the second saved, then the first refused: nobody is told': twoPicks(false, [[1, true], [0, false]], 0, 1),
-  'settings open, two quick picks of the presence, both refused: told once': twoPicks(false, [[0, false], [1, false]], 1, -1),
-  'settings open, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(false, [[0, true], [1, false]], 1, 0),
-  'settings closed, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(true, [[0, false], [1, true]], 0, 1),
-  'settings closed, two quick picks of the presence, the second saved, then the first refused: nobody is told': twoPicks(true, [[1, true], [0, false]], 0, 1),
-  'settings closed, two quick picks of the presence, both refused: told once': twoPicks(true, [[0, false], [1, false]], 1, -1),
-  'settings closed, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(true, [[0, true], [1, false]], 1, 0),
+  'settings open, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(false, [false, true], 0, 1),
+  'settings open, two quick picks of the presence, both refused: told once': twoPicks(false, [false, false], 1, -1),
+  'settings open, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(false, [true, false], 1, 0),
+  'settings closed, two quick picks of the presence, the first refused, then the second saved: nobody is told': twoPicks(true, [false, true], 0, 1),
+  'settings closed, two quick picks of the presence, both refused: told once': twoPicks(true, [false, false], 1, -1),
+  'settings closed, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(true, [true, false], 1, 0),
+  'two quick picks of the presence in settings, the first is stored late: the last one stays': lastPickStays('before', ['settings', 'dnd'], ['settings', 'invisible']),
+  'two quick picks of the presence in settings, the first is answered late: the last one stays': lastPickStays('after', ['settings', 'dnd'], ['settings', 'invisible']),
+  'three quick picks of the presence in settings, the first is stored late: the last one stays': lastPickStays('before', ['settings', 'dnd'], ['settings', 'online'], ['settings', 'invisible']),
+  'two quick picks of the presence on the profile, the first is stored late: the last one stays': lastPickStays('before', ['page', 'dnd'], ['page', 'invisible']),
+  'a pick of the presence on the profile, then one in settings, the first is answered late: the last one stays': lastPickStays('after', ['page', 'dnd'], ['settings', 'invisible']),
+  'a pick of the presence in settings, then one on the profile, the first is stored late: the last one stays': lastPickStays('before', ['settings', 'dnd'], ['page', 'invisible']),
+  'two quick picks of the presence, logged out before the first answer: the waiting one is not sent': waitingPickLeft,
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
   'settings closed and opened again before the answer, saved links: they show at once': linksKept,

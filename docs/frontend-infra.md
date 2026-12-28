@@ -320,7 +320,10 @@ itself refused, by the account that asked, moves its note. A status picked on th
 here once the person has left it. While the profile part of settings is up (`settingsTells`) the page leaves it to settings,
 so the two never tell the same refusal. `startSave` counts the saves of each kind: only a refusal of the newest one is told
 (`refused`), an older one says nothing and moves nothing, and a notice that is up goes when a later save goes through
-(`saved`), on the profile page too (`standingAtom`). The bio needs none of this, its saves go out one after another. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
+(`saved`), on the profile page too (`standingAtom`). The bio needs none of this, its saves go out one after another. The presence goes out one save at a time too (`setPresenceChoice`):
+a pick made meanwhile waits for the answer, so the last pick wins on the server, and one that a newer pick has passed is never sent.
+Until the last pick is answered it stays marked, also when the socket tells an older one (`identifiedAs`). A waiting pick is dropped
+when the account is left. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
 may work that long on one. An uploaded picture keeps the limits of `upload-limit.ts`.
 
 ## `atoms/socials-atoms.ts`

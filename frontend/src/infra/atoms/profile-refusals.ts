@@ -13,10 +13,12 @@ const newest: Partial<Record<ProfileSave, number>> = {};
 
 let tabsUp = 0;
 
-export function startSave(save: ProfileSave): { saved: () => void; refused: () => boolean } {
+export function startSave(save: ProfileSave): { isNewest: () => boolean; saved: () => void; refused: () => boolean } {
   const mine = (newest[save] ?? 0) + 1;
   newest[save] = mine;
+  const isNewest = () => newest[save] === mine;
   return {
+    isNewest,
     saved() {
       const { [save]: refused = 0, ...rest } = store.get(standingAtom);
       if (mine < refused) return;
@@ -24,7 +26,7 @@ export function startSave(save: ProfileSave): { saved: () => void; refused: () =
       closeLate(save);
     },
     refused() {
-      if (newest[save] !== mine) return false;
+      if (!isNewest()) return false;
       store.set(standingAtom, { ...store.get(standingAtom), [save]: mine });
       closeLate(save);
       return true;

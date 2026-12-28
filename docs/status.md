@@ -202,7 +202,7 @@ a column of `users` in `api/migrations/0001-baseline.sql`, which the api applies
 ### atoms and modules
 
 - `src/infra/events.ts`: `startEvents()`, `reconnectEvents()`, `watchPresence(name)`, `unwatchPresence(name)`, the dispatch of server frames, `eventsPhaseAtom` (`off | connecting | open | closed`), all over `/rt`.
-- `src/infra/atoms/presence-atoms.ts`: `Presence = 'offline' | 'online' | 'dnd'` (`frames.ts`), `PresenceChoice = 'online' | 'dnd' | 'invisible'`; `myPresenceAtom`, `presenceChoiceAtom`, `setPresenceChoice()` (the `PUT`; the answer arrives as `me`), a private `Map<name, Presence>` atom with a memoised `presenceOfAtom(name)` (not an atom per name: the count is not fixed). the user panel's square reads `myPresenceAtom`.
+- `src/infra/atoms/presence-atoms.ts`: `Presence = 'offline' | 'online' | 'dnd'` (`frames.ts`), `PresenceChoice = 'online' | 'dnd' | 'invisible'`; `myPresenceAtom`, `presenceChoiceAtom`, `setPresenceChoice()` (the `PUT`, one at a time, the newest pick waits for the answer; `me` brings it too, but never moves the mark while a pick is on its way), a private `Map<name, Presence>` atom with a memoised `presenceOfAtom(name)` (not an atom per name: the count is not fixed). the user panel's square reads `myPresenceAtom`.
 - `settings-atoms.ts`: `settings.inspector`, the `atomWithStorage` + validating read (`=== true`) + setter shape, no `store.sub` (no side effect).
 
 ### where it shows
