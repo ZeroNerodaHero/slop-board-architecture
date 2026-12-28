@@ -621,6 +621,45 @@ const backCases = () => ({
   )
 });
 
+const steady = async (at) => {
+  const { page } = at;
+  await at.turn();
+  await at.settled();
+  await at.opened('hhhhhhhhhh1');
+  const look = async (height, frames) => {
+    await page.setViewportSize({ width: 390, height });
+    await wait(60);
+    return page.evaluate(async (count) => {
+      const face = document.querySelector('#about-modal-block');
+      const list = face.parentElement.parentElement;
+      const seen = [];
+      for (let i = 0; i < count; i += 1) {
+        await new Promise(requestAnimationFrame);
+        seen.push(face.getBoundingClientRect().width);
+      }
+      return { width: seen.at(-1), changes: seen.filter((w, i) => i > 0 && w !== seen[i - 1]).length, bar: list.offsetWidth - list.clientWidth };
+    }, frames);
+  };
+  let [low, high] = [300, 1200];
+  const roomy = await look(high, 3);
+  expect((await look(low, 3)).bar > 0 && roomy.bar === 0, 'the window has no height where its scrollbar comes');
+  while (high - low > 1) {
+    const middle = (low + high) >> 1;
+    const { bar, changes } = await look(middle, 3);
+    if (bar || changes) low = middle;
+    else high = middle;
+  }
+  const heights = Array.from({ length: 17 }, (_, i) => high - 8 + i);
+  const shaken = [];
+  let last;
+  for (const height of [...heights, ...heights.toReversed(), ...heights]) {
+    last = await look(height, 12);
+    if (last.changes) shaken.push(`${last.changes} in 12 frames at ${height}`);
+  }
+  expect(shaken.length === 0, `the preview changes its size: ${shaken.join(', ')}`);
+  expect(last.width === roomy.width, `the preview stays ${last.width} wide where ${roomy.width} fits`);
+};
+
 const CASES = {
   'letters: turn and back': { run: letters },
   'letters: turn and back, twice fast': {
@@ -896,6 +935,7 @@ const CASES = {
   ...Object.fromEntries([[700, 450], [450], [450, 1280]].map((widths) => [`focus: nothing has it, a window made ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: leftAlone(widths) }])),
   ...Object.fromEntries([[1280, 700, 450], [1280, 450], [1280, 450, 1280], [450, 1280]].map((widths) => [`held: a delete key in the friends search, a window of ${widths.join(', then ')} px`, { desktop: true, blocks: COLUMN, run: heldKey(...widths) }])),
   ...backCases(),
+  'steady: a heading in a window as high as its scrollbar needs': { desktop: true, narrow: 390, blocks: [{ ...block('hhhhhhhhhh1', 1, '', 'heading'), w: 16, h: 4, title: 'my page', sub: 'made up' }], run: steady },
   'held: cells drawn for a new block': {
     desktop: true,
     run: async (at) => {
