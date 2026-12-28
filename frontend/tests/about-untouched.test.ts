@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { after, afterEach, beforeEach, test } from 'node:test';
+import { after, afterEach, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
@@ -10,6 +10,7 @@ import type { AboutBlock } from '../src/infra/about-blocks.ts';
 import { gapFor } from '../src/infra/about-blocks.ts';
 import type { CellHandlers } from '../src/shared-components/about/EditorCell.tsx';
 import type { DeskWatch } from '../src/infra/about-desk.ts';
+import { pass, startClock } from './clock.ts';
 
 const BAR = 'import { createElement } from "react"; const bar = ({ editing, pending, onEdit, startRef, endRef, noteRef }) => { Object.assign(globalThis.seen, { edit: onEdit, pending }); return editing ? [createElement("div", { key: 1, ref: startRef }), createElement("div", { key: 2, ref: endRef }), createElement("div", { key: 3, ref: noteRef })] : null };';
 const STUBS: Record<string, string> = {
@@ -46,6 +47,10 @@ registerHooks({
   }
 });
 await import('./alias.ts');
+
+const START = Date.now();
+startClock();
+mock.method(performance, 'now', () => Date.now() - START + 1_000);
 
 type Button = { disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 const nothing = () => undefined;
@@ -202,7 +207,7 @@ const settle = async () => {
   for (let i = 0; i < 40; i++) await new Promise((done) => setImmediate(done));
 };
 const until = async (ready: () => boolean, what: string) => {
-  for (const end = Date.now() + 10_000; !ready() && Date.now() < end; ) await new Promise((done) => setImmediate(done));
+  for (let waited = 0; !ready() && waited < 1_000; waited++) await pass(10);
   assert.ok(ready(), `never: ${what}`);
 };
 const shown = (phone: boolean) => {
@@ -219,7 +224,7 @@ const opened = async (phone: boolean) => {
   await until(() => seen.button !== null, 'the editor opens');
   await settle();
 };
-const rested = () => new Promise((done) => setTimeout(done, SAVE_WAIT_MS + 200));
+const rested = () => pass(SAVE_WAIT_MS + 200);
 const kept = () => [...disk.keys()].filter((key) => key.startsWith('about-kept:id-ann'));
 const heights = () => desk.latest.current.map((b) => b.h).join();
 const cleanups: (() => void)[] = [];
@@ -241,7 +246,10 @@ afterEach(async () => {
   cleanups.splice(0).forEach((run) => run());
   await settle();
 });
-after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+after(() => {
+  mock.timers.reset();
+  setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref();
+});
 
 for (const [where, phone] of [
   ['a computer', false],
@@ -455,7 +463,7 @@ test('only the last pages of other people are held, and yours stays', async () =
   await readPage('ann');
   for (let i = 0; i <= OTHERS_MAX + 2; i++) {
     await readPage(`p${i}`);
-    await new Promise((done) => setTimeout(done, 2));
+    await pass(2);
   }
   assert.ok(heldPage('ann'));
   assert.equal(heldPage('p0'), null);

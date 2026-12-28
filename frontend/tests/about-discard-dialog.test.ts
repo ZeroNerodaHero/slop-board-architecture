@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { after, afterEach, beforeEach, test } from 'node:test';
+import { after, afterEach, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
 import type { AboutBlock } from '../src/infra/about-blocks.ts';
+import { pass, startClock } from './clock.ts';
 
 const STUBS: Record<string, string> = {
   'about/AboutGrid.tsx': 'export const PHONE_AT = 560; export const useWidth = () => 800; export const GridFrame = () => null; export const cellStyle = () => ({});',
@@ -35,6 +36,10 @@ registerHooks({
   }
 });
 await import('./alias.ts');
+
+const START = Date.now();
+startClock();
+mock.method(performance, 'now', () => Date.now() - START + 1_000);
 
 const nothing = () => undefined;
 class Watcher {
@@ -294,7 +299,7 @@ const typed = async () => {
   flushSync(() => root.render(createElement(AboutEditor, { name: 'ann', desk, meta: doc('old'), onClose: () => void (closed += 1) })));
   quit = () => flushSync(() => root.unmount());
   desk.edit(doc('mine').blocks, 16, true);
-  await new Promise((done) => setTimeout(done, 5));
+  await pass(5);
   await settle();
   assert.deepEqual(saves, ['mine']);
 };
@@ -334,7 +339,10 @@ afterEach(async () => {
   desk?.finish();
   while (asks.length) await answerAll();
 });
-after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref());
+after(() => {
+  mock.timers.reset();
+  setTimeout(() => process.exit(process.exitCode ?? 0), 100).unref();
+});
 
 test('a refused publish says it was not published', async () => {
   await typed();
@@ -348,7 +356,7 @@ const WHOLE = 'too long: visitors see part of it';
 const spoken = () => at('about-draft')!.attrs.get('aria-label') ?? at('about-draft')!.textContent;
 const retyped = async (md: string) => {
   desk.edit(doc(md).blocks, 16, true);
-  await new Promise((done) => setTimeout(done, 5));
+  await pass(5);
   await settle();
   assert.equal(saves.at(-1), md);
 };
@@ -487,7 +495,7 @@ test('a draft of another device that comes at a discard is shown, and the later 
   await until(() => !isOpen(), 'the discard dialog closed');
   assert.deepEqual([words(), desk.past.at(-1)?.blocks[0]?.md, desk.unsaved, desk.changed], ['theirs', 'later', false, true]);
   assert.match(at('about-newer-draft')!.textContent, /undo brings yours back/);
-  await new Promise((done) => setTimeout(done, 800));
+  await pass(800);
   await settle();
   assert.deepEqual([saves, publishes()], [[], []]);
   assert.equal(desk.step('undo')?.blocks[0]?.md, 'later');
@@ -594,7 +602,7 @@ test('discard looks busy only when the answer takes long, and keep still works',
   await discarding();
   const yes = at(`${DIALOG}-yes`)!;
   assert.deepEqual([yes.attrs.has('disabled'), yes.attrs.get('aria-busy')], [false, 'false'], 'discard flickers on a quick answer');
-  await new Promise((done) => setTimeout(done, 350));
+  await pass(350);
   await settle();
   assert.deepEqual([yes.attrs.has('disabled'), yes.attrs.get('aria-busy')], [true, 'true'], 'nothing shows that discard is working');
   assert.equal(yes.textContent, 'discard');
@@ -604,7 +612,7 @@ test('discard looks busy only when the answer takes long, and keep still works',
 
 test('a discard that worked for long and failed can be pressed again', async () => {
   await discarding();
-  await new Promise((done) => setTimeout(done, 350));
+  await pass(350);
   await asks[0]!.answer({ error: 'down' }, 500);
   await press(`${DIALOG}-error-dialog-ok`);
   assert.equal(page.activeElement?.id, `${DIALOG}-yes`, 'after ok a ring is drawn around the whole discard dialog');
@@ -630,7 +638,7 @@ const publishes = () => asks.filter((ask) => ask.what === 'publish');
 const until = async (check: () => boolean, what: string) => {
   for (let i = 0; i < 400; i++) {
     if (check()) return;
-    await new Promise((done) => setTimeout(done, 10));
+    await pass(10);
   }
   assert.fail(`never: ${what}`);
 };
@@ -669,7 +677,7 @@ for (const compact of [false, true]) {
     desk.edit(doc('later').blocks, 16, false);
     await free();
     await until(() => publishes().length > 0, 'the publish sent');
-    await new Promise((done) => setTimeout(done, 50));
+    await pass(50);
     assert.deepEqual([publishes().map((ask) => ask.sent), saves.at(-1)], [['on screen'], 'on screen']);
   });
 
@@ -702,7 +710,7 @@ test('a phone keeps not published under the bar while the page is too long and w
   refuse = false;
   await press('about-retry-save');
   await retyped('long');
-  await new Promise((done) => setTimeout(done, 1100));
+  await pass(1100);
   await press('about-done');
   assert.deepEqual([at('about-not-published'), at('about-too-long')?.textContent], [null, PART], 'the next press takes the words away');
 });
@@ -728,7 +736,7 @@ test('a phone: a press right after a failed save without a press on publish stil
   await until(() => !desk.unsaved && !desk.sending, 'the save landed');
   await settle();
   await press('about-done');
-  await new Promise((done) => setTimeout(done, 50));
+  await pass(50);
   assert.equal(publishes().length, 0);
 });
 
@@ -819,7 +827,7 @@ for (const [live, says] of [['pressed', 'draft'], ['old', LOST]] as const)
     await (await next('draft')).answer({ ...doc('later'), changed: true, version: lastSave });
     await (await next('page')).answer(doc(live));
     assert.deepEqual([spoken(), at('about-done')!.textContent, publishes().length], [says, 'publish', 0]);
-    await new Promise((done) => setTimeout(done, 1500));
+    await pass(1500);
     assert.equal(asks.length, 0, 'it asks no more once it knows');
   });
 
@@ -828,7 +836,7 @@ test('a publish answered with a refusal asks nothing and keeps the words', async
   await retyped('pressed');
   await press('about-done');
   await (await next('publish')).answer({ error: 'too many requests' }, 429);
-  await new Promise((done) => setTimeout(done, 1200));
+  await pass(1200);
   assert.deepEqual([spoken(), asks.length], ['not published: too many requests', 0]);
 });
 
@@ -1012,7 +1020,7 @@ test('a retry after a press on done that could not save only saves', async () =>
   refuse = false;
   await press('about-retry-save');
   await until(() => !desk.unsaved && !desk.sending, 'the retry saved');
-  await new Promise((done) => setTimeout(done, 50));
+  await pass(50);
   assert.deepEqual([publishes().length, closed, at('about-done')!.textContent, spoken()], [0, 0, 'publish', 'draft']);
 });
 
@@ -1049,7 +1057,7 @@ test('ok on the sheet of a failed publish takes its words away for good', async 
 
 const asksNoMore = async (what: string) => {
   asks = asks.filter((ask) => ask.what !== 'draft');
-  await new Promise((done) => setTimeout(done, 1500));
+  await pass(1500);
   assert.deepEqual(asks.filter((ask) => ask.what === 'draft'), [], what);
 };
 
@@ -1132,7 +1140,7 @@ test('a second press on publish in the same moment starts no second press', asyn
   await free();
   assert.equal(seen, 1);
   await until(() => publishes().length > 0, 'the publish sent');
-  await new Promise((done) => setTimeout(done, 50));
+  await pass(50);
   assert.equal(publishes().length, 1);
 });
 
