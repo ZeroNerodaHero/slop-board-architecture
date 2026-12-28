@@ -1428,6 +1428,8 @@ const seersPicked = ({ roles, was, opened }: ChannelDraft): string => seersWord(
 const alikeChannel = (a: ChannelDraft, b: ChannelDraft): boolean =>
   cleanName(a.name) === cleanName(b.name) && a.cooldown === b.cooldown && seersPicked(a) === seersPicked(b);
 
+const untouchedChannel = (now: ChannelDraft): boolean => !now.typed && now.cooldown === now.was.cooldown && !seersChanged(now);
+
 interface Tried {
   seers: string[];
   cooldown: number[];
@@ -1564,7 +1566,12 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
   const draftItem = draft === null ? undefined : channelOf(channels, draft);
-  if (draft && draftItem && draftItem.name !== draft.from) setDraft({ ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name });
+  if (draft && draftItem && draftItem.name !== draft.from)
+    setDraft(
+      untouchedChannel(draft) && saving?.draft.opening !== draft.opening
+        ? null
+        : { ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name }
+    );
   else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
   const textReorder = useReorder({
@@ -1631,8 +1638,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       if (kept) wantedOf.current.set(open.opening, edit(kept));
       setDraft((now) => (now && sameOpening(now, open) ? edit(now) : now));
     };
-    const untouched = (now: ChannelDraft) => !now.typed && now.cooldown === now.was.cooldown && !seersChanged(now);
-    const close = () => setDraft((now) => (now && (sameOpening(now, open) ? alikeChannel(now, open) : now.uid === open.uid && now.from === clean && untouched(now)) ? null : now));
+    const close = () => setDraft((now) => (now && (sameOpening(now, open) ? alikeChannel(now, open) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
       if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open)) return before.saved && !stay ? close() : undefined;

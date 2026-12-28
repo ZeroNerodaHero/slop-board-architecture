@@ -970,7 +970,15 @@ test('who sees a channel is asked for the channel that was opened, not for the o
   assert.deepEqual([propsAt('channel-name').value, lit('role-red')], ['solo', [true]])
 })
 
-test('an open channel stays the one that was opened when another one takes its name', async () => {
+test('an open channel nobody touched closes when somebody else renames it', async () => {
+  await openOne()
+  room = NAME_TAKEN()
+  heard({ what: 'channel_renamed', channel: 'one', name: 'solo', uid: 'one' })
+  await pass(300)
+  assert.equal(has('channel-name'), false)
+})
+
+test('an open channel with a choice made in it stays the one that was opened when another one takes its name', async () => {
   await openOne()
   await press('channel-role-red')
   room = NAME_TAKEN()
