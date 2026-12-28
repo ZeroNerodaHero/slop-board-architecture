@@ -56,8 +56,11 @@ async function open(browser, engine, phone, shot, { friends = false, read = fals
     const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id });
     if (friends && FRIENDS[p]) return json(FRIENDS[p]);
     if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
-    if (method === 'PUT' && /^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: req.postDataJSON().bio });
-    if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
+    if (method === 'PUT' && /^\/api\/users\/\w+$/.test(p)) {
+      api.bio = req.postDataJSON().bio;
+      return json({ name: NAME, bio: api.bio });
+    }
+    if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: api.bio ?? '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
     if (p.endsWith('/presets')) return json({ slots: [null, null, null] });
     const what = p.endsWith('/publish') ? 'publish' : method === 'PUT' && p.endsWith('/about-blocks') ? 'save' : null;
     if (what) {

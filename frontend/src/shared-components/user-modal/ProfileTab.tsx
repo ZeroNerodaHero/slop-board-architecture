@@ -41,6 +41,7 @@ import {
   keepMyBio,
   letGoOfMyBio,
   loadMyProfile,
+  lookAtMyBio,
   myAvatarVersionAtom,
   myBioWaits,
   openMyBio,
@@ -49,6 +50,7 @@ import {
   profileAvatarStatusAtom,
   profileBioAtom,
   profileBioStatusAtom,
+  profileBioWaitsAtom,
   profileForAtom,
   typeMyBio,
   whyNotEditAtom
@@ -331,6 +333,7 @@ const MAX_BIO_CHARS = 200;
 const COUNTER_FROM = 100;
 const SAVE_DELAY_MS = 800;
 const BUBBLE_LINE = 22;
+const BIO_LATE_MS = 10_000;
 
 function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
@@ -344,8 +347,37 @@ function putInOneLine(el: HTMLTextAreaElement) {
   el.setSelectionRange(caret, caret);
 }
 
+function BioOnItsWay() {
+  const [late, setLate] = useState(false);
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLate(true), BIO_LATE_MS);
+    return () => window.clearTimeout(timer);
+  }, [tries]);
+  if (!late) return <span aria-hidden className="absolute left-3.5 top-1/2 h-4 w-24 -translate-y-1/2 rounded-control bg-backgroundTertiary" />;
+  return (
+    <div className="absolute inset-0 flex items-center gap-2 pl-3.5 pr-2">
+      <span id="profile-bio-late" role="status" className="min-w-0 flex-1 truncate text-sm text-textSecondary">
+        could not load your status
+      </span>
+      <Button
+        id="profile-bio-retry"
+        size="sm"
+        onClick={() => {
+          setLate(false);
+          setTries((n) => n + 1);
+          void loadMyProfile();
+        }}
+      >
+        try again
+      </Button>
+    </div>
+  );
+}
+
 function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const waits = useAtomValue(profileBioWaitsAtom);
   const timer = useRef<number | undefined>(undefined);
   const used = chars(bio.trim());
   const left = MAX_BIO_CHARS - used;
@@ -363,6 +395,10 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
     watch.observe(box);
     return () => watch.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    if (waits && document.activeElement === area.current) area.current?.blur();
+  }, [waits]);
 
   function flush(left: boolean) {
     window.clearTimeout(timer.current);
@@ -397,7 +433,10 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
             putInOneLine(e.target);
             change(e.target.value);
           }}
-          onFocus={holdMyBio}
+          onFocus={() => {
+            holdMyBio();
+            lookAtMyBio();
+          }}
           onBlur={() => flush(true)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
@@ -407,11 +446,16 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           aria-label="status"
           placeholder="status"
           maxLength={MAX_BIO_CHARS}
-          disabled={!canEdit}
+          disabled={!canEdit || waits}
+          aria-busy={waits || undefined}
           autoComplete="off"
           aria-describedby="profile-bio-count"
-          className="block min-w-0 flex-1 resize-none overflow-y-auto bg-transparent p-0 text-base leading-[22px] text-textPrimary outline-none [scrollbar-gutter:stable] [scrollbar-width:thin] placeholder:text-textTertiary disabled:cursor-not-allowed max-md:text-[length:max(1rem,16px)]"
+          className={cn(
+            'block min-w-0 flex-1 resize-none overflow-y-auto bg-transparent p-0 text-base leading-[22px] text-textPrimary outline-none [scrollbar-gutter:stable] [scrollbar-width:thin] placeholder:text-textTertiary disabled:cursor-not-allowed max-md:text-[length:max(1rem,16px)]',
+            waits && 'placeholder:text-transparent'
+          )}
         />
+        {waits && <BioOnItsWay />}
         <span
           id="profile-bio-count"
           className={cn('mr-0.5 w-7 shrink-0 text-right text-xs tabular-nums text-textTertiary', left < 20 && 'text-decrease', used < COUNTER_FROM && 'invisible')}

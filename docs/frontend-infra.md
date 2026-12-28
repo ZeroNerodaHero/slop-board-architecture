@@ -304,7 +304,8 @@ One save of the status is out at a time: a save asked for meanwhile waits for th
 field holds, if that differs, so an older save never lands on a newer one, here or on the server. A save without an
 answer is given up after 20 seconds, so it does not hold the newest words back. The words last refused are kept: they are not sent again until they
 change, settings is opened again, or the person leaves with words the closed notice was not about (`keepMyBio`,
-`closeBioNotice`). After a lost answer the server may hold those words, so typing the old ones back writes them again.
+`closeBioNotice`). After a lost answer or a 5xx the server may hold those words (`bioLost`), so typing the old ones back writes them again. A read
+that brings such words brings the own save, not a change made elsewhere. A plain refusal says they were not stored.
 The server trims a status and makes one space of several. That answer never goes into the field while the cursor is in it
 (`holdMyBio`, `letGoOfMyBio`): `one `, a pause and `day` stay `one day`. The words last sent count as saved as well as the ones
 the server made of them, so a space alone starts no second save and no notice. The field shows what is saved once it is left;
@@ -312,6 +313,20 @@ another tab or window is not leaving.
 A status is one line: pasted or dropped line breaks become a space, several in a row one space. The field is written again for
 that, which puts the cursor at the end, so `putInOneLine` sets it back behind what was put in (`bioInOneLine` counts where that is).
 A rewritten field has no undo for the paste, in Chromium and in WebKit: undo leaves the words and the cursor as they are.
+The field shows the saved status and changes only by what the person types, so words nobody typed are never sent. The profile
+is read when settings opens and when the field is pressed (`lookAtMyBio`). When that read brings another status (`bioArrives`),
+because it was changed on another device or in another tab, an untouched field takes it, also under a resting cursor, which then
+stands at its end. Words typed and not saved yet stay, and the next save is theirs. Words typed and saved in the same visit
+stay while the cursor is in the field (`bioOutdated`); once it is left the newer status is there. A status typed over before
+the read has answered wins over the newer one. Until the first read has answered, for a page just loaded or another account,
+the field is shut (`profileBioWaitsAtom`) and shows a grey bar; after ten seconds it offers to try again, and the page also asks
+again by itself after a failure. A rename keeps the status in the field, since it is the same person's.
+Words that were refused and are still not saved wait in the field, so `openMyBio` tells the refusal again each time settings is
+opened. It does not send them: that could write over a status changed elsewhere without a press. Pressing into the field and
+leaving it sends them. Another settings tab and back tells nothing (`bioTellsAgain`). When the read finds on the server what the
+field holds, tidied the way `clean_bio` does it, the notice goes. No lost save counts any more then, unless the cursor is in the
+field: a read can be older than a save that answered 503, so old words typed back are still sent. A read asked for before a save was
+lost is thrown away and made again, like one older than a save that went through.
 
 ## `atoms/profile-refusals.ts`
 

@@ -8,6 +8,7 @@ import { refaceLines } from '@/infra/atoms/chat-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { startSave } from '@/infra/atoms/profile-refusals';
+import { userModalOpenAtom } from '@/infra/atoms/user-modal-atoms';
 import type { AvatarPick } from '@/infra/avatar-pick';
 import { onEvents, reconnectEvents } from '@/infra/events';
 import { lastWho, tellWho } from '@/infra/last-who';
@@ -50,7 +51,9 @@ export const profileBioDirtyAtom = atom((get) => {
   const { bio, sent } = get(loadedBioAtom);
   return words !== bio && words !== sent;
 });
+export const profileBioWaitsAtom = atom((get) => isValidName(get(myNameAtom)) && get(loadedBioAtom) === NO_BIO && !get(profileBioDirtyAtom));
 let generation = 0;
+let asking = 0;
 let saves = 0;
 
 const BIO_WAIT_MS = 20_000;
@@ -61,10 +64,14 @@ interface BioTurn {
 }
 let bioTurn: BioTurn | null = null;
 let bioRefused: string | null = null;
-let bioUnsure = false;
 let bioInHand = false;
+let bioTyped = false;
+let bioOutdated: string | null = null;
+const bioLost = new Set<string>();
 let bioShown = '';
 let bioTold: { why: string; words: string } | null = null;
+let bioToldAgain = false;
+let bioTellsAgain = true;
 
 const profileAgain = askAgain(
   () => void loadMyProfile(),
@@ -74,44 +81,74 @@ onViewerChange(profileAgain.stop);
 onAccountLeft(() => {
   generation += 1;
   bioTurn = null;
+  bioTyped = false;
   store.set(profileBioAtom, '');
   showProfileOf('');
 });
 store.sub(viewerUnsureAtom, () => {
   if (viewerSure()) profileAgain.returned();
 });
+store.sub(userModalOpenAtom, () => {
+  bioTellsAgain = true;
+});
 
 function showProfileOf(name: string) {
+  const renamed = name !== '' && store.get(profileForAtom) !== '';
   bioRefused = null;
-  bioUnsure = false;
-  bioIsSaved();
+  if (!renamed || bioIsKept()) bioIsSaved();
   store.set(profileAvatarStatusAtom, '');
   store.set(profileAvatarAtom, undefined);
   store.set(profileCustomAvatarAtom, null);
   store.set(profileForAtom, name);
+  if (renamed) return;
+  bioOutdated = null;
+  bioLost.clear();
   store.set(loadedBioAtom, NO_BIO);
+}
+
+const DROPPED = /(?!\n)\p{Cc}|[\u00AD\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/gu;
+
+const tidied = (words: string) =>
+  words
+    .replace(DROPPED, '')
+    .trim()
+    .split(/\s+/)
+    .join(' ');
+
+function bioArrives(bio: string) {
+  const known = store.get(loadedBioAtom);
+  const theirs = bioTurn !== null || !bioIsKept();
+  const words = bioWords();
+  const same = tidied(words) === tidied(bio);
+  const landed = !bioTurn && bioLost.delete(tidied(bio));
+  if (!bioTurn && same && !bioInHand) bioLost.clear();
+  const fresh = known === NO_BIO || known.bio !== bio;
+  if (same && (landed || !bioInHand)) store.set(loadedBioAtom, { bio, sent: words });
+  else if (fresh) store.set(loadedBioAtom, { bio, sent: bio });
+  if (theirs) {
+    if (!bioTurn && bioIsKept()) bioIsSaved();
+    return;
+  }
+  if (!fresh) return;
+  if (bioInHand && bioTyped) bioOutdated = store.get(profileBioAtom);
+  else store.set(profileBioAtom, bio);
 }
 
 export async function loadMyProfile(): Promise<void> {
   const name = store.get(myNameAtom);
   const mine = ++generation;
-  if (store.get(profileForAtom) !== name) {
-    if (!store.get(profileBioDirtyAtom)) store.set(profileBioAtom, '');
-    showProfileOf(name);
-  }
+  if (store.get(profileForAtom) !== name) showProfileOf(name);
   if (!isValidName(name)) return;
   const saved = saves;
   const again = profileAgain.missing();
   profileAgain.asking();
+  asking = mine;
   try {
     const p = await api.user(name, quietly(again));
     if (mine !== generation) return;
+    asking = 0;
     if (saved !== saves) return loadMyProfile();
-    const had = store.get(loadedBioAtom).bio;
-    const bio = p.bio ?? '';
-    const firstFill = !had && !store.get(profileBioAtom);
-    if (bio !== had) store.set(loadedBioAtom, { bio, sent: bio });
-    if (firstFill) store.set(profileBioAtom, bio);
+    bioArrives(p.bio ?? '');
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     if (!store.get(canEditProfileAtom)) return;
@@ -122,8 +159,13 @@ export async function loadMyProfile(): Promise<void> {
     store.set(profileCustomAvatarAtom, now.custom_avatar);
     profileAgain.stop();
   } catch (err) {
+    if (mine === generation) asking = 0;
     if (mine === generation && store.get(myNameAtom) === name && !profileAgain.missed(err)) profileAgain.stop();
   }
+}
+
+export function lookAtMyBio() {
+  if (asking !== generation) void loadMyProfile();
 }
 
 function patchMyCard(name: string, part: { bio?: string; avatar?: number | null }) {
@@ -136,6 +178,7 @@ const bioWords = () => store.get(profileBioAtom).trim();
 
 function bioIsSaved() {
   bioTold = null;
+  bioToldAgain = false;
   store.set(profileBioStatusAtom, '');
   store.set(profileBioNoticeAtom, '');
 }
@@ -143,6 +186,7 @@ function bioIsSaved() {
 function bioIsRefused(why: string, words: string, left: boolean) {
   store.set(profileBioStatusAtom, why);
   bioShown = words;
+  bioToldAgain = false;
   const news = bioTold === null || bioTold.why !== why || (left && bioTold.words !== words);
   if (news || store.get(profileBioNoticeAtom)) store.set(profileBioNoticeAtom, why);
 }
@@ -150,7 +194,8 @@ function bioIsRefused(why: string, words: string, left: boolean) {
 export function closeBioNotice() {
   const why = store.get(profileBioNoticeAtom);
   if (!why) return;
-  bioTold = { why, words: bioShown };
+  bioTold = bioToldAgain ? null : { why, words: bioShown };
+  bioToldAgain = false;
   store.set(profileBioNoticeAtom, '');
 }
 
@@ -163,15 +208,26 @@ export function bioInOneLine(words: string, caret: number): { words: string; car
 export function typeMyBio(value: string) {
   store.set(profileBioAtom, inOneLine(value));
   bioRefused = null;
+  bioTyped = true;
+  bioOutdated = null;
   if (bioTurn) bioTurn.left = false;
 }
 
 export function openMyBio() {
+  const opened = bioTellsAgain;
+  bioTellsAgain = false;
   bioRefused = null;
-  if (!store.get(profileBioNoticeAtom)) bioTold = null;
+  if (store.get(profileBioNoticeAtom)) {
+    bioToldAgain = true;
+    return;
+  }
+  bioTold = null;
+  if (!opened || bioTurn || bioIsKept()) return;
+  bioToldAgain = true;
+  store.set(profileBioNoticeAtom, store.get(profileBioStatusAtom));
 }
 
-const bioIsKept = () => !bioUnsure && !store.get(profileBioDirtyAtom);
+const bioIsKept = () => bioLost.size === 0 && (!store.get(profileBioDirtyAtom) || store.get(profileBioAtom) === bioOutdated);
 
 function showSavedBio() {
   if (!bioInHand && bioIsKept()) store.set(profileBioAtom, store.get(loadedBioAtom).bio);
@@ -179,11 +235,15 @@ function showSavedBio() {
 
 export function holdMyBio() {
   bioInHand = true;
+  bioTyped = false;
+  if (bioOutdated !== null) store.set(profileBioAtom, store.get(loadedBioAtom).bio);
+  bioOutdated = null;
 }
 
 export function letGoOfMyBio() {
   bioInHand = false;
   showSavedBio();
+  bioOutdated = null;
 }
 
 export const myBioWaits = (): boolean => bioTurn !== null || bioRefused === bioWords();
@@ -226,12 +286,18 @@ async function sendMyBio(turn: BioTurn): Promise<void> {
     try {
       const { bio } = await api.saveBio(name, words, BIO_WAIT_MS);
       saves += 1;
-      if (same()) bioUnsure = false;
       patchMyCard(name, { bio });
-      if (same() && store.get(profileForAtom) === name) store.set(loadedBioAtom, { bio, sent: words });
+      if (same()) {
+        bioLost.clear();
+        store.set(loadedBioAtom, { bio, sent: words });
+      }
     } catch (err) {
       why = `not saved: ${messageOf(lateAnswer(err))}`;
-      if (same() && !(err instanceof ApiError)) bioUnsure = true;
+      const mayHaveLanded = !(err instanceof ApiError) || err.status >= 500;
+      if (same() && mayHaveLanded) {
+        saves += 1;
+        bioLost.add(tidied(words));
+      }
     }
     if (bioTurn !== turn) return;
     const next = same() && turn.again && bioWords() !== words && !bioIsKept();
