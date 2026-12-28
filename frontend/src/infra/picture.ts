@@ -176,7 +176,7 @@ export function rotatedCrop(rect: Rect, width: number, height: number, aspect: n
   const turned = turnRect(rect, width, height, 1);
   const [nw, nh] = [height, width];
   if (aspect === null) return movedRect(turned, 0, 0, nw, nh);
-  const zoom = clamp(zoomOf(rect, width, height), 1, maxZoom(nw, nh, aspect));
+  const zoom = clamp(zoomOf(rect, width, height), 1, Math.max(1, maxZoom(nw, nh, aspect)));
   const fit = centredRect(nw, nh, aspect);
   const w = fit.w / zoom;
   const h = w / aspect;

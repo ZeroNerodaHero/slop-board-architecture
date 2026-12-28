@@ -7,6 +7,7 @@ import {
   drawTransform,
   keepsFile,
   maxZoom,
+  movedRect,
   nextTurn,
   outputSize,
   type PictureSpec,
@@ -111,6 +112,55 @@ test('free shape swaps the box, the fitted box turns into the fitted box', () =>
       same(r, centredRect(w, h, aspect));
       near(zoomOf(r, w, h), 1);
     }
+  }
+});
+
+test('a very small picture is turned with the frame inside it', () => {
+  for (const [width, height, aspect] of [
+    [24, 24, 4],
+    [16, 16, 4],
+    [1, 1, 4],
+    [300, 24, 4],
+    [5, 300, 1],
+    [300, 5, 1],
+    [6, 6, 1],
+    [6, 6, 16 / 9]
+  ]) {
+    let [w, h] = [width, height];
+    let r = centredRect(w, h, aspect);
+    for (let i = 0; i < 4; i++) {
+      r = rotatedCrop(r, w, h, aspect);
+      [w, h] = [h, w];
+      inside(r, w, h);
+      near(r.w / r.h, aspect, 1e-6);
+    }
+    same(r, centredRect(w, h, aspect));
+  }
+});
+
+test('every other picture is turned to the same frame as ever', () => {
+  const table: [number, number, number, number, [number, number, number, number]][] = [
+    [2000, 1000, 1, 1, [0, 1000, 1000, 1000]],
+    [2000, 1000, 4, 2, [250, 1437.5, 500, 125]],
+    [1000, 2000, 4, 1, [0, 250, 2000, 500]],
+    [1000, 2000, 16 / 9, 8, [777.777778, 750, 444.444444, 250]],
+    [640, 480, 1, 3, [160, 480, 160, 160]],
+    [300, 32, 4, 1, [0, 232, 32, 8]],
+    [300, 32, 4, 4, [0, 280, 32, 8]],
+    [32, 32, 4, 1, [0, 12, 32, 8]],
+    [40, 40, 4, 2, [4, 20, 32, 8]],
+    [40, 40, 1, 8, [15, 30, 10, 10]],
+    [8, 8, 1, 1, [0, 0, 8, 8]],
+    [20, 12, 1, 2, [2, 12, 8, 8]],
+    [24, 400, 4, 1, [152, 0, 96, 24]]
+  ];
+  for (const [w, h, aspect, zoom, [x, y, tw, th]] of table) {
+    const zoomed = scaledRect(centredRect(w, h, aspect), 1 / zoom, aspect, w, h);
+    const next = rotatedCrop(movedRect(zoomed, w, 0, w, h), w, h, aspect);
+    near(next.x, x, 1e-6);
+    near(next.y, y, 1e-6);
+    near(next.w, tw, 1e-6);
+    near(next.h, th, 1e-6);
   }
 });
 
