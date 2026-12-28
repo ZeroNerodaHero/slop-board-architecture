@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { fitInsert } from './composer-text.ts';
-import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -1618,6 +1618,62 @@ function ungrouped(nodes: HNode[], out: HNode[] = []): HNode[] {
 
 const settle = (nodes: HNode[]) => leafLines(nodes).flatMap(settleLine);
 
+const wordsIn = (n: HNode): string => (typeof n === 'string' ? n : n.kids.map(wordsIn).join(''));
+
+const endsAddress = (n: HNode): boolean => typeof n !== 'string' && (n.tag === 'a' || n.tag === 'u' || n.tag === 'br' || BLOCK_TAGS.has(n.tag) || n.kids.some(endsAddress));
+
+const JOINS_BEHIND = /[/=][\p{L}\p{N}]/u;
+const JOINS_NEXT = /[/.?=&#-]/;
+
+function wholeAddress(run: HNode[], made: HEl[]): HNode[] {
+  const pieces = run.map(wordsIn);
+  const text = pieces.join('');
+  if (run.length < 2 || !text.includes('://')) return run;
+  let length = 0;
+  const starts = pieces.map((piece) => (length += piece.length) - piece.length);
+  const { bareEnd } = addressFinder(text);
+  const links: [number, number][] = [];
+  for (const { index: from } of text.matchAll(/https?:\/\/\S*/g)) {
+    const first = starts.findLastIndex((start) => start <= from);
+    const plain = starts[first + 1] ?? length;
+    if (typeof run[first] !== 'string' || !httpUrl(text.slice(from, plain))) continue;
+    const whole = bareEnd(from);
+    const stop = starts.find((start, i) => {
+      if (i <= first || start >= whole || typeof run[i] === 'string' || JOINS_BEHIND.test(text.slice(start - 1, start + 1))) return false;
+      const next = starts[i + 1] ?? length;
+      return next + 1 >= whole || typeof run[i + 1] !== 'string' || !JOINS_NEXT.test(text[next] ?? '');
+    });
+    const end = stop === undefined ? whole : addressFinder(text.slice(0, stop)).bareEnd(from);
+    if (end > plain) links.push([from, end]);
+  }
+  return links.reduceRight<HNode[]>((rest, [from, end]) => {
+    const [until, behind] = cutKids(rest, end);
+    const [before, kids] = cutKids(until, from);
+    const link: HEl = { tag: 'a', href: text.slice(from, end), size: null, head: -1, kids };
+    made.push(link);
+    return [...before, link, ...behind];
+  }, run);
+}
+
+function wholeAddresses(nodes: HNode[], made: HEl[]): HNode[] {
+  const out: HNode[] = [];
+  let run: HNode[] = [];
+  const flush = () => {
+    out.push(...wholeAddress(run, made));
+    run = [];
+  };
+  for (const n of nodes) {
+    if (typeof n === 'string') run.push(n.replace(/\u200b/g, ''));
+    else {
+      const ends = endsAddress(n);
+      if (ends) flush();
+      (ends ? out : run).push(n.tag === 'a' || n.tag === 'u' ? n : { ...n, kids: wholeAddresses(n.kids, made) });
+    }
+  }
+  flush();
+  return out;
+}
+
 function settledNodes(html: string): HNode[] {
   const nodes = parseHtml(html);
   if (!html.includes(`href="${OWN_WORDS}`)) return nodes;
@@ -1699,10 +1755,8 @@ function mdBlocks(nodes: HNode[], out: MdBlock[]): MdBlock[] {
   return out;
 }
 
-export function htmlToMarkdown(html: string): string {
-  lastLines = theseLines;
-  theseLines = new Map();
-  return mdBlocks(settledNodes(html), [])
+const blocksMd = (nodes: HNode[]) =>
+  mdBlocks(nodes, [])
     .map((b) => {
       if (b.kind === 'h2') return `## ${b.lines[0]}`;
       if (b.kind === 'h3') return `### ${b.lines[0]}`;
@@ -1712,6 +1766,20 @@ export function htmlToMarkdown(html: string): string {
       return b.lines.join('\n');
     })
     .join('\n\n');
+
+const lettersOf = (html: string) => decodeEntities(html.replace(/<[^>]*>/g, '')).replace(/\s+/g, '');
+
+export function htmlToMarkdown(html: string): string {
+  lastLines = theseLines;
+  theseLines = new Map();
+  const nodes = settledNodes(html);
+  const made: HEl[] = [];
+  const whole = html.includes('://') ? wholeAddresses(nodes, made) : nodes;
+  if (made.length) {
+    const md = blocksMd(whole);
+    if (lettersOf(markdownToHtml(md)) === nodes.map(wordsIn).join('').replace(/[\s\u200b]+/g, '')) return md;
+  }
+  return blocksMd(nodes);
 }
 
 export function capLines(s: string, max: number): string {
