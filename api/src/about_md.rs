@@ -292,8 +292,6 @@ struct Scan<'a> {
     s: &'a str,
     links: bool,
     depth: usize,
-    marks: [Option<Spots>; 4],
-    stars: [Option<Spots>; 2],
     line: &'a Line<'a>,
     base: usize,
     outer: Option<(&'a Scan<'a>, usize)>,
@@ -307,6 +305,8 @@ struct Scan<'a> {
 struct Line<'a> {
     s: &'a str,
     signs: OnceCell<Vec<Spot>>,
+    marks: [OnceCell<Spots>; 4],
+    stars: [OnceCell<Spots>; 2],
     brace: OnceCell<Spots>,
     ends: OnceCell<LinkEnds>,
     addresses: OnceCell<Spots>,
@@ -593,7 +593,7 @@ fn word_ends(s: &str) -> Spots {
 
 impl<'a> Scan<'a> {
     fn new(line: &'a Line<'a>, s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), line, base: 0, outer: None, signs: OnceCell::new(), counts: RefCell::new(None), word: None, sign: 0 }
+        Scan { s, links, depth, line, base: 0, outer: None, signs: OnceCell::new(), counts: RefCell::new(None), word: None, sign: 0 }
     }
 
     fn inner(&self, from: usize, to: usize, links: bool) -> String {
@@ -698,19 +698,26 @@ impl<'a> Scan<'a> {
         stop
     }
 
-    fn mark_close(&mut self, from: usize, mark: usize) -> Option<usize> {
-        let s = self.s;
-        at(self.marks[mark].get_or_insert_with(|| mark_spots(s, MARKS[mark])), from)
+    fn mark_close(&self, from: usize, mark: usize) -> Option<usize> {
+        let line = self.line;
+        let spots = line.marks[mark].get_or_init(|| mark_spots(line.s, MARKS[mark]));
+        let end = at(spots, self.base + from)? - self.base;
+        (end + MARKS[mark].len() <= self.s.len()).then_some(end)
     }
 
-    fn star_close(&mut self, from: usize, strong: bool) -> Option<(usize, bool)> {
-        let s = self.s;
-        let found = at(self.stars[usize::from(strong)].get_or_insert_with(|| star_spots(s, strong)), from)?;
-        let (i, triple, other) = (found >> 2, found & 2 != 0, found & 1 != 0);
-        if !triple {
+    fn star_close(&self, from: usize, strong: bool) -> Option<(usize, bool)> {
+        let line = self.line;
+        let want = if strong { 2 } else { 1 };
+        let found = at(line.stars[usize::from(strong)].get_or_init(|| star_spots(line.s, strong)), self.base + from)?;
+        let (i, triple, other) = ((found >> 2) - self.base, found & 2 != 0, found & 1 != 0);
+        let room = self.s.len().saturating_sub(i);
+        if room < want {
+            return None;
+        }
+        if !triple || room == want {
             return Some((i, !other));
         }
-        Some((if other { i + if strong { 1 } else { 2 } } else { i }, true))
+        (room >= 3).then_some((if other { i + if strong { 1 } else { 2 } } else { i }, true))
     }
 
     fn star_span(&mut self, i: usize, strong: bool) -> Option<(bool, usize, bool)> {
@@ -1116,6 +1123,17 @@ mod tests {
                 let inner: String = unit.chars().cycle().take(letters - 4 * deep - ends.chars().count()).collect();
                 let work = work_of(&format!("{}{inner}{ends}", "{lg|".repeat(deep)));
                 assert!(work < letters * 30, "{work} for {unit} {deep} deep");
+            }
+        }
+    }
+
+    #[test]
+    fn tables_of_marks_are_built_once_per_line() {
+        for letter in ["a", "あ"] {
+            for deep in [1, 4, 30] {
+                let md = (0..deep).fold(letter.repeat(5_000), |inner, _| format!("{{lg|{inner} [ * ** _ __ ~~ }}"));
+                let work = work_of(&md);
+                assert!(work < md.len() * 10, "{work} for {} of {letter} {deep} deep", md.len());
             }
         }
     }
