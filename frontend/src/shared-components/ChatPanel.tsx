@@ -80,7 +80,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -1346,6 +1346,7 @@ const ChatLog = memo(function ChatLog({
     let frame = 0;
     let held = false;
     let put = false;
+    let paid = () => false;
     const seen = new ResizeObserver(() => {
       if (!landed()) {
         owes = early(margin() - before) ?? 0;
@@ -1356,9 +1357,17 @@ const ChatLog = memo(function ChatLog({
       seen.disconnect();
       cancelAnimationFrame(frame);
       const slip = row.isConnected ? at() - was : 0;
+      const place = resizedNow(el, slip + liftOf(list));
+      const hadSpace = margin();
+      const hadPaid = corrected(el);
+      paid = () => {
+        const byScroll = hadPaid - corrected(el);
+        return [byScroll, byScroll + margin() - hadSpace].some((by) => Math.abs(by + slip) < Math.abs(slip) / 4);
+      };
       owes = slip;
       held = true;
       list.style.transform = `translateY(${-slip}px)`;
+      const holds = (from: Resized) => holdResized(from, () => goes() || handOn(el) || turning(el));
       const pay = () => {
         const drop = goes();
         if (!drop && margin()) {
@@ -1367,13 +1376,17 @@ const ChatLog = memo(function ChatLog({
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop && correct(el, slip)) holdResized(resizedNow(el), () => goes() || handOn(el) || turning(el));
+        if (!drop && correct(el, slip)) holds(resizedNow(el));
       };
       frame = requestAnimationFrame(() => {
         put = true;
-        if (Math.abs(slip) > 1 && Math.abs((at() - was - slip) / slip) < 0.5) return pay();
+        if (Math.abs(slip) > 1 && !paid() && Math.abs((at() - was - slip) / slip) < 0.5) return pay();
         list.style.transform = '';
         owes = 0;
+        if (margin() || goes()) return;
+        const left = offPlace(el, place) ?? 0;
+        if (Math.abs(left) > 0.5) correct(el, left);
+        holds(place);
       });
     });
     seen.observe(list);
@@ -1413,7 +1426,7 @@ const ChatLog = memo(function ChatLog({
     unshift.current = own;
     return () => {
       if (unshift.current !== own) return;
-      unpaid.current = () => (held ? owes : put ? 0 : (early(el.scrollHeight - tall) ?? owes));
+      unpaid.current = () => (held ? (paid() ? 0 : owes) : put ? 0 : (early(el.scrollHeight - tall) ?? owes));
       stop();
     };
   }, [pre, holdResized]);

@@ -26,6 +26,7 @@ const PERMS = { appearance: false, roles: false, channels: false, kick: false, b
 const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1, mine: false, owner: false, icon: null, banner: null, perms: PERMS, roles: [], channels: [{ name: 'general', about: '', home: true, can_delete: false }, { name: 'small', about: '', home: false, can_delete: false }], roster: [], roster_next: null };
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
+const TALL = 'a longer line that wraps onto more rows in a narrow chat panel for sure, yes it does, and then some more of it to make it tall ';
 const LONG_WORD = String.fromCodePoint(0x627).repeat(1400);
 const results = [];
 async function step(name, fn) {
@@ -173,9 +174,9 @@ const opened = async (page) => {
   expect(all, 'some encrypted lines stayed shut');
 };
 
-async function open(browser, view, mobile, count, hasty, far) {
+async function open(browser, view, mobile, count, hasty, texts) {
   const host = new URL(BASE).host;
-  const all = Array.from({ length: count }, (_, n) => (far && n % 3 === 0 ? { ...lineOf(n), text: LONG_WORD } : lineOf(n)));
+  const all = Array.from({ length: count }, (_, n) => ({ ...lineOf(n), ...(texts?.(n) && { text: texts(n) }) }));
   if (count > 200) all.at(-1).reply = { id: all[100].id, from: all[100].from, text: all[100].text, verified: false };
   const net = { older: [], newer: [], all, fail: false, delay: 60, gate: null };
   const context = await browser.newContext(mobile ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: 1280, height: 800 } });
@@ -458,9 +459,12 @@ async function waitsForOlder(page, net, top = OLDER_AT_PX) {
   expect(await wheelUntil(page, () => net.older.length > asked), 'no older page was asked for');
   await settled(page);
   const { first } = await heldBy(page);
-  await wheel(page, top + 12 - (await look(page)).top);
-  await settled(page);
-  const now = await look(page);
+  let now = await look(page);
+  for (let turn = 0; turn < 4 && !(now.top > top && now.top < top + 40); turn++) {
+    await wheel(page, top + 12 - now.top);
+    await settled(page);
+    now = await look(page);
+  }
   expect(now.top > top && now.top < top + 40 && now.rows[0].id === first, `the list is at ${now.top}px and line ${numberOf(now.rows[0].id)} is the first drawn`);
   return { open, first };
 }
@@ -2220,10 +2224,48 @@ const FAR = {
   }
 };
 
+async function landsOnUneven({ page, net }, last, cuts) {
+  let land;
+  await page.exposeFunction('landsToo', () => land());
+  let most = 0;
+  for (const top of [200, 450, 700]) {
+    const { open, first } = await waitsForOlder(page, net, top);
+    await wheel(page, last);
+    await comeToRest(page, 100);
+    const { read, above } = await lineInView(page);
+    const cut = cuts && above.findLast((id) => numberOf(id) % 2 === 0);
+    if (cut) {
+      page.loses([cut]);
+      await tell(page, [{ gone: cut }]);
+      await page.waitForTimeout(250);
+    }
+    let next;
+    land = () => {
+      net.gate = new Promise((done) => (next = done));
+      open();
+      return olderThan(page, first);
+    };
+    const { tops } = await lands(page, read, [[{ type: 'none' }]], 30, 60);
+    next();
+    net.gate = null;
+    const { rows, first: now } = { ...(await look(page)), ...(await heldBy(page)) };
+    expect(numberOf(now) < numberOf(first), 'the older page did not arrive');
+    expect(!rows.some(({ id }) => id === cut), 'the deleted line is still there');
+    most = Math.max(most, mostMoved(tops, tops[0]));
+  }
+  expect(most < LATE_STILL_PX, `the line being read moved ${most}px`);
+  return `${most.toFixed(1)}px`;
+}
+
+const UNEVEN = {
+  'an older page of uneven lines that lands right after a line above was deleted does not move the line being read': (all) => landsOnUneven(all, -40, true),
+  'an older page of uneven lines that lands right after a scroll down does not move the line being read': (all) => landsOnUneven(all, 40, false)
+};
+
 (async () => {
   const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch();
   const runs = [];
-  for (const [cases, count, hasty, far] of [
+  for (const [cases, count, hasty, texts] of [
     [CASES, 262],
     [LONG, 812],
     [DRAWN, 262],
@@ -2242,7 +2284,8 @@ const FAR = {
     [LATE, 262],
     [LOW, 262],
     [REACH, 262],
-    [FAR, 160, false, true],
+    [FAR, 160, false, (n) => n % 3 === 0 && LONG_WORD],
+    [UNEVEN, 421, false, (n) => n % 4 === 1 && `${TALL.repeat(n % 3 ? 1 : 3)}${n}`],
     [SEALED, 260],
     [ZERO, 20]
   ])
@@ -2258,7 +2301,7 @@ const FAR = {
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = cases === SEALED || cases === ZERO ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, far);
+            const opened = cases === SEALED || cases === ZERO ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, texts);
             try {
               return await run(opened);
             } finally {

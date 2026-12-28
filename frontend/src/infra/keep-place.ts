@@ -29,7 +29,7 @@ export function movedBy(el: HTMLElement, { rows }: Held): number | null {
 
 type Corrected = HTMLElement & { corrected?: number };
 
-const corrected = (el: Corrected): number => el.corrected ?? 0;
+export const corrected = (el: Corrected): number => el.corrected ?? 0;
 
 export const liftOf = (list: Element): number => new DOMMatrixReadOnly(getComputedStyle(list).transform).m42;
 
