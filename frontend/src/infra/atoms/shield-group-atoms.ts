@@ -37,6 +37,7 @@ const mediaMod = () =>
 
 const PAGE = 50;
 const STUCK_MS = 10_000;
+const ASKS_REST_MS = 1_000;
 
 let current: string | null = null;
 let loaded = new Map<string, object>();
@@ -286,11 +287,7 @@ function onFact(group: string, change: GroupChange) {
     case 'wrapped':
       if (me && change.who.includes(me)) void groupCrypto().then((m) => m.load(group));
       return;
-    case 'join_request':
-      store.set(joinTickAtom, store.get(joinTickAtom) + 1);
-      return;
     case 'join_handled':
-      store.set(joinTickAtom, store.get(joinTickAtom) + 1);
       if (change.approved) void groupCrypto().then((m) => m.wrapPendingSoon(group));
       return;
     case 'keys_pending':
@@ -314,8 +311,23 @@ store.sub(shieldLocksAtom, () => {
 store.sub(roomAtom, sync);
 sync();
 
+let asksRest: ReturnType<typeof setTimeout> | null = null;
+let asksMoved = false;
+
+function askJoinsAgain() {
+  asksMoved = asksRest !== null;
+  if (asksMoved) return;
+  store.set(joinTickAtom, store.get(joinTickAtom) + 1);
+  asksRest = setTimeout(() => {
+    asksRest = null;
+    if (asksMoved) askJoinsAgain();
+  }, ASKS_REST_MS);
+}
+
 onEvents((event) => {
-  if (event.type !== 'group' || !current || event.group !== current) return;
+  if (event.type !== 'group') return;
+  if ((event.what === 'join_request' || event.what === 'join_handled') && event.group === store.get(roomAtom)?.name) askJoinsAgain();
+  if (!current || event.group !== current) return;
   onFact(current, event);
 });
 

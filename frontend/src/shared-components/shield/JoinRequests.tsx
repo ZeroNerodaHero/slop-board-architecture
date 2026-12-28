@@ -65,16 +65,16 @@ export function BannedAsks({ server, asks, run }: Props) {
   );
 }
 
-function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: boolean; list: JoinRequest[]; drop: (name: string) => void; run: Run }) {
+function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: boolean; list: JoinRequest[]; drop: JoinAsks['drop']; run: Run }) {
   const [busy, setBusy] = useState<string | null>(null);
 
-  const handle = (e: MouseEvent, name: string, doing: string, work: () => Promise<void>) => {
+  const handle = (e: MouseEvent, ask: JoinRequest, doing: string, work: () => Promise<void>) => {
     if (rowPressedTwice(e.nativeEvent)) return;
-    setBusy(name);
+    setBusy(ask.name);
     void run(async () => {
       try {
         await work();
-        drop(name);
+        drop(ask);
       } finally {
         setBusy(null);
       }
@@ -99,7 +99,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
                 variant="outline"
                 disabled={busy !== null}
                 onClick={(e) =>
-                  handle(e, ask.name, 'approved', async () => {
+                  handle(e, ask, 'approved', async () => {
                     if (!sealed) {
                       await groupApi.approve(server, ask.name, []);
                       return;
@@ -117,7 +117,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
                 variant="outline-danger"
                 disabled={busy !== null}
                 onClick={(e) =>
-                  handle(e, ask.name, 'denied', async () => {
+                  handle(e, ask, 'denied', async () => {
                     await groupApi.deny(server, ask.name);
                   })
                 }
