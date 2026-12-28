@@ -58,6 +58,7 @@ export const CHANGED_SINCE = 'the draft changed since';
 let keptAlive = 0;
 const lines = new Map<string, Promise<boolean>>();
 const newest = new Map<string, AboutDesk>();
+const doubting = new Set<AboutDesk>();
 const opening = new Map<string, Promise<void>>();
 const out = new Map<string, AboutDesk>();
 const lastLive = new Map<string, number>();
@@ -732,6 +733,7 @@ export class AboutDesk {
 
   private believe(): void {
     this.doubt = null;
+    doubting.delete(this);
     this.looks.stop();
   }
 
@@ -1249,8 +1251,9 @@ export class AboutDesk {
       return page;
     } catch (err) {
       this.pressing = false;
-      if (lost && (this.watch || this.left)) {
+      if (lost && (this.watch || this.left) && !this.isGone()) {
         this.doubt = lost;
+        doubting.add(this);
         this.looks.missed(null);
       }
       if (movedTo(err)) {
@@ -1393,11 +1396,23 @@ export class AboutDesk {
     return this.typings > 0 || this.past.length > 0 || this.finishing || this.pressing || this.dirty || this.sending || this.unsaved || uploading(this.name);
   }
 
-  isLeft(): boolean {
-    if (this.watch) return false;
+  private isOthers(): boolean {
     const id = idOfThisLogin();
     const owner = this.id ?? this.owner;
-    if (id !== null && owner !== null && id !== owner) return true;
+    return id !== null && owner !== null && id !== owner;
+  }
+
+  private isGone(): boolean {
+    return this.out !== loggedOut() || this.isOthers();
+  }
+
+  believeIfGone(): void {
+    if (this.isGone()) this.believe();
+  }
+
+  isLeft(): boolean {
+    if (this.watch) return false;
+    if (this.isOthers()) return true;
     return store.get(meAtom) !== this.name && !(this.out === loggedOut() && (this.dirty || this.sending || this.unsaved));
   }
 
@@ -1510,7 +1525,10 @@ async function dropLeft(desk: AboutDesk): Promise<void> {
   if (newest.get(desk.name) === desk && desk.isLeft()) newest.delete(desk.name);
 }
 
-const dropAllLeft = (): void => newest.forEach((desk) => void dropLeft(desk));
+const dropAllLeft = (): void => {
+  doubting.forEach((desk) => desk.believeIfGone());
+  newest.forEach((desk) => void dropLeft(desk));
+};
 
 onAccountLeft(dropAllLeft);
 store.sub(myIdAtom, dropAllLeft);
