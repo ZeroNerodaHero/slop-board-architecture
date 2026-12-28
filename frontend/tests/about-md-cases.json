@@ -279,5 +279,7 @@
   {"md":"*a **b* c**","html":"<p><em>a **b</em> c**</p>"},
   {"md":"{lg|*a **b}** c*","html":"<p><span data-size=\"lg\">*a **b</span>** c*</p>"},
   {"md":"[**a *b](https://x.example)** c*","html":"<p><a href=\"https://x.example/\">**a *b</a>** c*</p>"},
-  {"md":"{lg|a _b} c_ ~~{lg|d~~}","html":"<p><span data-size=\"lg\">a _b</span> c_ <s>{lg|d</s>}</p>"}
+  {"md":"{lg|a _b} c_ ~~{lg|d~~}","html":"<p><span data-size=\"lg\">a _b</span> c_ <s>{lg|d</s>}</p>"},
+  {"md":"[https://y.example/b](https://y.example/b)[my page](https://x.example/a)","html":"<p><a href=\"https://y.example/b\">https://y.example/b</a><a href=\"https://x.example/a\">my page</a></p>"},
+  {"md":"- **[https://y.example/b](https://y.example/b).[my page](https://x.example/a)**\n- {lg|[https://y.example/a_(b)](https://y.example/a_(b))[1](https://x.example/a)}","html":"<ul><li><strong><a href=\"https://y.example/b\">https://y.example/b</a>.<a href=\"https://x.example/a\">my page</a></strong></li><li><span data-size=\"lg\"><a href=\"https://y.example/a_(b)\">https://y.example/a_(b)</a><a href=\"https://x.example/a\">1</a></span></li></ul>"}
 ]
