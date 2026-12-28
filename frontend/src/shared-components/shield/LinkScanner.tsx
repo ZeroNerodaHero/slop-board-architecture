@@ -86,6 +86,10 @@ export function LinkScanner({ onFound, onType, onPaste }: LinkScannerProps) {
         setState('ask');
       }
     };
+    const stopped = () => {
+      end();
+      setState('timeout');
+    };
     void (async () => {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
         setState('insecure');
@@ -102,16 +106,20 @@ export function LinkScanner({ onFound, onType, onPaste }: LinkScannerProps) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
-      const read = await makeReader();
+      document.addEventListener('visibilitychange', hidden);
+      hidden();
+      if (!live) return;
+      limit = setTimeout(stopped, SCAN_LIMIT_MS);
+      const read = await makeReader().catch(() => null);
       if (!live || !video.current) return;
+      if (!read) {
+        stopped();
+        return;
+      }
       video.current.srcObject = stream;
       await video.current.play().catch(() => undefined);
+      if (!live) return;
       setState('live');
-      document.addEventListener('visibilitychange', hidden);
-      limit = setTimeout(() => {
-        end();
-        setState('timeout');
-      }, SCAN_LIMIT_MS);
       timer = setInterval(() => {
         const el = video.current;
         if (!live || reading || !el || el.readyState < 2) return;
