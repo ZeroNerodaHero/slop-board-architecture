@@ -143,6 +143,7 @@ A phone and a desktop draw the room as two different trees, so crossing 768 px (
 made narrow) builds it again. The windows the page opens (manage, share, a channel's dialog, leave, and GroupModHost's
 ban, timeout and member info) are drawn beside that tree and not inside it, so they stay open with the words in them.
 The message box keeps its words, pictures and voice message in the chat's atoms. `test/room-turn.js` checks both.
+An open picture or video of the chat is drawn beside the tree too (`MediaKeeper`, frontend-shared-components.md).
 
 The page is two views, and snaps between them: the room, the height of the window under the
 title row (ROOM_HEIGHT), which is where the page lands when it opens, and the top, the banner,
@@ -628,7 +629,8 @@ once a loaded post of the thread has a picture or a video, and takes no space be
 every picture and video of the thread in order (`threadMedia` in `post-media.ts`), from the first one that is on screen
 or below it (`firstInView`), else the first of the thread. A press on a picture inside a post still opens only that post's.
 
-- `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open.
+- `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open. It holds the picture opened from a
+  row of a board's list the same way.
 - A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round
   at the ends.
 - Within twelve of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count

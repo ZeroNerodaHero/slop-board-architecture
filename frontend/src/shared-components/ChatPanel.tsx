@@ -54,7 +54,7 @@ import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-components/media-context';
 import { MediaBox, SKELETON } from '@/shared-components/MediaBox';
-import { MediaGallery } from '@/shared-components/MediaGallery';
+import { MediaGallery, MediaPlace, type ShownLine } from '@/shared-components/MediaGallery';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
 import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
 import { AttachPanel } from '@/shared-components/AttachViews';
@@ -1675,14 +1675,20 @@ export function ChatPanel({
   const shown = useAtomValue(room.channelAtom);
   const shield = useAtomValue(shieldStateAtom);
   const visit = useAtomValue(room.visitAtom);
-  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${visit} ${me ?? ''}`, (line) => {
+  const stays = (line: { id: string; sealed?: unknown }, holds: (now: ChatLine) => boolean) => {
     if (deleted.has(lineKey(shown, line.id)) || (line.sealed && shield !== 'ready')) return false;
     const now = lines.find((one) => one.id === line.id);
-    if (now) return !!now.audio && (!now.sealed || now.lock === 'ok');
+    if (now) return holds(now) && (!now.sealed || now.lock === 'ok');
     const said = lines.filter((one) => !one.pending);
     const [first, last] = [said[0], said.at(-1)];
     return !first || !last || compareIds(line.id, first.id) < 0 || compareIds(line.id, last.id) > 0;
-  });
+  };
+  const { keeper, host: keptVoice } = useKeptVoice(`${room.key} ${visit} ${me ?? ''}`, (line) => stays(line, (now) => !!now.audio));
+  const mediaStays = (line: ShownLine) => {
+    const id = String(line.id);
+    if (line.pending) return lines.some((one) => one.id === id);
+    return stays({ id, sealed: line.sealed }, (now) => now.images.length > 0 || !!now.video);
+  };
   const recorder = useChatRecorder(me, shown ? chatTopicOf(`${room.server}/${shown}`) : null, showAttachError, voice !== null, channelUid(room.server, shown));
   const recording = recorder.phase !== 'idle';
   useEffect(() => {
@@ -1774,7 +1780,7 @@ export function ChatPanel({
     onRetry: () => room.attach.retryVoice()
   };
 
-  return (
+  const panel = (
     <aside
       id="chat"
       data-card-beside=""
@@ -2031,5 +2037,10 @@ export function ChatPanel({
       </footer>
       <DropTarget id="chat-drop" shown={drop.over} />
     </aside>
+  );
+  return (
+    <MediaPlace name={`${room.key} ${visit} ${account}`} stays={mediaStays}>
+      {panel}
+    </MediaPlace>
   );
 }

@@ -19,7 +19,7 @@ test('an empty board or a list with every thread hidden says so in every thread 
 test('a list that failed to load shows no empty line behind the error', () => {
   assert.match(catalog, /if \(total === null \|\| \(searching && \(search\.waiting \|\| search\.growing \|\| search\.failure\)\)\) return null/)
   assert.match(stage, /const total = listFailure \? null : source\.length/)
-  assert.match(board, /<BoardList list=\{list\} drawn=\{drawn\} color=\{color\} total=\{total\} \/>/)
+  assert.match(board, /<BoardList list=\{list\} drawn=\{drawn\} color=\{color\} total=\{total\} onPicture=\{onPicture\} \/>/)
 })
 
 test('the total reaches the catalog and the sidebar', () => {

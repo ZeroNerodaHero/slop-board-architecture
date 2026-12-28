@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 
 import type { BoardCards, DrawnCard } from '@/app/board/board-search'
 import { BoardHead, NoThreads } from '@/app/board/catalog'
@@ -9,14 +9,12 @@ import { useViewPrefs } from '@/app/board/view-prefs'
 import { Failed } from '@/app/home/phone-lists'
 import { MoreRow } from '@/app/search/search-lists'
 import type { Board } from '@/contracts/model'
-import { MediaView } from '@/shared-components/MediaView'
 import { cn } from '@/utils/cn'
 import { counted } from '@/utils/count'
 
 const MORE_PX = 600
 
-function BoardList({ list, drawn, color, total }: { list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null }) {
-  const [shot, setShot] = useState<string | null>(null)
+function BoardList({ list, drawn, color, total, onPicture }: { list: BoardCards; drawn: DrawnCard[]; color: string; total: number | null; onPicture: (id: string) => void }) {
   return (
     <>
       {list.cards.length === 0 && <NoThreads id="board-list-empty" total={total} search={list} className="mt-1" />}
@@ -24,12 +22,11 @@ function BoardList({ list, drawn, color, total }: { list: BoardCards; drawn: Dra
         <ul id="board-list" className="flex min-h-0 flex-1 flex-col gap-2 pb-6 max-md:gap-1.5">
           {drawn.map(({ card, hidden, words }) => (
             <li key={card.slug} hidden={hidden}>
-              <ThreadRow card={card} hidden={hidden} color={color} words={words} onOpen={setShot} />
+              <ThreadRow card={card} hidden={hidden} color={color} words={words} onOpen={onPicture} />
             </li>
           ))}
         </ul>
       )}
-      {shot && <MediaView items={[{ kind: 'picture', id: shot }]} at={0} onClose={() => setShot(null)} />}
     </>
   )
 }
@@ -57,6 +54,7 @@ export function BoardColumn({
   archivedPage,
   open,
   tuck = false,
+  onPicture,
   children
 }: {
   board: Board
@@ -68,6 +66,7 @@ export function BoardColumn({
   archivedPage: boolean
   open: boolean
   tuck?: boolean
+  onPicture: (id: string) => void
   children: ReactNode
 }) {
   const slug = board.slug
@@ -154,7 +153,7 @@ export function BoardColumn({
       {!open && <BoardHead board={board} archived={archivedPage} />}
       {!open && <Told words={!words || list.waiting ? '' : list.cards.length === 0 ? 'no threads found' : counted(list.cards.length, 'thread', 'threads')} />}
       <div ref={first} id="board-threads" className={open ? 'contents' : undefined}>
-      {listView ? <BoardList list={list} drawn={drawn} color={color} total={total} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
+      {listView ? <BoardList list={list} drawn={drawn} color={color} total={total} onPicture={onPicture} /> : <div className={cn(open && 'flex min-h-0 flex-1 flex-col')}>{children}</div>}
       {!open && !!list.failure && <Failed id="search-failed" words={failureOf(list.failure) ?? 'search did not load'} retry={list.retry} />}
       {!open && list.growing && <MoreRow broken={list.broken} next={list.next} />}
       </div>

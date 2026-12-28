@@ -662,7 +662,8 @@ it springs back. With `busy` (the window's hold, `useWindowHold`) it does not mo
 
 `export function useSheetBack`: The browser's back button shuts this sheet or page while it is up, on a phone, instead of
 leaving the page under it. `dismiss` is how it shuts any other way (a dialog's `close()`). A `dismiss` that
-answers `false` could not shut (a confirm that is working): the sheet stays the first one back asks. The history part is
+answers `false` could not shut (a confirm that is working): the sheet stays the first one back asks. With `throughTurns` it keeps its step when
+the phone is turned to the computer layout. The history part is
 `frontend/src/infra/sheet-back.ts`, installed in `main.tsx`: a reload with a sheet open shows the page without the sheet and steps off the sheet's history entry, so the next back leaves the page.
 A sheet's history entry is a marked copy of its page's entry. When the router replaces the address while a sheet is up,
 the copy keeps its mark and the page's own entry gets the new address on the step back to it, so no old page is left
@@ -727,6 +728,22 @@ so the two never read as one.
 goes round a whole page (`ProfilePage`, `HomePage` for the profile tab of the phone home). A button inside it calls
 `useContext(KeptWindow)(id, window)` to open one and `(id, null)` to close it: `MyPicture` does for change picture and for a status that
 was not saved. They go when the page goes or when the name logged in changes.
+
+## `frontend/src/shared-components/MediaGallery.tsx`
+
+The picture and video window (`MediaView`) of a chat is not drawn in the message it was opened from, because crossing 768 px draws the
+messages anew. `test/picture-turn.js` checks it.
+
+`export function MediaKeeper`: Goes round what is drawn anew (`ServerPage`, `FriendChat`) and draws the open window beside it, so it is the same
+window before and after a turn: a video plays on. It holds the message's sealed parts while it is open.
+
+`export function MediaPlace`: The chat inside it. `name` is the chat, the visit and the account, and `stays` answers whether a message is still
+there. The window closes when the name changes, when `stays` says no, and when no place is drawn any more. A message that is only out of the
+drawn part of the chat counts as there, so new messages that push it away do not close the window.
+
+`export function MediaGallery`: One message. A press on one of its pictures or its video opens the window with all of that message.
+
+`MediaView` gives `useSheetBack` its last argument, so once the phone layout was on screen back closes the window in the computer layout too.
 
 ## `frontend/src/shared-components/PageFrame.tsx`
 

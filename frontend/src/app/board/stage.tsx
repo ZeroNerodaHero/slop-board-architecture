@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useMemo, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
@@ -32,6 +32,7 @@ import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
 import type { FileDropHandlers } from '@/shared-components/FileDrop'
 import { RAIL_BUTTON } from '@/shared-components/FriendsSkeleton'
+import { MediaView } from '@/shared-components/MediaView'
 import { PageFrame } from '@/shared-components/PageFrame'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
@@ -67,6 +68,10 @@ export function BoardStage() {
   const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
+  const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
+  const shotPlace = `${searchPlace}/${thread}`
+  if (shot && shot.place !== shotPlace) setShot(null)
+  const showShot = useCallback((id: string) => setShot({ place: shotPlace, id }), [shotPlace])
   const shots = threadMedia(posts.thread?.posts ?? [])
   const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
   const starred = posts.thread && posts.board && starredOf(openedThread(posts.board, thread, posts.thread))
@@ -112,6 +117,7 @@ export function BoardStage() {
       {gallery?.place === place && (
         <ThreadGallery key={place} shots={shots} start={gallery.start} rest={!!posts.thread?.hasMoreAfter} more={posts.more} loadMore={posts.loadMore} onClose={() => setGallery(null)} />
       )}
+      {shot?.place === shotPlace && <MediaView items={[{ kind: 'picture', id: shot.id }]} at={0} onClose={() => setShot(null)} />}
       {board && composing?.board === slug && (
         <NewThreadDialog key={slug} board={slug} boardTitle={board.title} postMax={board.postMax ?? 2000} initialFile={composing.file} onClose={() => setComposing(null)} />
       )}
@@ -236,6 +242,7 @@ export function BoardStage() {
           archivedPage={archive}
           open={open && !mobile}
           tuck={open && mobile}
+          onPicture={showShot}
         >
           <ThreadSidebar
             board={board}
