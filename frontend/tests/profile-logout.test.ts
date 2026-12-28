@@ -91,7 +91,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   if (down) return Response.json({ error: 'down' }, { status: 503 })
   if (path.startsWith('/api/users/none')) return Response.json({ error: 'no such user' }, { status: 404 })
   if (/^\/api\/users\/\w+$/.test(path)) return Response.json({ name: path.split('/').at(-1), followers: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, presence: 'offline', verified: true, avatar: me === 'ann' ? 1 : me === 'bob' ? 3 : 2, following: me === 'ann' })
-  if (path.startsWith('/api/users/')) return Response.json({ blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: null, joined: '2026-01-01T00:00:00Z', followers: 1 })
+  if (path.startsWith('/api/users/')) return Response.json({ blocks: [], cols: 12, meta: {}, socials: { links: [] }, avatar: me === null || path.split('/')[3] !== me ? null : me === 'ann' ? 1 : 3, joined: '2026-01-01T00:00:00Z', followers: 1 })
   return Response.json({})
 }) as typeof fetch
 

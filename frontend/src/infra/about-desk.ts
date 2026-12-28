@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
 import { refusedFor } from '@/infra/about-finish';
-import { askDraft, dropDraft, heldDraft, holdDraft, holdLive } from '@/infra/about-held';
+import { askDraft, askPage, dropDraft, heldDraft, holdDraft, holdLive } from '@/infra/about-held';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteTold, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
 import { api, ApiError, type DraftTurn, TIMED_OUT } from '@/infra/api';
@@ -11,6 +11,7 @@ import { type AskAgain, askAgain } from '@/infra/ask-again';
 import { idOfThisLogin, mayRecover, meAtom, myIdAtom, onAccountLeft, onLeaving, refreshMeInfo, viewerSure, whoIsLoggedIn } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { lastLogin } from '@/infra/login-mark';
+import { pageOf } from '@/infra/own-reads';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 
@@ -747,7 +748,7 @@ export class AboutDesk {
       const { draft } = await this.read();
       if (draft.version === doubt.stamp) page = draft;
       else if (!draft.version || !doubt.over.includes(draft.version)) {
-        const live = await api.aboutBlocks(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
+        const live = await askPage(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
         if (printOf(live) === doubt.print) page = live;
         over = Boolean(draft.version);
       }
@@ -843,7 +844,7 @@ export class AboutDesk {
     if (alive) keptAlive += size;
     const asked = rightNow();
     try {
-      const page = await api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size), report: !this.again.missing() });
+      const page = await pageOf(this.name, () => api.saveAboutDraft(this.name, list, cols, this.pcols, turn, { keepalive: alive, cache: 'no-store', timeoutMs: timeFor(size), report: !this.again.missing() }));
       hear(asked, page.now);
       return page;
     } catch (err) {
@@ -913,7 +914,7 @@ export class AboutDesk {
     const beside = id === null ? [] : lyingBeside(id, this.unseen);
     const { draft, written } = await this.read();
     const left = oneLimit ? Math.max(1, Math.ceil(SAVE_GIVE_UP_MS - (performance.now() - at.tick))) : SAVE_GIVE_UP_MS;
-    return { page: await api.aboutBlocks(this.name, { timeoutMs: left }), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
+    return { page: await askPage(this.name, { timeoutMs: left }), draft, written, version: draft.version ?? '', changed: Boolean(draft.changed), at, own, beside };
   }
 
   private async restore(reset: Reset, pressed: boolean, from: When): Promise<void> {
@@ -947,7 +948,7 @@ export class AboutDesk {
       try {
         await this.wire(current, this.latestCols.current);
         if (!this.bare || this.reset !== reset) return;
-        const page = await api.aboutBlocks(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
+        const page = await askPage(this.name, { timeoutMs: SAVE_GIVE_UP_MS });
         if (this.reset !== reset || printOf(page) === printOf(this.now())) return;
         reset.version = null;
       } catch (err) {
@@ -1218,7 +1219,7 @@ export class AboutDesk {
       if (this.since(turn.stamp) > 0 || (!this.stored && this.typings !== from)) throw movedOn();
       this.went = true;
       try {
-        return await send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock))));
+        return await pageOf(this.name, () => send(screen, turn, timeFor(sizeOf(screen.blocks.map(wireBlock)))));
       } catch (err) {
         lost = unanswered(err) ? { stamp: turn.stamp, over: turn.over ?? [], print: printOf(screen) } : null;
         const other = movedTo(err);

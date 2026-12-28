@@ -344,7 +344,9 @@ so the two never tell the same refusal. `startSave` counts the saves of each kin
 (`refused`), an older one says nothing and moves nothing, and a notice that is up goes when a later save goes through
 (`saved`), on the profile page too (`standingAtom`). The bio needs none of this, its saves go out one after another. The presence goes out one save at a time too (`setPresenceChoice`):
 a pick made meanwhile waits for the answer, so the last pick wins on the server, and one that a newer pick has passed is never sent.
-Until the last pick is answered it stays marked, also when the socket tells an older one (`identifiedAs`). A waiting pick is dropped
+Until the last pick is answered it stays marked, also when the socket tells an older one (`identifiedAs`). An answer is not put over
+a choice the socket told after that pick was sent, as when another tab picked meanwhile; the socket telling the answer of the pick
+before is no news. A waiting pick is dropped
 when the account is left. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
 may work that long on one. An uploaded picture keeps the limits of `upload-limit.ts`.
 
@@ -353,9 +355,27 @@ may work that long on one. An uploaded picture keeps the limits of `upload-limit
 My links, saved and on their way, outside the settings window, so closing and opening it loses neither. `saveMySocials` sends one
 save at a time: a second one waits for the first answer, so the newest links win on the server too. Until the answer
 `sendingSocialsAtom` holds the newest links that were sent, and settings shows them, as it does with the bio and the presence.
-`savedSocialsAtom` holds what a save kept, by name: settings, the profile page and the card show it at once, and a read that was
-asked before that save does not take it back. A rename moves it to the new name. A refusal of older links is not told while
+`savedSocialsAtom` holds the newest links I was given, by name: settings, the profile page and the card show what a save kept at
+once, until a later read brings other ones (`newest.ts` below). A rename moves it to the new name. A refusal of older links is not told while
 newer ones wait, since those are told by their own answer. Leaving the account drops a save that has not gone out yet.
+
+## `newest.ts`, `own-reads.ts`
+
+A window never shows an older value of my own links, bio or picture than one it was given later. `newestOf` keeps one value and
+the order of what brought it: a read counts from the moment it was asked, a save from its answer.
+
+- a read asked after the save was answered takes the place of what was saved here, so a change made on another device shows.
+- a read asked earlier than the newest one is dropped. one that ran beside a save and brings neither the former value nor the
+  saved one settles nothing: the profile is asked again (`loadMyProfile`).
+- a save whose answer comes after such a read is not put over it, and the profile is asked again. a read of the former value
+  meanwhile lets the answer show, and the profile is asked once more, since the former value may have been put back elsewhere.
+- a save that may have been stored although its answer was lost ends every read asked before it (`lost`).
+
+`askOwn(name)` is called before a request that reads my card and takes its answer: `loadMyProfile`, `askPeek` and the links of
+settings. `pageOf(name, ask)` does the same around every answer that is an about page: the page, its draft, a saved draft and a
+published page. `socials-atoms.ts` and `profile-atoms.ts` listen with `onOwnReads` and put what is newest in settings, the own page,
+the card, the corner and the lines of open chats. For another name nothing listens, except that a page read also counts for links
+this tab still holds from an account it had before.
 
 ## `atoms/profile-popup-atoms.ts`
 

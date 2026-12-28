@@ -2,6 +2,7 @@ import type { AboutPage } from '@/infra/about-blocks';
 import { hear, rightNow, type When } from '@/infra/about-clock';
 import { api, type RequestOptions } from '@/infra/api';
 import { idOfThisLogin, meAtom, onViewerChange } from '@/infra/atoms/auth-atoms';
+import { pageOf } from '@/infra/own-reads';
 import { queryClient } from '@/infra/query-client';
 import { store } from '@/infra/store';
 
@@ -63,9 +64,11 @@ export function dropPage(name: string) {
   queryClient.removeQueries({ queryKey: [PAGE, name], exact: true });
 }
 
+export const askPage = (name: string, options?: RequestOptions): Promise<AboutPage> => pageOf(name, () => api.aboutBlocks(name, options));
+
 export async function readPage(name: string, options?: RequestOptions): Promise<AboutPage> {
   const same = sameTurn(`${PAGE} ${name}`);
-  const page = await api.aboutBlocks(name, options);
+  const page = await askPage(name, options);
   return same() ? holdPage(name, page) : (heldPage(name) ?? page);
 }
 
@@ -87,7 +90,7 @@ export function dropDraft(name: string) {
 export async function askDraft(name: string, timeoutMs?: number): Promise<{ asked: When; draft: AboutPage }> {
   const asked = rightNow();
   const same = sameTurn(`${DRAFT} ${name}`);
-  const draft = await api.aboutDraft(name, timeoutMs);
+  const draft = await pageOf(name, () => api.aboutDraft(name, timeoutMs));
   hear(asked, draft.now);
   if (same()) holdDraft(name, draft);
   return { asked, draft };

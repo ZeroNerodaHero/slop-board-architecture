@@ -9,6 +9,7 @@ import { idOfThisLogin, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { notePage } from '@/infra/atoms/profile-popup-atoms';
 import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { worthAsking } from '@/infra/first-load';
+import { cleanSocials, socialsKey } from '@/infra/socials';
 import { Button } from '@/shared-components/Button';
 import { useAboutBar } from '@/shared-components/about/AboutBar';
 import { type AboutDocValue, useAboutDoc } from '@/shared-components/about/AboutDoc';
@@ -83,7 +84,7 @@ function AboutLive({ name, edit = false, editing = false, onEditing, onPending, 
   const page = useMemo(() => {
     if (!loaded) return null;
     if (hideSocials) return withoutSocials(loaded);
-    return fresh ? { ...loaded, socials: fresh } : loaded;
+    return fresh && socialsKey(fresh) !== socialsKey(cleanSocials(loaded.socials)) ? { ...loaded, socials: fresh } : loaded;
   }, [loaded, fresh, hideSocials]);
   useEffect(() => {
     if (loaded) notePage(name, shownBlocks(loaded.blocks, loaded.socials.links.length).length > 0);

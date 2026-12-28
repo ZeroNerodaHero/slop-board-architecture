@@ -6,6 +6,7 @@ import { type AboutPage, shownBlocks } from '@/infra/about-blocks';
 import { api, isMissingPage } from '@/infra/api';
 import { askUntilAnswered } from '@/infra/ask-until-answered';
 import { cleanName, isValidName } from '@/infra/names';
+import { pageOf } from '@/infra/own-reads';
 import { useTabTitle } from '@/infra/use-tab-title';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
@@ -23,7 +24,7 @@ function useLivePage(name: string): [Load, () => void] {
   useEffect(() => {
     if (!isValidName(name)) return;
     return askUntilAnswered(
-      (options) => api.aboutBlocks(name, options),
+      (options) => pageOf(name, () => api.aboutBlocks(name, options)),
       (page) => {
         const shown = shownBlocks(page.blocks, page.socials.links.length);
         setLoad(shown.length > 0 ? { kind: 'page', page } : { kind: 'none', avatar: page.avatar });
