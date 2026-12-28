@@ -3264,11 +3264,11 @@ mod tests {
     #[test]
     fn every_route_that_can_take_sight_drops_the_unseeing() {
         let src = include_str!("group_mod.rs");
-        for route in ["create_role", "update_role", "delete_role", "take_role", "set_channel_roles", "transfer_ownership", "revoke_owner"] {
+        for route in ["create_role", "save_role", "delete_role", "take_role", "set_channel_roles", "transfer_ownership", "revoke_owner"] {
             let from = src.find(&format!("\nasync fn {route}(")).unwrap_or_else(|| panic!("{route}"));
             let body = &src[from..];
             let body = &body[..body.find("\n}\n").unwrap()];
-            assert!(body.contains("crate::voice::drop_unseeing(&s, &group, "), "{route}");
+            assert!(["&s", "s"].iter().any(|s| body.contains(&format!("crate::voice::drop_unseeing({s}, &group, "))), "{route}");
         }
         let made = &src[src.find("\nasync fn create_role(").unwrap()..];
         assert!(made[..made.find("\n}\n").unwrap()].contains("if !channels.is_empty() {\n        crate::voice::drop_unseeing"));
@@ -3780,7 +3780,7 @@ mod tests {
             (json!({ "name": "HELPERS" }), StatusCode::CONFLICT),
             (json!({ "color": "red" }), StatusCode::BAD_REQUEST),
             (json!({ "cooldown": 3601 }), StatusCode::BAD_REQUEST),
-            (json!({ "perms": { "kick": "no" } }), StatusCode::UNPROCESSABLE_ENTITY),
+            (json!({ "perms": { "kick": "no" } }), StatusCode::BAD_REQUEST),
         ] {
             let was = k.role("staff").await;
             let (status, said) = k.send("PATCH", "owner", &path, part.clone()).await;
@@ -3844,7 +3844,7 @@ mod tests {
             ("owner", vec![], true, json!({ "roles": [staff], "add": [staff], "remove": [] }), StatusCode::OK, vec![staff], false),
             ("owner", vec![], false, json!({ "roles": [], "add": [], "remove": [uuid::Uuid::nil()] }), StatusCode::OK, vec![], false),
             ("owner", vec![staff], false, json!({ "roles": [], "add": [uuid::Uuid::nil()], "remove": [staff] }), StatusCode::NOT_FOUND, vec![staff], false),
-            ("owner", vec![staff], false, json!({ "roles": [], "add": ["x"], "remove": [] }), StatusCode::UNPROCESSABLE_ENTITY, vec![staff], false),
+            ("owner", vec![staff], false, json!({ "roles": [], "add": ["x"], "remove": [] }), StatusCode::BAD_REQUEST, vec![staff], false),
             ("owner", vec![staff, helpers], false, json!({ "roles": [] }), StatusCode::OK, vec![], false),
             ("owner", vec![], true, json!({ "roles": [] }), StatusCode::OK, vec![], false),
             ("keeper", vec![shapers, staff], false, json!({ "roles": [], "add": [], "remove": [staff] }), StatusCode::OK, vec![shapers], false),
@@ -3872,25 +3872,25 @@ mod tests {
     #[ignore]
     async fn two_saves_of_who_sees_a_channel_at_once_keep_both_changes() {
         let k = keeps("rcq").await;
-        let [staff, helpers, shapers] = ["staff", "helpers", "shapers"].map(|name| k.roles[name]);
+        let [staff, helpers, keepers] = ["staff", "helpers", "keepers"].map(|name| k.roles[name]);
         let path = "/channels/both/roles";
         let first = k.at_once([
-            ("PUT", "owner", path, json!({ "roles": [staff, helpers, shapers], "add": [shapers], "remove": [] })),
-            ("PUT", "admin", path, json!({ "roles": [helpers], "add": [], "remove": [staff] })),
+            ("PUT", "owner", path, json!({ "roles": [staff, helpers, keepers], "add": [keepers], "remove": [] })),
+            ("PUT", "keeper", path, json!({ "roles": [helpers], "add": [], "remove": [staff] })),
         ]);
         let first = first.await;
         let both = k.seers("both").await;
         let then = k.at_once([
-            ("PUT", "owner", path, json!({ "roles": [helpers], "add": [], "remove": [shapers] })),
-            ("PUT", "admin", path, json!({ "roles": [shapers], "add": [], "remove": [helpers] })),
+            ("PUT", "owner", path, json!({ "roles": [helpers], "add": [], "remove": [keepers] })),
+            ("PUT", "keeper", path, json!({ "roles": [keepers], "add": [], "remove": [helpers] })),
         ]);
         let then = then.await;
         let none = k.seers("both").await;
         k.done().await;
-        let mut want = vec![helpers, shapers];
+        let mut want = vec![helpers, keepers];
         want.sort();
-        assert_eq!((first[0], both), (StatusCode::OK, (want, false)));
-        assert_eq!((then[0], none), (StatusCode::OK, (vec![], true)), "nobody picked everyone");
+        assert_eq!((first, both), ([StatusCode::OK; 2], (want, false)));
+        assert_eq!((then, none), ([StatusCode::OK; 2], (vec![], true)), "nobody picked everyone");
     }
 
     #[tokio::test]
