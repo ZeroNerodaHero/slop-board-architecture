@@ -2237,7 +2237,7 @@
       "date": "2026-12-10",
       "pr": 726,
       "how": [
-        "Use a passkey, your secret phrase, or scan a code from a device that is already open.",
+        "Use a passkey, your secret phrase, or scan a code from a device that is already open. If your browser cannot save the keys, the messages stay open until you reload or close the page.",
         "On a phone, scan is at the bottom left, under the twelve words.",
         "Until then private messages show as locked. If the unlock window opens by itself while you type somewhere else, your cursor stays there.",
         "Text sent from a device that is still locked goes out unencrypted."

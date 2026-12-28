@@ -147,20 +147,41 @@ async function openSealed(browser, view, mobile, count, words) {
   return { context, page, net, phrase };
 }
 
+const keyStorage = (page) =>
+  page.evaluate(async () => {
+    const wait = (request) =>
+      new Promise((done, fail) => {
+        request.onsuccess = () => done(request.result);
+        request.onerror = () => fail(request.error);
+      });
+    try {
+      const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+      const opening = indexedDB.open('can-store-keys');
+      opening.onupgradeneeded = () => opening.result.createObjectStore('keys');
+      const keys = (await wait(opening)).transaction('keys', 'readwrite').objectStore('keys');
+      await wait(keys.put(key, 'one'));
+      return (await wait(keys.get('one'))) ? 'this browser stores keys' : 'this browser loses the keys it stores';
+    } catch (err) {
+      return `this browser cannot store keys (${err.name}: ${err.message})`;
+    }
+  });
+
 async function unlocks(page, phrase) {
-  const unlocked = await page.evaluate(async (phrase) => {
+  const { unlocked, before, why } = await page.evaluate(async (phrase) => {
     const { store } = await import('/src/infra/store.ts');
     const { shieldStateAtom } = await import('/src/infra/atoms/shield-state.ts');
-    const { unlockShield } = await import('/src/infra/atoms/shield-atoms.ts');
+    const { shieldErrorAtom, unlockShield } = await import('/src/infra/atoms/shield-atoms.ts');
     for (const end = Date.now() + 15000; store.get(shieldStateAtom) !== 'locked' && Date.now() < end; ) await new Promise((done) => setTimeout(done, 25));
-    return unlockShield(phrase);
+    const before = store.get(shieldStateAtom);
+    return { unlocked: await unlockShield(phrase), before, why: store.get(shieldErrorAtom) };
   }, phrase);
-  expect(unlocked === 'ok', `the keys did not open: ${unlocked}`);
+  if (unlocked !== 'ok') throw new Error(`the keys did not open: ${unlocked ?? (why || 'no reason given')}, from ${before}, ${await keyStorage(page)}`);
   await opened(page);
 }
 
 const opened = async (page) => {
-  const all = await page.evaluate(async ([name, limit]) => {
+  const shut = await page.evaluate(async ([name, limit]) => {
+    const { shieldStateAtom } = await import('/src/infra/atoms/shield-state.ts');
     const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
     const { store } = await import('/src/infra/store.ts');
     const frame = () => new Promise((done) => requestAnimationFrame(done));
@@ -169,9 +190,9 @@ const opened = async (page) => {
       const lines = store.get(room.linesAtom);
       still = lines.length && lines.every(({ lock }) => lock === 'ok') ? still + 1 : 0;
     }
-    return still === 20;
+    return still === 20 ? null : `the keys are ${store.get(shieldStateAtom)}`;
   }, [NAME, OPEN_MS]);
-  expect(all, 'some encrypted lines stayed shut');
+  if (shut) throw new Error(`some encrypted lines stayed shut: ${shut}, ${await keyStorage(page)}`);
 };
 
 async function open(browser, view, mobile, count, hasty, texts) {
@@ -2143,6 +2164,34 @@ const ZERO = {
   }
 };
 
+const UNSTORED = {
+  'an encrypted chat opens for this visit in a browser that cannot store its keys': async ({ page, phrase }) => {
+    await page.evaluate(() => {
+      const real = IDBObjectStore.prototype.put;
+      const holdsKey = (value) => value instanceof CryptoKey || (!!value && typeof value === 'object' && !ArrayBuffer.isView(value) && Object.values(value).some(holdsKey));
+      window.refusals = 0;
+      IDBObjectStore.prototype.put = function (value, ...rest) {
+        if (!holdsKey(value)) return real.call(this, value, ...rest);
+        window.refusals += 1;
+        throw new DOMException('The object can not be cloned.', 'DataCloneError');
+      };
+    });
+    await unlocks(page, phrase);
+    const read = await readsLines(page);
+    const { refusals, state } = await page.evaluate(async () => {
+      const { store } = await import('/src/infra/store.ts');
+      const { shieldStateAtom } = await import('/src/infra/atoms/shield-state.ts');
+      const { loadShield } = await import('/src/infra/atoms/shield-atoms.ts');
+      await loadShield();
+      return { refusals: window.refusals, state: store.get(shieldStateAtom) };
+    });
+    expect(refusals > 0, 'the browser was never asked to store a key');
+    expect(state === 'ready', `asked again, the keys are ${state}`);
+    await opened(page);
+    return `${read} lines read, ${refusals} keys refused`;
+  }
+};
+
 const SEALED = {
   'encrypted lines with link previews that open above the line being read do not move it': async ({ page, phrase }) => {
     await wheelUntil(page, atLine(page, 150));
@@ -2287,7 +2336,8 @@ const UNEVEN = {
     [FAR, 160, false, (n) => n % 3 === 0 && LONG_WORD],
     [UNEVEN, 421, false, (n) => n % 4 === 1 && `${TALL.repeat(n % 3 ? 1 : 3)}${n}`],
     [SEALED, 260],
-    [ZERO, 20]
+    [ZERO, 20],
+    [UNSTORED, 20]
   ])
     for (const [name, run] of Object.entries(cases))
       for (const [view, mobile] of [
@@ -2301,7 +2351,7 @@ const UNEVEN = {
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
-            const opened = cases === SEALED || cases === ZERO ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, texts);
+            const opened = [SEALED, ZERO, UNSTORED].includes(cases) ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, texts);
             try {
               return await run(opened);
             } finally {
