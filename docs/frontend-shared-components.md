@@ -272,6 +272,8 @@ once for each time. A notice that only moves to another window says nothing. A c
 in `crop-said`, politely: the line is there first and its words come 100 ms later, because a polite region that arrives with its words
 can stay silent. A place that shows a refusal through a notice has no live line of its own: its hidden line (`Status` with `quiet`,
 `profile-bio-status`, `<id>-error`) is plain text, and on a phone `about-draft` is `aria-live="off"` while `about-status-notice` stands.
+An escape that is held down counts once, for every window, menu and field: `installOneEscape` (`infra/window-escape.ts`, called
+in `main.tsx`) stops the repeats before anything hears them, except those of a word being composed.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with
@@ -289,6 +291,8 @@ It can come late (the picture or its own code was still loading) while somebody 
 but the cursor stays in the field (`standBeside` with `untilRest`): it becomes modal and takes the focus a second after the
 last key, never in the middle of a composed word, or at once with a press, a tap or when the field is left. Escape, back and
 a press outside close it as ever. Inside the window the box does not take the focus from the name of an emote.
+A notice over it changes nothing of this: once the notice is closed the window waits on for a quiet second. For a second after
+a window over it closed (`justUncovered`), escape and back never close the crop window: they only bring it to the front.
 `test/notice-typing.js` (`ONLY='crop window'`) covers it.
 
 ## `frontend/src/shared-components/Emote.tsx`

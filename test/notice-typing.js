@@ -1515,7 +1515,7 @@ const PICTURE = 'held9';
 const HREF = '#about-set-href';
 const INK = '#about-modal-ink-held1-md';
 const box9 = ({ api }) => api.draft.blocks.find((b) => b.id === PICTURE);
-const asksCrop = async (at) => {
+const asksCrop = async (at, first) => {
   const { tab, api } = at;
   const { blocks } = api.draft;
   blocks.push({ ...blocks[0], id: PICTURE, kind: 'image', md: '', file: 7, row: 11 });
@@ -1540,6 +1540,7 @@ const asksCrop = async (at) => {
   await at.reload();
   await tab.locator('#about-edit:not([disabled])').waitFor();
   await wait(700);
+  await first?.();
   await openBlock(PICTURE)(at);
   held = new Promise((done) => (let_ = done));
   await at.press('#about-change-image');
@@ -1678,6 +1679,175 @@ const cropComposed = async (at) => {
   await cdp.send('Input.insertText', { text: '日本語' });
   await cropFocus(at);
   same(await valueOf(at, INK), '日本語', 'the composed word');
+};
+const layers = ({ tab }, ids) =>
+  tab.evaluate((all) => {
+    const how = (el) => (!el ? 'gone' : el.tagName !== 'DIALOG' ? 'up' : !el.matches(':modal') ? 'beside' : el.contains(document.activeElement) ? 'has the focus' : 'modal');
+    return all.map((id) => `${id}: ${how(document.getElementById(id))}`).join(', ');
+  }, ids);
+const HEADING = 'held8';
+const UNDER = {
+  ...FIELDS,
+  title: { sel: `#about-modal-ink-${HEADING}-title`, first: async ({ api }) => void api.draft.blocks.push({ ...api.draft.blocks[0], id: HEADING, kind: 'heading', title: 'my page', md: '', row: 16 }), open: openBlock(HEADING) }
+};
+const newerOverCrop = async (at) => {
+  const { api, tab } = at;
+  const { blocks } = api.draft;
+  const let_ = at.holdRead();
+  at.elsewhere('old words', 'second THEIRS');
+  api.draft.blocks.push(blocks.find((b) => b.id === PICTURE));
+  await openBlock('held1')(at);
+  await tab.locator(INK).click();
+  await tab.keyboard.type(' mine');
+  await shut(at);
+  await until(() => api.log.includes('save 409'), 'the save is refused');
+  return let_;
+};
+const BEFORE_EDIT = new Set(['status', 'presenceLeft']);
+const cropUnder = async (at, field, what, quiet = false) => {
+  const { tab } = at;
+  const { sel, first, open } = UNDER[field];
+  const { id } = LANDS[what];
+  const land = {};
+  await first?.(at);
+  land.crop = await asksCrop(at, async () => {
+    if (BEFORE_EDIT.has(what)) land.over = await LANDS[what].lands(at);
+  });
+  await shut(at);
+  if (what === 'newer') land.over = await newerOverCrop(at);
+  else if (!BEFORE_EDIT.has(what)) land.over = await LANDS[what].lands(Object.assign(at, { edit: () => editing(at) }));
+  await open(at);
+  await tab.locator(sel).first().click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
+  setTimeout(land.crop, 130);
+  await tab.keyboard.type('we go - to', DELAY);
+  await tab.locator('#crop-box').waitFor({ timeout: 3000 });
+  if (quiet) {
+    await cropFocus(at);
+    land.over();
+  } else {
+    setTimeout(land.over, 130);
+    await tab.keyboard.type(' the = sea', DELAY);
+  }
+  await tab.locator(`#${id}`).waitFor({ timeout: 3000 });
+  const up = { sel, id, ids: field === 'chat' ? [id, 'crop', 'friend-chat'] : [id, 'crop', 'about-block-modal'], words: quiet ? 'we go - to' : 'we go - to the = sea' };
+  await wait(1200);
+  same(await layers(at, up.ids), `${id}: ${quiet ? 'has the focus' : 'beside'}, crop: ${quiet ? 'modal' : 'beside'}, ${up.ids[2]}: up`, 'the windows before the first press');
+  return up;
+};
+const stand = async (at, up, notice, crop, when) => same(await layers(at, up.ids), `${up.id}: ${notice}, crop: ${crop}, ${up.ids[2]}: up`, `the windows ${when}`);
+const CROP_WAITS = 'this picture is waiting';
+const hearsWindows = ({ tab }) =>
+  tab.evaluate(() => {
+    window.windowsTold = [];
+    new MutationObserver((changes) => {
+      for (const { target, addedNodes } of changes)
+        for (const node of addedNodes) if (target.id && /-(said|again)$/.test(target.id) && node.textContent.trim()) window.windowsTold.push(node.textContent.trim());
+    }).observe(document, { childList: true, subtree: true });
+  });
+const windowsTold = ({ tab }) => tab.evaluate(() => window.windowsTold.splice(0));
+const pressesOut = (at, how) => (how === 'back' ? at.tab.goBack() : at.tab.keyboard.press('Escape'));
+const typesOn = (field, what, how = 'escape') => async (at) => {
+  const { tab } = at;
+  const up = await cropUnder(at, field, what);
+  await hearsWindows(at);
+  await pressesOut(at, how);
+  await wait(200);
+  await tab.keyboard.type(' and - on = we go', DELAY);
+  await stand(at, up, 'gone', 'beside', 'while typing goes on');
+  same([await valueOf(at, up.sel), `#${await focus(at)}`], [`${up.words} and - on = we go`, up.sel], 'the words and the cursor after one press');
+  await at.shot(tab, 'typed-on');
+  await cropFocus(at);
+  same(await windowsTold(at), [CROP_WAITS], 'what a screen reader is told after one press');
+  same(await cropBox(at), await restingBox(at), 'the box after the typing');
+  await at.press('#crop-use');
+  await tab.locator('#crop').waitFor({ state: 'detached' });
+  await until(() => box9(at).file === 99, 'the cut picture is saved');
+  same([await valueOf(at, up.sel), `#${await focus(at)}`], [`${up.words} and - on = we go`, up.sel], 'the words and the cursor after the crop');
+};
+const twoPresses = (gap, how = 'escape', quiet = false, what = 'preset') => async (at) => {
+  const { tab } = at;
+  const up = await cropUnder(at, 'text', what, quiet);
+  await tab.evaluate(() => {
+    window.heardAt = [];
+    for (const kind of ['keydown', 'popstate']) addEventListener(kind, () => window.heardAt.push(performance.now()), true);
+  });
+  await hearsWindows(at);
+  await pressesOut(at, how);
+  await wait(gap);
+  await pressesOut(at, how);
+  await wait(400);
+  const [first, ...others] = await tab.evaluate(() => window.heardAt);
+  if (others.some((later) => later - first > 950)) return console.log(`the second press came too late to judge, ${gap} ms`);
+  await stand(at, up, 'gone', 'has the focus', 'after two presses');
+  same(await windowsTold(at), quiet ? [] : [CROP_WAITS], 'what a screen reader is told after two presses');
+  await wait(1000);
+  await pressesOut(at, how);
+  await wait(400);
+  await stand(at, up, 'gone', 'gone', 'after the third press');
+  same([await valueOf(at, up.sel), `#${await focus(at)}`, box9(at).file], [up.words, up.sel, 7], 'the words, the cursor and the picture');
+};
+const holdsEscape = async ({ tab }) => {
+  await tab.keyboard.down('Escape');
+  await wait(500);
+  for (let n = 0; n < 30; n += 1, await wait(33)) await tab.keyboard.down('Escape');
+  await tab.keyboard.up('Escape');
+  await wait(400);
+};
+const heldOverCrop = (quiet) => async (at) => {
+  const up = await cropUnder(at, 'text', 'preset', quiet);
+  await hearsWindows(at);
+  await holdsEscape(at);
+  await stand(at, up, 'gone', 'has the focus', 'after a held escape');
+  same(await windowsTold(at), quiet ? [] : [CROP_WAITS], 'what a screen reader is told after a held escape');
+  await holdsEscape(at);
+  await stand(at, up, 'gone', 'gone', 'after a second held escape');
+  await holdsEscape(at);
+  same(await layers(at, up.ids), `${up.id}: gone, crop: gone, about-block-modal: gone`, 'the windows after a third held escape');
+};
+const heldOverPicker = async (at) => {
+  const { tab } = at;
+  const ids = ['about-newer-draft', 'about-cell-picker'];
+  const land = await LANDS.newer.lands(at);
+  await tab.locator('#about-canvas [data-cell]').first().focus();
+  await tab.keyboard.press('Enter');
+  await tab.locator('#about-cell-picker').waitFor();
+  land();
+  await at.notice.waitFor();
+  await wait(1200);
+  await holdsEscape(at);
+  same(await layers(at, ids), 'about-newer-draft: gone, about-cell-picker: up', 'the windows after a held escape');
+  await holdsEscape(at);
+  same(await layers(at, ids), 'about-newer-draft: gone, about-cell-picker: gone', 'the windows after a second held escape');
+};
+const heldOverUnlock = async (at) => {
+  const { tab } = at;
+  const ids = ['profile-status-error', 'shield-unlock-sheet', 'friend-chat'];
+  const unlock = await LANDS.unlock.lands(at);
+  const status = await LANDS.status.lands(at);
+  await tab.locator(SEARCH).first().click();
+  for (const [land, id] of [[unlock, ids[1]], [status, ids[0]]]) {
+    setTimeout(land, 130);
+    await tab.keyboard.type('we all go', DELAY);
+    await tab.locator(`#${id}`).waitFor({ timeout: 3000 });
+  }
+  await wait(1200);
+  await holdsEscape(at);
+  same(await layers(at, ids), 'profile-status-error: gone, shield-unlock-sheet: beside, friend-chat: up', 'the windows after a held escape');
+  same([await valueOf(at, SEARCH), `#${await focus(at)}`], ['we all gowe all go', SEARCH], 'the words and the cursor');
+  await holdsEscape(at);
+  same(await layers(at, ids), 'profile-status-error: gone, shield-unlock-sheet: gone, friend-chat: up', 'the windows after a second held escape');
+};
+const heldOverSettings = async (at) => {
+  const land = await LANDS.presence.lands(at);
+  land();
+  await at.tab.locator('#presence-note-dialog').waitFor();
+  await wait(1200);
+  await holdsEscape(at);
+  same(await layers(at, ['presence-note-dialog', 'user-modal']), 'presence-note-dialog: gone, user-modal: has the focus', 'the windows after a held escape');
+  await holdsEscape(at);
+  same(await layers(at, ['presence-note-dialog', 'user-modal']), 'presence-note-dialog: gone, user-modal: gone', 'the windows after a second held escape');
 };
 const SETS_OFF = ['presence', 'links', 'bio', 'unlock', 'unsent', 'status', 'newer', 'reason', 'preset'];
 const stateOf = async ({ tab }, whats, sel) => {
@@ -2145,6 +2315,27 @@ const CASES = {
   'a press in the crop window while typing': cropPressed,
   'typing the name of a new group, the crop window of its picture comes': cropInForm,
   'a word composed in another block, a crop window comes': cropComposed,
+  'a refused preset over a waiting crop window, one escape, typing in the block goes on': typesOn('text', 'preset'),
+  'a refused preset over a waiting crop window, one escape, typing in the title goes on': typesOn('title', 'preset'),
+  'a refused preset over a waiting crop window, one escape, typing in the link goes on': typesOn('link', 'preset'),
+  'a refused preset over a waiting crop window, one escape, typing in a private chat goes on': typesOn('chat', 'preset'),
+  'a refused status over a waiting crop window, one escape, typing in the block goes on': typesOn('text', 'status'),
+  'a refused status over a waiting crop window, one escape, typing in the title goes on': typesOn('title', 'status'),
+  'a refused status over a waiting crop window, one escape, typing in the link goes on': typesOn('link', 'status'),
+  'a refused status over a waiting crop window, one escape, typing in a private chat goes on': typesOn('chat', 'status'),
+  'a newer draft over a waiting crop window, one escape, typing in a private chat goes on': typesOn('chat', 'newer'),
+  'phone only: the reason of a refused publish over a waiting crop window, one escape, typing in a private chat goes on': typesOn('chat', 'reason'),
+  'phone only: a refused preset over a waiting crop window, one step back, typing in the block goes on': typesOn('text', 'preset', 'back'),
+  ...Object.fromEntries([150, 300, 500, 800].map((gap) => [`a refused preset over a waiting crop window, two escapes ${gap} ms apart: the crop window stays`, twoPresses(gap)])),
+  ...Object.fromEntries([200, 800].map((gap) => [`phone only: a refused preset over a waiting crop window, two steps back ${gap} ms apart: the crop window stays`, twoPresses(gap, 'back')])),
+  'a refused preset over a crop window that had the focus, two escapes 300 ms apart: the crop window stays': twoPresses(300, 'escape', true),
+  'a presence refused after settings is closed over a crop window that had the focus, two escapes 300 ms apart: the crop window stays': twoPresses(300, 'escape', true, 'presenceLeft'),
+  'phone only: a refused preset over a crop window that had the focus, two steps back 200 ms apart: the crop window stays': twoPresses(200, 'back', true),
+  'a refused preset over a waiting crop window, a held escape closes one at a time': heldOverCrop(false),
+  'a refused preset over a crop window that had the focus, a held escape closes one at a time': heldOverCrop(true),
+  'computer only: a newer draft over the block picker, a held escape closes one at a time': heldOverPicker,
+  'computer only: the unlock sheet and a notice over it, a held escape closes one at a time': heldOverUnlock,
+  'computer only: a refused presence over settings, a held escape closes one at a time': heldOverSettings,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
   'computer only: the field is left with two notices up: the front one takes the focus, enter closes it, then the next one takes it': leftWithTwo,

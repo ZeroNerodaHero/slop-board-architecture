@@ -69,7 +69,7 @@ Object.assign(globalThis, {
   }
 });
 
-const { canStandBeside, givesBackTo, isTypingKey, noticeHost, REST_MS, standBeside, takesFront, typingBeside } = await import('../src/infra/notice-focus.ts');
+const { canStandBeside, givesBackTo, isTypingKey, justUncovered, noticeHost, REST_MS, standBeside, takesFront, typingBeside } = await import('../src/infra/notice-focus.ts');
 
 let now = 0;
 let said: string[] = [];
@@ -297,6 +297,132 @@ test('escape belongs to a notice over the window, and the window waits until it 
   leave();
   for (let i = 0; i < 3; i++) pass(REST_MS);
   assert.equal(said[0], 'front');
+});
+
+const cropUnder = (place: (up: El) => El = (up) => up) => {
+  const at = field();
+  page.activeElement = at;
+  const crop = new El().in(place(noticeHost() as unknown as El));
+  const went: string[] = [];
+  const leave = standBeside(crop as unknown as HTMLElement, { front: () => void went.push('crop front'), close: () => void went.push('crop closed'), untilRest: true });
+  const over = new El().in(noticeHost() as unknown as El);
+  const goes = standBeside(over as unknown as HTMLElement, {
+    front: () => void went.push('notice front'),
+    close: () => {
+      went.push('notice closed');
+      goes();
+    }
+  });
+  stop = () => {
+    goes();
+    leave();
+  };
+  pass(REST_MS);
+  key('Escape');
+  assert.deepEqual(went, ['notice closed']);
+  return { at, crop, went };
+};
+
+for (const [where, place] of [
+  ['in the page', (up: El) => up],
+  ['deep in the app', (up: El) => new El().in(new El().in(up))]
+] as const) {
+  test(`a window ${where} that waits under a notice goes on waiting while the typing goes on`, () => {
+    const { went } = cropUnder(place);
+    pass(200);
+    for (const more of [' ', 'a', 'n', 'd', ' ', '-']) {
+      assert.deepEqual(key(more), { stopped: false, went: true }, more);
+      pass(REST_MS - 50);
+    }
+    assert.deepEqual(went, ['notice closed']);
+    pass(100);
+    assert.deepEqual(went, ['notice closed', 'crop front']);
+  });
+
+  test(`a window ${where} that waits stays where it is when the next field is typed in`, () => {
+    const { went } = cropUnder(place);
+    page.activeElement = field('area');
+    page.dispatchEvent(new Event('focusin'));
+    pass(200);
+    assert.deepEqual(went, ['notice closed']);
+  });
+}
+
+for (const gap of [10, 150, 300, 500, 800, REST_MS - 1])
+  test(`an escape ${gap} ms after the one that closed the notice brings the window under it to the front`, () => {
+    const { went, crop } = cropUnder((up) => new El().in(up));
+    pass(gap);
+    assert.equal(justUncovered(crop as unknown as Element), true);
+    assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['notice closed', 'crop front']]);
+  });
+
+test('an escape a second after the one that closed the notice closes the window under it', () => {
+  const { went, crop } = cropUnder((up) => new El().in(up));
+  pass(REST_MS / 2);
+  key('a');
+  pass(REST_MS / 2);
+  assert.equal(justUncovered(crop as unknown as Element), false);
+  assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['notice closed', 'crop closed']]);
+});
+
+const closes = (dialog: El) => {
+  heard.dispatchEvent(Object.defineProperty(new Event('close'), 'target', { value: dialog }));
+  dialog.dispatchEvent(new Event('close'));
+};
+
+test('a notice under a notice hears every escape itself', () => {
+  const [under, over] = [0, 1].map(() => Object.assign(new El().in(body), { open: true, isConnected: true })) as [El, El];
+  takesFront(under as unknown as HTMLDialogElement);
+  takesFront(over as unknown as HTMLDialogElement);
+  closes(over);
+  page.activeElement = under;
+  assert.deepEqual(key('Escape'), { stopped: false, went: true });
+  closes(under);
+});
+
+test('an escape with nobody typing any more brings the uncovered window to the front and goes no further', () => {
+  const { went } = cropUnder();
+  page.activeElement = body;
+  assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['notice closed', 'crop front']]);
+});
+
+test('a window with the focus is not closed by an escape within a second of the notice over it', () => {
+  const button = new El();
+  const under = Object.assign(new El().in(body), { open: true, isConnected: true });
+  const over = Object.assign(new El().in(body), { open: true, isConnected: true });
+  button.in(under);
+  takesFront(under as unknown as HTMLDialogElement, true);
+  page.activeElement = button;
+  assert.deepEqual(key('Escape'), { stopped: false, went: true }, 'nothing lay over it yet');
+  takesFront(over as unknown as HTMLDialogElement);
+  assert.deepEqual(key('Escape'), { stopped: false, went: true }, 'the notice hears its own escape');
+  closes(over);
+  pass(REST_MS - 1);
+  assert.deepEqual([key('Escape'), key('a'), key('Escape', { isComposing: true })], [{ stopped: true, went: false }, { stopped: false, went: true }, { stopped: false, went: true }]);
+  page.activeElement = new El().in(new Modal().in(body));
+  assert.deepEqual(key('Escape'), { stopped: false, went: true }, 'another window has the focus');
+  page.activeElement = button;
+  pass(1);
+  assert.deepEqual(key('Escape'), { stopped: false, went: true });
+  closes(under);
+  page.activeElement = body;
+  assert.deepEqual(key('Escape'), { stopped: false, went: true }, 'a closed window hears nothing');
+});
+
+test('a window that was brought to the front by the second escape is not closed by a third within the second', () => {
+  const { went, crop } = cropUnder();
+  const dialog = Object.assign(new El().in(crop), { open: true, isConnected: true });
+  pass(200);
+  key('Escape');
+  assert.deepEqual(went, ['notice closed', 'crop front']);
+  stop();
+  takesFront(dialog as unknown as HTMLDialogElement, true);
+  page.activeElement = dialog;
+  pass(200);
+  assert.deepEqual(key('Escape'), { stopped: true, went: false });
+  pass(REST_MS);
+  assert.deepEqual(key('Escape'), { stopped: false, went: true });
+  dialog.dispatchEvent(new Event('close'));
 });
 
 const many = (names: string[], at: El = field()) => {

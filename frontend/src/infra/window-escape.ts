@@ -17,6 +17,18 @@ function onEscape(takes: (open: HTMLDialogElement[], e: KeyboardEvent) => boolea
   return () => window.removeEventListener('keydown', onKey);
 }
 
+export function installOneEscape(): void {
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape' || !e.repeat || shouldIgnore(e)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    { capture: true }
+  );
+}
+
 export function passEscape(under: readonly HTMLDialogElement[]): () => void {
   if (under.length === 0) return () => undefined;
   return onEscape((open) => open.every((modal) => under.includes(modal)));
