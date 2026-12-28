@@ -20,7 +20,7 @@ const PAGES = {
   [`/board/${LONG}/archive`]: '#phone-board-rule',
   '/board/tech/one': '[data-post]',
   [`/board/${LONG}/one`]: '[data-post]',
-  '/board/nope': '#phone-you',
+  '/board/nope': '#board-index-title',
   '/news': '#news-title',
   '/news/hello': '#news-post',
   '/board': '#board-index-title',
@@ -259,12 +259,17 @@ const TESTS = {
       async (start) => {
         const page = await start(me);
         const asked = [];
-        page.on('request', (one) => /avatar/.test(one.url()) && asked.push(one.url()));
+        page.on('request', (one) => /\/avatar(\?|$)/.test(one.url()) && asked.push(one.url()));
         await visit(page, '/?view=groups', me);
         await page.waitForFunction(() => document.querySelector('#user-drawer-open img')?.complete ?? true);
         await page.locator('#home-page-2 a[href="/groups/club"]').first().waitFor();
+        await page.route(/\/api\/(groups|explore)\/club(\?|$)/, async (route) => {
+          await wait(400);
+          await route.fallback();
+        });
         await watch(page);
         await page.locator('#home-page-2 a[href="/groups/club"]').first().tap();
+        await page.locator('#group-loading').waitFor({ state: 'attached' });
         await page.locator('#group-drawer-open:not([disabled])').waitFor();
         await page.locator('#user-drawer-open').tap();
         await page.waitForFunction(() => document.querySelector('#user-drawer')?.getBoundingClientRect().right <= innerWidth + 0.5);

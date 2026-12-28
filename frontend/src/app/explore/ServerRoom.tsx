@@ -561,7 +561,7 @@ function RoomSkeleton() {
           </div>
         </>
       )}
-      <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
+      <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:scroll-mt-[100dvh] max-md:gap-4')}>
         <div className={cn('flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent', STACKED_SNAP)}>
           <div className="flex h-6 items-center px-2">
             <Bone className="h-3 w-24" />
