@@ -45,6 +45,7 @@ export function IpBannedDialog() {
       title="this network is banned here"
       closable
       stayOpen
+      late="typing"
       busy={asking.includes(group)}
       error={error}
       yes="ask keepers"

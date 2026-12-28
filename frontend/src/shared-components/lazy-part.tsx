@@ -18,6 +18,7 @@ export function OfflineDialog({ busy, onRetry, onClose }: { busy: boolean; onRet
       heroIcon={RiWifiOffLine}
       closable
       stayOpen
+      late="typing"
       busy={busy}
       yes={RETRY}
       yesVariant="primary"

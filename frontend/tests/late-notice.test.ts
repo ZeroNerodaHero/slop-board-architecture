@@ -96,3 +96,10 @@ test('a press into the field is typing, a press on bare page changes nothing', (
   tell('pointerdown', box);
   assert.equal(comesBeside(elsewhere, 'typing'), true);
 });
+
+test('the windows of the whole app that can open late stand beside somebody who types', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const from = (path: string) => readFile(new URL(`../src/${path}`, import.meta.url), 'utf8');
+  for (const path of ['VpnDialog.tsx', 'IpBannedDialog.tsx', 'lazy-part.tsx', 'user-modal/SecurityTab.tsx']) assert.match(await from(`shared-components/${path}`), /\blate="typing"/, path);
+  assert.match(await from('app/explore/VoiceFailDialog.tsx'), /useNoticePlace\('typing'\)/);
+});

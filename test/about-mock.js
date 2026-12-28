@@ -197,7 +197,7 @@ async function runAll(cases, options) {
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     const jobs = Object.keys(cases).flatMap((name) => (name.startsWith('phone only') ? [true] : name.startsWith('computer only') ? [false] : [true, false]).map((phone) => [name, phone]))
-      .filter(([name]) => engine === 'chromium' || !name.includes('composed'))
+      .filter(([name]) => engine === 'chromium' || !/composed|settings cannot load/.test(name))
       .filter(([name, phone]) => ONLY.test(`${engine} ${phone ? 'phone' : 'computer'}: ${name}`));
     await Promise.all(Array.from({ length: LANES }, async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {

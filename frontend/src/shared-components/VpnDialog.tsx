@@ -9,7 +9,7 @@ export function VpnDialog() {
   const open = useAtomValue(vpnAtom);
   if (!open) return null;
   return (
-    <ConfirmDialog id="vpn" title="vpn detected" closable alone yes="ok" onYes={closeVpn} onNo={closeVpn}>
+    <ConfirmDialog id="vpn" title="vpn detected" closable alone yes="ok" late="typing" onYes={closeVpn} onNo={closeVpn}>
       <div className="flex flex-col items-center gap-3 self-center max-md:min-h-56 max-md:self-stretch">
         <span id="vpn-icon" className="flex items-center justify-center text-primaryBlue max-md:flex-1 max-md:py-8">
           <RiShieldKeyholeLine aria-hidden className="size-12 max-md:size-24" />

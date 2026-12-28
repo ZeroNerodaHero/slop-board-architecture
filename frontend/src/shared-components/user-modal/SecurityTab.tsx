@@ -100,6 +100,7 @@ function LogoutWarning({ kind }: { kind: 'last' | 'note' | 'words' }) {
         yes={words.yes}
         no="keep"
         stayOpen
+        late="typing"
         busy={busy}
         error={said}
         footerStart={
