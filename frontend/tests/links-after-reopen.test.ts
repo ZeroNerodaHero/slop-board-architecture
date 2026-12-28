@@ -49,6 +49,7 @@ const { MemoryRouter } = await import('react-router-dom');
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs } = await import('../src/infra/atoms/presence-atoms.ts');
+const { peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
 const { ProfileTab } = await import('../src/shared-components/user-modal/ProfileTab.tsx');
 const { ProfileNotices } = await import('../src/shared-components/ProfileNotices.tsx');
 
@@ -297,6 +298,20 @@ for (const closed of [false, true])
       await reopen();
       assert.deepEqual([listed(), notices(), sent.length], [[shown], [], 2]);
     });
+
+test('the card of the account has the links of the last save', async () => {
+  await open();
+  store.set(peeksAtom, { ann: { card: { name: 'ann', socials: doc('old') } } } as never);
+  const onCard = () => (store.get(peeksAtom).ann!.card!.socials as Doc).links.map((link) => link.label);
+  await saveLinks('on');
+  await again('one');
+  await draw(false);
+  assert.deepEqual(onCard(), ['old']);
+  await answer();
+  assert.deepEqual(onCard(), ['on']);
+  await answer();
+  assert.deepEqual(onCard(), ['one']);
+});
 
 for (const last of [false, true])
   test(`letters typed after the correction was saved stay, not sent, the correction ${last ? 'refused' : 'saved'}`, async () => {
