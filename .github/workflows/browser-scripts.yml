@@ -158,6 +158,8 @@ jobs:
     runs-on: ${{ matrix.shard.pool == 'mac' && 'macos-15-intel' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     steps:
+      - run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -262,6 +264,8 @@ jobs:
           --label com.docker.compose.oneoff=False
           --label com.docker.compose.config-hash=ci
     steps:
+      - run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
