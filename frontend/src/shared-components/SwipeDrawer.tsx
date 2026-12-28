@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
-import { drawDrawer } from '@/infra/drawers';
+import { drawDrawer, drawerOpens } from '@/infra/drawers';
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -63,6 +63,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
 
   useEffect(() => {
     if (!open) return;
+    if (root.current) drawerOpens(root.current);
     const before = document.activeElement;
     if (!closesFirst(stack)) panel.current?.focus({ preventScroll: true });
     const box = panel.current;

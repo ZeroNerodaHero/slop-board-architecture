@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { closeUnderDrawers } from '@/infra/drawers';
 import { emoteSrc, type Emote as EmoteInfo } from '@/infra/emotes';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { EMOTE_TIP, EmoteCard } from '@/shared-components/EmoteCard';
@@ -44,6 +45,9 @@ export function Emote({
       document.removeEventListener('pointerdown', away, true);
       document.removeEventListener('keydown', escape);
     };
+  }, [pinned]);
+  useEffect(() => {
+    if (pinned && self.current) return closeUnderDrawers(self.current, () => setSheet(null));
   }, [pinned]);
   if (info === null) return <>{`:${name}:`}</>;
   return (

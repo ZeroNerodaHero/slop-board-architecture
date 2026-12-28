@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { drawDrawer, keepUnderDrawers } from '../src/infra/drawers.ts';
+import { closeUnderDrawers, drawDrawer, drawerOpens, keepUnderDrawers } from '../src/infra/drawers.ts';
 
 interface Fake {
   style: { zIndex: string };
   parentElement: Fake | null;
   order: number;
   contains: (other: Fake | null) => boolean;
-  closest: () => null;
+  closest: () => Fake | null;
   compareDocumentPosition: (other: Fake) => number;
 }
 
@@ -69,4 +69,25 @@ test('a window under the drawer, or before it at the same height, takes its labe
   assert.equal(over.el.style.zIndex, '');
   gone();
   for (const { stop } of [...under, over]) stop();
+});
+
+test('a drawer that opens closes what the page under it has open, once', () => {
+  let closed = 0;
+  const stop = closeUnderDrawers(element('30', element()) as unknown as Element, () => {
+    closed += 1;
+    stop();
+  });
+  const drawer = element('50') as unknown as Element;
+  drawerOpens(drawer);
+  drawerOpens(drawer);
+  assert.equal(closed, 1);
+});
+
+test('what a drawer, a window over it or a modal has open stays', () => {
+  const drawer = element('50');
+  const modal = element();
+  modal.closest = () => modal;
+  const stops = [element('auto', drawer), element('auto', element('51')), modal].map((owner) => closeUnderDrawers(owner as unknown as Element, () => assert.fail('closed')));
+  drawerOpens(drawer as unknown as Element);
+  for (const stop of stops) stop();
 });

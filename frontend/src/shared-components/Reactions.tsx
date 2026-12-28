@@ -2,6 +2,7 @@ import { RiEmotionLine } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { closeUnderDrawers } from '@/infra/drawers';
 import { type Emote, emoteSrc, isEmoteId, useEmotes, useUsableEmotes } from '@/infra/emotes';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { EMOJI_NAMES, EMOJIS, MAX_KINDS, QUICK, type Reaction, reacted, whoReacted } from '@/shared-components/reaction-list';
@@ -79,6 +80,10 @@ export function ReactionPicker({
       window.removeEventListener('resize', place);
       document.removeEventListener('pointerdown', outside, true);
     };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (open && button.current) return closeUnderDrawers(button.current, () => setOpen(false));
   }, [open]);
 
   function walk(e: KeyboardEvent<HTMLDivElement>) {

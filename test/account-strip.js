@@ -13,6 +13,10 @@ const ERROR = '#chat-error-tip';
 const LABEL = '[role=tooltip]:not([id$="-error-tip"])';
 const CHAT = '#user-drawer [aria-label^="message "]';
 const FOUND = '#result-chat-pal1';
+const PICKER = '[data-reaction-picker]';
+const SHEET = '[data-emote-sheet]';
+const EMOTE = '11111111-2222-4333-8444-555555555555';
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#a5f"/></svg>';
 const FAR_RIGHT = [60, 120, 200, 260];
 const FAR_LEFT = [300, 240, 160, 100];
 const NOW = Date.now();
@@ -240,6 +244,64 @@ async function label(page, button) {
   await page.keyboard.press('Tab');
   await page.locator(button).first().focus();
   await page.locator(LABEL).waitFor();
+}
+
+async function talk(start, path, width = 390) {
+  const { page } = await start(path, true);
+  await page.setViewportSize({ width, height: 844 });
+  const text = `words <:blob:${EMOTE}>`;
+  const said = Array.from({ length: 6 }, (_, i) => ({ id: 100 + i, from: i % 2 ? 'ann' : 'fo3', to: i % 2 ? 'fo3' : 'ann', text, at: NOW - 60000 + i * 1000, images: [] }));
+  const json = (body) => (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
+  await page.route('**/api/groups/club/messages*', json({ general: lines.map((line) => ({ ...line, text })) }));
+  await page.route('**/api/dm/fo3*', json({ name: 'fo3', friends: true, lines: said }));
+  await page.route(/\/api\/emotes(\?|$)/, json({ emotes: [{ id: EMOTE, name: 'blob', group: 'club', animated: false }] }));
+  await page.route(`**/api/emotes/${EMOTE}*`, (route) => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#user-drawer-open')?.tagName === 'BUTTON' && !!document.querySelector('#user-drawer'));
+  await wait(500);
+  return page;
+}
+
+async function pick(page, list) {
+  const button = page.locator(`${list} [data-line-action=react]`).last();
+  await button.waitFor();
+  await button.evaluate((el) => {
+    el.focus({ preventScroll: true });
+    el.click();
+  });
+  await page.locator(PICKER).waitFor();
+}
+
+async function pinch(page, list) {
+  const emote = page.locator(`${list} [data-emote]`).last();
+  await emote.waitFor();
+  await wait(300);
+  await emote.tap();
+  await page.locator(SHEET).waitFor();
+}
+
+async function goesUnder(page, what, sheet) {
+  await page.evaluate(() => {
+    window.steps = [];
+    const look = () => {
+      const at = document.querySelector('[data-reaction-picker], [data-emote-sheet]');
+      const drawer = document.querySelector('[data-drawer-open]');
+      if (drawer) window.steps.push(!!at);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.locator(`${sheet}-open`).focus();
+  expect(await page.locator(what).isVisible(), `${what} was closed before ${sheet} opened`);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction((sheet) => document.querySelector(sheet).closest('[data-drawer-open]'), sheet);
+  await wait(SLIDE_MS + 200);
+  const steps = await page.evaluate(() => window.steps);
+  expect(steps.length > 3 && steps.slice(1).every((there) => !there), `${what} lies over ${sheet} in ${steps.filter(Boolean).length} of ${steps.length} frames`);
+  expect(await page.evaluate((sheet) => document.activeElement === document.querySelector(sheet), sheet), `the focus is not in ${sheet}`);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((sheet) => getComputedStyle(document.querySelector(sheet)).visibility === 'hidden', sheet);
+  expect(await page.evaluate((sheet) => document.activeElement === document.querySelector(`${sheet}-open`), sheet), `the focus did not go back to the button of ${sheet}`);
 }
 
 const film = (page, label, sheet, press, finger = [], ms = 400) =>
@@ -579,6 +641,34 @@ const CASES = {
     await label(page, '#friend-chat-back');
     const read = await film(page, LABEL, '#user-drawer', null);
     expect(read.every((one) => one.over && one.drawn), `the label is under its own window: ${JSON.stringify(read)}`);
+  },
+  ...Object.fromEntries(
+    [390, 700].flatMap((width) =>
+      [['the reaction picker', PICKER, pick], ['the emote sheet', SHEET, pinch]].map(([name, what, show]) => [
+        `${name} of the page closes when a drawer is opened by key, at ${width}`,
+        async (start) => {
+          const page = await talk(start, '/groups/club', width);
+          for (const sheet of ['#user-drawer', '#group-drawer']) {
+            await show(page, '#page');
+            await goesUnder(page, what, sheet);
+          }
+        }
+      ])
+    )
+  ),
+  'the reaction picker and the emote sheet of a chat over the account page stay': async (start) => {
+    const page = await talk(start, '/');
+    await show(page);
+    await page.locator('#user-drawer [aria-label^="message fo3"]').first().tap();
+    await page.locator('#friend-chat').waitFor();
+    await wait(SLIDE_MS + 200);
+    for (const [what, open] of [[PICKER, pick], [SHEET, pinch]]) {
+      await open(page, '#friend-chat');
+      const read = await film(page, what, '#user-drawer', null);
+      expect(read.every((one) => one.over && one.drawn), `${what} does not stay over its chat: ${JSON.stringify(read.at(-1))}`);
+      await page.keyboard.press('Escape');
+      await page.locator(what).waitFor({ state: 'detached' });
+    }
   },
   'the group drawer comes from the left, over a dim page': async (start) => {
     const { page } = await start('/groups/club');
