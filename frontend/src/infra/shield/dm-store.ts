@@ -65,15 +65,31 @@ export function seenBook(sender: string): Promise<SeenBook> {
 
 export const keepSeen = (sender: string, book: SeenBook) => put('seen', sender, { pairs: seenPairs(book) }).catch(() => undefined);
 
-export const forgetBooks = () => books.clear();
-
 export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };
+
+let unstored = new Map<string, Pinned>();
+
+export const forgetBooks = () => {
+  books.clear();
+  unstored = new Map();
+};
+
+const keepPin = (pins: Map<string, Pinned>, userId: string, pin: Pinned): Promise<void> =>
+  put('peers', userId, pin).then(
+    () => void pins.delete(userId),
+    () => void pins.set(userId, pin)
+  );
 
 export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean; untold: boolean }> {
   const kid = b64u.encode(key.kid);
-  const had = await get<Pinned>('peers', key.userId);
-  if (had && had.kid === kid) return { pin: 'same', verified: had.verified_kid === kid, untold: had.untold === true };
-  await put('peers', key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had } satisfies Pinned);
+  const pins = unstored;
+  const stored = pins.has(key.userId) ? undefined : await get<Pinned>('peers', key.userId);
+  const had = pins.get(key.userId) ?? stored;
+  if (had && had.kid === kid) {
+    if (pins.has(key.userId)) await keepPin(pins, key.userId, had);
+    return { pin: 'same', verified: had.verified_kid === kid, untold: had.untold === true };
+  }
+  await keepPin(pins, key.userId, { kid, ed: b64u.encode(key.ed25519), x: b64u.encode(key.x25519), first_seen: Date.now(), verified_kid: null, untold: !!had });
   return { pin: had ? 'changed' : 'first', verified: false, untold: !!had };
 }
 
@@ -85,6 +101,8 @@ export async function markVerified(userId: string, kid: string | null, still = (
 }
 
 export async function markTold(userId: string, kid: string): Promise<void> {
+  const waiting = unstored.get(userId);
+  if (waiting?.kid === kid) unstored.set(userId, { ...waiting, untold: false });
   const had = await get<Pinned>('peers', userId);
   if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned);
 }
