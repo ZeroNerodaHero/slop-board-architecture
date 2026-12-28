@@ -10,7 +10,7 @@ import { Face } from '@/shared-components/Face';
 import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
 import { signPieces } from '@/shared-components/direction-marks';
 import type { Run } from '@/shared-components/late-error';
-import type { JoinAsks } from '@/shared-components/shield/join-asks';
+import { askIsGone, type JoinAsks } from '@/shared-components/shield/join-asks';
 import { SECTION_TITLE } from '@/shared-components/user-modal/parts';
 
 interface Props {
@@ -75,6 +75,9 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
       try {
         await work();
         drop(ask);
+      } catch (err) {
+        if (askIsGone(err)) drop(ask);
+        throw err;
       } finally {
         setBusy(null);
       }

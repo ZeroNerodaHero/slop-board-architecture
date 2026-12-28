@@ -325,6 +325,7 @@ function askJoinsAgain() {
 }
 
 onEvents((event) => {
+  if (event.type === 'link' && event.phase === 'open') askJoinsAgain();
   if (event.type !== 'group') return;
   if ((event.what === 'join_request' || event.what === 'join_handled') && event.group === store.get(roomAtom)?.name) askJoinsAgain();
   if (!current || event.group !== current) return;

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { joinTickAtom } from '@/infra/atoms/shield-group-atoms';
+import { messageOf } from '@/infra/api';
 import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
 
 export interface JoinAsks {
@@ -22,6 +23,8 @@ interface Answer {
 }
 
 type Handled = Map<string, { turn: number; at: number }>;
+
+export const askIsGone = (err: unknown) => messageOf(err) === 'no such request';
 
 const askKey = (server: string, ask: JoinRequest) => `${server} ${ask.name}`;
 
