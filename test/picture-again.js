@@ -165,7 +165,13 @@ const plain = (page) =>
     const seen = [...document.images].filter((img) => /\/(avatar|icon|banner)\?/.test(img.src) && img.complete && img.getClientRects().length);
     return { whole: seen.filter((img) => img.naturalWidth).length, lost: seen.filter((img) => !img.naturalWidth).length, places: seen.map((img) => Object.values(img.getBoundingClientRect().toJSON()).map(Math.round).join()).join(' ') };
   });
-const facesReturn = async ({ page, net }) => {
+const logOut = async ({ page, net }) => {
+  net.own = { ...net.own, '/api/logout': {}, '/api/me': { id: null, name: null } };
+  await page.locator('#logout').waitFor({ state: 'attached' });
+  await page.evaluate(() => document.querySelector('#logout').click());
+  await page.locator('#logout').waitFor({ state: 'detached' });
+};
+const facesReturn = async ({ page, net }, before = async () => undefined) => {
   const from = Date.now();
   let was = await plain(page);
   for (let last = null; Date.now() - from < 15000 && (was.lost === 0 || was.lost !== last); was = await plain(page)) {
@@ -173,7 +179,11 @@ const facesReturn = async ({ page, net }) => {
     await wait(700);
   }
   expect(was.lost > 1 && was.whole === 0, `${was.lost} lost and ${was.whole} whole faces, icons and banners at the start`);
+  await before({ page, net });
+  const down = net.asks.length;
   await wait(3000);
+  const tried = net.asks.slice(down);
+  expect(tried.length <= 4 && tried.every(({ how }) => how === 'HEAD'), `${tried.length} asks in three seconds while the server is down`);
   expect((await plain(page)).lost === was.lost, 'some came back from a server that is down');
   const asked = net.asks.length;
   net.answer = 200;
@@ -194,6 +204,7 @@ const facesReturn = async ({ page, net }) => {
 const CASES = {
   'the icon and the banner of a group come back': { answer: 503, own: FACED, at: '/groups/club', until: '#group-banner img', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: facesReturn, places: ['group', 'phone'] },
+  'the faces and badges of a thread come back after a log out': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: (opened) => facesReturn(opened, logOut), places: ['group'] },
   'the icons and banners of the home page come back': { answer: 503, own: HOME, at: '/', until: '[id^="home-group-row-"] img', run: facesReturn, places: ['group', 'phone'], go: (page, where) => where === 'phone' && page.locator('#home-tab-2').click() },
   'broken pictures come back and the line being read stays': {
     answer: 503,

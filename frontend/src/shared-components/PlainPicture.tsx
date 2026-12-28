@@ -15,7 +15,7 @@ const refused = new Set<string>();
 onAccountLeft(() => refused.clear());
 
 function Waiting({ src, back }: { src: string; back: () => void }) {
-  usePictureBack(src, back, () => refused.add(src));
+  usePictureBack(src, back, () => refused.add(src), true);
   return null;
 }
 
