@@ -20,6 +20,7 @@ const block = (n, md) => ({
 });
 const page = (...words) => ({ cols: 16, blocks: words.map((md, n) => block(n + 1, md)) });
 const wordsOf = (doc) => doc && doc.blocks.map((b) => b.md).join('|');
+const CUT_OFF = /(due to access control checks|Importing a module script failed)\.$/;
 const PAL = { name: 'pal', bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online' };
 const PAL_LINE = { id: 1, from: 'pal', to: NAME, text: 'hello', at: Date.UTC(2026, 11, 7, 9), images: [], reply: null };
 const FRIENDS = {
@@ -93,10 +94,10 @@ async function open(browser, engine, phone, shot, { friends = false, read = fals
   const tab = await context.newPage();
   tab.setDefaultTimeout(15000);
   const errors = [];
-  tab.on('pageerror', (err) => errors.push(err.message));
+  let leaving = false;
+  tab.on('pageerror', (err) => (leaving && CUT_OFF.test(err.message)) || errors.push(err.message));
   const out = new Set();
   const stopped = new Set();
-  let leaving = false;
   tab.on('request', (req) => {
     out.add(req);
     if (leaving && !req.isNavigationRequest()) stopped.add(req);

@@ -7,6 +7,7 @@ const ID = '00000000-0000-0000-0000-000000000001';
 const HOME = '/groups';
 const PROFILE = '/profile/billy';
 const BLOCKS = 40;
+const EDITOR_TAKES_MS = 750;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -92,7 +93,7 @@ async function open(browser, engine, { width, height, desktop, first = HOME }) {
     await wait(300);
     await at.press('#about-edit');
     await page.locator('#about-undo').waitFor();
-    await wait(300);
+    await wait(EDITOR_TAKES_MS);
   };
   at.change = async () => {
     await page.locator('#about-canvas [data-block] > [role=button]').first().focus();

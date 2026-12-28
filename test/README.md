@@ -16,6 +16,12 @@ only playwright's own browsers open, never the chrome or edge of the computer, w
 
 the default suite is listed in `scripts/test.sh`: auth, groups, follows, dms, notifications, errors, presence, socials, rt, voice (`VOICE=1` for its voice server part). a local docker stack also runs monitor.
 
+## what a check has to wait for or allow
+
+- for 0.6 seconds after `edit about` turned the profile into the editor, a press near the one on `edit about` does nothing, on purpose (`swap-guard.ts`). a script that presses something in the editor waits 750 ms first.
+- a reload that cuts off files still on their way makes webkit write `due to access control checks` or `Importing a module script failed`, also for files playwright never named or saw finish. `about-mock.js` leaves out those two lines between its reload and the new page, and no other error.
+- playwright's webkit as a phone draws a sticky bar 6 px too high once the page is scrolled, because of our `::-webkit-scrollbar` rule, and the page then takes a button in that bar for one out of view. safari on an iphone ignores the rule and keeps the bar at 0 (seen in the iOS 27.2 simulator), so `menu-escape.js` takes the rule out for the profile picture.
+
 ## undo in webkit
 
 playwright's webkit on a mac puts every edit since the last undo into one undo step, also on an empty page and after a pause of six seconds. only the first page of a fresh browser starts with a step of its own, and a new window size can part the steps too.
