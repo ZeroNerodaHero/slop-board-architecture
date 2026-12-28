@@ -1362,4 +1362,16 @@ const CASES = {
   }
 };
 
-runAll(CASES, { friends: true });
+const PARTS = [
+  ['pairs on a phone', /^phone only.*front one/],
+  ['pairs on a computer', /front one/],
+  ['bio', /\bbio\b/],
+  ['settings', /settings|presence|rename|\blinks\b|a refused picture|password/],
+  ['preset and status', /preset|a refused status/],
+  ['rest', /./]
+];
+const { PART } = process.env;
+if (PART && !PARTS.some(([part]) => part === PART)) throw new Error(`no part "${PART}", there are ${PARTS.map(([part]) => part).join(', ')}`);
+const partOf = (name) => PARTS.find(([, fits]) => fits.test(name))[0];
+
+runAll(Object.fromEntries(Object.entries(CASES).filter(([name]) => !PART || partOf(name) === PART)), { friends: true });
