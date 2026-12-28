@@ -228,6 +228,8 @@ const ABOUT = {
   }
 };
 const moji = (imgs, around, least, go, places) => ({ answer: 503, own: MOJI, until: '[data-reactions] img', run: (opened) => facesReturn(opened, undefined, { imgs, around, least }), go, places });
+const ABOUT_PICTURES = { imgs: '[data-kind="image"] img', around: '[data-kind], [data-kind] *:not(img)', least: 2 };
+const aboutPage = (before) => ({ answer: 503, own: ABOUT, at: '/profile/bob', until: ABOUT_PICTURES.imgs, run: (opened) => facesReturn(opened, before, ABOUT_PICTURES) });
 const picker = async (page) => {
   await page.locator('#chat-picture').click();
   await page.locator('#chat-picture-emotes').click();
@@ -253,7 +255,8 @@ const CASES = {
   'the emote on its card comes back': moji('[data-emote-card] img', '[data-emote-card-picture]', 1, (page) => page.locator('#chat-lines [data-media-box]').first().hover(), ['group']),
   "the emotes in a group's settings come back": { ...moji('#emote-grid img', '#emote-grid li', 9, settings, ['group', 'phone']), at: '/groups/club?manage', until: '#emote-grid img' },
   'the pictures of the pins come back': { ...moji('#pin-sheet [data-pin-pictures] img', undefined, 3, (page) => page.locator('#pin-sheet-open').click(), ['phone']), until: '#pin-sheet [data-pin-pictures] img' },
-  'the pictures of an about page come back': { ...moji('[data-kind="image"] img', '[data-kind], [data-kind] *:not(img)', 2, undefined, ['group', 'phone']), own: ABOUT, at: '/profile/bob', until: '[data-kind="image"] img' },
+  'the pictures of an about page come back': { ...aboutPage(), places: ['group', 'phone'] },
+  'the pictures of an about page come back after a log out': { ...aboutPage(logOut), places: ['group'] },
   'the icon and the banner of a group come back': { answer: 503, own: FACED, at: '/groups/club', until: '#group-banner img', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: facesReturn, places: ['group', 'phone'] },
   'the faces and badges of a thread come back after a log out': { answer: 503, own: FACED, at: '/board/random/hello', until: 'img[src*="/avatar?"]', run: (opened) => facesReturn(opened, logOut), places: ['group'] },

@@ -704,7 +704,7 @@ for (const place of Object.keys(PLACES))
     assert.equal(images().length, srcs.length)
   })
 
-for (const place of Object.keys(PLACES))
+for (const place of Object.keys(PLACES).filter((one) => one !== 'an about page'))
   test(`a log out while a lost picture is asked for ends its wait: ${place}`, async () => {
     answerOf = () => 503
     const srcs = await drawnIn(place)
@@ -722,6 +722,59 @@ for (const place of Object.keys(PLACES))
     await pass(5_000)
     assert.deepEqual(asks.slice(before).filter(({ src }) => srcs.includes(src)), [])
   })
+
+for (const [what, leave] of Object.entries(LEAVES))
+  test(`the picture of an about page lost before ${what} comes back after it in the box it was lost in, asked for once`, async () => {
+    answerOf = () => 503
+    const srcs = await drawnIn('an about page')
+    images()[0]!.getBoundingClientRect = () => ({ width: 300, height: 200 })
+    await pass(3_000)
+    const left = asks.length
+    leave()
+    await pass(4_000)
+    assert.ok(asks.slice(left).every(({ how }) => how === 'HEAD'))
+    assert.equal(whole(), 0)
+    answerOf = () => 'ok'
+    const well = asks.length
+    await pass(20_000)
+    assert.equal(whole(), 1)
+    assert.deepEqual(gets(well), srcs)
+    assert.equal(Number((images()[0]!.style as Record<string, unknown>).aspectRatio), 1.5)
+  })
+
+for (const late of ['the check', 'the picture'] as const)
+  test(`changing the account while ${late} of an about page is out brings the picture back, asked for once`, async () => {
+    answerOf = () => 503
+    const srcs = await drawnIn('an about page')
+    answerOf = () => 'ok'
+    const before = asks.length
+    const held = late === 'the check' ? hold() : (slow = [])
+    await pass(1_000)
+    assert.equal(held.length, 1)
+    become(null)
+    slow = null
+    await release(held)
+    become('bob')
+    await pass(30_000)
+    assert.equal(whole(), 1)
+    assert.deepEqual(gets(before), srcs)
+  })
+
+test('after a log out no picture of an about page is asked for while it is unsure who is here, then it comes back', async () => {
+  answerOf = () => 503
+  await drawnIn('an about page')
+  store.set(viewerUnsureAtom, true)
+  become(null)
+  answerOf = () => 'ok'
+  const before = asks.length
+  await pass(120_000)
+  focus()
+  await pass(3_000)
+  assert.equal(since(before), 0)
+  store.set(viewerUnsureAtom, false)
+  await pass(3_000)
+  assert.equal(whole(), 1)
+})
 
 test('500 healthy emotes start no timer, listen to nothing and are drawn once, and once more for their size', async () => {
   const [small, large] = [uuids(500), uuids(500)]
