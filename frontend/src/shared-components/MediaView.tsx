@@ -96,7 +96,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   }, [note]);
 
   const close = () => dialogRef.current?.close();
-  useSheetBack(close);
+  useSheetBack(close, true, false, undefined, true);
   const beside = (target: EventTarget) =>
     target instanceof Element && !target.closest('button, a, img, video, [role="menu"], [role="slider"], [data-sensitive], [data-media-controls], [data-media-strip]');
   const measured = (k: string, w: number, h: number) => {

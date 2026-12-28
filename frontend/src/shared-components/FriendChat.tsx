@@ -122,7 +122,7 @@ import { ChatEmbeds } from '@/shared-components/ChatEmbeds';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
-import { MediaGallery } from '@/shared-components/MediaGallery';
+import { MediaGallery, MediaKeeper, MediaPlace, type ShownLine } from '@/shared-components/MediaGallery';
 import { type AttachHandle, type AttachImages, AttachMenu, type AttachVoice } from '@/shared-components/AttachMenu';
 import { AttachPanel, attachPicked } from '@/shared-components/AttachViews';
 import { fitPictures } from '@/infra/attach-menu';
@@ -2465,15 +2465,24 @@ export function FriendChat() {
     </>
   );
 
-  if (mobile) {
-    return (
-      <MobileSheet sheet={sheet} label={name ? `chat with ${name}` : 'friend requests and chats'} with={name}>
-        {content}
-      </MobileSheet>
-    );
-  }
+  const mediaStays = (line: ShownLine) => {
+    const id = Number(line.id);
+    if (lines.length === 0 || (line.sealed && shieldState !== 'ready')) return false;
+    if (id < lines[0]!.id) return !thread?.start;
+    if (id > lines.at(-1)!.id) return beyond;
+    return lines.some((one) => one.id === id && (one.images.length > 0 || !!one.video));
+  };
+  const chat = (
+    <MediaPlace name={`${account} ${name}`} stays={mediaStays}>
+      {content}
+    </MediaPlace>
+  );
 
-  return (
+  const shell = mobile ? (
+    <MobileSheet sheet={sheet} label={name ? `chat with ${name}` : 'friend requests and chats'} with={name}>
+      {chat}
+    </MobileSheet>
+  ) : (
     <section
       ref={ref}
       id="friend-chat"
@@ -2491,7 +2500,7 @@ export function FriendChat() {
         cn('group fixed flex text-base', !box && cn('bottom-6 h-[min(440px,70vh)] w-[min(400px,calc(100vw-3rem))]', side === 'right' ? 'right-[324px]' : 'left-[324px]'))
       )}
     >
-      {content}
+      {chat}
       {CORNERS.map((c) => (
         <div
           key={c.id}
@@ -2503,4 +2512,5 @@ export function FriendChat() {
       ))}
     </section>
   );
+  return <MediaKeeper>{shell}</MediaKeeper>;
 }

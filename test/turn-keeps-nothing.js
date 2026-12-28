@@ -41,9 +41,11 @@ const ANSWERS = {
   '/api/people': []
 };
 const answerOf = (path) => (path.endsWith('/before') ? { lines: [], next: null } : path.endsWith('/pins') ? { pins: [] } : ANSWERS[path]);
-const PAGES = { home: '/', 'the groups of the phone home': '/?view=groups', 'a group': '/groups/club' };
+const SEEN = '/groups/club/pictures';
+const PAGES = { home: '/', 'the groups of the phone home': '/?view=groups', 'a group': '/groups/club', 'a group with a picture opened and closed': SEEN };
 
 async function open(browser, size, path) {
+  const pictures = path === SEEN;
   const context = await browser.newContext({ viewport: size, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
@@ -55,12 +57,13 @@ async function open(browser, size, path) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith('/banner')) return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
-    const body = answerOf(url.pathname);
+    if (url.pathname.startsWith('/api/chat-images/')) return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
+    const body = pictures && url.pathname.endsWith('/messages') ? { general: [...ANSWERS[url.pathname].general, { ...line(12), images: ['one'], sizes: { one: [1280, 320] } }] } : answerOf(url.pathname);
     return route.fulfill({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.goto(`${BASE}${pictures ? PAGES['a group'] : path}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   return { context, page };
 }
 
@@ -87,10 +90,17 @@ async function kept(browser, [from, to], path) {
     };
     let drawn = 0;
     const thereAndBack = async () => {
+      if (path === SEEN) {
+        await page.locator('#chat-lines button[aria-label="open image"]').click();
+        await page.locator('#chat-picture-view').waitFor();
+      }
       for (const size of [to, from]) {
         await turn(page, size);
         drawn = Math.max(drawn, await pictures(page));
       }
+      if (path !== SEEN) return;
+      await page.locator('#chat-picture-close').click();
+      await page.locator('#chat-picture-view').waitFor({ state: 'detached' });
     };
     for (let i = 0; i < 2; i += 1) await thereAndBack();
     if (!drawn) throw new Error('no banner picture was drawn, so nothing was tested');

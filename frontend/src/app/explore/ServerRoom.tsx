@@ -145,7 +145,7 @@ import { useJoinAsks } from '@/shared-components/shield/join-asks';
 import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
-import { MediaGallery } from '@/shared-components/MediaGallery';
+import { MediaGallery, MediaKeeper } from '@/shared-components/MediaGallery';
 import { PageFrame } from '@/shared-components/PageFrame';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
@@ -443,7 +443,7 @@ function ChannelPins({ server, channel, room }: { server: string; channel: strin
                             )}
                           </button>
                         </Tooltip>
-                        <MediaGallery line={{ from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
+                        <MediaGallery line={{ id: pin.id, from: pin.from, at: pin.at, images: pictures, video: pin.video }}>
                           {usesRow(pictures, pin.video) ? (
                             <div data-pin-pictures={pin.id} data-pin-video={pin.video ? pin.id : undefined} className="relative z-10">
                               <ChatMedia ids={pictures} sizes={pin.sizes} video={pin.video} small />
@@ -1210,7 +1210,7 @@ export function ServerPage({ server }: { server: string }) {
     </PageFrame>
   );
   return (
-    <>
+    <MediaKeeper>
       {mobile ? <div className={PHONE_SHELL}>{page}</div> : page}
       {!noChannel && mine && leaving && (
         <ConfirmDialog
@@ -1258,7 +1258,7 @@ export function ServerPage({ server }: { server: string }) {
           onDeleted={() => here.current && store.get(accountAtom) === account && navigate('/groups')}
         />
       )}
-    </>
+    </MediaKeeper>
   );
 }
 

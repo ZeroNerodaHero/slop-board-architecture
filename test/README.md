@@ -192,11 +192,18 @@ cd frontend && npm run build && npx vite preview --port 5173 &
 cd test && npm install && node room-turn.js
 ```
 
-`turn-keeps-nothing.js` is not in the default suite and needs no server stack: it opens the home page, the groups of the phone home and a group with a banner picture from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium, turns a phone and narrows a window across 768 px and back, cleans the memory up and counts the page parts and listeners that are left, which may not grow with the turns. `ONLY` (a pattern) and `TURNS` narrow it down.
+`turn-keeps-nothing.js` is not in the default suite and needs no server stack: it opens the home page, the groups of the phone home, and a group with a banner picture, once more with a chat picture opened before each turn and closed after it, from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium, turns a phone and narrows a window across 768 px and back, cleans the memory up and counts the page parts and listeners that are left, which may not grow with the turns. `ONLY` (a pattern) and `TURNS` narrow it down.
 
 ```
 cd frontend && npm run build && npx vite preview --port 5173 &
 cd test && npm install && node turn-keeps-nothing.js
+```
+
+`picture-turn.js` is not in the default suite and needs no server stack: it opens a group channel, a private chat, a board as a list and a thread from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) through a small server of its own, in chromium and webkit, opens a picture, a row of pictures or a video and turns the phone from 390x844 to 844x390 and back, also starting on its side. it checks that the same window stays open with the same picture of the row, that a video plays on in the same place or stays paused and is not asked for again, that the x, escape and back close only the picture and the chat under it is at the line it was at, that no step is left in the history, and that a deleted message takes its picture along. `ENGINE`, `ONLY` (a pattern) and `LANES` narrow it down, `SHOTS=<folder>` keeps pictures. webkit needs a mac for the videos.
+
+```
+cd frontend && npm run build && npx vite preview --port 5173 &
+cd test && npm install && node picture-turn.js
 ```
 
 `page-turn.js` is not in the default suite and needs no server stack: it opens the groups page, link this phone, the admin page and your own profile from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium and webkit, turns a phone and narrows a window across 768 px and back, and checks that the create group window keeps its words, pictures and colours, makes one group, closes by escape, cancel and phone back and stays closed, that a phone being linked keeps its code and its connection, that a typed name on the admin page stays, and that the search of the groups page and what it found stay for the same account and are empty for another. on your own profile it checks that the change picture window keeps the picked picture, that a crop step left open lands in it, that phone back leaves the crop step first, that it closes by escape, cancel and phone back, leaves with the account and lets go of its object urls, and that the notice of a status that was not saved stays. on a computer a step back or forward with the crop step open, on your own profile and over the create group window, closes it with its page and holds no object url. `ENGINE`, `ONLY` (a pattern) and `LANES` narrow it down.

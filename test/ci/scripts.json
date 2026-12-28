@@ -3,6 +3,7 @@
   "lanes": { "monitor": 3 },
   "helpers": {
     "about-mock": "the page and the api of about-held-draft, about-left-press, about-list-numbers and notice-typing",
+    "clip": "the video of picture-turn and video-stop",
     "copy-check": "part of dms",
     "monitor-fake": "the server monitor-mock starts",
     "monitor-page": "its checks run inside monitor-mock"
@@ -104,6 +105,7 @@
     { "script": "profile-bio-font", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium", "webkit"], "seconds": 10 },
     { "script": "profile-in-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "profile-grid", "on": "dev", "engines": ["chromium"], "seconds": 25 },
+    { "script": "picture-turn", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": 90, "env": { "LANES": "4" } },
     { "script": "question-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "room-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "rt-roll", "on": "build", "engines": ["chromium"], "seconds": 25 },
@@ -114,7 +116,7 @@
     { "script": "sheet-keeps-page", "on": "build", "engines": ["chromium", "webkit"], "seconds": 40 },
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 120 },
     { "script": "silent-sound", "on": "build", "engines": ["chromium", "webkit"], "seconds": 5 },
-    { "script": "turn-keeps-nothing", "on": "build", "engines": ["chromium"], "seconds": 80 },
+    { "script": "turn-keeps-nothing", "on": "build", "engines": ["chromium"], "seconds": 110 },
     { "script": "switching-lists", "on": "build", "engines": ["chromium", "webkit"], "seconds": 220 },
     { "script": "sidebar-mouse", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "thread-keyboard", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
