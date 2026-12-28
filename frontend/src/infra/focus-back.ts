@@ -115,9 +115,9 @@ function bringBack(el: Element, boxes: Element[], follow: Set<Element>) {
   }
 }
 
-export function focusFromNowhere(el: HTMLElement | null) {
+export function focusFromNowhere(el: HTMLElement | null, how: FocusOptions = { preventScroll: true }) {
   const at = document.activeElement;
-  if (!at || at === document.body) el?.focus({ preventScroll: true });
+  if (el && (!at || at.contains(el))) el.focus(how);
 }
 
 export function focusBack(el: HTMLElement | null) {

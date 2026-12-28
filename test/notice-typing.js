@@ -1453,6 +1453,49 @@ const linksTwice = (refused) => async (at) => {
   await server.answer();
   same([server.puts, server.kept.links[0].label, await linksShown(at), await notices(at)], [['sea', 'lake'], 'lake', 'lake', []], 'the saves, the server, the links and the notices');
 };
+const linksSavedWhileTyping = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await at.press(BIO);
+  await tab.keyboard.type('good mor', DELAY);
+  server.waits.shift()(false);
+  await tab.keyboard.type('ning all of you', DELAY);
+  await wait(1000);
+  same([await valueOf(at, BIO), await focus(at), await count(at, 'socials-editor'), await linksShown(at)], ['good morning all of you', 'profile-bio', 0, 'sea'], 'the bio, the cursor, the links editor and the links');
+};
+const SHUTS_LINKS = {
+  press: (at) => at.press('#socials-save'),
+  enter: async ({ tab }) => {
+    await tab.locator('#socials-save').focus();
+    await tab.keyboard.press('Enter');
+  },
+  keys: saveByKeys,
+  cancel: (at) => at.press('#socials-cancel'),
+  discard: async (at) => {
+    await at.press('#socials-cancel');
+    await at.tab.locator('#socials-discard-confirm-yes').waitFor();
+    await wait(600);
+    await at.press('#socials-discard-confirm-yes');
+  }
+};
+const linksShutAtRest = (how) => async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  if (how === 'cancel') await at.press('#socials-edit');
+  else await labelLink(at, 'sea');
+  await SHUTS_LINKS[how](at);
+  if (how !== 'cancel' && how !== 'discard') await server.answer();
+  await tab.locator('#socials-editor').waitFor({ state: 'detached' });
+  await wait(300);
+  same(await focus(at), 'socials-edit', 'the focus once the links editor is shut');
+  await tab.keyboard.press('Enter');
+  await tab.locator('#socials-editor').waitFor();
+};
 const renamedWhileTyping = async (at) => {
   const { tab } = at;
   const server = await linksServer(at);
@@ -2413,6 +2456,12 @@ const CASES = {
   'settings closed and opened again, two saves of the links, both saved: the newest stay': linksTwice(false),
   'settings closed and opened again, two saves of the links, the older refused: the newest stay': linksTwice(true),
   'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
+  'the links are saved while the status is typed: every letter stays': linksSavedWhileTyping,
+  'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
+  'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),
+  'the links are saved by the save keys, nobody moves on: the focus is on edit links': linksShutAtRest('keys'),
+  'the links are cancelled, nobody moves on: the focus is on edit links': linksShutAtRest('cancel'),
+  'the links are discarded, nobody moves on: the focus is on edit links': linksShutAtRest('discard'),
   'a status picked on the profile, settings opened before the answer: only settings tells it': pickedOnPage('presence-note-dialog', openProfile),
   'a status picked on the profile, settings opened on another tab, then on the profile one: only settings tells it': pickedOnPage('presence-note-dialog', openSecurity, backToProfile),
   'a status picked on the profile, settings opened on another tab before the answer: told once': pickedOnPage('profile-status-error', openSecurity),
