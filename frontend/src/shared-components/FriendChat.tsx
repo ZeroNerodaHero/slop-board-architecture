@@ -496,7 +496,7 @@ function sheetHeight(full: boolean, drag: number): string {
   return `min(${SHEET_FULL}, ${SHEET_HALF} + ${Math.max(0, -drag)}px)`;
 }
 
-function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full: boolean, onDismiss: () => void, onFull: () => void) {
+function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full: boolean, onDismiss: () => void, onFull: () => void, given: () => boolean) {
   const [entered, setEntered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
@@ -516,8 +516,10 @@ function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full
   const held = useRef<{ id: number; y: number; lastY: number; lastT: number; speed: number } | null>(null);
   const dragged = useRef(false);
   const dismiss = useRef(onDismiss);
+  const wasGiven = useRef(given);
   useLayoutEffect(() => {
     dismiss.current = onDismiss;
+    wasGiven.current = given;
   });
 
   useEffect(() => {
@@ -543,11 +545,14 @@ function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full
   useEffect(() => {
     if (!active) return;
     let held = false;
+    let named = false;
     const look = () => {
-      held = tipHolds() || closesFirst('dm');
+      held = tipHolds(true) || closesFirst('dm');
+      named = keyTip();
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !shouldIgnore(e) && !held && !document.querySelector('dialog:modal')) setLeaving(true);
+      if (e.key !== 'Escape' || e.defaultPrevented || shouldIgnore(e) || held || (named && !wasGiven.current()) || document.querySelector('dialog:modal')) return;
+      setLeaving(true);
     };
     window.addEventListener('keydown', look, true);
     window.addEventListener('keydown', onKey);
@@ -1028,7 +1033,8 @@ export function FriendChat() {
     hideDms,
     () => {
       if (newest) selectDm(newest.name);
-    }
+    },
+    () => given()
   );
   const [listed, setListed] = useState(false);
   if (listed && !open) setListed(false);

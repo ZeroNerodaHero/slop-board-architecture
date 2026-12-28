@@ -58,8 +58,8 @@ test('escape that hides a tooltip does not also close the dm window or sheet', (
   assert.match(tip, /data-shown=\{drawn \? \(alone \? 'alone' : focus \? 'focus' : ''\) : undefined\}/);
   assert.match(chat, /const keyTip = \(\) => \[\.\.\.document\.querySelectorAll\('\[data-shown="focus"\]'\)\]\.some\(\(tip\) => !tip\.querySelector\('#notifications'\)\);/);
   assert.match(chat, /const tipHolds = \(given = false\) => !!document\.querySelector\('\[data-shown="alone"\]'\) \|\| \(!given && keyTip\(\)\);/);
-  assert.match(chat, /held = tipHolds\(\) \|\| closesFirst\('dm'\);/);
+  assert.match(chat, /held = tipHolds\(true\) \|\| closesFirst\('dm'\);\s*named = keyTip\(\);/);
   assert.match(chat, /window\.addEventListener\('keydown', look, true\);/);
-  assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\) && !held && !document\.querySelector\('dialog:modal'\)\) setLeaving\(true\);/);
+  assert.match(chat, /if \(e\.key !== 'Escape' \|\| e\.defaultPrevented \|\| shouldIgnore\(e\) \|\| held \|\| \(named && !wasGiven\.current\(\)\) \|\| document\.querySelector\('dialog:modal'\)\) return;\s*setLeaving\(true\);/);
   assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\) && !e\.defaultPrevented && !tipHolds\(given\(\)\) && !picked && !closesFirst\('dm'\) && !document\.querySelector\('dialog:modal'\)\) \{\s*e\.preventDefault\(\);\s*hideDms\(\);/);
 });

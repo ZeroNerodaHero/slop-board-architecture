@@ -41,9 +41,7 @@ export function usePhoneSearch({ place, field, opener, page = null }: { place: s
     if (!on) return
     return hearEscape(
       () => pageIsCovered() || !!document.activeElement?.closest('[role="search"], input, textarea, [contenteditable]'),
-      (e) => {
-        if (!e.defaultPrevented) latest.current()
-      }
+      () => latest.current()
     )
   }, [on])
   return { place, field, on, words, chip, opening, type, dropChip: () => put(place, { board: null }), open, close }

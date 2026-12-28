@@ -75,7 +75,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     };
     const onKey = (e: KeyboardEvent) => {
       if (held) return;
-      if (e.key === 'Escape' && !shouldIgnore(e)) change.current(false);
+      if (e.key === 'Escape' && !e.defaultPrevented && !shouldIgnore(e)) change.current(false);
       if (e.key !== 'Tab' || e.defaultPrevented || !box) return;
       const at = document.activeElement;
       if (at instanceof HTMLElement && at !== document.body && !box.contains(at)) return;

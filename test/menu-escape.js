@@ -36,9 +36,12 @@ const ann = { name: 'ann', bio: 'words', verified: true, avatar: null, presence:
 const dms = many(80, (n) => ({ id: 100 + n, from: n % 2 ? 'billy' : 'ann', to: n % 2 ? 'ann' : 'billy', text: `chat words ${n}`, at: NOW - 9000000 + n * 60000, images: [] }));
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><rect width="320" height="240" fill="#557"/></svg>';
 const withPicture = { ...lines[0], images: ['pinned'], sizes: { pinned: [320, 240] } };
+const EMOTE = '00000000-0000-0000-0000-0000000000e1';
+const withEmote = { ...lines.at(-1), text: `look <:live:${EMOTE}> here` };
 const pinned = { pins: [{ ...withPicture, pinned_by: 'ann' }] };
 const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 
+const CALL_ROOM = { peer: 'ann', server: `dm--${'0a'.repeat(14)}`, channel: 'call', state: 'ringing' };
 const kept = { ...group, name: 'kept', slug: 'kept', title: 'kept' };
 
 function answer(path, req) {
@@ -57,7 +60,7 @@ function answer(path, req) {
   if (p === '/api/boards/g/threads/t1-g') return { board, thread: { subject: 'a thread', archived: false, closed: false, posts, hasMoreAfter: false } };
   if (p === '/api/groups') return [group, kept];
   if (p === '/api/groups/slop') return room;
-  if (p === '/api/groups/slop/messages') return { general: [withPicture, ...lines.slice(1)] };
+  if (p === '/api/groups/slop/messages') return { general: [withPicture, ...lines.slice(1, -1), withEmote] };
   if (p === '/api/groups/slop/members') return members;
   if (p === '/api/groups/slop/channels/general/pins') return pinned;
   if (p === '/api/groups/slop/emotes') return { emotes: [], max: 50, manage: false };
@@ -66,6 +69,7 @@ function answer(path, req) {
   if (p === '/api/following') return [{ ...ann, followed_at: '2026-12-02T00:00:00Z', mutual: true }];
   if (p === '/api/dms') return [{ id: 'd1', name: 'ann', verified: true, avatar: null, bio: '', presence: 'online', last: dms.at(-1), unread: 0 }];
   if (p === '/api/dm/ann') return { name: 'ann', friends: true, lines: dms };
+  if (p === '/api/emotes') return { emotes: [{ id: EMOTE, name: 'live', group: 'slop', by: 'ann', badge: null }] };
   if (p === '/api/news') return { posts: [] };
   return null;
 }
@@ -77,7 +81,7 @@ async function open(browser, engine, { width, height, phone }, path) {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
-  const live = { sockets: [], said: 0 };
+  const live = { sockets: [], said: 0, calls: 0 };
   await context.routeWebSocket(/.*/, (socket) => {
     live.sockets.push(socket);
     socket.onMessage((raw) => {
@@ -89,7 +93,8 @@ async function open(browser, engine, { width, height, phone }, path) {
   const say = (to) => {
     live.said += 1;
     const text = `news ${live.said}`;
-    if (to === 'dm') live.sockets.at(-1).send(JSON.stringify({ type: 'dm', id: 1000 + live.said, from: 'ann', to: 'billy', text, at: Date.now(), images: [] }));
+    if (to === 'hang up') live.sockets.at(-1).send(JSON.stringify({ type: 'call', what: 'ended', ...CALL_ROOM, id: `c${live.calls}`, caller: 'billy', callee: 'ann', secs: null }));
+    else if (to === 'dm' || to === 'picture') live.sockets.at(-1).send(JSON.stringify({ type: 'dm', id: 1000 + live.said, from: 'ann', to: 'billy', text, at: Date.now(), images: to === 'picture' ? ['pinned'] : [] }));
     else live.sockets.at(-1).send(JSON.stringify({ ...lines[0], type: 'message', topic: 'chat:slop/general', id: `${Date.now()}-${live.said}`, at: Date.now(), text }));
     return text;
   };
@@ -98,8 +103,10 @@ async function open(browser, engine, { width, height, phone }, path) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const req = route.request();
     const { pathname } = new URL(req.url());
-    if (pathname.endsWith('/pinned')) return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
-    const body = answer(pathname, req);
+    if (pathname.endsWith('/join')) return;
+    if (pathname.endsWith('/pinned') || pathname.endsWith(EMOTE)) return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }).catch(() => undefined);
+    if (pathname.endsWith('/ann/call')) live.calls += 1;
+    const body = pathname.endsWith('/ann/call') ? { ...CALL_ROOM, id: `c${live.calls}` } : answer(pathname, req);
     return route.fulfill({ status: body ? 200 : 404, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -376,7 +383,12 @@ const CHAT = '#friend-chat';
 const VIEWER = 'dialog:modal';
 const VIEW_MENU = '#board-view-menu';
 const MENU = '[role=menu]';
-const openNow = (page) => page.evaluate((all) => all.filter((one) => document.querySelector(one)).join(), [VIEWER, MENU, VIEW_MENU, PINS, CHAT]);
+const CALL = '#voice-sheet';
+const BELL = '#notifications-panel';
+const DRAWER = '[data-drawer-open]';
+const PIN_SHEET = '[data-sheet-open] #pin-sheet';
+const EMOTE_CARD = '[data-emote-sheet]';
+const openNow = (page) => page.evaluate((all) => all.filter((one) => document.querySelector(one)).join(), [CALL, VIEWER, BELL, MENU, VIEW_MENU, EMOTE_CARD, PIN_SHEET, PINS, CHAT, DRAWER]);
 
 async function closes(page, steps, pause = 400) {
   for (const [n, step] of steps.entries()) {
@@ -443,16 +455,25 @@ const OPENS = {
   'leave group': [VIEWER, '/groups/slop', (page) => page.locator('#room-leave').click()],
   'the menu of a message': [MENU, '/groups/slop', (page) => moreOf(page, '#chat-lines')],
   'the menu of a message in the chat': [MENU, '/groups/slop', (page) => moreOf(page, '#friend-chat-log')],
-  'a person': [VIEWER, '/groups/kept', nameOf]
+  'a person': [VIEWER, '/groups/kept', nameOf],
+  'the bell': [BELL, '/groups/slop', (page) => page.locator('#notifications').first().click()]
 };
 const LABELS_COME = 900;
 
-const overChat = (name, rests) => {
+async function callAnn(page) {
+  await page.locator('#friend-chat-call').click();
+  await page.locator('#voice-bar, #voice-pip').first().waitFor();
+}
+
+const inCall = (page) => page.locator('#voice-bar, #voice-pip').count();
+
+const overChat = (name, rests, call) => {
   const [box, path, press] = OPENS[name];
   return [
     path,
     async (page) => {
       await friend(page);
+      if (call) await callAnn(page);
       await page.locator('#chat-lines [data-id]').last().waitFor();
       await wait(600);
       await press(page);
@@ -461,6 +482,7 @@ const overChat = (name, rests) => {
       await wait(LABELS_COME);
       expect((await openNow(page)) === [box, CHAT].join(), `"${await openNow(page)}" is open to begin with`);
       await closes(page, [[CHAT], []], LABELS_COME);
+      expect(!call || (await inCall(page)), 'the call has ended');
     },
     1280
   ];
@@ -469,9 +491,75 @@ const overChat = (name, rests) => {
 const opened = Object.fromEntries(
   Object.keys(OPENS).flatMap((name) => [
     [`${name} over a friend chat, the mouse rests`, overChat(name, true)],
-    [`${name} over a friend chat, the mouse is away`, overChat(name, false)]
+    [`${name} over a friend chat, the mouse is away`, overChat(name, false)],
+    [`${name} over a friend chat in a call`, overChat(name, false, true)]
   ])
 );
+
+const byKey = async (page, button) => {
+  await page.keyboard.press('Shift');
+  await page.locator(button).focus();
+  await page.keyboard.press('Enter');
+};
+
+async function showCall(page) {
+  await byKey(page, '#voice-bar-grab');
+  await page.locator(`${CALL} button`).first().focus();
+  await wait(LABELS_COME);
+}
+
+const onPhone = (path, ready, ...steps) => [
+  path,
+  async (page, size, say) => {
+    await ready(page, say);
+    for (const pause of [300, LABELS_COME]) {
+      if (pause > 300) await ready(page, say);
+      await closes(page, steps, pause);
+    }
+  },
+  390
+];
+
+const phoneChat = async (page) => {
+  await friend(page, true);
+  await wait(400);
+};
+
+const callOverChat = async (page) => {
+  await phoneChat(page);
+  if (!(await inCall(page))) await callAnn(page);
+  await showCall(page);
+};
+
+const callOver = (press, what) => async (page) => {
+  if (!(await inCall(page))) {
+    await page.locator('#user-drawer-open').click();
+    await page.locator('#dms-open').click();
+    await page.locator(CHAT).getByText('ann').first().click();
+    await callAnn(page);
+    await wait(400);
+    await closes(page, [[DRAWER], []], LABELS_COME);
+  }
+  await press(page);
+  await page.locator(what).waitFor();
+  await wait(400);
+  if (what === DRAWER) await page.evaluate(() => document.querySelector('#voice-bar-grab').click());
+  await (what === DRAWER ? page.locator(`${CALL} button`).first().focus() : showCall(page));
+  await wait(LABELS_COME);
+  expect((await openNow(page)) === [CALL, what].join(), `"${await openNow(page)}" is open to begin with`);
+};
+
+const overDrawerChat = (button, what) => async (page) => {
+  await page.locator('#user-drawer-open').click();
+  await page.locator('#dms-open').click();
+  await page.locator(CHAT).getByText('ann').first().click();
+  await page.locator('#friend-chat-log').waitFor();
+  await page.evaluate((s) => document.querySelector(s).click(), button);
+  await page.locator(what).waitFor();
+  await wait(400);
+};
+
+const COMPOSING = { key: 'Escape', isComposing: true, bubbles: true, cancelable: true };
 
 const viewed = (page) => page.locator(VIEWER).waitFor();
 
@@ -628,6 +716,61 @@ const CASES = {
     await page.locator('#group-pins-open').click();
     await page.locator(PINS).waitFor({ state: 'detached' });
   }, []),
+  'a call was begun in a friend chat, the focus is nowhere': [
+    '/groups/slop',
+    async (page) => {
+      await friend(page);
+      await callAnn(page);
+      await wait(400);
+      await page.evaluate(() => document.activeElement.blur());
+      await closes(page, [[]]);
+      expect(await inCall(page), 'the call has ended');
+    },
+    1280
+  ],
+  'phone, the call window over a friend chat': onPhone('/profile/ann', callOverChat, [CHAT], []),
+  'phone, the call window over the account page': onPhone('/groups/slop', callOver((page) => byKey(page, '#user-drawer-open'), DRAWER), [DRAWER], []),
+  'phone, the call window over the menu of a group': onPhone('/groups/slop', callOver((page) => byKey(page, '#group-drawer-open'), DRAWER), [DRAWER], []),
+  'phone, the call window over pinned messages': onPhone('/groups/slop', callOver((page) => byKey(page, '#pin-sheet-open'), PIN_SHEET), [PIN_SHEET], []),
+  'phone, the call window over the card of an emote': onPhone('/groups/slop', callOver((page) => page.locator(`#chat-lines [data-emote="${EMOTE}"]`).last().tap(), EMOTE_CARD), [EMOTE_CARD], []),
+  'phone, a call ends in its window over a friend chat': [
+    '/profile/ann',
+    async (page, size, say) => {
+      await callOverChat(page);
+      say('hang up');
+      await page.locator('#voice-bar').waitFor({ state: 'detached' });
+      expect((await openNow(page)) === CHAT, `the call left "${await openNow(page)}"`);
+      await closes(page, [[]]);
+    },
+    390
+  ],
+  'phone, a label in a friend chat': onPhone('/profile/ann', async (page) => {
+    await phoneChat(page);
+    await page.keyboard.press('Shift');
+    await page.locator('#friend-chat-call').focus();
+    await page.locator('[role=tooltip]').waitFor();
+  }, [CHAT], []),
+  'phone, a word being composed in a friend chat': onPhone('/profile/ann', async (page) => {
+    await phoneChat(page);
+    await page.locator('#friend-chat-text').focus();
+    await page.evaluate((key) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', key)), COMPOSING);
+    await wait(400);
+    expect((await openNow(page)) === CHAT, 'the key of the composed word closed the chat');
+  }, []),
+  'phone, the bell over a friend chat': onPhone('/groups/slop', overDrawerChat('#drawer-notifications', BELL), [CHAT, DRAWER], [DRAWER], []),
+  'phone, the settings over a friend chat': onPhone('/groups/slop', overDrawerChat('#settings', VIEWER), [CHAT, DRAWER], [DRAWER], []),
+  'phone, a picture in a friend chat': onPhone('/profile/ann', async (page, say) => {
+    await phoneChat(page);
+    say('picture');
+    await page.locator('#friend-chat-log img[src*=pinned]').last().click();
+    await viewed(page);
+    await wait(400);
+  }, [CHAT], []),
+  'phone, the menu of a message in a friend chat': onPhone('/profile/ann', async (page) => {
+    await phoneChat(page);
+    await byKey(page, `#friend-chat-log [data-id="177"] ${MORE}`);
+    await page.locator(MENU).waitFor();
+  }, [CHAT], []),
   'a label reached by key beside a friend chat': pins(async (page) => {
     await page.locator('#room-leave').focus();
     await page.locator('[role=tooltip]').waitFor();
