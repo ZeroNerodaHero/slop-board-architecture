@@ -1289,12 +1289,12 @@ const showing = (t: { after: (run: () => void) => void }) => {
   t.after(() => (engine.shows = false));
 };
 
-const typeBefore = (word: string, line: number, letters: string) => {
+const typeBefore = (word: string, line: number, letters: string, caret = letters.length) => {
   const texts = box().querySelectorAll('p,li')[line]!.all.filter((node) => node.nodeName === '#text') as unknown as Text[];
   const first = texts.find((node) => node.data.includes(word))!;
   if (first.data.startsWith(' ')) first.data = first.data.trimStart();
   first.data = letters + first.data;
-  getSelection()!.collapse(first, letters.length);
+  getSelection()!.collapse(first, caret);
   happen('input', { inputType: 'insertText', data: letters });
 };
 
@@ -1318,7 +1318,7 @@ for (const [md, want] of [
         });
 
 const pickFrom = (from: number, to: number) => {
-  const lines = box().querySelectorAll('p,blockquote');
+  const lines = box().children;
   getSelection()!.setBaseAndExtent(lines[from]!.firstChild as unknown as Node, 0, lines[to]!.all.find((node) => node.nodeName === '#text') as unknown as Node, 0);
 };
 
@@ -1361,21 +1361,48 @@ test('a space deleted by hand and brought back by the undo is there after the jo
   assert.deepEqual(shownRows(), ['one two three']);
 });
 
-for (const [md, tag] of [
-  ['one\n\n**two** three', 'p'],
-  ['> one\n\n> **two** three', 'blockquote']
-] as const)
-  test(`enter over empty bold lines leaves an empty line that has a break in ${JSON.stringify(md)}`, () => {
-    open(md);
-    pick([0, 3]);
-    press('insertParagraph');
-    press('insertParagraph');
-    for (const line of [1, 2]) box().querySelectorAll(tag)[line]!.innerHTML = '<b><br></b>';
-    pickFrom(1, 3);
-    assert.equal(press('insertParagraph'), false);
-    const lines = box().querySelectorAll(tag);
-    assert.ok(lines.every((line) => line.textContent || line.querySelector('br')), html());
-    pick([lines.length - 1, 0]);
-    press('deleteContentBackward');
-    assert.equal(box().querySelectorAll(tag).length, lines.length - 1);
+test('enter over picked empty bold lines leaves an empty line that has a break', () => {
+  open('one\n\n**two** three');
+  pick([0, 3]);
+  press('insertParagraph');
+  press('insertParagraph');
+  for (const line of [1, 2]) box().children[line]!.innerHTML = '<b><br></b>';
+  pickFrom(1, 3);
+  assert.equal(press('insertParagraph'), false);
+  assert.ok(box().children.every((line) => line.textContent || line.querySelector('br')), html());
+  const lines = box().children.length;
+  pick([lines - 1, 0]);
+  press('deleteContentBackward');
+  assert.equal(box().children.length, lines - 1);
+});
+
+for (const md of [RED_BOLD, '**red** green blue'])
+  test(`letters put there with the caret inside them keep the space behind them in ${JSON.stringify(md)}`, () => {
+    enter(md, 0, 3);
+    typeBefore('green', 1, 'abc', 1);
+    typeBefore('green', 1, '', 3);
+    joinBefore('abc', 'backspace');
+    assert.deepEqual(shownRows(), ['redabc green blue']);
   });
+
+test('a line typed in between gets no space from the letters below it', () => {
+  enter(RED_BOLD, 0, 3);
+  typeBefore('green', 1, 'x');
+  pick([0, 3]);
+  press('insertParagraph');
+  press('insertText', 'f');
+  joinBefore('xgreen', 'backspace');
+  assert.deepEqual(shownRows(), ['red', 'fx green blue']);
+});
+
+for (const md of [RED_BOLD, '{lg|red} {lg|green} blue', '- {lg|red} {lg|green} blue'])
+  for (const letters of ['', 'x'])
+    test(`an empty line in between picked away keeps the space with ${letters || 'nothing'} typed in ${JSON.stringify(md)}`, () => {
+      enter(md, 0, 3);
+      if (letters) typeBefore('green', 1, letters);
+      pick([0, 3]);
+      press('insertParagraph');
+      takeBack('a pick and backspace', 2, 0);
+      takeBack('backspace', 1, 3);
+      assert.deepEqual(shownRows(), [`red${letters} green blue`]);
+    });

@@ -322,6 +322,8 @@ function sharedStart(a: string, b: string): number {
   return same;
 }
 
+const sharedEnd = (a: string, b: string) => sharedStart([...a].reverse().join(''), [...b].reverse().join(''));
+
 export function followSpace(root: HTMLElement, lost: Lost) {
   const caret = lost.size > 0 ? spotIn(root)?.cloneRange() : null;
   const line = caret ? lineAt(root, caret.endContainer) : null;
@@ -335,7 +337,8 @@ export function followSpace(root: HTMLElement, lost: Lost) {
   const same = old >= 0 && was.words.endsWith(now.slice(typed));
   const alike = sharedStart(was.words, now);
   const start = Math.min(old, typed, alike);
-  if (!same) was.to = alike > was.to ? was.to : -1;
+  if (!same && was.to >= 0 && was.words.length - sharedEnd(was.words, now) <= was.to) was.to += now.length - was.words.length;
+  else if (!same) was.to = alike > was.to ? was.to : -1;
   else if (old > was.to && start < was.to) was.to = -1;
   else if (old > was.to) was.headless = start > was.to ? was.headless : typed === start;
   else if (was.headless && start === was.to) was.headless = typed === start;
@@ -396,6 +399,8 @@ function heldSpace(line: HTMLElement, lost: Lost) {
   return was && above && (was.above === above || was.over === wordRows(above)) ? was : null;
 }
 
+const ownSpace = (line: HTMLElement, lost: Lost) => (lost.get(line)?.to ? lost.get(line) : heldSpace(line, lost));
+
 function withSpace(line: HTMLElement, { at, bare }: { at: number; bare: boolean }): HTMLElement {
   const copy = line.cloneNode(true) as HTMLElement;
   let [node, offset] = nodeAt(copy, at || 1);
@@ -407,7 +412,7 @@ function withSpace(line: HTMLElement, { at, bare }: { at: number; bare: boolean 
 }
 
 export function spaceBack(first: HTMLElement, line: HTMLElement, lost: Lost): HTMLElement {
-  const was = heldSpace(line, lost);
+  const was = ownSpace(line, lost);
   const row = wordRows(line);
   const words = row.trimStart();
   if (!was || was.words !== words || (was.to === 0 && (row !== words || / \n?$|\n\n$/.test(plainRows(first))))) return line;
@@ -416,7 +421,7 @@ export function spaceBack(first: HTMLElement, line: HTMLElement, lost: Lost): HT
 }
 
 function restSpaced(line: HTMLElement, end: Range, lost: Lost): HTMLElement | null {
-  const was = heldSpace(line, lost);
+  const was = ownSpace(line, lost);
   const row = wordRows(line);
   if (!was || showsSpace(line) || was.words !== row.trimStart()) return null;
   const left = Math.max(0, plainRows(partOf(line, end, true)).length - (row.length - was.words.length));
@@ -434,7 +439,7 @@ export function keptSpace(root: HTMLElement, spot: Spot, lost: Lost, apart = fal
   at.setStart(spot.startContainer, spot.startOffset);
   if (!apart && /[^ \n\u200b]/.test(plainRows(partOf(first, at, true)))) return null;
   at.setStart(spot.endContainer, spot.endOffset);
-  const was = heldSpace(last, lost);
+  const was = apart || wordRows(first) ? ownSpace(last, lost) : lost.get(last);
   const now = wordRows(last);
   if (!was || showsSpace(last) || was.words !== now.trimStart()) return null;
   const left = Math.max(0, plainRows(partOf(last, at, true)).length - (now.length - was.words.length));

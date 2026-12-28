@@ -398,7 +398,9 @@ function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], 
   if (html === null || liftsLine(picked)) return false;
   const fresh = spaced && first.nextElementSibling === last && splits.some((s) => sameWords(s, first.innerHTML, last.innerHTML));
   const second = fresh ? spotOf(root, last, 0) : null;
+  const space = wordsOf(picked.before) ? null : keptSpace(root, spot, lost);
   writeLine(root, picks, at, first, last, html, lineSpot(picked.after));
+  if (space) moveSpace(root, space, lost);
   const pick = picks.at(-1);
   if (pick && second) Object.assign(pick, { from: second, to: second });
   return true;
