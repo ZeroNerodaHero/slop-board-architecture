@@ -8,7 +8,7 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import { useEarlyFilters } from '@/app/board/prefs'
 import { FavoriteFailed } from '@/app/board/star-button'
 import { boardHue } from '@/app/home/board-hue'
-import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { BoardPicture } from '@/app/home/board-picture'
 import { end, NONE_TAKEN, type Slot, slotsOf, take } from '@/app/home/kept-places'
 import { quoteLines, RECENT_GAP, RECENT_ROWS, recentCols, TILE_REM, tileRem } from '@/app/home/recent-rows'
 import { useWidth } from '@/app/home/side'
@@ -83,7 +83,6 @@ const shownTabAtom = atom(
 
 interface TileProps {
   thread: MyThread
-  round: number
   tile: number
   starred: boolean
   kept: boolean
@@ -92,7 +91,7 @@ interface TileProps {
   onEnd?: () => void
 }
 
-function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onTake, onEnd }: TileProps) {
+function ThreadTile({ thread, tile, starred, kept, unread = 0, onTake, onEnd }: TileProps) {
   const { board, hue, subject, archived, thumb = null, video = false, no } = thread
   const low = tile < TILE_REM
   const tileRef = useRef<HTMLLIElement>(null)
@@ -137,7 +136,7 @@ function ThreadTile({ thread, round, tile, starred, kept, unread = 0, onTake, on
         >
           <span className={cn('absolute inset-0 motion-safe:transition-opacity motion-safe:duration-150', archived && 'opacity-55', gone && 'opacity-30', low && LOW_MARK)}>
             {thumb !== null ? (
-              <BoardPicture srcs={[thumb]} round={round} near side={160} video={video} mark="sm" still spare={<LostPicture src={thumb}>{words}</LostPicture>} />
+              <BoardPicture srcs={[thumb]} near side={160} video={video} mark="sm" still spare={<LostPicture src={thumb}>{words}</LostPicture>} />
             ) : video ? (
               <LeadThumb src={null} video mark="sm" />
             ) : (
@@ -228,7 +227,6 @@ export function ThreadTiles() {
   const none = slots?.every(({ thread }) => thread === null)
   const cols = recentCols(useWidth(box))
   const tile = useTileRem(box)
-  const round = usePictureRound()
   const rows = kept && slots ? Math.max(RECENT_ROWS, Math.ceil(slots.length / cols)) : RECENT_ROWS
   const places = rows * cols
   const shown = slots?.slice(0, places)
@@ -246,7 +244,6 @@ export function ThreadTiles() {
               <ThreadTile
                 key={place}
                 thread={thread}
-                round={round}
                 tile={tile}
                 starred={favorites.has(place)}
                 kept={kept}

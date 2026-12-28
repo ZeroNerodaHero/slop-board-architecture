@@ -5,7 +5,7 @@ import { Ago } from '@/app/board/clock'
 import { useEarlyFilters } from '@/app/board/prefs'
 import { boardHue } from '@/app/home/board-hue'
 import { allowedCards, type Latest, latestOf } from '@/app/home/board-latest'
-import { BoardPicture, usePictureRound } from '@/app/home/board-picture'
+import { BoardPicture } from '@/app/home/board-picture'
 import { useHomeBoards, useHomeLists } from '@/app/home/home-lists'
 import { useShownOnce } from '@/app/home/page-shown'
 import { keepRest, type Rest, restOf, type Room, useRoom } from '@/app/home/boards-room'
@@ -31,7 +31,7 @@ function shrunk<T>(box: Rect<T>, by: number): CSSProperties {
   return place({ ...box, w: box.w - by, h: box.h - by })
 }
 
-function BoardTile({ box, big, board, latest, near, round }: { box: Rect<Tile>; big: boolean; board: Tile; latest: Latest | null; near: boolean; round: number }) {
+function BoardTile({ box, big, board, latest, near }: { box: Rect<Tile>; big: boolean; board: Tile; latest: Latest | null; near: boolean }) {
   const size = slugSize(box.w - PHONE_TILE_GAP, board.slug)
   const live = board.threads > 0
   const pictured = big && live
@@ -48,7 +48,7 @@ function BoardTile({ box, big, board, latest, near, round }: { box: Rect<Tile>; 
           <span aria-hidden className="absolute inset-x-0 bottom-[44px] top-0 overflow-hidden bg-[color:var(--board-picture)]">
             {near && !!latest?.images.length && (
               <>
-                <BoardPicture srcs={latest.images} round={round} side={320} near={near} mark={null} still />
+                <BoardPicture srcs={latest.images} side={320} near={near} mark={null} still />
                 <span className={VEIL} />
               </>
             )}
@@ -80,10 +80,9 @@ type MapProps = {
   boards: Map<string, Board>
   latest: Map<string, Latest | null>
   near: boolean
-  round: number
 }
 
-function BoardMap({ placed, rest, boards, latest, near, round }: MapProps) {
+function BoardMap({ placed, rest, boards, latest, near }: MapProps) {
   const big = useMemo(() => bigTiles(placed), [placed])
   return (
     <div id="home-boards-map" className={cn('relative w-full overflow-hidden', rest.stands && STANDS)} style={{ height: rest.height }}>
@@ -106,7 +105,6 @@ function BoardMap({ placed, rest, boards, latest, near, round }: MapProps) {
                 board={boards.get(box.item.slug) ?? box.item}
                 latest={latest.get(box.item.slug) ?? null}
                 near={near}
-                round={round}
               />
             ))}
           </div>
@@ -144,7 +142,6 @@ function Loaded({ data, size, near, restore }: PageProps & { data: GetBoardsResp
   const { boards } = data
   const { lists } = useHomeLists()
   const { filters, ready } = useEarlyFilters()
-  const round = usePictureRound()
   const latest = useMemo(() => new Map(lists.map(({ board, cards }) => [board.slug, ready ? latestOf(allowedCards(cards, filters)) : null])), [lists, filters, ready])
   const [held, setHeld] = useState(() => tiles(data))
   const kept = keptTiles(held, tiles(data))
@@ -170,7 +167,7 @@ function Loaded({ data, size, near, restore }: PageProps & { data: GetBoardsResp
   }
   return (
     <Column stands={rest.stands}>
-      <BoardMap placed={placed} rest={rest} boards={bySlug} latest={latest} near={near} round={round} />
+      <BoardMap placed={placed} rest={rest} boards={bySlug} latest={latest} near={near} />
       <PhoneFeed hues={hues} near={near} stands={rest.stands} restore={restore} />
     </Column>
   )

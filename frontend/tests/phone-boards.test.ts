@@ -5,8 +5,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 const { allowedCards, latestOf } = await import('../src/app/home/board-latest.ts')
-const { onPictureMoments } = await import('../src/app/home/picture-moments.ts')
-const { firstTries, pictureDrawn, pictureLayers, pictureLost, triedAgain } = await import('../src/app/home/picture-tries.ts')
+const { firstTries, pictureBack, pictureDrawn, pictureLayers, pictureLost, picturePassed, picturesWaited } = await import('../src/app/home/picture-tries.ts')
 
 const card = (opNum: number, createdAt: number, more = {}) => ({
   slug: `t${opNum}`,
@@ -104,146 +103,79 @@ const look = (tries: ReturnType<typeof firstTries>, srcs = PICTURES) => {
   const { layers, spare } = pictureLayers(tries, srcs)
   return { layers: layers.map(({ src }) => src), spare }
 }
-const allLost = (tries: ReturnType<typeof firstTries>, srcs = PICTURES) => srcs.reduce((was, src) => pictureLost(was, srcs, src, was.round, 'again'), tries)
+const allLost = (tries: ReturnType<typeof firstTries>, srcs = PICTURES) => srcs.reduce((was, src) => pictureLost(was, srcs, src, false), tries)
 
 test('a picture that fails gives way to the next one of that board, then to the bury', () => {
   assert.deepEqual(latestOf([card(1, 10, { thumb: '/a.png' }), card(2, 20, { thumb: '/b.png' }), card(3, 30, { thumb: '/c.png' })])?.images, PICTURES)
-  assert.deepEqual(look(firstTries(0)), { layers: ['/c.png'], spare: false })
-  const one = pictureLost(firstTries(0), PICTURES, '/c.png', 0, 'again')
+  assert.deepEqual(look(firstTries()), { layers: ['/c.png'], spare: false })
+  const one = pictureLost(firstTries(), PICTURES, '/c.png', false)
   assert.deepEqual(look(one), { layers: ['/b.png'], spare: false })
   assert.deepEqual(look(allLost(one)), { layers: [], spare: true })
-  assert.deepEqual(look(firstTries(0), []), { layers: [], spare: true })
+  assert.deepEqual(look(firstTries(), []), { layers: [], spare: true })
 })
 
-test('a drawn picture stays while a newer one is tried and when that one fails', () => {
-  const drawn = pictureDrawn(pictureLost(firstTries(0), PICTURES, '/c.png', 0, 'again'), '/b.png')
-  const tries = triedAgain(drawn, PICTURES, 1)
+test('a drawn picture stays while a newer one comes back and when that one fails again', () => {
+  const drawn = pictureDrawn(pictureLost(firstTries(), PICTURES, '/c.png', false), '/b.png')
+  assert.deepEqual(picturesWaited(drawn, PICTURES), ['/c.png'])
+  const tries = pictureBack(drawn, PICTURES, '/c.png')
   assert.deepEqual(look(tries), { layers: ['/b.png', '/c.png'], spare: false })
   assert.equal(pictureLayers(tries, PICTURES).layers[0]?.key, pictureLayers(drawn, PICTURES).layers[0]?.key)
-  assert.deepEqual(look(pictureLost(tries, PICTURES, '/c.png', 1, 'again')), { layers: ['/b.png'], spare: false })
+  assert.deepEqual(look(pictureLost(tries, PICTURES, '/c.png', false)), { layers: ['/b.png'], spare: false })
   assert.deepEqual(look(pictureDrawn(tries, '/c.png')), { layers: ['/c.png'], spare: false })
   assert.deepEqual(look(tries, ['/c.png']).layers, ['/c.png'])
 })
 
 test('eight newer pictures that fail do not take a drawn one away, and no ninth is asked for', () => {
   const newer = Array.from({ length: 8 }, (_, at) => `/new${at}.png`)
-  const lost = allLost(firstTries(0), newer)
+  const lost = allLost(firstTries(), newer)
   assert.deepEqual(look(pictureDrawn(lost, '/c.png'), [...newer, ...PICTURES]), { layers: ['/c.png'], spare: false })
   assert.deepEqual(look(lost, [...newer, ...PICTURES]), { layers: [], spare: true })
 })
 
-test('after an outage each picture is tried once a round, with the bury under it until one draws', () => {
-  const tries = triedAgain(allLost(firstTries(0)), PICTURES, 1)
+test('after an outage the newest picture is waited for, with the bury under it until it is drawn', () => {
+  const lost = allLost(firstTries())
+  assert.deepEqual(picturesWaited(lost, PICTURES), ['/c.png'])
+  const tries = pictureBack(lost, PICTURES, '/c.png')
   assert.deepEqual(look(tries), { layers: ['/c.png'], spare: true })
-  assert.deepEqual(look(allLost(tries)), { layers: [], spare: true })
+  assert.deepEqual(picturesWaited(tries, PICTURES), [])
   assert.deepEqual(look(pictureDrawn(tries, '/c.png')), { layers: ['/c.png'], spare: false })
+  assert.notEqual(pictureLayers(tries, PICTURES).layers[0]?.key, pictureLayers(firstTries(), PICTURES).layers[0]?.key)
 })
 
-test('a request left over from the outage does not use up the new try', () => {
-  const before = pictureLayers(firstTries(0), PICTURES).layers[0]
-  const late = pictureLost(triedAgain(firstTries(0), PICTURES, 1), PICTURES, '/c.png', 0, 'again')
-  const after = pictureLayers(late, PICTURES).layers[0]
-  assert.equal(after?.src, '/c.png')
-  assert.notEqual(after?.key, before?.key)
-  assert.deepEqual(look(pictureLost(late, PICTURES, '/c.png', 1, 'again')).layers, ['/b.png'])
+test('a picture that does not come back lets the next one be waited for too', () => {
+  const passed = picturePassed(allLost(firstTries()), PICTURES, '/c.png')
+  assert.deepEqual(look(passed), { layers: [], spare: true })
+  assert.deepEqual(picturesWaited(passed, PICTURES), ['/c.png', '/b.png'])
+  const next = pictureBack(passed, PICTURES, '/b.png')
+  assert.deepEqual(look(next), { layers: ['/b.png'], spare: true })
+  assert.deepEqual(picturesWaited(pictureDrawn(next, '/b.png'), PICTURES), ['/c.png'])
+  assert.deepEqual(look(pictureBack(pictureDrawn(next, '/b.png'), PICTURES, '/c.png')).layers, ['/b.png', '/c.png'])
 })
 
-test('an older picture that is still loading is not started again by a new try', () => {
-  const tries = pictureLost(firstTries(0), PICTURES, '/c.png', 0, 'again')
+test('no more than the eight newest pictures are waited for', () => {
+  const srcs = Array.from({ length: 12 }, (_, at) => `/${at}.png`)
+  const none = srcs.reduce((was, src) => picturePassed(was, srcs, src), allLost(firstTries(), srcs))
+  assert.deepEqual(picturesWaited(none, srcs), srcs.slice(0, 8))
+})
+
+test('an older picture that is still loading is not started again when a newer one comes back', () => {
+  const tries = pictureLost(firstTries(), PICTURES, '/c.png', false)
   const key = pictureLayers(tries, PICTURES).layers[0]?.key
-  const again = triedAgain(tries, PICTURES, 1)
+  const again = pictureBack(tries, PICTURES, '/c.png')
   assert.deepEqual(look(again), { layers: ['/b.png', '/c.png'], spare: false })
   assert.equal(pictureLayers(again, PICTURES).layers[0]?.key, key)
-  const lost = pictureLost(again, PICTURES, '/c.png', 1, 'again')
-  assert.deepEqual(look(lost).layers, ['/b.png'])
-  assert.equal(pictureLayers(triedAgain(lost, PICTURES, 2), PICTURES).layers[0]?.key, key)
+  assert.deepEqual(look(pictureLost(again, PICTURES, '/c.png', false)).layers, ['/b.png'])
   assert.deepEqual(look(pictureDrawn(again, '/c.png')).layers, ['/c.png'])
   assert.deepEqual(look(pictureDrawn(again, '/b.png')).layers, ['/b.png', '/c.png'])
 })
 
-test('every download under way goes on through new tries, the newest on top', () => {
-  let tries = pictureLost(triedAgain(firstTries(0), ['/a.png'], 1), PICTURES, '/c.png', 1, 'again')
-  tries = { ...tries, loading: ['/a.png'] }
-  const keys = pictureLayers(tries, PICTURES).layers.map(({ key }) => key)
-  assert.deepEqual(look(tries).layers, ['/a.png', '/b.png'])
-  const again = triedAgain(tries, PICTURES, 2)
-  assert.deepEqual(look(again).layers, ['/a.png', '/b.png', '/c.png'])
-  assert.deepEqual(pictureLayers(again, PICTURES).layers.slice(0, 2).map(({ key }) => key), keys)
-  assert.deepEqual(look(pictureLost(again, PICTURES, '/a.png', 2, 'stop')).layers, ['/b.png', '/c.png'])
-  assert.deepEqual(look(pictureDrawn(again, '/b.png')).layers, ['/b.png', '/c.png'])
-})
-
-test('a loss that lands together with a new try still starts a new request', () => {
-  const key = pictureLayers(firstTries(0), PICTURES).layers[0]?.key
-  const both = triedAgain(pictureLost(firstTries(0), PICTURES, '/c.png', 0, 'again'), PICTURES, 1)
-  const top = pictureLayers(both, PICTURES).layers.at(-1)
-  assert.equal(top?.src, '/c.png')
-  assert.notEqual(top?.key, key)
-})
-
-test('a leftover request that fails offline is not asked for again, and nothing more is asked for in a hidden tab', () => {
-  const tries = triedAgain(firstTries(0), PICTURES, 1)
-  assert.deepEqual(look(pictureLost(tries, PICTURES, '/c.png', 0, 'next')).layers, ['/b.png'])
-  const hidden = pictureLost(tries, PICTURES, '/c.png', 0, 'stop')
+test('nothing more is asked for in a hidden tab until a picture comes back or is given up', () => {
+  const hidden = pictureLost(firstTries(), PICTURES, '/c.png', true)
   assert.deepEqual(look(hidden), { layers: [], spare: true })
-  assert.deepEqual(look(pictureLost(pictureDrawn(tries, '/a.png'), PICTURES, '/c.png', 1, 'stop')).layers, ['/a.png'])
-  assert.deepEqual(look(triedAgain(hidden, PICTURES, 2)).layers, ['/c.png'])
-})
-
-test('after online or a tab return pictures are tried at 0, 2, 6 and 15 seconds, then no more', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
-  const line = { onLine: true }
-  const frame = new EventTarget()
-  const was = new Map(['window', 'document', 'navigator'].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
-  for (const [name, value] of Object.entries({ window: frame, document: page, navigator: line })) Object.defineProperty(globalThis, name, { value, configurable: true })
-  t.after(() => {
-    for (const [name, old] of was) {
-      if (old) Object.defineProperty(globalThis, name, old)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-  })
-  let tries = 0
-  const stop = onPictureMoments(() => (tries += 1))
-  const triesAt = (gaps: number[]) =>
-    gaps.map((gap) => {
-      for (let left = gap; left > 0; left -= 100) t.mock.timers.tick(Math.min(100, left))
-      return tries
-    })
-  const online = () => frame.dispatchEvent(new Event('online'))
-  const turned = (state: string) => {
-    page.visibilityState = state
-    page.dispatchEvent(new Event('visibilitychange'))
-  }
-  assert.deepEqual(triesAt([300_000]), [0])
-  online()
-  assert.deepEqual(triesAt([0, 1_999, 1, 3_999, 1, 8_999, 1, 300_000]), [1, 1, 2, 2, 3, 3, 4, 4])
-  tries = 0
-  online()
-  turned('hidden')
-  assert.deepEqual(triesAt([300_000]), [1])
-  turned('visible')
-  assert.deepEqual(triesAt([300_000]), [5])
-  tries = 0
-  turned('visible')
-  assert.deepEqual(triesAt([1_000]), [1])
-  online()
-  assert.deepEqual(triesAt([1_999, 1, 4_000, 9_000, 300_000]), [2, 3, 4, 5, 5])
-  tries = 0
-  online()
-  line.onLine = false
-  assert.deepEqual(triesAt([300_000]), [1])
-  line.onLine = true
-  online()
-  stop()
-  online()
-  turned('visible')
-  assert.deepEqual(triesAt([300_000]), [2])
-})
-
-test('the pictures are tried again at every picture moment', () => {
-  const src = readFileSync(new URL('../src/app/home/board-picture.tsx', import.meta.url), 'utf8')
-  assert.match(src, /useEffect\(\(\) => onPictureMoments\(again\), \[again\]\)/)
+  assert.deepEqual(picturesWaited(hidden, PICTURES), ['/c.png'])
+  assert.deepEqual(look(pictureLost(pictureDrawn(firstTries(), '/a.png'), PICTURES, '/c.png', true)).layers, ['/a.png'])
+  assert.deepEqual(look(pictureBack(hidden, PICTURES, '/c.png')).layers, ['/c.png'])
+  assert.deepEqual(look(picturePassed(hidden, PICTURES, '/c.png')).layers, ['/b.png'])
 })
 
 test('the boards pictures wait until the page is near', () => {

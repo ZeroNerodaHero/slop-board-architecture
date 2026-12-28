@@ -16,7 +16,7 @@ await setStage(
     [/\/MobileSheet\.tsx$/, 'export const useSheetBack = () => () => undefined; export const SHEET_MS = 300']
   ],
   '/',
-  /(MediaBox|BlurredPicture|PlainPicture|Avatar|GroupMark|GroupSquare|EmoteCard|EmoteComplete|Reactions|AttachViews|EmotesSection|PinSheet|BlockView)\.tsx$/
+  /(MediaBox|BlurredPicture|PlainPicture|Avatar|GroupMark|GroupSquare|EmoteCard|EmoteComplete|Reactions|AttachViews|EmotesSection|PinSheet|BlockView|lead-thumb|KeptImage|still-image|board-picture)\.tsx$/
 )
 
 type Node = Record<string, unknown> & { nodeName: string; childNodes: Node[]; attributes: Record<string, string> }
@@ -67,6 +67,7 @@ const nodeOf = (name: string): Node => {
     childNodes: [],
     attributes: {},
     closest: () => null,
+    getContext: () => null,
     appendChild: put,
     insertBefore: put,
     removeChild: (child: Node) => node.childNodes.splice(node.childNodes.indexOf(child), 1),
@@ -831,4 +832,138 @@ test('the picture of an about page comes back in the box it was lost in, and eve
   assert.equal(whole(), 2)
   assert.deepEqual(measured, [lost])
   assert.deepEqual(images().map((img) => Number((img.style as Record<string, unknown>).aspectRatio ?? 0)), [1.5, 0])
+})
+
+const { LeadThumb, RowThumb } = await import('../src/app/board/lead-thumb.tsx')
+const { BoardPicture } = await import('../src/app/home/board-picture.tsx')
+const leads = (n: number) => Array.from({ length: n }, () => `/api/chat-images/l${(made += 1)}`)
+const lead = (src: string) => createElement(LeadThumb, { key: src, src, side: 320 })
+const tile = (...srcs: string[]) => createElement(BoardPicture, { key: srcs[0], srcs, near: true, side: 160, mark: null, still: true, spare: createElement('i', { 'data-spare': '' }) })
+const spares = () => all().filter((node) => 'data-spare' in node.attributes).length
+const drawnNow = () => images().filter((node) => node.drawn).map((node) => node.attributes.src)
+
+test('the pictures of the bulletin, the lists and the tiles come back by themselves, each asked for once', async () => {
+  const [a, b, c, d] = leads(4) as [string, string, string, string]
+  answerOf = () => 503
+  await draw(lead(a), createElement(LeadThumb, { key: 'full', src: b }), createElement(RowThumb, { key: 'row', src: c }), tile(d))
+  await pass(8_000)
+  assert.equal(whole(), 0)
+  answerOf = () => 'ok'
+  const well = asks.length
+  await pass(40_000)
+  assert.deepEqual(drawnNow().sort(), [`${a}?thumb=320`, b, `${c}?thumb=160`, `${d}?thumb=160`].sort())
+  assert.equal(spares(), 0)
+  assert.equal(gets(well).length, 4)
+})
+
+test('a look back with 20 lost lead pictures asks a server that is down fewer than 10 times in 8 seconds', async () => {
+  answerOf = () => 503
+  await draw(...leads(10).map(lead), ...leads(10).map((src) => tile(src)))
+  await pass(60_000)
+  await see('hidden')
+  const before = asks.length
+  await see('visible')
+  await pass(8_000)
+  const more = since(before)
+  assert.ok(more >= 1 && more < 10, `${more} asks`)
+  assert.ok(asks.slice(before).every(({ how }) => how === 'HEAD'))
+})
+
+test('after an outage a tile draws its newest picture and asks for no older one', async () => {
+  const srcs = leads(3)
+  answerOf = () => 503
+  await draw(tile(...srcs))
+  assert.equal(gets(0).length, 3)
+  assert.equal(spares(), 1)
+  answerOf = () => 'ok'
+  const well = asks.length
+  await pass(40_000)
+  assert.deepEqual(drawnNow(), [`${srcs[0]}?thumb=160`])
+  assert.deepEqual(gets(well), [`${srcs[0]}?thumb=160`])
+})
+
+test('a tile whose newest picture was removed shows the next one and looks for the removed one once', async () => {
+  const srcs = leads(3)
+  answerOf = (src) => (src.startsWith(srcs[0]!) ? 404 : 'ok')
+  await draw(tile(...srcs))
+  assert.deepEqual(drawnNow(), [`${srcs[1]}?thumb=160`])
+  await pass(60_000)
+  focus()
+  await pass(60_000)
+  assert.deepEqual(asks.map(({ how, src }) => `${how} ${srcs.indexOf(src.split('?')[0]!)}`), ['GET 0', 'GET 1', 'HEAD 0'])
+  assert.equal(spares(), 0)
+})
+
+for (const [what, answer, within] of [
+  ['was removed', 404, 60_000],
+  ['always fails', 500, 600_000]
+] as const)
+  test(`after an outage a tile whose newest picture ${what} still gets the next one`, async () => {
+    const srcs = leads(2)
+    answerOf = () => 503
+    await draw(tile(...srcs))
+    answerOf = (src) => (src.startsWith(srcs[0]!) ? answer : 'ok')
+    await pass(within)
+    assert.deepEqual(drawnNow(), [`${srcs[1]}?thumb=160`])
+    assert.equal(spares(), 0)
+    const quiet = asks.length
+    await pass(600_000)
+    assert.equal(since(quiet), 0)
+  })
+
+test('a tile that loses its picture in a hidden tab asks for nothing until the tab is back', async () => {
+  const srcs = leads(2)
+  slow = []
+  await draw(tile(...srcs))
+  const held = slow
+  slow = null
+  await see('hidden')
+  answerOf = () => 503
+  await release(held)
+  await pass(300_000)
+  assert.equal(asks.length, 1)
+  answerOf = () => 'ok'
+  await see('visible')
+  await pass(3_000)
+  assert.deepEqual(drawnNow(), [`${srcs[0]}?thumb=160`])
+})
+
+for (const [what, leave] of Object.entries(LEAVES))
+  test(`lead pictures lost before ${what} come back after it`, async () => {
+    const [a, b, c] = leads(3) as [string, string, string]
+    answerOf = () => 503
+    await draw(lead(a), createElement(RowThumb, { key: 'row', src: b }), tile(c))
+    await pass(20_000)
+    leave()
+    await pass(20_000)
+    answerOf = () => 'ok'
+    await pass(50_000)
+    assert.equal(whole(), 3)
+    assert.equal(spares(), 0)
+  })
+
+test('nothing is asked while it is unsure who is here, and a picture refused to one account is looked for once by the next', async () => {
+  const [a, b] = leads(2) as [string, string]
+  answerOf = () => 409
+  await draw(lead(a), tile(b))
+  await pass(60_000)
+  assert.equal(asks.filter(({ how }) => how === 'HEAD').length, 2)
+  store.set(viewerUnsureAtom, true)
+  become(null)
+  const before = asks.length
+  await pass(60_000)
+  assert.equal(since(before), 0)
+  store.set(viewerUnsureAtom, false)
+  await pass(60_000)
+  assert.equal(asks.slice(before).filter(({ how }) => how === 'HEAD').length, 2)
+  assert.ok(since(before) <= 4)
+  answerOf = () => 'ok'
+  become('bob')
+  await pass(60_000)
+  assert.equal(whole(), 2)
+})
+
+test('500 healthy lead pictures start no timer, listen to nothing and are drawn once', async () => {
+  assert.deepEqual(await costOf(leads(500).map(lead)), { started: 0, draws: 1 })
+  assert.equal(whole(), 500)
 })

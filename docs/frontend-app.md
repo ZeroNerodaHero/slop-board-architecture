@@ -200,8 +200,8 @@ A board and its thread sidebar open scrolled just past the banner, which is a fu
 the banner is out of sight, `BoardHead` picks it but does not ask for it until every picture on screen
 has loaded or failed and no skeleton is left, 4 seconds have passed, or the person starts to scroll up,
 whichever comes first. A banner in sight, or one asked for earlier in this tab, is asked for at once.
-The pick itself does not change with the wait, and the box keeps its size. A banner that failed is asked for
-again at the moments of `picture-moments.ts`, with the same wait while it is out of sight.
+The pick itself does not change with the wait, and the box keeps its size. A banner that failed waits like every other
+lost picture (`lost-picture.ts`); one that fails out of sight joins that line after the same wait.
 
 ## `frontend/src/app/board/compose.tsx`
 
@@ -568,13 +568,15 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   tile's picture, so an animated one does not move there.
   New thread counts change the numbers but not the places: `keptTiles` holds the counts the map was laid out with until a
   board is added or removed or the page is opened again. A picture that fails gives way to the next newest of that board
-  (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`): failed pictures are
-  asked for again at 0, 2, 6 and 15 seconds after the browser is online again or the tab is back in view
-  (`picture-moments.ts`), then not until the next such moment. A try goes on top of what is drawn, so a drawn picture never goes
-  away for one that fails. The tile and feed pictures are asked for once the page starts to come into view (`page-shown.ts`).
-  Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) is asked for
-  again at the same moments after it fails, never oftener (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
-  film tile under the new try until the picture is there. `RowThumb` keeps its failed picture in place between tries.
+  (the eight newest are tried), then the tile is plain. Each tile keeps its own tries (`picture-tries.ts`). A lost picture waits in
+  `infra/lost-pictures.ts` with all others of the site (`media-skeleton.md`) and comes back by itself: the newest of the tile
+  only, and the next one too once the newest was refused for good or was tried 8 times. The one that is back goes on top of what is
+  drawn, so a drawn picture never goes away for one that fails. A picture that fails in a hidden tab starts no other. The tile and
+  feed pictures are asked for once the page starts to come into view (`page-shown.ts`).
+  Every other lead picture (`LeadThumb` and `RowThumb`: the catalog, the board list, the thread lists, the board index, the phone board, both bulletins, new posts) waits
+  the same way after it fails (`lost-picture.ts`). One that loaded is left alone, and a video keeps its
+  film tile until the picture is drawn. `RowThumb` keeps its failed picture in place meanwhile. Everyone may see these pictures, so the
+  waits go on after a log out, and one that was refused is looked for once more by the next account.
 - The groups page (`phone-groups.tsx`) is a two-column deck of cards: "yours", then "discover" in trending order. It has no
   search of its own, the round search button in the header finds groups. With nothing to discover it shows `EmptyBand`, the
   band of `/groups`, with its parts in the middle. A card is two siblings in a column: the link that opens the group, then
