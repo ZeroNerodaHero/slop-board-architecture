@@ -39,7 +39,7 @@ const WHOLE: [name: string, html: string, size: Size, want: string, md: string][
   ['a large and a plain line, normal', PLAIN, null, '<p>moon stonhe end</p>', 'moon stonhe end'],
   ['a large and a bold line', BOLD, 'lg', '<p><span data-size="lg">moon ston<strong>he end</strong></span></p>', '{lg|moon ston**he end**}'],
   ['a line and an extra large bold one', COMPOSED, 'lg', '<p><span data-size="lg"><em>gr日本</em><strong>er tea</strong></span></p>', '{lg|*gr日本***er tea**}'],
-  ['words that keep another look', COLORED, 'lg', '<p><span data-size="lg">moon<span style="font-weight: 700;">he end</span></span></p>', '{lg|moonhe end}']
+  ['words that keep another look', COLORED, 'lg', '<p><span data-size="lg">moon<span style="font-weight: 700;">he end</span></span></p>', '{lg|moon**he end**}']
 ];
 
 for (const [name, html, size, want, md] of WHOLE)

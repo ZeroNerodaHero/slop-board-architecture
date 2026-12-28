@@ -74,8 +74,27 @@ test('a size safari wrote as a style on a plain span is kept', () => {
     assert.equal(htmlToMarkdown(`<p>${rest(style, 'c<span data-size="sm">d</span>')}</p>`), `{${size}|c{sm|d}}`);
     assert.equal(htmlToMarkdown(`<ul><li>one ${rest(style, '<em>c</em>d}')}</li></ul>`), `- one {${size}|*c*d\\}}`);
   }
-  assert.equal(htmlToMarkdown('<p>a<span style="font-weight: bold; font-style: italic; text-decoration: line-through; font-size: min(1.5em, 8rem);">b</span></p>'), 'a{xl|b}');
+  assert.equal(htmlToMarkdown('<p>a<span style="font-weight: bold; font-style: italic; text-decoration: line-through; font-size: min(1.5em, 8rem);">b</span></p>'), 'a~~***{xl|b}***~~');
   for (const style of ['0.875rem', '21px', '1.5em', 'inherit']) assert.equal(htmlToMarkdown(`<p>a${rest(style)}</p>`), 'acd');
+});
+
+test('a look the browser wrote as a style on a plain span is saved as it is shown', () => {
+  for (const [css, tag, mark] of [
+    ['font-weight: bold;', 'b', '**'],
+    ['font-style: italic;', 'i', '*'],
+    ['text-decoration-line: line-through;', 'strike', '~~']
+  ] as const)
+    for (const safari of ['', ' -webkit-tap-highlight-color: transparent;']) {
+      const span = (words: string, look = `${css} `) => `<span style="${look}font-size: 0.875rem;${safari}">${words}</span>`;
+      const joined = `<p><${tag}>plain words here</${tag}>${span('and ')}${span('moss')}${span(' too', '')}</p>`;
+      assert.equal(htmlToMarkdown(joined), `${mark}plain words hereand moss${mark} too`);
+      assert.equal(htmlToMarkdown(`<p><span style="${css}">a ${span('b')}</span> c</p>`), `${mark}a b${mark} c`);
+      assert.equal(htmlToMarkdown(`<p><${tag}>a ${span('b')}</${tag}> c</p>`), `${mark}a b${mark} c`);
+    }
+  assert.equal(htmlToMarkdown('<p style="font-weight: bold;">a <i>b</i><br>c</p><p>d</p>'), '**a *b***\n**c**\n\nd');
+  assert.equal(htmlToMarkdown('<p><span style="font-weight: bold;"><span style="font-style: italic;">a</span></span> b</p>'), '***a*** b');
+  assert.equal(htmlToMarkdown('<p><span style="font-weight: bold;"><a href="https://x.example/a">a</a></span> b</p>'), '**[a](https://x.example/a)** b');
+  assert.equal(htmlToMarkdown('<p><span style="color: red; background: blue; font-family: serif; font-weight: normal;">a</span> b</p>'), 'a b');
 });
 
 test('a look that is there as a tag and as a style is written once', () => {
@@ -105,9 +124,8 @@ test('another mark inside a mark, and a bold word in a heading, are saved as the
   assert.equal(htmlToMarkdown('<p><strong data-head="1">My <strong>best <b>old</b></strong> friends <b>now</b></strong></p>'), '# My **best old** friends **now**');
 });
 
-test('a style that is no look, or stands on pasted words, changes nothing', () => {
+test('a style that is no look changes nothing', () => {
   assert.equal(htmlToMarkdown('<p><span data-size="sm" style="font-weight: normal; font-size: 14px;">c</span></p>'), '{sm|c}');
-  assert.equal(htmlToMarkdown('<p><span style="font-weight: bold;">c</span></p>'), 'c');
 });
 
 test('unsafe or unknown spans are dropped', () => {
