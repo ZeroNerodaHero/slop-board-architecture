@@ -98,6 +98,7 @@
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "last-row-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "group-asks", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
+    { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "page-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": 70 },
     { "script": "picture-again", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
     { "script": "phone-boards-scroll", "on": "build", "engines": ["chromium", "webkit"], "seconds": 60 },
