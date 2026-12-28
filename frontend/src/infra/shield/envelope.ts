@@ -1,7 +1,7 @@
 import { type Bytes, b64u, cat, enc, fromUtf8, isUuid, L, pad, random, toHex, u32, u64, u8, unpad, utf8, uuid16 } from './codec.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
-import { digest, ephemeral, gcmOpen, gcmSeal, hkdf32, sharedWith, type Signer, unwrapGcm, verifySig, wrapKey } from './primitives.ts';
+import { allZero, digest, ephemeral, gcmOpen, gcmSeal, hkdf32, sharedWith, type Signer, unwrapGcm, verifySig, wrapKey } from './primitives.ts';
 
 export const MAX_ENV_BYTES = 16 * 1024;
 const MIN_CT = 16 + 256;
@@ -202,8 +202,10 @@ export const groupHeader = (w: { sid: string; cid: string; epoch: number; from: 
     enc(w.iv)
   );
 
-export const groupMsgKey = (K: Uint8Array, mid: Uint8Array, sid: string, cid: string): Bytes =>
-  hkdf32(K, mid, cat(L('nodentity/shield/v1/group-msg'), enc(uuid16(sid)), enc(uuid16(cid))));
+export const groupMsgKey = (K: Uint8Array, mid: Uint8Array, sid: string, cid: string): Bytes => {
+  if (allZero(K)) throw new Error('no usable key');
+  return hkdf32(K, mid, cat(L('nodentity/shield/v1/group-msg'), enc(uuid16(sid)), enc(uuid16(cid))));
+};
 
 export const sealGroup = async (
   me: Signer,
