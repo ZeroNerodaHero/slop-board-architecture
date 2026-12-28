@@ -631,6 +631,7 @@ export function RichText({
   const start = useRef({ was: 0, step: 0 });
   const inserting = useRef(false);
   const refusedAt = useRef(0);
+  const dragged = useRef(false);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [pastes] = useState(pastedSizes);
@@ -771,6 +772,14 @@ export function RichText({
     if (line) placeCaret(line, lineSpot(line, at) - 1);
     return [words, fits];
   };
+  const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string) => {
+    window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset);
+    const spot = spotIn(el);
+    if (!spot) return;
+    const [words, fits] = putPaste(el, spot, dropped);
+    if (leavesOut(dropped, words)) tellFull('words', true);
+    else if (!fits && !told.current) tellFull('look');
+  };
   const finishStep = () => {
     const el = ref.current;
     const step = half.current;
@@ -886,6 +895,12 @@ export function RichText({
       const breaks = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak';
       const data = breaks ? '\n' : (e.data ?? e.dataTransfer?.getData('text/plain') ?? '');
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
+      if (e.inputType === 'insertFromDrop' && !dragged.current) {
+        e.preventDefault();
+        if (data && spot) putDrop(el, spot, data.replace(/\r\n?/g, '\n'));
+        return;
+      }
+      dragged.current = false;
       if (!data || !spot) return;
       const noted = picks.current.length;
       if (over && breaks && whole(() => joinPicked(el, e.inputType === 'insertParagraph' ? [] : splits.current, picks.current, lost.current, over, ''))) {
@@ -1056,7 +1071,13 @@ export function RichText({
         }}
         onCopy={(e) => copiesPlainLinks(e.currentTarget)}
         onCut={(e) => copiesPlainLinks(e.currentTarget)}
-        onDragStart={(e) => copiesPlainLinks(e.currentTarget)}
+        onDragStart={(e) => {
+          dragged.current = true;
+          copiesPlainLinks(e.currentTarget);
+        }}
+        onDragEnd={() => {
+          dragged.current = false;
+        }}
         onBlur={finishStep}
         onKeyUp={finishStep}
         onKeyDown={(e) => {

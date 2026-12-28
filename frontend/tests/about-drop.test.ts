@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { MD_MAX } from '../src/infra/about-blocks.ts';
+import { engine, happen, html, open, pick, redo, text, told, undo } from './fake-editor.ts';
+
+const drop = (words: string) =>
+  happen('beforeinput', {
+    inputType: 'insertFromDrop',
+    data: null,
+    dataTransfer: { getData: (type: string) => (type === 'text/plain' ? words : `<b style="color: red;">${words}</b>`) },
+    getTargetRanges: () => [getSelection()!.getRangeAt(0).cloneRange()]
+  });
+
+test('words dropped from another page come in as words, with the look of their place', () => {
+  for (const [md, want] of [
+    ['moss fern', 'mosselk fern'],
+    ['**moss fern**', '**mosselk fern**'],
+    ['*moss fern*', '*mosselk fern*'],
+    ['~~moss fern~~', '~~mosselk fern~~'],
+    ['{lg|moss fern}', '{lg|mosselk fern}']
+  ] as const) {
+    open(md);
+    pick([0, 4]);
+    assert.equal(drop('elk'), false);
+    assert.equal(text(), want);
+    assert.ok(!html().includes('style='), html());
+    undo([0, 4]);
+    assert.equal(text(), md);
+    redo([0, 7]);
+    assert.equal(text(), want);
+  }
+});
+
+test('words moved inside the box are left to the browser, and only that one time', () => {
+  open('moss **elk** fern');
+  pick([0, 4]);
+  happen('dragstart');
+  assert.equal(drop('elk'), true);
+  assert.equal(text(), 'moss **elk** fern');
+  assert.equal(drop('elk'), false);
+  assert.equal(text(), 'mosselk **elk** fern');
+});
+
+test('a drag that began in the box and ended without a drop is forgotten', () => {
+  open('moss fern');
+  pick([0, 4]);
+  happen('dragstart');
+  happen('dragend');
+  assert.equal(drop('elk'), false);
+  assert.equal(text(), 'mosselk fern');
+});
+
+test('a dropped thing without words leaves the box alone', () => {
+  open('moss fern');
+  pick([0, 4]);
+  assert.equal(drop(''), false);
+  assert.equal(text(), 'moss fern');
+  assert.deepEqual(told, []);
+});
+
+test('words dropped from another page over the limit are cut and told', () => {
+  open('a'.repeat(MD_MAX - 2));
+  pick([0, MD_MAX - 2]);
+  assert.equal(drop('bbbb'), false);
+  assert.equal(text(), `${'a'.repeat(MD_MAX - 2)}bb`);
+  assert.deepEqual(told, ['words']);
+});
+
+test('lines dropped from windows come in with plain line breaks', () => {
+  open('moss');
+  pick([0, 4]);
+  engine.splits = true;
+  assert.equal(drop(' elk\r\nox'), false);
+  engine.splits = false;
+  assert.equal(text(), 'moss elk\n\nox');
+});

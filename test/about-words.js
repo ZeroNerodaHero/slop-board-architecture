@@ -28,6 +28,16 @@ const pressAll = async (page, keys) => {
   for (const key of keys) await page.keyboard.press(key);
 };
 
+async function drag(page, from, to) {
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.move(from[0] + 12, from[1], { steps: 6 });
+  await page.mouse.move(...to, { steps: 10 });
+  await page.waitForTimeout(300);
+  await page.mouse.up();
+}
+
 async function edit(browser, { name, state }, phone, md, act, field = 'md') {
   const ink = `#about-modal-ink-b0-${field}`;
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce', ignoreHTTPSErrors: true, storageState: state });
@@ -2379,17 +2389,10 @@ CASES.push([
           [spots.two.right + 4, middle(spots.two)]
         ];
       }, INK);
-      await page.mouse.move(...from);
-      await page.mouse.down();
-      await page.waitForTimeout(700);
-      await page.mouse.move(from[0] + 12, from[1], { steps: 6 });
-      await page.mouse.move(...to, { steps: 10 });
-      await page.waitForTimeout(300);
-      await page.mouse.up();
+      await drag(page, from, to);
       return 'one {lg|big} two{lg|see}';
     }))
 ]);
-
 const LARGE = '{lg|one two}\n\n{lg|six ten}\n\nend';
 const JOINED = ENGINE === 'chromium' ? '}{lg|' : '';
 for (const [md, [from, start, to, end], text, want] of [
@@ -3260,6 +3263,55 @@ for (const [what, right, picked, end, md = 'we **love** summer'] of [
         return kept;
       }))
   ]);
+
+CASES.push([
+  'words dragged in from another page take the look of their place',
+  async (browser, user) =>
+    void (await edit(browser, user, false, '**one end**\n\n*two end*\n\n~~six end~~\n\nten end', async ({ page }) => {
+      const other = `${BASE}/other-page`;
+      const words = '<b>moss <i id="words" style="font: 400 30px serif; color: red; background: yellow">elk</i></b>';
+      await page.route(other, (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="margin: 20px">${words}` }));
+      await page.waitForTimeout(800);
+      await page.evaluate(
+        (src) =>
+          new Promise((done) => {
+            const frame = Object.assign(document.createElement('iframe'), { id: 'other-page', src, onload: done });
+            frame.style.cssText = 'position: fixed; left: 10px; bottom: 10px; width: 260px; height: 130px; z-index: 2147483647; border: 0; background: white';
+            document.body.append(frame);
+          }),
+        other
+      );
+      for (const word of ['one', 'two', 'six', 'ten']) {
+        const [from, to] = await page.evaluate(
+          ([where, text]) => {
+            const middle = (box, x) => [x, box.top + box.height / 2];
+            const frame = document.querySelector('#other-page');
+            const away = frame.contentDocument.querySelector('#words');
+            frame.contentWindow.getSelection().selectAllChildren(away);
+            const [outer, inner] = [frame.getBoundingClientRect(), away.getBoundingClientRect()];
+            const start = middle(inner, inner.left + inner.width / 2);
+            const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT);
+            for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+              const i = t.data.indexOf(text);
+              if (i < 0) continue;
+              const r = document.createRange();
+              r.setStart(t, i);
+              r.setEnd(t, i + text.length);
+              const box = r.getBoundingClientRect();
+              return [[outer.left + start[0], outer.top + start[1]], middle(box, box.right)];
+            }
+            throw new Error(`no ${text}`);
+          },
+          [INK, word]
+        );
+        await drag(page, from, to);
+        await page.waitForTimeout(200);
+      }
+      const styled = await page.locator(`${INK} [style]`).count();
+      expect(styled === 0, `${styled} dropped styles are in the box`);
+      return '**oneelk end**\n\n*twoelk end*\n\n~~sixelk end~~\n\ntenelk end';
+    }))
+]);
 
 (async () => {
   const browser = await playwright[ENGINE].launch();
