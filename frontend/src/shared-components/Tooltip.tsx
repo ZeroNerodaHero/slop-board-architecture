@@ -299,7 +299,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
     <>
       <span
         ref={wrapper}
-        data-shown={drawn ? '' : undefined}
+        data-shown={drawn ? (alone ? 'alone' : focus ? 'focus' : '') : undefined}
         className={cn('contents', reach !== undefined && 'group/tip')}
         onPointerEnter={(e) => {
           if (e.pointerType === 'touch' || press.current !== 'idle') return;

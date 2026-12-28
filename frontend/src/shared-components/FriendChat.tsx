@@ -278,7 +278,8 @@ const CORNERS = [
 ] as const;
 
 const tabId = (name: string) => `friend-chat-tab-${name}`;
-const tipShown = () => !!document.querySelector('[role="tooltip"]:not(#notifications-tip), [data-reach]');
+const keyTip = () => [...document.querySelectorAll('[data-shown="focus"]')].some((tip) => !tip.querySelector('#notifications'));
+const tipHolds = (given = false) => !!document.querySelector('[data-shown="alone"]') || (!given && keyTip());
 
 const RING = 'border-backgroundSecondary';
 
@@ -542,7 +543,7 @@ function useSheet(place: ReturnType<typeof useSheetPlace>, active: boolean, full
     if (!active) return;
     let held = false;
     const look = () => {
-      held = tipShown() || closesFirst('dm');
+      held = tipHolds() || closesFirst('dm');
     };
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape' && !shouldIgnore(e) && !held && !document.querySelector('dialog:modal')) setLeaving(true);
@@ -1145,7 +1146,7 @@ export function FriendChat() {
   const [nudged, setNudged] = useState<Record<string, boolean>>({});
   const form = useRef<HTMLFormElement | null>(null);
   const noMedia = !!shieldOn && (!mediaOn || plainHere(shieldState));
-  useLooseEscape(ref, 'dm', hideDms, () => tipShown() || (!noMedia && (pictures.length > 0 || !!video || !!voice || recording)));
+  const given = useLooseEscape(ref, 'dm', hideDms, () => tipHolds(given()) || (!noMedia && (pictures.length > 0 || !!video || !!voice || recording)));
   useUnlockOnOpen(open && name && shieldOn ? `dm:${name}` : null);
   const sending = !!name && sendingTo.includes(name);
   useEffect(() => {
@@ -2492,7 +2493,7 @@ export function FriendChat() {
       aria-label={name ? `chat with ${name}` : 'chat'}
       data-with={name}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipShown() && !picked && !closesFirst('dm') && !document.querySelector('dialog:modal')) {
+        if (e.key === 'Escape' && !shouldIgnore(e.nativeEvent) && !e.defaultPrevented && !tipHolds(given()) && !picked && !closesFirst('dm') && !document.querySelector('dialog:modal')) {
           e.preventDefault();
           hideDms();
         }

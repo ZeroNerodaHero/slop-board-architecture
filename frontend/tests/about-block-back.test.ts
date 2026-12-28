@@ -64,6 +64,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     querySelector: (what: string) => (inner.open && what === '[aria-expanded="true"]' ? nodeOf('button') : null),
     querySelectorAll: () => [],
     closest: () => null,
+    matches: () => false,
     contains: () => caret.inside
   });
 const page: Record<string, unknown> = {

@@ -70,6 +70,7 @@ export function usePeek(delay: number) {
   const row = useRef<HTMLElement | null>(null);
   const card = useRef<HTMLElement | null>(null);
   const pinned = useRef(false);
+  const handed = useRef(false);
   const stay = () => {
     if (closing.current !== null) {
       window.clearTimeout(closing.current);
@@ -159,8 +160,8 @@ export function usePeek(delay: number) {
     at,
     show,
     focus(e: FocusEvent<HTMLElement>, column: Element | null) {
-      if (!e.target.matches(':focus-visible')) return;
-      if (e.relatedTarget instanceof Element && e.relatedTarget.closest('#profile-popup')) return;
+      handed.current = e.relatedTarget instanceof Element && !!e.relatedTarget.closest('#profile-popup');
+      if (handed.current || !e.target.matches(':focus-visible')) return;
       if (at && card.current?.contains(e.relatedTarget as Node | null)) return;
       show(e, column);
     },
@@ -172,12 +173,17 @@ export function usePeek(delay: number) {
     blur(e: FocusEvent<HTMLElement>) {
       const el = e.currentTarget;
       const to = e.relatedTarget as Node | null;
+      if (!el.contains(to)) handed.current = false;
       if (el.contains(to) || card.current?.contains(to) || inUse()) return;
       close();
     },
     keyDown(e: KeyboardEvent<HTMLElement>) {
       if (!at) return;
       if (e.key === 'Escape') {
+        if (handed.current) {
+          close();
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         close();

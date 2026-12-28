@@ -11,7 +11,7 @@ const section = (src: string, id: string) => src.match(new RegExp(`<section\\s+r
 
 test('escape anywhere in the desktop dm window closes it unless a modal is open', () => {
   const win = section(chat, 'friend-chat');
-  assert.match(win, /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\) && !e\.defaultPrevented && !tipShown\(\) && !picked && !closesFirst\('dm'\) && !document\.querySelector\('dialog:modal'\)\) \{\s*e\.preventDefault\(\);\s*hideDms\(\);/);
+  assert.match(win, /onKeyDown=\{\(e\) => \{\s*if \(e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\) && !e\.defaultPrevented && !tipHolds\(given\(\)\) && !picked && !closesFirst\('dm'\) && !document\.querySelector\('dialog:modal'\)\) \{\s*e\.preventDefault\(\);\s*hideDms\(\);/);
 });
 
 test('the dm window gives focus back to its opener when it closes', () => {
@@ -55,9 +55,11 @@ test('escape that hides a tooltip does not also close the dm window or sheet', (
   const escapes = tip.split("=== 'Escape'").slice(1);
   assert.ok(escapes.length >= 2);
   for (const after of escapes) assert.doesNotMatch(after.slice(0, 160), /preventDefault|stopPropagation/);
-  assert.match(chat, /const tipShown = \(\) => !!document\.querySelector\('\[role="tooltip"\]:not\(#notifications-tip\), \[data-reach\]'\);/);
-  assert.match(chat, /held = tipShown\(\) \|\| closesFirst\('dm'\);/);
+  assert.match(tip, /data-shown=\{drawn \? \(alone \? 'alone' : focus \? 'focus' : ''\) : undefined\}/);
+  assert.match(chat, /const keyTip = \(\) => \[\.\.\.document\.querySelectorAll\('\[data-shown="focus"\]'\)\]\.some\(\(tip\) => !tip\.querySelector\('#notifications'\)\);/);
+  assert.match(chat, /const tipHolds = \(given = false\) => !!document\.querySelector\('\[data-shown="alone"\]'\) \|\| \(!given && keyTip\(\)\);/);
+  assert.match(chat, /held = tipHolds\(\) \|\| closesFirst\('dm'\);/);
   assert.match(chat, /window\.addEventListener\('keydown', look, true\);/);
   assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\) && !held && !document\.querySelector\('dialog:modal'\)\) setLeaving\(true\);/);
-  assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\) && !e\.defaultPrevented && !tipShown\(\) && !picked && !closesFirst\('dm'\) && !document\.querySelector\('dialog:modal'\)\) \{\s*e\.preventDefault\(\);\s*hideDms\(\);/);
+  assert.match(chat, /if \(e\.key === 'Escape' && !shouldIgnore\(e\.nativeEvent\) && !e\.defaultPrevented && !tipHolds\(given\(\)\) && !picked && !closesFirst\('dm'\) && !document\.querySelector\('dialog:modal'\)\) \{\s*e\.preventDefault\(\);\s*hideDms\(\);/);
 });
