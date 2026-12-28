@@ -293,6 +293,8 @@ last key, never in the middle of a composed word, or at once with a press, a tap
 a press outside close it as ever. Inside the window the box does not take the focus from the name of an emote.
 A notice over it changes nothing of this: once the notice is closed the window waits on for a quiet second. For a second after
 a window over it closed (`justUncovered`), escape and back never close the crop window: they only bring it to the front.
+The quiet second counts from the last key and starts anew when the cursor moves to another field, also one in another window
+(settings): the move itself never brings the crop window to the front. While it lies under such a window, escape is that window's.
 `test/notice-typing.js` (`ONLY='crop window'`) covers it.
 
 ## `frontend/src/shared-components/Emote.tsx`
