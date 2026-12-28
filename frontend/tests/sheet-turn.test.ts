@@ -26,6 +26,8 @@ let steps: number[] = [];
 let pushes = 0;
 let phone = true;
 class Box {}
+const slideFor = (ms: number) => ({ transitionProperty: 'transform', playState: 'running', ready: Promise.resolve(), finished: new Promise((done) => setTimeout(done, ms)) });
+let sliding: () => object[] = () => [slideFor(200)];
 const nodeOf = (name: string): Record<string, unknown> =>
   Object.assign(new Box(), {
     nodeType: 1,
@@ -38,6 +40,7 @@ const nodeOf = (name: string): Record<string, unknown> =>
     ...Object.fromEntries(['focus', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing])),
     querySelector: () => null,
     querySelectorAll: () => [],
+    getAnimations: () => sliding(),
     contains: () => false
   });
 const page: Record<string, unknown> = {
@@ -398,6 +401,50 @@ test('the account page that closes covers the page and takes the presses until i
       await slideOver();
       assert.deepEqual(account.look(), { covers: false, passes: true, hidden: true });
     }
+  } finally {
+    account.drop();
+  }
+});
+
+test('a drawer with nothing left to slide is gone at once', () => {
+  const account = drawer(true);
+  const plain = sliding;
+  try {
+    account.draw(true);
+    sliding = () => [];
+    account.draw(false);
+    assert.deepEqual(account.look(), { covers: false, passes: true, hidden: true });
+  } finally {
+    sliding = plain;
+    account.drop();
+  }
+});
+
+test('a drawer opened again on its way out is not hidden by the slide it broke off', async () => {
+  const account = drawer(true);
+  try {
+    account.draw(true);
+    account.draw(false);
+    await new Promise((done) => setTimeout(done, 100));
+    account.draw(true);
+    await slideOver();
+    assert.deepEqual(account.look(), { covers: true, passes: false, hidden: false });
+  } finally {
+    account.drop();
+  }
+});
+
+test('a drawer closed under a finger slides out from there and hears that finger no more', () => {
+  const account = drawer(true);
+  try {
+    account.draw(true);
+    account.touch('touchstart', 100, 0);
+    account.touch('touchmove', 175, 50);
+    assert.equal(account.panelAt(), 'translateX(25%)');
+    account.draw(false);
+    assert.equal(account.panelAt(), 'translateX(100%)');
+    account.touch('touchmove', 200, 100);
+    assert.equal(account.panelAt(), 'translateX(100%)');
   } finally {
     account.drop();
   }
