@@ -1496,6 +1496,30 @@ const linksShutAtRest = (how) => async (at) => {
   await tab.keyboard.press('Enter');
   await tab.locator('#socials-editor').waitFor();
 };
+const linksAgain = (how, leaves = false) => async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await SHUTS_LINKS[how](at);
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await labelLink(at, 'lake');
+  await wait(600);
+  await SHUTS_LINKS[how](at);
+  await wait(500);
+  same(server.puts, ['sea'], 'the saves that are out at once');
+  if (leaves) await shutsSettings(at);
+  await server.answer();
+  await until(() => server.puts.length === 2, 'the newer links are sent');
+  if (!leaves) same([await valueOf(at, '#socials-label-0'), await notices(at)], ['lake', []], 'the newer words and the notices after the older answer');
+  await server.answer();
+  if (!leaves) {
+    await tab.locator('#socials-editor').waitFor({ state: 'detached' });
+    await wait(300);
+    same(await focus(at), 'socials-edit', 'the focus once the links editor is shut');
+  } else await openProfile(at);
+  same([server.puts, server.kept.links[0].label, await linksShown(at), await notices(at)], [['sea', 'lake'], 'lake', 'lake', []], 'the saves, the server, the links and the notices');
+};
 const renamedWhileTyping = async (at) => {
   const { tab } = at;
   const server = await linksServer(at);
@@ -2460,6 +2484,9 @@ const CASES = {
   'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
   'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),
   'the links are saved by the save keys, nobody moves on: the focus is on edit links': linksShutAtRest('keys'),
+  'the links are corrected and saved again by a press before the answer: the newest are saved': linksAgain('press'),
+  'the links are corrected and saved again by the save keys before the answer: the newest are saved': linksAgain('keys'),
+  'the links are corrected and saved again, settings closed before the answer: the newest are saved': linksAgain('press', true),
   'the links are cancelled, nobody moves on: the focus is on edit links': linksShutAtRest('cancel'),
   'the links are discarded, nobody moves on: the focus is on edit links': linksShutAtRest('discard'),
   'a status picked on the profile, settings opened before the answer: only settings tells it': pickedOnPage('presence-note-dialog', openProfile),

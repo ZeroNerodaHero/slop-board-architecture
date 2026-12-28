@@ -1045,7 +1045,8 @@ to add one (its row appears with the url box focused), the layout and size cards
 and `cancel`. The draft is its own state, seeded each time it opens from the links that are on their way
 (`sendingSocialsAtom`), else from the saved ones. When a save lands while it is open, a draft nobody touched
 follows what is saved, a touched one stays. Refused links stay in it as a draft that is not saved. A save goes through
-`saveMySocials` and closes it.
+`saveMySocials` and closes it. Pressed again (the button or the save keys) with other words before the answer, it
+sends those next and closes after the last answer; only a refusal of the last one is told.
 
 ## `frontend/src/shared-components/SwipeDrawer.tsx`
 
