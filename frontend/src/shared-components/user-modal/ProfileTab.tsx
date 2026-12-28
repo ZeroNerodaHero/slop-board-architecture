@@ -8,11 +8,12 @@ import {
   RiTimeLine,
   RiUserSmileLine
 } from '@remixicon/react';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue } from 'jotai';
 import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import {
+  accountAtom,
   clearRenameStatus,
   hasPasswordAtom,
   loadOAuthProviders,
@@ -53,8 +54,7 @@ import {
 } from '@/infra/atoms/profile-atoms';
 import { leaveUserModal, pickTab } from '@/infra/atoms/user-modal-atoms';
 import { api, groupWords } from '@/infra/api';
-import { peeksAtom } from '@/infra/atoms/follow-atoms';
-import { savedSocialsAtom } from '@/infra/atoms/socials-atoms';
+import { savedSocialsAtom, sendingSocialsAtom } from '@/infra/atoms/socials-atoms';
 import { cleanSocials, type Socials as SocialsDoc } from '@/infra/socials';
 import { cleanName, isValidName } from '@/infra/names';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -82,8 +82,9 @@ function Links({ me }: { me: string }) {
   const [load, setLoad] = useState<LinksLoad>({ kind: 'loading' });
   const [tries, setTries] = useState(0);
   const [editing, setEditing] = useState(false);
-  const setPeeks = useSetAtom(peeksAtom);
-  const setSaved = useSetAtom(savedSocialsAtom);
+  const saved = useAtomValue(savedSocialsAtom)[me];
+  const sending = useAtomValue(sendingSocialsAtom);
+  const [before, setBefore] = useState(saved);
   const editRef = useRef<HTMLButtonElement | null>(null);
   const wasEditing = useRef(editing);
   useEffect(() => {
@@ -92,30 +93,27 @@ function Links({ me }: { me: string }) {
   }, [editing]);
   useEffect(() => {
     let live = true;
+    const asked = store.get(savedSocialsAtom)[me];
     api
       .user(me)
       .then((card) => {
-        if (live) setLoad({ kind: 'ready', doc: cleanSocials(card.socials) });
+        if (!live) return;
+        setBefore(asked);
+        setLoad({ kind: 'ready', doc: cleanSocials(card.socials) });
       })
       .catch(() => {
-        if (live) setLoad({ kind: 'failed' });
+        if (live) setLoad((had) => (had.kind === 'ready' ? had : { kind: 'failed' }));
       });
     return () => {
       live = false;
     };
   }, [me, tries]);
-  const saved = (doc: SocialsDoc) => {
-    setLoad({ kind: 'ready', doc });
-    setSaved((all) => ({ ...all, [me]: doc }));
-    setPeeks((all) => {
-      const had = all[me];
-      return had?.card ? { ...all, [me]: { ...had, card: { ...had.card, socials: doc } } } : all;
-    });
-  };
+  const shown: LinksLoad = saved && saved !== before ? { kind: 'ready', doc: saved } : load;
+  const doc = shown.kind === 'ready' ? (sending ?? shown.doc) : null;
   return (
     <Block title="links">
-      {load.kind === 'loading' && <span aria-busy="true" className="block h-8 w-24 rounded-control bg-backgroundTertiary" />}
-      {load.kind === 'failed' && (
+      {shown.kind === 'loading' && <span aria-busy="true" className="block h-8 w-24 rounded-control bg-backgroundTertiary" />}
+      {shown.kind === 'failed' && (
         <div className="flex items-center gap-2">
           <span className="text-sm text-textSecondary">could not load your links</span>
           <Button
@@ -130,14 +128,15 @@ function Links({ me }: { me: string }) {
           </Button>
         </div>
       )}
-      {load.kind === 'ready' &&
+      {shown.kind === 'ready' &&
+        doc &&
         (editing ? (
-          <SocialsEditor name={me} doc={load.doc} styled bare onDraft={() => undefined} onSaved={saved} onDone={() => setEditing(false)} />
+          <SocialsEditor name={me} doc={shown.doc} sending={sending} styled bare onDraft={() => undefined} onDone={() => setEditing(false)} />
         ) : (
           <div className="flex flex-col items-start gap-3">
-            {load.doc.links.length > 0 && <Socials id="profile-links" name={me} doc={load.doc} />}
+            {doc.links.length > 0 && <Socials id="profile-links" name={me} doc={doc} />}
             <Button id="socials-edit" ref={editRef} size="sm" variant="outline" onClick={() => setEditing(true)}>
-              {load.doc.links.length > 0 ? 'edit links' : 'add links'}
+              {doc.links.length > 0 ? 'edit links' : 'add links'}
             </Button>
           </div>
         ))}
@@ -458,6 +457,7 @@ const PRESENCE_OPTIONS: readonly {
 
 export function ProfileTab() {
   const me = useAtomValue(meAtom);
+  const account = useAtomValue(accountAtom);
   const oauthVerified = useAtomValue(oauthVerifiedAtom);
   const oauthProviders = useAtomValue(oauthProvidersAtom);
   useEffect(() => {
@@ -604,10 +604,10 @@ export function ProfileTab() {
         <Status id="presence-note" text={presenceNote} quiet />
       </Block>
 
-      {me && <Links key={me} me={me} />}
+      {me && <Links key={`links-${account}`} me={me} />}
 
       {me ? (
-        <Rename key={me} me={me} />
+        <Rename key={`rename-${me}`} me={me} />
       ) : (
         <Block title="username">
           <Button id="profile-sign-up" size="sm" variant="outline" onClick={() => openAuthDialog('login')}>

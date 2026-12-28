@@ -1082,8 +1082,11 @@ const TWICE = {
   links: {
     url: '**/api/users/ann/socials',
     save: async (at) => {
-      await openLinks(at);
+      await openProfile(at);
+      await at.press('#socials-edit');
+      if (!(await at.tab.locator('#socials-url-0').count())) await at.press('#socials-add-github');
       await at.press('#socials-url-0');
+      await at.tab.keyboard.press('ControlOrMeta+a');
       await at.tab.keyboard.type('github.com/ann');
       await at.press('#socials-save');
     },
@@ -1111,16 +1114,135 @@ const olderRefused = (what) => async (at) => {
     const limit = AbortSignal.timeout.bind(AbortSignal);
     AbortSignal.timeout = (ms) => limit(ms * 5);
   });
+  const oneByOne = what === 'links';
   for (const count of [1, 2]) {
     await save(at);
-    await until(() => saves.length === count, `save ${count} is out`);
+    if (count === 1 || !oneByOne) await until(() => saves.length === count, `save ${count} is out`);
     await shutsSettings(at);
+  }
+  if (oneByOne) {
+    same(saves.length, 1, 'the saves that are out at once');
+    await json(saves[0].route, DOWN, 503);
+    await until(() => saves.length === 2, 'the newer save goes out');
+    same(await notices(at), [], 'the notices after the older refusal');
   }
   await taken(saves[1]);
   await wait(300);
-  await json(saves[0].route, DOWN, 503);
+  if (!oneByOne) await json(saves[0].route, DOWN, 503);
   await wait(1000);
   same(await notices(at), [], 'the notices after the newer save');
+};
+const linksServer = async (at) => {
+  const { tab, api } = at;
+  const kept = { layout: 'row', size: 'medium', links: [{ kind: 'web', url: 'https://example.com/hill', label: 'hill' }] };
+  const server = { kept, puts: [], waits: [], renames: [], renamed: null };
+  await tab.route(/\/api\/users\/ann(ie)?$/, (route) =>
+    route.request().method() === 'GET' ? json(route, { name: api.who.name, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true, socials: server.kept }) : route.fallback()
+  );
+  await tab.route(/\/api\/users\/ann(ie)?\/socials$/, async (route) => {
+    const doc = route.request().postDataJSON();
+    server.puts.push(doc.links.map((link) => link.label).join(' '));
+    if (await new Promise((done) => server.waits.push(done))) return json(route, { error: 'down for a moment' }, 503);
+    server.kept = doc;
+    return json(route, { name: api.who.name, socials: doc });
+  });
+  await tab.route('**/api/me', (route) => json(route, { ...api.who, renamed_at: server.renamed, has_password: false, held: [], oauth_verified: true }));
+  await tab.route('**/api/name', async (route) => {
+    const { name } = route.request().postDataJSON();
+    await new Promise((done) => server.renames.push(done));
+    api.who = { ...api.who, name };
+    server.renamed = new Date().toISOString();
+    return json(route, { id: api.who.id, name, renamed_at: server.renamed });
+  });
+  server.answer = async (refused = false) => {
+    await until(() => server.waits.length, 'a save of the links is out');
+    server.waits.shift()(refused);
+    await wait(700);
+  };
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(700);
+  return server;
+};
+const linksShown = ({ tab }) => tab.evaluate(() => [...document.querySelectorAll('#profile-links a[data-kind]')].map((a) => a.textContent).join(' '));
+const labelLink = async (at, words) => {
+  if (!(await at.tab.locator('#socials-label-0').count())) await at.press('#socials-edit');
+  await at.press('#socials-label-0');
+  await at.tab.keyboard.press('ControlOrMeta+a');
+  await at.tab.keyboard.type(words, DELAY);
+};
+const savesLinksAndLeaves = async (at) => {
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#socials-save');
+  await until(() => server.puts.length === 1, 'the links are sent');
+  await shutsSettings(at);
+  await openProfile(at);
+  await wait(400);
+  return server;
+};
+const linksKept = async (at) => {
+  const server = await savesLinksAndLeaves(at);
+  await server.answer();
+  await at.shot(at.tab, 'answered');
+  same([await linksShown(at), await notices(at)], ['sea', []], 'the links once they are saved');
+  await at.press('#socials-edit');
+  await at.press('#socials-save');
+  await server.answer();
+  same([server.puts, await linksShown(at)], [['sea', 'sea'], 'sea'], 'the links a second press sends');
+};
+const linksKeptInEditor = async (at) => {
+  const server = await savesLinksAndLeaves(at);
+  await at.press('#socials-edit');
+  await server.answer();
+  same(await valueOf(at, '#socials-label-0'), 'sea', 'the open editor once they are saved');
+  await at.press('#socials-add-github');
+  await at.tab.keyboard.type('github.com/ann', DELAY);
+  await at.press('#socials-save');
+  await server.answer();
+  same(server.puts, ['sea', 'sea '], 'the links that were sent');
+};
+const linksRefusedInSettings = async (at) => {
+  const server = await savesLinksAndLeaves(at);
+  await server.answer(true);
+  same([(await notices(at)).length, await linksShown(at)], [1, 'hill'], 'the notice and the links once they are refused');
+};
+const linksTwice = (refused) => async (at) => {
+  const server = await savesLinksAndLeaves(at);
+  await labelLink(at, 'lake');
+  await at.press('#socials-save');
+  await wait(500);
+  same(server.puts, ['sea'], 'the saves that are out at once');
+  await server.answer(refused);
+  same(await valueOf(at, '#socials-label-0'), 'lake', 'the newer words after the older answer');
+  await server.answer();
+  same([server.puts, server.kept.links[0].label, await linksShown(at), await notices(at)], [['sea', 'lake'], 'lake', 'lake', []], 'the saves, the server, the links and the notices');
+};
+const renamedWhileTyping = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  await openProfile(at);
+  await labelLink(at, 'sea');
+  await at.press('#profile-new-name');
+  await tab.keyboard.press('ControlOrMeta+a');
+  await tab.keyboard.type('annie');
+  await at.press('#profile-rename');
+  await until(() => server.renames.length, 'the rename is out');
+  await at.press('#socials-label-0');
+  await tab.keyboard.press('End');
+  await tab.keyboard.type(' and', DELAY);
+  server.renames.shift()();
+  await until(async () => (await tab.locator('#profile-new-name').last().inputValue()) === 'annie' && (await tab.locator('#profile-new-name').last().isDisabled()), 'the rename is accepted');
+  await wait(700);
+  await tab.keyboard.type(' hill', DELAY);
+  await at.shot(tab, 'renamed');
+  const heads = await tab.locator('#user-modal h3').allTextContents();
+  same([heads.filter((head) => head === 'links').length, heads.filter((head) => head === 'username').length], [1, 1], 'the links and the username sections');
+  same([await valueOf(at, '#socials-label-0'), await focus(at)], ['sea and hill', 'socials-label-0'], 'the typed link and the cursor');
+  await at.press('#socials-save');
+  await server.answer();
+  same([server.puts, await linksShown(at)], [['sea and hill'], 'sea and hill'], 'the links that are sent');
 };
 const CROP_LINE = 'go - to the = sea';
 const CROP_LINK = 'example.com/go-to-the=sea';
@@ -1645,6 +1767,12 @@ const CASES = {
   'settings closed, two quick picks of the presence, the first saved, then the second refused: told once': twoPicks(true, [[0, true], [1, false]], 1, 0),
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
+  'settings closed and opened again before the answer, saved links: they show at once': linksKept,
+  'settings closed and opened again before the answer, saved links while they are edited': linksKeptInEditor,
+  'settings closed and opened again before the answer, refused links: the kept ones show': linksRefusedInSettings,
+  'settings closed and opened again, two saves of the links, both saved: the newest stay': linksTwice(false),
+  'settings closed and opened again, two saves of the links, the older refused: the newest stay': linksTwice(true),
+  'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
   'typing in the link of a picture, its crop window comes': cropOver('link'),
   'typing in another block, the crop window of a picture comes': cropOver('text'),
   'nobody types, a crop window comes': cropAtRest,

@@ -1029,9 +1029,10 @@ profile popup. `data-layout` and `data-size` are for the tests.
 `export function SocialsEditor`: The links' editor (docs/socials.md), in settings, profile, `links` (`ProfileTab.tsx`) in the list's place: the
 rows (a left drag handle that moves by keyboard too, the url, the label, ×), a square per kind
 to add one (its row appears with the url box focused), the layout and size cards, `save links`
-and `cancel`. The draft is its own state, seeded from the page each time it opens and handed
-up as it changes, so a `socials` block on the page can follow it (the layout and size cards are
-left out then); a save hands the kept document back and closes it.
+and `cancel`. The draft is its own state, seeded each time it opens from the links that are on their way
+(`sendingSocialsAtom`), else from the saved ones. When a save lands while it is open, a draft nobody touched
+follows what is saved, a touched one stays. Refused links stay in it as a draft that is not saved. A save goes through
+`saveMySocials` and closes it.
 
 ## `frontend/src/shared-components/SwipeDrawer.tsx`
 

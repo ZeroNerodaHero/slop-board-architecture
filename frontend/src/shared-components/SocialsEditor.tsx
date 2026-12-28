@@ -1,11 +1,11 @@
 import { RiCloseLine, RiDeleteBinLine } from '@remixicon/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { api, messageOf } from '@/infra/api';
+import { messageOf } from '@/infra/api';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { startSave, tellLate } from '@/infra/atoms/profile-refusals';
+import { saveMySocials } from '@/infra/atoms/socials-atoms';
 import {
-  cleanSocials,
   kindOfUrl,
   MAX_SOCIAL_LABEL_CHARS,
   MAX_SOCIAL_URL_CHARS,
@@ -141,20 +141,23 @@ function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowPr
 interface SocialsEditorProps {
   name: string;
   doc: SocialsDoc;
+  sending: SocialsDoc | null;
   styled: boolean;
   onDraft: (doc: SocialsDoc) => void;
-  onSaved: (doc: SocialsDoc) => void;
   onDone: () => void;
   bare?: boolean;
 }
 
-export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bare = false }: SocialsEditorProps) {
-  const [draft, setDraftState] = useState(doc);
-  const [saved, setSaved] = useState(doc);
+export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bare = false }: SocialsEditorProps) {
+  const [draft, setDraftState] = useState(sending ?? doc);
+  const [saved, setSaved] = useState(draft);
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
   const [focusRow, setFocusRow] = useState(-1);
   const latest = useRef(draft);
+  const given = useRef<SocialsDoc | null>(draft);
+  const known = useRef(doc);
+  const own = useRef<SocialsDoc | null>(null);
   const saving = useRef(false);
   const here = useWindowUp();
   const [busy, setBusy] = useState(false);
@@ -194,10 +197,9 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
     const turn = startSave('links');
     setBusy(true);
     try {
-      const kept = cleanSocials((await api.saveSocials(name, { layout: sent.layout, size: sent.size, links })).socials);
+      own.current = await saveMySocials(name, { layout: sent.layout, size: sent.size, links });
       if (same()) turn.saved();
       setNotice('');
-      onSaved(kept);
       if (latest.current === sent) onDone();
       else setSaved(sent);
     } catch (err) {
@@ -210,6 +212,18 @@ export function SocialsEditor({ name, doc, styled, onDraft, onSaved, onDone, bar
     }
   };
   const root = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const landed = doc !== known.current;
+    known.current = doc;
+    if (sending || saving.current || doc === own.current) return;
+    if (landed && latest.current === given.current) {
+      if (document.activeElement instanceof HTMLInputElement && root.current?.contains(document.activeElement)) return;
+      given.current = doc;
+      latest.current = doc;
+      setDraftState(doc);
+    } else if (!landed && saved !== doc) given.current = null;
+    setSaved(doc);
+  }, [doc, sending]);
   const heading = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => heading.current?.focus(), []);
   const saveRef = useSaveShortcut({ dirty, root, press: false, save });

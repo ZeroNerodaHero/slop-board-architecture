@@ -322,6 +322,15 @@ here once the person has left it. `startSave` counts the saves of each kind: onl
 (`saved`), on the profile page too (`standingAtom`). The bio needs none of this, its saves go out one after another. These saves end with "no answer" after 20 seconds, a rename after two minutes: the server
 may work that long on one. An uploaded picture keeps the limits of `upload-limit.ts`.
 
+## `atoms/socials-atoms.ts`
+
+My links, saved and on their way, outside the settings window, so closing and opening it loses neither. `saveMySocials` sends one
+save at a time: a second one waits for the first answer, so the newest links win on the server too. Until the answer
+`sendingSocialsAtom` holds the newest links that were sent, and settings shows them, as it does with the bio and the presence.
+`savedSocialsAtom` holds what a save kept, by name: settings, the profile page and the card show it at once, and a read that was
+asked before that save does not take it back. A rename moves it to the new name. A refusal of older links is not told while
+newer ones wait, since those are told by their own answer. Leaving the account drops a save that has not gone out yet.
+
 ## `atoms/profile-popup-atoms.ts`
 
 The profile popup (ProfilePopup.tsx, docs/follows.md): somebody's page over the page you are
