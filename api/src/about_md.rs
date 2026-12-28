@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -201,6 +201,7 @@ fn spots(s: &str, mut step: impl FnMut(&[u8], usize, &[u32]) -> u32) -> Spots {
     let bytes = s.as_bytes();
     let mut out = vec![NONE; bytes.len() + 2];
     for i in (0..bytes.len()).rev() {
+        worked();
         out[i] = step(bytes, i, &out);
     }
     out
@@ -255,10 +256,15 @@ impl LinkEnds {
     }
 
     pub(crate) fn of(&self, s: &str, from: usize) -> Option<usize> {
-        let first = at(&self.first, from)?;
+        self.within(s, from, s.len())
+    }
+
+    fn within(&self, s: &str, from: usize, to: usize) -> Option<usize> {
+        let first = at(&self.first, from).filter(|end| *end < to)?;
         let mut end = first;
         for _ in s[from..first].matches('(') {
-            match at(self.pair.get_or_init(|| pair_spots(s)), end + 1) {
+            worked();
+            match at(self.pair.get_or_init(|| pair_spots(s)), end + 1).filter(|end| *end < to) {
                 Some(next) => end = next,
                 None => return Some(first),
             }
@@ -287,19 +293,34 @@ struct Scan<'a> {
     depth: usize,
     marks: [Option<Spots>; 4],
     stars: [Option<Spots>; 2],
-    brace: Option<Spots>,
-    ends: OnceCell<LinkEnds>,
-    addresses: OnceCell<Spots>,
+    line: &'a Line<'a>,
+    base: usize,
     outer: Option<(&'a Scan<'a>, usize)>,
-    opened: [OnceCell<Vec<i32>>; PAIRS.len()],
+    signs: OnceCell<(usize, usize)>,
+    counts: RefCell<Option<Counts>>,
     word: Option<usize>,
-    sign: Option<usize>,
-    word_ends: Option<Spots>,
+    sign: usize,
 }
 
-fn target_end(s: &str, ends: &LinkEnds, addresses: &Spots, from: usize) -> Option<usize> {
-    at(addresses, from)?;
-    ends.of(s, from)
+#[derive(Default)]
+struct Line<'a> {
+    s: &'a str,
+    signs: OnceCell<Vec<Spot>>,
+    brace: OnceCell<Spots>,
+    ends: OnceCell<LinkEnds>,
+    addresses: OnceCell<Spots>,
+    word_ends: OnceCell<Spots>,
+}
+
+impl<'a> Line<'a> {
+    fn new(s: &'a str) -> Self {
+        Line { s, ..Default::default() }
+    }
+
+    fn target_end(&self, from: usize, to: usize) -> Option<usize> {
+        at(self.addresses.get_or_init(|| address_spots(self.s)), from).filter(|sign| *sign < to)?;
+        self.ends.get_or_init(|| LinkEnds::new(self.s)).within(self.s, from, to)
+    }
 }
 
 const PAIRS: [(char, &str); 19] = [
@@ -384,38 +405,62 @@ fn sign_of(c: char) -> Option<Sign> {
     })
 }
 
-fn opened_spots(s: &str, ends: &LinkEnds, addresses: &Spots, kind: usize, before: i32) -> Vec<i32> {
-    let bytes = s.as_bytes();
-    let (opens, closes) = PAIRS[kind];
-    let least = if BALANCED.contains(&kind) { i32::MIN } else { 0 };
-    let mut open = before;
-    let mut out = Vec::with_capacity(s.len() + 1);
-    out.push(open);
-    let mut target: Option<(usize, i32)> = None;
+struct Spot {
+    at: usize,
+    nth: usize,
+    sign: Sign,
+    behind: bool,
+    before: bool,
+}
+
+fn signs_of(s: &str) -> Vec<Spot> {
     let near = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
-    let step = |i: usize| {
-        let b = bytes[i];
-        if opens.is_ascii() {
-            return i32::from(b == opens as u8) - i32::from(b == closes.as_bytes()[0]);
+    let mut out = Vec::new();
+    let mut last = None;
+    for (nth, (at, c)) in s.char_indices().enumerate() {
+        worked();
+        if let Some(sign) = sign_of(c) {
+            out.push(Spot { at, nth, sign, behind: near(last), before: near(s[at + c.len_utf8()..].chars().next()) });
         }
-        let mut after = if b.is_ascii() || !s.is_char_boundary(i) { "" } else { &s[i..] }.chars();
-        match after.next() {
-            Some(c) if c == opens && near(after.next()) => 1,
-            Some(c) if closes.contains(c) && near(s[..i].chars().next_back()) => -1,
-            _ => 0,
-        }
-    };
-    for (i, b) in bytes.iter().enumerate() {
-        if *b == b'(' && i > 0 && bytes[i - 1] == b']' && target.is_none_or(|(close, _)| i > close) {
-            target = target_end(s, ends, addresses, i + 1).map(|close| (close, open));
-        }
-        open = match target {
-            Some((close, outside)) if i == close => outside,
-            _ => least.max(open.saturating_add(step(i))),
-        };
-        out.push(open);
+        last = Some(c);
     }
     out
+}
+
+type Opened = [i32; PAIRS.len()];
+
+struct Counts {
+    now: Opened,
+    next: usize,
+    target: Option<(usize, Opened)>,
+}
+
+impl Counts {
+    fn pass(&mut self, at: usize, spot: &Spot, end: usize) {
+        let (opens, closes, typed) = match spot.sign {
+            Sign::Open(kind) => (1 << kind, 0, true),
+            Sign::OpenQuote(kind) | Sign::EitherQuote(_, kind) => (1 << kind, spot.sign.closes(), false),
+            sign => (0, sign.closes(), matches!(sign, Sign::Close(_))),
+        };
+        each(opens, |kind| {
+            if typed || (spot.before && at + PAIRS[kind].0.len_utf8() < end) {
+                self.now[kind] = self.now[kind].saturating_add(1);
+            }
+        });
+        if typed || (spot.behind && at > 0) {
+            each(closes, |kind| {
+                let least = if BALANCED.contains(&kind) { i32::MIN } else { 0 };
+                self.now[kind] = self.now[kind].saturating_sub(1).max(least);
+            });
+        }
+    }
+}
+
+fn each(mut kinds: u32, mut step: impl FnMut(usize)) {
+    while kinds != 0 {
+        step(kinds.trailing_zeros() as usize);
+        kinds &= kinds - 1;
+    }
 }
 
 fn at(spots: &[u32], i: usize) -> Option<usize> {
@@ -465,6 +510,46 @@ fn word_stop(chars: impl Iterator<Item = char>) -> usize {
     stop
 }
 
+fn written(part: &str) -> usize {
+    part.bytes().map(|b| usize::from(b.is_ascii_graphic()) + 3 * usize::from(b >= 0x80)).sum()
+}
+
+fn dots(part: &str) -> usize {
+    if !part.starts_with(['.', '%']) || part.len() > "%2e%2e".len() {
+        return 0;
+    }
+    let plain = part.to_ascii_lowercase().replace("%2e", ".");
+    if matches!(plain.as_str(), "." | "..") { plain.len() } else { 0 }
+}
+
+fn never_a_link(address: &str) -> bool {
+    let rest = address.trim_start_matches(|c| c != ':').trim_start_matches([':', '/', '\\']);
+    let (host, path) = rest.split_at(rest.bytes().position(|b| b"/\\?#".contains(&b)).unwrap_or(rest.len()));
+    if host.rfind('@').is_some_and(|at| !matches!(&host[..at], "" | ":")) {
+        return true;
+    }
+    if written(path) <= LINK_MAX {
+        return false;
+    }
+    let path = path.trim_end_matches(|c| c <= ' ');
+    let (path, tail) = path.split_at(path.bytes().position(|b| b == b'?' || b == b'#').unwrap_or(path.len()));
+    let mut size = written(tail);
+    let mut gone = 0;
+    for part in path.get(1..).unwrap_or_default().rsplit(['/', '\\']) {
+        worked();
+        match dots(part) {
+            1 => {}
+            2 => gone += 1,
+            _ if gone > 0 => gone -= 1,
+            _ => size += written(part) + 1,
+        }
+        if size > LINK_MAX {
+            return true;
+        }
+    }
+    false
+}
+
 fn address_spots(s: &str) -> Spots {
     let (mut close, mut space, mut colon, mut sign) = (s.len(), s.len(), s.len(), s.len());
     let mut semi = s.len();
@@ -482,8 +567,10 @@ fn address_spots(s: &str) -> Spots {
             b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => next[i + 1],
             b'/' => i as u32,
             b')' | b'0'..=b'9' => NONE,
-            _ if (colon > i && colon + 1 < end) || sign < end => i as u32,
-            _ => NONE,
+            _ => match (if colon > i { sign.min(colon + 1) } else { sign }) {
+                least if least < end => least as u32,
+                _ => NONE,
+            },
         }
     })
 }
@@ -492,6 +579,7 @@ fn word_ends(s: &str) -> Spots {
     let mut end = 0;
     let mut out = vec![end];
     for (i, b) in s.bytes().enumerate() {
+        worked();
         if !b".,;:!?)'*_~".contains(&b) {
             end = i as u32 + 1;
         }
@@ -501,8 +589,8 @@ fn word_ends(s: &str) -> Spots {
 }
 
 impl<'a> Scan<'a> {
-    fn new(s: &'a str, links: bool, depth: usize) -> Self {
-        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), brace: None, ends: OnceCell::new(), addresses: OnceCell::new(), outer: None, opened: Default::default(), word: None, sign: None, word_ends: None }
+    fn new(line: &'a Line<'a>, s: &'a str, links: bool, depth: usize) -> Self {
+        Scan { s, links, depth, marks: Default::default(), stars: Default::default(), line, base: 0, outer: None, signs: OnceCell::new(), counts: RefCell::new(None), word: None, sign: 0 }
     }
 
     fn inner(&self, from: usize, to: usize, links: bool) -> String {
@@ -510,81 +598,83 @@ impl<'a> Scan<'a> {
     }
 
     fn inner_at(&self, from: usize, to: usize, links: bool, at: usize) -> String {
-        let mut scan = Scan::new(&self.s[from..to], links, self.depth + 1);
+        let mut scan = Scan::new(self.line, &self.s[from..to], links, self.depth + 1);
+        scan.base = self.base + from;
         scan.outer = Some((self, at));
         scan.html()
     }
 
-    fn opened_at(&self, i: usize, kind: usize) -> i32 {
-        worked();
-        let opened = self.opened[kind].get_or_init(|| {
-            let before = self.outer.map_or(0, |(scan, at)| scan.opened_at(at, kind));
-            opened_spots(self.s, self.link_ends(), self.address_starts(), kind, before)
+    fn signs(&self) -> &'a [Spot] {
+        let all = self.line.signs.get_or_init(|| signs_of(self.line.s));
+        let (from, to) = *self.signs.get_or_init(|| {
+            let place = |at: usize| all.partition_point(|spot| spot.at < at);
+            (place(self.base), place(self.base + self.s.len()))
         });
-        opened[i]
+        &all[from..to]
     }
 
-    fn opened_any(&self, i: usize, kinds: u32) -> bool {
-        let mut left = kinds;
-        while left != 0 {
-            if self.opened_at(i, left.trailing_zeros() as usize) > 0 {
-                return true;
+    fn target_end(&self, from: usize) -> Option<usize> {
+        self.line.target_end(self.base + from, self.base + self.s.len()).map(|end| end - self.base)
+    }
+
+    fn opened_at(&self, i: usize) -> Opened {
+        let signs = self.signs();
+        let mut counts = self.counts.borrow_mut();
+        let counts = counts.get_or_insert_with(|| Counts { now: self.outer.map_or([0; PAIRS.len()], |(scan, at)| scan.opened_at(at)), next: 0, target: None });
+        while let Some(spot) = signs.get(counts.next).filter(|spot| spot.at < self.base + i) {
+            worked();
+            let at = spot.at - self.base;
+            if matches!(spot.sign, Sign::Open(0)) && at > 0 && self.s.as_bytes()[at - 1] == b']' && counts.target.is_none_or(|(close, _)| at > close) {
+                counts.target = self.target_end(at + 1).map(|close| (close, counts.now));
             }
-            left &= left - 1;
+            match counts.target {
+                Some((close, outside)) if at == close => counts.now = outside,
+                _ => counts.pass(at, spot, self.s.len()),
+            }
+            counts.next += 1;
         }
-        false
+        counts.now
     }
 
-    fn link_ends(&self) -> &LinkEnds {
-        self.ends.get_or_init(|| LinkEnds::new(self.s))
-    }
-
-    fn address_starts(&self) -> &Spots {
-        self.addresses.get_or_init(|| address_spots(self.s))
-    }
-
-    fn sign_at(&mut self, i: usize) -> usize {
-        let s = self.s;
-        match self.sign.filter(|at| i <= *at) {
-            Some(at) => at,
-            None => *self.sign.insert(s.as_bytes()[i..].iter().position(|b| !b.is_ascii() || b"()[]{}".contains(b)).map_or(s.len(), |at| i + at)),
-        }
+    fn opened_kinds(&self, i: usize) -> u32 {
+        self.opened_at(i).iter().enumerate().filter(|(_, open)| **open > 0).map(|(kind, _)| 1 << kind).sum()
     }
 
     fn address_stop(&mut self, i: usize) -> usize {
         let (s, word) = (self.s, self.word_at(i));
-        let first = self.sign_at(i);
-        if first >= word || first - i > LINK_MAX {
-            return word;
+        let mut sign = self.sign;
+        let signs = self.signs();
+        while signs.get(sign).is_some_and(|spot| spot.at < self.base + i) {
+            sign += 1;
         }
+        self.sign = sign;
+        let near = self.base + word.min(i + LINK_BYTES_MAX);
+        let Some(first) = signs.get(sign).filter(|spot| spot.at < near) else { return word };
+        let last = first.nth + LINK_MAX - s[i..first.at - self.base].chars().count().min(LINK_MAX + 1);
         let mut open: Vec<(usize, usize)> = Vec::new();
-        let mut shut = 0u32;
         let mut stop = word;
-        let mut idle = true;
-        for (at, c) in s[first..word].char_indices().take(LINK_MAX + 1 - (first - i)).map(|(at, c)| (first + at, c)) {
-            if open.len() == PAIRS_MAX {
-                break;
-            }
-            let Some(sign) = sign_of(c) else { continue };
-            let skipped = std::mem::take(&mut idle);
-            let closes = sign.closes();
+        let mut skip = sign;
+        let mut opened = None;
+        while let Some(spot) = signs.get(sign).filter(|spot| spot.at < self.base + word && spot.nth <= last && open.len() < PAIRS_MAX) {
+            worked();
+            let at = spot.at - self.base;
+            sign += 1;
+            let closes = spot.sign.closes();
             let from = open.iter().rposition(|(opener, _)| closes >> opener & 1 == 1);
-            let own = |from: &usize| matches!(sign, Sign::Close(_)) || open[*from].1 + PAIRS[open[*from].0].0.len_utf8() < at;
+            let own = |from: &usize| matches!(spot.sign, Sign::Close(_)) || open[*from].1 + PAIRS[open[*from].0].0.len_utf8() < at;
             if let Some(from) = from.filter(own) {
                 open.truncate(from);
                 continue;
             }
-            if self.opened_any(i, closes & !shut) {
+            if closes != 0 && closes & *opened.get_or_insert_with(|| self.opened_kinds(i)) != 0 {
                 stop = at;
                 break;
             }
-            shut |= closes;
-            match sign {
+            match spot.sign {
                 Sign::Close(_) => {
-                    if skipped {
-                        self.sign = Some(at + 1);
+                    if skip + 1 == sign {
+                        skip = sign;
                     }
-                    idle = skipped;
                 }
                 Sign::Open(kind) => open.push((kind, word)),
                 Sign::OpenQuote(kind) | Sign::EitherQuote(_, kind) => open.push((kind, at)),
@@ -597,6 +687,7 @@ impl<'a> Scan<'a> {
                 },
             }
         }
+        self.sign = skip;
         stop = open.iter().map(|(_, first)| *first).fold(stop, usize::min);
         if stop < word && s[stop..].starts_with([')', ']', '}']) {
             stop = s[..stop].trim_end_matches('\\').len();
@@ -671,7 +762,7 @@ impl<'a> Scan<'a> {
         let s = self.s;
         let size = size_head(&s[i + 1..])?;
         let start = i + 1 + size.len() + 1;
-        let end = at(self.brace.get_or_insert_with(|| brace_spots(s)), start)?;
+        let end = at(self.line.brace.get_or_init(|| brace_spots(self.line.s)), self.base + start).filter(|end| *end < self.base + s.len())? - self.base;
         if s[start..end].trim().is_empty() {
             return None;
         }
@@ -684,7 +775,7 @@ impl<'a> Scan<'a> {
         if !s[close + 1..].starts_with('(') {
             return None;
         }
-        let end = target_end(s, self.link_ends(), self.address_starts(), close + 2)?;
+        let end = self.target_end(close + 2)?;
         let target = s[close + 2..end].trim();
         let label = self.inner(i + 1, close, false);
         match http_url(target).filter(|_| self.links) {
@@ -720,11 +811,8 @@ impl<'a> Scan<'a> {
             return None;
         }
         let stop = self.address_stop(i);
-        let mut end = i.max(self.word_ends.get_or_insert_with(|| word_ends(s))[stop] as usize);
-        if end - i > LINK_BYTES_MAX {
-            return None;
-        }
-        if s[i..end].chars().count() > LINK_MAX {
+        let mut end = i.max((self.line.word_ends.get_or_init(|| word_ends(self.line.s))[self.base + stop] as usize).saturating_sub(self.base));
+        if end - i > LINK_BYTES_MAX || s[i..end].chars().count() > LINK_MAX || never_a_link(&s[i..end]) {
             return None;
         }
         let mut open = 0usize;
@@ -786,7 +874,7 @@ impl<'a> Scan<'a> {
 }
 
 pub(crate) fn inline(s: &str, links: bool) -> String {
-    Scan::new(s, links, 0).html()
+    Scan::new(&Line::new(s), s, links, 0).html()
 }
 
 #[cfg(test)]
@@ -995,6 +1083,12 @@ mod tests {
         assert_eq!(word_stop("a]b)é".chars()), 6);
     }
 
+    fn work_of(md: &str) -> usize {
+        WORK.set(0);
+        to_html(md);
+        WORK.get()
+    }
+
     #[test]
     fn the_work_for_one_text_stays_under_a_limit() {
         let letters = 10_000;
@@ -1003,11 +1097,13 @@ mod tests {
         let units = pairs.chain(ends).flat_map(|(open, close)| {
             [format!("{close})http://("), format!("{open}{close})http://("), format!("{close}1{open})http://("), format!("{close}http://x"), format!("{open}http://x{close}")]
         });
-        for unit in units.chain(["http://x](".into()]) {
-            let md: String = unit.chars().cycle().take(letters).collect();
-            WORK.set(0);
-            to_html(&md);
-            assert!(WORK.get() < letters * 2, "{} for {unit}", WORK.get());
+        for (at, unit) in units.chain(["http://x](".into(), "](".into(), "‹›".into()]).enumerate() {
+            for deep in if at % 6 == 0 { vec![0, 4, 30] } else { vec![0] } {
+                let ends = format!("http://({} }}", "“”’»«›‹‘」』】》〉）］｝)]}").repeat(deep);
+                let inner: String = unit.chars().cycle().take(letters - 4 * deep - ends.chars().count()).collect();
+                let work = work_of(&format!("{}{inner}{ends}", "{lg|".repeat(deep)));
+                assert!(work < letters * 30, "{work} for {unit} {deep} deep");
+            }
         }
     }
 
@@ -1015,14 +1111,17 @@ mod tests {
     fn any_two_signs_are_read_in_one_pass() {
         let long = |unit: &str| unit.repeat(20_000 / unit.len());
         let signs = ["[", "](", "(", "&", "*", ".", " ", "http://", "]", "“", "”"];
-        let quick = |md: &str| {
+        let took = |md: &str| {
             let start = std::time::Instant::now();
             std::hint::black_box(to_html(md));
-            start.elapsed() < std::time::Duration::from_millis(100)
+            start.elapsed()
         };
         for (a, b) in signs.iter().flat_map(|a| signs.map(|b| (*a, b))) {
             for md in [format!("{}]({})", long(a), long(b)), format!("({}{})", long(a), long(b)), format!("{0}{0})", long(&format!("{a}{b}")))] {
-                assert!((0..3).any(|_| quick(&md)), "{a} and {b}");
+                let work = work_of(&md);
+                assert!(work < md.len() * 12, "{work} for {} of {a} and {b}", md.len());
+                let words = "words and more ".repeat(md.len() / 15);
+                assert!((0..10).any(|_| took(&md) < took(&words) * 100), "{a} and {b}");
             }
         }
     }
