@@ -1004,6 +1004,14 @@ function useFailedKeys(me: string | null | undefined, name: string | undefined):
   return useAtomValue(keysAtom);
 }
 
+function useLatest<T>(value: T) {
+  const latest = useRef(value);
+  useLayoutEffect(() => {
+    latest.current = value;
+  }, [value]);
+  return latest;
+}
+
 export function FriendChat() {
   const account = useAtomValue(accountAtom);
   const me = useAtomValue(meAtom);
@@ -1023,7 +1031,7 @@ export function FriendChat() {
   const following = useAtomValue(followingAtom);
   const mobile = useIsMobile();
   const chats = useChats();
-  const newest = chats[0];
+  const newest = chats[0]?.name;
   useStackPlace('dm', open);
   const place = useSheetPlace(open);
   const sheet = useSheet(
@@ -1032,7 +1040,7 @@ export function FriendChat() {
     dms.some((d) => d.name === active),
     hideDms,
     () => {
-      if (newest) selectDm(newest.name);
+      if (newest) selectDm(newest);
     },
     () => given()
   );
@@ -1094,7 +1102,6 @@ export function FriendChat() {
   const wantEnd = useRef(false);
   const counted = useRef(0);
   const drawnAs = useRef('');
-  const inPage = useRef<DmLine[] | undefined>(undefined);
   const rests = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reads = useRef<ReturnType<typeof setTimeout> | null>(null);
   const owed = useRef(false);
@@ -1112,11 +1119,16 @@ export function FriendChat() {
   });
   const dm = active === null ? null : (people.find((d) => d.name === active) ?? null);
   const name = dm?.name;
+  const theirAvatar = dm?.avatar ?? null;
+  const theirVerified = dm?.verified ?? false;
   useTabTitle(open ? (name ? `@${name}` : 'dms') : null);
   const thread = name ? threads[name] : undefined;
   const lines = thread?.lines ?? [];
   const beyond = !!thread?.missed;
   const came = thread?.came ?? 0;
+  const start = thread?.start;
+  const shieldVerified = !!thread?.verified;
+  const shieldState = useAtomValue(shieldStateAtom);
   const [inUse, setInUse] = useState<{ peer: string; line: DmLine }[]>([]);
   const useLine = useCallback(
     (line: DmLine, on: boolean) => {
@@ -1124,10 +1136,12 @@ export function FriendChat() {
     },
     [name]
   );
-  const outside = (id: number) => lines.length > 0 && (id < lines[0]!.id || id > lines.at(-1)!.id);
-  const putAway = inUse.filter((one) => one.peer === name && outside(one.line.id)).map((one) => one.line);
+  const from = lines[0]?.id ?? -Infinity;
+  const to = lines.at(-1)?.id ?? Infinity;
+  const outside = (id: number) => id < from || id > to;
+  const putAway = inUse.filter((one) => one.peer === name && outside(one.line.id) && (!one.line.sealed || shieldState === 'ready')).map((one) => one.line);
   const drawnLines = putAway.length > 0 ? [...lines, ...putAway].sort((a, b) => a.id - b.id) : lines;
-  const beside = (at: number) => (drawnLines[at] && !outside(drawnLines[at].id) ? drawnLines[at] : undefined);
+  const beside = (line?: DmLine) => (line && !outside(line.id) ? line : undefined);
   const waiting = !thread?.loaded && (lines.length === 0 || !thread?.drawn);
   const olderFailed = waiting && lines.length > 0 && !!thread?.failed;
   const [lowered, setLowered] = useState<string | null>(null);
@@ -1145,7 +1159,6 @@ export function FriendChat() {
   const recorder = useChatRecorder(me, open && name ? dmPlace(name) : null, showAttachError, voice !== null);
   const recording = recorder.phase !== 'idle';
   const mediaOn = useAtomValue(shieldMediaAtom);
-  const shieldState = useAtomValue(shieldStateAtom);
   const shieldGate = useAtomValue(shieldDmsAtom);
   const unlockOn = useAtomValue(shieldUnlockOnAtom);
   const prompts = useAtomValue(dmPromptAtom);
@@ -1410,9 +1423,10 @@ export function FriendChat() {
   }, [thread?.lines, low, waiting]);
 
   const held = thread?.lines;
+  const inPage = useLatest(held);
+  const drawn = `${lines[0]?.id}:${lines.at(-1)?.id}:${lines.length}:${came}`;
   useLayoutEffect(() => {
     away.current = beyond;
-    inPage.current = held;
     const el = log.current;
     const was = anchor.current;
     anchor.current = null;
@@ -1431,7 +1445,6 @@ export function FriendChat() {
       return;
     }
     const turned = shownThread.current !== name;
-    const drawn = `${lines[0]?.id}:${lines.at(-1)?.id}:${lines.length}:${came}`;
     const changed = turned || drawn !== drawnAs.current;
     shownThread.current = name;
     drawnAs.current = drawn;
@@ -2239,11 +2252,11 @@ export function FriendChat() {
                 {waiting && thread?.failed && (lines.length === 0 ? <ThreadFailed name={name} focus={retryFocus} /> : <OlderFailed name={name} focus={retryFocus} />)}
                 {thread?.loaded && lines.length === 0 && <WaveHello name={name} />}
                 {low && !waiting && lines.length > 0 && <div ref={spacer} aria-hidden className={cn('mt-auto shrink-0', shape === 'log' ? '-mb-1' : '-mb-0.5')} />}
-                {drawnLines.map((line, i) => {
+                {drawnLines.map((line, i, all) => {
                   const mine = line.from === me;
-                  const prev = beside(i - 1);
+                  const prev = beside(all[i - 1]);
                   const place = placeOf(line.at, prev?.at, prev?.from === line.from && !prev?.call && !prev?.notice);
-                  const next = beside(i + 1);
+                  const next = beside(all[i + 1]);
                   if (line.call) return <CallLine key={line.id} line={line} />;
                   if (line.notice) return <NoticeLine key={line.id} line={line} me={me} />;
                   return (
@@ -2254,14 +2267,14 @@ export function FriendChat() {
                       me={me}
                       shape={shape}
                       myAvatar={myAvatar}
-                      dmVerified={dm?.verified ?? false}
-                      dmAvatar={dm?.avatar ?? null}
+                      dmVerified={theirVerified}
+                      dmAvatar={theirAvatar}
                       mine={mine}
                       first={place.first}
                       bucket={place.bucket}
                       last={!next || !!next.call || !!next.notice || placeOf(next.at, line.at, next.from === line.from && !line.call).first}
                       flashed={flash === line.id}
-                      shieldVerified={!!thread?.verified}
+                      shieldVerified={shieldVerified}
                       away={outside(line.id)}
                       onReply={setReply}
                       onJump={jumpTo}
@@ -2475,12 +2488,13 @@ export function FriendChat() {
     </>
   );
 
+  const pictured = new Set(lines.filter((line) => line.images.length > 0 || !!line.video).map((line) => line.id));
   const mediaStays = (line: ShownLine) => {
     const id = Number(line.id);
-    if (deleted.has(id) || lines.length === 0 || (line.sealed && shieldState !== 'ready')) return false;
-    if (id < lines[0]!.id) return !thread?.start;
-    if (id > lines.at(-1)!.id) return beyond;
-    return lines.some((one) => one.id === id && (one.images.length > 0 || !!one.video));
+    if (deleted.has(id) || (line.sealed && shieldState !== 'ready')) return false;
+    if (id < from) return !start;
+    if (id > to) return beyond;
+    return pictured.has(id);
   };
   const chat = (
     <MediaPlace name={`${account} ${name}`} stays={mediaStays}>
