@@ -286,7 +286,7 @@ const pageAt = (page, top) => page.evaluate((y) => scrollTo({ top: y, behavior: 
 async function clear(page, move) {
   await move();
   await wait(500);
-  const from = await page.evaluate(() => [Math.round(scrollY), window.list.scrollTop]);
+  const from = await page.evaluate(() => [Math.round(scrollY), window.target.getBoundingClientRect().top]);
   await page.keyboard.press('Escape');
   await wait(800);
   const mine = await shown(page);
@@ -295,10 +295,12 @@ async function clear(page, move) {
   expect(ring, 'the button has no ring');
   await page.evaluate(([y, top]) => {
     window.target.blur();
-    window.list.scrollTop = top;
     scrollTo({ top: y, behavior: 'instant' });
+    window.list.scrollTop += window.target.getBoundingClientRect().top - top;
   }, from);
   await wait(300);
+  const again = await page.evaluate(() => [Math.round(scrollY), window.target.getBoundingClientRect().top]);
+  expect(again[0] === from[0] && Math.abs(again[1] - from[1]) <= LINE_PX, `the button was put back at ${again}, not at ${from}`);
   await page.evaluate(() => window.target.focus());
   await wait(800);
   if ((await shown(page)).whole < 14) return;
