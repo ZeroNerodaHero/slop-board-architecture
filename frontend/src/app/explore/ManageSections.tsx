@@ -1355,9 +1355,14 @@ interface ChannelDraft {
   opened?: boolean;
   cooldown: number;
   was?: { roles: string[]; cooldown: number };
+  fresh?: boolean;
 }
 
 type Caret = { id: string; start: number | null; end: number | null };
+
+function focusQuietly(el: HTMLElement | null) {
+  el?.focus({ preventScroll: true });
+}
 
 function caretNow(): Caret | null {
   const el = document.activeElement;
@@ -1465,6 +1470,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }
 
   useLayoutEffect(() => {
+    if (!draft && openNow.current) focusQuietly(document.getElementById(`channel-open-${openNow.current.from}`));
     openNow.current = draft;
     const at = refocus.current;
     refocus.current = null;
@@ -1491,7 +1497,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       await run(async () => {
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
-        setDraft({ from: made.name, uid: made.uid, name: made.name, roles: [], cooldown: made.cooldown ?? 0 });
+        setDraft({ from: made.name, uid: made.uid, name: made.name, roles: [], cooldown: made.cooldown ?? 0, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -1565,7 +1571,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           <form id="channel-form" onSubmit={(e) => void save(e)}>
             <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2 slim:flex-wrap slim:gap-y-2">
               {handle}
-              <span className="flex min-w-0 flex-1 text-[15px] font-semibold slim:basis-auto slim:text-[0.9375rem]">
+              <span
+                ref={open.fresh ? undefined : focusQuietly}
+                role="heading"
+                aria-level={3}
+                tabIndex={-1}
+                className="flex min-w-0 flex-1 text-[15px] font-semibold outline-none slim:basis-auto slim:text-[0.9375rem]"
+              >
                 <ChannelWord item={item} name={clean || name} />
               </span>
               <SeersMark roles={shown} hidden={!everyone} />
@@ -1603,9 +1615,9 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    autoFocus
+                    autoFocus={open.fresh}
                     onFocus={(e) => {
-                      if (selected.current === e.currentTarget) return;
+                      if (!open.fresh || selected.current === e.currentTarget) return;
                       selected.current = e.currentTarget;
                       e.currentTarget.select();
                     }}
@@ -1838,6 +1850,7 @@ interface RoleDraft {
   color: string;
   perms: RolePerms;
   cooldown: number;
+  fresh?: boolean;
 }
 
 function freshRoleName(roles: GroupRole[]): string {
@@ -1913,7 +1926,8 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           name: made.name,
           color: made.color,
           perms: made.perms,
-          cooldown: made.cooldown ?? 0
+          cooldown: made.cooldown ?? 0,
+          fresh: true
         });
       }, 'added');
     } finally {
@@ -2010,7 +2024,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           <div id="role-head" data-owner className={ROLE_HEAD}>
             {backButton}
             <span className="flex min-w-0 flex-1 items-center gap-2">
-              <h2 id="role-title" className={cn(ROLE_TITLE, 'border-primaryBlue text-primaryBlue')}>
+              <h2 ref={focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'border-primaryBlue text-primaryBlue')}>
                 <RiVipCrownLine aria-hidden size={18} className="shrink-0" />
                 <span className="truncate">{ownerDraft.trim() || ownerRole}</span>
               </h2>
@@ -2039,8 +2053,6 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
               placeholder="role"
               maxLength={32}
               aria-label="owner role name"
-              autoFocus
-              onFocus={(e) => e.currentTarget.select()}
               className={cn(INPUT, 'min-w-0')}
             />
           </div>
@@ -2069,7 +2081,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         {slot(
           <div id="role-head" className={ROLE_HEAD}>
             {backButton}
-            <h2 id="role-title" className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: open.color }}>
+            <h2 ref={open.fresh ? undefined : focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: open.color }}>
               <span className="truncate">{open.name.trim() || openRole.name}</span>
             </h2>
             <Button
@@ -2098,9 +2110,9 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                 placeholder="role"
                 maxLength={32}
                 aria-label="role name"
-                autoFocus
+                autoFocus={open.fresh}
                 onFocus={(e) => {
-                  if (selected.current === e.currentTarget) return;
+                  if (!open.fresh || selected.current === e.currentTarget) return;
                   selected.current = e.currentTarget;
                   e.currentTarget.select();
                 }}
@@ -2280,7 +2292,7 @@ const ROLE_HEAD = 'flex min-w-0 items-center gap-3 pr-12 max-md:pr-0 slim:flex-w
 const ROLE_BACK =
   'slim:relative slim:after:absolute slim:after:-inset-[7px] flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textSecondary transition-[color,border-color,transform] duration-100 hover:border-primaryBlue hover:text-primaryBlue focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:active:scale-100';
 
-const ROLE_TITLE = 'flex min-w-0 items-center gap-2 border-l-4 pl-3 text-xl font-semibold leading-tight';
+const ROLE_TITLE = 'flex min-w-0 items-center gap-2 border-l-4 pl-3 text-xl font-semibold leading-tight outline-none';
 
 const ROLE_BODY = 'flex flex-col gap-4 pt-1';
 

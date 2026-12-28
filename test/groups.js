@@ -1311,6 +1311,7 @@ const dropAll = async (ctx, names) => {
     await q.click('#role-row-owner');
     await q.waitForSelector('#owner-role-form[data-role="owner"] #owner-role-name', { timeout: 5000 });
     expect((await q.inputValue('#owner-role-name')) === 'owner', `the owner role box reads "${await q.inputValue('#owner-role-name')}"`);
+    expect((await q.evaluate(() => document.activeElement?.id)) === 'role-title', 'opening the owner role did not rest on its title');
     const tiles = await q.$$eval('#owner-role-form [id^="owner-role-perm-"]', (els) => els.map((el) => el.matches('[aria-pressed="true"][aria-disabled="true"]')));
     expect(!(await q.$('#role-delete')) && tiles.length === ownerPowers.length && tiles.every(Boolean), 'the owner editor is not every power, locked, with no delete');
     await q.fill('#owner-role-name', 'boss');
@@ -1324,6 +1325,7 @@ const dropAll = async (ctx, names) => {
     expect(!(await q.$('#owner-role-form')), 'the owner editor stayed open beside the new role');
     const started = await q.inputValue('#role-name');
     expect(started === 'new role', `a new role is called "${started}"`);
+    expect((await q.evaluate(() => document.activeElement?.id === 'role-name' && String(getSelection()))) === 'new role', 'a new role did not open with its name selected');
     await q.fill('#role-name', 'helpers');
     await q.click('#role-perm-kick');
     expect((await q.getAttribute('#role-perm-kick', 'aria-pressed')) === 'true', 'kick did not press');
@@ -1356,6 +1358,7 @@ const dropAll = async (ctx, names) => {
     await q.click('#group-roles li[data-role="helpers"] button');
     await q.waitForSelector('#role-form[data-role="helpers"] #role-name', { timeout: 5000 });
     expect((await q.inputValue('#role-name')) === 'helpers', 'the editor opened on another role');
+    expect((await q.evaluate(() => document.activeElement?.id)) === 'role-title', 'opening a role did not rest on its title');
     expect(await q.$('#role-perm-kick[aria-pressed="true"]'), 'the editor lost kick');
     expect(await q.$('#role-cooldown-30[aria-pressed="true"]'), 'the editor lost the 30s cooldown');
     await q.click('#role-delete');
