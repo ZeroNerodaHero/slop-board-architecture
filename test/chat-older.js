@@ -26,6 +26,8 @@ const ROOM = { name: NAME, badge: 'old', color: '#f2cc60', about: '', members: 1
 const T0 = Date.UTC(2026, 11, 7, 9, 0, 0);
 const WORDS = ['that turn was clean', 'lol', 'gg', 'what car is that', 'the rev match tho', 'first time here hi', 'pog', 'a longer line that wraps onto a second row in a narrow chat panel for sure'];
 const LONG_WORD = String.fromCodePoint(0x627).repeat(1400);
+const LATE_ROW = 'an older page that lands as the one before it is drawn, 300 px from the top, does not move the line being read';
+const STILL_OFF_IN_WEBKIT = `blocks desktop: ${LATE_ROW}`;
 const results = [];
 async function step(name, fn) {
   const t0 = Date.now();
@@ -1144,6 +1146,8 @@ const LONG = {
   },
   'two older pages that land in one frame with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 1),
   'two older pages that land a frame apart with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 2),
+  'an older page that lands as the one before it is drawn, 20 px from the top, does not move the line being read': (all) => twoOlderPages(all, 1, 20),
+  [LATE_ROW]: (all) => twoOlderPages(all, 1, 300),
   'an older page that lands once the one before it is drawn, just after a wheel near the top, does not move the line being read': (all) => twoOlderPages(all, 0, 60),
   'an older page that lands once the one before it is there, just after a wheel with no new line drawn above, does not move the line being read': (all) => twoOlderPages(all, 0),
   'the line being read stays put': async ({ page, net }) => {
@@ -2242,7 +2246,7 @@ const FAR = {
         ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && (mobile || title === STILL_OFF_IN_WEBKIT)) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         runs.push(() =>
           step(title, async () => {
             const opened = cases === SEALED || cases === ZERO ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, far);

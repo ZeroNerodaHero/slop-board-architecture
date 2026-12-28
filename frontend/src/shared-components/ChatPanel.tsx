@@ -760,7 +760,7 @@ const ChatLog = memo(function ChatLog({
   const resized = useRef<Resized | null>(null);
   const holding = useRef<{ was: Resized; stop: () => void } | null>(null);
   const unshift = useRef<{ off: () => number; stop: () => void } | null>(null);
-  const unpaid = useRef(0);
+  const unpaid = useRef<(() => number) | null>(null);
   const lastTop = useRef(0);
   const justJoined = useRef(false);
   const snapFrame = useRef(0);
@@ -1300,8 +1300,8 @@ const ChatLog = memo(function ChatLog({
   }, [lines, holdResized]);
 
   useLayoutEffect(() => {
-    const owed = unpaid.current;
-    unpaid.current = 0;
+    const carried = unpaid.current;
+    unpaid.current = null;
     const el = scroller.current;
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
@@ -1311,6 +1311,7 @@ const ChatLog = memo(function ChatLog({
     if (!row) return;
     const shown = () => row.getBoundingClientRect().top;
     const at = () => shown() - liftOf(list);
+    const owed = carried?.() ?? 0;
     let was = at() - owed;
     let last = was + owed;
     let owes = owed;
@@ -1411,7 +1412,7 @@ const ChatLog = memo(function ChatLog({
     unshift.current = own;
     return () => {
       if (unshift.current !== own) return;
-      unpaid.current = held ? owes : put ? 0 : (early(el.scrollHeight - tall) ?? owes);
+      unpaid.current = () => (held ? owes : put ? 0 : (early(el.scrollHeight - tall) ?? owes));
       stop();
     };
   }, [pre, holdResized]);
