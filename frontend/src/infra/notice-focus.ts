@@ -12,13 +12,33 @@ export interface Beside {
   untilRest?: boolean;
 }
 
-const standing: HTMLElement[] = [];
 let composedIn: EventTarget | null = null;
 if (typeof window !== 'undefined') {
   window.addEventListener('compositionstart', (e) => (composedIn = e.target), HELD);
   window.addEventListener('compositionend', () => (composedIn = null), HELD);
 }
 const composing = () => composedIn !== null && composedIn === document.activeElement;
+
+interface Shown {
+  gone?: () => boolean;
+  turn?: () => void;
+}
+
+const shown: Shown[] = [];
+
+function comesUp(notice: Shown): () => void {
+  shown.push(notice);
+  return () => {
+    const at = shown.indexOf(notice);
+    if (at < 0) return;
+    shown.splice(at, 1);
+    if (at === shown.length) shown.at(-1)?.turn?.();
+  };
+}
+
+export function takesFront(dialog: HTMLDialogElement): void {
+  dialog.addEventListener('close', comesUp({ gone: () => !dialog.open || !dialog.isConnected }), { once: true });
+}
 
 export function typingBeside(notice: Element | null): HTMLElement | null {
   const at = document.activeElement;
@@ -41,9 +61,10 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
   let touching = false;
   const gone = new AbortController();
   const { signal } = gone;
-  const covered = () => untilRest && standing.at(-1) !== room;
+  const over = () => shown.slice(shown.indexOf(mine) + 1).filter((notice) => !notice.gone?.());
+  const inFront = () => over().length === 0;
   const look = () => {
-    if (!typingBeside(room) || room.parentElement !== noticeHost()) front();
+    if (typingBeside(room) ? !over().some((notice) => notice.gone) && room.parentElement !== noticeHost() : inFront()) front();
   };
   const lookSoon = () => {
     clearTimeout(late);
@@ -52,7 +73,7 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
   const restSoon = () => {
     clearTimeout(rest);
     rest = setTimeout(() => {
-      rest = setTimeout(() => (touching || composing() || covered() ? restSoon() : front()), LOOK_MS);
+      rest = setTimeout(() => (touching || composing() || !inFront() ? restSoon() : front()), LOOK_MS);
     }, REST_MS - LOOK_MS);
   };
   const onPointer = (e: PointerEvent) => {
@@ -68,14 +89,24 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
     touching = true;
     for (const lift of ['touchend', 'touchcancel']) e.target?.addEventListener(lift, onLift, { passive: true, signal });
   };
+  const mine: Shown = {
+    turn: () => {
+      typedAt = performance.now();
+      lookSoon();
+      if (untilRest) restSoon();
+    }
+  };
   const onKey = (e: KeyboardEvent) => {
+    if (!inFront()) {
+      typedAt = performance.now();
+      return;
+    }
     if (!typingBeside(room)) return front();
     if (e.key !== 'Escape' || shouldIgnore(e)) {
       typedAt = performance.now();
       if (untilRest) restSoon();
       return;
     }
-    if (covered()) return;
     const heard = e.defaultPrevented;
     e.preventDefault();
     e.stopPropagation();
@@ -93,10 +124,10 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
   room.setAttribute('data-sheet-open', '');
   room.setAttribute('popover', 'manual');
   room.showPopover();
+  const leave = comesUp(mine);
   window.addEventListener('keydown', onKey, HELD);
   document.addEventListener('focusin', lookSoon);
   document.addEventListener('focusout', lookSoon);
-  standing.push(room);
   if (untilRest) {
     document.addEventListener('input', restSoon, { capture: true, signal });
     room.addEventListener('pointerdown', onPointer, { capture: true, signal });
@@ -106,10 +137,10 @@ export function standBeside(room: HTMLElement, { front, close, untilRest = false
   } else room.addEventListener('mousedown', keepFocus);
   changes.observe(document, IN_PAGE);
   return () => {
+    leave();
     clearTimeout(late);
     clearTimeout(rest);
     gone.abort();
-    standing.splice(standing.indexOf(room), 1);
     changes.disconnect();
     window.removeEventListener('keydown', onKey, HELD);
     document.removeEventListener('focusin', lookSoon);

@@ -51,7 +51,7 @@ Object.assign(globalThis, {
   }
 });
 
-const { canStandBeside, isTypingKey, noticeHost, REST_MS, standBeside, typingBeside } = await import('../src/infra/notice-focus.ts');
+const { canStandBeside, isTypingKey, noticeHost, REST_MS, standBeside, takesFront, typingBeside } = await import('../src/infra/notice-focus.ts');
 
 let now = 0;
 let said: string[] = [];
@@ -279,4 +279,148 @@ test('escape belongs to a notice over the window, and the window waits until it 
   leave();
   for (let i = 0; i < 3; i++) pass(REST_MS);
   assert.equal(said[0], 'front');
+});
+
+const many = (names: string[], at: El = field()) => {
+  page.activeElement = at;
+  const lies = new Map<string, () => void>();
+  const went: string[] = [];
+  const modals = new Map<string, { isConnected: boolean }>();
+  const lose = (name: string) => void (modals.get(name)!.isConnected = false);
+  const leaves = (name: string) => {
+    lies.get(name)?.();
+    lies.delete(name);
+  };
+  const stands = (name: string) => {
+    const one = new El().in(noticeHost() as unknown as El);
+    const front = () => {
+      went.push(`${name} front`);
+      leaves(name);
+      if (one.parentElement !== (noticeHost() as unknown as El)) return stands(name);
+      const dialog = Object.assign(new EventTarget(), { open: true, isConnected: true });
+      modals.set(name, dialog);
+      takesFront(dialog as unknown as HTMLDialogElement);
+      lies.set(name, () => void dialog.dispatchEvent(new Event('close')));
+      page.activeElement = new El().in(one);
+      page.dispatchEvent(new Event('focusin'));
+    };
+    const close = () => {
+      went.push(`${name} closed`);
+      leaves(name);
+    };
+    lies.set(name, standBeside(one as unknown as HTMLElement, { front, close }));
+  };
+  names.forEach(stands);
+  stop = () => [...lies.keys()].forEach(leaves);
+  const closeModal = (name: string, back: El = at) => {
+    page.activeElement = back;
+    leaves(name);
+  };
+  return { went, closeModal, lose };
+};
+
+for (const names of [['a', 'b'], ['a', 'b', 'c'], ['a', 'b', 'c', 'd']])
+  test(`of ${names.length} notices one escape closes only the one in front`, () => {
+    const { went } = many(names);
+    const left = [...names].reverse();
+    left.forEach((_, n) => {
+      pass(REST_MS);
+      assert.deepEqual(key('Escape'), { stopped: true, went: false });
+      pass(200);
+      assert.deepEqual(went, left.slice(0, n + 1).map((name) => `${name} closed`));
+    });
+    pass(REST_MS);
+    assert.deepEqual(key('Escape'), { stopped: false, went: true });
+  });
+
+test('of three notices an escape right behind a letter gives only the one in front the focus, and the others wait beside the field', () => {
+  const { went, closeModal } = many(['a', 'b', 'c']);
+  const wanted: string[] = [];
+  for (const name of ['c', 'b', 'a']) {
+    pass(REST_MS);
+    assert.deepEqual(key('n'), { stopped: false, went: true });
+    key('Escape');
+    wanted.push(`${name} front`);
+    pass(REST_MS * 2);
+    assert.deepEqual(went, wanted);
+    assert.deepEqual([key('Escape'), went], [{ stopped: false, went: true }, wanted], 'the notice with the focus is closed by the browser');
+    closeModal(name);
+    pass(200);
+    assert.deepEqual(went, wanted);
+  }
+});
+
+test('a notice that was covered is not closed by an escape before anybody can have read it', () => {
+  const { went } = many(['a', 'b']);
+  pass(REST_MS);
+  key('Escape');
+  pass(REST_MS - 1);
+  key('Escape');
+  assert.deepEqual(went, ['b closed', 'a front']);
+});
+
+test('once the field is left only the notice in front takes the focus, and the next one when it is closed', () => {
+  const { went, closeModal } = many(['a', 'b']);
+  page.activeElement = body;
+  page.dispatchEvent(new Event('focusout'));
+  pass(200);
+  assert.deepEqual(went, ['b front']);
+  closeModal('b', body);
+  pass(200);
+  assert.deepEqual(went, ['b front', 'a front']);
+});
+
+test('a notice behind that goes by itself changes nothing for the one in front', () => {
+  const { went, closeModal } = many(['a', 'b']);
+  closeModal('a');
+  pass(REST_MS);
+  assert.deepEqual(went, []);
+  key('Escape');
+  assert.deepEqual(went, ['b closed']);
+});
+
+test('all notices move along when another window is typed in', () => {
+  const { went } = many(['a', 'b']);
+  page.activeElement = field().in(new Modal().in(body));
+  page.dispatchEvent(new Event('focusin'));
+  pass(200);
+  assert.deepEqual(went, ['a front', 'b front']);
+  pass(REST_MS);
+  key('Escape');
+  pass(REST_MS);
+  key('Escape');
+  assert.deepEqual(went, ['a front', 'b front', 'b closed', 'a closed']);
+});
+
+test('a notice with the focus whose window is taken away does not hold back the one behind it', () => {
+  const { went, lose } = many(['a', 'b']);
+  key('Escape');
+  lose('b');
+  page.activeElement = body;
+  mutated();
+  pass(200);
+  assert.deepEqual(went, ['b front', 'a front']);
+});
+
+test('a second escape before the closed notice has said so belongs to the next one', () => {
+  const { went, lose } = many(['a', 'b']);
+  key('Escape');
+  key('Escape');
+  lose('b');
+  page.activeElement = field();
+  pass(100);
+  assert.deepEqual([key('Escape'), went], [{ stopped: true, went: false }, ['b front', 'a front']]);
+});
+
+test('a window in front with a field of its own is typed in without the notices behind it coming over it', () => {
+  const { went, closeModal } = many(['a', 'b']);
+  key('Escape');
+  page.activeElement = field().in(new Modal().in(body));
+  page.dispatchEvent(new Event('focusin'));
+  key('x');
+  pass(200);
+  assert.deepEqual(went, ['b front']);
+  closeModal('b', body);
+  pass(200);
+  assert.deepEqual(went, ['b front', 'a front']);
 });

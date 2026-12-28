@@ -7,7 +7,7 @@ import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
 import { isHeic } from '@/infra/heic';
 import { typedIn } from '@/infra/keyboard';
-import { canStandBeside, noticeHost, standBeside, typingBeside } from '@/infra/notice-focus';
+import { canStandBeside, noticeHost, standBeside, takesFront, typingBeside } from '@/infra/notice-focus';
 import {
   aspectOf,
   centredRect,
@@ -128,6 +128,7 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
       const at = document.activeElement;
       besideNoMore();
       dialog.removeAttribute('open');
+      takesFront(dialog);
       dialog.showModal();
       (at instanceof HTMLElement && dialog.contains(at) ? at : boxRef.current)?.focus();
     };
