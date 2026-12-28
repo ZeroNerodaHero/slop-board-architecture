@@ -15,7 +15,6 @@ const PROBES: Record<string, string> = {
   '/ThreadSidebar.tsx': 'export const ThreadSidebar = () => null; export const SideBones = () => null; export const storedListWidth = () => 300',
   '/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children',
   '/thread-preview.tsx': 'export const ThreadPreview = () => null',
-  '/UserPanel.tsx': 'export const DrawerOpener = () => null',
   '/view-menu.tsx': 'export const ViewMenu = () => null'
 }
 

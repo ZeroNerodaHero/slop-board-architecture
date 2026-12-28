@@ -13,7 +13,6 @@ const STUBS: Record<string, string> = {
   'profile/PhoneProfile.tsx': 'export const PhoneProfileLoading = () => null; export const ProfileEmpty = () => null; export const PhoneProfile = ({ children }) => children;',
   'profile/PhoneProfileBar.tsx': `${BAR} export const PhoneProfileBar = bar;`,
   'profile/ProfileHeader.tsx': `${BAR} export const ProfileHeader = bar;`,
-  'shared-components/UserPanel.tsx': 'export const DrawerOpener = () => null;',
   'shared-components/NotificationsBell.tsx': 'export const NotificationsBell = () => null;',
   'shared-components/ConfirmDialog.tsx': 'import { useEffect, useRef } from "react"; export const ConfirmDialog = (props) => { const open = useRef(true); const shut = () => { open.current = false; props.onNo(); }; const yes = async () => { if (!props.waits || (await props.waits(() => open.current))) props.onYes(); }; globalThis.seen.confirm = { error: props.error, onYes: yes, onNo: shut }; useEffect(() => () => { globalThis.seen.confirm = null; shut(); }, []); return null };',
   'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch }) => { globalThis.seen.modal = { id: b.id, onPatch }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',

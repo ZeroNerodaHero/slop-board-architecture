@@ -12,7 +12,6 @@ import { NotificationsBell } from '@/shared-components/NotificationsBell';
 import { PhoneYou } from '@/shared-components/PhoneYou';
 import { type Section } from '@/shared-components/section';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { DrawerOpener } from '@/shared-components/UserPanel';
 import { cn } from '@/utils/cn';
 
 interface PageFrameProps {
@@ -37,7 +36,6 @@ interface PageFrameProps {
   backTo?: string;
   viewTransition?: boolean;
   phoneBar?: ReactNode;
-  phoneYou?: boolean;
   deskBar?: ReactNode;
   search?: ReactNode;
   searchMin?: string;
@@ -273,7 +271,6 @@ export function PageFrame({
   backTo,
   viewTransition,
   phoneBar,
-  phoneYou = false,
   deskBar,
   search,
   searchMin,
@@ -333,45 +330,47 @@ export function PageFrame({
         >
           <header
             className={cn(
-              'flex min-h-[calc(3.5rem+var(--safe-top,0px))] items-center gap-1 border-b border-primaryStroke bg-background pb-1.5 pt-[calc(0.375rem+var(--safe-top,0px))]',
+              'border-b border-primaryStroke bg-background pt-[var(--safe-top,0px)]',
+              fill ? 'h-[calc(3.75rem+1px+var(--safe-top,0px))]' : 'h-[calc(3.5rem+1px+var(--safe-top,0px))]',
               bleed && 'px-4'
             )}
           >
-            {!phoneYou && <DrawerOpener />}
-            {mobileStart}
-            {title && !section && !homeInActions && !homeByEnd && <MobileHomeLink />}
-            {section && title ? (
-              <SectionCrumb titleId={titleId} title={title} className="ml-1" />
-            ) : mobileSub !== undefined ? (
-              <div className="ml-1 min-w-0 flex-1">
-                <h1 id={titleId} className="truncate text-base font-medium leading-tight">
+            <div className="flex h-14 items-center gap-1 pb-[5px]">
+              {mobileStart}
+              {title && !section && !homeInActions && !homeByEnd && <MobileHomeLink />}
+              {section && title ? (
+                <SectionCrumb titleId={titleId} title={title} className="ml-1" />
+              ) : mobileSub !== undefined ? (
+                <div className="ml-1 min-w-0 flex-1">
+                  <h1 id={titleId} className="truncate text-base font-medium leading-tight">
+                    {named}
+                  </h1>
+                  <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
+                </div>
+              ) : headed && boardHead ? (
+                <h1 id={titleId} className={cn(BOARD_TITLE, 'flex-1')}>
                   {named}
                 </h1>
-                <p className="truncate text-xs leading-4 text-textSecondary">{mobileSub}</p>
-              </div>
-            ) : headed && boardHead ? (
-              <h1 id={titleId} className={cn(BOARD_TITLE, 'flex-1')}>
-                {named}
-              </h1>
-            ) : headed ? (
-              <h1 id={titleId} className={cn(TITLE, 'flex-1')}>
-                {named}
-              </h1>
-            ) : (
-              <p aria-hidden className={cn(TITLE, 'flex-1')}>
-                {part}
-              </p>
-            )}
-            {aside && <div className="shrink-0">{aside}</div>}
-            {mobileEnd !== undefined ? (
-              <div className="ml-auto flex shrink-0 items-center gap-1">
-                {homeByEnd && <MobileHomeLink />}
-                {mobileEnd}
-              </div>
-            ) : (
-              <TopActions bell={false} home={homeInActions && !section} backTo={backTo} viewTransition={viewTransition} />
-            )}
-            {phoneYou && <PhoneYou className="-my-1.5 -mr-4" />}
+              ) : headed ? (
+                <h1 id={titleId} className={cn(TITLE, 'flex-1')}>
+                  {named}
+                </h1>
+              ) : (
+                <p aria-hidden className={cn(TITLE, 'flex-1')}>
+                  {part}
+                </p>
+              )}
+              {aside && <div className="shrink-0">{aside}</div>}
+              {mobileEnd !== undefined ? (
+                <div className="ml-auto flex shrink-0 items-center gap-1 max-[359px]:gap-0">
+                  {homeByEnd && <MobileHomeLink />}
+                  {mobileEnd}
+                </div>
+              ) : (
+                <TopActions bell={false} home={homeInActions && !section} backTo={backTo} viewTransition={viewTransition} />
+              )}
+              <PhoneYou className="-mr-4 self-start" />
+            </div>
           </header>
           <CallBarSlot className={bleed ? undefined : '-mx-4'} />
         </div>

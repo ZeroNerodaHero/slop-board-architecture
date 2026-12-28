@@ -318,11 +318,11 @@ for (const [what, path, wanted] of written) {
   });
 }
 
-test('the account page that closes is drawn until its slide is over, every time', async () => {
+for (const [what, look] of [['the account page', { side: 'right', stack: 'account', strip: true }], ['the group drawer', { side: 'left', stack: 'group' }]] as const) test(`${what} that closes is drawn until its slide is over, every time`, async () => {
   const seen: boolean[] = [];
   const root = createRoot(nodeOf('div') as never);
   const draw = (open: boolean) => {
-    const props = { side: 'right' as const, stack: 'account' as const, strip: true, open, onOpenChange: nothing, label: 'you', children: (shown: boolean) => (seen.push(shown), null) };
+    const props = { ...look, open, onOpenChange: nothing, label: 'you', children: (shown: boolean) => (seen.push(shown), null) };
     flushSync(() => root.render(createElement(SwipeDrawer, props)));
   };
   const slide = () => new Promise((done) => setTimeout(done, 260));
@@ -422,16 +422,19 @@ test('a finger on the account page that slides out does not pull it back', async
   }
 });
 
-test('a drawer without a strip lets the presses through as soon as it closes, and never says it covers', async () => {
+test('a drawer without a strip takes the presses until its slide is over, and never says it covers', async () => {
   const group = drawer(false);
   try {
+    group.draw(false);
     group.draw(true);
     await slideOver();
     assert.equal(group.look().covers, false);
     assert.equal(group.look().passes, false);
     group.draw(false);
-    assert.equal(group.look().covers, false);
-    assert.equal(group.look().passes, true);
+    assert.deepEqual(group.look(), { covers: false, passes: false, hidden: false });
+    assert.equal(group.panelInert(), true);
+    await slideOver();
+    assert.deepEqual(group.look(), { covers: false, passes: true, hidden: true });
   } finally {
     group.drop();
   }

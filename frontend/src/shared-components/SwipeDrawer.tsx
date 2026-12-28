@@ -165,7 +165,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     };
   }, [side]);
 
-  const shown = open || (strip && sliding);
+  const shown = open || sliding;
   const fraction = drag ?? (open ? 1 : 0);
   const offset = (side === 'left' ? fraction - 1 : 1 - fraction) * 100;
 
@@ -175,7 +175,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
       data-drawer={side}
       data-drawer-open={open || undefined}
       data-covers={strip && shown ? '' : undefined}
-      className={cn('fixed inset-0 z-50 overflow-hidden max-md:bottom-auto max-md:top-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]', !shown && 'invisible', !(strip ? shown : open) && 'pointer-events-none')}
+      className={cn('fixed inset-0 z-50 overflow-hidden max-md:bottom-auto max-md:top-[var(--vvt,0px)] max-md:h-[var(--vvh,100dvh)]', !shown && 'pointer-events-none invisible')}
     >
       <div
         aria-hidden

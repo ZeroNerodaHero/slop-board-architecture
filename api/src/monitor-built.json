@@ -2386,7 +2386,7 @@
     {
       "id": "group-make",
       "group": "groups",
-      "name": "make a group",
+      "name": "create group",
       "what": "Start your own group with text and voice channels.",
       "where": "the groups page, create group",
       "link": "https://nodentity.xyz/groups",
@@ -2851,7 +2851,7 @@
       "id": "group-phone",
       "group": "groups",
       "name": "groups on a phone",
-      "what": "On a phone channels and members slide in from the side.",
+      "what": "On a phone channels and members slide in from the left.",
       "where": "a group on a phone, channels and members",
       "date": "2026-11-19",
       "pr": 37,
@@ -4223,7 +4223,7 @@
       "date": "2026-12-23",
       "pr": 1432,
       "how": [
-        "Your pfp is in the same place on home, boards, threads, news, groups and people.",
+        "Your pfp is in the same place at the top right on every page, group chats and profiles too.",
         "The top row has friend requests, unread messages, notifications and your shield, which is green when it is on.",
         "Each friend has a chat bubble, with a small green shield when your chat is shielded.",
         "The bottom has notifications, settings and log out. Swipe right, or press the strip of the page beside it, to close it."
@@ -4234,8 +4234,7 @@
         "side menu",
         "account sheet",
         "you page",
-        "drawer",
-        "hamburger menu"
+        "drawer"
       ]
     },
     {
@@ -4243,14 +4242,16 @@
       "group": "phone",
       "name": "phone group drawer",
       "what": "Slides in the channels, voice channels and members of a group.",
-      "where": "A group page on a phone, the button at the right of the header",
+      "where": "a group on a phone, the three lines at the top left",
       "date": "2026-11-18",
       "pr": 11,
       "how": [
-        "It comes in from the right side.",
-        "Swipe it back, or use the phone's back button, to close it."
+        "It comes in from the left side.",
+        "Swipe it back, or use the phone's back button, to close it.",
+        "Your own pfp is at the right end of the header and opens your account page."
       ],
       "also": [
+        "hamburger menu",
         "channel list",
         "members list",
         "sidebar drawer",

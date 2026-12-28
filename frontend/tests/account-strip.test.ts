@@ -69,7 +69,7 @@ test('a drawer without a strip looks as it always did', () => {
 
 test('only the account page has the strip, and it has a back arrow and no x', () => {
   assert.match(read('shared-components/UserPanel.tsx'), /<SwipeDrawer\s+id="user-drawer"[\s\S]*?\sstrip\s+>/);
-  assert.match(read('app/explore/ServerRoom.tsx'), /<SwipeDrawer id="group-drawer" stack="group" side="right" open=\{drawer\} onOpenChange=\{setDrawer\} label=\{[^}]*\}[^}]*\}>/);
+  assert.match(read('app/explore/ServerRoom.tsx'), /<SwipeDrawer id="group-drawer" stack="group" side="left" open=\{drawer\} onOpenChange=\{setDrawer\} label=\{[^}]*\}[^}]*\}>/);
   const account = read('shared-components/PhoneAccount.tsx');
   assert.match(account, /id="user-drawer-back"/);
   assert.doesNotMatch(account, /user-drawer-close|RiCloseLine/);

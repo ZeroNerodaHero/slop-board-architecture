@@ -581,10 +581,11 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
   loading (empty for up to 400ms, then a grey circle, so a quick answer never flashes one), and holds a log in button when nobody is signed in: it
   opens the same page, which then has sign up, log in, search and settings. The cell is `PhoneYou`
   (`src/shared-components/PhoneYou.tsx`), one part for every phone header that shows it: home, boards, the archive, threads
-  (`PhoneBar`), a site news post, and the pages that ask `PageFrame` for it with `phoneYou` (site news, the board list, groups,
-  people), where it takes the place of the menu button. It is always 56px square in the top right corner (over the home header's 52px it hangs 4px out, so the picture is where every other page has it), and its picture is
-  drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Group chat, dms, profiles and
-  settings keep their own buttons there.
+  (`PhoneBar`), a site news post, a profile (`PhoneProfileBar`), and every other page, because `PageFrame` draws it without being
+  asked: a new page cannot forget it. There is no menu button that opens the account page any more. The rest of a `PageFrame` row
+  sits on the picture's centre line. Only the about editor leaves it out, its tools need the row. It is always 56px square in the top right corner (over the home header's 52px it hangs 4px out, so the picture is where every other page has it), and its picture is
+  drawn in the first frame (`ready` on `Face`), so it neither moves nor blinks from page to page. Dms and settings, which are
+  windows over a page, keep their own buttons there.
 - The round search button left of the picture (`app/search/phone-search.tsx`) grows into a field over the header, as on a phone board, and
   puts your last 10 threads, then the results, over the pages, which stay where they were. The words, the last answer and the scroll place are kept
   while you open a result and come back; the arrow, escape and phone back close it and forget them. See `site-search.md`.

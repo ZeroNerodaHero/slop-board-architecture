@@ -14,6 +14,7 @@ import {
   RiLinksLine,
   RiLockLine,
   RiLogoutBoxRLine,
+  RiMenuLine,
   RiNotificationLine,
   RiNotificationOffLine,
   RiPencilLine,
@@ -73,6 +74,7 @@ import {
 } from '@/infra/api';
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
+import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -98,7 +100,7 @@ import {
   setPinned
 } from '@/infra/atoms/room-atoms';
 import { type ChannelRename, channelAfter } from '@/infra/room-changes';
-import { roomMembersOpenAtom } from '@/infra/atoms/settings-atoms';
+import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
@@ -559,7 +561,7 @@ function RoomSkeleton() {
           </div>
         </>
       )}
-      <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:gap-4')}>
+      <div data-landing="skeleton" className={cn(ROOM_GRID, roomColumns(membersOpen), 'max-md:scroll-mt-[100dvh] max-md:gap-4')}>
         <div className={cn('flex flex-col rounded-panel border border-primaryStroke bg-backgroundSecondary p-1 bubble:border-transparent', STACKED_SNAP)}>
           <div className="flex h-6 items-center px-2">
             <Bone className="h-3 w-24" />
@@ -621,6 +623,29 @@ function RoomSkeleton() {
   );
 }
 
+function GroupMenuButton({ open, onClick }: { open: boolean; onClick?: () => void }) {
+  return (
+    <Tooltip content={open ? null : 'channels and members'}>
+      <button
+        id="group-drawer-open"
+        type="button"
+        aria-label="channels and members"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="group-drawer"
+        disabled={!onClick}
+        onClick={(e) => {
+          e.currentTarget.focus({ preventScroll: true });
+          onClick?.();
+        }}
+        className="-ml-2.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
+      >
+        <RiMenuLine aria-hidden size={22} />
+      </button>
+    </Tooltip>
+  );
+}
+
 export function ServerPage({ server }: { server: string }) {
   const params = useParams<{ server: string; channel?: string }>();
   const me = useAtomValue(meAtom);
@@ -669,8 +694,18 @@ export function ServerPage({ server }: { server: string }) {
   }
   const mobile = useIsMobile();
   usePinnedPage(mobile);
+  const largeText = useAtomValue(textSizeAtom) > 100;
   const [drawer, setDrawer] = useState(false);
   useStackPlace('group', drawer);
+  const openDrawer = () => {
+    store.set(friendsOpenAtom, false);
+    setDrawer(true);
+  };
+  useEffect(() => {
+    if (!mobile || !drawer) return;
+    store.set(friendsOpenAtom, false);
+    return store.sub(friendsOpenAtom, () => store.get(friendsOpenAtom) && setDrawer(false));
+  }, [mobile, drawer]);
   const voiceView = useVoiceView(room);
   useTabTitle(
     ok && !gone ? groupTabTitle(roomHere?.tab_title, groupTitle({ name: server, title: roomHere?.title }), voiceView.view ?? channel, voiceView.view !== null) : null
@@ -794,7 +829,7 @@ export function ServerPage({ server }: { server: string }) {
 
   if (!room) {
     return (
-      <PageFrame wide fluid shell title={server || 'group'} titleId={titleId}>
+      <PageFrame wide fluid shell mobileStart={mobile && !error && <GroupMenuButton open={false} />} title={server || 'group'} titleId={titleId}>
         {error ? <p className="text-textSecondary">{error === 'no such group' ? 'no such group.' : error}</p> : <RoomSkeleton />}
       </PageFrame>
     );
@@ -1044,38 +1079,21 @@ export function ServerPage({ server }: { server: string }) {
     />
   );
   const mobileTitle = (
-    <span className="flex min-w-0 items-center gap-2.5">
-      <GroupMark name={server} color={color} icon={room.icon} className="h-9 w-9 shrink-0 rounded-control text-sm" />
+    <span className="flex min-w-0 items-center gap-2.5 py-1">
+      <GroupMark name={server} color={color} icon={room.icon} className={cn('h-9 w-9 shrink-0 rounded-control text-sm', largeText && 'max-[359px]:hidden')} />
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-normal text-textSecondary">{words.title}</span>
+        <span className="-my-1 truncate py-1 text-sm font-normal leading-4 text-textSecondary">{words.title}</span>
         {voiceView.view ? (
-          <span className="flex min-w-0 items-center gap-1.5 text-lg">
+          <span className="flex min-w-0 items-center gap-1.5 text-lg leading-5">
             <RiVolumeUpLine aria-label="voice" size={16} className="shrink-0" />
-            <span className="truncate">{voiceView.view}</span>
+            <span className="-my-1 truncate py-1">{voiceView.view}</span>
           </span>
         ) : (
-          <span className="truncate text-lg">#&nbsp;{channel}</span>
+          <span className="-my-1 truncate py-1 text-lg leading-5">#&nbsp;{channel}</span>
         )}
       </span>
     </span>
   );
-  const drawerOpener = (
-    <Tooltip content={drawer ? null : 'channels and members'}>
-      <button
-        id="group-drawer-open"
-        type="button"
-        aria-label="channels and members"
-        aria-haspopup="dialog"
-        aria-expanded={drawer}
-        aria-controls="group-drawer"
-        onClick={() => setDrawer((open) => !open)}
-        className="-mr-2.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
-      >
-        <RiGroupLine aria-hidden size={22} />
-      </button>
-    </Tooltip>
-  );
-
   const page = (
     <PageFrame
       wide
@@ -1083,14 +1101,10 @@ export function ServerPage({ server }: { server: string }) {
       shell
       fill={mobile}
       titleId={titleId}
+      mobileStart={mobile && !noChannel && <GroupMenuButton open={drawer} onClick={openDrawer} />}
       mobileTitle={noChannel ? undefined : mobileTitle}
       mobileEnd={
-        noChannel ? undefined : (
-          <>
-            {!voiceView.view && <PinSheetButton count={room.pins?.[channel]?.length ?? 0} open={pinSheet} onClick={() => setPinSheet((open) => !open)} />}
-            {drawerOpener}
-          </>
-        )
+        noChannel ? undefined : !voiceView.view && <PinSheetButton count={room.pins?.[channel]?.length ?? 0} open={pinSheet} onClick={() => setPinSheet((open) => !open)} />
       }
       bleed={!noChannel}
       title={
@@ -1174,7 +1188,7 @@ export function ServerPage({ server }: { server: string }) {
             />
           )}
           {mobile && (
-            <SwipeDrawer id="group-drawer" stack="group" side="right" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
+            <SwipeDrawer id="group-drawer" stack="group" side="left" open={drawer} onOpenChange={setDrawer} label={`${words.title}: channels and members`}>
               {(shown) => (
                 <>
                   <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain pb-3">

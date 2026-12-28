@@ -1,4 +1,4 @@
-import { RiLoginBoxLine, RiLogoutBoxRLine, RiMenuLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
+import { RiLoginBoxLine, RiLogoutBoxRLine, RiSettings3Line, RiUserAddLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
@@ -99,26 +99,6 @@ function LogoutButton() {
         className={cn(CARD_ACTION, 'text-decrease hover:border-decrease/40 hover:bg-decrease/15 disabled:cursor-wait disabled:opacity-50')}
       >
         <RiLogoutBoxRLine aria-hidden size={ICON} />
-      </button>
-    </Tooltip>
-  );
-}
-
-export function DrawerOpener() {
-  const open = useAtomValue(friendsOpenAtom);
-  return (
-    <Tooltip content={open ? null : 'menu'}>
-      <button
-        id="user-drawer-open"
-        type="button"
-        aria-label="menu"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls="user-drawer"
-        onClick={() => store.set(friendsOpenAtom, true)}
-        className="-ml-2.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
-      >
-        <RiMenuLine aria-hidden size={22} />
       </button>
     </Tooltip>
   );
