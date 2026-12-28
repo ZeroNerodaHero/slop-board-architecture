@@ -5466,7 +5466,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn db_favorites_stop_at_the_cap() {
-        let at = Starred::new("cap", 1000).await;
+        let at = Starred::new("favcap", 1000).await;
         sqlx::query(
             "WITH made AS (INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive) SELECT $1, 'more' || n, 'more', '\x01', 10, true FROM generate_series(1, $3) n RETURNING id)
              INSERT INTO board_watches (user_id, thread_id) SELECT $2, id FROM made",

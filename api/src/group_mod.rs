@@ -5262,9 +5262,9 @@ mod tests {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
-        let group = format!("own{run}");
-        let al = row(&pool, &format!("own{run}-al"), Some("h")).await;
-        let bo = row(&pool, &format!("own{run}-bo"), Some("h")).await;
+        let group = format!("ownhand{run}");
+        let al = row(&pool, &format!("ownhand{run}-al"), Some("h")).await;
+        let bo = row(&pool, &format!("ownhand{run}-bo"), Some("h")).await;
         two_owner_group(&pool, &group, [al, bo]).await;
         hand_back(&pool, &group, bo).await;
         assert!(put_out(&pool, &group, al, Some(al)).await.unwrap().is_none());
