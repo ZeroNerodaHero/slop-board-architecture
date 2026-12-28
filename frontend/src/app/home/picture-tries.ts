@@ -25,7 +25,7 @@ function newerThanDrawn(tries: Tries, srcs: readonly string[]): readonly string[
 export function pictureLayers(tries: Tries, srcs: readonly string[]): { layers: Layer[]; spare: boolean } {
   const drawnAt = tries.drawn === null ? -1 : srcs.indexOf(tries.drawn)
   const newer = newerThanDrawn(tries, srcs)
-  const next = tries.stopped ? undefined : newer.slice(0, TRIES).find((src) => !tries.broken.has(src))
+  const next = tries.stopped && picturesWaited(tries, srcs).length > 0 ? undefined : newer.slice(0, TRIES).find((src) => !tries.broken.has(src))
   const asked = newer.filter((src) => src === next || (tries.loading.includes(src) && !tries.broken.has(src)))
   const shown = [...asked, ...srcs.slice(drawnAt, drawnAt < 0 ? 0 : drawnAt + 1)].reverse()
   return {
@@ -52,7 +52,7 @@ export function pictureLost(tries: Tries, srcs: readonly string[], src: string, 
   const drawn = tries.drawn === src ? null : tries.drawn
   const redone = new Map(tries.redone).set(src, (tries.redone.get(src) ?? 0) + 1)
   const lost = { ...tries, drawn, redone, broken: new Set(tries.broken).add(src) }
-  return hidden ? { ...lost, loading: stillLoading(tries, srcs), stopped: true } : lost
+  return hidden ? { ...lost, loading: stillLoading(tries, srcs), stopped: true } : { ...lost, stopped: false }
 }
 
 export function pictureDrawn(tries: Tries, src: string): Tries {

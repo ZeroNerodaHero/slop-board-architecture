@@ -928,6 +928,41 @@ test('a tile that loses its picture in a hidden tab asks for nothing until the t
   assert.deepEqual(drawnNow(), [`${srcs[0]}?thumb=160`])
 })
 
+const NEWER = {
+  'while it is hidden': async (add: () => Promise<void>) => (await add(), await see('visible')),
+  'at once after the return': async (add: () => Promise<void>) => (await see('visible'), await add())
+}
+const lostHidden = async () => {
+  const [newer, ...srcs] = leads(3) as [string, string, string]
+  const kept = (...all: string[]) => draw(createElement('b', { key: 'kept' }, createElement(BoardPicture, tile(...all).props)))
+  slow = []
+  await kept(...srcs)
+  const held = slow
+  slow = null
+  await see('hidden')
+  answerOf = () => 503
+  await release(held)
+  return { newer, srcs, add: () => kept(newer, ...srcs) }
+}
+
+for (const [when, come] of Object.entries(NEWER))
+  test(`a tile that lost its picture in a hidden tab draws a new one that comes ${when}`, async () => {
+    const { newer, add } = await lostHidden()
+    answerOf = () => 'ok'
+    await come(add)
+    await pass(60_000)
+    assert.deepEqual(drawnNow(), [`${newer}?thumb=160`])
+    assert.equal(spares(), 0)
+  })
+
+test('a tile that lost its picture in a hidden tab goes on at once when a new one fails after the return', async () => {
+  const { newer, srcs, add } = await lostHidden()
+  answerOf = (src) => (src.startsWith(newer) ? 503 : 'ok')
+  await NEWER['at once after the return'](add)
+  assert.deepEqual(drawnNow(), [`${srcs[1]}?thumb=160`])
+  assert.equal(spares(), 0)
+})
+
 for (const [what, leave] of Object.entries(LEAVES))
   test(`lead pictures lost before ${what} come back after it`, async () => {
     const [a, b, c] = leads(3) as [string, string, string]
