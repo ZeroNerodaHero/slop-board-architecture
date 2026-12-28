@@ -51,6 +51,7 @@ import {
   dmAttach,
   dmAttachPeers,
   dmBackAs,
+  dmDeletedAtom,
   dmHeldAs,
   dmJumpAtom,
   dmMovedAtom,
@@ -1005,6 +1006,7 @@ export function FriendChat() {
   const active = useAtomValue(dmActiveAtom);
   const open = useAtomValue(dmOpenAtom);
   const threads = useAtomValue(dmThreadsAtom);
+  const deleted = useAtomValue(dmDeletedAtom);
   const notice = useAtomValue(dmNoticeAtom);
   const results = useAtomValue(dmResultsAtom);
   const jump = useAtomValue(dmJumpAtom);
@@ -2467,7 +2469,7 @@ export function FriendChat() {
 
   const mediaStays = (line: ShownLine) => {
     const id = Number(line.id);
-    if (lines.length === 0 || (line.sealed && shieldState !== 'ready')) return false;
+    if (deleted.has(id) || lines.length === 0 || (line.sealed && shieldState !== 'ready')) return false;
     if (id < lines[0]!.id) return !thread?.start;
     if (id > lines.at(-1)!.id) return beyond;
     return lines.some((one) => one.id === id && (one.images.length > 0 || !!one.video));

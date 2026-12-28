@@ -110,6 +110,7 @@ export const dmOpenAtom = atom(false);
 export const dmSheetAtom = atom(false);
 export const chatsFirstAtom = atom(false);
 export const dmThreadsAtom = atom<Record<string, Thread>>({});
+export const dmDeletedAtom = atom<ReadonlySet<number>>(new Set<number>());
 export interface DmNotice {
   words: string;
   at: number;
@@ -370,6 +371,7 @@ export function closeAllDms() {
   store.set(dmActiveAtom, null);
   store.set(dmOpenAtom, false);
   store.set(dmThreadsAtom, {});
+  store.set(dmDeletedAtom, new Set<number>());
   for (const attach of dmAttachments.values()) attach.clear();
   dmAttachments.clear();
   clearDmNotice();
@@ -1739,7 +1741,12 @@ function hearGone(name: string, id: number) {
   dropDmLine(name, id);
 }
 
+function markDeleted(ids: Iterable<number>) {
+  store.set(dmDeletedAtom, new Set([...store.get(dmDeletedAtom), ...ids]));
+}
+
 function dropDmLine(name: string, id: number) {
+  markDeleted([id]);
   const thread = store.get(dmThreadsAtom)[name];
   if (store.get(shieldDmsAtom))
     void sealer()
@@ -1770,6 +1777,7 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
     await api.deleteDm(name, line.id);
   } catch (err) {
     if (!same()) return;
+    store.set(dmDeletedAtom, new Set([...store.get(dmDeletedAtom)].filter((id) => id !== line.id)));
     if (thread && store.get(dmThreadsAtom)[name]) {
       const now = store.get(dmThreadsAtom)[name]!;
       const was = new Map(thread.lines.map((l) => [l.id, l]));
@@ -1795,6 +1803,7 @@ export async function deleteDm(name: string, line: DmLine): Promise<void> {
 
 function dropDmLines(name: string, ids: ReadonlySet<number>) {
   if (ids.size === 0) return;
+  markDeleted(ids);
   lateDms.hear((lines) => withoutLines(lines, ids));
   const thread = store.get(dmThreadsAtom)[name];
   const lines = thread ? withoutLines(thread.lines, ids) : [];
