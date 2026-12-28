@@ -198,3 +198,83 @@ for (const { what, line, other } of wrongWayRound) {
     assert.deepEqual(readUpTo, [7])
   })
 }
+
+const from = (id: number, name: string) => ({ ...row(id, ''), kind: 'dm', channel: null, name, actor: `u-${name}` })
+const everyOrder = <T>(told: T[]): T[][] => (told.length < 2 ? [told] : told.flatMap((one, i) => everyOrder(told.toSpliced(i, 1)).map((rest) => [one, ...rest])))
+
+async function reload(kept: object[]) {
+  const upTo = Math.max(0, ...readUpTo)
+  items = (kept as typeof items).map((n) => ({ ...n, read: n.read || n.id <= upTo })).toSorted((a, b) => b.id - a.id)
+  await openBell()
+}
+
+for (const [what, told, kept] of [
+  ['one person', [from(5, 'bob'), from(6, 'bob')], [6]],
+  ['two people', [from(5, 'bob'), from(6, 'cat')], [6, 5]],
+  ['two people, one with a newer line', [from(5, 'bob'), from(6, 'cat'), from(7, 'bob')], [7, 6]],
+  ['two people, a channel and a mention', [from(5, 'bob'), row(6, 'den/general'), { ...row(7, 'den/general'), kind: 'mention' }, from(8, 'cat')], [8, 7, 6, 5]]
+] as const) {
+  test(`opening the bell reads every line shown, whatever order they came in: ${what}`, async () => {
+    for (const order of everyOrder<{ id: number }>([...told])) {
+      const came = order.map((n) => n.id).join()
+      readUpTo = []
+      items = [seen(2, 'den/general')]
+      await openBell()
+      for (const line of order) tell(line)
+      assert.deepEqual(ids(), [...kept, 2], came)
+      assert.deepEqual(unread(), kept, came)
+      markNotificationsRead()
+      await settle()
+      assert.deepEqual(readUpTo, [kept[0]], came)
+      assert.equal(store.get(unreadNotificationsAtom), 0, came)
+      await reload(told.filter((n) => (kept as readonly number[]).includes(n.id)))
+      assert.deepEqual([ids(), unread()], [kept, []], came)
+    }
+  })
+}
+
+test('lines of two people that come the wrong way round while the list is on its way stand by their age', async () => {
+  items = [from(3, 'dan') as never]
+  let answer = () => undefined as void
+  held = new Promise((done) => (answer = done))
+  const loaded = openBell()
+  tell(from(6, 'cat'))
+  tell(from(5, 'bob'))
+  answer()
+  await loaded
+  assert.deepEqual(ids(), [6, 5, 3])
+  markNotificationsRead()
+  await settle()
+  assert.deepEqual(readUpTo, [6])
+})
+
+test('a line that comes after the bell was opened stays new', async () => {
+  await openBell()
+  tell(from(6, 'cat'))
+  tell(from(5, 'bob'))
+  markNotificationsRead()
+  await settle()
+  tell(from(8, 'dan'))
+  tell(from(7, 'bob'))
+  assert.deepEqual(ids(), [8, 7, 6, 5])
+  assert.deepEqual(unread(), [8, 7])
+  assert.deepEqual(readUpTo, [6])
+  await reload([from(5, 'bob'), from(6, 'cat'), from(7, 'bob'), from(8, 'dan')])
+  assert.deepEqual(unread(), [8, 7])
+})
+
+test('a full list keeps its newest lines and is read up to the top one, whatever order the last ones came in', async () => {
+  for (const [first, second] of [[51, 52], [52, 51]]) {
+    readUpTo = []
+    items = numbers(KEEP + 9, 10).map((id) => row(id, `hut${id}/general`))
+    await openBell()
+    tell(from(first, `p${first}`))
+    tell(from(second, `p${second}`))
+    tell(from(4, 'late'))
+    assert.deepEqual(ids(), [52, 51, ...numbers(KEEP + 9, 12)])
+    markNotificationsRead()
+    await settle()
+    assert.deepEqual(readUpTo, [52])
+    assert.deepEqual(unread(), [])
+  }
+})

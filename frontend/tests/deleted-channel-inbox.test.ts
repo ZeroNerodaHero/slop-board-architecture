@@ -202,7 +202,7 @@ test('signing out and switching accounts never mixes inboxes', async () => {
   removed('ann', 9)
   assert.deepEqual(shown(), [9], 'news for ann')
   line(1, 'cats/memes')
-  assert.deepEqual(shown(), [1, 9], "ann's removed ids do not hide a row of ben's")
+  assert.deepEqual(shown(), [9, 1], "ann's removed ids do not hide a row of ben's")
 
   down = true
   await signIn('ann')

@@ -239,7 +239,7 @@ export function dismissNotification(id: number) {
     removedDuring.delete(id);
     const current = store.get(notificationsAtom);
     if (!current || current.some((n) => n.id === id)) return;
-    store.set(notificationsAtom, clipped([...current, row].toSorted((a, b) => b.id - a.id)));
+    store.set(notificationsAtom, clipped([...current, row]));
   });
 }
 
@@ -663,8 +663,8 @@ function replacedBy(row: Notification): (n: Notification) => boolean {
 }
 
 function clipped(rows: Notification[]): Notification[] {
-  if (rows.length <= KEEP) return rows;
   const list = rows.toSorted((a, b) => b.id - a.id);
+  if (list.length <= KEEP) return list;
   const stays = (n: Notification) => !n.read || n === list[0];
   const kept = new Set([...list.filter(stays), ...list.filter((n) => !stays(n))].slice(0, KEEP));
   return list.filter((n) => kept.has(n));
