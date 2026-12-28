@@ -17,6 +17,7 @@ const TURNS_LEAST = 60;
 
 export const ELLIPSIS = '…';
 export const TEXT_BREAK = '\u200b';
+const HALF_FLAG = /^\p{RI}(?!\p{RI})/u;
 
 export function clustersOf(text: string): string[] {
   return text.match(CLUSTER) ?? [];
@@ -159,7 +160,7 @@ export function drawCheaply(root: Element, weight: Weight, room: Room, inText = 
         const done = pen.cut((node as Text).data, deep);
         full = done.full;
         if (!full && done.pieces.length < 2) continue;
-        (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i === 0 ? [piece] : inText && !done.firm.has(i) ? [TEXT_BREAK + piece] : [document.createElement('wbr'), piece])));
+        (node as Text).replaceWith(...done.pieces.flatMap((piece, i) => (i === 0 ? [piece] : (inText && !done.firm.has(i)) || HALF_FLAG.test(piece) ? [TEXT_BREAK + piece] : [document.createElement('wbr'), piece])));
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const line = LINES[node.nodeName.toLowerCase()];
         full = pen.tag(line ?? INLINE);

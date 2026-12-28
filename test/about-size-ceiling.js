@@ -382,6 +382,7 @@ const HEAVY = {
   'glued arabic and latin runs with spaces': [fill(`${'سa'.repeat(100)} `), 6, 2500],
   'hindi letters with separators': [fill(`${'क\u180e'.repeat(200)} `), 6],
   'latin letters with an accent and a word joiner': [fill('a\u0301\u034f\u2060'), 1, 1000],
+  'chinese signs with a half mark': [fill('字\ufe20天\ufe20文\ufe20', 9600), 1, 1000],
   'khmer letters with joiners': [fill(`${'ក\u200d'.repeat(200)} `), 40, 2500],
   'arabic letters with stars': [fill(`${'★ب'.repeat(200)} `), 12],
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
