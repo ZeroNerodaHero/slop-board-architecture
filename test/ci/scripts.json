@@ -137,7 +137,7 @@
     { "script": "errors", "on": "stack", "engines": ["chromium"], "seconds": 5 },
     { "script": "follows", "on": "stack", "engines": ["chromium"], "seconds": 10 },
     { "script": "groups", "on": "stack", "engines": ["chromium"], "seconds": 125 },
-    { "script": "notice-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 75, "env": { "LANES": "4" } },
+    { "script": "notice-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 480, "env": { "LANES": "4" } },
     { "script": "notifications", "on": "stack", "engines": ["chromium"], "seconds": 100 },
     { "script": "presence", "on": "stack", "engines": ["chromium"], "seconds": 40 },
     { "script": "rt", "on": "stack", "engines": ["api"], "seconds": 20, "env": { "RT_SLOW": "1" } },

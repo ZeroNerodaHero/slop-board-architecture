@@ -1,7 +1,7 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 
 import { comesBeside, type Late } from '@/infra/late-notice';
-import { canStandBeside, noticeHost, standBeside } from '@/infra/notice-focus';
+import { canStandBeside, noticeHost, standBeside, takesFront } from '@/infra/notice-focus';
 
 export function useNoticePlace(late?: Late, always = false) {
   const anchor = useRef<HTMLSpanElement>(null);
@@ -35,11 +35,12 @@ export function useBeside({ move, focus, close }: Beside) {
     return stood;
   };
   const show = (dialog: HTMLDialogElement) => {
+    const at = room.current;
     const front = () => {
+      if (at) takesFront(dialog);
       dialog.showModal();
       focus(dialog);
     };
-    const at = room.current;
     if (!canStandBeside(at)) return front();
     dialog.setAttribute('open', '');
     setUnfocused(true);

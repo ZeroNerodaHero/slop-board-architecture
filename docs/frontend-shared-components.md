@@ -257,6 +257,9 @@ In the profile part of settings typing does not take such a notice away. A press
 goes through. The one of the bio (`BioNotice.tsx`, mounted once in the shell, so it also comes after settings is closed), once closed,
 does not come again for the same reason while the person types on. When they leave the field or settings with other words that
 are not saved, it comes once more.
+Any number of them can stand at once. They are kept in the order they came up, which is the order they are drawn in, and only the
+last one, the one on top, answers: one escape, or one step back on a phone, gives the focus to or closes that one alone. Those behind stay
+beside the field. When the front one goes, the next has its turn, and its second of quiet starts then, since it was covered until now.
 While `busy` it refuses back, the drag, escape, a press outside, the cross and "no", for at most ten
 seconds (`useWindowHold`). After that they work again and the yes stays off until the answer comes. Leaving does not
 cancel the request, so what runs after the answer must check the window is still up (`useWindowUp`, or a compare with

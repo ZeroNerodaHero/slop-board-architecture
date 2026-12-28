@@ -126,9 +126,12 @@ const withHeading = async (at) => {
   await at.tab.locator('#about-edit:not([disabled])').waitFor();
   await wait(700);
 };
+const editing = async (at) => {
+  if (!(await at.tab.locator('#about-undo').count())) await at.edit();
+};
 const openBlock = (id) => async (at) => {
   const { tab } = at;
-  if (!(await tab.locator('#about-undo').count())) await at.edit();
+  await editing(at);
   await at.press(`[data-block="${id}"] > [role=button]`);
   await tab.locator('#about-block-modal').waitFor();
   await wait(700);
@@ -233,7 +236,7 @@ const LANDS = {
     id: 'about-preset-error',
     lands: async (at) => {
       const { let_, out } = await refused(at, '**/about-blocks/presets/1');
-      await at.edit();
+      await editing(at);
       await at.press('#about-save-preset');
       await at.press('#about-save-preset-1');
       await out();
@@ -978,8 +981,134 @@ const cropComposed = async (at) => {
   await cropFocus(at);
   same(await valueOf(at, INK), '日本語', 'the composed word');
 };
+const SETS_OFF = ['presence', 'links', 'bio', 'unlock', 'unsent', 'status', 'newer', 'reason', 'preset'];
+const stateOf = async ({ tab }, whats, sel) => {
+  const got = await tab.evaluate(([ids, field]) => {
+    const how = (el) => (!el?.open ? 'gone' : !el.matches(':modal') ? 'beside' : el.contains(document.activeElement) ? 'has the focus' : 'modal');
+    return [...ids.map((id) => how(document.getElementById(id))), document.activeElement === document.querySelector(field) ? 'typing' : 'not typing'];
+  }, [whats.map((what) => LANDS[what].id), sel]);
+  return got.map((how, n) => `${whats[n] ?? 'cursor'}: ${how}`).join(', ');
+};
+const drawnOnTop = ({ tab }, id) =>
+  tab.evaluate((one) => {
+    const { left, top, width, height } = document.getElementById(one).getBoundingClientRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2)?.closest('dialog')?.id;
+  }, id);
+const caretToEnd = ({ tab }) =>
+  tab.evaluate(() => {
+    const el = document.activeElement;
+    if (el.isContentEditable) {
+      getSelection().selectAllChildren(el);
+      getSelection().collapseToEnd();
+    } else el.setSelectionRange?.(el.value.length, el.value.length);
+  });
+const inTurn = (field, whats, how) => async (at) => {
+  const { sel, open } = FIELDS[field];
+  const { tab } = at;
+  const land = {};
+  for (const what of SETS_OFF.filter((one) => whats.includes(one))) land[what] = await LANDS[what].lands(at);
+  await open(at);
+  await tab.locator(sel).first().click();
+  await until(async () => `#${await focus(at)}` === sel, 'the cursor is in the field');
+  await tab.keyboard.press('ControlOrMeta+a');
+  let words = '';
+  const type = async (more) => {
+    if (words) await caretToEnd(at);
+    words += more;
+    await tab.keyboard.type(more, DELAY);
+  };
+  for (const what of whats) {
+    setTimeout(land[what], 130);
+    await type(words ? ' to sea' : 'we all go');
+    await tab.locator(`#${LANDS[what].id}`).waitFor({ timeout: 3000 });
+  }
+  same(await drawnOnTop(at, LANDS[whats.at(-1)].id), LANDS[whats.at(-1)].id, 'the notice drawn on top');
+  const got = [];
+  const wanted = [];
+  const see = async (after, states, cursor) => {
+    await wait(400);
+    await at.shot(tab, after.replaceAll(' ', '-') + got.length);
+    got.push(`${after} > ${await stateOf(at, whats, sel)}`);
+    wanted.push(`${after} > ${whats.map((what, n) => `${what}: ${states[n]}`).join(', ')}, cursor: ${cursor}`);
+  };
+  const states = whats.map(() => 'beside');
+  await see('at rest', states, 'typing');
+  for (let front = whats.length - 1; front >= 0; front -= 1) {
+    if (how === 'right behind a letter') {
+      await type('n');
+      await tab.keyboard.press('Escape');
+      states[front] = 'has the focus';
+      await see('escape right behind a letter', states, 'not typing');
+      await wait(400);
+      await tab.keyboard.press('Escape');
+    } else {
+      await wait(800);
+      await (how === 'back' ? tab.goBack() : tab.keyboard.press('Escape'));
+    }
+    states[front] = 'gone';
+    await see(how === 'back' ? 'back' : 'escape', states, 'typing');
+  }
+  expect(JSON.stringify(got) === JSON.stringify(wanted), `after ${got.join(' | ')} -- wanted ${wanted.join(' | ')}`);
+  if (field === 'search' && how === 'right behind a letter') return;
+  await type(' ok');
+  same([await valueOf(at, sel), `#${await focus(at)}`], [words, sel], 'the words and the cursor');
+};
+const leftWithTwo = async (at) => {
+  const { tab } = at;
+  const land = { status: await LANDS.status.lands(at), newer: await LANDS.newer.lands(at) };
+  await tab.locator(SEARCH).first().click();
+  for (const what of ['newer', 'status']) {
+    land[what]();
+    await tab.keyboard.type('we go', DELAY);
+    await tab.locator(`#${LANDS[what].id}`).waitFor();
+  }
+  await tab.evaluate(() => document.activeElement.blur());
+  await wait(700);
+  const both = ['newer', 'status'];
+  same(await stateOf(at, both, SEARCH), 'newer: beside, status: has the focus, cursor: not typing', 'the notices once the field is left');
+  await tab.keyboard.press('Enter');
+  await wait(700);
+  same(await stateOf(at, both, SEARCH), 'newer: has the focus, status: gone, cursor: not typing', 'the notices after enter');
+  await tab.keyboard.press('Enter');
+  await wait(400);
+  same(await stateOf(at, both, SEARCH), 'newer: gone, status: gone, cursor: not typing', 'the notices after the second enter');
+};
+const NAMES = { newer: 'a newer draft', unsent: 'a refused publish', reason: 'the reason of a refused publish', preset: 'a refused preset', unlock: 'the unlock sheet', bio: 'a refused bio', presence: 'a refused presence', links: 'refused links', status: 'a refused status' };
+const PLACES = { search: 'the friends search', window: 'the settings window', chat: 'a private chat', text: 'a block', name: 'the name in settings' };
+const TOGETHER = [
+  ['computer only', 'search', ['newer', 'preset']],
+  ['computer only', 'search', ['status', 'newer']],
+  ['computer only', 'search', ['unsent', 'status']],
+  ['computer only', 'search', ['status', 'preset']],
+  ['computer only', 'text', ['preset', 'status']],
+  ['computer only', 'search', ['unlock', 'status']],
+  ['computer only', 'window', ['newer', 'preset']],
+  ['computer only', 'search', ['newer', 'preset', 'status']],
+  ['computer only', 'name', ['bio', 'presence']],
+  ['computer only', 'name', ['presence', 'links', 'bio']],
+  ['phone only', 'name', ['bio', 'presence']],
+  ['phone only', 'chat', ['newer', 'preset']],
+  ['phone only', 'chat', ['status', 'newer']],
+  ['phone only', 'chat', ['unsent', 'status']],
+  ['phone only', 'chat', ['reason', 'preset']],
+  ['phone only', 'chat', ['reason', 'status']],
+  ['phone only', 'text', ['preset', 'status']],
+  ['phone only', 'chat', ['newer', 'preset', 'status']]
+];
+const oneAtATime = Object.fromEntries(
+  TOGETHER.flatMap(([on, field, whats]) => {
+    const what = (order) => `${on}: typing in ${PLACES[field]}, ${order.map((one) => NAMES[one]).join(', then ')}`;
+    const other = [...whats].reverse();
+    return [
+      [`${what(whats)}, escape closes the front one`, inTurn(field, whats, 'escape')],
+      [`${what(other)}, escape right behind a letter gives the front one the focus`, inTurn(field, other, 'right behind a letter')],
+      ...(on === 'phone only' ? [[`${what(whats)}, back closes the front one`, inTurn(field, whats, 'back')]] : [])
+    ];
+  })
+);
 
 const CASES = {
+  ...oneAtATime,
   'a pause in the middle of a sentence, another device saved before it': sentence({ pause: 850 }),
   'a long pause in the middle of a sentence, another device saved before it': sentence({ pause: 2500 }),
   'a pause in the middle of a sentence, another device saves after the first words': sentence({ pause: 1000, first: 'own' }),
@@ -1102,6 +1231,7 @@ const CASES = {
   'a word composed in another block, a crop window comes': cropComposed,
   'a press beside the notice while typing closes only the notice': pressedBeside,
   'the field is left: the notice takes the focus, enter closes it': leftField,
+  'computer only: the field is left with two notices up: the front one takes the focus, enter closes it, then the next one takes it': leftWithTwo,
   'phone only: back while typing closes only the notice': async (at) => {
     const up = await typesIn('chat', 'newer', wholeLine)(at);
     await stays(at, up);
