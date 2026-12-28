@@ -1777,7 +1777,9 @@ export function htmlToMarkdown(html: string): string {
   const whole = html.includes('://') ? wholeAddresses(nodes, made) : nodes;
   if (made.length) {
     const md = blocksMd(whole);
-    if (lettersOf(markdownToHtml(md)) === nodes.map(wordsIn).join('').replace(/[\s\u200b]+/g, '')) return md;
+    const old = blocksMd(nodes);
+    const letters = lettersOf(markdownToHtml(md));
+    return letters === nodes.map(wordsIn).join('').replace(/[\s\u200b]+/g, '') || letters === lettersOf(markdownToHtml(old)) ? md : old;
   }
   return blocksMd(nodes);
 }

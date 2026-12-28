@@ -68,3 +68,21 @@ test('an address with a look loses no letter where the signs around it could', (
     assert.equal(letters(markdownToHtml(htmlToMarkdown(`<p>${words}</p>`))), letters(words));
   }
 });
+
+test('a typed list, heading, quote or link in the box keeps an address with a look whole', () => {
+  for (const [open, close] of LOOKS) {
+    const words = `${site}${open}songs${close}`;
+    const link = `<a href="${site}songs">${words}</a>`;
+    const kept = (box: string) => {
+      const page = markdownToHtml(htmlToMarkdown(box));
+      assert.ok(page.includes(link), `${box} gives ${page}`);
+      assert.equal(page.split('<a ').length, box.includes('](') ? 3 : 2, page);
+      assert.equal(markdownToHtml(htmlToMarkdown(openedHtml(page))), page);
+    };
+    for (const typed of ['- milk', '1. wake up', '# me', '> hi', '[a](https://b.example)']) {
+      kept(`<p>${typed}</p><p>${words}</p>`);
+      kept(`<p>${words}</p><p>${typed}</p>`);
+      kept(`<p>${typed} ${words}</p>`);
+    }
+  }
+});
