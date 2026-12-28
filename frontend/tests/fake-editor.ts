@@ -683,6 +683,7 @@ function breakLine(marked = false) {
   const at = clear();
   const [text, offset] = at.from;
   if (lastSpace(at.from)) (text as FakeText).replaceData(offset, 1, '\u00a0 ');
+  else if (engine.shows && text instanceof FakeText && offset > 0 && text.data[offset] === ' ') text.replaceData(offset, 1, '\u00a0');
   const line = linesOf().find((one) => one.contains(at.startContainer))!;
   const rest = new FakeRange();
   rest.from = at.from;
@@ -702,7 +703,7 @@ function putSplit(words: string) {
   }
 }
 
-export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false };
+export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false, shows: false };
 let held: (() => void)[] | null = null;
 
 function breakInside() {
