@@ -12,6 +12,7 @@ import { PhoneHomeFound, PhoneHomeSearch, usePhoneSearch } from '@/app/search/ph
 import { askDraft, heldDraft } from '@/infra/about-held'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { spotUnder } from '@/infra/block-spot'
+import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { isValidName } from '@/infra/names'
 import { EditorPart } from '@/shared-components/about/editor-part'
@@ -31,7 +32,9 @@ const EDITOR_WAIT_MS = 4000
 const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
 const PENCIL = 'home-profile-edit'
 const PROFILE = HOME_VIEWS.indexOf('profile')
-const WORD_SIZES = '[--word:clamp(13px,calc(var(--tabs-width)*4.71/100+3.2px),17px)] [--gap:clamp(6px,calc(var(--tabs-width)*12/100-18.9px),16px)]'
+const WORD_SIZES = SLOW_CONTAINER_UNIT
+  ? '[--word:clamp(13px,calc(var(--tabs-width)*4.71/100+3.2px),17px)] [--gap:clamp(6px,calc(var(--tabs-width)*12/100-18.9px),16px)]'
+  : '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
 const RING_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']
 
 function still(): boolean {
@@ -46,7 +49,7 @@ function useTabsWidth(tabs: RefObject<HTMLDivElement | null>) {
   useLayoutEffect(() => {
     const row = tabs.current
     const box = row?.parentElement
-    if (!row || !box) return
+    if (!SLOW_CONTAINER_UNIT || !row || !box) return
     const size = () => box.style.setProperty('--tabs-width', `${row.getBoundingClientRect().width}px`)
     size()
     const watch = new ResizeObserver(size)

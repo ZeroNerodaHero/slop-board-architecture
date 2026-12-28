@@ -1,6 +1,7 @@
 import { type CSSProperties, type HTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useState } from 'react';
 
 import { type AboutBlock, gapFor } from '@/infra/about-blocks';
+import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit';
 import { cn } from '@/utils/cn';
 
 export { gapFor };
@@ -59,7 +60,7 @@ export function GridFrame({
   className?: string;
   gridRef?: Ref<HTMLDivElement>;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
-  const cell = cellSize(cols, width);
+  const cell = cellSize(cols, SLOW_CONTAINER_UNIT ? width : undefined);
   return (
     <div className="[container-type:inline-size]">
       <div
