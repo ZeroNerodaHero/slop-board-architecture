@@ -43,9 +43,12 @@ test('only the heading pill links out to /groups', () => {
   assert.doesNotMatch(home, /id="groups-count"/);
 });
 
-test('create group is gone from the home groups section', () => {
+test('the home groups section says create group only in the link of its empty list', () => {
   const groups = block(home, 'function Groups(', '\n}\n');
-  assert.doesNotMatch(groups, /home-groups-create|create group|setMaking|MakeGroupDialog/);
+  assert.doesNotMatch(groups, /home-groups-create|setMaking|MakeGroupDialog/);
+  const link = block(block(groups, '{data && groups.length === 0 && (', '\n      )}\n'), '<Link id="home-groups-make"', '</Link>');
+  assert.match(link, />\s*create group\s*$/);
+  assert.doesNotMatch(groups.replace(link, ''), /create group/);
   assert.doesNotMatch(home, /MakeGroupDialog|mayMakeGroup/);
   assert.match(explore, /id="groups-create"/);
   assert.match(explore, /<MakeGroupDialog/);
