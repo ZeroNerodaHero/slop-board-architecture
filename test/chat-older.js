@@ -1144,6 +1144,8 @@ const LONG = {
   },
   'two older pages that land in one frame with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 1),
   'two older pages that land a frame apart with no new line drawn above do not move the line being read': (all) => twoOlderPages(all, 2),
+  'an older page that lands as the one before it is drawn, 20 px from the top, does not move the line being read': (all) => twoOlderPages(all, 1, 20),
+  'an older page that lands as the one before it is drawn, 300 px from the top, does not move the line being read': (all) => twoOlderPages(all, 1, 300),
   'an older page that lands once the one before it is drawn, just after a wheel near the top, does not move the line being read': (all) => twoOlderPages(all, 0, 60),
   'an older page that lands once the one before it is there, just after a wheel with no new line drawn above, does not move the line being read': (all) => twoOlderPages(all, 0),
   'the line being read stays put': async ({ page, net }) => {
