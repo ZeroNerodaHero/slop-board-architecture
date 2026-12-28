@@ -21,6 +21,7 @@ import { installReporting, report } from '@/infra/report';
 import { installSheetBack } from '@/infra/sheet-back';
 import { installTabKey } from '@/infra/tab-key';
 import { inTauri } from '@/infra/update-check';
+import { installOneEscape } from '@/infra/window-escape';
 import { loadFirstParts, router } from '@/router';
 import { installSaveShortcut } from '@/shared-components/useSaveShortcut';
 
@@ -41,6 +42,8 @@ installReporting();
 installChunkReload();
 
 installSheetBack();
+
+installOneEscape();
 
 followLogin();
 

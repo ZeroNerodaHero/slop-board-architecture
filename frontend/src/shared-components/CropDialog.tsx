@@ -7,7 +7,7 @@ import { messageOf } from '@/infra/api';
 import { answerCrop, swapCropFile, type CropRequest, cropRequestAtom } from '@/infra/atoms/crop-atoms';
 import { isHeic } from '@/infra/heic';
 import { typedIn } from '@/infra/keyboard';
-import { canStandBeside, noticeHost, standBeside, takesFront, typingBeside } from '@/infra/notice-focus';
+import { canStandBeside, justUncovered, noticeHost, standBeside, takesFront, typingBeside } from '@/infra/notice-focus';
 import {
   aspectOf,
   centredRect,
@@ -97,7 +97,7 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
   const aspect = aspectOf(spec);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const room = useRef<HTMLDivElement | null>(null);
-  const beside = useRef<(() => void) | null>(null);
+  const beside = useRef<{ front: () => void; leave: () => void } | null>(null);
   const [told, setTold] = useState<Told>(null);
   const tells = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -117,13 +117,18 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
   const pinch = useRef<{ from: Rect; span: number } | null>(null);
 
   const besideNoMore = () => {
-    beside.current?.();
+    beside.current?.leave();
     beside.current = null;
     clearTimeout(tells.current);
   };
   const close = () => {
     besideNoMore();
     dialogRef.current?.close();
+  };
+  const back = () => {
+    if (!justUncovered(dialogRef.current)) return close();
+    beside.current?.front();
+    return false;
   };
 
   useLayoutEffect(() => {
@@ -134,13 +139,13 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
       besideNoMore();
       setTold(null);
       dialog.removeAttribute('open');
-      takesFront(dialog);
+      takesFront(dialog, true);
       dialog.showModal();
       (at instanceof HTMLElement && dialog.contains(at) ? at : boxRef.current)?.focus();
     };
     if (typing && canStandBeside(room.current)) {
       dialog.setAttribute('open', '');
-      beside.current = standBeside(room.current, { front, close, again: () => setTold(toldAgain), untilRest: true });
+      beside.current = { front, leave: standBeside(room.current, { front, close, again: () => setTold(toldAgain), untilRest: true }) };
       tells.current = setTimeout(() => setTold(toldAgain), TELL_MS);
     } else front();
     return () => {
@@ -234,7 +239,7 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
     if (rect && k > 0 && !typedIn(document.activeElement)) boxRef.current?.focus();
   }, [rect !== null && k > 0]);
 
-  useSheetBack(close);
+  useSheetBack(back);
 
   const press = (e: ReactPointerEvent<HTMLElement>, kind: 'move' | 'resize', sx = 0, sy = 0) => {
     if (!size || !rect || e.button !== 0 || stop.current || pinch.current || k === 0) return;
@@ -369,6 +374,9 @@ function CropBox({ request, typing }: { request: CropRequest; typing: boolean })
         aria-labelledby="crop-title"
         onPointerDown={onBackdropDown}
         onClick={onBackdropClick}
+        onCancel={(e) => {
+          if (justUncovered(dialogRef.current)) e.preventDefault();
+        }}
         onClose={() => answerCrop(id, answer.current)}
         className={cn(
           'm-auto max-h-[calc(100dvh-2rem)] w-[min(720px,calc(100vw-2rem))] overflow-y-auto md:rounded-panel border border-primaryStroke bg-backgroundSecondary p-5 text-base text-textPrimary backdrop:bg-black/60 sm:p-6',

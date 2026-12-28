@@ -20,12 +20,18 @@ if (typeof window !== 'undefined') {
 }
 const composing = () => composedIn !== null && composedIn === document.activeElement;
 
+const isEscape = (e: KeyboardEvent) => e.key === 'Escape' && !shouldIgnore(e);
+
 interface Shown {
   gone?: () => boolean;
   turn?: () => void;
 }
 
 const shown: Shown[] = [];
+const uncoveredAt = new WeakMap<Element, number>();
+
+export const justUncovered = (at: Element | null): boolean =>
+  !!at && (performance.now() - (uncoveredAt.get(at) ?? -Infinity) < REST_MS || justUncovered(at.parentElement));
 
 function comesUp(notice: Shown): () => void {
   shown.push(notice);
@@ -76,12 +82,29 @@ function givesBack(dialog: HTMLDialogElement): () => void {
   };
 }
 
-export function takesFront(dialog: HTMLDialogElement): void {
-  const goes = comesUp({ gone: () => !dialog.open || !dialog.isConnected });
+export function takesFront(dialog: HTMLDialogElement, staysUncovered = false): void {
+  const mine: Shown = { gone: () => !dialog.open || !dialog.isConnected };
+  const goes = comesUp(mine);
   const giveBack = givesBack(dialog);
+  const gone = new AbortController();
+  if (staysUncovered) {
+    const heard = { capture: true, signal: gone.signal };
+    const onClose = (e: Event) => {
+      if (e.target !== dialog) uncoveredAt.set(dialog, performance.now());
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const at = document.activeElement;
+      if (!isEscape(e) || shown.at(-1) !== mine || !justUncovered(dialog) || (at !== document.body && !dialog.contains(at))) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener('close', onClose, heard);
+    window.addEventListener('keydown', onKey, heard);
+  }
   dialog.addEventListener(
     'close',
     () => {
+      gone.abort();
       giveBack();
       goes();
     },
@@ -104,6 +127,7 @@ export const canStandBeside = (room: HTMLElement | null): room is HTMLElement =>
 export const noticeHost = (): Element => typingBeside(null)?.closest('dialog:modal') ?? document.body;
 
 export function standBeside(room: HTMLElement, { front, close, again, untilRest = false }: Beside): () => void {
+  const host = untilRest ? noticeHost() : room.parentElement;
   let typedAt = performance.now();
   let late: ReturnType<typeof setTimeout> | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
@@ -116,7 +140,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
   const look = () => {
     const back = uncovered && inFront();
     uncovered = false;
-    if (typingBeside(room) ? !over().some((notice) => notice.gone) && room.parentElement !== noticeHost() : inFront()) front();
+    if (typingBeside(room) ? !over().some((notice) => notice.gone) && host !== noticeHost() : inFront()) front();
     else if (back) again?.();
   };
   const lookSoon = () => {
@@ -146,6 +170,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
     turn: () => {
       uncovered = true;
       typedAt = performance.now();
+      uncoveredAt.set(room, typedAt);
       lookSoon();
       if (untilRest) restSoon();
     }
@@ -155,8 +180,14 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
       typedAt = performance.now();
       return;
     }
-    if (!typingBeside(room)) return front();
-    if (e.key !== 'Escape' || shouldIgnore(e)) {
+    if (!typingBeside(room)) {
+      if (untilRest && isEscape(e) && justUncovered(room)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return front();
+    }
+    if (!isEscape(e)) {
       typedAt = performance.now();
       if (untilRest) restSoon();
       return;
@@ -165,7 +196,7 @@ export function standBeside(room: HTMLElement, { front, close, again, untilRest 
     e.preventDefault();
     e.stopPropagation();
     if (heard) return;
-    if (!untilRest && performance.now() - typedAt < REST_MS) front();
+    if (untilRest ? justUncovered(room) : performance.now() - typedAt < REST_MS) front();
     else close();
   };
   const keepFocus = (e: MouseEvent) => {

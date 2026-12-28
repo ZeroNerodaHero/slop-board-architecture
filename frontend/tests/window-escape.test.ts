@@ -6,7 +6,7 @@ import { leave, openPage, pass, setStage } from './fake-page.ts'
 await setStage([], '/')
 
 const { createElement } = await import('react')
-const { holdEscape } = await import('../src/infra/window-escape.ts')
+const { holdEscape, installOneEscape } = await import('../src/infra/window-escape.ts')
 const { useDialogBox } = await import('../src/shared-components/debug/useDialogBox.ts')
 
 class Modal extends EventTarget {
@@ -219,4 +219,20 @@ test('a window that refuses but is not open leaves the key', () => {
   const stop = hold(new Modal(true))
   assert.equal(press().defaultPrevented, false)
   stop()
+})
+
+test('an escape that is held down is heard once, every other key and a composed word as before', () => {
+  installOneEscape()
+  const heard: string[] = []
+  const hear = (e: Event) => void heard.push((e as KeyboardEvent).key)
+  addEventListener('keydown', hear, { capture: true })
+  addEventListener('keydown', hear)
+  const first = press()
+  const again = [press({ repeat: true }), press({ repeat: true })]
+  assert.deepEqual([first.defaultPrevented, again.map((e) => e.defaultPrevented), heard], [false, [true, true], ['Escape', 'Escape']])
+  heard.length = 0
+  for (const more of [{ key: 'a', repeat: true }, { key: 'Enter', repeat: true }, { repeat: true, isComposing: true }, { repeat: true, keyCode: 229 }, {}]) assert.equal(press(more).defaultPrevented, false)
+  assert.equal(heard.length, 10)
+  removeEventListener('keydown', hear, { capture: true })
+  removeEventListener('keydown', hear)
 })
