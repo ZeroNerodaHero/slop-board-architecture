@@ -7647,6 +7647,7 @@
     ]
   ],
   "titles": {
+    "2520": "when a server drops a request, it goes to the next one only if nothing in it is lost",
     "2506": "after a break of a few seconds between our machines, posting and chat work again right away",
     "1887": "checks: GitHub now runs the main server's tests before a change is merged",
     "1856": "messages: a chat that is still loading no longer marks messages as read",

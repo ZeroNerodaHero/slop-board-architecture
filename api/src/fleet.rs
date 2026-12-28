@@ -62,6 +62,7 @@ pub(crate) fn svc(name: &str) -> Option<Svc> {
 
 pub(crate) const MAX_REPLICAS: u8 = 8;
 const DIAL_TIMEOUT_NS: u64 = 1_000_000_000;
+const REQUEST_BUFFERS: u64 = 1;
 
 pub(crate) fn replicable(service: &str) -> bool {
     matches!(service, "api" | "chat" | "events")
@@ -1313,7 +1314,12 @@ pub(crate) fn health_checks(svc: &Svc) -> Value {
 }
 
 pub(crate) fn load_balancing() -> Value {
-    json!({ "selection_policy": { "policy": "least_conn" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 })
+    json!({
+        "selection_policy": { "policy": "least_conn" },
+        "try_duration": 2_000_000_000u64,
+        "try_interval": 250_000_000u64,
+        "retry_match": [{ "method": ["GET"], "header": { "Content-Length": ["0"] } }]
+    })
 }
 
 fn transport(current: Option<&Value>) -> Value {
@@ -1366,6 +1372,10 @@ fn walk(v: &Value, path: String, want: &BTreeMap<&'static str, Vec<String>>, ips
                         let lb = load_balancing();
                         if pushed && map.get("load_balancing") != Some(&lb) {
                             out.push((format!("{path}/load_balancing"), lb));
+                        }
+                        let peek = json!(REQUEST_BUFFERS);
+                        if pushed && map.get("request_buffers") != Some(&peek) {
+                            out.push((format!("{path}/request_buffers"), peek));
                         }
                         let t = transport(map.get("transport"));
                         if pushed && map.get("transport") != Some(&t) {
@@ -1964,14 +1974,15 @@ mod tests {
             "/srv0/routes/0/handle/0/routes/0/handle/0/upstreams",
             "/srv0/routes/0/handle/0/routes/0/handle/0/health_checks",
             "/srv0/routes/0/handle/0/routes/0/handle/0/load_balancing",
+            "/srv0/routes/0/handle/0/routes/0/handle/0/request_buffers",
             "/srv0/routes/0/handle/0/routes/0/handle/0/transport",
             "/srv0/routes/0/handle/0/routes/2/handle/0/upstreams",
         ]);
         assert_eq!(plan[0].1, json!([{ "dial": "10.66.0.2:4000" }, { "dial": "api:4000" }]));
-        assert_eq!(plan[4].1, json!([{ "dial": "events:4100" }]));
+        assert_eq!(plan[5].1, json!([{ "dial": "events:4100" }]));
         assert_eq!(plan[1].1["active"]["uri"], "/api/health");
         assert_eq!(plan[2].1["selection_policy"]["policy"], "least_conn");
-        assert_eq!(plan[3].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
+        assert_eq!(plan[4].1, json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
     }
 
     #[test]
@@ -2303,6 +2314,16 @@ mod tests {
         assert_eq!(transport(None), json!({ "protocol": "http", "dial_timeout": 1_000_000_000u64 }));
         let mine = json!({ "protocol": "http", "read_buffer_size": 4096 });
         assert_eq!(transport(Some(&mine)), json!({ "protocol": "http", "read_buffer_size": 4096, "dial_timeout": 1_000_000_000u64 }), "a transport the Caddyfile set keeps its fields");
+    }
+
+    #[test]
+    fn only_a_get_without_a_body_is_sent_again() {
+        let servers = json!({ "s": { "routes": [ { "handle": [ { "handler": "reverse_proxy", "upstreams": [ { "dial": "api:4000" } ], "load_balancing": { "selection_policy": { "policy": "least_conn" }, "try_duration": 2_000_000_000u64, "try_interval": 250_000_000u64 } } ] } ] } });
+        let want = BTreeMap::from([("api", vec!["10.66.0.2:4000".to_owned()])]);
+        let next = apply_plan(&servers, &plan_caddy(&servers, &want, &["10.66.0.2".to_owned()])).unwrap();
+        let api = &next["s"]["routes"][0]["handle"][0];
+        assert_eq!(api["load_balancing"]["retry_match"], json!([{ "method": ["GET"], "header": { "Content-Length": ["0"] } }]));
+        assert_eq!(api["request_buffers"], 1, "caddy writes Content-Length: 0 on a request without a body only when it buffers");
     }
 
     #[test]
