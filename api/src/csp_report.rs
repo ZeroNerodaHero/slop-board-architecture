@@ -92,16 +92,20 @@ fn violation(body: &Value) -> Option<Violation> {
 
 fn violations(content_type: &str, raw: &str) -> Option<Vec<Violation>> {
     let v: Value = serde_json::from_str(raw).ok()?;
-    let found: Vec<Violation> = if content_type.starts_with("application/reports+json") {
-        v.as_array()?
-            .iter()
-            .filter(|r| text(r, &["type"]) == "csp-violation")
-            .take(MAX_REPORTS)
-            .filter_map(|r| r.get("body").and_then(violation))
-            .collect()
+    let single = v.get("csp-report").is_none() && v.get("body").is_some_and(Value::is_object);
+    let reports = if single {
+        std::slice::from_ref(&v)
+    } else if content_type.starts_with("application/reports+json") {
+        v.as_array()?.as_slice()
     } else {
-        vec![violation(v.get("csp-report")?)?]
+        return Some(vec![violation(v.get("csp-report")?)?]);
     };
+    let found = reports
+        .iter()
+        .filter(|r| text(r, &["type"]) == "csp-violation")
+        .take(MAX_REPORTS)
+        .filter_map(|r| r.get("body").and_then(violation))
+        .collect();
     Some(found)
 }
 
@@ -185,5 +189,126 @@ mod tests {
     fn junk_is_refused() {
         assert!(violations("application/csp-report", "nope").is_none());
         assert!(violations("application/csp-report", "{}").is_none());
+    }
+
+    const TYPES: [&str; 3] = ["application/csp-report", "application/reports+json", "application/json"];
+
+    const FROM_SAFARI: [(&str, &str, &str); 4] = [
+        (
+            r#"{"type":"csp-violation","url":"http://localhost:54592/a","body":{"documentURL":"http://localhost:54592/a","disposition":"enforce","referrer":"","effectiveDirective":"script-src-elem","blockedURL":"inline","originalPolicy":"default-src 'self'; script-src 'self'; img-src 'self'; report-uri /api/csp-report; report-to csp","statusCode":200,"sample":""}}"#,
+            "script-src-elem",
+            "inline",
+        ),
+        (
+            r#"{"type":"csp-violation","url":"http://localhost:54592/a","body":{"documentURL":"http://localhost:54592/a","disposition":"enforce","referrer":"","effectiveDirective":"img-src","blockedURL":"https://evil.example:443/x.png","originalPolicy":"default-src 'self'; script-src 'self'; img-src 'self'; report-uri /api/csp-report; report-to csp","statusCode":200,"sample":""}}"#,
+            "img-src",
+            "https://evil.example",
+        ),
+        (
+            r#"{"type":"csp-violation","url":"http://localhost:62977/a","body":{"documentURL":"http://localhost:62977/a","disposition":"enforce","referrer":"","effectiveDirective":"img-src","blockedURL":"https://evil.example:443/x.png","originalPolicy":"default-src 'self'; script-src 'self'; img-src 'self'; report-uri /api/csp-report; report-to csp","statusCode":200,"sample":""}}"#,
+            "img-src",
+            "https://evil.example",
+        ),
+        (
+            r#"{"type":"csp-violation","url":"http://localhost:62977/a","body":{"documentURL":"http://localhost:62977/a","disposition":"enforce","referrer":"","effectiveDirective":"script-src-elem","blockedURL":"inline","originalPolicy":"default-src 'self'; script-src 'self'; img-src 'self'; report-uri /api/csp-report; report-to csp","statusCode":200,"sample":""}}"#,
+            "script-src-elem",
+            "inline",
+        ),
+    ];
+
+    #[test]
+    fn a_report_from_safari_is_read_whatever_its_content_type() {
+        for (raw, directive, blocked) in FROM_SAFARI {
+            for content_type in TYPES {
+                let expected = Violation {
+                    directive: directive.into(),
+                    blocked: blocked.into(),
+                    path: "/a".into(),
+                    disposition: "enforce".into(),
+                };
+                assert_eq!(violations(content_type, raw), Some(vec![expected]), "{content_type} {raw}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_from_safari_is_answered_like_any_other() {
+        for (raw, _, _) in FROM_SAFARI {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, "application/csp-report".parse().unwrap());
+            assert_eq!(post_report(headers, raw.into()).await, StatusCode::NO_CONTENT);
+        }
+    }
+
+    #[test]
+    fn a_single_report_cannot_break_or_fill_the_log_line() {
+        let long = "a".repeat(2000);
+        let raw = serde_json::json!({
+            "type": "csp-violation",
+            "body": {
+                "documentURL": format!("https://nodentity.xyz/a\nb/{long}"),
+                "effectiveDirective": format!("img-src{long}\r\ncsp report enforce FAKE"),
+                "blockedURL": format!("data{long}\n\u{1b}[31m\u{2028} blocked FAKE"),
+                "disposition": format!("enforce\ncsp report{long}"),
+            }
+        })
+        .to_string();
+        for content_type in TYPES {
+            let found = violations(content_type, &raw).unwrap();
+            assert_eq!(found.len(), 1);
+            let v = &found[0];
+            for (field, max) in [(&v.directive, 48), (&v.blocked, 128), (&v.path, 128), (&v.disposition, 16)] {
+                assert!(field.len() <= max, "{field}");
+                assert!(!field.contains(|c: char| c.is_whitespace() || c.is_control() || !c.is_ascii()), "{field:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_report_of_another_kind_leaves_no_line() {
+        let raw = r#"{"type":"deprecation","body":{"effectiveDirective":"img-src","blockedURL":"inline"}}"#;
+        for content_type in TYPES {
+            assert_eq!(violations(content_type, raw), Some(vec![]));
+        }
+    }
+
+    #[test]
+    fn what_was_refused_before_single_reports_were_read_stays_refused() {
+        let nested = format!(r#"{{"type":"csp-violation","body":{}1{}}}"#, r#"{"a":"#.repeat(500), "}".repeat(500));
+        for content_type in TYPES {
+            for raw in [
+                "",
+                "nope",
+                "null",
+                "7",
+                "{}",
+                r#"{"type":"csp-violation"}"#,
+                r#"{"type":"csp-violation","body":null}"#,
+                r#"{"type":"csp-violation","body":"img-src"}"#,
+                r#"{"type":"csp-violation","body":[]}"#,
+                r#"{"type":"csp-violation","body":{"effectiveDirective":"img-src""#,
+                nested.as_str(),
+            ] {
+                assert_eq!(violations(content_type, raw), None, "{content_type} {raw}");
+            }
+        }
+        let list = format!("[{}]", FROM_SAFARI[0].0);
+        assert_eq!(violations("application/csp-report", &list), None);
+        assert_eq!(violations("application/json", &list), None);
+        let older = r#"{"csp-report":{"effective-directive":"img-src","blocked-uri":"inline"}}"#;
+        assert_eq!(violations("application/reports+json", older), None);
+    }
+
+    #[test]
+    fn a_list_of_thousands_is_cut() {
+        let list = format!("[{}]", vec![FROM_SAFARI[0].0; 3000].join(","));
+        assert_eq!(violations("application/reports+json", &list).unwrap().len(), MAX_REPORTS);
+    }
+
+    #[test]
+    fn the_older_form_wins_when_a_report_carries_both() {
+        let raw = r#"{"type":"csp-violation","body":{"effectiveDirective":"img-src"},"csp-report":{"effective-directive":"font-src"}}"#;
+        assert_eq!(violations("application/csp-report", raw).unwrap()[0].directive, "font-src");
+        assert_eq!(violations("application/reports+json", raw), None);
     }
 }
