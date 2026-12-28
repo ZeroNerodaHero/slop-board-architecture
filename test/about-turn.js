@@ -625,7 +625,8 @@ const steady = async (at) => {
   const { page } = at;
   await at.turn();
   await at.settled();
-  await at.opened('hhhhhhhhhh1');
+  await at.hit('#about-editor [data-block="hhhhhhhhhh1"] > [role=button]');
+  await page.locator('#about-modal-block').waitFor();
   const look = async (height) => {
     await page.setViewportSize({ width: 390, height });
     await wait(60);
