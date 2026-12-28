@@ -1501,6 +1501,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
   const draftItem = draft === null ? undefined : byName.get(draft.from);
+  if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
   const textReorder = useReorder({
     keys: textNames,
