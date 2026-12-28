@@ -42,8 +42,13 @@ store.sub(profileAvatarAtom, () => {
   if (avatar !== undefined && store.get(profileForAtom) === store.get(myNameAtom)) tellWho({ avatar });
 });
 
-const loadedBioAtom = atom('');
-export const profileBioDirtyAtom = atom((get) => get(profileBioAtom).trim() !== get(loadedBioAtom));
+const NO_BIO = { bio: '', sent: '' };
+const loadedBioAtom = atom(NO_BIO);
+export const profileBioDirtyAtom = atom((get) => {
+  const words = get(profileBioAtom).trim();
+  const { bio, sent } = get(loadedBioAtom);
+  return words !== bio && words !== sent;
+});
 let generation = 0;
 let saves = 0;
 
@@ -56,6 +61,7 @@ interface BioTurn {
 let bioTurn: BioTurn | null = null;
 let bioRefused: string | null = null;
 let bioUnsure = false;
+let bioInHand = false;
 let bioShown = '';
 let bioTold: { why: string; words: string } | null = null;
 
@@ -82,14 +88,14 @@ function showProfileOf(name: string) {
   store.set(profileAvatarAtom, undefined);
   store.set(profileCustomAvatarAtom, null);
   store.set(profileForAtom, name);
-  store.set(loadedBioAtom, '');
+  store.set(loadedBioAtom, NO_BIO);
 }
 
 export async function loadMyProfile(): Promise<void> {
   const name = store.get(myNameAtom);
   const mine = ++generation;
   if (store.get(profileForAtom) !== name) {
-    if (store.get(profileBioAtom).trim() === store.get(loadedBioAtom)) store.set(profileBioAtom, '');
+    if (!store.get(profileBioDirtyAtom)) store.set(profileBioAtom, '');
     showProfileOf(name);
   }
   if (!isValidName(name)) return;
@@ -100,9 +106,11 @@ export async function loadMyProfile(): Promise<void> {
     const p = await api.user(name, quietly(again));
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
-    const firstFill = !store.get(loadedBioAtom) && !store.get(profileBioAtom);
-    store.set(loadedBioAtom, p.bio ?? '');
-    if (firstFill) store.set(profileBioAtom, store.get(loadedBioAtom));
+    const had = store.get(loadedBioAtom).bio;
+    const bio = p.bio ?? '';
+    const firstFill = !had && !store.get(profileBioAtom);
+    if (bio !== had) store.set(loadedBioAtom, { bio, sent: bio });
+    if (firstFill) store.set(profileBioAtom, bio);
     store.set(profileAvatarAtom, p.avatar ?? null);
     if (p.avatar != null) store.set(profileCustomAvatarAtom, p.avatar);
     if (!store.get(canEditProfileAtom)) return;
@@ -158,6 +166,19 @@ export function openMyBio() {
 
 const bioIsKept = () => !bioUnsure && !store.get(profileBioDirtyAtom);
 
+function showSavedBio() {
+  if (!bioInHand && bioIsKept()) store.set(profileBioAtom, store.get(loadedBioAtom).bio);
+}
+
+export function holdMyBio() {
+  bioInHand = true;
+}
+
+export function letGoOfMyBio() {
+  bioInHand = false;
+  showSavedBio();
+}
+
 export const myBioWaits = (): boolean => bioTurn !== null || bioRefused === bioWords();
 
 export function keepMyBio(left: boolean) {
@@ -193,18 +214,14 @@ async function sendMyBio(turn: BioTurn): Promise<void> {
   while (bioTurn === turn) {
     turn.again = false;
     const name = store.get(myNameAtom);
-    const typed = store.get(profileBioAtom);
-    const words = typed.trim();
+    const words = bioWords();
     let why = '';
     try {
-      const saved = await api.saveBio(name, words, BIO_WAIT_MS);
+      const { bio } = await api.saveBio(name, words, BIO_WAIT_MS);
       saves += 1;
       if (same()) bioUnsure = false;
-      patchMyCard(name, { bio: saved.bio });
-      if (same() && store.get(profileForAtom) === name) {
-        store.set(loadedBioAtom, saved.bio);
-        if (store.get(profileBioAtom) === typed) store.set(profileBioAtom, saved.bio);
-      }
+      patchMyCard(name, { bio });
+      if (same() && store.get(profileForAtom) === name) store.set(loadedBioAtom, { bio, sent: words });
     } catch (err) {
       why = `not saved: ${messageOf(lateAnswer(err))}`;
       if (same() && !(err instanceof ApiError)) bioUnsure = true;
@@ -216,6 +233,7 @@ async function sendMyBio(turn: BioTurn): Promise<void> {
     bioRefused = why ? words : null;
     if (why && !bioIsKept()) bioIsRefused(why, words, turn.left && !next);
     else bioIsSaved();
+    showSavedBio();
   }
 }
 

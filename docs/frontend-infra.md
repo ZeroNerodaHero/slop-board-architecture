@@ -299,6 +299,10 @@ field holds, if that differs, so an older save never lands on a newer one, here 
 answer is given up after 20 seconds, so it does not hold the newest words back. The words last refused are kept: they are not sent again until they
 change, settings is opened again, or the person leaves with words the closed notice was not about (`keepMyBio`,
 `closeBioNotice`). After a lost answer the server may hold those words, so typing the old ones back writes them again.
+The server trims a status and makes one space of several. That answer never goes into the field while the cursor is in it
+(`holdMyBio`, `letGoOfMyBio`): `one `, a pause and `day` stay `one day`. The words last sent count as saved as well as the ones
+the server made of them, so a space alone starts no second save and no notice. The field shows what is saved once it is left;
+another tab or window is not leaving.
 
 ## `atoms/profile-popup-atoms.ts`
 

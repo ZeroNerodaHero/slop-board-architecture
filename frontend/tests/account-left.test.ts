@@ -286,6 +286,82 @@ test('words the server tidies up are sent once', () =>
     assert.deepEqual([sent, status(), profile.myBioWaits()], [['one  two'], 'one two', false])
   }))
 
+test('the bio in hand keeps the spaces its save takes away, and shows what is saved once it is left', () =>
+  bioServer({ one: true, 'one  day': true, day: true }, async ({ sent, answer }) => {
+    profile.holdMyBio()
+    const seen: string[][] = []
+    for (const [typed, saves] of [
+      ['one ', true],
+      ['one  ', false],
+      ['one  day', true],
+      ['one  day ', false],
+      [' day', true],
+      ['  day', false]
+    ] as const) {
+      profile.typeMyBio(typed)
+      profile.keepMyBio(false)
+      await settle()
+      if (saves) await answer('oldest')
+      seen.push([typed, status()])
+      profile.keepMyBio(false)
+      await settle()
+      assert.deepEqual([store.get(profile.profileBioDirtyAtom), profile.myBioWaits(), notice()], [false, false, ''], typed)
+    }
+    assert.deepEqual(seen.map(([, now]) => now), seen.map(([typed]) => typed))
+    profile.letGoOfMyBio()
+    profile.keepMyBio(true)
+    await settle()
+    assert.deepEqual([status(), sent, notice()], ['day', ['one', 'one  day', 'day'], ''])
+  }))
+
+test('letters typed while the save of a word and a space is out stay behind the space', () =>
+  bioServer({ one: true, 'one day': true }, async ({ sent, kept, answer }) => {
+    profile.holdMyBio()
+    profile.typeMyBio('one ')
+    profile.keepMyBio(false)
+    await settle()
+    profile.typeMyBio('one d')
+    await answer('oldest')
+    profile.typeMyBio('one day ')
+    profile.keepMyBio(false)
+    await settle()
+    profile.letGoOfMyBio()
+    profile.keepMyBio(true)
+    await answer('oldest')
+    assert.deepEqual([sent, kept(), status(), notice()], [['one', 'one day'], 'one day', 'one day', ''])
+  }))
+
+test('a bio left and taken up again before its answer comes keeps its space', () =>
+  bioServer({ one: true }, async ({ sent, answer }) => {
+    profile.holdMyBio()
+    profile.typeMyBio('one ')
+    profile.keepMyBio(false)
+    await settle()
+    profile.letGoOfMyBio()
+    profile.keepMyBio(true)
+    profile.holdMyBio()
+    await answer('oldest')
+    assert.equal(status(), 'one ')
+    profile.letGoOfMyBio()
+    assert.deepEqual([status(), sent], ['one', ['one']])
+  }))
+
+test('a refused bio keeps its space when it is left, and a space more is no news', () =>
+  bioServer({}, async ({ sent, answer }) => {
+    profile.holdMyBio()
+    profile.typeMyBio('one ')
+    profile.keepMyBio(false)
+    await answer('oldest')
+    profile.closeBioNotice()
+    profile.typeMyBio('one  ')
+    profile.keepMyBio(false)
+    await answer('oldest')
+    profile.letGoOfMyBio()
+    profile.keepMyBio(true)
+    await settle()
+    assert.deepEqual([status(), sent, notice()], ['one  ', ['one', 'one'], ''])
+  }))
+
 test('a save that hangs for one account does not hold back the next one', () =>
   bioServer({ 'typed by bob': true }, async ({ sent, answer }) => {
     profile.typeMyBio('typed by ann')

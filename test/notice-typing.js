@@ -717,6 +717,98 @@ const refusedAndClosed = async (at) => {
   same([await count(at, TOLD), await valueOf(at, BIO), `#${await focus(at)}`], [0, 'one day we go', BIO], 'the notice, the bio and the cursor while typing goes on');
   return bios;
 };
+const tidyBio = async (at, { start = '', held = false } = {}) => {
+  const { tab } = at;
+  const bios = await bioServer(at, () => true, start);
+  bios.held = held;
+  await tab.route('**/api/users/ann', async (route) => {
+    const put = route.request().method() === 'PUT';
+    if (put) bios.sent.push(route.request().postDataJSON().bio);
+    if (put && bios.held) await new Promise((done) => bios.out.push(done));
+    if (put) bios.kept = bios.sent.at(-1).trim().split(/\s+/).join(' ');
+    return json(route, { name: 'ann', bio: bios.kept, verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
+  });
+  if (start) await at.reload();
+  if (start) await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  await at.press(BIO);
+  return bios;
+};
+const spaceStays = ({ start, caret, first, then, field, kept, sent }) => async (at) => {
+  const { tab, phone } = at;
+  const bios = await tidyBio(at, { start });
+  if (start) await until(async () => (await valueOf(at, BIO)) === start, 'the saved bio is in the field');
+  if (caret !== undefined) await tab.locator(BIO).evaluate((el, to) => el.setSelectionRange(to, to), caret);
+  await tab.keyboard.type(first, DELAY);
+  await wait(1700);
+  const early = await valueOf(at, BIO);
+  await tab.keyboard.type(then, DELAY);
+  await until(() => bios.kept === kept, `the whole bio is saved: ${bios.kept}`);
+  await wait(1200);
+  await at.shot(tab, 'typed');
+  same([await valueOf(at, BIO), `#${await focus(at)}`, bios.sent], [field, BIO, sent], `the field, the cursor and the saves (after the pause: ${JSON.stringify(early)})`);
+  await tab.locator(BIO).evaluate((el) => el.blur());
+  await wait(1200);
+  same(await valueOf(at, BIO), kept, 'the field once it is left');
+  await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
+  await wait(900);
+  same([(await cardOf(at)).trim(), bios.sent.length, await count(at, TOLD)], [kept, sent.length, 0], 'the card, the saves and the notice once settings is closed');
+};
+const spaceLate = async (at) => {
+  const { tab } = at;
+  const bios = await tidyBio(at, { held: true });
+  await tab.keyboard.type('one ', DELAY);
+  await until(() => bios.out.length === 1, 'the save is out');
+  await tab.keyboard.type('d', DELAY);
+  bios.held = false;
+  bios.out.shift()();
+  await tab.keyboard.type('ay', DELAY);
+  await until(() => bios.kept === 'one day', 'the whole bio is saved');
+  await wait(500);
+  same([await valueOf(at, BIO), bios.sent], ['one day', ['one', 'one day']], 'the field and the saves');
+};
+const spaceClosed = async (at) => {
+  const { tab, phone } = at;
+  const bios = await tidyBio(at);
+  await tab.keyboard.type('one ', DELAY);
+  await until(() => bios.kept === 'one', 'the word is saved');
+  await wait(500);
+  await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
+  await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
+  await wait(900);
+  same([(await cardOf(at)).trim(), bios.sent, await count(at, TOLD)], ['one', ['one'], 0], 'the card, the saves and the notice');
+};
+const spaceElsewhere = async (at) => {
+  const { tab } = at;
+  const bios = await tidyBio(at);
+  const windowGets = (type) => tab.locator(BIO).evaluate((el, what) => el.dispatchEvent(new FocusEvent(what, { bubbles: true })), type);
+  await tab.keyboard.type('one ', DELAY);
+  await until(() => bios.kept === 'one', 'the word is saved');
+  await wait(500);
+  await windowGets('focusout');
+  await wait(500);
+  await windowGets('focusin');
+  await tab.keyboard.type('day', DELAY);
+  await until(() => bios.kept === 'one day', `the whole bio is saved: ${bios.kept}`);
+  same([await valueOf(at, BIO), bios.sent], ['one day', ['one', 'one day']], 'the field and the saves');
+};
+const spaceComposed = async (at) => {
+  const { tab, context } = at;
+  const bios = await tidyBio(at);
+  await tab.keyboard.type('one ', DELAY);
+  await until(() => bios.kept === 'one', 'the word is saved');
+  await wait(700);
+  const cdp = await context.newCDPSession(tab);
+  for (const text of ['に', 'にほ', 'にほんご']) {
+    await cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+    await wait(500);
+  }
+  await cdp.send('Input.insertText', { text: '日本語' });
+  await until(() => bios.kept === 'one 日本語', 'the composed word is saved');
+  await wait(300);
+  same(await valueOf(at, BIO), 'one 日本語', 'the field');
+};
 const leavesSettings = async ({ tab, phone }) => {
   await (phone ? tab.goBack() : tab.keyboard.press('Escape'));
   await tab.locator(BIO).waitFor({ state: 'detached', timeout: 3000 });
@@ -1217,6 +1309,14 @@ const CASES = {
   'settings closed while a save of the bio is out, the newest words are saved': leavesMidSave(() => true),
   'settings closed while a save of the bio is out, the newest words are refused': leavesMidSave((bio) => bio === 'one day'),
   'computer only: the bio sent by enter is refused, the notice takes the focus': enterRefused,
+  'the bio, a word and a space, a pause, a word': spaceStays({ first: 'one ', then: 'day', field: 'one day', kept: 'one day', sent: ['one', 'one day'] }),
+  'the bio, a word and two spaces, a pause, a word': spaceStays({ first: 'one  ', then: 'day', field: 'one  day', kept: 'one day', sent: ['one', 'one  day'] }),
+  'the bio, a space and a word, a pause, a word': spaceStays({ first: ' one', then: ' day', field: ' one day', kept: 'one day', sent: ['one', 'one day'] }),
+  'the bio, a second space in the middle, a pause, a letter': spaceStays({ start: 'one day', caret: 4, first: ' ', then: 'x', field: 'one  xday', kept: 'one xday', sent: ['one  day', 'one  xday'] }),
+  'the bio, a word and a space, a slow answer while the next word is typed': spaceLate,
+  'the bio, a word and a space, a pause, settings closed: nothing is sent or told': spaceClosed,
+  'the bio, a word and a space, another window for a moment, a word': spaceElsewhere,
+  'the bio, a word and a space, a pause, a composed word': spaceComposed,
   'the notice of the bio was closed, typing goes on and the bio is left: told once more': toldAtBlur,
   'the notice of the bio was closed, typing goes on and settings is closed: told once more': toldAtClose,
   'computer only: links refused and saved by the keys while the notice stands, it goes': savedLinks,

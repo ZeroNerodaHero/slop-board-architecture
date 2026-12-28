@@ -31,8 +31,10 @@ import { type PresenceChoice, presenceChoiceAtom, presenceChoiceNoteAtom, setPre
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
   canEditProfileAtom,
+  holdMyBio,
   identityChanged,
   keepMyBio,
+  letGoOfMyBio,
   loadMyProfile,
   myAvatarVersionAtom,
   myBioWaits,
@@ -350,12 +352,14 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   function flush(left: boolean) {
     window.clearTimeout(timer.current);
     timer.current = undefined;
+    if (left && document.activeElement !== area.current) letGoOfMyBio();
     keepMyBio(left);
   }
 
   useEffect(() => {
     openMyBio();
     return () => {
+      letGoOfMyBio();
       if ((timer.current !== undefined || myBioWaits()) && store.get(profileForAtom) === store.get(myNameAtom)) flush(true);
     };
   }, []);
@@ -375,6 +379,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           rows={1}
           value={bio}
           onChange={(e) => change(e.target.value)}
+          onFocus={holdMyBio}
           onBlur={() => flush(true)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
