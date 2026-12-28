@@ -730,11 +730,17 @@ pub(crate) async fn key_history(State(s): State<AppState>, Me(me): Me, Path(kid)
     .fetch_optional(&s.db)
     .await?;
     let Some((user_id, name, kid, x25519, ed25519, binding_sig, created_ms, retired_at)) = row else { return Err(not_found()) };
-    if !may_see(&s.db, me.id, user_id).await? {
+    let near = may_see(&s.db, me.id, user_id).await?;
+    let admin = s.admins.iter().any(|a| a.id == me.id);
+    if !near && !crate::shield_groups::needed_to_open(&s.db, me.id, admin, user_id, &kid).await? {
         return Err(not_found());
     }
     let mut body = KeyRow::from((user_id, name, kid, x25519, ed25519, binding_sig, created_ms)).json();
-    body["retired_at"] = json!(retired_at);
+    if near {
+        body["retired_at"] = json!(retired_at);
+    } else if let Some(body) = body.as_object_mut() {
+        body.remove("name");
+    }
     Ok(no_store(body))
 }
 
