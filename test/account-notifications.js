@@ -2103,6 +2103,7 @@ const CASES = {
     await shows(page, 'account', 'turned with the side panel open');
     await page.locator('#settings').tap();
     await page.locator('#tab-profile').tap();
+    await wait(550);
     await page.locator('#profile-your-page').tap();
     await shows(page, '', 'after the link to your own page');
     same(await page.evaluate(() => [location.pathname, document.querySelector('#page').inert]), ['/profile/ann', false], 'the page after the link');
