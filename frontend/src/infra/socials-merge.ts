@@ -2,6 +2,7 @@ import { hostOf, type SocialLink, type Socials, socialsKey } from '@/infra/socia
 
 export interface LinkRow extends SocialLink {
   row: number;
+  guess?: true;
 }
 export interface SocialsRows extends Socials {
   links: LinkRow[];
@@ -64,7 +65,7 @@ export interface Unsure {
   before: Socials;
 }
 
-export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure, mine: Socials, now: Socials): SocialsRows {
+function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure, mine: Socials, now: Socials): SocialsRows {
   const lost = (part: 'layout' | 'size') => mine[part] === words[part] && now[part] !== words[part];
   const look = { layout: (lost('layout') ? ground : words).layout, size: (lost('size') ? ground : words).size };
   if (linksLanded(sent, before, now)) return { ...look, links: words.links };
@@ -92,11 +93,19 @@ export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure
   }
   for (const link of ground.links) if (claim(link)) refused = true;
   for (const fits of [sameUrl, alike]) for (const link of ground.links) claim(link, fits);
-  for (const link of typed) if (!refused && claim(link, sameUrl)) was.set(link.row, link);
+  for (const link of typed) if (!refused && claim(link, sameUrl)) was.set(link.row, { ...link, guess: true });
   const sentRows = words.links.map((link) => link.row).filter((row) => was.has(row));
   const old = ground.links.map((link) => link.row);
   const order = sameOrder(words, now) && !sameOrder(ground, now) ? weave(sentRows, old) : weave(old, sentRows);
   return { ...look, links: order.map((row) => was.get(row)!) };
+}
+
+export function groundNow(ground: SocialsRows, unsure: Unsure, mine: SocialsRows, now: Socials): SocialsRows {
+  const next = hasLanded(unsure.sent, unsure.before, now) ? unsure.words : groundAfter(ground, unsure, mine, now);
+  const guessed = new Set([...ground.links, ...next.links].filter((link) => link.guess).map((link) => link.row));
+  const stands = (link: LinkRow) => mine.links.some((one) => one.row === link.row && sameUrl(one, link)) && now.links.some((one) => sameUrl(one, link));
+  const links = next.links.map((link): LinkRow => (guessed.has(link.row) ? { ...link, guess: true } : link));
+  return { ...next, links: links.filter((link) => !link.guess || stands(link)) };
 }
 
 export function mergeSocials(base: SocialsRows, mine: SocialsRows, newest: Socials): Socials {
