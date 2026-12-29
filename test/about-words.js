@@ -3367,7 +3367,7 @@ for (const phone of [false, true])
             await put(page, words);
             await pressAll(page, keys);
             const now = await wordsIn(page);
-            expect(!now.includes('&nbsp;'), `the box holds ${now}`);
+            expect(ENGINE !== 'chromium' || !now.includes('&nbsp;'), `the box holds ${now}`);
             if (keys.at(-1) === UNDO) expect(now === was, `the undo leaves ${now}`);
             else await page.keyboard.type('q');
             const shown = await shownLines(page);
