@@ -59,13 +59,15 @@ let asking = 0;
 let saves = 0;
 
 let reading = false;
-export function readAgain() {
-  if (reading) return;
+let nextRead = Promise.resolve();
+export function readAgain(): Promise<void> {
+  if (reading) return nextRead;
   reading = true;
-  queueMicrotask(() => {
+  nextRead = Promise.resolve().then(() => {
     reading = false;
-    void loadMyProfile();
+    return loadMyProfile();
   });
+  return nextRead;
 }
 
 const newBio = () => newestOf<string>(String, readAgain);
@@ -179,7 +181,7 @@ export async function loadMyProfile(): Promise<void> {
     const now = await api.avatarInUse(name, again);
     if (mine !== generation) return;
     if (saved !== saves) return loadMyProfile();
-    hearInUse({ avatar: now.avatar });
+    hearInUse({ avatar: now.avatar, rev: now.rev });
     if (mine !== generation) return;
     store.set(profileCustomAvatarAtom, now.custom_avatar);
     profileAgain.stop();
@@ -216,14 +218,14 @@ onOwnReads((name, _what, early) => {
   if (store.get(meAtom) !== name) return null;
   const [bios, avatars] = [ownBio, ownAvatar];
   const [hearBio, hearAvatar] = [bios.ask(early), avatars.ask(early)];
-  return ({ bio, avatar }) => {
+  return ({ bio, avatar, rev }) => {
     if (bios !== ownBio || store.get(meAtom) !== name) return;
     if (bio !== undefined) {
-      if (hearBio(bio) && store.get(profileForAtom) === name) bioArrives(bio);
+      if (hearBio(bio, rev) && store.get(profileForAtom) === name) bioArrives(bio);
       patchMyCard(name, { bio: bios.now() });
     }
     if (avatar !== undefined) {
-      hearAvatar(avatar);
+      hearAvatar(avatar, rev);
       showAvatar(name, avatars.now() ?? null);
     }
   };
@@ -366,9 +368,9 @@ async function sendMyBio(turn: BioTurn): Promise<void> {
     let why = '';
     const out = ownBio.send();
     try {
-      const { bio } = await api.saveBio(name, words, BIO_WAIT_MS);
+      const { bio, rev } = await api.saveBio(name, words, BIO_WAIT_MS);
       saves += 1;
-      const newest = out.landed(bio) ? bio : (ownBio.now() ?? bio);
+      const newest = out.landed(bio, rev) ? bio : (ownBio.now() ?? bio);
       patchMyCard(name, { bio: newest });
       if (same()) {
         bioLost.clear();
@@ -410,7 +412,7 @@ export async function saveMyAvatar(picture: Blob, onProgress?: (sent: number) =>
   const out = ownAvatar.send();
   const saved = await api.saveAvatar(name, picture, onProgress);
   saves += 1;
-  if (!out.landed(saved.avatar)) return;
+  if (!out.landed(saved.avatar, saved.rev)) return;
   if (same()) {
     store.set(profileAvatarAtom, saved.avatar);
     store.set(profileCustomAvatarAtom, saved.avatar);
@@ -430,7 +432,7 @@ export async function pickMyAvatar(pick: AvatarPick): Promise<boolean> {
     const now = await api.useAvatar(name, pick);
     saves += 1;
     if (same()) turn.saved();
-    if (!out.landed(now.avatar)) return true;
+    if (!out.landed(now.avatar, now.rev)) return true;
     if (same()) {
       store.set(profileAvatarAtom, now.avatar);
       store.set(profileCustomAvatarAtom, now.custom_avatar);

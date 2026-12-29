@@ -297,6 +297,7 @@ export interface AboutPage {
   pcols?: number;
   avatar: number | null;
   socials: Socials;
+  rev?: number;
   followers?: number;
   joined?: string | null;
   changed?: boolean;

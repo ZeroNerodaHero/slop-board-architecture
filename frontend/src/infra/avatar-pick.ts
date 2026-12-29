@@ -6,6 +6,7 @@ export interface AvatarInUse {
   avatar: number | null;
   custom_avatar: number | null;
   avatar_generated: boolean;
+  rev?: number;
 }
 
 export type AvatarSave = { kind: 'none' } | { kind: 'upload'; picture: Blob } | { kind: 'use'; pick: AvatarPick };

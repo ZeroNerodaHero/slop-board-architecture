@@ -23,10 +23,15 @@ export const groundOf = (rows: SocialsRows): Ground => grounds.get(rows) ?? { no
 const turns = new Map<string, Promise<unknown>>();
 let newest = 0;
 
+let logins = 0;
 const heard = new Map<string, Newest<Socials>>();
+const heardIn = new WeakMap<Newest<Socials>, number>();
 
 function linksOf(name: string): Newest<Socials> {
-  const links: Newest<Socials> = heard.get(name) ?? newestOf(socialsKey, () => heard.get(store.get(meAtom) ?? '') === links && readAgain());
+  const had = heard.get(name);
+  if (had && (store.get(meAtom) !== name || heardIn.get(had) === logins)) return had;
+  const links: Newest<Socials> = newestOf(socialsKey, () => heard.get(store.get(meAtom) ?? '') === links && readAgain());
+  heardIn.set(links, logins);
   heard.set(name, links);
   return links;
 }
@@ -42,16 +47,16 @@ function showSocials(name: string) {
 
 async function newestSocials(nameNow: () => string, same: () => boolean): Promise<Socials> {
   const name = nameNow();
-  const hear = linksOf(name).ask();
+  const known = linksOf(name);
+  const hear = known.ask();
   try {
-    const { socials } = await api.newestUser(name);
+    const { socials, rev } = await api.newestUser(name);
     if (!socials) throw new Error('could not load your links');
     const links = cleanSocials(socials);
-    if (same()) {
-      hear(links);
-      showSocials(name);
-    }
-    return links;
+    if (!same()) return links;
+    hear(links, rev);
+    showSocials(name);
+    return known.orNewer(links, rev);
   } catch (err) {
     if (same() && nameNow() !== name) return newestSocials(nameNow, same);
     throw err;
@@ -74,9 +79,12 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
     let kept = now;
     if (!landed || socialsKey(merged) !== socialsKey(now)) {
       ground.unsure = { words: doc, sent: merged, before: now };
-      const out = linksOf(nameNow()).send();
-      kept = cleanSocials((await api.saveSocials(nameNow(), merged)).socials);
-      out.landed(kept);
+      const links = linksOf(nameNow());
+      const out = links.send();
+      const saved = await api.saveSocials(nameNow(), merged);
+      kept = cleanSocials(saved.socials);
+      out.landed(kept, saved.rev);
+      if (store.get(meAtom) === nameNow() && heard.get(nameNow()) !== links) void readAgain();
     }
     ground.now = doc;
     ground.unsure = null;
@@ -100,9 +108,9 @@ onOwnReads((name, what, early) => {
   if (store.get(meAtom) !== name && !(what === 'page' && heard.has(name))) return null;
   const links = linksOf(name);
   const hear = links.ask(early);
-  return ({ socials }) => {
+  return ({ socials, rev }) => {
     if (!socials) return;
-    hear(cleanSocials(socials));
+    hear(cleanSocials(socials), store.get(meAtom) === name ? rev : undefined);
     if (heard.get(name) === links) showSocials(name);
   };
 });
@@ -120,5 +128,6 @@ onOwnRename((was, now) => {
 
 onAccountLeft(() => {
   newest += 1;
+  logins += 1;
   store.set(sendingSocialsAtom, null);
 });
