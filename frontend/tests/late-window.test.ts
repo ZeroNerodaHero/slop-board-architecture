@@ -39,7 +39,7 @@ const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
 const servers = await import('../src/infra/atoms/groups-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
-const { askMod } = await import('../src/shared-components/GroupMod.tsx')
+const { askMod, openMemberInfo } = await import('../src/shared-components/GroupMod.tsx')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 let notice: { group?: string; lead?: string; close?: () => void } = {}
@@ -253,6 +253,7 @@ stage.answer = (path) => {
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
+  if (/\/members\/\w+\/messages$/.test(path)) return says(200, { lines: [], next: null })
   return says(200, path.endsWith('/join-requests') ? [] : {})
 }
 const arrive = async (from: object | string) => {
@@ -2532,16 +2533,129 @@ test('role: a save that waited sends only what the press before it did not store
   assert.equal(propsAt('role-cooldown-30')['aria-pressed'], true)
 })
 
-test('a ban from the chat is not given up after 20 seconds', async () => {
-  await arrive('/groups/slop')
-  flushSync(() => askMod({ kind: 'ban', name: 'pal1' }))
+const LINE = { id: '1700000000000-0', channel: 'general' }
+const FROM_CHAT = [
+  ['kick', /^POST .*\/kick$/, 'not kicked', 'pal1 not kicked'],
+  ['ban', /^POST .*\/ban$/, 'not banned', 'pal1 not banned'],
+  ['timeout', /^POST .*\/timeout$/, 'not saved', 'timeout of pal1 not saved'],
+  ['mute', /^POST .*\/voice-mute$/, 'not muted', 'pal1 not muted'],
+  ['disconnect', /^POST .*\/voice-disconnect$/, 'not disconnected', 'pal1 not disconnected'],
+  ['delete', /^DELETE .*\/messages\/[\d-]+$/, 'not deleted', 'message not deleted']
+] as const
+const sentTo = (ask: RegExp) => said.filter((one) => ask.test(one)).length
+
+for (const [kind, ask, words, lead] of FROM_CHAT) {
+  const pressed = async () => {
+    Object.assign(room, { voice: { talk: [{ name: 'pal1', uid: 'u1', since: 1 }] } })
+    await arrive('/groups/slop')
+    slow = ask
+    await again()
+  }
+  const again = async () => {
+    flushSync(() => askMod({ kind, name: 'pal1', ...(kind === 'delete' && { line: LINE }) }))
+    await settle()
+    say(`mod-${kind}`)
+    await settle()
+  }
+
+  test(`${kind} from the chat: given up after 20 seconds and told on the page of the group`, async () => {
+    await pressed()
+    await pass(19_000)
+    assert.deepEqual([waits.length, stage.shown], [1, []])
+    await pass(2_000)
+    assert.deepEqual([sentTo(ask), stage.shown], [1, [`group-action-error: ${words}: no answer`]])
+  })
+
+  test(`${kind} from the chat: pressed again before the answer it is sent once and told once`, async () => {
+    await pressed()
+    await again()
+    assert.equal(sentTo(ask), 1)
+    await givesUp(ask)
+    assert.deepEqual(stage.shown, [`group-action-error: ${words}: no answer`])
+  })
+
+  test(`${kind} from the chat: a refusal stays until it is closed`, async () => {
+    await pressed()
+    await fails()
+    await pass(10_000)
+    assert.deepEqual(stage.shown, [`group-action-error: ${words}: broke`])
+    flushSync(() => notice.close!())
+    await settle()
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${kind} from the chat: done says nothing`, async () => {
+    await pressed()
+    await land()
+    assert.deepEqual([sentTo(ask), stage.shown], [1, []])
+  })
+
+  test(`${kind} from the chat: no answer after the group is left is told by name, and never to the next account`, async () => {
+    for (const next of ['ann', 'eve']) {
+      store.set(auth.meAtom, 'ann')
+      await pressed()
+      await move('/home')
+      store.set(auth.meAtom, next)
+      await givesUp(ask)
+      assert.deepEqual(stage.shown, next === 'ann' ? [`group-action-error: ${words}: no answer`] : [])
+      if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', lead])
+      leave()
+    }
+  })
+}
+
+test('a kick from the chat and one from settings are one press', async () => {
+  Object.assign(room, { roster: [{ name: 'pal1', owner: false, avatar: null, joined: 1, roles: [], timeout: null }] })
+  await manage('/groups/slop', 'members')
+  slow = /^POST .*\/kick$/
+  await pressWith('aria-label', 'kick pal1')
+  await shut()
+  flushSync(() => askMod({ kind: 'kick', name: 'pal1' }))
   await settle()
-  slow = /\/ban$/
-  say('mod-ban')
-  await pass(25_000)
-  assert.deepEqual([waits.length, stage.shown], [1, []])
-  await land()
-  assert.deepEqual([fieldSaves, stage.shown], [['ban: pal1'], []])
+  say('mod-kick')
+  await settle()
+  assert.equal(sentTo(/\/kick$/), 1)
+  await givesUp(slow)
+  assert.deepEqual(stage.shown, ['group-action-error: not kicked: no answer'])
+})
+
+for (const [then, shown] of [
+  ['open', 'member-info-roles-error: not saved: no answer'],
+  ['closed', 'group-action-error: not saved: no answer']
+] as const)
+  test(`a role from the window of a person: no answer is told, the window ${then}`, async () => {
+    const pal = { name: 'pal1', owner: false, avatar: null, joined: 1, roles: [{ id: 'red', name: 'red', color: '#5865f2' }], timeout: null }
+    Object.assign(room, { roster: [pal], holders: { red: ['pal1'] } })
+    await arrive('/groups/slop')
+    flushSync(() => openMemberInfo('pal1'))
+    await settle()
+    slow = /^DELETE .*\/roles\/red\/members\/pal1$/
+    await pressWith('aria-label', 'take red from pal1')
+    if (then === 'closed') await shutOne('member-info')
+    await givesUp(slow)
+    assert.deepEqual(stage.shown, [shown])
+  })
+
+test('a channel added from the room is given up after 20 seconds, in its window or on the page you are on', async () => {
+  for (const [then, shown] of [
+    [async () => undefined, 'channel-make-status: not added: no answer'],
+    [() => shutOne(SHUT.channel), 'group-action-error: not added: no answer'],
+    [async () => {
+      await shutOne(SHUT.channel)
+      await move('/home')
+    }, 'group-action-error: not added: no answer']
+  ] as const) {
+    await addLate()
+    await then()
+    await pass(19_000)
+    assert.deepEqual(stage.shown, [])
+    await pass(2_000)
+    assert.deepEqual([stage.shown, sentTo(/^POST .*\/channels$/)], [[shown], 1])
+    waits = []
+    slow = null
+    said.length = 0
+    leave()
+  }
 })
 
 test('a channel saved from the room is not given up after 20 seconds', async () => {

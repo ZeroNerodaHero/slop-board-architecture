@@ -1,7 +1,9 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, messageOf, type Page, type RoleBody, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom } from '@/infra/atoms/auth-atoms';
+import { NO_SUCH_LINE, serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
+import { voiceSeatOf } from '@/infra/mod-powers';
 import { looked, press } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -27,11 +29,11 @@ async function shown<T>(server: string, look: Promise<T | null>): Promise<T | nu
 }
 
 const inRoom =
-  <T>(server: string, find: Found<T>) =>
+  <T>(server: string, find: Found<T>, read = find) =>
   async (): Promise<T | null> => {
     const here = roomHere(server);
     const seen = here && find(here);
-    return seen ?? shown(server, looked(() => api.group(server, 1)).then(find));
+    return seen ?? shown(server, looked(() => api.group(server, 1)).then(read));
   };
 
 const whether = (server: string, is: (room: GroupRoom) => boolean) => inRoom(server, (room) => (is(room) ? DONE : null));
@@ -92,6 +94,8 @@ const inOrder = (order: readonly string[], channels: readonly Channel[]): boolea
   return names.filter((name) => wanted.includes(name)).every((name, i) => name === wanted[i]);
 };
 
+const timeoutOf = (server: string, name: string): number | null => roomHere(server)?.roster?.find(named(name))?.timeout ?? null;
+
 export const presses = {
   setPublic: (server: string, isPublic: boolean) =>
     press<object>({ at: [server, 'public'], wants: isPublic, send: () => api.setGroupPublic(server, isPublic), look: whether(server, (room) => room.public === isPublic) }),
@@ -115,12 +119,12 @@ export const presses = {
           }
         )
     }),
-  createChannel: (server: string, name: string, kind: ChannelKind) =>
+  createChannel: (server: string, name: string, kind: ChannelKind, about = '') =>
     press<Channel>({
       at: [server, 'new channel', name],
-      wants: kind,
+      wants: [kind, about],
       doing: 'added',
-      send: () => api.createChannel(server, name, '', kind),
+      send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
   setChannelOrder: (server: string, order: string[]) =>
@@ -155,12 +159,12 @@ export const presses = {
       send: () => (holds ? api.giveRole(server, id, name) : api.takeRole(server, id, name)),
       look: whether(server, (room) => !!room.holders && !!room.holders[id]?.includes(name) === holds)
     }),
-  timeout: (server: string, name: string, seconds: number, { reason, was = null, add = seconds }: { reason?: string; was?: number | null; add?: number } = {}) => {
+  timeout: (server: string, name: string, seconds: number, { reason = '', was = timeoutOf(server, name), add }: { reason?: string; was?: number | null; add?: number } = {}) => {
     const ends = Date.now() / 1000 + seconds;
     return press<object | null>({
       at: [server, 'timeout', name],
-      wants: [was, add],
-      doing: was === null ? 'saved' : 'extended',
+      wants: add === undefined ? [seconds, reason] : [was, add],
+      doing: add === undefined ? 'saved' : 'extended',
       send: () => api.timeoutMember(server, name, seconds, reason),
       look: inTimeouts(server, name, (now) => {
         if (!now || now.until === was) return false;
@@ -188,6 +192,34 @@ export const presses = {
     press<object | null>({ at: [server, 'ban', name], wants: ['ban', reason], doing: 'banned', send: () => api.banMember(server, name, reason), look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason))) }),
   unban: (server: string, name: string) =>
     press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
+  voiceMute: (server: string, name: string, muted: boolean) => {
+    const is = (room: GroupRoom) => kept(voiceSeatOf(room, name)?.muted === muted);
+    return press<object>({
+      at: [server, 'voice mute', name],
+      wants: muted,
+      doing: muted ? 'muted' : 'unmuted',
+      send: () => api.voiceMute(server, name, muted),
+      look: inRoom(server, is, (room) => (orUnknown(voiceSeatOf(room, name) !== null) ? is(room) : null))
+    });
+  },
+  voiceDisconnect: (server: string, name: string) =>
+    press<object | null>({
+      at: [server, 'voice disconnect', name],
+      doing: 'disconnected',
+      send: () => api.voiceDisconnect(server, name),
+      look: whether(server, (room) => voiceSeatOf(room, name) === null)
+    }),
+  deleteMessage: (server: string, channel: string, id: string) =>
+    press<object | null>({
+      at: [server, 'message', channel, id],
+      doing: 'deleted',
+      send: () =>
+        api.deleteGroupMessage(server, channel, id).catch((err: unknown) => {
+          if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return DONE;
+          throw err;
+        }),
+      look: () => serverChat(server).hasLine(channel, id).then((has) => kept(!has))
+    }),
   transfer: (server: string, name: string) =>
     press<object | null>({ at: [server, 'transfer'], wants: name, doing: 'transferred', send: () => api.transferOwnership(server, name), look: whether(server, (room) => !room.owner) }),
   revokeOwner: (server: string, name: string) =>

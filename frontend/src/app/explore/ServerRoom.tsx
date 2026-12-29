@@ -1274,7 +1274,7 @@ export function ServerPage({ server }: { server: string }) {
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
-        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={tellError} />
+        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={tellError} onUnsaved={tellUnsaved} />
       )}
       {editing && (
         <ChannelDialog
@@ -1284,6 +1284,7 @@ export function ServerPage({ server }: { server: string }) {
           place={channelPlace}
           onClose={() => setEditing(null)}
           onLateError={tellError}
+          onUnsaved={tellUnsaved}
         />
       )}
       {manageStays && (
@@ -1430,7 +1431,8 @@ function ChannelDialog({
   editing,
   place,
   onClose,
-  onLateError
+  onLateError,
+  onUnsaved
 }: {
   server: string;
   channels: Channel[];
@@ -1439,6 +1441,7 @@ function ChannelDialog({
   place: RefObject<SheetPlace>;
   onClose: () => void;
   onLateError: (text: string) => void;
+  onUnsaved: (next: Unsaved) => void;
 }) {
   const navigate = useNavigate();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -1506,13 +1509,13 @@ function ChannelDialog({
     setSending(true);
     setStatus('');
     try {
-      const made = await api.createChannel(server, clean, about.trim(), kind);
+      const made = await presses.createChannel(server, clean, kind, about.trim());
       if (!here.current) return;
       close();
       if (!isVoice(made)) navigate(groupPath(server, made.name));
     } catch (err) {
       if (here.current) setStatus(messageOf(err));
-      else onLateError(`not added: ${messageOf(err)}`);
+      else if (!(err instanceof Overtaken)) onUnsaved(undone('added', 'channel', err));
       setSending(false);
     }
   }

@@ -24,3 +24,11 @@ export function modPowers(room: GroupRoom | null, me: string | null | undefined,
 export function readsLog(room: GroupRoom | null): boolean {
   return !!room && (room.perms.kick || room.perms.ban);
 }
+
+export function voiceSeatOf(room: GroupRoom | null, name: string): { channel: string; muted: boolean } | null {
+  for (const [channel, people] of Object.entries(room?.voice ?? {})) {
+    const p = people.find((person) => person.name === name);
+    if (p) return { channel, muted: p.muted === true };
+  }
+  return null;
+}
