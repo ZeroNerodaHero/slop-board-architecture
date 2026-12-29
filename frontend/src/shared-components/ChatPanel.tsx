@@ -49,7 +49,7 @@ import { ReactionChips } from '@/shared-components/Reactions';
 import { SearchHit, SearchResults } from '@/shared-components/ChatSearch';
 import { ChatLatestButton, ChatPausedBar, isEndKey, FOLLOW_PX, smoothOnPhone, smoothResume, useSettledPause } from '@/shared-components/ChatPausedBar';
 import { ScrollFades } from '@/shared-components/ScrollFade';
-import { useTouchChat } from '@/infra/mobile';
+import { beforeTurn, useIsMobile, useTouchChat } from '@/infra/mobile';
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { ChatVideoPlayer } from '@/shared-components/ChatVideoPlayer';
 import { useMediaFlush, useMediaPending, useOpenMedia } from '@/shared-components/media-context';
@@ -1668,6 +1668,7 @@ export function ChatPanel({
   const resultsFor = useAtomValue(room.resultsForAtom);
   const paused = useAtomValue(room.pausedAtom);
   const pinned = useAtomValue(room.pinnedAtom);
+  const frame = useIsMobile() ? 'phone' : 'computer';
   const touch = useTouchChat();
   const linesGap = useCallback(() => {
     const el = linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]');
@@ -1743,8 +1744,10 @@ export function ChatPanel({
   const landed = useAtomValue(roomNameAtom) === name;
   useEffect(() => (landed && !store.get(room.waitingAtom) ? chatShown(name, () => linesRef.current) : undefined), [landed, name, room, channel, waiting]);
 
-  const { cancel } = recorder;
+  const { cancel, stop } = recorder;
   useEffect(() => store.sub(accountAtom, cancel), [cancel]);
+  const asking = recorder.phase === 'asking';
+  useLayoutEffect(() => beforeTurn(asking ? cancel : stop), [asking, cancel, stop]);
 
   function sendVoice(clip: RecordedClip) {
     if (store.get(accountAtom) !== account || store.get(room.channelAtom) !== shown) return false;
@@ -1867,6 +1870,7 @@ export function ChatPanel({
             {!waiting && lines.length > 0 && (
               <KeepVoices.Provider value={keeper}>
                 <ChatLog
+                  key={frame}
                   room={room}
                   lines={lines}
                   scrollTick={scrollTick}
@@ -1989,6 +1993,7 @@ export function ChatPanel({
           }
           attach={
             <AttachMenu
+              key={frame}
               id="chat-picture"
               handle={attachRef}
               className={cn(COMPOSER_SLOT, IN_PILL, FIELD_BUTTON, FIELD_BUTTON_SQUARE)}

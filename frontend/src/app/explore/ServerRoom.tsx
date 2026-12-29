@@ -1174,7 +1174,7 @@ export function ServerPage({ server }: { server: string }) {
           </Link>
         </p>
       ) : (
-        <>
+        <Fragment key="room">
           <DropSinkContext.Provider value={offerDrop}>
             <div id="group-drop" className="contents" {...groupDrop.handlers}>
               {!mobile && groupHead}
@@ -1191,7 +1191,7 @@ export function ServerPage({ server }: { server: string }) {
                 )}
                 <div className={cn('min-w-0', mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
                   {voiceView.view ? (
-                    <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
+                    <VoiceRoom key={mobile ? 'phone' : 'computer'} room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
                   ) : (
                     <ChatPanel
                       name={server}
@@ -1243,13 +1243,13 @@ export function ServerPage({ server }: { server: string }) {
               )}
             </SwipeDrawer>
           )}
-        </>
+        </Fragment>
       )}
     </PageFrame>
   );
   return (
     <MediaKeeper>
-      {mobile ? <div className={PHONE_SHELL}>{page}</div> : page}
+      <div className={mobile ? PHONE_SHELL : 'contents'}>{page}</div>
       {!noChannel && mine && leaving && (
         <ConfirmDialog
           id="room-leave-confirm"

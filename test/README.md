@@ -200,7 +200,7 @@ cd frontend && npm run build && npx vite preview --port 5173 &
 cd test && npm install && node thread-turn.js
 ```
 
-`room-turn.js` is not in the default suite and needs no server stack: it opens a group from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium and webkit, turns a phone and narrows a window across 768 px and back, and checks that group manage, a new channel, a ban, a timeout, member info, share and leave stay open with the words typed in them, that a turn sends nothing, that a closed window does not come back, and that the message box keeps its words, picture and voice message. `ENGINE`, `ONLY` (a pattern) and `LANES` narrow it down.
+`room-turn.js` is not in the default suite and needs no server stack: it opens a group from `frontend/` (`BASE_URL`, default http://localhost:5173, best a production build) with a mocked api in chromium and webkit, turns a phone and narrows a window across 768 px and back, and checks that group manage, a new channel, a ban, a timeout, member info, share and leave stay open with the words typed in them, that a turn sends nothing, that a closed window does not come back, that the message box of the group and of a private chat keeps its words, picture, voice message, cursor and picked words, that words typed through a turn all arrive, and that a box without the cursor does not get it. `ENGINE`, `ONLY` (a pattern) and `LANES` narrow it down.
 
 ```
 cd frontend && npm run build && npx vite preview --port 5173 &
