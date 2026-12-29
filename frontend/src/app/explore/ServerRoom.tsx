@@ -1174,7 +1174,7 @@ export function ServerPage({ server }: { server: string }) {
           </Link>
         </p>
       ) : (
-        <>
+        <Fragment key="room">
           <DropSinkContext.Provider value={offerDrop}>
             <div id="group-drop" className="contents" {...groupDrop.handlers}>
               {!mobile && groupHead}
@@ -1243,13 +1243,13 @@ export function ServerPage({ server }: { server: string }) {
               )}
             </SwipeDrawer>
           )}
-        </>
+        </Fragment>
       )}
     </PageFrame>
   );
   return (
     <MediaKeeper>
-      {mobile ? <div className={PHONE_SHELL}>{page}</div> : page}
+      <div className={mobile ? PHONE_SHELL : 'contents'}>{page}</div>
       {!noChannel && mine && leaving && (
         <ConfirmDialog
           id="room-leave-confirm"

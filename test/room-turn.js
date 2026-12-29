@@ -23,6 +23,8 @@ const group = {
 const members = ['ann', 'fo3', 'pal1'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1700000000, roles: [], timeout: null }));
 const room = { ...group, owner: true, owner_role: 'owner', perms, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 const line = (i) => ({ id: `m${10 + i}`, from: ['fo3', 'pal1'][i % 2], text: `words number ${i}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW + i * 1000, images: [], channel: 'general', reactions: [] });
+const said = (i) => ({ id: 100 + i, from: i % 2 ? 'pal1' : 'ann', to: i % 2 ? 'ann' : 'pal1', text: `words number ${i}`, at: NOW + i * 1000, reply: null, images: [] });
+const friend = { name: 'pal1', bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followed_at: '2026-12-01T00:00:00Z', mutual: true };
 const person = (name) => ({ name, bio: 'a few words', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } });
 
 function answer(p) {
@@ -37,7 +39,9 @@ function answer(p) {
   if (p.endsWith('/before')) return { lines: [], next: null };
   if (p === '/api/groups') return [group];
   if (p === '/api/notifications') return { settings: { follow: true, dm: true, chat: true, mention: true }, items: [] };
-  if (p === '/api/following' || p === '/api/dms') return [];
+  if (p === '/api/following') return [friend];
+  if (p === '/api/dms') return [{ ...friend, id: 'd1', last: said(11), unread: 0 }];
+  if (p === '/api/dm/pal1') return { name: 'pal1', friends: true, lines: Array.from({ length: 12 }, (_, i) => said(i)) };
   if (p === '/api/news') return { posts: [] };
   if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
   if (p === '/api/boards') return { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW };
@@ -132,6 +136,64 @@ const closes = async (page, id) => {
   await page.waitForFunction((id) => !document.getElementById(id), id);
 };
 
+const openPrivate = async (page) => {
+  if (page.viewportSize().width < 768) {
+    await page.locator('#user-drawer-open').click();
+    await page.locator('#friend-pal1').click();
+  } else {
+    await page.locator('#friend-pal1').hover();
+    await page.locator('#friend-chat-pal1').click();
+  }
+  await page.locator('#friend-chat-text').waitFor();
+  await wait(400);
+};
+const cursor = (page, id) =>
+  page.evaluate((id) => {
+    const box = document.getElementById(id);
+    const picked = getSelection();
+    return { inBox: document.activeElement === box, words: box.value, from: box.selectionStart, to: box.selectionEnd, backward: picked.anchorNode === picked.focusNode && picked.anchorOffset > picked.focusOffset };
+  }, id);
+const staysIn = async (page, id, sizes) => {
+  const press = async (key, times = 1) => {
+    for (let i = 0; i < times; i += 1) await page.keyboard.press(key);
+  };
+  const is = (words, from, to = from, backward = false) => async (when) => same(await cursor(page, id), { inBox: true, words, from, to, backward }, `the cursor ${when}`);
+  await page.locator(`#${id}`).click();
+  await page.keyboard.type(WORDS);
+  await thereAndBack(page, sizes, is(WORDS, WORDS.length));
+  await press('ArrowLeft', 4);
+  await thereAndBack(page, sizes, is(WORDS, WORDS.length - 4));
+  await turn(page, sizes[1]);
+  await page.keyboard.type('big ');
+  await turn(page, sizes[0]);
+  const longer = 'typed before the big turn';
+  await is(longer, longer.length - 4)('after words typed between two turns');
+  await press('Shift+ArrowLeft', 4);
+  await thereAndBack(page, sizes, is(longer, longer.length - 8, longer.length - 4, true));
+  await page.keyboard.type('next ');
+  await is('typed before the next turn', 'typed before the next '.length)('after the picked word is typed over');
+};
+const typesOn = async (page, id, sizes) => {
+  const words = 'every letter of this line comes in while the phone turns there and back again';
+  await page.locator(`#${id}`).click();
+  const typing = page.keyboard.type(words, { delay: 30 });
+  for (const size of [sizes[1], sizes[0], sizes[1], sizes[0]]) {
+    await wait(300);
+    await turn(page, size);
+  }
+  await typing;
+  same(await cursor(page, id), { inBox: true, words, from: words.length, to: words.length, backward: false }, 'words typed through four turns');
+};
+const staysOut = async (page, id, sizes) => {
+  await page.locator(`#${id}`).click();
+  await page.keyboard.type(WORDS);
+  await page.evaluate(() => document.activeElement.blur());
+  await thereAndBack(page, sizes, async (when) => {
+    const now = await cursor(page, id);
+    same([now.inBox, now.words], [false, WORDS], `a box that was left ${when}`);
+  });
+};
+
 const CASES = {
   'group manage keeps the words': Object.assign(
     async ({ page }, sizes) => {
@@ -200,7 +262,28 @@ const CASES = {
     await page.setInputFiles('#chat-picture-file', { name: 'a.png', mimeType: 'image/png', buffer: PNG });
     const read = () => page.evaluate(() => [document.querySelector('#chat-text').textContent || document.querySelector('#chat-text').value, document.querySelectorAll('#chat-picture-panel img').length]);
     await page.locator('#chat-picture-panel img').first().waitFor();
-    await thereAndBack(page, sizes, async (when) => same(await read(), [WORDS, 1], `the message box ${when}`));
+    await page.locator('#chat-text').click();
+    const box = await page.locator('#chat-text').elementHandle();
+    await thereAndBack(page, sizes, async (when) => {
+      same(await read(), [WORDS, 1], `the message box ${when}`);
+      same((await cursor(page, 'chat-text')).inBox, true, `the cursor is in the message box ${when}`);
+      same(await box.evaluate((el) => el.isConnected), true, `the message box is the same one ${when}`);
+    });
+  },
+  'the cursor stays in the message box': ({ page }, sizes) => staysIn(page, 'chat-text', sizes),
+  'words typed through a turn all arrive': ({ page }, sizes) => typesOn(page, 'chat-text', sizes),
+  'a message box that was left stays left': ({ page }, sizes) => staysOut(page, 'chat-text', sizes),
+  'private chat: the cursor stays in the message box': async ({ page }, sizes) => {
+    await openPrivate(page);
+    await staysIn(page, 'friend-chat-text', sizes);
+  },
+  'private chat: words typed through a turn all arrive': async ({ page }, sizes) => {
+    await openPrivate(page);
+    await typesOn(page, 'friend-chat-text', sizes);
+  },
+  'private chat: a message box that was left stays left': async ({ page }, sizes) => {
+    await openPrivate(page);
+    await staysOut(page, 'friend-chat-text', sizes);
   },
   'a voice message stays': async ({ page }, sizes) => {
     await click(page, '#chat-picture');

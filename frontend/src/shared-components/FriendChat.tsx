@@ -151,6 +151,7 @@ import { Bone, Skeleton } from '@/shared-components/Skeleton';
 import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { COMPOSER_SLOT as SLOT, FIELD_BUTTON, FIELD_BUTTON_SQUARE, FIELD_TAP, IN_PILL, INPUT, INPUT_BUTTON, PILL } from '@/shared-components/input';
 import { ChatTextBox, type ComposerElement, isSendKey } from '@/shared-components/ChatTextBox';
+import { pickBackward, pickedBackward } from '@/shared-components/composer-dom';
 import { ComposerSlot } from '@/shared-components/ComposerSlot';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
@@ -624,7 +625,7 @@ function MobileSheet({ sheet, label, with: name, children }: { sheet: Sheet; lab
     return () => store.set(dmSheetAtom, false);
   }, []);
   useEffect(() => {
-    if (!closesFirst('dm') && !typesElsewhere(box.current)) box.current?.focus({ preventScroll: true });
+    if (!closesFirst('dm') && !typesElsewhere(box.current) && !box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
     return () => {
       const now = document.activeElement;
       if (now && now !== document.body) return;
@@ -1075,6 +1076,7 @@ export function FriendChat() {
   }, [open, mobile]);
   const input = useRef<ComposerElement | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
+  const cursor = useRef<{ start: number; end: number; backward: boolean } | null>(null);
   useLayoutEffect(() => {
     const letGoOfBox = () => {
       for (const box of [input.current, searchInput.current]) if (box && box === document.activeElement) box.blur();
@@ -1082,11 +1084,25 @@ export function FriendChat() {
     const left = () => {
       if (!store.get(dmOpenAtom) || store.get(dmActiveAtom) === null) letGoOfBox();
     };
-    const stops = [store.sub(dmOpenAtom, left), store.sub(dmActiveAtom, left), beforeTurn(letGoOfBox)];
+    const turning = () => {
+      const box = input.current;
+      cursor.current = box && box === document.activeElement ? { start: box.selectionStart ?? 0, end: box.selectionEnd ?? 0, backward: pickedBackward() } : null;
+      letGoOfBox();
+    };
+    const stops = [store.sub(dmOpenAtom, left), store.sub(dmActiveAtom, left), beforeTurn(turning)];
     return () => {
       for (const stopped of stops) stopped();
     };
   }, []);
+  useLayoutEffect(() => {
+    const was = cursor.current;
+    const box = input.current;
+    cursor.current = null;
+    if (!was || !box || (document.activeElement && document.activeElement !== document.body)) return;
+    box.setSelectionRange(was.start, was.end);
+    box.focus({ preventScroll: true });
+    if (was.backward) pickBackward();
+  }, [mobile]);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const log = useRef<HTMLDivElement | null>(null);
   const spacer = useRef<HTMLDivElement | null>(null);

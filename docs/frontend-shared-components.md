@@ -789,7 +789,7 @@ drawn part of the chat counts as there, so new messages that push it away do not
 
 Crossing 768 px (a turned phone, a window made narrow) draws another tree, so what is inside `PageFrame` starts anew. A window with typed
 words is drawn beside it (`ExplorePage`, `ServerPage`, `BoardStage`), and a page with a form in it gives its one child a `key`
-(`LinkPage`, `AdminPage`), which carries it over. A window opened from a button in the bar goes through `WindowKeeper`.
+(`LinkPage`, `AdminPage`, `ServerPage`), which carries it over. A window opened from a button in the bar goes through `WindowKeeper`.
 `test/page-turn.js` checks all three.
 
 The swap happens in the `resize` event. Chromium has listed the pictures with a width based `srcset` by then, tells them the new size a

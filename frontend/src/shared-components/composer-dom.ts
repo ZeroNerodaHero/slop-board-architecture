@@ -163,6 +163,20 @@ export function selectComposer(root: HTMLElement, start: number, end: number) {
   sel.addRange(range);
 }
 
+export function pickedBackward(): boolean {
+  const sel = document.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return false;
+  const { endContainer, endOffset } = sel.getRangeAt(0);
+  return sel.anchorNode === endContainer && sel.anchorOffset === endOffset;
+}
+
+export function pickBackward() {
+  const sel = document.getSelection();
+  if (!sel || sel.rangeCount === 0) return;
+  const { startContainer, startOffset, endContainer, endOffset } = sel.getRangeAt(0);
+  sel.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+}
+
 export function composerSelection(root: HTMLElement): { start: number; end: number } | null {
   const sel = root.ownerDocument.getSelection();
   return sel && sel.rangeCount > 0 ? composerRange(root, sel.getRangeAt(0)) : null;
