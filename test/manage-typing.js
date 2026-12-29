@@ -509,7 +509,7 @@ for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
     await it.out(1);
     await it.type(id, then);
     await it.answer();
-    await it.told('not allowed');
+    await it.told(phone ? `${what === 'name' ? 'group name' : what} not saved not allowed` : 'not allowed');
     same([(await it.field(id)).replace(' left', ''), it.at.sent], [`${before}${first}${then}[]`, [`${before}${first}`]], 'the field and what was sent');
     if (phone) return;
     await it.keys('Enter');
@@ -854,12 +854,13 @@ const listens = (it) => it.page.evaluate(() => {
   }).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
   document.addEventListener('focusin', ({ target }) => {
     const notice = target.closest('dialog');
-    if (notice && notice.id !== 'group-manage' && !notice.contains(window.within)) window.told.push(notice.querySelector('h2').textContent.trim());
+    if (notice && notice.id !== 'group-manage' && !notice.contains(window.within)) window.told.push([notice.querySelector('h2'), document.getElementById(`${notice.id}-message`)].map((el) => el?.textContent.trim()).filter(Boolean).join(' '));
     window.within = target;
   });
 });
 const toldSince = (it) => it.page.evaluate(() => window.told.splice(0));
 const DENIED = 'not allowed';
+const NAMED = 'about not saved: not allowed';
 const ABOUT = 'group-about';
 const typesAbout = async (it, ends, then = 'more') => {
   it.at.ends = ends;
@@ -877,15 +878,16 @@ const twoFail = async (it) => {
   await it.keys('Enter');
   await it.out(2);
 };
+const switches = (it) => it.page.evaluate(() => document.getElementById('group-adult').click());
 const BOTH = 'about and tab title not saved: not allowed, server trouble';
 const PLACES = {
   'the end: a notice and the line, told once, the next press clears both': async (it) => {
     await typesAbout(it, ['refused']);
     await pane(it, 'end');
     await it.answer();
-    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    await sees(it, DENIED, [NAMED], 'the line and the notices');
     const at = await pane(it);
-    same(await toldSince(it), [DENIED], 'what a screen reader is told');
+    same(await toldSince(it), ['about not saved not allowed'], 'what a screen reader is told');
     await it.type(ABOUT, 'x');
     await wait(1100);
     await it.keys('Escape');
@@ -908,9 +910,9 @@ const PLACES = {
     await listens(it);
     await pane(it, 'end');
     await it.answer();
-    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    await sees(it, DENIED, ['color not saved: not allowed'], 'the line and the notices');
     const at = await pane(it);
-    same(await toldSince(it), [DENIED], 'what a screen reader is told');
+    same(await toldSince(it), ['color not saved not allowed'], 'what a screen reader is told');
     await it.press('#group-manage-notice-ok');
     await sees(it, DENIED, [], 'after ok');
     same([await pane(it), await toldSince(it), await it.color()], [at, [], '#f85149'], 'the place, what is told and the color');
@@ -949,13 +951,13 @@ const ONCE = {
     await pane(it, 'top');
     await pane(it, 'hides', 6);
     await it.answer();
-    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    await sees(it, DENIED, [NAMED], 'the line and the notices');
   },
   'the end, broken: a notice': async (it) => {
     await typesAbout(it, ['broken']);
     await pane(it, 'end');
     await it.answer();
-    await sees(it, 'server trouble', ['server trouble'], 'the line and the notices');
+    await sees(it, 'server trouble', ['about not saved: server trouble'], 'the line and the notices');
   },
   'the end, cut: a notice': async (it) => {
     await typesAbout(it, ['cut']);
@@ -963,13 +965,13 @@ const ONCE = {
     await it.answer();
     const { line } = await seen(it);
     if (!line) throw new Error('the line is empty');
-    await sees(it, line, [line], 'the line and the notices');
+    await sees(it, line, [`about not saved: ${line}`], 'the line and the notices');
   },
   'the end, no answer: a notice': async (it) => {
     await typesAbout(it, ['refused']);
     await pane(it, 'end');
     await wait(NO_ANSWER_MS);
-    await sees(it, 'no answer', ['no answer'], 'the line and the notices');
+    await sees(it, 'no answer', ['about not saved: no answer'], 'the line and the notices');
   },
   'the end, a switch that is not stored: a notice': async (it) => {
     await it.press('#manage-tab-about');
@@ -981,12 +983,31 @@ const ONCE = {
     await twoFail(it);
     await pane(it, 'end');
     await it.answer();
-    await sees(it, DENIED, [DENIED], 'after the first answer');
+    await sees(it, DENIED, [NAMED], 'after the first answer');
     await it.answer();
     await sees(it, BOTH, [BOTH], 'after the second answer, the notice still up');
     await wait(1100);
     await it.keys('Escape');
     await sees(it, BOTH, [], 'after escape');
+  },
+  'a switch refused in sight, then a field out of sight: the notice names the field as the line does': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'top');
+    await switches(it);
+    await sees(it, 'http 404', [], 'after the switch');
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after the field');
+  },
+  'the end, a switch and a field refused: one notice after the other, the field by name': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'end');
+    await switches(it);
+    await sees(it, 'http 404', ['http 404'], 'after the switch');
+    await it.answer();
+    await sees(it, `http 404, ${NAMED}`, ['http 404'], 'after the field');
+    await it.press('#group-manage-notice-ok');
+    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after ok');
   },
   'two fields refused, the first in sight, the second not: one notice': async (it) => {
     await twoFail(it);
@@ -1001,10 +1022,10 @@ const ONCE = {
     await typesAbout(it, ['refused']);
     await pane(it, 'end');
     await it.answer();
-    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    await sees(it, DENIED, [NAMED], 'the line and the notices');
     for (const width of [390, 1280]) {
       await it.page.setViewportSize({ width, height: 700 });
-      await sees(it, width === 390 ? '' : DENIED, [DENIED], `${width} wide`);
+      await sees(it, width === 390 ? '' : DENIED, [NAMED], `${width} wide`);
     }
     await wait(1100);
     await it.keys('Escape');
