@@ -33,6 +33,8 @@ const group = {
 };
 const members = ['ann', 'billy'].map((name) => ({ name, owner: name === 'ann', avatar: null, joined: 1, roles: [], timeout: null }));
 const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const keepers = { id: '00000000-0000-4000-8000-00000000000a', epoch: 1, rotate_since: null, keeper: true, keepers: ['ann'], pending_count: 0 };
+const owned = { ...room, made_by: 'billy', owner: true, perms: { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true }, roster: ['billy', 'ann', 'carol'].map((name) => ({ ...members[0], name, owner: name === 'billy' })), shield: keepers };
 const SLOW = 6000;
 const later = (status, body) => async () => {
   await wait(SLOW);
@@ -46,6 +48,7 @@ const GROUP = {
   '/api/groups/slop/emotes': { emotes: [], max: 50, manage: false },
   '/api/groups/slop/leave': later(500, { error: 'try later' })
 };
+const OWNED = { ...GROUP, '/api/groups': [{ ...group, made_by: 'billy', shield: keepers }], '/api/groups/slop': owned, '/api/groups/slop/members': { members: owned.roster, next: null }, '/api/groups/slop/join-requests': [], '/api/groups/slop/pins': { pins: [] } };
 const PICTURE = {
   '/api/users/billy': { name: 'billy', bio: 'words', verified: true, avatar: 5, custom_avatar: 5, presence: 'online', followers: 3 },
   '/api/users/billy/about-blocks': { blocks: [], cols: 16, pcols: 3, followers: 3, joined: null, avatar: 5, socials: { layout: 'row', size: 'medium', links: [] } },
@@ -194,6 +197,27 @@ async function givingKeys(page) {
   await page.locator('#shield-link-giving').waitFor();
 }
 
+const HALF_TYPED = { isComposing: true, keyCode: 229 };
+const searching = (window, box, ready, kept = () => undefined) => async (page) => {
+  await page.locator('#group-manage').waitFor();
+  await ready(page);
+  await page.locator(box).click();
+  await page.keyboard.type('zz');
+  const holds = async (words, when) => {
+    await wait(400);
+    expect(await up(page, window), `${when} closed ${window}`);
+    expect((await page.inputValue(box)) === words, `after ${when} the search holds "${await page.inputValue(box)}", not "${words}"`);
+    await kept(page, when);
+  };
+  await holds('zz', 'typing');
+  await page.evaluate((more) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true, ...more })), HALF_TYPED);
+  await holds('zz', 'escape in a half typed word');
+  await page.keyboard.press('Escape');
+  await holds('', 'escape in a search with words');
+  await escape(page);
+  expect(!(await up(page, window)), `escape in an empty search does not close ${window}`);
+};
+
 const arriving = (before, after) => {
   let come;
   const answers = () => {
@@ -290,6 +314,30 @@ const CASES = {
       '#room-leave-confirm-error-dialog'
     ),
     { answers: GROUP }
+  ],
+  'the search of the keepers with one picked': [
+    '/groups/slop?manage',
+    async (page) => {
+      await searching(
+        '#group-shield-keepers',
+        '#group-keeper-picker-search',
+        async () => {
+          await page.locator('#group-keepers-edit').click();
+          await page.locator('#group-keeper-picker [data-member=carol] button').click();
+        },
+        async (_, when) => {
+          const count = await page.locator('#group-keeper-picker-count').innerText();
+          expect(count === '2/10', `after ${when} ${count} are picked`);
+        }
+      )(page);
+      expect(await up(page, '#group-manage'), 'the group settings closed with the keepers');
+    },
+    { answers: OWNED }
+  ],
+  'the search of the members in group settings': [
+    '/groups/slop?manage',
+    searching('#group-manage', '#manage-members-search', (page) => page.locator('#manage-tab-members').click()),
+    { answers: OWNED }
   ],
   'the picture window while it saves': [
     '/profile/billy',

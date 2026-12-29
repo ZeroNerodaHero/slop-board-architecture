@@ -884,6 +884,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           label="search members"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={clearOnEscape(query, () => setQuery(''))}
           onClear={() => setQuery('')}
           maxLength={32}
           autoComplete="off"
