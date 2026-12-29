@@ -273,6 +273,14 @@ const CASES = {
   'the cursor stays in the message box': ({ page }, sizes) => staysIn(page, 'chat-text', sizes),
   'words typed through a turn all arrive': ({ page }, sizes) => typesOn(page, 'chat-text', sizes),
   'a message box that was left stays left': ({ page }, sizes) => staysOut(page, 'chat-text', sizes),
+  'an open attach menu closes': async ({ page }, sizes) => {
+    for (const size of [sizes[1], sizes[0]]) {
+      await page.locator('#chat-picture').click();
+      await page.locator('#chat-picture-menu').waitFor();
+      await turn(page, size);
+      same(await page.locator('#chat-picture-menu').count(), 0, 'attach menus open after a turn');
+    }
+  },
   'private chat: the cursor stays in the message box': async ({ page }, sizes) => {
     await openPrivate(page);
     await staysIn(page, 'friend-chat-text', sizes);

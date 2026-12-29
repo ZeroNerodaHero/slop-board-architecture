@@ -1191,7 +1191,7 @@ export function ServerPage({ server }: { server: string }) {
                 )}
                 <div className={cn('min-w-0', mobile ? 'flex min-h-0 flex-1 flex-col' : ROOM_HEIGHT, STACKED_SNAP)}>
                   {voiceView.view ? (
-                    <VoiceRoom room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
+                    <VoiceRoom key={mobile ? 'phone' : 'computer'} room={room} channel={voiceView.view} className={cn('h-full', mobile && 'min-h-0 flex-1')} />
                   ) : (
                     <ChatPanel
                       name={server}
