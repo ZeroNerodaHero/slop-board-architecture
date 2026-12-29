@@ -520,11 +520,13 @@ export function AboutEditor({
     placed.current = patch;
   });
 
+  const isFull = () => {
+    if (latest.current.length < BLOCKS_MAX) return false;
+    setStatus(`${BLOCKS_MAX} blocks at most`);
+    return true;
+  };
   const addAt = (kind: BlockKind, rect: Rect): AboutBlock | null => {
-    if (latest.current.length >= BLOCKS_MAX) {
-      setStatus(`${BLOCKS_MAX} blocks at most`);
-      return null;
-    }
+    if (isFull()) return null;
     if (!fits(drawn(), rect, latestCols.current)) return null;
     const block = { ...starterBlock(kind, latestCols.current), ...rectOf(rect) };
     mine.current.add(block.id);
@@ -536,7 +538,7 @@ export function AboutEditor({
   };
   const copy = (id: string) => {
     const src = blocks.find((b) => b.id === id);
-    if (!src || blocks.length >= BLOCKS_MAX) return;
+    if (!src || isFull()) return;
     const spot = freeSpot(blocks, src.w, src.h, cols, src.row);
     if (!fits(blocks, spot, cols)) return;
     const h = saved.find((b) => b.id === id)?.h ?? src.h;
@@ -891,10 +893,7 @@ export function AboutEditor({
   };
 
   const openPick = (col: number, row: number, rect: Rect | null) => {
-    if (latest.current.length >= BLOCKS_MAX) {
-      setStatus(`${BLOCKS_MAX} blocks at most`);
-      return;
-    }
+    if (isFull()) return;
     setSel(null);
     setPickKind(null);
     setPick({ col, row, rect });
@@ -910,6 +909,7 @@ export function AboutEditor({
     if (!p) return;
     setPick(null);
     setPickKind(null);
+    if (isFull()) return;
     const rect = p.rect ?? freeRun(drawn(), p.col, p.row, latestCols.current, startRows(kind, latestCols.current));
     if (!rect) return;
     const block = addAt(kind, rect);

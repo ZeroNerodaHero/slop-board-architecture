@@ -1153,6 +1153,49 @@ const fullPage = failedPress(async ({ api, page, cut }) => {
   await page.locator('#about-undo').waitFor({ state: 'detached' });
   same(api.live, 'start mine', 'public after the next press');
 });
+const saysFull = async ({ api, phone }, page, what, tried = 0) => {
+  await until(async () => (await told(page)).bar === '60 blocks at most', `the word of a full page after ${what}`);
+  await wait(1500);
+  const blocks = await page.locator('#about-editor [data-block]').count();
+  same([await told(page), blocks, await page.locator('#about-block-modal').count(), api.tried], [{ sheet: phone ? '60 blocks at most ok' : '', strip: '', bar: '60 blocks at most' }, 60, 0, tried], `after ${what}`);
+};
+const fullCopy = (button) => async (at) => {
+  const { api, open, phone } = at;
+  api.full = true;
+  const page = await open();
+  const press = (what) => (phone ? what.tap() : what.click());
+  await press(page.locator('#about-editor [data-block]').first().locator('[role="button"]').first());
+  await page.locator('#about-block-modal').waitFor();
+  await wait(650);
+  if (button === '#about-cell-duplicate') {
+    await press(page.locator('#about-modal-close'));
+    await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+    await wait(650);
+  }
+  await press(page.locator(button));
+  await saysFull(at, page, button);
+  if (!phone) return;
+  await okay(page);
+  same((await told(page)).sheet, '', 'after ok');
+};
+const fullPick = async (at) => {
+  const { api, open } = at;
+  api.full = true;
+  const page = await open();
+  const last = page.locator('#about-editor [data-block]').last();
+  await last.scrollIntoViewIfNeeded();
+  const { x, y } = await last.boundingBox();
+  await last.locator('[role="button"]').first().focus();
+  await page.keyboard.press('Delete');
+  await until(() => api.tried === 1, 'the delete is saved');
+  await page.mouse.click(x + 20, y + 20);
+  await page.locator('#about-pick-text').waitFor();
+  await page.keyboard.press('ControlOrMeta+z');
+  await until(() => api.tried === 2, 'the undo is saved');
+  await wait(500);
+  await page.locator('#about-pick-text').click();
+  await saysFull(at, page, 'a kind picked after an undo', 2);
+};
 const middleOf = async (page, at) => {
   const box = await page.locator(at).boundingBox();
   return [box.x + box.width / 2, box.y + box.height / 2];
@@ -1837,6 +1880,9 @@ const CASES = {
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
   ...Object.fromEntries(Object.entries(UNREAD).map(([what, run]) => [`the reason sheet stands after ${what}`, Object.assign(triedAgain(run), { views: ['phone'] })])),
   'the notice of a full page leaves not published in the strip': Object.assign((at) => fullPage(Object.assign(at, { api: Object.assign(at.api, { full: true }) })), { views: ['phone'] }),
+  'a press on duplicate in the window on a full page says 60 blocks at most': fullCopy('#about-duplicate'),
+  'a press on duplicate on the picked block on a full page says 60 blocks at most': fullCopy('#about-cell-duplicate'),
+  'a kind picked after an undo filled the page again says 60 blocks at most': Object.assign(fullPick, { views: ['computer'] }),
   'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),
