@@ -115,6 +115,7 @@ import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
+  errorText,
   frontAtom,
   groupPageUp,
   lineInSight,
@@ -2171,10 +2172,11 @@ function ManageDialog({
     try {
       await work();
     } catch (err) {
+      const error = { what: `not ${doing}`, why: messageOf(err) };
       if (here.current) {
         const inSight = lineInSight(line.current);
-        setTold((now) => withError(now, messageOf(err), inSight));
-      } else onLateError(`not ${doing}: ${messageOf(err)}`);
+        setTold((now) => withError(now, error, inSight));
+      } else onLateError(errorText(error));
     }
   };
 
@@ -2318,7 +2320,7 @@ function ManageDialog({
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
                   <p ref={line} id="group-manage-error" aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {[error, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ')}
+                    {[error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ')}
                   </p>
                 </>
               )}
@@ -2335,7 +2337,7 @@ function ManageDialog({
           </div>
         )}
       </div>
-      <TextNotice id={noticeId} text={notice.error} onClose={heardOf('error')} />
+      <TextNotice id={noticeId} text={errorText(notice.error)} onClose={heardOf('error')} />
       {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm

@@ -4,8 +4,13 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
 import { type Unsaved, withMore } from '@/infra/unsaved';
 
+export interface PressError {
+  what: string;
+  why: string;
+}
+
 export interface Refusal {
-  error: string;
+  error: PressError | null;
   unsaved: Unsaved | null;
 }
 
@@ -22,10 +27,12 @@ interface Edges {
   bottom: number;
 }
 
-const NONE: Refusal = { error: '', unsaved: null };
+const NONE: Refusal = { error: null, unsaved: null };
 const ROUNDING = 1;
 
 export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved: 'line' }, quiet: false };
+
+export const errorText = (error: PressError | null): string => (error ? `${error.what}: ${error.why}` : '');
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
 
@@ -43,7 +50,7 @@ function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed };
 }
 
-export const withError = (now: Told, error: string, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
+export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
 
 export const withUnsaved = (now: Told, next: Unsaved, inSight: boolean): Told =>
   told(now, { ...now.line, unsaved: withMore(now.line.unsaved, next) }, 'unsaved', inSight);
@@ -56,7 +63,7 @@ export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => ({
 
 export function noticeOf({ line, where }: Told, phone: boolean): Refusal {
   const up = (kind: Kind) => where[kind] === 'notice' || (phone && where[kind] === 'line');
-  return { error: up('error') ? line.error : '', unsaved: up('unsaved') ? line.unsaved : null };
+  return { error: up('error') ? line.error : null, unsaved: up('unsaved') ? line.unsaved : null };
 }
 
 export interface LeftRefusal {

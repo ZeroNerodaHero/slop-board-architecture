@@ -134,9 +134,11 @@ function site() {
   return at;
 }
 
-async function open(browser, phone, { width = 1280, text = 100 } = {}) {
+async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [] } = {}) {
   const at = site();
-  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
+  at.room.roster.push(...members);
+  if (members.length) at.room.member_order = 'name';
+  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width, height } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -846,6 +848,7 @@ const sees = async (it, line, notices, what) => {
 const listens = (it) => it.page.evaluate(() => {
   const words = () => new Map([...document.querySelectorAll('[role=alert], [role=status], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off').map((el) => [el, el.textContent.replace(/\s+/g, ' ').trim()]));
   window.told = [];
+  window.within = document.activeElement;
   let was = words();
   new MutationObserver(() => {
     const now = words();
@@ -977,7 +980,7 @@ const ONCE = {
     await it.press('#manage-tab-about');
     await pane(it, 'end');
     await it.press('#group-adult');
-    await sees(it, 'http 404', ['http 404'], 'the line and the notices');
+    await sees(it, 'http 404', ['not saved: http 404'], 'the line and the notices');
   },
   'the end, two fields refused: one notice and one line': async (it) => {
     await twoFail(it);
@@ -1003,9 +1006,9 @@ const ONCE = {
     await typesAbout(it, ['refused']);
     await pane(it, 'end');
     await switches(it);
-    await sees(it, 'http 404', ['http 404'], 'after the switch');
+    await sees(it, 'http 404', ['not saved: http 404'], 'after the switch');
     await it.answer();
-    await sees(it, `http 404, ${NAMED}`, ['http 404'], 'after the field');
+    await sees(it, `http 404, ${NAMED}`, ['not saved: http 404'], 'after the field');
     await it.press('#group-manage-notice-ok');
     await sees(it, `http 404, ${NAMED}`, [NAMED], 'after ok');
   },
@@ -1036,9 +1039,50 @@ const ONCE = {
     }
   }
 };
+const MEMBERS = ['fo3', 'pal1', 'pal2', 'pal3', 'pal4', 'pal5', 'pal6', 'pal7', 'pal8'].map((name) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: name === 'pal2' ? [{ id: 'r1', name: 'helpers', color: '#f85149' }] : [], timeout: name === 'pal1' ? 4000000000 : null }));
+const PRESSES = {
+  'a kick': ['not kicked', 'members', ['[aria-label="kick fo3"]']],
+  'a ban': ['not banned', 'members', ['[aria-label="ban fo3"]'], 'refused'],
+  'a timeout': ['not saved', 'members', ['[aria-label="time fo3 out"]', '[role=menuitem]']],
+  'a lifted timeout': ['not saved', 'members', ['#timeout-lift-pal1']],
+  'a role given': ['not saved', 'members', ['[aria-label="give fo3 a role"]', '[role=menuitem]']],
+  'a role taken': ['not saved', 'members', ['[aria-label="take helpers from pal2"]']],
+  'the order of the members': ['not saved', 'members', ['#member-order-newest']],
+  'a transfer': ['not transferred', 'members', ['#transfer-owner-fo3', '#transfer-owner-fo3-confirm-yes']],
+  'a new channel': ['not added', 'channels', ['#manage-channel-add']],
+  'a deleted channel': ['not deleted', 'channels', ['#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes']],
+  'a new role': ['not added', 'roles', ['#role-add']],
+  'a deleted role': ['not deleted', 'roles', ['#role-row-r1', '#role-delete']],
+  'a switch': ['not saved', 'about', ['#group-adult']]
+};
+const pressed = ([what, tab, presses, end]) => async (it, phone) => {
+  if (end) it.at.ends = [end];
+  const why = end ? DENIED : 'http 404';
+  await it.press(`#manage-tab-${tab}`);
+  for (const [i, selector] of presses.entries()) {
+    await it.page.locator(selector).first().waitFor();
+    if (i === presses.length - 1) {
+      await wait(NEXT_TAP_MS);
+      if (!phone) await pane(it, 'end');
+      await listens(it);
+    }
+    if (phone) await it.press(`${selector} >> nth=0`);
+    else await it.page.evaluate((selector) => document.querySelector(selector).click(), selector);
+  }
+  if (end) {
+    await it.out(1);
+    await it.answer();
+  }
+  await sees(it, phone ? '' : why, [`${what}: ${why}`], 'the line and the notices');
+  same(await toldSince(it), [`${what} ${why}`], 'what a screen reader is told');
+  await it.press(phone ? '#group-manage-error-ok' : '#group-manage-notice-ok');
+  await sees(it, phone ? '' : why, [], 'after ok');
+  same(await toldSince(it), [], 'what is told after ok');
+};
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
-  ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run])
+  ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
+  ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone]))
 ];
 
 (async () => {
@@ -1049,7 +1093,7 @@ const WIDE = [
       const jobs = Object.entries(CASES)
         .filter(([name]) => ONLY.test(name))
         .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
-        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run]) => [name, false, run, size]));
+        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run, phone = false]) => [name, phone, run, size]));
       if (!jobs.length) failed += 1;
       await Promise.all(
         Array.from({ length: LANES }, async () => {
