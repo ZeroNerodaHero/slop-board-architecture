@@ -26,7 +26,7 @@ function site() {
     { name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: true, about: '', cooldown: 0, hidden: false },
     { name: 'music', uid: 'u2', can_delete: true, can_edit: true, about: '', cooldown: 0, hidden: false }
   ];
-  const room = { ...group, owner: true, owner_role: 'owner', perms: PERMS, roles: [{ id: 'r1', name: 'helpers', color: '#f85149', perms: PERMS, channels: [], cooldown: 0, position: 1 }], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+  const room = { ...group, owner: true, owner_role: 'owner', perms: PERMS, roles: [{ id: 'r1', name: 'helpers', color: '#f85149', perms: PERMS, channels: [], cooldown: 0, position: 1 }, { id: 'r2', name: 'keepers', color: '#58a6ff', perms: PERMS, channels: [], cooldown: 0, position: 2 }], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
   const now = () => Math.floor(Date.now() / 1000);
   at.news = (what, more) => {
     for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what, ...more }));
@@ -48,13 +48,19 @@ function site() {
     [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name }) => {
       const channel = room.channels[1].name;
       room.channels[1] = { ...room.channels[1], name };
+      room.roles = room.roles.map((role) => ({ ...role, channels: role.channels.map((one) => (one === channel ? name : one)) }));
       return ['channel_renamed', { channel, name, uid: 'u2' }, room.channels[1]];
     }],
+    [/^PATCH .*\/garden\/roles\/r1$/, ({ perms, ...part }) => ((room.roles[0] = { ...room.roles[0], ...part, perms: { ...room.roles[0].perms, ...perms } }), ['role', { role: room.roles[0] }, room.roles[0]])],
     [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds }) => {
       room.channels[1] = { ...room.channels[1], cooldown: seconds };
-      return [null, null, { cooldown: seconds }];
+      return ['channel_cooldown', { channel: room.channels[1].name, cooldown: seconds }, { cooldown: seconds }];
     }],
-    [/^PATCH .*\/garden\/roles\/r1$/, (part) => ((room.roles[0] = { ...room.roles[0], ...part }), ['role', { role: room.roles[0] }, room.roles[0]])],
+    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ add }) => {
+      const { name } = room.channels[1];
+      room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : role));
+      return [null, null, { channel: name, roles: add, hidden: false }];
+    }],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
   ];
@@ -170,6 +176,12 @@ async function open(browser, phone) {
       await press(`#${id}`);
       await page.evaluate((id) => document.getElementById(id).setSelectionRange(99, 99), id);
     },
+    write: async (id, words) => {
+      await press(`#${id}`);
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type(words);
+    },
+    pick: (id, color) => page.locator(`#${id}`).fill(color),
     color: () => page.evaluate(() => document.getElementById('group-color').value),
     gone: async (id) => until(() => page.evaluate((id) => !document.getElementById(id), id), true, `#${id} gone`),
     out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
@@ -278,6 +290,56 @@ for (const [what, { id, into, put, save, words, left }] of Object.entries(PRESSE
     same([it.at.sent, it.at.held.length], [words.slice(0, 1), 0], 'what was sent');
   };
 }
+const FORMS = {
+  role: {
+    into: (it) => it.into('roles', 'role-name', 'role-row-r1'),
+    again: '#role-row-r1',
+    cancel: '#role-cancel',
+    save: '#role-save',
+    now: ({ roles: [{ name, color, cooldown, perms }] }) => ({ name, color, cooldown, kick: perms.kick, ban: perms.ban }),
+    fields: {
+      name: [(it) => it.write('role-name', 'one'), (it) => it.write('role-name', 'three'), { name: 'one' }, { name: 'three' }],
+      color: [(it) => it.pick('role-color', '#112233'), (it) => it.pick('role-color', '#445566'), { color: '#112233' }, { color: '#445566' }],
+      'wait time': [(it) => it.press('#role-cooldown-30'), (it) => it.press('#role-cooldown-60'), { cooldown: 30 }, { cooldown: 60 }],
+      power: [(it) => it.press('#role-perm-kick'), (it) => it.press('#role-perm-ban'), { kick: false }, { ban: false }]
+    }
+  },
+  channel: {
+    into: (it) => it.into('channels', 'channel-name', 'channel-open-music'),
+    again: '#channel-open-music',
+    cancel: '#channel-cancel',
+    save: '#channel-save',
+    now: ({ channels: [, { name, cooldown }], roles }) => ({ name, cooldown, seers: roles.filter((role) => role.channels.length).map((role) => role.id).join() }),
+    fields: {
+      name: [(it) => it.write('channel-name', 'one'), (it) => it.write('channel-name', 'three'), { name: 'one' }, { name: 'three' }],
+      'wait time': [(it) => it.press('#channel-cooldown-30'), (it) => it.press('#channel-cooldown-60'), { cooldown: 30 }, { cooldown: 60 }],
+      'who sees it': [(it) => it.press('#channel-role-r1'), (it) => it.press('#channel-role-r2'), { seers: 'r1' }, { seers: 'r1,r2' }]
+    }
+  }
+};
+for (const [what, { into, again, cancel, save, now, fields }] of Object.entries(FORMS))
+  for (const [waiting, [change, , wants]] of Object.entries(fields))
+    for (const [then, [before, after, first, last]] of Object.entries(fields))
+      if (waiting !== then)
+        CASES[`${what}: the ${waiting} waits, the form is opened again and the ${then} is saved: both are stored`] = async (it) => {
+          const start = now(it.at.room);
+          await into(it);
+          await before(it);
+          await it.press(save);
+          await it.out(1);
+          await change(it);
+          await it.press(save);
+          await it.press(cancel);
+          await it.press(again);
+          await after(it);
+          await it.press(save);
+          for (let i = 0; i < 3; i += 1) {
+            await it.out(1);
+            await it.answer();
+          }
+          same([now(it.at.room), it.at.sent.length, it.at.held.length], [{ ...start, ...first, ...wants, ...last }, 3, 0], 'what is stored');
+          await heard(it, null);
+        };
 const REFUSED = { ...FIELDS, name: ['about', 'group-name', 'garden'], badge: ['about', 'group-badge', 'GR'] };
 for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
   CASES[`${what}: typing on while a save is refused`] = async (it, phone) => {
@@ -397,6 +459,25 @@ for (const closes of [false, true]) {
     await heard(it, null);
   };
 }
+for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
+  for (const closes of [false, true])
+    CASES[`${what}: a waiting wait time is refused after the form was opened again: told once, by name${closes ? ', settings closed' : ''}`] = async (it) => {
+      const start = now(it.at.room);
+      it.at.ends = [null, 'refused'];
+      await into(it);
+      await it.write(`${what}-name`, 'one');
+      await it.press(save);
+      await it.out(1);
+      await it.press(`#${what}-cooldown-30`);
+      await it.press(save);
+      await it.press(cancel);
+      await it.press(again);
+      await it.write(`${what}-name`, 'three');
+      await it.press(save);
+      await settles(it, closes, 3);
+      same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
+      await heard(it, new RegExp(`${named(`${what} cooldown`, 'refused').source}$`));
+    };
 CASES['about and tab title: both refused after settings is closed: both are told'] = async (it) => {
   await starts(it, 'about', ['refused', 'refused']);
   await it.into('about', 'group-tab-title');

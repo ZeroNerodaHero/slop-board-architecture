@@ -94,12 +94,15 @@ test('a save ticks off only what it carried', async () => {
   assert.deepEqual(await finish(), [['role name', 'not saved: refused']])
 })
 
-test('a press that was dropped from the line is told', async () => {
-  const { press, finish } = row()
-  press(1, { name: 'one' })
-  press(2, { wait: '30' })
-  press(3, { name: 'three' })
-  assert.deepEqual(await finish(), [['role wait', 'not saved']])
+test('a save that waits is sent although the form was opened again: told once when it is refused, else not', async () => {
+  for (const [end, wait, said] of [['ok', '30', []], ['refused', '0', [['role wait', 'not saved: refused']]]] as const) {
+    const { press, stored, finish } = row()
+    press(1, { name: 'one' })
+    press(2, { wait: '30' }, end)
+    press(3, { name: 'three' })
+    assert.deepEqual(await finish(), said)
+    assert.deepEqual(stored, { name: 'three', wait })
+  }
 })
 
 test('a save whose answer was lost is silent once the page heard it stored', async () => {
@@ -115,15 +118,16 @@ test('a save of something that is gone says nothing', async () => {
   assert.deepEqual(await finish(), [])
 })
 
-test('an old value pressed again and then dropped from the line is what counts', async () => {
-  for (const [end, said] of [['ok', [['role wait', 'not saved']]], ['refused', []]] as const) {
-    const { press, back, finish } = row()
+test('an old value pressed again is what counts, also when the form is opened again', async () => {
+  for (const end of ['ok', 'refused'] as const) {
+    const { press, stored, back, finish } = row()
     press(1, { wait: '30' }, end)
     back.add('wait')
     press(1, { wait: '0' })
     back.clear()
     press(2, { name: 'three' })
-    assert.deepEqual(await finish(), said)
+    assert.deepEqual(await finish(), [])
+    assert.deepEqual(stored, { name: 'three', wait: '0' })
   }
 })
 
@@ -140,7 +144,8 @@ test('a stored value nobody has heard of yet is not told', async () => {
   press(1, { wait: '30', name: 'two' })
   press(2, { color: 'red' })
   Object.defineProperty(stored, 'wait', { value: '0', writable: false })
-  assert.deepEqual(await finish(), [['role name', 'not saved']])
+  assert.deepEqual(await finish(), [])
+  assert.equal(stored.name, 'two')
 })
 
 test('an untouched save that is refused is told', async () => {

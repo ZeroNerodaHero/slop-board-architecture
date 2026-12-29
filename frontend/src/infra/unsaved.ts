@@ -127,10 +127,15 @@ export async function saveInTurn(key: string, tell: Tell, parts: Part[], by: num
   tell(null);
   let first = false;
   try {
-    await inTurn(key, (waited) => {
-      first ||= !waited;
-      return go(pressOf(book, press, by), waited);
-    });
+    await inTurn(
+      key,
+      (waited) => {
+        first ||= !waited;
+        return go(pressOf(book, press, by), waited);
+      },
+      false,
+      { by }
+    );
   } finally {
     if (first) close(key, book);
   }

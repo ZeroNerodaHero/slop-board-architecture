@@ -151,6 +151,11 @@ let slow: RegExp | null = null
 let refused: RegExp | null = null
 let refusal: object = { error: 'broke' }
 let lost: [RegExp, () => Response] | null = null
+const renamed = new Map<string, string>()
+const uidAt = (ask: string) => {
+  const name = /\/channels\/([\w-]+)/.exec(ask)![1]!
+  return renamed.get(name) ?? room.channels.find((one) => one.name === name)?.uid ?? name
+}
 let older = false
 const roleSaves: [string, object][] = []
 const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
@@ -184,13 +189,18 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     const was = room.roles.find((one) => one.id === roleId) ?? role(roleId)
     return says(200, { ...was, ...body, id: roleId, perms: { ...was.perms, ...body.perms } })
   }
-  if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) return says(200, channelOf(JSON.parse(String(init.body)).name, { uid: ask.split('/').at(-1) }))
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) {
+    const { name } = JSON.parse(String(init.body))
+    const uid = uidAt(ask)
+    renamed.set(name, uid)
+    return says(200, channelOf(name, { uid }))
+  }
   if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
     const { roles, uid, add, remove } = JSON.parse(String(init.body))
     seers.push(roles)
     parts.push(add && { add, remove })
     meantFor = uid
-    if (uid && uid !== room.channels.find((one) => ask.includes(`/${one.name}/`))?.uid) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
+    if (uid && uid !== uidAt(ask)) return says(409, { error: 'that channel has changed', code: 'channel_changed' })
     const had = room.roles.filter((one) => (one.channels as string[]).includes(ask.split('/').at(-2)!)).map((one) => one.id)
     return says(200, { channel: ask.split('/').at(-2), roles: add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles })
   }
@@ -266,6 +276,7 @@ afterEach(async () => {
   slow = null
   refused = null
   refusal = { error: 'broke' }
+  renamed.clear()
   lost = null
   for (const { go } of waits.splice(0)) go()
   await release([])
@@ -2203,6 +2214,64 @@ for (const [what, open, id, path, stored, [one, two, three]] of PRESSED) {
     })
   }
 }
+
+const AGAIN: Record<string, [() => Promise<unknown>, string, string, RegExp, () => unknown[], Record<string, [() => unknown, unknown]>]> = {
+  role: [openRole, 'role-name', 'role-row-red', /\/roles\/red$/, () => roleSaves.map(([, part]) => part), {
+    name: [() => type('role-name', 'crew'), { name: 'crew' }],
+    color: [() => type('role-color', '#123456'), { color: '#123456' }],
+    power: [() => press('role-perm-kick'), { perms: { kick: false } }],
+    cooldown: [() => press('role-cooldown-15'), { cooldown: 15 }]
+  }],
+  channel: [openOne, 'channel-name', 'channel-open-one', /\/channels\/one(\/\w+)?$/, () => puts.map((one) => one.replace(/^\w+/, '')), {
+    name: [() => type('channel-name', 'news'), ' "news"'],
+    seers: [() => press('channel-role-red'), '/roles ["red"]'],
+    cooldown: [() => press('channel-cooldown-15'), '/cooldown 15']
+  }]
+}
+for (const [what, [open, id, row, path, stored, fields]] of Object.entries(AGAIN))
+  for (const [waiting, [change, wants]] of Object.entries(fields))
+    for (const [then, [changeAgain, wantsAgain]] of Object.entries(fields)) {
+      const first = Object.keys(fields).find((field) => field !== waiting && field !== then)!
+      if (waiting !== then)
+        test(`${what}: a waiting save of the ${waiting} is kept when the form is opened again and the ${then} is saved`, async () => {
+          await open()
+          await fields[first]![0]()
+          slow = path
+          await submit(id)
+          await change()
+          await submit(id)
+          await press(`${what}-cancel`)
+          await press(row)
+          await changeAgain()
+          await submit(id)
+          assert.equal(waits.length, 1)
+          await land()
+          assert.deepEqual(stored(), [fields[first]![1], wants, wantsAgain])
+          assert.equal(inWindow(), '')
+        })
+    }
+for (const [what, [open, id, row, path, stored, { name, cooldown }]] of Object.entries(AGAIN))
+  for (const closes of [false, true])
+    test(`${what}: a waiting save that is refused is told once, by name, when the form was opened again${closes ? ', settings closed' : ''}`, async () => {
+      await open()
+      await name![0]()
+      slow = path
+      await submit(id)
+      await cooldown![0]()
+      await submit(id)
+      await press(`${what}-cancel`)
+      await press(row)
+      type(id, 'last')
+      await submit(id)
+      if (closes) await shut()
+      whats.length = 0
+      let saves = 0
+      lost = [{ test: (ask: string) => /^(PUT|PATCH) .*\/(channels|roles)\//.test(ask) && (saves += 1) === 2 } as RegExp, () => says(403, { error: 'not allowed' })]
+      await land()
+      assert.deepEqual([saves, stored().at(-1)], [3, what === 'role' ? { name: 'last' } : ' "last"'])
+      if (closes) assert.deepEqual([stage.shown, [...new Set(whats)]], [['group-action-error: not saved: not allowed'], [`${what} cooldown`]])
+      else assert.equal(inWindow(), `${what} cooldown not saved: not allowed`)
+    })
 
 test('role: a save that waited sends only what the press before it did not store', async () => {
   await openRole()
