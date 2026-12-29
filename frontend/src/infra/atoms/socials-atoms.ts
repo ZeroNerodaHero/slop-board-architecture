@@ -12,7 +12,7 @@ import { store } from '@/infra/store';
 export const savedSocialsAtom = atom<Record<string, Socials>>({});
 export const sendingSocialsAtom = atom<Socials | null>(null);
 
-let turn: Promise<unknown> = Promise.resolve();
+const turns = new Map<string, Promise<unknown>>();
 let newest = 0;
 
 const heard = new Map<string, Newest<Socials>>();
@@ -43,8 +43,8 @@ export async function saveMySocials(name: string, doc: Socials): Promise<Socials
     return api.saveSocials(nameNow(), doc);
   };
   store.set(sendingSocialsAtom, doc);
-  const sent = turn.then(send, send);
-  turn = sent;
+  const sent = (turns.get(nameNow()) ?? Promise.resolve()).then(send, send);
+  turns.set(nameNow(), sent);
   try {
     const kept = cleanSocials((await sent).socials);
     out!.landed(kept);
@@ -70,6 +70,9 @@ onOwnRename((was, now) => {
   const links = heard.get(was);
   if (links) heard.set(now, links);
   heard.delete(was);
+  const waits = turns.get(was);
+  if (waits) turns.set(now, waits);
+  turns.delete(was);
   const { [was]: saved, ...others } = store.get(savedSocialsAtom);
   if (saved) store.set(savedSocialsAtom, { ...others, [now]: saved });
 });

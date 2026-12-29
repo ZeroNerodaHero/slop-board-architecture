@@ -4666,7 +4666,8 @@
       "how": [
         "The tabs are profile, groups, security, notifications, appearance, chat, voice, sidebar and advanced.",
         "On a computer it opens on the tab you used last, on a phone on a list of the tabs.",
-        "The first four are about your account, the rest are kept in this browser."
+        "The first four are about your account, the rest are kept in this browser.",
+        "If one person logs out while a save is stuck, the next one in the same tab can save at once."
       ],
       "also": [
         "options",

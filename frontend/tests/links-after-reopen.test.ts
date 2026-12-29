@@ -460,7 +460,7 @@ test('a correction that waits is not sent, told or shown to the next account, an
     await draw(true);
     await wait(200);
     await saveLinks('on');
-    assert.deepEqual(sent, ['on']);
+    assert.deepEqual([sent, puts.at(-1)], [['on', 'on'], '/api/users/bob/socials']);
     await answer(refused);
     assert.deepEqual([sent, notices(), puts.at(-1)], [['on', 'on'], [], '/api/users/bob/socials']);
     await answer();

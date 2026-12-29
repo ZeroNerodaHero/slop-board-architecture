@@ -117,7 +117,7 @@
     { "script": "rt-roll", "on": "build", "engines": ["chromium"], "seconds": 25 },
     { "script": "returning-wait", "on": "build", "engines": ["chromium"], "seconds": 20, "env": { "LANES": "2" } },
     { "script": "scrollbar-flip", "on": "build", "engines": ["both"], "mac": ["both"], "seconds": 75 },
-    { "script": "searches-per-account", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 130, "webkit": 165 } },
+    { "script": "searches-per-account", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 180 } },
     { "script": "settings-scale", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "sheet-keeps-page", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "sheets-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 125, "webkit": 190 } },

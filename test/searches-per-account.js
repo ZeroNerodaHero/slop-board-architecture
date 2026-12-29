@@ -49,7 +49,7 @@ function answer(p, me) {
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
   if (p.endsWith('/pins')) return { pins: [] };
   if (p.endsWith('/before')) return { lines: [], next: null };
-  if (p === '/api/groups') return groups;
+  if (p === '/api/groups') return groups.map((group) => ({ ...group, primary: false }));
   if (p === '/api/news' || p === '/api/feed') return { posts: [] };
   if (p === '/api/notifications') return { settings: {}, items: [] };
   if (p === '/api/me/board-filters') return { words: [] };
@@ -63,6 +63,11 @@ function answer(p, me) {
   return undefined;
 }
 
+function savedOf(p, body, me) {
+  if (p === '/api/name') return { id: `id-${me}`, name: body.name, renamed_at: null };
+  return p.endsWith('/socials') ? { name: me, socials: body } : {};
+}
+
 async function open(browser, size, me, path) {
   const context = await browser.newContext({ viewport: size, hasTouch: size === PHONE, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -72,7 +77,7 @@ async function open(browser, size, me, path) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [], holds: null };
+  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [], holds: null, hangs: null, own: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === '/api/me') server.told += 1;
@@ -85,6 +90,14 @@ async function open(browser, size, me, path) {
       return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not now"}' }).catch(() => undefined);
     }
     if (server.holds?.test(asks)) await server.answered;
+    if (server.hangs?.test(asks)) {
+      const first = server.own.push(asks) === 1;
+      const saved = savedOf(p, route.request().postDataJSON(), server.me);
+      if (p === '/api/name' && !first) server.me = saved.name;
+      const refused = first && (await server.answered) === 'refused';
+      return route.fulfill({ status: refused ? 503 : 200, contentType: 'application/json', body: JSON.stringify(refused ? { error: 'not now' } : saved) }).catch(() => undefined);
+    }
+    if (p === '/api/logout') server.me = null;
     if (p === '/api/login') server.me = route.request().postDataJSON().name;
     const makes = p === '/api/groups' && route.request().method() === 'POST';
     const refused = makes && (await server.making) === 'refused';
@@ -577,6 +590,112 @@ for (const [next, who] of [
     expect((await page.locator('#ask-confirm').count()) === 0, 'the question is still there');
     expect(!page.server.sent.some((one) => one.endsWith('/ask')), 'it was sent');
   };
+
+const logOut = async (page) => {
+  if (page.viewportSize().width === PHONE.width && !(await shown(page, '#logout'))) await click(page, '#user-drawer-open');
+  await click(page, '#logout');
+  await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+  await wait(700);
+};
+const keys = async (page, sel, words) => {
+  await page.locator(sel).click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type(words, { delay: 20 });
+};
+const canPress = async (page, sel) => {
+  await page.locator(sel).first().waitFor();
+  expect(!(await page.locator(sel).first().isDisabled()), `${sel} can not be pressed`);
+  await page.locator(sel).first().click();
+};
+const PASS = 'correct horse battery 9!';
+const NEW_PASS = 'wrong donkey charger 8!';
+const HUNG = {
+  links: {
+    path: /^PUT \/api\/users\/\w+\/socials$/,
+    press: async (page, who) => {
+      await click(page, '#socials-edit');
+      await page.locator('#socials-editor').waitFor();
+      await click(page, '#socials-add-web');
+      await keys(page, '#socials-url-0', `https://example.com/${who}`);
+      await canPress(page, '#socials-save');
+    }
+  },
+  'a new name': {
+    path: /^POST \/api\/name$/,
+    window: '#profile-rename-confirm',
+    press: async (page, who) => {
+      await keys(page, '#profile-new-name', `${who}-new`);
+      await canPress(page, '#profile-rename');
+      await keys(page, '#profile-rename-password', PASS);
+      await canPress(page, '#profile-rename-confirm-yes');
+    }
+  },
+  'a new password': {
+    path: /^POST \/api\/password$/,
+    tab: '#tab-security',
+    window: '#sec-password-sheet',
+    press: async (page) => {
+      const phone = page.viewportSize().width === PHONE.width;
+      if (phone) await canPress(page, '#sec-password');
+      for (const [field, words] of [['old', PASS], ['new', NEW_PASS], ['again', NEW_PASS]]) {
+        await wait(phone ? 600 : 0);
+        await keys(page, `#sec-${field}`, words);
+        if (phone) await canPress(page, '#sec-change');
+      }
+      if (!phone) await canPress(page, '#sec-change');
+    }
+  },
+  'the main group': {
+    path: /^(PUT|DELETE) \/api\/groups\/\w+\/primary$/,
+    tab: '#tab-groups',
+    press: (page) => canPress(page, '#group-primary-club')
+  }
+};
+const settingsAt = async (page, tab) => {
+  await settings(page);
+  if (tab) await click(page, tab);
+  await wait(600);
+};
+const shutWindow = async (page, sel) => {
+  if (!sel || !(await page.locator(sel).count())) return;
+  await wait(10600);
+  await page.keyboard.press('Escape');
+  await page.locator(sel).waitFor({ state: 'detached' });
+  await wait(600);
+};
+for (const [name, { path, tab, window, press }] of Object.entries(HUNG))
+  for (const [on, size, end] of [
+    ['a computer', DESK, 'refused'],
+    ['a phone', PHONE, 'saved']
+  ])
+    TESTS[`${name} of the last account still being saved, ${end} late: the next one is not held up on ${on}`] = async (begin) => {
+      const page = await begin('ann', { ...HOME, size });
+      const { server } = page;
+      let answerNow;
+      Object.assign(server, { hangs: path, answered: new Promise((done) => (answerNow = done)) });
+      await settingsAt(page, tab);
+      await press(page, 'ann');
+      for (const limit = Date.now() + 5000; Date.now() < limit && server.own.length < 1; ) await wait(40);
+      expect(server.own.length === 1, 'the first save never went out');
+      await shutWindow(page, window);
+      await page.keyboard.press('Escape');
+      await page.locator('#user-modal').waitFor({ state: 'detached' });
+      await wait(600);
+      await logOut(page);
+      await logIn(page, 'pal1');
+      await settingsAt(page, tab);
+      await press(page, 'pal1');
+      for (const limit = Date.now() + 3000; Date.now() < limit && server.own.length < 2; ) await wait(40);
+      expect(server.own.length === 2, 'the save of the next account waits');
+      expect(!server.own[1].includes('/ann/'), `it went out as ${server.own[1]}`);
+      await wait(900);
+      answerNow(end);
+      await wait(1500);
+      const says = await page.evaluate(() => [...document.querySelectorAll('dialog[open], [role=alert]')].some((el) => el.textContent.includes('not now')));
+      expect(!says, 'the next account is told of it');
+      const words = await page.evaluate(() => [document.querySelector('#user-modal').textContent, ...[...document.querySelectorAll('#user-modal input:not([type=password])')].map((el) => el.value)].join(' '));
+      expect(!/\bann\b/.test(words), 'settings are not those of the next account');
+    };
 
 (async () => {
   let failed = 0;

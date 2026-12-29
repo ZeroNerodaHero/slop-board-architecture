@@ -353,7 +353,8 @@ may work that long on one. An uploaded picture keeps the limits of `upload-limit
 ## `atoms/socials-atoms.ts`
 
 My links, saved and on their way, outside the settings window, so closing and opening it loses neither. `saveMySocials` sends one
-save at a time: a second one waits for the first answer, so the newest links win on the server too. Until the answer
+save at a time for each account: a second one waits for the first answer, so the newest links win on the server too, also when
+the account was left and is back. The links of another account do not wait for it. Until the answer
 `sendingSocialsAtom` holds the newest links that were sent, and settings shows them, as it does with the bio and the presence.
 `savedSocialsAtom` holds the newest links I was given, by name: settings, the profile page and the card show what a save kept at
 once, until a later read brings other ones (`newest.ts` below). A rename moves it to the new name. A refusal of older links is not told while
@@ -552,7 +553,9 @@ another tab. The group page and the recorder follow it, so a rename keeps the op
 message half recorded, while another account starts afresh. `onAccountLeft` runs when an account is left: it closes the
 picture windows and empties the status text and the notices. What is answered later speaks only to the account that
 asked (`sameAccount`): it changes nothing on the page, moves no page and sends nothing more once that account is left.
-A visitor who logs in meanwhile is still the one who asked. When the page asks whether it is still the same account, it
+An account waits only for its own saves: leaving frees what was busy with the one that left (the rename, the password, the
+groups), so the next account can press the same button at once, and the late answer frees nothing of a save the next account
+has out. A rename answered late counts only for the account id it is about. A visitor who logs in meanwhile is still the one who asked. When the page asks whether it is still the same account, it
 compares ids where it knows them, so a new name it never heard of keeps everything open. A tab takes the new name from the `renamed` event itself, so
 a failed `/api/me` right after it never looks like a sign-out. The open group and the open direct message chats are asked
 for again behind the page (`onOwnRename`), and the lines already on screen take the new name at once.
