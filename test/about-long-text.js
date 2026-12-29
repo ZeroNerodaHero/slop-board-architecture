@@ -56,6 +56,12 @@ const enter = async ({ context, tab, press }) => {
 };
 
 const rowsIn = (box) => box.evaluate((el) => el.innerText.split('\n').filter((line) => line.trim()));
+const viewIn = (box) =>
+  box.evaluate((el) => {
+    let at = el;
+    while (at && at.scrollTop === 0) at = at.parentElement;
+    return at && { top: at.scrollTop, most: at.scrollHeight - at.clientHeight };
+  });
 const named = (name, count) => Array.from({ length: count }, (_, i) => `${name} ${i + 100}`);
 
 const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press, edit, reload }) => {
@@ -88,13 +94,25 @@ const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press,
     const now = (await rowsIn(box)).join('\n');
     expect(now === words, `${what}: the box has ${now.split('\n').length} lines, ${JSON.stringify(now.slice(0, 200))}`);
   };
+  const stays = async (view, what) => {
+    const now = await viewIn(box);
+    const top = now && Math.min(view.top, now.most);
+    expect(now && Math.abs(now.top - top) <= 1, `${what}: the box is scrolled to ${now?.top}px, not ${top}px`);
+  };
   await holds(want(), 'pasted');
+  await tab.keyboard.press('ArrowLeft');
+  await tab.keyboard.press('ArrowRight');
+  await wait(200);
+  const view = await viewIn(box);
+  expect(view, 'the arrow keys bring the caret into view');
   await tab.keyboard.press('ControlOrMeta+z');
   await wait(100);
   await holds(old.join('\n'), 'one undo');
+  await stays(view, 'one undo');
   await tab.keyboard.press('ControlOrMeta+Shift+z');
   await wait(100);
   await holds(want(), 'one redo');
+  await stays(view, 'one redo');
   await tab.keyboard.type('!');
   await holds(want('!'), 'a letter typed after the redo');
   await until(() => api.draft.blocks[0].md.includes(`${fresh.at(-1)}!`), 'the pasted lines are saved');

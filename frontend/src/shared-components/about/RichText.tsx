@@ -13,7 +13,7 @@ import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
-import { writeRows } from './long-paste.ts';
+import { heldViews, writeRows } from './long-paste.ts';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
 import { signFace, signsIn, wrapSigns } from './sign-font.ts';
@@ -641,6 +641,8 @@ export function RichText({
   const origin = useRef<(() => void) | null>(null);
   const source = useDragSource(editable);
   const half = useRef<{ html: string; back: boolean } | null>(null);
+  const [views] = useState(heldViews);
+  const rested = useRef(true);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [pastes] = useState(pastedSizes);
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -747,11 +749,14 @@ export function RichText({
     const nested = inserting.current;
     let fits = true;
     let rows: number[] = [];
+    let start: Place | undefined;
     inserting.current = true;
     try {
       const el = ref.current;
-      if (el && inChromium()) rows = writeRows(el, text, () => rowsShot(el.innerHTML));
-      else document.execCommand('insertText', false, text);
+      if (el && inChromium() && !nested) {
+        start = caretSpot(el);
+        rows = writeRows(el, text, () => rowsShot(el.innerHTML));
+      } else document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
       if (ref.current && held) freeSpace(ref.current);
@@ -760,7 +765,7 @@ export function RichText({
       if (ref.current && heads) fits = plainHeads(ref.current, heads);
       const html = ref.current && !nested ? noteStep(ref.current) : undefined;
       const made = rows.length ? picks.current.at(-1) : undefined;
-      if (made && ref.current) Object.assign(made, { rows, at: caretSpot(ref.current) });
+      if (made && ref.current) Object.assign(made, { rows, start, at: caretSpot(ref.current) });
       emit(later, false, 'words', html);
     }
     return fits;
@@ -814,6 +819,8 @@ export function RichText({
   const finishStep = () => {
     const el = ref.current;
     if (!el || !half.current) return;
+    const undone = half.current.back;
+    if (!rested.current) views.lookAgain();
     while (half.current) {
       const { html, back } = half.current;
       half.current = null;
@@ -821,6 +828,7 @@ export function RichText({
       if (back) pastes.takeRest(el);
       document.execCommand(back ? 'undo' : 'redo');
     }
+    views.show(undone);
     emit(false, false, 'step');
   };
   const putSizesOn = () => {
@@ -882,6 +890,7 @@ export function RichText({
     inLine.current = null;
     entered.current = null;
     half.current = null;
+    views.forget();
     picks.current = [];
     ahead.current = [];
     lost.current.clear();
@@ -906,6 +915,12 @@ export function RichText({
     if (!el || !editable) return;
     const cap = (e: InputEvent) => {
       if (joining.current) return;
+      if (half.current === null && e.inputType.startsWith('history')) {
+        const start = (e.inputType === 'historyUndo' ? picks : ahead).current.at(-1)?.start;
+        rested.current = e.inputType === 'historyUndo' || `${start}` === `${caretSpot(el)}`;
+        if (start) views.look(el);
+        else views.forget();
+      }
       if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
       if (e.inputType === 'deleteByDrag' && dragged.current) {
         moving.current = true;

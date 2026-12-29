@@ -52,3 +52,41 @@ export function writeRows(root: HTMLElement, text: string, shot: () => number): 
   write(['', rows[last] ?? '']);
   return [ends, most];
 }
+
+type View = { el: Element; left: number; top: number; cut: boolean };
+
+type Cut = { el: Element; top: number; at: number };
+
+export function heldViews() {
+  let views: View[] = [];
+  let cuts: Cut[] = [];
+  const onScroll = () => {
+    if (cuts.some(({ el, at }) => Math.abs(el.scrollTop - at) >= 1)) drop();
+  };
+  const drop = () => {
+    for (const { el } of cuts) el.removeEventListener('scroll', onScroll);
+    cuts = [];
+  };
+  return {
+    forget() {
+      views = [];
+    },
+    look(root: HTMLElement) {
+      views = [];
+      for (let el: Element | null = root; el; el = el.parentElement) {
+        const cut = cuts.find((c) => c.el === el);
+        views.push({ el, left: el.scrollLeft, top: cut?.top ?? el.scrollTop, cut: cut !== undefined });
+      }
+      drop();
+    },
+    lookAgain() {
+      views = views.map((v) => (v.cut ? v : { ...v, left: v.el.scrollLeft, top: v.el.scrollTop }));
+    },
+    show(back: boolean) {
+      for (const { el, left, top } of views) if (el.scrollLeft !== left || el.scrollTop !== top) el.scrollTo({ left, top, behavior: 'instant' });
+      if (back) cuts = views.filter(({ el, top }) => top - el.scrollTop >= 1).map(({ el, top }) => ({ el, top, at: el.scrollTop }));
+      for (const { el } of cuts) el.addEventListener('scroll', onScroll);
+      views = [];
+    },
+  };
+}

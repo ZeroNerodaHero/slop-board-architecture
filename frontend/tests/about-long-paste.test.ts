@@ -3,6 +3,8 @@ import { afterEach, beforeEach, test } from 'node:test';
 
 import { engine, happen, html, nextFrame, open, paste, pick, picked, redo, text, undo, firstHalf } from './fake-editor.ts';
 
+const { heldViews } = await import('../src/shared-components/about/long-paste.ts');
+
 const page = document as unknown as { execCommand: (name: string, ui?: boolean, value?: string) => boolean };
 const run = page.execCommand;
 const browser = (name: string) => Object.defineProperty(globalThis, 'navigator', { value: { userAgent: name }, configurable: true });
@@ -121,4 +123,67 @@ test('two long pastes are two steps', () => {
   assert.equal(html(), one);
   redo([0, 0]);
   assert.equal(html(), two);
+});
+
+function scroller(top: number, most: number) {
+  const heard = new Set<() => void>();
+  let at = top;
+  const el = {
+    parentElement: null,
+    scrollLeft: 0,
+    most,
+    get scrollTop() {
+      return Math.min(at, el.most);
+    },
+    scrollTo(to: { top: number }) {
+      at = Math.min(to.top, el.most);
+      heard.forEach((tell) => tell());
+    },
+    addEventListener: (_: string, tell: () => void) => heard.add(tell),
+    removeEventListener: (_: string, tell: () => void) => heard.delete(tell),
+    heard
+  };
+  return el;
+}
+
+const rootOf = (el: ReturnType<typeof scroller>) => el as unknown as HTMLElement;
+
+test('the view stays where it was before a step in parts', () => {
+  const el = scroller(300, 900);
+  const views = heldViews();
+  views.look(rootOf(el));
+  el.scrollTo({ top: 20 });
+  views.show(true);
+  assert.equal(el.scrollTop, 300);
+  assert.equal(el.heard.size, 0);
+});
+
+test('a view cut short by the undo comes back with the redo', () => {
+  const el = scroller(900, 900);
+  const views = heldViews();
+  views.look(rootOf(el));
+  el.most = 400;
+  views.show(true);
+  assert.equal(el.scrollTop, 400);
+  views.look(rootOf(el));
+  el.scrollTo({ top: 20 });
+  views.lookAgain();
+  el.most = 900;
+  views.show(false);
+  assert.equal(el.scrollTop, 900);
+  assert.equal(el.heard.size, 0);
+});
+
+test('a view cut short is forgotten when the box is scrolled', () => {
+  const el = scroller(900, 900);
+  const views = heldViews();
+  views.look(rootOf(el));
+  el.most = 400;
+  views.show(true);
+  el.scrollTo({ top: 100 });
+  el.scrollTo({ top: 400 });
+  views.look(rootOf(el));
+  el.most = 900;
+  views.show(false);
+  assert.equal(el.scrollTop, 400);
 });

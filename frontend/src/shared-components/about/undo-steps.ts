@@ -2,7 +2,7 @@ import { type Composed, isHalfComposed, rowsOf, seenHtml } from '@/infra/about-l
 
 export type Place = [line: number, spot: number];
 
-export type Pick = { was: number; now: number; halves: number[]; rows?: number[]; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
+export type Pick = { was: number; now: number; halves: number[]; rows?: number[]; start?: Place; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
 
 export function shotOf(html: string): number {
   const seen = seenHtml(html);
