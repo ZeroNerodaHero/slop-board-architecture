@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { after, beforeEach, test } from 'node:test'
+import { settle } from './quiet.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -191,9 +192,6 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({})
 }) as typeof fetch
 
-const settle = async (rounds = 60) => {
-  for (let i = 0; i < rounds; i++) await new Promise((done) => setImmediate(done))
-}
 const until = async (what: () => boolean, why: string) => {
   for (let i = 0; i < 5000; i++) {
     if (what()) return
@@ -624,7 +622,7 @@ for (const slow of [false, true])
     await newKey(tab)
     const sending = tab.send()
     if (slow) {
-      await settle(200)
+      await settle()
       assert.deepEqual([sentFor, tab.words()], [[], undefined])
     }
     go()
@@ -642,7 +640,7 @@ for (const slow of [false, true])
     const go = slow ? slowCheck() : () => undefined
     const loading = tab.dms.loadThread('ben')
     const sending = tab.send()
-    await settle(200)
+    await settle()
     if (slow) assert.deepEqual([sentFor, tab.words()], [[], undefined])
     go()
     assert.equal(await sending, TAP_AGAIN)
@@ -796,7 +794,7 @@ for (const slow of [false, true])
     await newKey(tab)
     const turning = tab.dms.toggleShield('ben', true)
     if (slow) {
-      await settle(200)
+      await settle()
       assert.equal(did(ACCEPT), 0)
     }
     go()

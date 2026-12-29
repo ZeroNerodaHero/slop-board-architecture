@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { settle, until } from './quiet.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -147,20 +148,10 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: () => true } });
 
-const settle = async () => {
-  for (let i = 0; i < 60; i++) await turnOver();
-};
-const until = async (done: () => boolean, what: string) => {
-  for (let i = 0; i < 5_000; i++) {
-    if (done()) return;
-    await turnOver();
-  }
-  assert.fail(`never: ${what}`);
-};
 const pass = async (ms: number) => {
   for (let left = ms; left > 0; left -= 500) {
     mock.timers.tick(Math.min(500, left));
-    for (let i = 0; i < 10; i++) await turnOver();
+    await settle();
   }
 };
 

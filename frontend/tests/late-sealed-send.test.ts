@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { after, beforeEach, test } from 'node:test'
+import { settle } from './quiet.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -205,9 +206,6 @@ const until = async (what: () => boolean, why: string) => {
     if (Date.now() > end) assert.fail(why)
     await new Promise((done) => setTimeout(done, 2))
   }
-}
-const settle = async () => {
-  for (let i = 0; i < 60; i++) await new Promise((done) => setImmediate(done))
 }
 
 async function become(who: Person | null) {
