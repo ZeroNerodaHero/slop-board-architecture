@@ -8,7 +8,7 @@ import { pageShows, tellWriterChanged } from '@/infra/page-account';
 import { dropReloadWords, giveBackWords } from '@/infra/reload-words';
 import { retryDelay } from '@/infra/rt/wire';
 import { sessionGoneWith } from '@/infra/session-check';
-import { wipe as wipeShield } from '@/infra/shield/db';
+import { finishWipe, wipe as wipeShield } from '@/infra/shield/db';
 import { clearLeft, clearNow, markPress, pressFailed } from '@/infra/shield/leave-mark';
 import { store } from '@/infra/store';
 
@@ -90,6 +90,7 @@ function setMeInfo(r: MeInfo) {
   else nobodyHere();
   giveBackWords(r.id, r.name);
   clearLeft(!!r.id, leaving !== null);
+  finishWipe().catch(() => undefined);
   idLogin = lastLogin();
   store.set(myIdAtom, r.id ?? null);
   store.set(renamedAtAtom, r.renamed_at ?? null);

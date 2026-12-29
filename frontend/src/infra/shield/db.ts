@@ -1,6 +1,7 @@
 import { allLogoutsHeard } from '../login-mark.ts';
 import { SHIELD_REMEMBER } from './flags.ts';
 import { noLockSince } from './lock-mark.ts';
+import { ownersOf, unfinishedWipe, wipeBegins, wipeEnds } from './wipe-mark.ts';
 
 const DB = 'shield';
 export const BASE_STORES = ['self', 'peers', 'groupKeys', 'cache', 'seen', 'media'] as const;
@@ -61,6 +62,7 @@ export const noWipeSince = (): (() => boolean) => {
 };
 
 const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>, still = () => true): Promise<T> => {
+  await finishWipe();
   const db = await open();
   if (!still()) throw new Error('no longer wanted');
   return new Promise<T>((resolve, reject) => {
@@ -129,8 +131,7 @@ export const dropOpened = (still: () => boolean): Promise<boolean> =>
     return true;
   });
 
-export const wipe = async (owner?: string, still?: () => boolean): Promise<boolean> => {
-  wipes++;
+const clear = async (still: () => boolean, owners: string[] | null = null): Promise<boolean> => {
   try {
     if (typeof indexedDB === 'undefined') return true;
     if (!opened && typeof indexedDB.databases === 'function') {
@@ -142,19 +143,14 @@ export const wipe = async (owner?: string, still?: () => boolean): Promise<boole
     if (!names.length) return true;
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(names, 'readwrite');
-      const clear = () => {
-        for (const name of names) tx.objectStore(name).clear();
+      const all = () => {
+        if (still()) for (const name of names) tx.objectStore(name).clear();
       };
-      if (still) {
-        const first = tx.objectStore(names[0]!).count();
-        first.onsuccess = () => {
-          if (still()) clear();
-        };
-      } else if (owner === undefined || !names.includes('self')) clear();
+      if (!owners || !names.includes('self')) tx.objectStore(names[0]!).count().onsuccess = all;
       else {
         const self = tx.objectStore('self').get('self') as IDBRequest<{ accountId: string } | undefined>;
         self.onsuccess = () => {
-          if (!self.result || self.result.accountId === owner) clear();
+          if (!self.result || owners.includes(self.result.accountId)) all();
         };
       }
       tx.oncomplete = () => resolve();
@@ -165,4 +161,28 @@ export const wipe = async (owner?: string, still?: () => boolean): Promise<boole
   } catch {
     return false;
   }
+};
+
+let finishing: { mark: string; work: Promise<boolean> } | null = null;
+
+const finish = (mark: string): Promise<boolean> => {
+  if (finishing?.mark === mark) return finishing.work;
+  const work = clear(() => unfinishedWipe() === mark, ownersOf(mark)).then((done) => {
+    if (done) wipeEnds(mark);
+    if (finishing?.work === work) finishing = null;
+    return done;
+  });
+  finishing = { mark, work };
+  return work;
+};
+
+export async function finishWipe(): Promise<void> {
+  for (let mark = unfinishedWipe(); mark; mark = unfinishedWipe()) if (!(await finish(mark)) || unfinishedWipe() === mark) throw new Error('not cleared yet');
+}
+
+export const wipe = (owner?: string, still?: () => boolean): Promise<boolean> => {
+  wipes++;
+  if (still) return clear(still);
+  const mark = wipeBegins(owner);
+  return mark ? finish(mark) : clear(() => true, owner === undefined ? null : [owner]);
 };
