@@ -383,7 +383,6 @@ for (const size of SIZES) {
 
 (async () => {
   let failed = 0;
-  let unjudged = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     const jobs = Object.entries(CASES).filter(([name, { engines }]) => ONLY.test(name) && (!engines || engines.includes(engine)));
@@ -401,13 +400,8 @@ for (const size of SIZES) {
               left = 0;
             } catch (e) {
               if (e.late && left > 1) continue;
-              if (e.late) {
-                unjudged += 1;
-                console.log(`NOTE  ${engine}: ${name}: too slow to judge: ${e.message}`);
-                break;
-              }
               failed += 1;
-              console.log(`FAIL  ${engine}: ${name}: ${e.message.split('\n')[0]}`);
+              console.log(`FAIL  ${engine}: ${name}: ${e.late ? `too slow to judge in ${TRIES} tries: ` : ''}${e.message.split('\n')[0]}`);
               if (SHOTS) await it?.page.screenshot({ path: `${SHOTS}/${engine}-${name.replace(/\W+/g, '-').slice(0, 80)}.png` });
               left = 0;
             } finally {
@@ -419,7 +413,6 @@ for (const size of SIZES) {
     );
     await browser.close();
   }
-  if (unjudged) console.log(`${unjudged} too slow to judge`);
-  console.log(failed ? `${failed} failed` : unjudged ? 'nothing failed' : 'all passed');
+  console.log(failed ? `${failed} failed` : 'all passed');
   process.exit(failed ? 1 : 0);
 })();
