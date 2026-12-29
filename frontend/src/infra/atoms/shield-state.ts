@@ -1,6 +1,8 @@
 import { atom } from 'jotai';
 
-import { api, type ShieldConfig, type ShieldMe, type ShieldPasskey } from '@/infra/api';
+import { api, quietly, type RequestOptions, type ShieldConfig, type ShieldMe, type ShieldPasskey } from '@/infra/api';
+import { askAgain } from '@/infra/ask-again';
+import { Stay } from '@/infra/ask-beside';
 import { myIdAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
 import { askOnOpen, type LogoutWarning, logoutWarningFrom } from '@/infra/shield/unlock-logic';
@@ -145,12 +147,38 @@ export function untilShieldStill(): Promise<void> {
   });
 }
 
+const loadShield = (config?: ShieldConfig) => import('@/infra/atoms/shield-atoms').then((m) => m.loadShield(config));
+
+const unsure = () => store.get(shieldStateAtom) === 'hidden' || !store.get(shieldMeAtom);
+
+export const shieldAsks = askAgain(
+  () => {
+    const id = store.get(myIdAtom);
+    void shieldTurns(loadShield()).catch((err: unknown) => {
+      if (store.get(myIdAtom) === id) shieldMissed(err);
+    });
+  },
+  unsure
+);
+
+export function shieldMissed(err: unknown): boolean {
+  if (unsure() && shieldAsks.missed(err)) return true;
+  shieldAsks.stop();
+  return false;
+}
+
+export function shieldWait(): RequestOptions {
+  const id = store.get(myIdAtom);
+  return shieldAsks.missing() ? quietly(true) : { beside: new Stay(() => store.get(myIdAtom) === id) };
+}
+
 let bootedFor: string | null | undefined;
 
 function boot() {
   const id = store.get(myIdAtom);
   if (id === bootedFor) return;
   bootedFor = id;
+  shieldAsks.stop();
   askedFor = null;
   passkeysAsked = null;
   store.set(shieldMeAtom, null);
@@ -163,20 +191,22 @@ function boot() {
     return;
   }
   const booting = api
-    .shieldConfig()
-    .catch(() => null)
+    .shieldConfig(shieldWait())
     .then(async (config) => {
       if (store.get(myIdAtom) !== id) return;
       store.set(shieldConfigAtom, config);
-      if (!config?.enabled.keys || !config.allowed) {
+      if (!config?.enabled?.keys || !config.allowed) {
+        shieldAsks.stop();
         store.set(shieldStateAtom, 'hidden');
         return;
       }
-      const { loadShield } = await import('@/infra/atoms/shield-atoms');
       await loadShield(config);
     })
-    .catch(() => {
-      if (store.get(myIdAtom) === id) store.set(shieldStateAtom, 'hidden');
+    .catch((err: unknown) => {
+      if (store.get(myIdAtom) !== id || !unsure()) return;
+      store.set(shieldConfigAtom, null);
+      store.set(shieldStateAtom, 'hidden');
+      shieldMissed(err);
     });
   void shieldTurns(booting);
 }

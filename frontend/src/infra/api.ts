@@ -929,8 +929,8 @@ const dmPage = (path: string, again = false) =>
 export const api = {
   me: (timeoutMs?: number) => request<MeInfo>('GET', '/api/me', undefined, { timeoutMs }),
   meAgain: (signal: AbortSignal) => request<MeInfo>('GET', '/api/me', undefined, { signal, report: false }),
-  shieldConfig: () => request<ShieldConfig>('GET', '/api/shield/config', undefined, { report: false }),
-  shieldMe: () => request<ShieldMe>('GET', '/api/shield/me', undefined, { report: false }),
+  shieldConfig: (options?: RequestOptions) => request<ShieldConfig>('GET', '/api/shield/config', undefined, { ...options, report: false }),
+  shieldMe: (options?: RequestOptions) => request<ShieldMe>('GET', '/api/shield/me', undefined, { ...options, report: false }),
   putShieldKeys: (body: ShieldKeyBody) => request<{ key: ShieldKey }>('PUT', '/api/shield/keys', body, { report: false }),
   shieldKeysOf: (name: string, timeoutMs?: number) => request<ShieldKey>('GET', `/api/shield/keys/${encodeURIComponent(name)}`, undefined, { timeoutMs, report: false }),
   shieldKeyHistory: (kid: string) => request<ShieldKey>('GET', `/api/shield/keys/history/${encodeURIComponent(kid)}`, undefined, { report: false }),
