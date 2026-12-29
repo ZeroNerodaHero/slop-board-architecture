@@ -21,7 +21,7 @@ import {
   RiVolumeUpLine
 } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { keptBy } from '@/app/explore/kept-by';
@@ -283,6 +283,9 @@ function HoverMenu({
     closing.current = null;
     setOpen(false);
   };
+  const leave = (e: ReactPointerEvent) => {
+    if (e.pointerType !== 'touch') hide();
+  };
 
   useEffect(
     () => () => {
@@ -343,9 +346,15 @@ function HoverMenu({
         onPointerEnter={(e) => {
           if (e.pointerType !== 'touch') show();
         }}
-        onPointerLeave={hide}
+        onPointerLeave={leave}
+        onMouseDown={(e) => {
+          if (menu.current?.contains(document.activeElement)) e.preventDefault();
+        }}
         onClick={() => {
-          if (open && performance.now() - shownAt.current > 500) return close();
+          if (open && performance.now() - shownAt.current > 500) {
+            if (menu.current?.contains(document.activeElement)) plus.current?.focus({ preventScroll: true });
+            return close();
+          }
           focusFirst.current = true;
           show();
         }}
@@ -361,7 +370,8 @@ function HoverMenu({
             role="menu"
             aria-label={label}
             onPointerEnter={show}
-            onPointerLeave={hide}
+            onPointerLeave={leave}
+            onMouseDown={(e) => e.preventDefault()}
             onKeyDown={walk}
             onBlur={(e) => {
               const to = e.relatedTarget;
