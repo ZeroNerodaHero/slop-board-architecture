@@ -485,6 +485,7 @@ onLockElsewhere((change) => {
     if (pressed) void shieldTurns(openAgain());
     return;
   }
+  forgetUnstored();
   if (store.get(shieldStateAtom) === 'ready') lockHere();
   else if (loading) pressed = true;
   void dropKeys(lastLockStands()).catch(() => undefined);

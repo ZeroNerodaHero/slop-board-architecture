@@ -35,7 +35,10 @@ const localStorage = {
     return marks.size;
   },
   key: (i: number) => [...marks.keys()][i] ?? null,
-  getItem: (key: string) => marks.get(key) ?? null,
+  getItem: (key: string) => {
+    if (readsAreSteps && key === LOCK_MARK) onStep?.();
+    return marks.get(key) ?? null;
+  },
   setItem: (key: string, value: string) => void marks.set(key, value),
   removeItem: (key: string) => void marks.delete(key)
 };
@@ -49,6 +52,8 @@ let line: Promise<unknown> = Promise.resolve();
 const holdsKey = (value: unknown): boolean => value instanceof CryptoKey || (!!value && typeof value === 'object' && !ArrayBuffer.isView(value) && Object.values(value).some(holdsKey));
 
 let onStep: (() => void) | null = null;
+let readsAreSteps = false;
+let working = 0;
 let oldKeys = false;
 let hidesKeys = false;
 for (const name of ['generateKey', 'importKey', 'encrypt', 'decrypt', 'deriveBits'] as const) {
@@ -58,7 +63,8 @@ for (const name of ['generateKey', 'importKey', 'encrypt', 'decrypt', 'deriveBit
     value: async (...given: unknown[]) => {
       if (oldKeys && JSON.stringify(given).includes('25519')) throw new DOMException('Unrecognized name.', 'NotSupportedError');
       onStep?.();
-      const made = await real(...given);
+      working++;
+      const made = await real(...given).finally(() => working--);
       onStep?.();
       return made;
     }
@@ -205,14 +211,20 @@ Object.assign(globalThis, {
 });
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: () => true } });
 
-const settle = async () => {
-  for (let i = 0; i < 80; i++) await turnOver();
+const LONGEST_MS = 20_000;
+const inTime = () => {
+  const end = performance.now() + LONGEST_MS;
+  return () => performance.now() < end;
 };
-const until = async (done: () => boolean, what: string) => {
-  for (let i = 0; i < 5_000; i++) {
-    if (done()) return;
+const settle = async () => {
+  const early = inTime();
+  for (let quiet = 0; quiet < 80; quiet = working ? 0 : quiet + 1) {
+    assert.ok(early(), 'the browser never answers');
     await turnOver();
   }
+};
+const until = async (done: () => boolean, what: string) => {
+  for (const early = inTime(); early(); await turnOver()) if (done()) return;
   assert.fail(`never: ${what}`);
 };
 
@@ -259,6 +271,7 @@ beforeEach(() => {
   onStep = null;
   oldKeys = false;
   hidesKeys = false;
+  readsAreSteps = false;
   keyOf[ANN.id!] = wireOf(ANN, U.kid_b64u);
 });
 afterEach(async () => {
@@ -606,30 +619,86 @@ for (const [what, work, before] of WORKS) {
   }
 }
 
-test('a tab that was remembered stays locked by a lock at each step while it opens', async () => {
-  const other = await visit();
-  for (let at = 1, ended = false; !ended; at++) {
-    assert.ok(at < 200, 'the work never ends');
-    heard = new EventTarget();
-    assert.equal(await other.shield.unlockShield(U.phrase), 'ok');
-    tables!.get('self')!.clear();
-    let steps = 0;
-    let stopped: Promise<unknown> | null = null;
-    onStep = () => {
-      if (++steps !== at) return;
-      onStep = null;
-      stopped = other.shield.lockShield().then(hear);
-    };
-    const tab = await visit(opens);
-    ended = !stopped;
-    onStep = null;
-    await (stopped ?? other.shield.lockShield().then(hear));
-    await tab.shield.loadShield();
-    await settle();
-    await staysLocked(tab, `stopped at step ${at}`);
+const pressedElsewhere = (other: Tab) => other.shield.lockShield().then(hear);
+const heardElsewhere = async () => {
+  tables!.get('self')!.clear();
+  tables!.get('device')!.delete('seed');
+  marks.set(LOCK_MARK, `locked ${Math.random()}`);
+  hear();
+};
+
+for (const [how, fault, old, hides, kept] of [
+  ['', 'nothing', false, false],
+  [' with its keys', 'nothing', false, false, true],
+  [' in a browser that has no room left', 'writes', false, false],
+  [' in a browser without the newer keys', 'nothing', true, false],
+  [' in a browser without the newer keys that has no room left', 'writes', true, false],
+  [' in a browser that does not read its keys back', 'nothing', false, true]
+] as [string, Refuses, boolean, boolean, boolean?][]) {
+  for (const [what, lock, reads] of [
+    ['a lock', pressedElsewhere, false],
+    ['the news of a lock', heardElsewhere, true]
+  ] as [string, (other: Tab) => Promise<unknown>, boolean][]) {
+    test(`a tab that was remembered stays locked by ${what} at each step while it opens${how}`, async () => {
+      oldKeys = old;
+      const other = await visit();
+      let at = 1;
+      for (let ended = false; !ended; at++) {
+        assert.ok(at < 200, 'the work never ends');
+        refuses = 'nothing';
+        hidesKeys = false;
+        heard = new EventTarget();
+        assert.equal(await other.shield.unlockShield(U.phrase), 'ok');
+        if (!kept) tables!.get('self')!.clear();
+        refuses = fault;
+        hidesKeys = hides;
+        let steps = 0;
+        let stopped: Promise<unknown> | null = null;
+        readsAreSteps = reads;
+        onStep = () => {
+          if (++steps !== at) return;
+          onStep = null;
+          stopped = lock(other);
+        };
+        const tab = await visit(opens);
+        ended = !stopped;
+        onStep = null;
+        await (stopped ?? lock(other));
+        await settle();
+        await staysLocked(tab, `stopped at step ${at}`);
+        await tab.shield.loadShield();
+        await settle();
+        await staysLocked(tab, `asked again after step ${at}`);
+      }
+      assert.ok(at > 10, 'opening has steps');
+      refuses = 'nothing';
+      assert.equal((await visit(opens)).shown(), 'locked');
+    });
   }
-  assert.equal((await visit(opens)).shown(), 'locked');
-});
+}
+
+for (const [old, how] of [
+  [false, ''],
+  [true, ' or the newer keys']
+] as [boolean, string][]) {
+  test(`the news of a lock counts at each step while the phrase is typed in a browser without room${how}`, async () => {
+    refuses = 'writes';
+    oldKeys = old;
+    const tab = await visit();
+    const steps = await atEachStep(
+      tab,
+      heardElsewhere,
+      () => tab.shield.lockShield(),
+      () => tab.shield.unlockShield(U.phrase),
+      async (when) => {
+        await staysLocked(tab, when);
+        await tab.shield.loadShield();
+        await staysLocked(tab, `asked again, ${when}`);
+      }
+    );
+    assert.ok(steps > 10, 'the work has steps');
+  });
+}
 
 test('a first setup answered after a lock ends locked and its phrase opens', async () => {
   delete keyOf[ANN.id!];
