@@ -133,7 +133,7 @@ let stopped = 0
 let take: () => Promise<string | undefined> = async () => undefined
 const fileTokens: (string | null)[] = []
 let names: { began: string[]; cut: string[]; held: Map<string, Promise<void>> } | null = null
-Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
+Object.assign(globalThis, { location: { origin: 'http://localhost', pathname: '/board/tech/hi' } })
 let reload: () => Promise<unknown> = async () => null
 let meAnswer: ((signal: AbortSignal | null | undefined) => Promise<Response>) | null = null
 

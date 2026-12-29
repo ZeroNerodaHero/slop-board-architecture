@@ -171,7 +171,6 @@ const kept = new Map<string, string>()
 const pageEvents = new EventTarget()
 const documentElement = { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   phases,
   windows,
   window: globalThis,

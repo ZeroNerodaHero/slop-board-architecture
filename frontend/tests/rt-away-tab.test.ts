@@ -9,7 +9,7 @@ await import('./alias.ts');
 const sockets: FakeSocket[] = [];
 const heardByWindow = new Map<string, (e: object) => void>();
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-Object.assign(globalThis, { window: globalThis, document: page, __BUILD__: 'b1', location: new URL('http://local/board/tech') });
+Object.assign(globalThis, { window: globalThis, document: page, location: new URL('http://local/board/tech') });
 Object.assign(globalThis, { addEventListener: (type: string, fn: (e: object) => void) => heardByWindow.set(type, fn), removeEventListener: () => undefined });
 Object.assign(globalThis, {
   WebSocket: class extends FakeSocket {

@@ -6,7 +6,7 @@ await import('./alias.ts')
 const texts = new Map<string, string>()
 const page = Object.assign(new EventTarget(), { nodeType: 9, nodeName: '#document', activeElement: null, visibilityState: 'visible' })
 const localStorage = { getItem: (key: string) => texts.get(key) ?? null, setItem: (key: string, text: string) => void texts.set(key, text), removeItem: (key: string) => void texts.delete(key) }
-Object.assign(globalThis, { localStorage, window: globalThis, document: page, __BUILD__: 'b1', location: new URL('http://local/') })
+Object.assign(globalThis, { localStorage, window: globalThis, document: page, location: new URL('http://local/') })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })
 
 const NOW = Date.now()

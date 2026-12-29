@@ -76,7 +76,6 @@ class Port {
 }
 const hear = (frame: Record<string, unknown>) => Port.all.forEach((port) => port.onmessage?.({ data: { kind: 'frame', frame } }))
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   innerHeight: 800,

@@ -65,7 +65,6 @@ class Socket {
 }
 
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   window: Object.assign(new EventTarget(), {
     innerHeight: 900,

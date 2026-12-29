@@ -124,7 +124,6 @@ export async function setStage(stubs: [RegExp, string][], at: string, real: RegE
     stage,
     window: globalThis,
     document: page,
-    __BUILD__: 'b1',
     location: new URL(`http://local${at}`),
     localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
     matchMedia: () => ({ get matches() { return stage.phone }, addEventListener: nothing, removeEventListener: nothing }),

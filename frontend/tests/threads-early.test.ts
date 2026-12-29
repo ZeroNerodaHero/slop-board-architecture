@@ -17,7 +17,7 @@ await import('./alias.ts')
 
 const page = Object.assign(new EventTarget(), { nodeType: 9, nodeName: '#document', activeElement: null, visibilityState: 'visible' })
 const box = Object.assign(new EventTarget(), { nodeType: 1, nodeName: 'DIV', tagName: 'DIV', namespaceURI: 'http://www.w3.org/1999/xhtml', ownerDocument: page, textContent: '' })
-Object.assign(globalThis, { window: globalThis, document: page, HTMLIFrameElement: class {}, __BUILD__: 'b1', location: new URL('http://local/') })
+Object.assign(globalThis, { window: globalThis, document: page, HTMLIFrameElement: class {}, location: new URL('http://local/') })
 const saved = new Map<string, string>()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) } })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })

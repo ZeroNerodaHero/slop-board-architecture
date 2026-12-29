@@ -139,7 +139,6 @@ Object.assign(globalThis, {
   indexedDB,
   IDBKeyRange: { bound: nothing },
   location: new URL('http://localhost/'),
-  __BUILD__: 'test',
   addEventListener: heard.addEventListener.bind(heard),
   removeEventListener: heard.removeEventListener.bind(heard),
   SharedWorker: class {

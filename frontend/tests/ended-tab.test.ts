@@ -36,7 +36,6 @@ class Socket {
 const kept = new Map<string, string>()
 const heard = new EventTarget()
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
   window: Object.assign(heard, { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }) }),

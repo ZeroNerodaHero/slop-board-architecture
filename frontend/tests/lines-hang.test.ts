@@ -10,7 +10,6 @@ Object.assign(globalThis, {
   document: page,
   innerHeight: 800,
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  __BUILD__: 'b1',
   location: new URL('http://local/groups/club'),
   addEventListener: heard.addEventListener.bind(heard),
   removeEventListener: heard.removeEventListener.bind(heard)

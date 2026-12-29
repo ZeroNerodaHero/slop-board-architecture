@@ -40,7 +40,6 @@ const reports: string[] = []
 Object.assign(globalThis, {
   window: globalThis,
   document: page,
-  __BUILD__: 'b1',
   location: new URL('http://local/profile/cat'),
   localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
   matchMedia: () => ({ matches: true, addEventListener: nothing, removeEventListener: nothing }),

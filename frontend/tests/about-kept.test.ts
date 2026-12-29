@@ -155,7 +155,7 @@ async function openTab(who = ANN) {
   cookie = who;
   const window = new EventTarget();
   const document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
-  const world = () => Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
+  const world = () => Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/') });
   world();
   const tag = `k${tabs}`;
   const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);

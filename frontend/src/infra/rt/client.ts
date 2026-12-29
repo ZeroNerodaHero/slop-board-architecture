@@ -3,6 +3,7 @@ import { atom } from 'jotai';
 import { sameViewer } from '@/infra/atoms/auth-atoms';
 import { record } from '@/infra/atoms/inspector-atoms';
 import { messagesEnabledAtom } from '@/infra/atoms/settings-atoms';
+import { BUILD, workerNameOf } from '@/infra/build';
 import { socketLink, socketTick } from '@/infra/debug/sockets';
 import { report } from '@/infra/report';
 import { type FromCore, openBrowserSocket, type Port, RtCore, type ToCore } from '@/infra/rt/core';
@@ -163,13 +164,13 @@ function tapOn(): boolean {
 
 function attachTab(why: string) {
   if (store.get(rtTransportAtom) !== 'tab') report('soft', `rt: ${why}. a socket for this tab instead`, { phase: 'rt' });
-  const core = new RtCore({ url: rtSocketUrl(location.href), build: __BUILD__, open: openBrowserSocket, ticket: () => fetchTicket(location.href) });
+  const core = new RtCore({ url: rtSocketUrl(location.href), build: BUILD, open: openBrowserSocket, ticket: () => fetchTicket(location.href) });
   const port: Port = { post: (msg) => deliver(msg), close: () => undefined };
   const handle = core.connect(port);
   send = handle;
   cut = () => core.stop();
   store.set(rtTransportAtom, 'tab');
-  handle({ kind: 'attach', build: __BUILD__ });
+  handle({ kind: 'attach', build: BUILD });
   handle({ kind: 'debug', on: tapOn() });
   handle({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
 }
@@ -178,7 +179,7 @@ function attachWorker(): boolean {
   if (typeof SharedWorker === 'undefined') return false;
   let worker: SharedWorker;
   try {
-    worker = new SharedWorker(new URL('../rt.worker.ts', import.meta.url), { type: 'module', name: `rt-${__BUILD__}` });
+    worker = new SharedWorker(new URL('../rt.worker.ts', import.meta.url), { type: 'module', name: workerNameOf(BUILD) });
   } catch {
     return false;
   }
@@ -201,7 +202,7 @@ function attachWorker(): boolean {
     heard = true;
     if (fellBack || gone) return;
     if (e.data.kind === 'stale') {
-      fallBack(`the rt worker is build ${e.data.build}, this page is ${__BUILD__}`);
+      fallBack(`the rt worker is build ${e.data.build}, this page is ${BUILD}`);
       return;
     }
     deliver(e.data);
@@ -215,7 +216,7 @@ function attachWorker(): boolean {
     port.close();
   };
   store.set(rtTransportAtom, 'worker');
-  post({ kind: 'attach', build: __BUILD__ });
+  post({ kind: 'attach', build: BUILD });
   post({ kind: 'debug', on: tapOn() });
   post({ kind: 'set', topics: refs.topics(), peek: refs.peeked() });
   const wait = (steps: number) => {

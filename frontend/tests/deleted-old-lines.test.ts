@@ -10,7 +10,6 @@ Object.assign(globalThis, {
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {}, toggle() {} }, style: { setProperty() {} }, dataset: {} } }),
   innerHeight: 800,
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  __BUILD__: 'b1',
   location: new URL('http://local/'),
   addEventListener: heard.addEventListener.bind(heard),
   removeEventListener: heard.removeEventListener.bind(heard)

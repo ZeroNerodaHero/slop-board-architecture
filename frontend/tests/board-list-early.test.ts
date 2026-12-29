@@ -4,6 +4,7 @@ import { test } from 'node:test'
 await import('./alias.ts')
 
 globalThis.location = { origin: 'http://localhost', pathname: '/board/tech' } as Location
+Object.defineProperty(navigator, 'sendBeacon', { value: () => true })
 
 const { QueryClientProvider, QueryObserver } = await import('@tanstack/react-query')
 const { createElement } = await import('react')

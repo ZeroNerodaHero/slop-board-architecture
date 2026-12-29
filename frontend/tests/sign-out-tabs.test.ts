@@ -29,7 +29,7 @@ const localStorage = {
 }
 const window = { addEventListener: (type: string, run: () => void) => heard.addEventListener(type, run), location: { href: 'http://localhost/' } } as Record<string, unknown>
 const document = { visibilityState: 'visible', addEventListener: (type: string, run: () => void) => page.addEventListener(type, run) }
-Object.assign(globalThis, { window, document, localStorage, __BUILD__: 'test' })
+Object.assign(globalThis, { window, document, localStorage })
 
 type Me = { id: string | null; name: string | null }
 const ANN: Me = { id: 'id-ann', name: 'ann' }

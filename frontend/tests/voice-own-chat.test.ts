@@ -158,7 +158,6 @@ Object.defineProperty(globalThis, 'navigator', {
 })
 const documentElement = { ...nodeOf('html'), classList: { toggle: nothing, add: nothing, remove: nothing } }
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   location: new URL('http://localhost/'),
   WebSocket: Socket,

@@ -12,7 +12,7 @@ let covers: (typeof element)[] = []
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible', fullscreenElement: null, querySelectorAll: () => covers })
 const win = new EventTarget()
 const localStorage = { getItem: () => null, setItem: nothing, removeItem: nothing }
-Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerWidth: 390, innerHeight: 844, __BUILD__: 'b1', location: new URL('http://local/groups/club') })
+Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerWidth: 390, innerHeight: 844, location: new URL('http://local/groups/club') })
 Object.assign(globalThis, {
   addEventListener: win.addEventListener.bind(win),
   removeEventListener: win.removeEventListener.bind(win),

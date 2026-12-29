@@ -31,9 +31,9 @@ class Port {
   }
 }
 
-const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+const page = Object.assign(new EventTarget(), { visibilityState: 'visible', querySelector: () => ({ content: 'b1' }) });
 const location = Object.assign(new URL('http://local/groups/club'), { reload: () => void (reloads += 1) });
-Object.assign(globalThis, { window: globalThis, document: page, __BUILD__: 'b1', location });
+Object.assign(globalThis, { window: globalThis, document: page, location });
 Object.assign(globalThis, { addEventListener: (type: string, fn: (e: object) => void) => heardByWindow.set(type, fn), removeEventListener: () => undefined });
 Object.assign(globalThis, { SharedWorker: class { port = new Port() } });
 globalThis.fetch = (async (path: string) => {

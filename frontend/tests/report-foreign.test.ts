@@ -6,7 +6,7 @@ const reports: { kind: string; message: string; stack?: string }[] = [];
 const heard = new Map<string, (e: object) => void>();
 let now = 1_000_000;
 mock.method(Date, 'now', () => now);
-Object.assign(globalThis, { __BUILD__: 'b1', location: new URL('http://local/board'), addEventListener: (type: string, fn: (e: object) => void) => heard.set(type, fn) });
+Object.assign(globalThis, { location: new URL('http://local/board'), addEventListener: (type: string, fn: (e: object) => void) => heard.set(type, fn) });
 Object.defineProperty(navigator, 'sendBeacon', { value: (_path: string, body: string) => !!reports.push(JSON.parse(body)) });
 
 const { installReporting } = await import('../src/infra/report.ts');

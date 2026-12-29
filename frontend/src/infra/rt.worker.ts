@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 
+import { buildOfWorker } from '@/infra/build';
 import { openBrowserSocket, RtCore, type ToCore } from '@/infra/rt/core';
 import { fetchTicket, rtSocketUrl } from '@/infra/rt/wire';
 
@@ -7,7 +8,7 @@ const scope = self as unknown as SharedWorkerGlobalScope;
 
 const core = new RtCore({
   url: rtSocketUrl(self.location.href),
-  build: __BUILD__,
+  build: buildOfWorker(scope.name),
   open: openBrowserSocket,
   ticket: () => fetchTicket(self.location.href)
 });

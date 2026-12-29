@@ -56,7 +56,6 @@ page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 Object.assign(globalThis, {
   window: globalThis,
   seen: {},
-  __BUILD__: 'test',
   location: new URL('http://localhost/'),
   localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing },
   HTMLIFrameElement: class {},

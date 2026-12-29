@@ -91,7 +91,6 @@ const history = {
 }
 Object.assign(globalThis, {
   history,
-  __BUILD__: 'test',
   window: globalThis,
   innerWidth: 1000,
   innerHeight: 800,

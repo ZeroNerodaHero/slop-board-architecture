@@ -21,7 +21,6 @@ const node = { style: { setProperty: nothing, removeProperty: nothing }, dataset
 Object.assign(globalThis, {
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', activeElement: null, documentElement: node, body: node, head: node, createElement: () => ({ ...node }), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null }),
-  __BUILD__: 'b1',
   location: new URL('http://local/'),
   localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing },
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),

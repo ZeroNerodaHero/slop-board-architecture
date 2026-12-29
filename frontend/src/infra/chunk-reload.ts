@@ -1,3 +1,5 @@
+import { BUILD } from './build.ts';
+
 export const CHUNK_RELOAD_KEY = 'chunk-reload-at';
 export const CHUNK_RELOAD_QUIET_MS = 30_000;
 
@@ -57,7 +59,7 @@ function beacon(kind: ChunkEvent): void {
     if (stuckSent) return;
     stuckSent = true;
   }
-  sendClientEvent(kind, __BUILD__, (url, body) => navigator.sendBeacon(url, body));
+  sendClientEvent(kind, BUILD, (url, body) => navigator.sendBeacon(url, body));
 }
 
 export function preloadFailure(event: Event): unknown {

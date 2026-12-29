@@ -52,7 +52,6 @@ const page = Object.assign(new EventTarget(), {
   documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} }
 })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   window: Object.assign(new EventTarget(), {
     location: new URL('http://localhost/'),

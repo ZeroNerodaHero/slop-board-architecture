@@ -91,7 +91,6 @@ Object.defineProperty(globalThis, 'navigator', {
   }
 })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   location: new URL('http://localhost/'),
   localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },

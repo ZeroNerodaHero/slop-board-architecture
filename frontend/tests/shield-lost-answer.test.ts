@@ -72,7 +72,6 @@ const database = {
   }
 }
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: Object.assign(heard, { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
   location: new URL('http://localhost/'),
   document: page,
