@@ -37,6 +37,7 @@ type Open = {
   names: Map<string, string>;
   book: Map<string, PublicKey>;
   keeper: boolean;
+  opening: Map<string, Promise<void>>;
 };
 
 const SEALED_CHARS = 500;
@@ -227,7 +228,7 @@ export async function load(group: string, fresh = false, trying = false): Promis
     wipeKeys(opened);
     if (mine !== gen) return;
     if (open) wipeKeys(open.keys);
-    open = { group, sid, epochs, keys: new Map(), newest: info.epoch, names: namesOf(info), book, keeper: info.keeper };
+    open = { group, sid, epochs, keys: new Map(), newest: info.epoch, names: namesOf(info), book, keeper: info.keeper, opening: new Map() };
     setGroupKeys(group, 'bad');
     openShown(group);
   };
@@ -272,7 +273,7 @@ export async function load(group: string, fresh = false, trying = false): Promis
   if (checked.state === 'bad') return bad(valid);
   if (open) wipeKeys(open.keys);
   const keys = checked.state === 'ok' ? checked.keys : new Map<number, Bytes>();
-  open = { group, sid, epochs: valid, keys, newest: checked.newest, names: namesOf(info), book, keeper: info.keeper };
+  open = { group, sid, epochs: valid, keys, newest: checked.newest, names: namesOf(info), book, keeper: info.keeper, opening: new Map() };
   for (const [n, K] of keys) {
     const copy = Uint8Array.from(K);
     void keepKey(cache, sid, n, copy)
@@ -358,11 +359,8 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
 
 const unlessLocked = (shown: Partial<ChatLine>): Partial<ChatLine> => (store.get(shieldStateAtom) === 'ready' ? shown : { lock: 'locked' });
 
-const opening = new Map<string, Promise<void>>();
-
 function openShut(group: string, o: Open, line: ChatLine): Promise<void> {
-  const key = `${group}:${line.id}`;
-  const going = opening.get(key);
+  const going = o.opening.get(line.id);
   if (going) return going;
   const work = (async () => {
     await openQuoted(group, o, line).catch(() => undefined);
@@ -374,8 +372,8 @@ function openShut(group: string, o: Open, line: ChatLine): Promise<void> {
       if (next.lock !== 'locked' && next.lock !== 'pending') delete next.quotes;
       return next;
     });
-  })().finally(() => opening.delete(key));
-  opening.set(key, work);
+  })().finally(() => o.opening.delete(line.id));
+  o.opening.set(line.id, work);
   return work;
 }
 
@@ -389,6 +387,22 @@ async function openQuoted(group: string, o: Open, { id, quotes, channel }: ChatL
   if (line) await openOne(group, o, line);
 }
 
+async function openNow(group: string, line: ChatLine, page: boolean): Promise<boolean> {
+  const chat = serverChat(group);
+  const o = open;
+  if (!o || o.group !== group) {
+    if (store.get(shieldStateAtom) !== 'ready') chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'locked' }));
+    return false;
+  }
+  if (store.get(groupKeysAtom)?.state === 'bad') {
+    chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'bad' }));
+    return false;
+  }
+  const isOpen = store.get(chat.linesAtom).some((l) => l.id === line.id && l.lock === 'ok');
+  if (!isOpen && (page || !o.opening.has(line.id))) await openShut(group, o, line);
+  return open === o || open?.group !== group || openNow(group, line, page);
+}
+
 export async function openLines(group: string, lines: ChatLine[], page = false): Promise<void> {
   const chat = serverChat(group);
   const there = new Set(lines.map((line) => rowOf(line.id)));
@@ -399,20 +413,7 @@ export async function openLines(group: string, lines: ChatLine[], page = false):
     const row = rowOf(quoted);
     if (row >= first && row <= last && !there.has(row)) chat.markDeleted(channel, [quoted]);
   };
-  for (const line of [...lines].reverse()) {
-    if (!line.sealed) continue;
-    const o = open;
-    if (!o || o.group !== group) {
-      if (store.get(shieldStateAtom) !== 'ready') chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'locked' }));
-      continue;
-    }
-    if (store.get(groupKeysAtom)?.state === 'bad') {
-      chat.patchLine(line.channel ?? null, line.id, (l) => ({ ...l, lock: 'bad' }));
-      continue;
-    }
-    if (!opening.has(`${group}:${line.id}`)) await openShut(group, o, line);
-    markMissing(line);
-  }
+  for (const line of [...lines].reverse()) if (line.sealed && (await openNow(group, line, page))) markMissing(line);
 }
 
 async function cardFor(group: string, words: string): Promise<EmbedCard | null> {

@@ -35,12 +35,22 @@ class Gate {
 const heard = new EventTarget()
 const kept = new Map<string, string>()
 const disk = new Map<string, Map<string, unknown>>()
+let steps: { at: number; gate: Gate; asked: number; all: number } | null = null
+const step = (request = false) => {
+  if (!steps) return null
+  if (request) steps.asked++
+  return ++steps.all === steps.at ? steps.gate.pass() : null
+}
 const answer = <T>(result: T, tx: { oncomplete: (() => void) | null }) => {
   const request = { result, onsuccess: null as (() => void) | null }
-  setImmediate(() => {
-    request.onsuccess?.()
-    setImmediate(() => tx.oncomplete?.())
-  })
+  const say = () =>
+    setImmediate(() => {
+      request.onsuccess?.()
+      setImmediate(() => tx.oncomplete?.())
+    })
+  const held = step()
+  if (held) void held.then(say)
+  else say()
   return request
 }
 const database = {
@@ -174,6 +184,7 @@ const shieldOf = (sid: string) => ({ id: sid, epoch: 1, rotate_since: (sid === c
 globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   const path = decodeURIComponent(new URL(String(input), 'http://local').pathname)
   const who = cookie
+  await step(true)
   const body = () => JSON.parse(String(init.body)) as Row
   if (path === '/api/me') return Response.json({ id: who?.id ?? null, name: who?.name ?? null })
   if (path === '/api/shield/config')
@@ -287,6 +298,14 @@ Object.assign(crypto.subtle, {
     return key
   }
 })
+const subtle = crypto.subtle as unknown as Record<string, (...asked: unknown[]) => Promise<unknown>>
+for (const name of ['decrypt', 'encrypt', 'importKey', 'unwrapKey']) {
+  const real = subtle[name]!.bind(crypto.subtle)
+  subtle[name] = async (...asked) => {
+    await step()
+    return real(...asked)
+  }
+}
 let copies: Uint8Array[] | null = null
 const copyOf = Uint8Array.from.bind(Uint8Array) as (from: Iterable<number>) => Uint8Array<ArrayBuffer>
 Object.assign(Uint8Array, {
@@ -354,6 +373,8 @@ afterEach(async () => {
   flipping?.open()
   taking?.open()
   showing?.open()
+  steps?.gate.open()
+  steps = null
   await settle()
   answering = keying = claiming = flipping = taking = showing = theirs = copies = null
   historyFails = moved = nothing = refused = false
@@ -962,3 +983,134 @@ test('no such key, lines', async () => {
   await settle()
   assert.deepEqual([locks(), timesAsked(one), waits], [['ok', 'bad', 'bad', 'bad'], before, []])
 })
+
+const chatLines = () => store.get(serverChat('club').linesAtom)
+const timesShown = () => {
+  const times = new Map<string, number>()
+  let before = chatLines()
+  const off = store.sub(serverChat('club').linesAtom, () => {
+    const now = chatLines()
+    for (const line of now) if (line.lock === 'ok' && !before.includes(line)) times.set(line.id, (times.get(line.id) ?? 0) + 1)
+    before = now
+  })
+  return { times: () => Object.fromEntries(times), off }
+}
+const comeIn = async () => begin(2, [await copy(1, ANN), await copy(2, ANN)], { lines: written.slice(1, 3) })
+const toSecond = await sealGroup(BEN.signer, { sid: club.sid, cid: GENERAL, epoch: 1, K: three[0]!.K }, textInner('line 3', { reply: { id: 's2' } }))
+const answersSecond = { ...written[2]!, sealed: toSecond.wire }
+const comeBack = async () => {
+  await begin(1, [await copy(1, ANN)], { lines: [written[0]!, written[1]!, answersSecond] })
+  await until(() => chatLines().length === 3 && chatLines().every((line) => line.lock === 'ok'), 'never opened')
+  await settle()
+  const chat = serverChat('club')
+  for (const { id } of chatLines()) chat.removeLine(id, 'general')
+  store.set(chat.deletedAtom, new Set())
+  for (const key of disk.get('cache')!.keys()) if (!key.endsWith('2')) disk.get('cache')!.delete(key)
+  shown!.lines = [written[0]!, answersSecond]
+  chat.seal!.renew('general')
+}
+const everyStep = async (start: () => Promise<void>, during: (gate: Gate) => Promise<unknown>, least: number) => {
+  const out = new Map<string, number[]>()
+  for (let at = 1; ; at++) {
+    const gate = new Gate()
+    await start()
+    steps = { at, gate, asked: 0, all: 0 }
+    await settle()
+    if (!gate.reached) await settle()
+    if (!gate.reached) {
+      assert.ok(at > least, `only ${at - 1} steps`)
+      return Object.fromEntries(out)
+    }
+    const end = JSON.stringify(await during(gate))
+    out.set(end, [...(out.get(end) ?? []), at])
+    steps = null
+  }
+}
+const sameAtEach = (got: Record<string, number[]>, wanted: unknown) => assert.deepEqual(Object.entries(got).filter(([end]) => end !== JSON.stringify(wanted)), [])
+const said = () => chatLines().map((line) => [line.lock, line.text])
+const OPEN = [['ok', 'line 2'], ['ok', 'line 3']]
+
+for (const [what, act] of [['once', () => load('club')], ['twice', async () => (await load('club'), await settle(), await load('club'))], ['without a wait', () => void load('club')]] as const)
+  test(`keys again at each step, ${what}`, async () => {
+    const got = await everyStep(
+      comeIn,
+      async (gate) => {
+        const shows = timesShown()
+        const first = chatLines().filter((line) => line.lock === 'ok').length
+        steps!.asked = 0
+        await act()
+        await settle()
+        gate.open()
+        await settle()
+        shows.off()
+        return [said(), first + Object.values(shows.times()).reduce((all, one) => all + one, 0), steps!.asked]
+      },
+      20
+    )
+    sameAtEach(got, [OPEN, 2, what === 'twice' ? 4 : 2])
+  })
+
+test('keys again at each step, an answer to a deleted line', async () => {
+  const got = await everyStep(
+    comeBack,
+    async (gate) => {
+      await load('club')
+      gate.open()
+      await settle()
+      return [chatLines().map((line) => [line.lock, line.reply?.id]), [...store.get(serverChat('club').deletedAtom)]]
+    },
+    7
+  )
+  sameAtEach(got, [[['ok', null], ['ok', 's2']], ['general/s2']])
+})
+
+const unlockAgain = async () => {
+  await until(() => ['locked', 'ready'].includes(store.get(shieldStateAtom)), 'the keys never loaded')
+  if (store.get(shieldStateAtom) === 'locked') assert.equal(await unlockShield(ANN.phrase), 'ok')
+}
+const between: [string, () => unknown, () => unknown][] = [
+  ['stop 1', () => lockShield(), unlockAgain],
+  ['stop 5', leaves[1], async () => (await become(ANN), await unlockAgain(), show('club'))],
+  ['stop 7', async () => (await become(BEN), show('club')), async () => (await become(ANN), await unlockAgain(), show('club'))],
+  ['way 3', async () => (show('den'), await ready('den')), () => show('club')]
+]
+for (const [what, act, back] of between) {
+  test(`opening, each step, ${what}`, async () => {
+    const got = await everyStep(
+      comeIn,
+      async (gate) => {
+        await act()
+        await settle()
+        const shows = timesShown()
+        gate.open()
+        await settle()
+        shows.off()
+        const late = shows.times()
+        await back()
+        await ready('club')
+        await settle()
+        return [late, said()]
+      },
+      20
+    )
+    sameAtEach(got, [{}, OPEN])
+  })
+
+  test(`opening, each step, ${what} and back`, async () => {
+    const got = await everyStep(
+      comeIn,
+      async (gate) => {
+        await act()
+        await settle()
+        await back()
+        await ready('club')
+        await settle()
+        gate.open()
+        await settle()
+        return said()
+      },
+      20
+    )
+    sameAtEach(got, OPEN)
+  })
+}
