@@ -66,6 +66,7 @@ export function MenuButton({
   const [armed, setArmed] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLUListElement | null>(null);
+  const pressed = useRef(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -144,10 +145,11 @@ export function MenuButton({
           aria-controls={open ? menuId : undefined}
           {...buttonAttrs}
           onMouseDown={(e) => {
-            if (holdsFocus()) e.preventDefault();
+            pressed.current = e.button === 0 && holdsFocus();
           }}
           onClick={() => {
-            giveBack();
+            pressed.current = false;
+            if (open && document.activeElement !== button.current) button.current?.focus({ preventScroll: true });
             setHost(button.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
             setArmed(null);
             setOpen((was) => !was);
@@ -171,6 +173,10 @@ export function MenuButton({
             onMouseDown={(e) => e.preventDefault()}
             onClick={pickedInBody}
             onBlur={(e) => {
+              if (pressed.current) {
+                pressed.current = false;
+                return;
+              }
               const to = e.relatedTarget;
               if (!(to instanceof Node) || menu.current?.contains(to) || button.current === to) return;
               setOpen(false);
