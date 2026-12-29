@@ -498,6 +498,35 @@ test('two reads out together that bring the same: nothing is asked again', async
   assert.deepEqual([links(), asked], ['elsewhere', ['get ann', 'get about-blocks', 'get use']]);
 });
 
+const EARLY = { 'the card': [() => askPeek('ann'), 'get ann'], 'the own page': [() => readPage('ann'), 'get about-blocks'] } as const;
+for (const [name, [read, what]] of Object.entries(EARLY)) {
+  test(`${name} asked before it is known who is logged in, answered after a newer read: the changed ones stay`, async () => {
+    server = { links: 'old', bio: 'old', avatar: 1, presence: 'online' };
+    me = WHO;
+    store.set(peeksAtom, {});
+    store.set(meAtom, undefined);
+    holds = new RegExp(`^${what}$`);
+    const early = read();
+    await wait(5);
+    stored(what);
+    holds = null;
+    server = { ...server, links: 'new', bio: 'new', avatar: 2 };
+    await reloadMe();
+    await loadMyProfile();
+    await wait(20);
+    const shown = () => [links(), store.get(profileBioAtom), store.get(myAvatarVersionAtom)];
+    assert.deepEqual(shown(), ['new', 'new', 2]);
+    asked.length = 0;
+    await go(what);
+    await early;
+    await wait(30);
+    assert.deepEqual(shown(), ['new', 'new', 2]);
+    await askPeek('ann');
+    assert.deepEqual([card().bio, card().avatar, label(card().socials)], ['new', 2, 'new']);
+    assert.ok(asked.filter((one) => one === 'get ann').length <= 2, asked.join());
+  });
+}
+
 test('two reads cross while a bio is typed: the letters stay', async () => {
   await open();
   holdMyBio();

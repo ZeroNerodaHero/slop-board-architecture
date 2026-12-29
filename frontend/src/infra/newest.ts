@@ -5,7 +5,7 @@ export interface Sent<T> {
 
 export interface Newest<T> {
   now: () => T | undefined;
-  ask: () => (value: T) => boolean;
+  ask: (early?: boolean) => (value: T) => boolean;
   send: () => Sent<T>;
 }
 
@@ -36,8 +36,8 @@ export function newestOf<T>(keyOf: (value: T) => string, askAgain: () => unknown
   };
   return {
     now: () => known?.value,
-    ask() {
-      const asked = ++clock;
+    ask(early = false) {
+      const asked = early ? 0 : ++clock;
       return (value) => {
         const key = keyOf(value);
         const decides = doubted > 0 && asked > doubted;

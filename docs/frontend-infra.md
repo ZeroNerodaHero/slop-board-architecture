@@ -402,10 +402,11 @@ tells no time of change, so what counts is which requests were out together:
   another device shows.
 - two reads that were out at the same time and bring different values: neither the moment they were asked nor the moment they
   were answered tells which one the server read later. What is shown stays, and the profile is asked once more (`readAgain` in
-  `profile-atoms.ts`); that answer was asked last, so it counts. Links, bio and picture of one answer share that one read, and while it
-  is out no other is asked. Another read that was out beside it and differs from it is one more pair. Nothing is asked by the clock.
+  `profile-atoms.ts`); that answer was asked last, so it counts. Links, bio and picture of one answer share that one read, and a
+  value that is being asked again is not asked a second time for the same pair. Another read that was out beside it and differs from it is one more pair. Nothing is asked by the clock.
   A value that was held back like this and was known when a save went out counts as a former one for that save.
 - two reads out together that bring the same settle it: nothing is asked.
+- a read asked before this tab knew who is logged in counts as asked before all others.
 - links of an account this tab had before can not be asked for again, so there the read asked last counts.
 - one that ran beside a save and brings neither the former value nor the saved one settles nothing: the profile is asked again.
 - a save whose answer comes after such a read is not put over it, and the profile is asked again. a read of the former value

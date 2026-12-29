@@ -212,10 +212,10 @@ function showAvatar(name: string, avatar: number | null) {
   if (changed) refaceLines(name, avatar);
 }
 
-onOwnReads((name) => {
+onOwnReads((name, _what, early) => {
   if (store.get(meAtom) !== name) return null;
   const [bios, avatars] = [ownBio, ownAvatar];
-  const [hearBio, hearAvatar] = [bios.ask(), avatars.ask()];
+  const [hearBio, hearAvatar] = [bios.ask(early), avatars.ask(early)];
   return ({ bio, avatar }) => {
     if (bios !== ownBio || store.get(meAtom) !== name) return;
     if (bio !== undefined) {

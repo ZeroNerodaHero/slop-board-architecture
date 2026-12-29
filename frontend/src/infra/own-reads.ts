@@ -8,14 +8,16 @@ export interface OwnRead {
 export type OwnAsk = 'card' | 'page';
 type Hear = (read: OwnRead) => void;
 
-const listeners = new Set<(name: string, what: OwnAsk) => Hear | null>();
+type Asks = (name: string, what: OwnAsk, early: boolean) => Hear | null;
 
-export function onOwnReads(asks: (name: string, what: OwnAsk) => Hear | null) {
+const listeners = new Set<Asks>();
+
+export function onOwnReads(asks: Asks) {
   listeners.add(asks);
 }
 
 export function askOwn(name: string, what: OwnAsk = 'card'): Hear {
-  const hears = [...listeners].flatMap((asks) => asks(name, what) ?? []);
+  const hears = [...listeners].map((asks) => asks(name, what, false) ?? ((read: OwnRead) => asks(name, what, true)?.(read)));
   return (read) => {
     for (const hear of hears) hear(read);
   };

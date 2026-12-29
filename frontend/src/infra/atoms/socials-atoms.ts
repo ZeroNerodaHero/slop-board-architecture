@@ -96,10 +96,10 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
   }
 }
 
-onOwnReads((name, what) => {
+onOwnReads((name, what, early) => {
   if (store.get(meAtom) !== name && !(what === 'page' && heard.has(name))) return null;
   const links = linksOf(name);
-  const hear = links.ask();
+  const hear = links.ask(early);
   return ({ socials }) => {
     if (!socials) return;
     hear(cleanSocials(socials));
