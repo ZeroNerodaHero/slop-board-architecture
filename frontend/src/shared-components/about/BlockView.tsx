@@ -21,6 +21,7 @@ import {
   todayIndex
 } from '@/infra/about-blocks';
 import { hostOf } from '@/infra/socials';
+import type { Full } from '@/infra/title-edit';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
 import { Face } from '@/shared-components/Face';
@@ -37,7 +38,7 @@ import { cheapPieces } from './cheap-drawing.ts';
 import { plainWeight, tooDear } from './drawing-cost.ts';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
-import { type Full, RichText } from './RichText';
+import { RichText } from './RichText';
 import { useRoom } from './room';
 
 export type PageMeta = Omit<AboutPage, 'blocks' | 'changed'>;

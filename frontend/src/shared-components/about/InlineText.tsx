@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { capLines, capText } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { fitAdded } from '@/infra/title-edit';
+import { fitAdded, fullTeller } from '@/infra/title-edit';
 import { countPoints } from '@/infra/whole-signs';
 import { cn } from '@/utils/cn';
 
+import { FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn } from './text-room';
 
@@ -13,6 +14,10 @@ type Ends = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'end
 
 const STEPS_BACK = 5;
 const SPACES_AROUND = 2;
+const ELSEWHERE = ['focusin', 'pointerdown', 'input'] as const;
+
+const LINE_ROOM = 'pb-[max(0.875rem,calc(0.6875rem/var(--face,1)-0.25rem))]';
+const LINE = 'text-[length:calc(0.6875rem/var(--face,1))] pointer-events-none absolute bottom-0 left-0 right-12 text-left font-normal normal-case leading-none tracking-normal !text-decrease';
 
 const wordsOf = (el: HTMLElement) => el.textContent ?? '';
 
@@ -85,6 +90,8 @@ export function InlineText({
     const el = ref.current;
     if (el && !composing.current && el.textContent !== value) el.textContent = value;
   }, [value]);
+  const [full, onFull] = useFull();
+  const [teller] = useState(() => fullTeller(onFull));
   const cutting = useRef(0);
   const settling = useRef(false);
   const cap = lines ? capLines : capText;
@@ -92,7 +99,9 @@ export function InlineText({
   const roomAt = (el: HTMLElement, spot: Ends) => max - countPoints(wordsOf(el)) + countPoints(rangeOf(spot).toString());
   const emit = (el: HTMLElement) => {
     const words = wordsOf(el);
-    if (words !== value) onChange(words);
+    if (words === value) return;
+    teller.room();
+    onChange(words);
   };
   const settle = (el: HTMLElement, change: () => void) => {
     settling.current = true;
@@ -109,6 +118,7 @@ export function InlineText({
     el.textContent = cap(now.slice(0, from) + cut + now.slice(to), max);
     const caret = Math.min(from + cut.length, wordsOf(el).length);
     pick(el, caret, caret);
+    return cut;
   };
   const cutComposed = (el: HTMLElement, was: string, at: [number, number]) => {
     const now = wordsOf(el);
@@ -125,11 +135,19 @@ export function InlineText({
       }
     }
     if (over(el)) rewrite(el, was, at);
+    return cut;
   };
   const endComposing = (el: HTMLElement, { was, at }: { was: string; at: [number, number] }) => {
     composing.current = null;
-    if (!over(el)) emit(el);
-    else settle(el, () => (el.isConnected ? cutComposed(el, was, at) : rewrite(el, was, at)));
+    if (!over(el)) {
+      emit(el);
+      return;
+    }
+    let cut = '';
+    settle(el, () => {
+      cut = el.isConnected ? cutComposed(el, was, at) : rewrite(el, was, at);
+    });
+    teller.typed(wordsOf(el), cut);
   };
   const stepOn = (el: HTMLElement, back: boolean) => {
     if (!over(el)) return;
@@ -139,6 +157,7 @@ export function InlineText({
       if (over(el)) rewrite(el, value, null);
       else keepInText();
     });
+    teller.stepped(wordsOf(el));
   };
   useEffect(() => {
     const el = ref.current;
@@ -152,19 +171,34 @@ export function InlineText({
       if (!spot || !data) return;
       const cut = cap(data, roomAt(el, spot));
       if (cut === data) return;
-      const whole = replacesWord(e, el, spot);
+      const put = replacesWord(e, el, spot) ? '' : cut;
+      const typed = breaks || e.inputType === 'insertText' || e.inputType === 'insertReplacementText';
       e.preventDefault();
-      if (!cut || whole) return;
-      pick(el, ...offsetsIn(el, spot));
-      document.execCommand('insertText', false, cut);
+      if (put) {
+        pick(el, ...offsetsIn(el, spot));
+        document.execCommand('insertText', false, put);
+      }
+      if (typed) teller.typed(wordsOf(el), put);
+      else teller.put(wordsOf(el), cap(data, Infinity), put);
     };
     el.addEventListener('beforeinput', guard);
     return () => el.removeEventListener('beforeinput', guard);
   });
+  useEffect(() => {
+    if (!full.what) return;
+    const leave = (e: Event) => {
+      const el = ref.current;
+      if (document.activeElement !== el && !el?.contains(e.target as Node)) teller.room();
+    };
+    for (const type of ELSEWHERE) document.addEventListener(type, leave, true);
+    return () => {
+      for (const type of ELSEWHERE) document.removeEventListener(type, leave, true);
+    };
+  }, [full.what, teller]);
   const count = [...value].length;
-  const near = editable && count >= max * 0.8;
+  const near = editable && (count >= max * 0.8 || Boolean(full.what));
   return (
-    <span className={cn('relative block min-w-0', near && 'pb-3.5')}>
+    <span className={cn('relative block min-w-0', near && LINE_ROOM)}>
       <span
         ref={ref}
         id={id}
@@ -188,8 +222,16 @@ export function InlineText({
             }
           }
           const raw = wordsOf(el);
-          if (!composing.current && cap(raw, max) !== raw) rewrite(el, value, null);
-          onChange(wordsOf(el));
+          const refused = !composing.current && over(el);
+          const cut = !composing.current && cap(raw, max) !== raw ? rewrite(el, value, null) : '';
+          const words = wordsOf(el);
+          if (history) teller.stepped(words);
+          else if (!refused || words !== value) teller.room();
+          if (refused) teller.typed(words, cut);
+          onChange(words);
+        }}
+        onBlur={(e) => {
+          if (document.activeElement !== e.currentTarget) teller.room();
         }}
         onCompositionStart={(e) => {
           clearTimeout(cutting.current);
@@ -219,17 +261,22 @@ export function InlineText({
           const spot = cut === text && countPoints(text) + SPACES_AROUND <= room ? null : spotUnder(el, e.clientX, e.clientY);
           if (!spot) return;
           e.preventDefault();
-          if (!cut) return;
-          el.focus();
-          const [at] = offsetsIn(el, spot);
-          pick(el, at, at);
-          document.execCommand('insertText', false, cut);
+          if (cut) {
+            el.focus();
+            const [at] = offsetsIn(el, spot);
+            pick(el, at, at);
+            document.execCommand('insertText', false, cut);
+          }
+          teller.put(wordsOf(el), cap(text, Infinity), cut);
         }}
         onPaste={(e) => {
           e.preventDefault();
           const spot = spotIn(e.currentTarget);
-          const cut = spot ? cap(e.clipboardData.getData('text/plain'), roomAt(e.currentTarget, spot)) : '';
+          if (!spot) return;
+          const text = e.clipboardData.getData('text/plain');
+          const cut = cap(text, roomAt(e.currentTarget, spot));
           if (cut) document.execCommand('insertText', false, cut);
+          teller.put(wordsOf(e.currentTarget), cap(text, Infinity), cut);
         }}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
@@ -258,6 +305,7 @@ export function InlineText({
           {count}/{max}
         </span>
       )}
+      {editable && <FullLine id={`${id}-full`} full={full} lines={1} className={LINE} />}
     </span>
   );
 }

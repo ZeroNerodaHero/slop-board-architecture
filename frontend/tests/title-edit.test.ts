@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { capLines, capText, fitGap, htmlToMarkdown, MD_MAX, SUB_MAX, TITLE_MAX } from '../src/infra/about-blocks.ts';
 import { fitInsert } from '../src/infra/composer-state.ts';
-import { fitAdded } from '../src/infra/title-edit.ts';
+import { fitAdded, type Full, fullTeller } from '../src/infra/title-edit.ts';
 
 const SIGNS: [string, string][] = [
   ['a flag', '\u{1F1EB}\u{1F1F7}'],
@@ -79,4 +79,60 @@ test('a composed word that took letters beside it in still leaves the old ones',
   assert.equal(settled('cafe', 'cafe\u0301', null, 4), 'cafe');
   assert.equal(settled('\u{1F600}23456789a', '\u{1F600}\u{1F601}23456789a', null), '\u{1F600}23456789a');
   assert.equal(settled('123456789\u{1F600}', '123456789\u{1F601}\u{1F600}', null), '123456789\u{1F600}');
+});
+
+const teller = () => {
+  const said: (Full | null)[] = [];
+  return { said, ...fullTeller((what) => said.push(what)) };
+};
+
+test('a letter refused by a full title is told once, and again only after there was room', () => {
+  const { said, typed, room } = teller();
+  room();
+  assert.deepEqual(said, []);
+  for (let i = 0; i < 6; i += 1) typed('full', '');
+  assert.deepEqual(said, ['look']);
+  room();
+  room();
+  assert.deepEqual(said, ['look', null]);
+  typed('full', '');
+  assert.deepEqual(said, ['look', null, 'look']);
+});
+
+test('a paste or drop that is cut is told every time, one that fits is not', () => {
+  const { said, put, typed } = teller();
+  put('full', 'abc', 'abc');
+  put('full', 'abc  ', 'abc');
+  assert.deepEqual(said, []);
+  put('full', 'abcd', 'abc');
+  put('full', 'more', '');
+  assert.deepEqual(said, ['words', 'words']);
+  typed('full', '');
+  assert.deepEqual(said, ['words', 'words']);
+});
+
+test('typed or composed words that go in partly are told as cut', () => {
+  const { said, typed } = teller();
+  typed('full', '你好');
+  typed('full', '');
+  assert.deepEqual(said, ['words']);
+});
+
+test('undo ends the line, and a redo of the cut words tells it again', () => {
+  const { said, put, stepped } = teller();
+  put('a title that was cut', 'cut off', 'cut');
+  stepped('a title');
+  assert.deepEqual(said, ['words', null]);
+  stepped('a title that was cut');
+  stepped('a title that was cut');
+  assert.deepEqual(said, ['words', null, 'words']);
+});
+
+test('a redo to a full title that lost nothing says nothing', () => {
+  const { said, put, typed, stepped } = teller();
+  put('full', 'more', '');
+  typed('full', '');
+  stepped('ful');
+  stepped('full');
+  assert.deepEqual(said, ['words', null]);
 });

@@ -4,6 +4,7 @@ import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHt
 import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, sameWords, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-state';
+import { type Full, leavesOut } from '@/infra/title-edit';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
@@ -174,11 +175,7 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
   return false;
 }
 
-export type Full = 'words' | 'look';
-
 const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
-
-const leavesOut = (words: string, cut: string) => words !== cut && (!cut || words.slice(cut.length).trim() !== '');
 
 function takeBack(root: HTMLElement, html: string, further: boolean) {
   const restore = keptSpot(root);

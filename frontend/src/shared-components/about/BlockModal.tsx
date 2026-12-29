@@ -1,9 +1,8 @@
 import { RiCloseLine } from '@remixicon/react';
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal, flushSync } from 'react-dom';
+import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
-import { BOX_FULL, END_LEFT_OUT } from '@/infra/about-finish';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
@@ -14,8 +13,8 @@ import { BlockSettings, type Size } from './BlockTools';
 import { TOOL } from './tool';
 import { BlockView, type PageMeta } from './BlockView';
 import { MarkRow } from './FormatTools';
+import { FullLine, useFull } from './FullLine';
 import { KIND_ICON } from './GridParts';
-import type { Full } from './RichText';
 import { caretToEnd } from './text-room';
 
 type Fit = { w: number; h: number; k: number };
@@ -25,6 +24,8 @@ const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea, a[href
 const POP_MS = 220;
 const LIVE = 'input, textarea, button, a, [contenteditable="true"], [role=slider]';
 
+const faceScale = (k: number) => ({ '--face': k }) as CSSProperties;
+
 const shown = (el: HTMLElement) => el.getClientRects().length > 0;
 
 function typeIn(host: HTMLElement | null): boolean {
@@ -33,28 +34,6 @@ function typeIn(host: HTMLElement | null): boolean {
   editable.focus({ preventScroll: true });
   caretToEnd(editable);
   return true;
-}
-
-function FullNote({ what }: { what: Full }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [short, setShort] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const tall = () => el.offsetHeight > 2.5 * parseFloat(getComputedStyle(el).lineHeight);
-    setShort(tall());
-    const watch = new ResizeObserver(() => flushSync(() => setShort(tall())));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
-  return (
-    <>
-      <span ref={ref} className={cn('block', short && 'pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 opacity-0')}>
-        {what === 'words' ? END_LEFT_OUT : BOX_FULL}
-      </span>
-      {short && <span aria-hidden>{BOX_FULL}</span>}
-    </>
-  );
 }
 
 export function BlockModal({
@@ -89,7 +68,7 @@ export function BlockModal({
   const shade = useRef<HTMLDivElement>(null);
   const played = useRef(false);
   const [fit, setFit] = useState<Fit | null>(null);
-  const [full, setFull] = useState<{ what: Full | null; nth: number }>({ what: null, nth: 0 });
+  const [full, onFull] = useFull();
   useStackedWindow(root, 'about-block');
   useLooseEscape(root, 'about-block', onClose);
   useSheetBack(onClose, true, 'about-block');
@@ -202,7 +181,6 @@ export function BlockModal({
   };
 
   const word = kindWord(b.kind);
-  const onFull = (what: Full | null) => setFull(({ nth }) => ({ what, nth: nth + 1 }));
 
   return createPortal(
     <div
@@ -231,9 +209,7 @@ export function BlockModal({
             </span>
             <span>{word}</span>
           </h2>
-          <span id="about-box-full" role="status" className="relative min-w-0 flex-1 text-right font-code text-[0.6875rem] leading-tight text-decrease">
-            {full.what && <FullNote key={full.nth} what={full.what} />}
-          </span>
+          <FullLine id="about-box-full" full={full} lines={2} className="relative min-w-0 flex-1 text-right leading-tight" />
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
           </button>
@@ -256,7 +232,7 @@ export function BlockModal({
               >
                 <div
                   id="about-modal-face"
-                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
+                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', ...faceScale(fit.k) }}
                   className="overflow-hidden"
                 >
                   <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />
