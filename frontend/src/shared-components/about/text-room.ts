@@ -1,8 +1,7 @@
-import { rowsOf as seenRows } from '@/infra/about-lines';
 import { pastEmoji } from '@/infra/whole-signs';
 
 import { SIZED } from './format.ts';
-import { shotOf } from './undo-steps.ts';
+import { rowsShot } from './undo-steps.ts';
 
 export const GAP = 'gap';
 const LINES = 'p,div,li,h2,h3,blockquote';
@@ -135,7 +134,7 @@ export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>) {
   firm.add(text);
 }
 
-function signAfter(line: Node, node: Node, offset: number): [Text, number] | null {
+export function signAfter(line: Node, node: Node, offset: number): [Text, number] | null {
   if (node instanceof Text && offset < node.length) return [node, offset];
   const from = document.createRange();
   from.setStart(node, offset);
@@ -337,8 +336,6 @@ export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
   const bare = !dropped && line !== null && nodeAt(line, 1)[0].parentNode === line;
   if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), to: 0, bare, headless: false, shown: showsSpace(line), above, over: wordRows(above), near: true });
 }
-
-const rowsShot = (html: string) => shotOf(seenRows(html));
 
 function seenNow(root: HTMLElement, lost: Lost, rows: number): Seen {
   const lines = lost.size > 0 ? linesOf(root) : [];

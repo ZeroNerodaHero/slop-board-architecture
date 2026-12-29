@@ -13,6 +13,7 @@ import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
+import { writeRows } from './long-paste.ts';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
 import { signFace, signsIn, wrapSigns } from './sign-font.ts';
@@ -64,7 +65,7 @@ import {
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
-import { knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
+import { knows, oneStep, type Pick, type Place, rowsShot, shotOf, stepTo } from './undo-steps.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -180,9 +181,10 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
 
 const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
 
-function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null) {
+function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null, finish: () => void) {
   const restore = pickBack ?? keptSpot(root);
   document.execCommand('undo');
+  finish();
   if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
   if (root.innerHTML !== html) root.innerHTML = html;
   restore();
@@ -684,7 +686,7 @@ export function RichText({
         const tried = wordsOf(el);
         undoing.current = true;
         try {
-          takeBack(el, good.current, further, origin.current);
+          takeBack(el, good.current, further, origin.current, finishStep);
         } finally {
           undoing.current = false;
         }
@@ -744,16 +746,22 @@ export function RichText({
   const insert = (text: string, later = false, heads?: ReadonlySet<Element>, held = false): boolean => {
     const nested = inserting.current;
     let fits = true;
+    let rows: number[] = [];
     inserting.current = true;
     try {
-      document.execCommand('insertText', false, text);
+      const el = ref.current;
+      if (el && inChromium()) rows = writeRows(el, text, () => rowsShot(el.innerHTML));
+      else document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
       if (ref.current && held) freeSpace(ref.current);
       if (ref.current && text.endsWith('\n')) noteSpace(ref.current, lost.current, false);
       if (ref.current) keepSizes(ref.current, { pasted: true });
       if (ref.current && heads) fits = plainHeads(ref.current, heads);
-      emit(later, false, 'words', ref.current && !nested ? noteStep(ref.current) : undefined);
+      const html = ref.current && !nested ? noteStep(ref.current) : undefined;
+      const made = rows.length ? picks.current.at(-1) : undefined;
+      if (made && ref.current) Object.assign(made, { rows, at: caretSpot(ref.current) });
+      emit(later, false, 'words', html);
     }
     return fits;
   };
@@ -805,11 +813,15 @@ export function RichText({
   };
   const finishStep = () => {
     const el = ref.current;
-    const step = half.current;
-    half.current = null;
-    if (!el || !step) return;
-    if (el.innerHTML === step.html) document.execCommand(step.back ? 'undo' : 'redo');
-    if (!half.current) emit(false, false, 'step');
+    if (!el || !half.current) return;
+    while (half.current) {
+      const { html, back } = half.current;
+      half.current = null;
+      if (el.innerHTML !== html) break;
+      if (back) pastes.takeRest(el);
+      document.execCommand(back ? 'undo' : 'redo');
+    }
+    emit(false, false, 'step');
   };
   const putSizesOn = () => {
     const el = ref.current;

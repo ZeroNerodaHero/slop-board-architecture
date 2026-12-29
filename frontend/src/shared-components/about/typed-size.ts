@@ -102,6 +102,7 @@ function putOn({ el, spans }: Wrap) {
 
 export function pastedSizes() {
   let pastes: { shape: string; wraps: Wrap[] }[] = [];
+  let off: Wrap[] = [];
   return {
     note(root: HTMLElement, wraps: Wrap[]) {
       pastes = [...pastes.slice(1 - PASTES_KEPT), { shape: shapeOf(root), wraps }];
@@ -109,8 +110,12 @@ export function pastedSizes() {
     takeOff(root: HTMLElement): boolean {
       const shape = pastes.length ? shapeOf(root) : '';
       const paste = pastes.findLast((one) => one.shape === shape && one.wraps.every(({ el }) => root.contains(el)));
-      paste?.wraps.forEach(takeOff);
+      off = paste?.wraps ?? [];
+      off.forEach(takeOff);
       return paste !== undefined;
+    },
+    takeRest(root: HTMLElement) {
+      off.filter(({ el }) => root.contains(el)).forEach(takeOff);
     },
     putOn(root: HTMLElement): boolean {
       const bare = pastes.flatMap(({ wraps }) => wraps).filter(({ el }) => el.style.fontSize && root.contains(el));
@@ -119,6 +124,7 @@ export function pastedSizes() {
     },
     forget() {
       pastes = [];
+      off = [];
     }
   };
 }
