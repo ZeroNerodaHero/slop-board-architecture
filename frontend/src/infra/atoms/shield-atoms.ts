@@ -68,14 +68,15 @@ const drop = async (owner?: string) => {
   signer = null;
   cacheKey = null;
   forgetBooks();
-  await wipe(owner);
   store.set(shieldStorageAtom, null);
   if (SHIELD_REMEMBER) store.set(shieldRememberedAtom, false);
+  await wipe(owner);
 };
 
 const forget = async (state: ShieldState, owner?: string) => {
-  await drop(owner);
+  const dropped = drop(owner);
   store.set(shieldStateAtom, state);
+  await dropped;
 };
 
 const failed = async (err: unknown, same = sameAccount(), still = () => true) => {
@@ -107,12 +108,13 @@ const fromDevice = (myId: string, kid: string, stale: boolean, still: () => bool
     accountId: myId,
     kid,
     useSeed: async (seed, expect) => {
+      if (!still()) return false;
       if (stale) await drop();
       return (await useSeed(seed, expect, still)) === 'ok';
     }
   });
 
-async function load(known?: ShieldConfig): Promise<void> {
+async function load(known?: ShieldConfig, readBefore?: string): Promise<void> {
   const me = store.get(meAtom);
   const myId = store.get(myIdAtom);
   if (!me || !myId) {
@@ -140,6 +142,10 @@ async function load(known?: ShieldConfig): Promise<void> {
     store.set(shieldStateAtom, 'unsupported');
     return;
   }
+  const from = unlocks;
+  const was = signer;
+  const newsElsewhere = () => !still() || unlocks !== from;
+  const changed = () => newsElsewhere() || signer !== was;
   let info: ShieldMe;
   try {
     info = await api.shieldMe(shieldWait());
@@ -152,29 +158,35 @@ async function load(known?: ShieldConfig): Promise<void> {
   const cleared = leftCleared();
   if (cleared && !(await cleared)) throw new Error('not cleared yet');
   if (left()) return;
+  if (changed()) return load(config);
   store.set(shieldMeAtom, info);
   if (SHIELD_REMEMBER) await loadRemember(myId, info.key?.kid ?? null);
-  const from = unlocks;
   const local = await loadSelf().catch(() => undefined);
   if (left()) return;
+  if (changed()) return load(config);
   if (local && local.accountId !== myId) {
     await forget('hidden');
   }
   const mine = local && local.accountId === myId ? local : undefined;
+  const kid = mine && b64u.encode(mine.kid);
+  if (kid && kid !== info.key?.kid && kid !== readBefore) return load(config, kid);
   if (!info.key) {
-    if (mine) await forget('off');
+    if (mine || signer) await forget('off');
     else store.set(shieldStateAtom, 'off');
     return;
   }
-  if (mine && b64u.encode(mine.kid) === info.key.kid) {
-    if (await setReady(mine, () => still() && !left())) return;
+  if (mine && kid === info.key.kid) {
+    if (await setReady(mine, () => !changed() && !left())) return;
     if (left()) return;
     return load(config);
   }
-  if (SHIELD_REMEMBER && (await fromDevice(myId, info.key.kid, !!mine, still))) return;
+  const wanted = info.key.kid;
+  const fits = () => !newsElsewhere() && (!signer || signer === was || b64u.encode(signer.kid) === wanted);
+  if (SHIELD_REMEMBER && (await fromDevice(myId, wanted, !!mine, fits)) && fits()) return;
   if (left()) return;
-  if (!still() || unlocks !== from) return load(config);
+  if (changed()) return load(config);
   if (mine) await forget('locked');
+  else if (signer) lockHere();
   else store.set(shieldStateAtom, 'locked');
 }
 
@@ -509,7 +521,7 @@ onLockElsewhere((change) => {
     return;
   }
   forgetUnstored();
-  if (store.get(shieldStateAtom) === 'ready') lockHere();
+  if (signer || store.get(shieldStateAtom) === 'ready') lockHere();
   else if (loading || shieldAsks.missing()) pressed = true;
   void dropOpened(lastLockStands()).catch(() => undefined);
 });
