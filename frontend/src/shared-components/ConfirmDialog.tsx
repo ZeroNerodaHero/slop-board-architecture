@@ -202,7 +202,7 @@ function ConfirmBox({
       />
       <h2
         id={`${id}-title`}
-        className={cn('border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
+        className={cn('break-words border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
       >
         {icon}
         {title}

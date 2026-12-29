@@ -223,6 +223,12 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
       if (await page.locator('#user-drawer-open[aria-expanded=true]').count()) await page.keyboard.press('Escape');
       await wait(600);
     },
+    large: () => page.evaluate(() => localStorage.setItem('settings.textSize', '125')),
+    fits: () => page.evaluate(() => {
+      const notice = document.getElementById('group-action-error');
+      const title = notice.querySelector('h2');
+      return notice.scrollWidth <= notice.clientWidth && title.scrollWidth <= title.clientWidth;
+    }),
     notices: () => page.locator('dialog[open]').count(),
     path: () => new URL(page.url()).pathname,
     comesBack: async () => {
@@ -658,6 +664,25 @@ for (const to of PLACES)
     await heard(it, /^garden · channel cooldown not saved the channel is gone$/);
     await closes(it, 'ok', path);
   };
+CASES['the longest name of a group and two fields fit in the notice after the group was left for home'] = async (it) => {
+  const name = 'mossgardenmossgardenmossgardenmo';
+  it.at.room.title = name;
+  it.at.ends = ['refused', 'refused'];
+  await it.large();
+  await it.fromList();
+  for (const id of ['group-about', 'group-tab-title']) {
+    await it.into('about', id);
+    await it.type(id, 'two');
+    await it.keys('Enter');
+  }
+  await it.out(2);
+  await it.leaves();
+  await it.goes('home');
+  await it.answer();
+  await it.answer();
+  await heard(it, new RegExp(`^${name} · about and tab title not saved not allowed$`));
+  same(await it.fits(), true, 'the notice fits');
+};
 for (const what of ['about', 'channel name']) {
   CASES[`${what}: refused after the group was left and opened again: told once, without its name`] = async (it) => {
     await leftWith(it, what, ['refused'], 'home');
