@@ -17,6 +17,7 @@ const ANSWERS = {
   '/api/users/billy/about-blocks': about,
   '/api/users/ann/about-blocks': about,
   '/api/me/board-filters': { words: [] },
+  '/api/config/turnstile': { enabled: false, siteKey: null },
   '/api/notifications': { settings: {}, items: [] },
   '/api/boards': { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: NOW },
   '/api/groups': [],
