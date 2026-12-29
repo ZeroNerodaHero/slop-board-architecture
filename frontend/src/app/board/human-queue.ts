@@ -122,6 +122,8 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
     settle((waiter) => waiter.fail(HUMAN_BROKEN))
   }
 
+  const refuse = (err: Error) => settle((waiter) => waiter.fail(err))
+
   return {
     widget(): HumanWidget {
       current += 1
@@ -172,6 +174,7 @@ export function humanQueue(on: HumanQueueEvents, waitMs = HUMAN_WAIT_MS, freshMs
       return wait
     },
     lose,
+    refuse,
     forget() {
       ready = null
     },

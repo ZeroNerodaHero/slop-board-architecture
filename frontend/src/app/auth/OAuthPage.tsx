@@ -238,6 +238,7 @@ function PickName() {
   }, []);
 
   const wanted = cleanName(name);
+  useEffect(() => human.drop(), [wanted]);
   const state = useNameState(wanted, takenOnClaim);
   const ready = !busy && !gone && isValidName(wanted) && mayClaim(wanted, state) && human.ready;
 
@@ -246,10 +247,11 @@ function PickName() {
     if (!ready) return;
     setBusy(true);
     setStatus('');
-    const token = human.token;
-    human.spent();
     try {
-      await api.oauthSignup(wanted, token);
+      const pass = await human.pass();
+      if (!pass) return;
+      human.spent();
+      await api.oauthSignup(wanted, pass.token);
       await newLogin();
       identityChanged();
       setClaimed(wanted);

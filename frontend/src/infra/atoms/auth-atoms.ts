@@ -585,6 +585,10 @@ export function clearAuthError() {
   store.set(authErrorAtom, '');
 }
 
+export function showAuthError(err: unknown) {
+  store.set(authErrorAtom, messageOf(err));
+}
+
 export type AuthMode = 'login' | 'signup';
 
 export const authDialogAtom = atom<AuthMode | null>(null);
