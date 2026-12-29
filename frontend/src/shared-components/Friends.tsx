@@ -14,6 +14,7 @@ import { type Presence, PRESENCE_WORD } from '@/infra/atoms/presence-atoms';
 import { dmUnreadAtom, groupUnreadAtom } from '@/infra/atoms/unread-atoms';
 import {
   type PanelSide,
+  rootPx,
   setSidebarFolded,
   setSidebarShares,
   type SidebarFolds,
@@ -70,11 +71,6 @@ interface Sizes {
   face: number;
   search: number;
   head: number;
-}
-
-function rootPx(): number {
-  const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return Number.isFinite(px) && px > 0 ? px : 16;
 }
 
 function sizesOf(rem: number, mobile: boolean): Sizes {

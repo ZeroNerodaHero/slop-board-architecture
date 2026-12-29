@@ -313,6 +313,11 @@ export function applyTextSizeTo(root: HTMLElement) {
   else root.style.fontSize = `${size}%`;
 }
 
+export function rootPx(): number {
+  const px = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(px) && px > 0 ? px : 16;
+}
+
 store.sub(textSizeAtom, () => applyTextSizeTo(document.documentElement));
 
 export function applyStoredTextSize() {
