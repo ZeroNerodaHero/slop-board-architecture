@@ -240,20 +240,21 @@ function fitPaste(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: stri
   return leavesOut(text, fits) && fits.includes('\n') ? fits.trimEnd() : fits;
 }
 
-function cutCommit(root: HTMLElement, text: string, lost: Lost) {
+function cutCommit(root: HTMLElement, text: string, lost: Lost): string {
   const at = caretText();
-  if (!at || !text || !root.contains(at[0])) return;
+  if (!at || !text || !root.contains(at[0])) return '';
   const [node, end] = at;
   const start = end - text.length;
   const plain = (s: string) => s.replace(/\u00a0/g, ' ');
-  if (start < 0 || plain(node.data.slice(start, end)) !== plain(text)) return;
+  if (start < 0 || plain(node.data.slice(start, end)) !== plain(text)) return '';
   const r = document.createRange();
   r.setStart(node, start);
   r.setEnd(node, end);
   const cut = fitText(root, r, text, lost);
-  if (!cut) return;
+  if (!cut) return '';
   window.getSelection()?.setBaseAndExtent(node, start, node, end);
   document.execCommand('insertText', false, cut);
+  return cut;
 }
 
 const wordsOf = (...lines: HTMLElement[]) =>
@@ -354,6 +355,8 @@ function copiesPlainLinks(root: HTMLElement) {
   root.addEventListener('beforeinput', put, { capture: true });
   setTimeout(put);
 }
+
+const TYPED = /^insert(Text|Paragraph|LineBreak|CompositionText|FromComposition)$/;
 
 const DELETES = /^delete(Content|Word|SoftLine|HardLine)(Back|For)ward$|^deleteByCut$/;
 
@@ -665,10 +668,12 @@ export function RichText({
   const [state, setState] = useState<ToolState>(NO_TOOLS);
   const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
   const told = useRef<{ what: Full; size: number } | null>(null);
-  const ended = useRef(new Set<number>());
+  const ended = useRef(new Map<number, Full>());
   const tellFull = (what: Full, again = false) => {
-    if (what === 'words') ended.current.add(shotOf(good.current));
-    if (!again && told.current?.what === what) return;
+    const now = told.current?.what;
+    const same = !again && now !== undefined && (now === 'look') === (what === 'look');
+    if (what !== 'look') ended.current.set(shotOf(good.current), same ? now : what);
+    if (same) return;
     told.current = { what, size: last.current?.length ?? 0 };
     onFull?.(what);
   };
@@ -678,7 +683,8 @@ export function RichText({
     onFull?.(null);
   };
   const tellStep = (look: boolean) => {
-    if (ended.current.size && ended.current.has(shotOf(good.current))) tellFull('words');
+    const cut = ended.current.size ? ended.current.get(shotOf(good.current)) : undefined;
+    if (cut) tellFull(cut);
     else if (look) tellFull('look');
     else hasRoom();
   };
@@ -715,7 +721,10 @@ export function RichText({
       else if (refused) tellFull(what);
       else if (keepable(next) && told.current && (told.current.what === 'look' ? next !== last.current : next.length < told.current.size)) hasRoom();
       if (told.current) told.current.size = next.length;
-      if (what !== 'step' && (told.current || ended.current.size)) ended.current[told.current?.what === 'words' ? 'add' : 'delete'](shotOf(html));
+      if (what !== 'step' && (told.current || ended.current.size)) {
+        if (told.current && told.current.what !== 'look') ended.current.set(shotOf(html), told.current.what);
+        else ended.current.delete(shotOf(html));
+      }
       keepSpaces(el, html, lost.current, times.current);
     }
     if (next === last.current) return;
@@ -981,7 +990,7 @@ export function RichText({
         insert(cut, true);
       }
       const typed = breaks || e.inputType === 'insertText';
-      if (typed || leavesOut(data, cut)) tellFull('words', !typed);
+      if (typed || leavesOut(data, cut)) tellFull(typed && !cut ? 'typed' : 'words', !typed);
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
@@ -1090,7 +1099,7 @@ export function RichText({
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
-          emit(true, back, history ? 'step' : native.inputType.startsWith('insert') && !own ? 'words' : 'look');
+          emit(true, back, history ? 'step' : TYPED.test(native.inputType) ? 'typed' : native.inputType.startsWith('insert') && !own ? 'words' : 'look');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;
@@ -1110,14 +1119,18 @@ export function RichText({
           const { was, step } = start.current;
           held.current = null;
           let over = false;
+          let part = '';
           ahead.current = [];
           picks.current.push({ was, now: shotOf(el.innerHTML), halves: [], ...inLine.current });
           inLine.current = null;
           try {
-            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) over = fitGap(e.data, pick.gap) !== e.data;
+            if (pick && whole(() => joinComposed(el, picks.current, pick, e.data, tooLong))) {
+              part = fitGap(e.data, pick.gap);
+              over = part !== e.data;
+            }
             if (tooLong(htmlToMarkdown(el.innerHTML))) {
               over = true;
-              cutCommit(el, e.data, lost.current);
+              part = cutCommit(el, e.data, lost.current);
             }
           } finally {
             composing.current = false;
@@ -1126,8 +1139,9 @@ export function RichText({
           const { current: letter } = first;
           const word = letter && e.data && letter !== e.data ? { first: letter, words: e.data } : undefined;
           oneStep(picks.current, step, { now: shotOf(el.innerHTML), at: picks.current[step]?.from && caretSpot(el), word });
-          emit(true, false, 'words');
-          if (over) tellFull('words');
+          const what = over && part ? 'words' : 'typed';
+          emit(true, false, what);
+          if (over) tellFull(what);
         }}
         onCopy={(e) => copiesPlainLinks(e.currentTarget)}
         onCut={(e) => copiesPlainLinks(e.currentTarget)}

@@ -92,14 +92,14 @@ test('typing on at the limit is told once, and again after there was room', () =
   for (const letter of 'bcd') press('insertText', letter);
   press('insertParagraph');
   assert.equal(text(), words(MD_MAX));
-  assert.deepEqual(told, ['words']);
+  assert.deepEqual(told, ['typed']);
   takeOut('deleteContentBackward', [0, MD_MAX - 1], [0, MD_MAX]);
-  assert.deepEqual(told, ['words', null]);
+  assert.deepEqual(told, ['typed', null]);
   at(MD_MAX - 1);
   press('insertText', 'b');
   press('insertText', 'c');
   assert.equal(text(), `${words(MD_MAX - 1)}b`);
-  assert.deepEqual(told, ['words', null, 'words']);
+  assert.deepEqual(told, ['typed', null, 'typed']);
 });
 
 test('a break or a space in a full box leaves nothing behind, and one deletion ends the notice', () => {
@@ -110,10 +110,44 @@ test('a break or a space in a full box leaves nothing behind, and one deletion e
     press(type, letter);
     press(type, letter);
     assert.equal(html(), full, type);
-    assert.deepEqual(told, ['words'], type);
+    assert.deepEqual(told, ['typed'], type);
     takeOut('deleteContentBackward', [0, MD_MAX - 1], [0, MD_MAX]);
-    assert.deepEqual(told, ['words', null], type);
+    assert.deepEqual(told, ['typed', null], type);
   }
+});
+
+test('a redo that fills the box again tells of a refused letter in the same words', () => {
+  open(words(MD_MAX - 1));
+  at(MD_MAX - 1);
+  press('insertText', 'b');
+  press('insertText', 'c');
+  assert.deepEqual(told, ['typed']);
+  undo([0, MD_MAX - 1]);
+  redo([0, MD_MAX]);
+  assert.deepEqual(told, ['typed', null, 'typed']);
+});
+
+test('a letter refused after a cut paste changes nothing, a cut paste after a refused letter is told', () => {
+  open(words(MD_MAX - 1));
+  at(MD_MAX - 1);
+  paste('bb');
+  at(MD_MAX);
+  press('insertText', 'c');
+  assert.deepEqual(told, ['words']);
+
+  open(words(MD_MAX));
+  at(MD_MAX);
+  press('insertText', 'c');
+  paste('bb');
+  assert.deepEqual(told, ['typed', 'words']);
+});
+
+test('a composed word that goes in not at all is told like a letter', () => {
+  open(words(MD_MAX));
+  at(MD_MAX);
+  composeHere('b', 'bb');
+  assert.equal(text(), words(MD_MAX));
+  assert.deepEqual(told, ['typed']);
 });
 
 test('a drop over the limit is told', () => {

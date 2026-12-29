@@ -1,5 +1,5 @@
 import { RiCloseLine } from '@remixicon/react';
-import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
@@ -23,8 +23,6 @@ const MOST = 1.75;
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea, a[href], [contenteditable="true"], [tabindex="0"]';
 const POP_MS = 220;
 const LIVE = 'input, textarea, button, a, [contenteditable="true"], [role=slider]';
-
-const faceScale = (k: number) => ({ '--face': k }) as CSSProperties;
 
 const shown = (el: HTMLElement) => el.getClientRects().length > 0;
 
@@ -209,7 +207,7 @@ export function BlockModal({
             </span>
             <span>{word}</span>
           </h2>
-          <FullLine id="about-box-full" full={full} lines={2} className="relative min-w-0 flex-1 text-right leading-tight" />
+          <FullLine id="about-box-full" full={full} lines={2} className="leading-tight" />
           <button id="about-modal-close" type="button" aria-label="close" onClick={onClose} className={TOOL}>
             <RiCloseLine size={16} aria-hidden />
           </button>
@@ -232,7 +230,7 @@ export function BlockModal({
               >
                 <div
                   id="about-modal-face"
-                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', ...faceScale(fit.k) }}
+                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
                   className="overflow-hidden"
                 >
                   <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />

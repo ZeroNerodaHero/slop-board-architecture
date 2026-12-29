@@ -6,7 +6,7 @@ import { fitAdded, fullTeller } from '@/infra/title-edit';
 import { countPoints } from '@/infra/whole-signs';
 import { cn } from '@/utils/cn';
 
-import { FullLine, useFull } from './FullLine';
+import { COUNTED, FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn, spotUnder } from './text-room';
 
@@ -15,9 +15,6 @@ type Ends = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'end
 const STEPS_BACK = 5;
 const SPACES_AROUND = 2;
 const ELSEWHERE = ['focusin', 'pointerdown', 'input'] as const;
-
-const LINE_ROOM = 'pb-[max(0.875rem,calc(0.6875rem/var(--face,1)-0.25rem))]';
-const LINE = 'text-[length:calc(0.6875rem/var(--face,1))] pointer-events-none absolute bottom-0 left-0 right-12 text-left font-normal normal-case leading-none tracking-normal !text-decrease';
 
 const wordsOf = (el: HTMLElement) => el.textContent ?? '';
 
@@ -192,7 +189,7 @@ export function InlineText({
   const count = [...value].length;
   const near = editable && (count >= max * 0.8 || Boolean(full.what));
   return (
-    <span className={cn('relative block min-w-0', near && LINE_ROOM)}>
+    <span className={cn('relative block min-w-0', near && 'pb-3.5')}>
       <span
         ref={ref}
         id={id}
@@ -294,12 +291,16 @@ export function InlineText({
           className
         )}
       />
-      {near && (
-        <span aria-hidden className="pointer-events-none absolute right-0 bottom-0 text-[11px] leading-none font-normal text-textTertiary tabular-nums">
-          {count}/{max}
+      {editable && (
+        <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-end gap-1.5 leading-none">
+          <FullLine id={`${id}-full`} full={full} lines={1} className="leading-none" />
+          {near && (
+            <span aria-hidden className={cn(COUNTED, 'shrink-0 leading-none text-textTertiary')}>
+              {count}/{max}
+            </span>
+          )}
         </span>
       )}
-      {editable && <FullLine id={`${id}-full`} full={full} lines={1} className={LINE} />}
     </span>
   );
 }
