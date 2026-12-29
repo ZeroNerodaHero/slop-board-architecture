@@ -786,7 +786,7 @@ export function RichText({
     kept.current = spot.collapsed && !apart ? null : keptSpace(el, spot, lost.current, apart);
     const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
     const { startContainer, startOffset, endContainer, endOffset } = spot;
-    const over = !spaced && /[^\n]\n+[^\n]+$/.test(words) ? overSpaces(el, spot) : null;
+    const over = !spaced && /[^\n]\n+[^\n]+$/.test(words) ? overSpaces(el, spot, words) : null;
     const spots = over && { from: spotOf(el, startContainer, startOffset), to: spotOf(el, endContainer, endOffset) };
     if (over) window.getSelection()?.setBaseAndExtent(startContainer, startOffset, over.text, over.at);
     const wider = spaced ? ' ' : (over?.spaces ?? '');

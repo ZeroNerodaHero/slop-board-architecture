@@ -3287,7 +3287,18 @@ const LINES_OVER = [
   ['the first word and a plain one, joined with Backspace', 0, 8, 'a\nb', ['ArrowLeft', 'Backspace'], 'aqb day out', (m) => `${m('aq')}b day ${m('out')}`],
   ['the first word and a plain one in a middle line', 0, 8, 'a\nb', [], 'one|a|bq day out|six', (m) => `one\n\n${m('a')}\n\nbq day ${m('out')}\n\nsix`, (line) => `one\n\n${line}\n\nsix`],
   ['the first word and a plain one in a list', 0, 8, 'a\nb', [], 'one|a|bq day out|six', (m) => `- one\n- ${m('a')}\n- bq day ${m('out')}\n- six`, (line) => `- one\n- ${line}\n- six`],
-  ['a whole line and the first word of the next', 0, 20, 'a\nb', [], 'a|bq end here', (m, link) => `${link ? 'a' : m('a')}\n\nbq end here`, (line) => `${line}\n\nsix end here`]
+  ['a whole line and the first word of the next', 0, 20, 'a\nb', [], 'a|bq end here', (m, link) => `${link ? 'a' : m('a')}\n\nbq end here`, (line) => `${line}\n\nsix end here`],
+  ['the first word, a space in the first of them', 0, 3, 'a b\nc', [], 'a b|cq tiny day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq tiny day ${m('out')}`],
+  ['the first word, a space in the first of three', 0, 3, 'a b\nc\nd', [], 'a b|c|dq tiny day out', (m, link) => `${link ? 'a b' : m('a b')}\n\nc\n\ndq tiny day ${m('out')}`],
+  ['the first word, a space in every one', 0, 3, 'a b\nc d', [], 'a b|c dq tiny day out', (m, link) => `${link ? 'a b' : m('a b')}\n\nc dq tiny day ${m('out')}`],
+  ['the first word, a space in the first of them, undone and redone', 0, 3, 'a b\nc', [UNDO, REDO], 'a b|cq tiny day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq tiny day ${m('out')}`],
+  ['the first word, a space in the first of them, undone', 0, 3, 'a b\nc', [UNDO], 'new tiny day out', (m) => `${m('new')} tiny day ${m('out')}`],
+  ['the first word, a space in the first of them, joined with Backspace', 0, 3, 'a b\nc', ['ArrowLeft', 'Backspace'], 'a bqc tiny day out', (m) => `${m('a bq')}c tiny day ${m('out')}`],
+  ['the first word, a tab in the first of them', 0, 3, 'a\tb\nc', [], 'a b|cq tiny day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq tiny day ${m('out')}`],
+  ['the first word, an empty one first', 0, 3, '\na\nb', [], 'a|bq tiny day out', (m, link) => `${link ? 'a' : m('a')}\n\nbq tiny day ${m('out')}`],
+  ['the first word in a middle line, a space in the first of them', 0, 3, 'a b\nc', [], 'one|a b|cq tiny day out|six', (m) => `one\n\n${m('a b')}\n\ncq tiny day ${m('out')}\n\nsix`, (line) => `one\n\n${line}\n\nsix`],
+  ['the first word in a list, a space in the first of them', 0, 3, 'a b\nc', [], 'one|a b|cq tiny day out|six', (m) => `- one\n- ${m('a b')}\n- cq tiny day ${m('out')}\n- six`, (line) => `- one\n- ${line}\n- six`],
+  ['the first word and a plain one, a space in the first of them', 0, 8, 'a b\nc', [], 'a b|cq day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq day ${m('out')}`]
 ];
 const shownLines = (page) => page.locator(INK).evaluate((el) => [...el.querySelectorAll('p,li')].map((line) => line.innerText.replace(/\u00a0/g, ' ').replace(/[\u200b\n]/g, '')).join('|'));
 for (const phone of [false, true])
