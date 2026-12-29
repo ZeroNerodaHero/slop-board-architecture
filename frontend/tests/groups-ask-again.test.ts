@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 
 import { createElement, useEffect } from 'react'
 
-import { down, FAILURES, focus, go, hold, leave, link, openPage, pass, release, says, see, setStage, stage } from './fake-page.ts'
+import { down, event, FAILURES, focus, go, hold, leave, link, openPage, pass, release, says, see, setStage, stage } from './fake-page.ts'
 
 await setStage(
   [
@@ -47,9 +47,10 @@ const Phone = () => {
 
 let cookie: string | null = null
 let failure: (() => Response) | null = null
+let openGroup = 'open'
 const group = (name: string, mine: boolean) => ({ name, slug: name, title: name, badge: 'AB', color: '#112233', about: '', members: 3, mine, public: true, adult: false, channels: [], muted: [] })
 const own = () => (cookie ? [group(`${cookie}s`, true)] : [])
-const answers = (path: string) => (path === '/api/explore' ? { yours: own(), discover: [group('open', false)], groups_per_owner: 2 } : { updated_at: 1, groups: [...own(), group('open', false)] })
+const answers = (path: string) => (path === '/api/explore' ? { yours: own(), discover: [group(openGroup, false)], groups_per_owner: 2 } : { updated_at: 1, groups: [...own(), group('open', false)] })
 const isList = (path: string) => path === '/api/explore' || path === '/api/groups/trending'
 stage.holds = /^\/api\/(explore|groups\/trending)$/
 stage.answer = (path) => (isList(path) ? (failure ?? says(200, answers(path))) : says(200, path === '/api/me' && cookie ? { id: cookie, name: cookie } : {}))
@@ -58,6 +59,11 @@ const drawn = () => [...stage.shown].sort()
 const be = (name: string | null) => {
   cookie = name
   store.set(meAtom, name)
+}
+const back = async () => {
+  await see('hidden')
+  await see('visible')
+  dispatchEvent(new Event('visibilitychange'))
 }
 const lists = () => (cookie ? [`${cookie}s`, 'open'] : ['open'])
 const open = async (at: string) => {
@@ -77,6 +83,7 @@ link(true)
 
 beforeEach(() => {
   failure = null
+  openGroup = 'open'
   stage.line = null
   stage.hangs = false
   stage.reports.length = 0
@@ -229,8 +236,10 @@ for (const at of ['/home', '/phone'])
 test('groups on screen stay when a later ask fails', async () => {
   await open('/home')
   failure = down
+  stage.asks.length = 0
   await pass(125_000)
   assert.deepEqual(drawn(), ['open'])
+  assert.equal(asks().length, 4)
 })
 
 test('joining a group is not undone by the asks of the break before it', async () => {
@@ -241,4 +250,178 @@ test('joining a group is not undone by the asks of the break before it', async (
   await joinGroup('open')
   await pass(1_000)
   assert.deepEqual(drawn(), ['anns', 'open'])
+})
+
+const REFRESHES = [
+  ['returning to the tab with the groups page drawn', '/groups', back, ['error', 'open'], ['new']],
+  ['returning to the tab with the groups of home on a phone drawn', '/phone', back, ['open'], ['new']],
+  ['signing in with the groups page drawn', '/groups', () => be('ann'), ['error', 'open'], ['anns', 'new']],
+  ['signing in with the groups of home on a phone drawn', '/phone', () => be('ann'), ['error'], ['anns', 'new']]
+] as const
+
+for (const [what, at, act, during, after] of REFRESHES) {
+  const broken = async (how = down) => {
+    await open(at)
+    await pass(15_000)
+    assert.deepEqual(drawn(), ['open'])
+    failure = how
+    stage.asks.length = 0
+    await act()
+    await pass(3_000)
+    assert.deepEqual(drawn(), during)
+    assert.ok(asks().length >= 2)
+  }
+  const works = () => {
+    failure = null
+    openGroup = 'new'
+  }
+
+  test(`${what} in a short break: the list comes by itself and what is drawn stays until then`, async () => {
+    await broken()
+    for (let i = 0; i < 40; i++) {
+      await pass(250)
+      assert.deepEqual(drawn(), during)
+    }
+    works()
+    await pass(25_000)
+    assert.deepEqual(drawn(), after)
+    const asked = asks().length
+    await pass(300_000)
+    assert.equal(asks().length, asked)
+  })
+
+  for (const [why, fails] of FAILURES)
+    test(`${what}: asked for again after ${why}`, async () => {
+      await broken(fails)
+      works()
+      await pass(10_000)
+      assert.deepEqual(drawn(), after)
+    })
+
+  for (const status of [401, 403, 404, 429])
+    test(`${what}: a ${status} is not asked for again and again`, async () => {
+      await open(at)
+      await pass(15_000)
+      failure = () => says(status, { error: 'no' })
+      stage.asks.length = 0
+      await act()
+      await pass(3_000)
+      const asked = asks().length
+      assert.ok(asked > 0)
+      await pass(300_000)
+      assert.equal(asks().length, asked)
+    })
+
+  test(`${what}: a long outage is asked about ever less often`, async () => {
+    await broken()
+    stage.asks.length = 0
+    await pass(600_000)
+    const waits = asks().slice(1).map((ask, i) => ask.at - asks()[i]!.at)
+    assert.ok(waits.length > 15 && waits.length < 28 && waits.slice(-10).every((wait) => wait >= 29_000), waits.join(' '))
+    assert.deepEqual(drawn(), during)
+  })
+
+  test(`${what}: a hidden tab does not ask, and does when it is seen again`, async () => {
+    await broken()
+    await see('hidden')
+    await pass(60_000)
+    const hidden = asks().length
+    await pass(180_000)
+    assert.equal(asks().length, hidden)
+    works()
+    await see('visible')
+    await pass(2_100)
+    assert.deepEqual(drawn(), after)
+    assert.equal(asks().length, hidden + 1)
+  })
+
+  test(`${what}: leaving ends the asks`, async () => {
+    await broken()
+    go('/')
+    await pass(1_000)
+    const left = asks().length
+    focus()
+    await pass(120_000)
+    assert.equal(asks().length, left)
+  })
+
+  test(`${what}: signing out while it waits shows only the public list`, async () => {
+    await broken()
+    be('bob')
+    await pass(1_000)
+    be(null)
+    works()
+    for (let i = 0; i < 700; i++) {
+      await pass(50)
+      assert.ok(!stage.shown.some((name) => name.endsWith('s')), drawn().join())
+    }
+    assert.deepEqual(drawn(), ['new'])
+  })
+}
+
+for (const at of ['/groups', '/phone'])
+  for (const [how, was, now] of [
+    ['signing out', 'ann', null],
+    ['signing in', null, 'ann'],
+    ['switching accounts', 'ann', 'bob']
+  ] as const)
+    test(`${how} on ${at} while a failed refresh is asked for again never shows the other account's list`, async () => {
+      be(was)
+      await open(at)
+      await pass(15_000)
+      const old = lists()
+      assert.deepEqual(drawn(), old)
+      failure = down
+      await back()
+      await pass(3_000)
+      failure = null
+      const held = hold()
+      await pass(6_000)
+      assert.equal(held.length, 1)
+      stage.line = null
+      be(now)
+      await release(held)
+      for (let i = 0; i < 700; i++) {
+        await pass(50)
+        for (const name of old) if (!lists().includes(name)) assert.ok(!stage.shown.includes(name), name)
+      }
+      assert.deepEqual(drawn(), lists())
+    })
+
+test('a page left in a break and opened again soon asks until the list is in', async () => {
+  await open('/phone')
+  failure = down
+  be('ann')
+  await pass(3_000)
+  go('/')
+  await pass(1_000)
+  go('/phone')
+  await pass(3_000)
+  assert.deepEqual(drawn(), ['error'])
+  failure = null
+  await pass(25_000)
+  assert.deepEqual(drawn(), ['anns', 'open'])
+})
+
+test('a mark on a drawn group in a break does not end the asks', async () => {
+  await open('/groups')
+  failure = down
+  be('ann')
+  await pass(3_000)
+  event({ kind: 'frame', frame: { type: 'group', what: 'adult', group: 'open', adult: true } })
+  await pass(1_000)
+  assert.deepEqual(drawn(), ['error'])
+  failure = null
+  await pass(25_000)
+  assert.deepEqual(drawn(), ['anns', 'open'])
+})
+
+test('a groups page whose refresh works asks once for each return', async () => {
+  await open('/groups')
+  await pass(15_000)
+  stage.asks.length = 0
+  await back()
+  await pass(300_000)
+  assert.equal(asks().length, 1)
+  assert.deepEqual(drawn(), ['open'])
 })

@@ -10,7 +10,7 @@ import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
-import { comesBack, heldFailure, keepStay, stillRead } from '@/infra/first-load';
+import { heldFailure, keepStay, refreshComesBack, stillRead } from '@/infra/first-load';
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
 import { forgetOwn } from '@/infra/last-who';
 import { lastLogin } from '@/infra/login-mark';
@@ -287,7 +287,7 @@ export function loadExplore(): Explore | Promise<Explore> {
   return (firstLoad && freshExplore()?.found) || askExplore();
 }
 
-export const exploreQuery = { queryKey: EXPLORE, queryFn: loadExplore, meta: comesBack() };
+export const exploreQuery = { queryKey: EXPLORE, queryFn: loadExplore, meta: refreshComesBack() };
 
 onGroupEdit(exploreEdited);
 onViewerChange((was) => {
