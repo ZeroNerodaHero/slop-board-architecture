@@ -79,10 +79,20 @@ export const wrapTo = async (wrapper: Signer, member: PublicKey, shieldId: strin
   }
 };
 
+const verifyWrap = (wrap: Wrap, wrapperKey: PublicKey): boolean =>
+  wrapperKey.userId === wrap.wrapper && sameBytes(wrapperKey.kid, wrap.wrapperKid) && verifySig(wrap.sig, wrapTranscript(wrap), wrapperKey.ed25519);
+
+export const isForOtherKey = (me: Signer, wrap: Wrap, wrapperKey: PublicKey, otherKey: PublicKey | null, epochs: Epoch[]): boolean =>
+  wrap.member === me.userId &&
+  !sameBytes(wrap.memberKid, me.kid) &&
+  otherKey?.userId === me.userId &&
+  sameBytes(otherKey.kid, wrap.memberKid) &&
+  epochs.some((e) => e.epoch === wrap.epoch && e.shieldId === wrap.shieldId) &&
+  verifyWrap(wrap, wrapperKey);
+
 export const openWrap = async (me: Signer, wrap: Wrap, wrapperKey: PublicKey): Promise<Bytes | null> => {
   if (wrap.member !== me.userId || !sameBytes(wrap.memberKid, me.kid)) return null;
-  if (wrapperKey.userId !== wrap.wrapper || !sameBytes(wrapperKey.kid, wrap.wrapperKid)) return null;
-  if (!verifySig(wrap.sig, wrapTranscript(wrap), wrapperKey.ed25519)) return null;
+  if (!verifyWrap(wrap, wrapperKey)) return null;
   try {
     const shared = await me.dh(wrap.epk);
     const K = await unwrapRaw(groupKek(shared, wrap.epk, me.xpk, wrap.shieldId, wrap.epoch, me.userId), wrap.w);
