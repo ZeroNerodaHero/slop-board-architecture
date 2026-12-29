@@ -3,10 +3,12 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
+import { turnKey, useBox } from '@/app/explore/useKeptField';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
-import { meAtom, untilViewerSure } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount, untilViewerSure } from '@/infra/atoms/auth-atoms';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
+import { inTurn } from '@/infra/in-turn';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -105,15 +107,16 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   const [error, setError] = useState('');
   const [already, setAlready] = useState('');
   const [full, setFull] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [adding, setAdding] = useState(false);
-  const sending = useRef(false);
+  const [draft, draftNow, setDraft] = useBox('');
+  const [again, setAgain] = useState(0);
+  const [adding, setAdding] = useState<string | null>(null);
+  const sending = useRef<string | null>(null);
   const [removing, setRemoving] = useState<GroupBannedWord | null>(null);
   const [busy, setBusy] = useState(false);
   const [dropped, setDropped] = useState<{ page: WordsPage | null; key: string } | null>(null);
   const saves = useRef<Saves | null>(null);
   const field = useRef<HTMLInputElement | null>(null);
-  const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, server);
+  const words = usePaged<GroupBannedWord, WordsPage>((ask) => api.bannedWords(server, ask), draft, wordKey, `${server} ${again}`);
   useSlashFocus(() => field.current);
 
   useEffect(() => {
@@ -155,9 +158,9 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   const duplicate = settled && listedTwin(words.items ?? [], words.last, dropped?.page === words.last ? dropped.key : null);
   const phase = listPhase(words.items, words.failed);
 
-  async function add() {
+  function add() {
     const word = draft.trim();
-    if (!word || sending.current || !settings?.enabled) return;
+    if (!word || sending.current === word || !settings?.enabled) return;
     if (duplicate) {
       setAlready(word);
       return;
@@ -167,21 +170,30 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       return;
     }
     const toldLate = late('added');
-    sending.current = true;
-    setAdding(true);
-    try {
-      const made = await api.addBannedWord(server, word);
-      words.putFull((list) => withFirst(list, made, wordKey));
-      setDraft('');
-    } catch (err) {
-      if (toldLate(err)) return;
-      if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
-      else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
-      else setError(messageOf(err));
-    } finally {
-      sending.current = false;
-      setAdding(false);
-    }
+    const same = sameAccount();
+    sending.current = word;
+    void inTurn(
+      turnKey(server, 'word'),
+      async () => {
+        setAdding(word);
+        try {
+          if (!same()) return;
+          const made = await api.addBannedWord(server, word);
+          if (draftNow.current !== draft) return setAgain((n) => n + 1);
+          words.putFull((list) => withFirst(list, made, wordKey));
+          setDraft('');
+        } catch (err) {
+          if (toldLate(err)) return;
+          if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
+          else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
+          else setError(messageOf(err));
+        } finally {
+          if (sending.current === word) sending.current = null;
+          setAdding(null);
+        }
+      },
+      true
+    );
   }
 
   async function remove(item: GroupBannedWord) {
@@ -302,7 +314,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
               className="flex gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                void add();
+                add();
               }}
             >
               <ModField
@@ -323,7 +335,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
                 type="submit"
                 size="sm"
                 variant="outline"
-                disabled={!on || !term || adding}
+                disabled={!on || !term || adding === term}
                 className="h-7 w-20 shrink-0 gap-1.5 py-0 max-md:h-11 slim:h-10"
               >
                 <RiAddLine aria-hidden size={16} className="shrink-0" />

@@ -1,0 +1,315 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 4);
+const NEXT_TAP_MS = 550;
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const same = (now, want, what) => {
+  if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+};
+const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
+const YEARS_AGO = 1000000000;
+
+function site() {
+  const sockets = new Set();
+  const at = { held: [], sent: [], refuse: 0, newsFirst: false, title: null };
+  const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, renamed_at: YEARS_AGO, badge_changed_at: YEARS_AGO };
+  group.channels = [
+    { name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: true, about: '', cooldown: 0, hidden: false },
+    { name: 'music', uid: 'u2', can_delete: true, can_edit: true, about: '', cooldown: 0, hidden: false }
+  ];
+  const room = { ...group, owner: true, owner_role: 'owner', perms: PERMS, roles: [{ id: 'r1', name: 'helpers', color: '#f85149', perms: PERMS, channels: [], cooldown: 0, position: 1 }], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+  const now = () => Math.floor(Date.now() / 1000);
+  at.news = (what, more) => {
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what, ...more }));
+  };
+  const SAVES = [
+    [/^PUT .*\/garden\/about$/, ({ about }) => ((room.about = about), ['about', { about }, { about }])],
+    [/^PUT .*\/garden\/tab-title$/, ({ tab_title }) => ((room.tab_title = tab_title), ['tab_title', { tab_title }, { tab_title }])],
+    [/^PUT .*\/garden\/name$/, ({ name }) => {
+      if (at.title === null) Object.assign(room, { title: name, renamed_at: now() });
+      const done = { title: room.title, renamed_at: room.renamed_at, slug: 'garden' };
+      return [at.title === null && 'title', done, done];
+    }],
+    [/^PUT .*\/garden\/badge$/, ({ badge }) => {
+      Object.assign(room, { badge, badge_changed_at: now() });
+      return ['badge', { badge, badge_changed_at: room.badge_changed_at }, { badge, badge_changed_at: room.badge_changed_at }];
+    }],
+    [/^PUT .*\/garden\/owner-role$/, ({ name }) => ((room.owner_role = name), [null, null, { name }])],
+    [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name }) => {
+      const channel = room.channels[1].name;
+      room.channels[1] = { ...room.channels[1], name };
+      return ['channel_renamed', { channel, name, uid: 'u2' }, room.channels[1]];
+    }],
+    [/^PATCH .*\/garden\/roles\/r1$/, (part) => ((room.roles[0] = { ...room.roles[0], ...part }), ['role', { role: room.roles[0] }, room.roles[0]])],
+    [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
+    [/^POST .*\/garden\/ban$/, () => [null, null, null]]
+  ];
+  const answers = {
+    '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
+    '/api/config/turnstile': { enabled: false, siteKey: null },
+    '/api/groups': [group],
+    '/api/explore': { yours: [group], discover: [] },
+    '/api/groups/garden': room,
+    '/api/groups/garden/messages': { general: [] },
+    '/api/groups/garden/join-requests': [],
+    '/api/groups/garden/automod': { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 },
+    '/api/groups/garden/automod/words': { items: [], next_cursor: null, total: 0 },
+    '/api/groups/garden/bans': { items: [], next_cursor: null, total: 0 },
+    '/api/notifications': { settings: {}, items: [] },
+    '/api/anon-requests': { requests: [] },
+    '/api/news': { posts: [] },
+    '/api/feed': { posts: [] },
+    '/api/boards': { boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: 1 },
+    '/api/following': [],
+    '/api/dms': []
+  };
+  at.sockets = sockets;
+  at.respond = async (method, path, body) => {
+    const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
+    if (!save) return path in answers ? [200, answers[path]] : [404, null];
+    at.sent.push(Object.values(body)[0]);
+    const hold = new Promise((go) => at.held.push(go));
+    if (at.refuse > 0) {
+      at.refuse -= 1;
+      await hold;
+      return [403, { error: 'not allowed' }];
+    }
+    if (!at.newsFirst) await hold;
+    const [what, news, done] = save[1](body);
+    if (what) at.news(what, news);
+    if (at.newsFirst) await hold;
+    return [200, done];
+  };
+  return at;
+}
+
+async function open(browser, phone) {
+  const at = site();
+  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
+  await context.addInitScript(() => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  await context.routeWebSocket(/.*/, (socket) => {
+    at.sockets.add(socket);
+    socket.onMessage((raw) => {
+      const { type, rev, topics = [] } = JSON.parse(raw);
+      if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+    });
+  });
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const [status, body] = await at.respond(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON?.());
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(`${BASE}/groups/garden?manage`);
+  await page.locator('#manage-tab-bans').waitFor();
+  const press = async (selector) => {
+    if (phone) await wait(NEXT_TAP_MS);
+    await (phone ? page.locator(selector).tap() : page.locator(selector).click());
+  };
+  const until = async (read, want, what) => {
+    const end = Date.now() + 4000;
+    let now = await read();
+    while (JSON.stringify(now) !== JSON.stringify(want) && Date.now() < end) {
+      await wait(30);
+      now = await read();
+    }
+    same(now, want, what);
+  };
+  const field = (id) => page.evaluate((id) => {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    return `${el.value.slice(0, el.selectionStart)}[${el.value.slice(el.selectionStart, el.selectionEnd)}]${el.value.slice(el.selectionEnd)}${el === document.activeElement ? '' : ' left'}${el.disabled ? ' shut' : ''}`;
+  }, id);
+  return {
+    at,
+    context,
+    press,
+    field,
+    keys: async (...names) => {
+      for (const name of names) await page.keyboard.press(name);
+    },
+    type: async (id, words) => {
+      for (const letter of words) {
+        const before = await field(id);
+        await page.keyboard.press(letter);
+        const [head, tail] = before.split(/\[.*\]/);
+        same(await field(id), `${head}${letter}[]${tail}`, `after ${letter}`);
+      }
+    },
+    into: async (tab, id, row) => {
+      if (await page.locator(`#manage-tab-${tab}`).isVisible()) await press(`#manage-tab-${tab}`);
+      if (row) await press(`#${row}`);
+      await press(`#${id}`);
+      await page.evaluate((id) => document.getElementById(id).setSelectionRange(99, 99), id);
+    },
+    out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
+    answer: async () => {
+      at.held.shift()();
+      await wait(250);
+    },
+    told: (words) => until(() => page.evaluate(() => document.getElementById('group-manage-error')?.innerText.split('\n').map((line) => line.trim()).filter((line) => line && line !== 'ok').join(' ') ?? ''), words, 'the notice')
+  };
+}
+
+const FIELDS = {
+  about: ['about', 'group-about', 'a place to talk'],
+  'tab title': ['about', 'group-tab-title', ''],
+  'owner role': ['roles', 'owner-role-name', 'owner', 'role-row-owner'],
+  'channel name': ['channels', 'channel-name', 'music', 'channel-open-music'],
+  'role name': ['roles', 'role-name', 'helpers', 'role-row-r1']
+};
+const CLOSES = new Set(['owner role', 'channel name', 'role name']);
+const CASES = {};
+for (const [what, [tab, id, before, row]] of Object.entries(FIELDS)) {
+  for (const newsFirst of [false, true])
+    CASES[`${what}: typing on while it is saved${newsFirst ? ', the news before the answer' : ''}`] = async (it) => {
+      it.at.newsFirst = newsFirst;
+      await it.into(tab, id, row);
+      await it.type(id, 'two');
+      await it.keys('Enter');
+      await it.out(1);
+      await it.type(id, 'more');
+      await it.keys('ArrowLeft', 'Shift+ArrowLeft');
+      await it.answer();
+      same([await it.field(id), it.at.sent], [`${before}twomo[r]e`, [`${before}two`]], 'the field and what was sent');
+      await it.keys('ArrowRight', 'ArrowRight', 'Enter');
+      await it.out(1);
+      await it.answer();
+      same([await it.field(id), it.at.sent], [CLOSES.has(what) ? null : `${before}twomore[]`, [`${before}two`, `${before}twomore`]], 'after the second save');
+    };
+  CASES[`${what}: a save asked for while one is out`] = async (it) => {
+    await it.into(tab, id, row);
+    await it.type(id, 'two');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.type(id, 'more');
+    await it.keys('Enter');
+    await wait(150);
+    await it.out(1);
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    same([await it.field(id), it.at.sent, it.at.held.length], [CLOSES.has(what) ? null : `${before}twomore[]`, [`${before}two`, `${before}twomore`], 0], 'the field and what was sent');
+  };
+}
+const REFUSED = { ...FIELDS, name: ['about', 'group-name', 'garden'], badge: ['about', 'group-badge', 'GR'] };
+for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
+  CASES[`${what}: typing on while a save is refused`] = async (it, phone) => {
+    const [first, then] = what === 'badge' ? ['A', 'B'] : ['two', 'more'];
+    it.at.refuse = 1;
+    await it.into(tab, id, row);
+    await it.type(id, first);
+    await it.keys('Enter');
+    await it.out(1);
+    await it.type(id, then);
+    await it.answer();
+    await it.told('not allowed');
+    same([(await it.field(id)).replace(' left', ''), it.at.sent], [`${before}${first}${then}[]`, [`${before}${first}`]], 'the field and what was sent');
+    if (phone) return;
+    await it.keys('Enter');
+    await it.out(1);
+    await it.answer();
+    same(it.at.sent, [`${before}${first}`, `${before}${first}${then}`], 'what was sent');
+    await it.told('');
+  };
+CASES['name: typing on while a save that changes nothing is answered'] = async (it) => {
+  it.at.title = 'garden';
+  await it.into('about', 'group-name');
+  await it.type('group-name', 'two');
+  await it.keys('Enter');
+  await it.out(1);
+  await it.type('group-name', 'more');
+  await it.answer();
+  same(await it.field('group-name'), 'gardentwomore[]', 'the field');
+};
+CASES['name and badge: a stored one locks the field'] = async (it) => {
+  await it.into('about', 'group-name');
+  await it.type('group-name', 'two');
+  await it.keys('Enter');
+  await it.out(1);
+  await it.answer();
+  await it.into('about', 'group-badge');
+  await it.type('group-badge', 'A');
+  await it.keys('Enter');
+  await it.out(1);
+  await it.answer();
+  same([await it.field('group-name'), await it.field('group-badge')].map((one) => one.replace(/[[\]]/g, '')), ['gardentwo left shut', 'GRA left shut'], 'both fields');
+};
+for (const [what, tab, id] of [['filter word', 'automod', 'automod-word'], ['ban', 'bans', 'ban-name']])
+  CASES[`${what}: typing on while it is added`] = async (it) => {
+    await it.into(tab, id);
+    await it.type(id, 'weeds');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.type(id, 'two');
+    await it.answer();
+    same([await it.field(id), it.at.sent], ['weedstwo[]', ['weeds']], 'the field and what was sent');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.answer();
+    same([await it.field(id), it.at.sent], ['[]', ['weeds', 'weedstwo']], 'after the second one');
+  };
+for (const [what, id, before, news] of [['about', 'group-about', 'a place to talk', (words) => ['about', { about: words }]], ['tab title', 'group-tab-title', '', (words) => ['tab_title', { tab_title: words }]]])
+  CASES[`${what}: somebody else saves it while you type`] = async (it) => {
+    await it.into('about', id);
+    await it.type(id, 'two');
+    it.at.news(...news('theirs'));
+    await wait(200);
+    same(await it.field(id), `${before}two[]`, 'the field while typing');
+    await it.keys('Backspace', 'Backspace', 'Backspace');
+    await it.press('#group-name');
+    same(await it.field(id).then((one) => one.replace(/[[\]]/g, '')), 'theirs left', 'the field left unchanged');
+    same(it.at.sent, [], 'what was sent');
+  };
+CASES['channel name: somebody else renames it while you type'] = async (it) => {
+  await it.into('channels', 'channel-name', 'channel-open-music');
+  await it.type('channel-name', 'two');
+  it.at.news('channel_renamed', { channel: 'music', name: 'songs', uid: 'u2' });
+  await wait(200);
+  await it.type('channel-name', 'more');
+  same(await it.field('channel-name'), 'musictwomore[]', 'the field');
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    try {
+      const jobs = Object.entries(CASES)
+        .filter(([name]) => ONLY.test(name))
+        .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]));
+      if (!jobs.length) failed += 1;
+      await Promise.all(
+        Array.from({ length: LANES }, async () => {
+          for (let job = jobs.shift(); job; job = jobs.shift()) {
+            const [name, phone, run] = job;
+            const at = `${engine}-${phone ? 390 : 1280}`;
+            let it;
+            try {
+              it = await open(browser, phone);
+              await run(it, phone);
+              console.log(`PASS  ${at}: ${name}`);
+            } catch (e) {
+              failed += 1;
+              console.log(`FAIL  ${at}: ${name}: ${e.message.split('\n')[0]}`);
+            } finally {
+              await it?.context.close();
+            }
+          }
+        })
+      );
+    } finally {
+      await browser.close();
+    }
+  }
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+})();

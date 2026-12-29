@@ -30,6 +30,7 @@ import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { focusNowhere, KeepRowFocus } from '@/app/explore/KeepRowFocus';
+import { roomNow, turnKey, useBox, useKeptField } from '@/app/explore/useKeptField';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { asksWithBans, NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import {
@@ -62,12 +63,14 @@ import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { rowPressedTwice } from '@/infra/double-press';
 import { cleanInk } from '@/infra/group-ink';
+import { inTurn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
+import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
 import { Badge } from '@/shared-components/Badge';
 import { Button, PRESS } from '@/shared-components/Button';
@@ -400,38 +403,44 @@ interface ManageProps {
   run: Run;
 }
 
-interface ColorDraft {
-  saved: string;
-  savedInk: string | null;
+interface GroupColors {
   color: string;
   ink: string | null;
-  changed: boolean;
-  pick: (next: { color?: string; ink?: string | null }) => void;
 }
 
-function useColorDraft(room: GroupRoom): ColorDraft {
-  const saved = room.color || GROUP_SWATCHES[0].hex;
-  const savedInk = cleanInk(room.text_color);
-  const [draft, setDraft] = useState({ base: saved, baseInk: savedInk, color: saved, ink: savedInk });
-  const fresh = draft.base === saved && draft.baseInk === savedInk;
-  const color = fresh ? draft.color : saved;
-  const ink = fresh ? draft.ink : savedInk;
-  return {
-    saved,
-    savedInk,
-    color,
-    ink,
-    changed: color.toLowerCase() !== saved.toLowerCase() || ink !== savedInk,
-    pick: (next) => setDraft({ base: saved, baseInk: savedInk, color: next.color ?? color, ink: next.ink === undefined ? ink : next.ink })
-  };
+interface ColorDraft extends GroupColors {
+  changed: boolean;
+  pick: (next: Partial<GroupColors>) => void;
+  save: () => void;
+}
+
+const colorsOf = (room: GroupRoom): GroupColors => ({ color: room.color || GROUP_SWATCHES[0].hex, ink: cleanInk(room.text_color) });
+
+const alikeColors: Alike<GroupColors> = (a, b) => a.color.toLowerCase() === b.color.toLowerCase() && a.ink === b.ink;
+
+function patchSaved<K extends 'about' | 'tab_title' | 'color'>(server: string, key: K, save: () => Promise<Pick<GroupRoom, K>>): Promise<void> {
+  const before = store.get(roomAtom);
+  return save().then((done) => patchRoom(server, (room) => (room[key] === before?.[key] ? { ...room, ...done } : room)));
+}
+
+function useColorDraft({ server, room, run }: ManageProps): ColorDraft {
+  const { value, changed, type, save } = useKeptField({
+    what: 'color',
+    room,
+    read: colorsOf,
+    alike: alikeColors,
+    run,
+    send: ({ color, ink }) => patchSaved(server, 'color', () => api.saveGroupColor(server, color, ink))
+  });
+  return { ...value, changed, pick: (next) => type({ ...value, ...next }), save };
 }
 
 function ProfileSections({ server, room, run }: ManageProps) {
-  const draft = useColorDraft(room);
+  const draft = useColorDraft({ server, room, run });
   return (
     <>
       <PicturesSection server={server} room={room} run={run} draft={draft} pictures={ownsPictures(room)} />
-      <ColorSection server={server} room={room} run={run} draft={draft} />
+      <ColorSection server={server} room={room} draft={draft} />
     </>
   );
 }
@@ -511,9 +520,8 @@ const TEXT_SAVE =
 
 const COLOR_ROW_LABEL = 'w-20 shrink-0 text-sm text-textSecondary max-md:w-full slim:-mb-1.5';
 
-function ColorSection({ server, room, run, draft }: ManageProps & { draft: ColorDraft }) {
-  const { color, ink, changed } = draft;
-  const save = () => run(() => api.saveGroupColor(server, color, ink));
+function ColorSection({ server, room, draft }: Omit<ManageProps, 'run'> & { draft: ColorDraft }) {
+  const { color, ink, changed, save } = draft;
   const saveRef = useSaveShortcut({ dirty: changed, save });
   return (
     <Section id="manage-color" title="color">
@@ -532,7 +540,7 @@ function ColorSection({ server, room, run, draft }: ManageProps & { draft: Color
         className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (changed) void save();
+          if (changed) save();
         }}
       >
         <div className="flex flex-wrap items-center gap-1.5 slim:gap-y-4">
@@ -567,27 +575,31 @@ async function renameGroup(server: string, name: string): Promise<void> {
   if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at, slug: done.slug });
 }
 
+const hasWords = (words: string): boolean => words.trim() !== '';
+
+const titleOf = (room: GroupRoom): string => groupTitle({ name: room.name, title: room.title });
+
 function NameSection({ server, room, run }: ManageProps) {
-  const saved = groupTitle({ name: server, title: room.title });
-  const [draft, setDraft] = useState({ base: saved, text: saved });
+  const saved = titleOf(room);
   const [now] = useState(() => Date.now());
-  const name = draft.base === saved ? draft.text : saved;
+  const field = useKeptField({ what: 'name', room, read: titleOf, alike: alikeWords, run, fits: hasWords, send: (name) => renameGroup(server, name.trim()) });
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
-  const save = () => run(() => renameGroup(server, name.trim()));
-  const saveRef = useSaveShortcut({ dirty: name.trim() !== saved, enabled: wait === 0, save });
+  const saveRef = useSaveShortcut({ dirty: field.changed, enabled: wait === 0, save: () => field.save() });
   return (
     <Section id="manage-name" title="name">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (wait === 0 && name.trim() !== saved) void save();
+          if (wait === 0 && field.changed) field.save();
         }}
       >
         <input
           id="group-name"
-          value={wait > 0 ? saved : name}
-          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
+          value={wait > 0 ? saved : field.value}
+          onChange={(e) => field.type(e.target.value)}
+          onFocus={field.hold}
+          onBlur={field.leave}
           maxLength={GROUP_NAME_CAP}
           disabled={wait > 0}
           aria-label="name"
@@ -612,29 +624,31 @@ async function rebadgeGroup(server: string, badge: string): Promise<void> {
   patchRoom(server, (room) => ({ ...room, badge: done.badge, badge_changed_at: done.badge_changed_at }));
 }
 
+const badgeOf = (room: GroupRoom): string => room.badge;
+
 function BadgeSection({ server, room, run }: ManageProps) {
-  const saved = room.badge;
-  const [draft, setDraft] = useState({ base: saved, text: saved });
+  const saved = badgeOf(room);
   const [now] = useState(() => Date.now());
-  const ticker = draft.base === saved ? draft.text : saved;
+  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, run, fits: hasWords, send: (badge) => rebadgeGroup(server, badge) });
   const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
-  const dirty = ticker !== '' && ticker !== saved;
-  const shown = wait > 0 ? saved : ticker;
-  const save = () => run(() => rebadgeGroup(server, ticker));
-  const saveRef = useSaveShortcut({ dirty, enabled: wait === 0, save });
+  const dirty = field.value !== '' && field.changed;
+  const shown = wait > 0 ? saved : field.value;
+  const saveRef = useSaveShortcut({ dirty, enabled: wait === 0, save: () => field.save() });
   return (
     <Section id="manage-badge" title="badge">
       <form
         className="flex items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          if (wait === 0 && dirty) void save();
+          if (wait === 0 && dirty) field.save();
         }}
       >
         <input
           id="group-badge"
           value={shown}
-          onChange={(e) => setDraft({ base: saved, text: cleanTicker(e.target.value) })}
+          onChange={(e) => field.type(cleanTicker(e.target.value))}
+          onFocus={field.hold}
+          onBlur={field.leave}
           maxLength={TICKER_CAP}
           disabled={wait > 0}
           placeholder="ticker"
@@ -665,24 +679,33 @@ function BadgeSection({ server, room, run }: ManageProps) {
   );
 }
 
+const aboutOf = (room: GroupRoom): string => room.about;
+
 function AboutSection({ server, room, run }: ManageProps) {
-  const [draft, setDraft] = useState({ base: room.about, text: room.about });
-  const about = draft.base === room.about ? draft.text : room.about;
-  const save = () => run(() => api.saveGroupAbout(server, about.trim()));
-  const saveRef = useSaveShortcut({ dirty: about.trim() !== room.about.trim(), save });
+  const field = useKeptField({
+    what: 'about',
+    room,
+    read: aboutOf,
+    alike: alikeWords,
+    run,
+    send: (about) => patchSaved(server, 'about', () => api.saveGroupAbout(server, about.trim()))
+  });
+  const saveRef = useSaveShortcut({ dirty: field.changed, save: () => field.save() });
   return (
     <Section title="about">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void save();
+          field.save();
         }}
       >
         <input
           id="group-about"
-          value={about}
-          onChange={(e) => setDraft({ base: room.about, text: e.target.value })}
+          value={field.value}
+          onChange={(e) => field.type(e.target.value)}
+          onFocus={field.hold}
+          onBlur={field.leave}
           maxLength={200}
           aria-label="about"
           className={cn(INPUT, 'min-w-0 flex-1')}
@@ -697,25 +720,33 @@ function AboutSection({ server, room, run }: ManageProps) {
   );
 }
 
+const tabTitleOf = (room: GroupRoom): string => room.tab_title ?? '';
+
 function TabTitleSection({ server, room, run }: ManageProps) {
-  const saved = room.tab_title ?? '';
-  const [draft, setDraft] = useState({ base: saved, text: saved });
-  const tabTitle = draft.base === saved ? draft.text : saved;
-  const save = () => run(() => api.saveGroupTabTitle(server, tabTitle.trim()));
-  const saveRef = useSaveShortcut({ dirty: tabTitle.trim() !== saved.trim(), save });
+  const field = useKeptField({
+    what: 'tab title',
+    room,
+    read: tabTitleOf,
+    alike: alikeWords,
+    run,
+    send: (title) => patchSaved(server, 'tab_title', () => api.saveGroupTabTitle(server, title.trim()))
+  });
+  const saveRef = useSaveShortcut({ dirty: field.changed, save: () => field.save() });
   return (
     <Section id="manage-tab-title" title="tab title">
       <form
         className="flex gap-2"
         onSubmit={(e) => {
           e.preventDefault();
-          void save();
+          field.save();
         }}
       >
         <input
           id="group-tab-title"
-          value={tabTitle}
-          onChange={(e) => setDraft({ base: saved, text: e.target.value })}
+          value={field.value}
+          onChange={(e) => field.type(e.target.value)}
+          onFocus={field.hold}
+          onBlur={field.leave}
           maxLength={TAB_TITLE_CAP}
           placeholder="default"
           aria-label="tab title"
@@ -1190,14 +1221,16 @@ function TimeoutsSection({ server, run }: ManageProps) {
 
 function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks }) {
   const late = useLateError(run);
-  const [name, setName] = useState('');
+  const [name, nameNow, setName] = useBox('');
+  const [again, setAgain] = useState(0);
   const [reason, setReason] = useState('');
-  const [banning, setBanning] = useState(false);
+  const [banning, setBanning] = useState<string | null>(null);
+  const asked = useRef<string | null>(null);
   const [unbanning, setUnbanning] = useState<GroupBan | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, server);
+  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, `${server} ${again}`);
   const now = useClock(60_000, true);
   useSlashFocus(() => field.current);
 
@@ -1213,21 +1246,33 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const who = name.trim().toLowerCase();
   const listed = list.asked === name.trim() && (list.items ?? []).some((b) => b.name === who);
 
-  async function ban() {
-    if (!who || listed || banning) return;
+  function ban() {
+    if (!who || listed || asked.current === who) return;
+    asked.current = who;
     const toldLate = late('banned');
-    setBanning(true);
+    const same = sameAccount();
     const why = reason.trim();
-    try {
-      await api.banMember(server, who, why);
-      list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
-      setName('');
-      setReason('');
-    } catch (err) {
-      if (!toldLate(err)) setError(messageOf(err));
-    } finally {
-      setBanning(false);
-    }
+    void inTurn(
+      turnKey(server, 'ban'),
+      async () => {
+        setBanning(who);
+        try {
+          if (!same()) return;
+          await api.banMember(server, who, why);
+          if (nameNow.current === name) {
+            list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
+            setName('');
+          } else setAgain((n) => n + 1);
+          setReason((now) => (now === reason ? '' : now));
+        } catch (err) {
+          if (!toldLate(err)) setError(messageOf(err));
+        } finally {
+          if (asked.current === who) asked.current = null;
+          setBanning(null);
+        }
+      },
+      true
+    );
   }
 
   async function unban(item: GroupBan) {
@@ -1253,7 +1298,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
         className="flex gap-2 max-sm:grid max-sm:grid-cols-[1fr_1fr_auto] slim:flex slim:flex-wrap"
         onSubmit={(e) => {
           e.preventDefault();
-          void ban();
+          ban();
         }}
       >
         <ModField
@@ -1278,7 +1323,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
           maxLength={ABOUT_CAP}
           className="flex-1 slim:basis-28"
         />
-        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning} className="w-16 shrink-0 slim:ml-auto">
+        <Button id="ban-submit" type="submit" size="sm" variant="danger" disabled={!who || listed || banning === who} className="w-16 shrink-0 slim:ml-auto">
           ban
         </Button>
       </form>
@@ -1355,6 +1400,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
 }
 
 interface ChannelDraft {
+  opening: number;
   from: string;
   uid?: string;
   name: string;
@@ -1365,7 +1411,24 @@ interface ChannelDraft {
   was: { roles: string[]; cooldown: number; hidden?: boolean };
   tried: Tried;
   fresh?: boolean;
+  typed?: boolean;
 }
+
+let openings = 0;
+
+const opened = (): number => (openings += 1);
+
+const sameOpening = (a: { opening: number } | null, b: { opening: number }): boolean => a?.opening === b.opening;
+
+const channelOf = (channels: Channel[] | undefined, { from, uid }: ChannelDraft): Channel | undefined =>
+  channels?.find((item) => (uid ? item.uid === uid : item.name === from));
+
+const seersPicked = ({ roles, was, opened }: ChannelDraft): string => seersWord(roles, was.hidden && !opened);
+
+const alikeChannel = (a: ChannelDraft, b: ChannelDraft): boolean =>
+  cleanName(a.name) === cleanName(b.name) && a.cooldown === b.cooldown && seersPicked(a) === seersPicked(b);
+
+const untouchedChannel = (now: ChannelDraft): boolean => !now.typed && now.cooldown === now.was.cooldown && !seersChanged(now);
 
 interface Tried {
   seers: string[];
@@ -1421,7 +1484,7 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
     keptTo(room, item.name).map((role) => role.id),
     item.hidden
   );
-  const wanted = seersWord(open.roles, open.was.hidden && !open.opened);
+  const wanted = seersPicked(open);
   if (!mayHaveArrived(open.tried.seers, now, wanted)) return null;
   if (wanted !== 'hidden') return 'send';
   return now === 'everyone' ? null : 'pick';
@@ -1490,19 +1553,26 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   const byName = new Map(channels.map((item) => [item.name, item]));
   const orders = room.perms.channels;
   const home = homeChannel(channels);
-  const [draft, setDraft] = useState<ChannelDraft | null>(null);
+  const [draft, openNow, setDraft] = useBox<ChannelDraft | null>(null);
   const [adding, setAdding] = useState(false);
-  const [saving, setSaving] = useState<'stay' | 'close' | null>(null);
+  const [saving, setSaving] = useState<{ stay: boolean; draft: ChannelDraft } | null>(null);
+  const last = useRef<{ draft: ChannelDraft; saved: boolean } | null>(null);
+  const wantedOf = useRef(new Map<number, ChannelDraft>());
   const [sure, setSure] = useState<Channel | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const refocus = useRef<Caret | null>(null);
   const typedAt = useRef<Caret | null>(null);
-  const openNow = useRef(draft);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
   const voiceCount = voiceNames.length;
-  const draftItem = draft === null ? undefined : byName.get(draft.from);
-  if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
+  const draftItem = draft === null ? undefined : channelOf(channels, draft);
+  if (draft && draftItem && draftItem.name !== draft.from)
+    setDraft(
+      untouchedChannel(draft) && saving?.draft.opening !== draft.opening
+        ? null
+        : { ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name }
+    );
+  else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
   const textReorder = useReorder({
     keys: textNames,
@@ -1519,11 +1589,10 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
 
   function draftOf(item: Channel): ChannelDraft {
     const was = { roles: keptTo(room, item.name).map((role) => role.id), cooldown: item.cooldown ?? 0, hidden: item.hidden };
-    return { from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, was, tried: UNTRIED };
+    return { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, was, tried: UNTRIED };
   }
 
   useLayoutEffect(() => {
-    openNow.current = draft;
     const at = refocus.current;
     refocus.current = null;
     if (at) restoreCaret(at);
@@ -1531,7 +1600,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
   }, [draft]);
 
   const channelDirty = !!open && !!draftItem && (cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
-  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, busy: saving !== null, enabled: !!open, press: false, save: () => persist(true) });
+  const channelSaveRef = useSaveShortcut({ dirty: channelDirty, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
     setAdding(true);
@@ -1540,20 +1609,41 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
         if (openNow.current !== draft) return;
         const was = { roles: [], cooldown: made.cooldown ?? 0 };
-        setDraft({ from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
+        setDraft({ opening: opened(), from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
     }
   }
 
-  async function persist(stay: boolean) {
-    const item = open && byName.get(open.from);
-    if (!open || !item || saving) return;
-    const clean = cleanName(open.name);
-    typedAt.current = caretNow();
+  function persist(stay: boolean) {
+    if (!open || !draftItem) return;
     const same = sameAccount();
-    const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => setDraft((now) => (now?.from === open.from && now.uid === open.uid ? edit(now) : now));
+    typedAt.current = caretNow();
+    wantedOf.current.set(open.opening, open);
+    void inTurn(turnKey(server, `channel ${open.uid ?? open.from}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
+  }
+
+  async function send(asked: ChannelDraft, stay: boolean, waited: boolean) {
+    const live = roomNow(room);
+    const held = openNow.current;
+    const wanted = held && sameOpening(held, asked) ? held : (wantedOf.current.get(asked.opening) ?? asked);
+    const item = channelOf(live.channels, wanted);
+    if (!item) return;
+    const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
+    const clean = cleanName(open.name);
+    const same = sameAccount();
+    const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => {
+      const kept = wantedOf.current.get(open.opening);
+      if (kept) wantedOf.current.set(open.opening, edit(kept));
+      setDraft((now) => (now && sameOpening(now, open) ? edit(now) : now));
+    };
+    const close = () => setDraft((now) => (now && (sameOpening(now, open) ? alikeChannel(now, open) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
+    if (waited) {
+      const before = last.current;
+      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open)) return before.saved && !stay ? close() : undefined;
+      if (!isValidName(clean)) return;
+    }
     const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried): Promise<T> => {
       try {
         return await sent;
@@ -1562,10 +1652,11 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         throw err;
       }
     };
-    setSaving(stay ? 'stay' : 'close');
+    last.current = { draft: open, saved: false };
+    setSaving({ stay, draft: open });
     try {
       await run(async () => {
-        const seers = orders ? seersOwed(open, room, item) : null;
+        const seers = orders ? seersOwed(open, live, item) : null;
         if (seers === 'pick') throw new Error('pick everyone or a role');
         if (seers === 'send') {
           const { roles, hidden } = await orTried(
@@ -1585,25 +1676,28 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           was: { ...now.was, roles: open.roles, hidden: seers ? false : now.was.hidden },
           tried: { ...now.tried, seers: [] }
         }));
-        const live = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
-        if (orders && !isVoice(item) && cooldownOwed(open, live))
+        const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
+        if (orders && !isVoice(item) && cooldownOwed(open, itemNow))
           await orTried(api.setChannelCooldown(server, open.from, open.cooldown), (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] }));
         if (!same()) return;
         inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         if (clean !== open.from) await editChannel(server, open.from, { name: clean });
-        if (openNow.current?.from !== open.from) return;
-        if (stay && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
-        setDraft((now) => (stay && now ? { ...now, from: clean, name: now.name === open.name ? clean : now.name } : null));
+        last.current = { draft: open, saved: true };
+        if (!stay) close();
+        if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
+        inOpen((now) => (now.name === open.name ? { ...now, from: clean, name: clean, typed: false } : { ...now, from: clean }));
       });
     } finally {
-      setSaving(null);
+      setSaving((now) => (now?.draft === open ? null : now));
     }
   }
 
-  async function save(e: FormEvent) {
+  function save(e: FormEvent) {
     e.preventDefault();
-    await persist(false);
+    persist(false);
   }
+
+  const typedName = (open: ChannelDraft, name: string) => ({ name, typed: name !== open.from || saving?.draft.opening === open.opening });
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
   const focusRows = (add: string, names: string[]) => [
@@ -1636,13 +1730,13 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li
-          key={name}
+          key={keyOf(name)}
           data-channel={name}
           data-open
           {...reorder.item(name)}
           className={cn('rounded-card border border-primaryBlue bg-background', reorder.held === name && 'z-[1]')}
         >
-          <form id="channel-form" onSubmit={(e) => void save(e)}>
+          <form id="channel-form" onSubmit={save}>
             <div className="flex items-center gap-2.5 border-b border-primaryStroke px-2.5 py-2 slim:flex-wrap slim:gap-y-2">
               {handle}
               <span
@@ -1680,10 +1774,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                     onChange={(e) =>
                       setDraft({
                         ...open,
-                        name: e.target.value
-                          .toLowerCase()
-                          .replace(/[^a-z0-9_-]/g, '')
-                          .slice(0, 32)
+                        ...typedName(open, e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 32))
                       })
                     }
                     placeholder="name"
@@ -1795,7 +1886,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
                 </Button>
-                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || saving !== null}>
+                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || (saving !== null && alikeChannel(saving.draft, open))}>
                   save
                 </Button>
               </div>
@@ -1823,7 +1914,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     );
     return (
       <li
-        key={name}
+        key={keyOf(name)}
         data-channel={name}
         {...reorder.item(name)}
         className={cn(
@@ -1923,7 +2014,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
       <KeepRowFocus
         lists={[focusRows('manage-channel-add', textNames), focusRows('manage-voice-add', voiceNames)]}
         open={open && keyOf(open.from)}
-        hold={saving === 'stay' || sure !== null}
+        hold={saving?.stay === true || sure !== null}
       />
     </div>
   );
@@ -1942,6 +2033,7 @@ interface RoleEdit {
 type RoleEdits = Partial<Record<RoleField, RoleEdit>>;
 
 interface RoleDraft {
+  opening: number;
   id: string;
   edits: RoleEdits;
   fresh?: boolean;
@@ -1977,6 +2069,8 @@ function roleOwed(edits: RoleEdits, live: GroupRole): [RoleField, RoleValue][] {
     .map(({ field, value }) => [field, value]);
 }
 
+const roleEditWords = ({ edits }: RoleDraft): string => JSON.stringify(roleEdits(edits).map(([field, { value }]) => [field, value]).sort());
+
 function freshRoleName(roles: GroupRole[]): string {
   const taken = new Set(roles.map((role) => role.name.toLowerCase()));
   if (!taken.has('new role')) return 'new role';
@@ -1986,8 +2080,20 @@ function freshRoleName(roles: GroupRole[]): string {
 }
 
 function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLElement | null }) {
-  const [draft, setDraft] = useState<RoleDraft | null>(null);
-  const [ownerDraft, setOwnerDraft] = useState<string | null>(null);
+  const [draft, openNow, setDraft] = useBox<RoleDraft | null>(null);
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const owner = useKeptField({
+    what: 'owner role',
+    room,
+    read: ownerRoleOf,
+    alike: alikeWords,
+    run,
+    fits: hasWords,
+    send: async (name) => {
+      const saved = await api.renameOwnerRole(server, name.trim());
+      patchRoom(server, (now) => ({ ...now, owner_role: saved.name }));
+    }
+  });
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
   const selected = useRef<HTMLInputElement | null>(null);
@@ -1996,17 +2102,17 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   const ownerRole = ownerRoleOf(room);
   const openRole = draft === null ? undefined : room.roles.find((role) => role.id === draft.id);
   const open = openRole ? draft : null;
-  const saving = useRef(new Set<string>());
-  const editing = open !== null || ownerDraft !== null;
+  const last = useRef<{ id: string; owed: string; saved: boolean } | null>(null);
+  const editing = open !== null || ownerOpen;
   const was = useRef(editing);
   const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
   const shown = open && openRole ? roleWith(openRole, roleEdits(open.edits).map(([field, edit]) => [field, edit.value])) : null;
   const roleDirty = !!open && !!openRole && roleOwed(open.edits, openRole).length > 0;
   const saveRef = useSaveShortcut({
-    dirty: ownerDraft !== null ? ownerDraft.trim() !== ownerRole : roleDirty,
+    dirty: ownerOpen ? owner.changed : roleDirty,
     enabled: editing,
     press: false,
-    save: () => (ownerDraft !== null ? persistOwner(true) : persistRole(true))
+    save: () => (ownerOpen ? persistOwner(true) : persistRole(true))
   });
 
   function drill(from: string) {
@@ -2015,7 +2121,12 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
 
   function back() {
     setDraft(null);
-    setOwnerDraft(null);
+    openOwner(false);
+  }
+
+  function openOwner(on: boolean) {
+    owner.reset();
+    setOwnerOpen(on);
   }
 
   useLayoutEffect(() => {
@@ -2040,8 +2151,8 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
         });
         if (was.current) return;
         drill('role-add');
-        setOwnerDraft(null);
-        setDraft({ id: made.id, edits: {}, fresh: true });
+        openOwner(false);
+        setDraft({ opening: opened(), id: made.id, edits: {}, fresh: true });
       }, 'added');
     } finally {
       setAdding(false);
@@ -2058,62 +2169,67 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     });
   }
 
-  async function persistRole(stay: boolean) {
-    if (!open || !openRole || !shown?.name.trim() || saving.current.has(open.id)) return;
+  function persistRole(stay: boolean) {
+    if (!open || !shown?.name.trim()) return;
+    const same = sameAccount();
+    void inTurn(turnKey(server, `role ${open.id}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
+  }
+
+  async function send(asked: RoleDraft, stay: boolean, waited: boolean) {
+    const live = roomNow(room);
+    const open = openNow.current && sameOpening(openNow.current, asked) ? openNow.current : asked;
+    const openRole = live.roles.find((role) => role.id === open.id);
+    if (!openRole) return;
     const owed = roleOwed(open.edits, openRole);
+    const words = JSON.stringify(owed);
     const sent = new Map(owed);
+    const picked = roleEditWords(open);
+    const close = () => setDraft((now) => (now && sameOpening(now, open) && roleEditWords(now) === picked ? null : now));
+    if (waited) {
+      const before = last.current;
+      if (owed.length === 0) return stay ? undefined : close();
+      if (before?.id === open.id && before.owed === words) return before.saved && !stay ? close() : undefined;
+      if (sent.get('name') === '') return;
+    }
     const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) =>
       setDraft((now) => {
-        if (now?.id !== open.id) return now;
+        if (!now || !sameOpening(now, open)) return now;
         const edits = roleEdits(now.edits).map(([field, one]) => [field, sent.has(field) ? edit(field, one) : one] as const);
         return { ...now, edits: Object.fromEntries(edits.filter(([, one]) => one !== null)) };
       });
-    saving.current.add(open.id);
+    last.current = { id: open.id, owed: words, saved: false };
     inOpen((field, now) => ({ ...now, tried: [...now.tried, sent.get(field)!] }));
-    try {
-      await run(async () => {
-        if (owed.length > 0) {
-          const { name, color, perms, cooldown, channels = [] } = roleWith(openRole, owed);
-          const seen = new Set((room.channels ?? []).map((item) => item.name));
-          let saved: GroupRole;
-          try {
-            saved = roleWith(await api.saveRole(server, open.id, rolePart(owed), { name, color, perms, cooldown, channels: channels.filter((one) => seen.has(one)) }), []);
-          } catch (err) {
-            if (refusedForSure(err)) inOpen((_, now) => ({ ...now, tried: now.tried.slice(0, -1) }));
-            throw err;
-          }
-          if (stay) {
-            patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
-            inOpen((field, now) => (field !== 'name' && now.value === sent.get(field) ? null : { ...now, was: sent.get(field)!, tried: [] }));
-          }
-        }
-        if (!stay) setDraft((now) => (now?.id === open.id ? null : now));
-      });
-    } finally {
-      saving.current.delete(open.id);
-    }
-  }
-
-  async function persistOwner(stay: boolean) {
-    if (ownerDraft === null || !ownerDraft.trim()) return;
     await run(async () => {
-      const saved = await api.renameOwnerRole(server, ownerDraft.trim());
-      if (!stay) {
-        setOwnerDraft(null);
-        return;
-      }
-      patchRoom(server, (now) => ({ ...now, owner_role: saved.name }));
+      if (owed.length > 0) {
+        const { name, color, perms, cooldown, channels = [] } = roleWith(openRole, owed);
+        const seen = new Set((live.channels ?? []).map((item) => item.name));
+        let saved: GroupRole;
+        try {
+          saved = roleWith(await api.saveRole(server, open.id, rolePart(owed), { name, color, perms, cooldown, channels: channels.filter((one) => seen.has(one)) }), []);
+        } catch (err) {
+          if (refusedForSure(err)) inOpen((_, now) => ({ ...now, tried: now.tried.slice(0, -1) }));
+          throw err;
+        }
+        last.current = { id: open.id, owed: words, saved: true };
+        if (!stay) close();
+        patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
+        inOpen((field, now) => (field !== 'name' && now.value === sent.get(field) ? null : { ...now, was: sent.get(field)!, tried: [] }));
+      } else if (!stay) close();
     });
   }
 
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    await persistRole(false);
+  function persistOwner(stay: boolean) {
+    if (owner.value.trim()) owner.save(stay ? undefined : () => openOwner(false));
   }
 
-  async function saveOwner(e: FormEvent) {
+  function save(e: FormEvent) {
     e.preventDefault();
-    await persistOwner(false);
+    persistRole(false);
+  }
+
+  function saveOwner(e: FormEvent) {
+    e.preventDefault();
+    persistOwner(false);
   }
 
   async function remove() {
@@ -2139,7 +2255,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           ...room.roles.map((role) => ({ key: role.id, ids: [`role-row-${role.id}`] }))
         ]
       ]}
-      open={ownerDraft !== null ? 'owner' : open && (!open.fresh || full) ? open.id : null}
+      open={ownerOpen ? 'owner' : open && (!open.fresh || full) ? open.id : null}
     />
   );
   const slot = (node: ReactNode) =>
@@ -2169,7 +2285,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     </div>
   );
 
-  if (ownerDraft !== null) {
+  if (ownerOpen) {
     return (
       <>
         {slot(
@@ -2178,7 +2294,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             <span className="flex min-w-0 flex-1 items-center gap-2">
               <h2 ref={focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'border-primaryBlue text-primaryBlue')}>
                 <RiVipCrownLine aria-hidden size={18} className="shrink-0" />
-                <span className="truncate">{ownerDraft.trim() || ownerRole}</span>
+                <span className="truncate">{owner.value.trim() || ownerRole}</span>
               </h2>
               <Tooltip content="owner has every power">
                 <span
@@ -2193,15 +2309,17 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             </span>
           </div>
         )}
-        <form id="owner-role-form" data-role={ownerRole} data-owner onSubmit={(e) => void saveOwner(e)} className={ROLE_BODY}>
+        <form id="owner-role-form" data-role={ownerRole} data-owner onSubmit={saveOwner} className={ROLE_BODY}>
           <div className={ROLE_FIELD}>
             <label htmlFor="owner-role-name" className={ROLE_LABEL}>
               name
             </label>
             <input
               id="owner-role-name"
-              value={ownerDraft}
-              onChange={(e) => setOwnerDraft(e.target.value)}
+              value={owner.value}
+              onChange={(e) => owner.type(e.target.value)}
+              onFocus={owner.hold}
+              onBlur={owner.leave}
               placeholder="role"
               maxLength={32}
               aria-label="owner role name"
@@ -2218,7 +2336,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
               ))}
             </div>
           </div>
-          {footer('owner-role-cancel', 'owner-role-save', !!ownerDraft.trim())}
+          {footer('owner-role-cancel', 'owner-role-save', !!owner.value.trim())}
         </form>
         {keeper}
       </>
@@ -2250,7 +2368,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
             </Button>
           </div>
         )}
-        <form id="role-form" data-role={openRole.name} onSubmit={(e) => void save(e)} className={ROLE_BODY}>
+        <form id="role-form" data-role={openRole.name} onSubmit={save} className={ROLE_BODY}>
           <div className={ROLE_FIELD}>
             <label htmlFor="role-name" className={ROLE_LABEL}>
               name
@@ -2378,7 +2496,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                 onClick={() => {
                   drill('role-row-owner');
                   setDraft(null);
-                  setOwnerDraft(ownerRole);
+                  openOwner(true);
                 }}
               >
                 <OwnerRowBody name={ownerRole} />
@@ -2410,8 +2528,8 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
                     className={ROLE_ROW}
                     onClick={() => {
                       drill(`role-row-${role.id}`);
-                      setOwnerDraft(null);
-                      setDraft({ id: role.id, edits: {} });
+                      openOwner(false);
+                      setDraft({ opening: opened(), id: role.id, edits: {} });
                     }}
                   >
                     {body}

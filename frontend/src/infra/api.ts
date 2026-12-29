@@ -703,10 +703,12 @@ export async function textInPieces(res: Response, heard: () => void): Promise<st
 const SAVE_WAIT_MS = 20_000;
 const RENAME_WAIT_MS = 120_000;
 
-const savedInTime = <T>(method: string, path: string, body: unknown, timeoutMs = SAVE_WAIT_MS): Promise<T> =>
-  request<T>(method, path, body, { timeoutMs }).catch((err: unknown) => {
+const orNoAnswer = <T>(sent: Promise<T>): Promise<T> =>
+  sent.catch((err: unknown) => {
     throw err instanceof Error && TIMED_OUT.includes(err.name) ? new NoAnswer() : err;
   });
+
+const savedInTime = <T>(method: string, path: string, body: unknown, timeoutMs = SAVE_WAIT_MS): Promise<T> => orNoAnswer(request<T>(method, path, body, { timeoutMs }));
 
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
@@ -998,13 +1000,13 @@ export const api = {
     request<VoiceGrant>('POST', `/api/groups/${encodeURIComponent(server)}/voice/${encodeURIComponent(channel)}/join`, { tab, rejoin }, { report: false }),
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
   editChannel: (server: string, channel: string, edit: { name?: string; about?: string }) =>
-    request<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
+    savedInTime<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
   setChannelCooldown: (server: string, channel: string, seconds: number) =>
-    request<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds }),
+    savedInTime<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds }),
   setChannelRoles: (server: string, channel: string, roles: string[], uid?: string, change?: SeersChange) =>
-    request<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }),
+    savedInTime<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }),
   muteChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   channelPins: (server: string, channel: string) =>
     request<{ pins: PinnedLine[] }>('GET', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins`),
@@ -1016,14 +1018,14 @@ export const api = {
   readChannel: (server: string, channel: string, id: number, uid?: string) =>
     request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id, uid }, { keepalive: true, untilSilent: true }),
   saveGroupName: (name: string, title: string) =>
-    request<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
+    savedInTime<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
   setGroupBadge: (name: string, badge: string) =>
-    request<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }),
-  saveGroupAbout: (name: string, about: string) => request<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
+    savedInTime<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }),
+  saveGroupAbout: (name: string, about: string) => savedInTime<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
   saveGroupTabTitle: (name: string, tabTitle: string) =>
-    request<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),
+    savedInTime<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),
   saveGroupColor: (name: string, color: string, textColor: string | null) =>
-    request<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }),
+    savedInTime<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }),
   setGroupPublic: (name: string, isPublic: boolean) => request<{ public: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/access`, { public: isPublic }),
   setGroupAdult: (name: string, adult: boolean) => request<{ adult: boolean; locked: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/adult`, { adult }),
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),
@@ -1054,7 +1056,8 @@ export const api = {
   groupBans: (name: string, ask: PageAsk = {}) =>
     request<Page<GroupBan>>('GET', `/api/groups/${encodeURIComponent(name)}/bans${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   createRole: (group: string, role: RoleBody) => request<GroupRole>('POST', `/api/groups/${encodeURIComponent(group)}/roles`, role),
-  saveRole: (group: string, id: string, part: RolePart, whole: RoleBody) => savePart<GroupRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, part, whole),
+  saveRole: (group: string, id: string, part: RolePart, whole: RoleBody) =>
+    orNoAnswer(savePart<GroupRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, part, whole, { timeoutMs: SAVE_WAIT_MS })),
   deleteRole: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`),
   giveRole: (group: string, id: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/roles/${id}/members`, { name }),
   takeRole: (group: string, id: string, name: string) =>
@@ -1065,7 +1068,7 @@ export const api = {
   groupTimeouts: (group: string, ask: PageAsk = {}) =>
     request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   transferOwnership: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/transfer`, { name }),
-  renameOwnerRole: (group: string, name: string) => request<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }),
+  renameOwnerRole: (group: string, name: string) => savedInTime<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }),
   revokeOwner: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/owners/${encodeURIComponent(name)}`),
   kickMember: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/kick`, { name }),
   groupMember: (group: string, name: string) => request<GroupMember>('GET', `/api/groups/${encodeURIComponent(group)}/members/${encodeURIComponent(name)}`),
@@ -1078,14 +1081,14 @@ export const api = {
   voiceMute: (group: string, name: string, muted: boolean) =>
     request<{ muted: boolean }>('POST', `/api/groups/${encodeURIComponent(group)}/voice-mute`, { name, muted }),
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
-  banMember: (group: string, name: string, reason: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
+  banMember: (group: string, name: string, reason: string) => savedInTime<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
   saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>
     savePart<GroupAutomodSettings>(`/api/groups/${encodeURIComponent(group)}/automod`, part, whole, { timeoutMs }),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
-  addBannedWord: (group: string, word: string) => request<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
+  addBannedWord: (group: string, word: string) => savedInTime<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
   removeBannedWord: (group: string, normalized: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
