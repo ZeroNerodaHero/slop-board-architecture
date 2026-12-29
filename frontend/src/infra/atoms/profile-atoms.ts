@@ -86,6 +86,8 @@ let bioTurn: BioTurn | null = null;
 let bioRefused: string | null = null;
 let bioInHand = false;
 let bioTyped = false;
+const nothingPicked = () => false;
+let bioPicked = nothingPicked;
 let bioOutdated: string | null = null;
 const bioLost = new Set<string>();
 let bioShown = '';
@@ -105,6 +107,7 @@ onAccountLeft(() => {
   ownAvatar = newAvatar();
   bioTurn = null;
   bioTyped = false;
+  bioPicked = nothingPicked;
   bioShown = '';
   store.set(profileBioAtom, '');
   showProfileOf('');
@@ -154,8 +157,9 @@ function bioArrives(bio: string) {
     return;
   }
   if (!fresh) return;
-  if (bioInHand && bioTyped) bioOutdated = store.get(profileBioAtom);
-  else store.set(profileBioAtom, bio);
+  const stays = bioInHand && (bioTyped || bioPicked());
+  bioOutdated = stays ? store.get(profileBioAtom) : null;
+  if (!stays) store.set(profileBioAtom, bio);
 }
 
 export async function loadMyProfile(): Promise<void> {
@@ -316,11 +320,17 @@ function showSavedBio() {
   if (!bioInHand && bioIsKept()) store.set(profileBioAtom, store.get(loadedBioAtom).bio);
 }
 
-export function holdMyBio() {
+export function takeNewerBio() {
+  if (bioOutdated === null || bioTyped || bioPicked()) return;
+  store.set(profileBioAtom, store.get(loadedBioAtom).bio);
+  bioOutdated = null;
+}
+
+export function holdMyBio(picked = nothingPicked) {
   bioInHand = true;
   bioTyped = false;
-  if (bioOutdated !== null) store.set(profileBioAtom, store.get(loadedBioAtom).bio);
-  bioOutdated = null;
+  bioPicked = picked;
+  takeNewerBio();
 }
 
 export function letGoOfMyBio() {

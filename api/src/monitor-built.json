@@ -3241,7 +3241,7 @@
       "how": [
         "It is one line of up to 200 characters on your profile header. Lines you paste are joined, and you type on right behind them.",
         "It saves by itself shortly after you stop typing, and the x clears it.",
-        "If you changed it on another device, the new words are there when you open your page again, open settings again or press into them.",
+        "If you changed it on another device, the new words are there when you open your page again, open settings again or press into them. Words you have picked there stay picked until you type or let go.",
         "If it is not saved, one notice says so, also after you closed settings (\"status not saved\"), and again when you open them. It never takes your letters while you type."
       ],
       "also": [

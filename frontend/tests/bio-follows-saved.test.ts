@@ -51,14 +51,17 @@ class Watcher {
   observe = nothing;
   disconnect = nothing;
 }
-Object.assign(page, { getElementById: () => null });
+const listeners = new Map<string, Set<(e: unknown) => void>>();
+const hears = (event: string, run: (e: unknown) => void) => void listeners.set(event, (listeners.get(event) ?? new Set()).add(run));
+const unhears = (event: string, run: (e: unknown) => void) => void listeners.get(event)?.delete(run);
+Object.assign(page, { getElementById: () => null, addEventListener: hears, removeEventListener: unhears });
 Object.assign(globalThis, { ResizeObserver: Watcher, location: new URL('http://local/'), localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing } });
 
 const { MemoryRouter } = await import('react-router-dom');
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs } = await import('../src/infra/atoms/presence-atoms.ts');
-const { profileBioNoticeAtom, closeBioNotice } = await import('../src/infra/atoms/profile-atoms.ts');
+const { closeBioNotice, loadMyProfile, profileBioAtom, profileBioNoticeAtom } = await import('../src/infra/atoms/profile-atoms.ts');
 const { userModalOpenAtom } = await import('../src/infra/atoms/user-modal-atoms.ts');
 const { ProfileTab } = await import('../src/shared-components/user-modal/ProfileTab.tsx');
 
@@ -925,4 +928,193 @@ test('words plainly refused here and then saved elsewhere are the saved bio', as
   await press();
   await leave();
   assert.deepEqual([shows(), kept.ann, sent], ['new words', 'new words', []]);
+});
+
+const tells = (event: string) => listeners.get(event)?.forEach((run) => run({ type: event, target: null }));
+const selects = async (from: number, to: number) => {
+  Object.assign(field(), { selectionStart: from, selectionEnd: to });
+  tells('selectionchange');
+  await wait(20);
+};
+const typesOver = async (words: string) => {
+  Object.assign(field(), { selectionStart: words.length, selectionEnd: words.length });
+  (field().props.onChange as (e: unknown) => void)({ target: { value: words } });
+  tells('selectionchange');
+  await wait(20);
+};
+const picksWhileRead = async (from: number, to: number) => {
+  await open({ ann: 'old words' });
+  slow = true;
+  kept.ann = 'new words';
+  await press();
+  await selects(from, to);
+  await answer();
+};
+
+for (const [what, from, to, over, left] of [
+  ['all of it', 0, 9, 'typed over', 'zz'],
+  ['the first word', 0, 3, 'typed over', 'zz words'],
+  ['the last word', 4, 9, 'typed over', 'old zz'],
+  ['all of it', 0, 9, 'emptied', '']
+] as const) {
+  test(`a bio changed elsewhere comes while ${what} is picked, and the pick is ${over}: the field and the save are what that leaves`, async () => {
+    await picksWhileRead(from, to);
+    assert.equal(shows(), 'old words');
+    await typesOver(left);
+    assert.equal(shows(), left);
+    await wait(SAVED);
+    await leave();
+    assert.deepEqual([shows(), kept.ann, sent], [left, left, [`ann: ${left}`]]);
+  });
+}
+
+for (const [how, ends] of [
+  ['a caret set in the field', () => selects(3, 3)],
+  ['leaving the field', leave],
+  ['another settings tab', () => draw(false, true)],
+  ['closing settings', () => draw(false)]
+] as const) {
+  test(`a bio changed elsewhere comes while the field is picked, and ${how} ends the pick: the newer bio is there and nothing is sent`, async () => {
+    await picksWhileRead(0, 9);
+    assert.equal(shows(), 'old words');
+    await ends();
+    slow = false;
+    if (!field()) assert.equal(store.get(profileBioAtom), 'new words');
+    if (!field()) await draw(true);
+    assert.equal(shows(), 'new words');
+    await press();
+    await leave();
+    assert.deepEqual([shows(), kept.ann, sent, store.get(profileBioNoticeAtom)], ['new words', 'new words', [], '']);
+  });
+}
+
+test('a pick made smaller or larger is still a pick', async () => {
+  await picksWhileRead(0, 9);
+  await selects(0, 3);
+  await selects(2, 9);
+  assert.equal(shows(), 'old words');
+  await selects(9, 9);
+  assert.equal(shows(), 'new words');
+});
+
+test('a drag that comes back to where it began ends the pick when the button is let go', async () => {
+  await open({ ann: 'old words' });
+  slow = true;
+  kept.ann = 'new words';
+  await press();
+  (field().props.onPointerDown as (() => void) | undefined)?.();
+  await selects(4, 9);
+  await answer();
+  await selects(9, 9);
+  assert.equal(shows(), 'old words');
+  tells('pointerup');
+  await wait(20);
+  assert.equal(shows(), 'new words');
+  await leave();
+  assert.deepEqual([kept.ann, sent], ['new words', []]);
+});
+
+for (const end of ['pointerup', 'pointercancel', 'contextmenu', 'dragend']) {
+  test(`a newer bio that comes while the button is still down waits until ${end}`, async () => {
+    await open({ ann: 'old words' });
+    slow = true;
+    kept.ann = 'new words';
+    await press();
+    (field().props.onPointerDown as (() => void) | undefined)?.();
+    await answer();
+    assert.equal(shows(), 'old words');
+    tells(end);
+    await wait(20);
+    assert.equal(shows(), 'new words');
+  });
+}
+
+test('two newer bios come while the field is picked: the end of the pick shows the last one', async () => {
+  await picksWhileRead(0, 9);
+  kept.ann = 'newest words';
+  await press();
+  await answer();
+  assert.equal(shows(), 'old words');
+  await selects(9, 9);
+  assert.equal(shows(), 'newest words');
+  await leave();
+  assert.deepEqual([kept.ann, sent], ['newest words', []]);
+});
+
+test('a newer bio comes while the field is picked and is taken back elsewhere: the end of the pick shows what is saved', async () => {
+  await picksWhileRead(0, 9);
+  kept.ann = 'old words';
+  await press();
+  await answer();
+  await selects(9, 9);
+  await leave();
+  assert.deepEqual([shows(), kept.ann, sent], ['old words', 'old words', []]);
+});
+
+test('another window and back leaves the pick and its words', async () => {
+  await picksWhileRead(0, 9);
+  (field().props.onBlur as () => void)();
+  await press();
+  await answer();
+  assert.equal(shows(), 'old words');
+  await typesOver('zz');
+  await wait(SAVED);
+  assert.deepEqual([shows(), kept.ann, sent], ['zz', 'zz', ['ann: zz']]);
+});
+
+test('enter while the field is picked sends nothing', async () => {
+  await picksWhileRead(0, 9);
+  (field().props.onKeyDown as (e: unknown) => void)({ key: 'Enter', nativeEvent: {}, preventDefault: () => undefined });
+  await wait(100);
+  assert.deepEqual([shows(), kept.ann, sent], ['old words', 'new words', []]);
+});
+
+test('words saved and then picked stay when a newer bio comes, as they do without a pick, until the field is left', async () => {
+  await open({ ann: 'old words' });
+  await press();
+  await type(' x');
+  await wait(SAVED);
+  await selects(0, 11);
+  slow = true;
+  kept.ann = 'new words';
+  const read = loadMyProfile();
+  await answer();
+  await read;
+  await selects(11, 11);
+  assert.equal(shows(), 'old words x');
+  await leave();
+  assert.deepEqual([shows(), kept.ann, sent], ['new words', 'new words', ['ann: old words x']]);
+});
+
+test('refused words that are picked stay when a newer bio comes, and are not sent by that', async () => {
+  await open({ ann: 'old words' });
+  await press();
+  refuses = 503;
+  await type(' x');
+  await wait(SAVED);
+  closeBioNotice();
+  refuses = false;
+  await selects(0, 11);
+  slow = true;
+  kept.ann = 'new words';
+  await press();
+  await answer();
+  await selects(11, 11);
+  assert.equal(shows(), 'old words x');
+  assert.deepEqual([kept.ann, sent], ['new words', ['ann: old words x']]);
+});
+
+test('a pick of one account holds nothing back from the next one in the same tab', async () => {
+  await open({ ann: 'old words', bob: 'words of bob' });
+  Object.assign(field(), { blur: () => void leave() });
+  await press();
+  await selects(0, 9);
+  slow = true;
+  me = BOB;
+  await reloadMe();
+  identifiedAs(BOB.name, 'online', 'online');
+  void loadMyProfile();
+  await wait(100);
+  await answer();
+  assert.deepEqual([shows(), sent], ['words of bob', []]);
 });

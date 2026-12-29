@@ -54,6 +54,7 @@ import {
   profileBioStatusAtom,
   profileBioWaitsAtom,
   profileForAtom,
+  takeNewerBio,
   typeMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
@@ -336,6 +337,7 @@ const MAX_BIO_CHARS = 200;
 const COUNTER_FROM = 100;
 const SAVE_DELAY_MS = 800;
 const BUBBLE_LINE = 22;
+const PRESS_ENDS = ['pointerup', 'pointercancel', 'contextmenu', 'dragend'];
 
 function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
@@ -379,6 +381,7 @@ function BioOnItsWay() {
 
 function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  const pressed = useRef(false);
   const waits = useAtomValue(profileBioWaitsAtom);
   const timer = useRef<number | undefined>(undefined);
   const used = chars(bio.trim());
@@ -401,6 +404,21 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   useLayoutEffect(() => {
     if (waits && document.activeElement === area.current) area.current?.blur();
   }, [waits]);
+
+  const isPicked = () => area.current !== null && (pressed.current || area.current.selectionStart !== area.current.selectionEnd);
+
+  useEffect(() => {
+    const released = () => {
+      pressed.current = false;
+      takeNewerBio();
+    };
+    document.addEventListener('selectionchange', takeNewerBio);
+    for (const end of PRESS_ENDS) document.addEventListener(end, released, true);
+    return () => {
+      document.removeEventListener('selectionchange', takeNewerBio);
+      for (const end of PRESS_ENDS) document.removeEventListener(end, released, true);
+    };
+  }, []);
 
   function flush(left: boolean) {
     window.clearTimeout(timer.current);
@@ -441,9 +459,10 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
             change(e.target.value);
           }}
           onFocus={() => {
-            holdMyBio();
+            holdMyBio(isPicked);
             lookAtMyBio();
           }}
+          onPointerDown={() => (pressed.current = true)}
           onBlur={() => flush(true)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;

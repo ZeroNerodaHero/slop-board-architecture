@@ -976,6 +976,58 @@ const newerBio = ({ open, typed, wins }) => async (at) => {
   const kept = `${wins ? 'old' : 'new'} words${typed}`;
   same([await valueOf(at, BIO), server.kept, server.sent, await count(at, TOLD)], [kept, kept, typed ? [kept] : [], 0], 'the field, the server, the saves and the notice');
 };
+const PICKS = {
+  all: [0, 9],
+  'the first word': [0, 3],
+  'the last word': [4, 9]
+};
+const pickIn = ({ tab }) => tab.locator(BIO).evaluate((el) => [el.value, el.selectionStart, el.selectionEnd]);
+const picksBio = async (at, what) => {
+  const { tab } = at;
+  const [from, to] = PICKS[what];
+  if (what === 'all') await tab.keyboard.press('ControlOrMeta+a');
+  else {
+    await tab.locator(BIO).evaluate((el, place) => el.setSelectionRange(place, place), from);
+    for (let n = from; n < to; n += 1) await tab.keyboard.press('Shift+ArrowRight');
+  }
+  same(await pickIn(at), ['old words', from, to], 'the pick');
+};
+const PICK_ENDS = {
+  typed: async (at) => {
+    await at.tab.keyboard.type('zz', DELAY);
+  },
+  erased: ({ tab }) => tab.keyboard.press('Backspace'),
+  caret: ({ tab }) => tab.keyboard.press('ArrowRight'),
+  pressed: ({ tab }) => tab.locator(BIO).click({ position: { x: 12, y: 11 } }),
+  left: (at) => at.press('#profile-new-name'),
+  closed: shutsSettings
+};
+const pickedBio = (what, end, leaves) => async (at) => {
+  const { tab } = at;
+  const server = await savedBio(at, 'old words');
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await openProfile(at);
+  server.kept = 'new words';
+  server.late = true;
+  await pressesBio(at);
+  await until(() => server.waits.length, 'the read is out');
+  await picksBio(at, what);
+  await server.land();
+  same(await pickIn(at), ['old words', ...PICKS[what]], 'the words and the pick once the newer bio has come');
+  await at.shot(tab, 'landed');
+  await PICK_ENDS[end](at);
+  await wait(300);
+  const words = leaves ?? 'new words';
+  if (end !== 'closed') same((await valueOf(at, BIO)).trim(), words, 'the field once the pick has ended');
+  if (end === 'caret' || end === 'pressed') same(await pickIn(at), [words, 9, 9], 'the cursor once the pick has ended');
+  if (leaves !== undefined) await until(() => server.sent.length, 'what the person left is saved');
+  await at.shot(tab, 'ended');
+  await openProfile(at);
+  await at.press('#profile-new-name');
+  await wait(1200);
+  same([await valueOf(at, BIO), server.kept, server.sent, await count(at, TOLD)], [words, words, leaves === undefined ? [] : [words], 0], 'the field, the server, the saves and the notice');
+};
 const bioNotYet = async (at) => {
   const { tab } = at;
   const server = await savedBio(at, 'old words');
@@ -2849,6 +2901,13 @@ const CASES = {
   'the bio changed on another device, settings opened again, a word typed behind it': newerBio({ typed: ' x' }),
   'the bio changed on another device while settings is open, the bio pressed, a word typed behind it': newerBio({ open: true, typed: ' x' }),
   'the bio changed on another device, a word typed before the newer one has come: the typed words stay': newerBio({ open: true, typed: ' x', wins: true }),
+  'the bio changed on another device comes while all of it is picked, letters typed over the pick: they take its place': pickedBio('all', 'typed', 'zz'),
+  'the bio changed on another device comes while its first word is picked, letters typed over the pick: they take its place': pickedBio('the first word', 'typed', 'zz words'),
+  'the bio changed on another device comes while its last word is picked, the pick erased: the word is gone': pickedBio('the last word', 'erased', 'old'),
+  'the bio changed on another device comes while it is picked, a cursor set: the newer one is there': pickedBio('all', 'caret'),
+  'computer only: the bio changed on another device comes while it is picked, the pick pressed: the newer one is there': pickedBio('all', 'pressed'),
+  'the bio changed on another device comes while it is picked, the bio left: the newer one is there': pickedBio('all', 'left'),
+  'the bio changed on another device comes while it is picked, settings closed: the newer one is there': pickedBio('all', 'closed'),
   'the bio has not come yet: nothing can be typed over it, and then it is there': bioNotYet,
   'the bio right after a rename, the profile comes late, a word typed behind it': bioAfterRename,
   'the notice of the bio was closed, settings opened again: told again, and pressed and left it is saved': toldAtOpen,
