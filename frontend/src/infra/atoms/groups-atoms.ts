@@ -610,6 +610,7 @@ async function act(doing: string, call: () => Promise<unknown>, wearing: boolean
   store.set(groupsStatusAtom, '');
   try {
     await call();
+    if (!same()) return true;
     await loadGroups();
     void loadMyServers();
     if (wearing) {
@@ -621,7 +622,7 @@ async function act(doing: string, call: () => Promise<unknown>, wearing: boolean
     if (same()) store.set(groupsStatusAtom, `not ${doing}: ${messageOf(err)}`);
     return false;
   } finally {
-    store.set(groupsBusyAtom, false);
+    if (same()) store.set(groupsBusyAtom, false);
   }
 }
 
@@ -696,5 +697,6 @@ export function clearGroupsStatus() {
 
 onAccountLeft(() => {
   clearGroupsStatus();
+  store.set(groupsBusyAtom, false);
   store.set(joinErrorAtom, '');
 });

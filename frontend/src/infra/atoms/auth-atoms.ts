@@ -359,6 +359,8 @@ let accountsLeft = 0;
 onAccountLeft(() => {
   accountsLeft += 1;
   clearRenameStatus();
+  store.set(renameBusyAtom, false);
+  store.set(passwordBusyAtom, false);
 });
 
 export function sameAccount(): () => boolean {
@@ -635,9 +637,10 @@ export async function askPassword(old: string, next: string, unsure: boolean): P
   store.set(passwordBusyAtom, true);
   store.set(passwordStatusAtom, '');
   const account = store.get(accountAtom);
+  const same = sameAccount();
   const answer = await savePassword(old, next, unsure);
   if (answer.ok && account === store.get(accountAtom)) store.set(hasPasswordAtom, true);
-  store.set(passwordBusyAtom, false);
+  if (same()) store.set(passwordBusyAtom, false);
   return answer;
 }
 
@@ -678,7 +681,7 @@ export async function renameMe(name: string, password: string): Promise<boolean>
   try {
     const r = await api.rename(name.trim().toLowerCase(), password);
     if (was) renameFailed(was, r.name);
-    if (from !== turn) return false;
+    if (from !== turn || (!same() && r.id !== store.get(myIdAtom))) return false;
     outdated = asks;
     store.set(renamedAtAtom, r.renamed_at);
     if (store.get(meAtom) === was) takeName(r.name);
@@ -689,7 +692,7 @@ export async function renameMe(name: string, password: string): Promise<boolean>
     if (same()) store.set(renameStatusAtom, messageOf(err));
     return false;
   } finally {
-    store.set(renameBusyAtom, false);
+    if (same()) store.set(renameBusyAtom, false);
   }
 }
 
