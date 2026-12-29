@@ -844,9 +844,52 @@ const intoLink = (before, word, mark, more = async () => {}) => [{ md: `moss ${w
   expect((await boxed()) === rest, `after a reload the box has ${(await boxed()).length} letters`);
 }];
 
+const placeInLink = ({ page }, n) =>
+  page.locator(LINK).evaluate((el, at) => {
+    const { font, paddingLeft } = getComputedStyle(el);
+    const pen = Object.assign(document.createElement('canvas').getContext('2d'), { font });
+    const { left, top, height } = el.getBoundingClientRect();
+    return { x: left + parseFloat(paddingLeft) + pen.measureText(el.value.slice(0, at)).width - el.scrollLeft + 0.5, y: top + height / 2 };
+  }, n);
+
+const betweenLetters = (before, word, n, { mark = '', picked, twice = false }) => [{ md: `moss ${word} fern`, href: before }, async (at) => {
+  const field = at.page.locator(LINK);
+  await edit(at, FIRST);
+  if (picked) await field.evaluate((el, [from, to]) => {
+    el.focus();
+    el.setSelectionRange(from, to);
+  }, picked);
+  const spot = await boxSpot(at, word, 1);
+  if (twice) {
+    await at.page.mouse.dblclick(spot.x, spot.y);
+    await wait(700);
+  } else await pickInBox(at, word, word);
+  expect((await pickedWords(at)).trim() === word, `picked is ${await pickedWords(at)}`);
+  await mouseDrag(at, spot, n < 0 ? await field.boundingBox().then(({ x, y, width, height }) => ({ x: x + width - 12, y: y + height / 2 })) : await placeInLink(at, n));
+  const place = n < 0 ? before.length : n;
+  const both = before.slice(0, place) + word + before.slice(place);
+  const saved = mark ? before : both;
+  const rest = mark ? `moss ${word} fern` : 'moss fern';
+  const boxed = async () => (await boxLetters(at)).replace(/\s+/g, ' ').trim();
+  await link(at, both, mark, saved);
+  expect((await boxed()) === rest, `the box has ${(await boxed()).slice(0, 40)}`);
+  expect(md(at, FIRST).replace(/\s+/g, ' ').trim() === rest, `saved is ${md(at, FIRST).slice(0, 40)}`);
+  await enter(at);
+  await edit(at, FIRST);
+  expect((await field.inputValue()) === saved, `after a reload the link is ${(await field.inputValue()).slice(0, 60)}`);
+  expect((await boxed()) === rest, `after a reload the box has ${(await boxed()).slice(0, 40)}`);
+}];
+
 const linkRest = (total) => 'larkelk'.repeat(200).slice(0, total - SITE.length);
 
 const draggedIn = {
+  'a word picked with a double click and dragged into the site name of the link moves whole': betweenLetters(SITE, 'lark', 10, { twice: true }),
+  'a word picked with a double click and dragged into the link that makes it just as long as it may be moves': betweenLetters(`${SITE}wolves`, linkRest(494), -1, { twice: true }),
+  'a word picked with a double click and dragged into the scheme of the link stays in the box too': betweenLetters(SITE, 'lark', 4, { twice: true, mark: NO_START }),
+  'a word dragged into the link between picked letters replaces none of them': betweenLetters(`${SITE}wolves`, 'lark', 24, { picked: [21, 27] }),
+  'a word dragged into the link when all of it is picked replaces nothing': betweenLetters(`${SITE}wolves`, 'lark', 10, { picked: [0, 27] }),
+  'a word dragged into the picked scheme of the link stays in the box too': betweenLetters(`${SITE}wolves`, 'lark', 4, { picked: [0, 8], mark: NO_START }),
+  'a text dragged into picked letters of the link that makes it too long stays in the box too': betweenLetters(`${SITE}wwwww`, linkRest(500), 23, { picked: [21, 26], mark: TOO_LONG }),
   'a text dragged into the link that makes it just as long as it may be moves': intoLink(SITE, linkRest(500), ''),
   'a text dragged into the link that makes it one letter too long stays in the box too': intoLink(SITE, linkRest(501), TOO_LONG),
   'a text dragged into the link that makes it far too long stays in the box too': intoLink(SITE, linkRest(1200), TOO_LONG),

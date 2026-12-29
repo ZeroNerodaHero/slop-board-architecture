@@ -8,6 +8,7 @@ import { type Full, leavesOut } from '@/infra/title-edit';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
+import { copies, takeFrom, useDragSource } from './drag-source.ts';
 import { tooDear, weightOf } from './drawing-cost.ts';
 import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, type Tool, toolState, type ToolState } from './format';
 import { FormatTools, useLinkEdit } from './FormatTools';
@@ -185,31 +186,6 @@ function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (
   if (root.innerHTML !== html) root.innerHTML = html;
   restore();
 }
-
-type Source = { field: HTMLElement; pick: () => void };
-
-const isField = (el: unknown) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
-
-function sourceOf(target: EventTarget | null): Source | null {
-  if (isField(target)) {
-    const { selectionStart, selectionEnd } = target;
-    return { field: target, pick: () => target.setSelectionRange(selectionStart, selectionEnd) };
-  }
-  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
-  const field = el?.closest<HTMLElement>('[contenteditable]:not([contenteditable="false"])');
-  const at = field && spotIn(field)?.cloneRange();
-  if (!field || !at) return null;
-  return { field, pick: () => window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset) };
-}
-
-function takeFrom({ field, pick }: Source) {
-  if (!field.isConnected) return;
-  field.focus({ preventScroll: true });
-  pick();
-  document.execCommand('delete');
-}
-
-const copies = (e: DragEvent) => e.dataTransfer?.dropEffect === 'copy' || (/Mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey);
 
 const sidesOf = (box: HTMLElement) => {
   const [before = '', after = ''] = box.innerHTML.split(`<!--${GAP}-->`);
@@ -660,7 +636,7 @@ export function RichText({
   const dragged = useRef(false);
   const moving = useRef(false);
   const origin = useRef<(() => void) | null>(null);
-  const source = useRef<Source | null>(null);
+  const source = useDragSource(editable);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [pastes] = useState(pastedSizes);
@@ -1008,21 +984,6 @@ export function RichText({
 
   useEffect(() => {
     if (!editable) return;
-    const note = (e: DragEvent) => {
-      source.current = e.type === 'dragstart' ? sourceOf(e.target) : null;
-    };
-    document.addEventListener('dragstart', note);
-    document.addEventListener('drop', note);
-    document.addEventListener('dragend', note);
-    return () => {
-      document.removeEventListener('dragstart', note);
-      document.removeEventListener('drop', note);
-      document.removeEventListener('dragend', note);
-    };
-  }, [editable]);
-
-  useEffect(() => {
-    if (!editable) return;
     const track = () => {
       const el = ref.current;
       if (!el) return;
@@ -1163,7 +1124,7 @@ export function RichText({
           const words = e.dataTransfer.getData('text/plain');
           if (!taken || taken.field === el || !words) return;
           e.preventDefault();
-          const copy = copies(e.nativeEvent) || taken.field.dataset.keepsWords !== undefined;
+          const copy = copies(e.nativeEvent, taken);
           const at = spotUnder(el, e.clientX, e.clientY);
           if (!at) return;
           el.focus({ preventScroll: true });

@@ -63,11 +63,11 @@ import {
   hsvToHex,
   inkOn,
   cleanLink,
-  faultyDrop,
   heldLink,
   httpUrl,
   LINK_MAX,
   linkFault,
+  ownDrop,
   isBlank,
   kindWord,
   markdownToHtml,
@@ -830,17 +830,30 @@ test('words on a panel, on a colour and in a days block show in full while their
   assert.match(part('Schedule'), /overflow-hidden[^"]*\[\[data-fitting\]_&\]:flex-none/, 'the last line of a days block is cut in the editor');
 });
 
-test('words dropped into a link are only refused a move when the link is not saved with them', () => {
+test('words dropped into a link that is not saved with them stay in the text', () => {
   const site = 'https://fern.example/';
   const room = 500 - site.length;
-  assert.equal(faultyDrop(site, site.length, 'a'.repeat(room)), null);
-  assert.equal(faultyDrop('', 0, 'lark'), null);
-  assert.equal(faultyDrop('my shop', 0, ''), null);
+  assert.equal(ownDrop(site, site.length, 'lark'), null);
+  assert.equal(ownDrop('', 0, 'lark'), null);
+  assert.equal(ownDrop('my shop', 0, ''), null);
   const words = 'a'.repeat(room + 1);
-  assert.deepEqual(faultyDrop(site, site.length, words), { words, href: site + words, held: site });
-  assert.deepEqual(faultyDrop('fern.example', 4, 'elk\r\nox\n'), { words: 'elk ox ', href: 'fernelk ox .example', held: 'https://fern.example/' });
-  assert.equal(faultyDrop('', 0, 'my shop')?.held, '');
-  assert.equal(faultyDrop('my shop', 7, 's', site)?.held, site);
+  assert.deepEqual(ownDrop(site, site.length, words), { words, href: site + words, held: site, faulty: true });
+  assert.deepEqual(ownDrop('fern.example', 4, 'elk\r\nox\n'), { words: 'elk ox ', href: 'fernelk ox .example', held: 'https://fern.example/', faulty: true });
+  assert.equal(ownDrop('', 0, 'my shop')?.held, '');
+  assert.equal(ownDrop('my shop', 7, 's', site)?.held, site);
+});
+
+test('words that a browser would drop with spaces around them are put into a link without, where the spaces would spoil it', () => {
+  const site = 'https://fern.example/';
+  const own = (link: string, at: number, words: string) => {
+    const drop = ownDrop(link, at, words);
+    return drop && [drop.href, drop.faulty];
+  };
+  assert.deepEqual(own(site, 10, 'lark'), ['https://felarkrn.example/', false]);
+  const words = 'a'.repeat(500 - site.length);
+  assert.deepEqual(own(site, site.length, words), [site + words, false]);
+  assert.equal(own(site, site.length, words.slice(6)), null);
+  assert.equal(own(`${site}wolves`, 24, 'lark'), null);
 });
 
 test('a link that a drop made faulty is saved as it was before, until it is right again', () => {

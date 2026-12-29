@@ -12,7 +12,7 @@ import {
 } from '@remixicon/react';
 import { type DragEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
-import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, faultyDrop, heldLink, linkFault } from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, heldLink, linkFault, ownDrop } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -25,6 +25,7 @@ import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
 import { ColorPop, popFocusables } from './ColorPop';
+import { copies, takeFrom, useDragSource } from './drag-source.ts';
 
 const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
@@ -126,21 +127,26 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
 type LinkPart = Pick<AboutBlock, 'href' | 'held'>;
 
 function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; value: string; held?: string; onChange: (part: LinkPart) => void; label?: string }) {
-  const own = useRef(false);
+  const source = useDragSource(true);
   const dropped = useRef<LinkPart | null>(null);
   const fault = linkFault(value);
   const onDrop = (e: DragEvent<HTMLInputElement>) => {
-    if (own.current) return;
     const el = e.currentTarget;
+    const from = source.current;
+    if (from?.field === el) return;
     const spot = document.caretPositionFromPoint?.(e.clientX, e.clientY);
     const at = spot?.offsetNode === el ? spot.offset : el.value.length;
-    const drop = faultyDrop(el.value, at, e.dataTransfer.getData('text/plain'), held);
+    const drop = ownDrop(el.value, at, e.dataTransfer.getData('text/plain'), held);
     if (!drop) return;
     e.preventDefault();
     el.focus({ preventScroll: true });
     el.setSelectionRange(at, at);
     dropped.current = drop;
     document.execCommand('insertText', false, drop.words);
+    if (!drop.faulty && from && !copies(e.nativeEvent, from)) {
+      takeFrom(from);
+      el.focus({ preventScroll: true });
+    }
     el.setSelectionRange(at, at + drop.words.length);
   };
   return (
@@ -153,8 +159,6 @@ function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; 
         value={value}
         placeholder="link"
         onChange={({ target: { value: href } }) => onChange({ href, held: heldLink(href, dropped.current?.href === href ? dropped.current.held : held) })}
-        onDragStart={() => (own.current = true)}
-        onDragEnd={() => (own.current = false)}
         onDrop={onDrop}
         className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', fault && 'border-decrease pr-7 focus:border-decrease')}
       />
