@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { after, afterEach, beforeEach, test } from 'node:test'
+import { settle, slowKeys, until } from './quiet.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -256,12 +257,25 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
 
 const RETRIES = [5_000, 10_000, 20_000, 40_000, 80_000]
 let waits: number[] | null = null
+const retries = new Map<unknown, () => void>()
 const later = globalThis.setTimeout
+const forget = globalThis.clearTimeout
 globalThis.setTimeout = ((run: () => void, ms = 0, ...args: []) => {
   if (!waits || !RETRIES.includes(ms) || !new Error().stack?.includes('/group-crypto.ts')) return later(run, ms, ...args)
   waits.push(ms)
-  return later(run, 80, ...args)
+  const timer = later(() => undefined)
+  retries.set(timer, run)
+  return timer
 }) as typeof setTimeout
+globalThis.clearTimeout = ((timer) => {
+  retries.delete(timer)
+  forget(timer)
+}) as typeof clearTimeout
+const waitOver = () => {
+  const due = [...retries.values()]
+  retries.clear()
+  for (const run of due) run()
+}
 
 let keying: Gate | null = null
 let skip = 0
@@ -295,16 +309,6 @@ const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts
 const { approve, flip, load, rotateSoon, send, wrapPendingSoon } = await import('../src/infra/shield/group-crypto.ts')
 const { store } = await import('../src/infra/store.ts')
 
-const until = async (what: () => boolean, why: string) => {
-  const end = Date.now() + 2_000
-  while (!what()) {
-    if (Date.now() > end) assert.fail(why)
-    await new Promise((done) => setTimeout(done, 2))
-  }
-}
-const settle = async () => {
-  for (let i = 0; i < 80; i++) await new Promise((done) => setImmediate(done))
-}
 const show = (group: string) => {
   leaveRoom()
   enterRoom(group)
@@ -354,6 +358,8 @@ afterEach(async () => {
   answering = keying = claiming = flipping = taking = showing = theirs = copies = null
   historyFails = moved = nothing = refused = false
   silent = new Map()
+  slowKeys(0)
+  retries.clear()
   waits = null
   shown = null
   flipSays = null
@@ -834,7 +840,16 @@ const signedInAs = (who: Person | null) => async () => {
   await askWhoAfresh()
 }
 const halts: [string, () => unknown][] = [goes[1]!, stops[0]!, leaves, ['stop 6', signedInAs(null)], ['stop 7', signedInAs(BEN)]]
-const pause = () => new Promise((done) => later(done, 250))
+const askAgain = async () => {
+  await until(() => retries.size > 0, 'never waited')
+  await settle()
+  waitOver()
+}
+const neverAgain = async () => {
+  await settle()
+  waitOver()
+  await rest()
+}
 
 type Setting = [number, Row[], Partial<Shown>?]
 const lookups: [string, (one: Person) => Promise<Setting>][] = [
@@ -856,7 +871,9 @@ for (const [what, made] of lookups) {
       const states: unknown[] = []
       const off = store.sub(groupKeysAtom, () => states.push(store.get(groupKeysAtom)?.state))
       const [count, wraps, over] = await made(one)
-      const got = await opens(count, wraps, over)
+      await begin(count, wraps, over)
+      await askAgain()
+      const got = await seen()
       off()
       assert.deepEqual([got, states.includes('bad'), timesAsked(one), waits], [['ready', count * 2, count * 2], false, 2, [5_000]])
     })
@@ -866,10 +883,10 @@ for (const [what, made] of lookups) {
       const one = earlier(9)
       silence = answers[0]![1]
       await begin(...(await made(one)))
-      await until(() => timesAsked(one) === 1, 'never asked')
+      await until(() => timesAsked(one) === 1 && retries.size === 1, 'never waited')
       await settle()
       await act()
-      await pause()
+      await neverAgain()
       assert.deepEqual([timesAsked(one), waits], [1, [5_000]])
     })
 }
@@ -881,7 +898,7 @@ const linesBy = async (one: Person): Promise<Setting> => [
 ]
 const lineWaits = async (one: Person) => {
   await begin(...(await linesBy(one)))
-  await until(() => timesAsked(one) === 1 && waits!.length === 1, 'never waited')
+  await until(() => timesAsked(one) === 1 && retries.size === 1, 'never waited')
   await settle()
   assert.deepEqual([store.get(groupKeysAtom)?.state, locks(), timesAsked(one)], ['ready', ['ok', 'pending', 'pending', 'pending'], 1])
 }
@@ -891,14 +908,26 @@ for (const [how, says] of answers)
     const one = earlier(1)
     silence = says
     await lineWaits(one)
+    await askAgain()
     await until(() => locks().every((lock) => lock === 'ok'), 'never opened')
     assert.deepEqual([await seen(), timesAsked(one), waits], [['ready', 4, 4], 2, [5_000]])
   })
+
+test('lost answer, lines, slow keys', async () => {
+  const one = earlier(1)
+  silence = answers[0]![1]
+  slowKeys(10)
+  await lineWaits(one)
+  await askAgain()
+  await until(() => locks().every((lock) => lock === 'ok'), 'never opened')
+  assert.deepEqual([await seen(), timesAsked(one), waits], [['ready', 4, 4], 2, [5_000]])
+})
 
 test('lost answer, lines, more than once', async () => {
   const one = earlier(3)
   silence = answers[0]![1]
   await lineWaits(one)
+  for (let i = 0; i < 3; i++) await askAgain()
   await until(() => locks().every((lock) => lock === 'ok'), 'never opened')
   assert.deepEqual([timesAsked(one), waits], [4, [5_000, 10_000, 20_000]])
 })
@@ -909,7 +938,7 @@ for (const [stop, act] of halts)
     silence = answers[0]![1]
     await lineWaits(one)
     await act()
-    await pause()
+    await neverAgain()
     assert.deepEqual([timesAsked(one), waits], [1, [5_000]])
   })
 
@@ -918,7 +947,7 @@ test('no such key, a copy', async () => {
   asked = []
   waits = []
   assert.deepEqual((await opens(2, [await copy(1, one), await copy(2, ANN)])).slice(0, 2), ['bad', 0])
-  await pause()
+  await neverAgain()
   assert.deepEqual([timesAsked(one), waits, store.get(groupKeysAtom)?.state], [1, [], 'bad'])
 })
 
@@ -928,7 +957,7 @@ test('no such key, lines', async () => {
   waits = []
   await opens(...(await linesBy(one)))
   const before = timesAsked(one)
-  await pause()
+  await neverAgain()
   await load('club')
   await settle()
   assert.deepEqual([locks(), timesAsked(one), waits], [['ok', 'bad', 'bad', 'bad'], before, []])
