@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import { event, go, leave, link, openPage, pass, release, says, setStage, settle, stage } from './fake-page.ts'
+import { event, go, leave as leavePage, link, openPage, pass, release, says, setStage, settle, stage } from './fake-page.ts'
 
 const KIDS = ({ children }: { children: unknown }) => children
 await setStage(
@@ -19,12 +19,12 @@ await setStage(
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
-    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what }) => { shows(text ? `${id}: ${text}` : ''); if (text) globalThis.whats.push(what); return null }"],
+    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what, group, onClose }) => { shows(text ? `${id}: ${text}` : ''); if (text) { globalThis.whats.push(what); globalThis.told = { group, close: onClose } } return null }"],
     [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen, error }) => { shows(error ? `${id}: ${error}` : ""); globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -33,6 +33,7 @@ const { useLocation, useParams } = await import('react-router-dom')
 const { ExplorePage } = await import('../src/app/explore/ExplorePage.tsx')
 const { JoinPage } = await import('../src/app/join/JoinPage.tsx')
 const { ServerPage } = await import('../src/app/explore/ServerRoom.tsx')
+const { RefusalsAway } = await import('../src/shared-components/RefusalNotice.tsx')
 await import('../src/app/explore/ManageSections.tsx')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
@@ -41,6 +42,13 @@ const { startEvents } = await import('../src/infra/events.ts')
 const { askMod } = await import('../src/shared-components/GroupMod.tsx')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
+let notice: { group?: string; close?: () => void } = {}
+Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
+const { refusalsAtom } = await import('../src/infra/late-refusals.ts')
+const leave = () => {
+  leavePage()
+  store.set(refusalsAtom, [])
+}
 const { shieldConfigAtom, shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 
 type Props = Record<string, (e: object) => void> & { id?: string; value?: string; disabled?: boolean; children?: unknown }
@@ -141,7 +149,7 @@ const Server = () => {
   return server === 'slop' ? createElement(ServerPage, { key: server, server }) : null
 }
 const spot = (Page: () => unknown) => () => createElement(Fragment, null, createElement(Here), createElement(Page as never))
-const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/groups/:server/:channel?': spot(Server), '/elsewhere': spot(() => null) }
+const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/groups/:server/:channel?': spot(Server), '/elsewhere': spot(() => null), '/home': spot(RefusalsAway) }
 
 const said: string[] = []
 const seers: string[][] = []
@@ -2571,4 +2579,84 @@ test('about: a save without an answer says nothing when the next press is stored
   await pass(21_000)
   waits = []
   assert.deepEqual([fieldSaves, stage.shown], [['about: two'], []])
+})
+
+const heardOf = () => ({ shown: stage.shown, group: notice.group, what: whats.at(-1) })
+const refusedAt = (group: string | undefined, what: string, why = 'not allowed') => ({ shown: [`group-action-error: not saved: ${why}`], group, what })
+const closeNotice = () => flushSync(() => notice.close!())
+const NAMES: Record<string, string> = { color: 'color', channel: 'channel name', role: 'role name' }
+const REFUSES = says(403, { error: 'not allowed' })
+const pressedThenLeft = async ([, open, id, path, , [first]]: (typeof PRESSED)[number], to = '/home') => {
+  await open()
+  type(id, id === 'channel-name' ? 'one1' : /(\w+)"?\}?$/.exec(first!)![1]!)
+  slow = path
+  await submit(id)
+  await shut()
+  await move(to)
+}
+
+for (const one of PRESSED) {
+  const [what, , , path] = one
+  const named = NAMES[what] ?? what
+
+  test(`${what}: refused after the group is left: told once, with the group's name, on the page you are on`, async () => {
+    await pressedThenLeft(one)
+    failsOnce(path, () => REFUSES.clone())
+    await ends()
+    assert.deepEqual(heardOf(), refusedAt('slop', named))
+    closeNotice()
+    assert.deepEqual(stage.shown, [])
+    await move('/groups/slop')
+    await move('/home')
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${what}: stored after the group is left: nothing is told`, async () => {
+    await pressedThenLeft(one)
+    await ends()
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${what}: refused after the group is left and opened again: told once, on its page, without its name`, async () => {
+    await pressedThenLeft(one)
+    await move('/groups/slop')
+    failsOnce(path, () => REFUSES.clone())
+    await ends()
+    assert.deepEqual(heardOf(), refusedAt(undefined, named))
+    closeNotice()
+    await move('/home')
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${what}: refused after the group is left: nothing is told to the next account`, async () => {
+    await pressedThenLeft(one)
+    store.set(auth.meAtom, 'bob')
+    failsOnce(path, () => REFUSES.clone())
+    await ends()
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
+test('a refusal that is told is taken away when the account is left', async () => {
+  await pressedThenLeft(PRESSED[0]!)
+  failsOnce(PRESSED[0]![3], () => REFUSES.clone())
+  await ends()
+  assert.equal(stage.shown.length, 1)
+  store.set(auth.meAtom, 'bob')
+  await settle()
+  assert.deepEqual(stage.shown, [])
+})
+
+test('channel: deleted while the group is left: the waiting save is told in plain words', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await shut()
+  await move('/home')
+  room = { ...room, channels: room.channels.filter((one) => one.uid !== 'one') }
+  await ends()
+  assert.deepEqual(heardOf(), refusedAt('slop', 'channel cooldown', 'the channel is gone'))
 })

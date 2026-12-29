@@ -50,9 +50,18 @@ export function NoticeDialog({ id, title, message, icon, keeps, onGone, onClose 
   );
 }
 
-export function TextNotice({ id, text, what, keeps, onGone, onClose }: Pick<NoticeDialogProps, 'id' | 'keeps' | 'onGone' | 'onClose'> & { text: string; what?: string }) {
+export function TextNotice({
+  id,
+  text,
+  what,
+  group,
+  keeps,
+  onGone,
+  onClose
+}: Pick<NoticeDialogProps, 'id' | 'keeps' | 'onGone' | 'onClose'> & { text: string; what?: string; group?: string }) {
   if (!text) return null;
   const { title, message } = noticeParts(text);
   const named = what && title === 'not saved' ? `${what} not saved` : title;
-  return <NoticeDialog id={id} title={named} message={message} icon={noticeIcon(title, message)} keeps={keeps} onGone={onGone} onClose={onClose} />;
+  const words = group ? `${group} · ${named}` : named;
+  return <NoticeDialog id={id} title={words} message={message} icon={noticeIcon(title, message)} keeps={keeps} onGone={onGone} onClose={onClose} />;
 }

@@ -1662,7 +1662,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (!item) {
       if (here) return press.gone();
       press.owes(channelParts(wanted, room, known));
-      return press.failed(new Error('no such channel'));
+      return press.failed(new Error('the channel is gone'));
     }
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     const clean = cleanName(open.name);

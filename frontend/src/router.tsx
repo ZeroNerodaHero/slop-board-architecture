@@ -30,6 +30,7 @@ import { RENAMED } from '@/infra/page-turns';
 import { isAt } from '@/infra/same-page';
 import { movesAfterSheets, trackSheetPages, watchSheetPages } from '@/infra/sheet-back';
 import { ProfileNotices } from '@/shared-components/ProfileNotices';
+import { RefusalsAway } from '@/shared-components/RefusalNotice';
 import { IpBannedDialog } from '@/shared-components/IpBannedDialog';
 import { lazyPage, lazyPart, OfflineDialog, PartGate } from '@/shared-components/lazy-part';
 import { UpdateBanner } from '@/shared-components/UpdateBanner';
@@ -228,6 +229,7 @@ function Pages() {
         <Outlet />
       </PartGate>
       <HeldPage />
+      <RefusalsAway />
     </>
   );
 }
