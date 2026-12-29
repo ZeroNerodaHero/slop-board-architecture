@@ -634,6 +634,13 @@ export function spotIn(root: HTMLElement): Range | null {
   return r && root.contains(r.commonAncestorContainer) ? r : null;
 }
 
+export function spotUnder(el: HTMLElement, x: number, y: number): Range | null {
+  const at = document.caretPositionFromPoint?.(x, y);
+  const spot = at ? document.createRange() : (document.caretRangeFromPoint?.(x, y) ?? null);
+  if (at) spot?.setStart(at.offsetNode, at.offset);
+  return spot && el.contains(spot.startContainer) ? spot : null;
+}
+
 export const roomIn = (node: Node) => (node instanceof Text ? node.length : node.childNodes.length);
 
 export function keepInText() {
