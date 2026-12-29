@@ -15,7 +15,7 @@ const STUBS: Record<string, string> = {
   'profile/ProfileHeader.tsx': `${BAR} export const ProfileHeader = bar;`,
   'shared-components/NotificationsBell.tsx': 'export const NotificationsBell = () => null;',
   'shared-components/ConfirmDialog.tsx': 'import { useEffect, useRef } from "react"; export const ConfirmDialog = (props) => { const open = useRef(true); const shut = () => { open.current = false; props.onNo(); }; const yes = async () => { if (!props.waits || (await props.waits(() => open.current))) props.onYes(); }; globalThis.seen.confirm = { error: props.error, onYes: yes, onNo: shut }; useEffect(() => () => { globalThis.seen.confirm = null; shut(); }, []); return null };',
-  'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch }) => { globalThis.seen.modal = { id: b.id, onPatch }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',
+  'about/BlockModal.tsx': 'import { useEffect } from "react"; export const BlockModal = ({ b, onPatch, onDuplicate }) => { globalThis.seen.modal = { id: b.id, onPatch, onDuplicate }; useEffect(() => { globalThis.seen.modals += 1; return () => { globalThis.seen.modal = null; }; }, []); return null };',
   'about/BlockDock.tsx': 'export const BlockDock = () => null;',
   'about/PageView.tsx': 'export const PageView = ({ blocks }) => { globalThis.seen.page = blocks.map((b) => b.id).join(); globalThis.seen.saw.push(globalThis.seen.page); return null };',
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children, items }) => { globalThis.seen.button = children.props; globalThis.seen.more = items ?? globalThis.seen.more; return null };',
@@ -49,7 +49,7 @@ await import('./alias.ts');
 
 type Button = { onPointerDownCapture?: () => void; onKeyDownCapture?: (e: { key: string; repeat: boolean; preventDefault: () => void }) => void; disabled: boolean; 'aria-busy': boolean; onClick: (e: unknown) => void };
 type Confirm = { onYes: () => void | Promise<void>; onNo: () => void; error: string };
-type Modal = { id: string; onPatch: (part: { md: string }) => void };
+type Modal = { id: string; onPatch: (part: { md: string }) => void; onDuplicate: () => void };
 const seen = { saw: [] as string[], more: [] as { key: string; onPick: () => void }[], confirm: null as Confirm | null, modal: null as Modal | null, modals: 0, press: () => undefined as void, phone: true, page: '', notice: '', pending: false, edit: () => undefined as void, button: null as Button | null };
 const nothing = () => undefined;
 const made: Record<string, unknown>[] = [];
@@ -609,6 +609,24 @@ for (const phone of [true, false]) {
     assert.equal(seen.notice, '');
   });
 }
+
+test('a press on duplicate at 60 blocks makes no copy and says so', async () => {
+  seen.phone = true;
+  draft = doc(...Array.from({ length: 59 }, (_, i) => `b${i}`));
+  profile();
+  await shows('old');
+  await edit();
+  const duplicate = async () => {
+    flushSync(() => seen.press());
+    await until(() => seen.modal !== null, 'the block is open');
+    flushSync(() => seen.modal!.onDuplicate());
+    await settle();
+    assert.equal(seen.modal, null);
+    return [desk.latest.current.length, seen.notice];
+  };
+  assert.deepEqual(await duplicate(), [60, '']);
+  assert.deepEqual(await duplicate(), [60, '60 blocks at most']);
+});
 
 test('the page under the bar never asks for the card, on a computer or a phone', async () => {
   forgetFollowing();
