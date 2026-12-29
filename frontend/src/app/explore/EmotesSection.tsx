@@ -1,8 +1,9 @@
 import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { api, messageOf } from '@/infra/api';
+import { api, inTime, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -62,7 +63,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
 
   async function load() {
     try {
-      const answer = await api.groupEmotes(server);
+      const answer = await inTime(() => api.groupEmotes(server));
       setEmotes(answer.emotes);
       setMax(answer.max);
       setManage(answer.manage);
@@ -105,8 +106,8 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return () => watch.disconnect();
   }, []);
 
-  async function act(work: () => Promise<unknown>, doing?: string) {
-    const toldLate = late(doing);
+  async function act(work: () => Promise<unknown>, doing: string, what: string) {
+    const toldLate = late(doing, what);
     setError('');
     try {
       await work();
@@ -131,7 +132,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     });
     const { picture, name } = chosen;
     if (!cut || !picture || !name) return;
-    const toldLate = late('added');
+    const toldLate = late('added', 'emote');
     const sent = await up.run(picture, (onProgress) =>
       api.uploadEmote(server, picture, name, onProgress).catch((err: unknown) => {
         toldLate(uploadError(err));
@@ -140,7 +141,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     );
     if (!sent) return;
     await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
-    await act(async () => undefined);
+    await act(async () => undefined, 'saved', 'emotes');
   }
 
   function closeView(id: string) {
@@ -279,7 +280,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
               return;
             }
             setRenaming(null);
-            if (name !== viewed.name) void act(() => api.renameEmote(server, viewed.id, name));
+            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name), 'saved', 'emote name');
           }}
           onDelete={() => setDeleting(viewed)}
           onClose={() => closeView(viewed.id)}
@@ -299,7 +300,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(() => api.deleteEmote(server, emote.id), 'deleted');
+            void act(() => presses.deleteEmote(server, emote.id), 'deleted', 'emote');
           }}
           onNo={() => setDeleting(null)}
         />

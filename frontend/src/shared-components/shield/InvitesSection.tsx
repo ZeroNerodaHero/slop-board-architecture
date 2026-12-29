@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { presses } from '@/infra/atoms/group-presses';
+import { withFirst } from '@/app/explore/mod-lists';
 import { copyText } from '@/infra/copy-text';
 import { rowPressedTwice } from '@/infra/double-press';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
+import type { Run } from '@/shared-components/late-error';
 import { Button } from '@/shared-components/Button';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 
@@ -25,18 +28,22 @@ function inviteWords(invite: GroupInvite): string {
   return `${uses}${until}${invite.auto_approve ? ' · lets in' : ''}`;
 }
 
-export function InvitesSection({ server, run }: { server: string; run: (work: () => Promise<unknown>, doing?: string) => Promise<void> }) {
+export function InvitesSection({ server, run }: { server: string; run: Run }) {
   const [invites, setInvites] = useState<GroupInvite[] | null>(null);
   const [expiry, setExpiry] = useState<Expiry>('7');
   const [approve, setApprove] = useState<Approve>('ask');
   const [copied, setCopied] = useState<string | null>(null);
   const [now] = useState(Date.now);
+  const loaded = useRef(false);
 
   useEffect(() => {
     let live = true;
     groupApi
       .invites(server)
-      .then((got) => live && setInvites(got))
+      .then((got) => {
+        loaded.current = true;
+        if (live) setInvites(got);
+      })
       .catch(() => live && setInvites([]));
     return () => {
       live = false;
@@ -56,9 +63,9 @@ export function InvitesSection({ server, run }: { server: string; run: (work: ()
           variant="outline"
           onClick={() =>
             void run(async () => {
-              const made = await groupApi.invite(server, { expires_in_secs: Number(expiry) * DAY, auto_approve: approve === 'auto' });
-              setInvites((now) => [made, ...(now ?? [])]);
-            }, 'made')
+              const made = await presses.invite(server, { expires_in_secs: Number(expiry) * DAY, auto_approve: approve === 'auto' }, loaded.current ? invites : null);
+              setInvites((now) => withFirst(now ?? [], made, (invite) => invite.code));
+            }, 'made', 'invite')
           }
         >
           new invite
@@ -90,9 +97,9 @@ export function InvitesSection({ server, run }: { server: string; run: (work: ()
               onClick={(e) => {
                 if (rowPressedTwice(e.nativeEvent)) return;
                 void run(async () => {
-                  await groupApi.revokeInvite(server, invite.code);
+                  await presses.revokeInvite(server, invite.code);
                   setInvites((now) => now?.filter((i) => i.code !== invite.code) ?? null);
-                }, 'revoked');
+                }, 'revoked', 'invite');
               }}
             >
               revoke

@@ -1,0 +1,280 @@
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, statusOf } from '@/infra/api';
+import { NoAnswer } from '@/infra/ask-beside';
+import { meAtom } from '@/infra/atoms/auth-atoms';
+import { deleteChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
+import { looked, press } from '@/infra/press';
+import type { WrapWire } from '@/infra/shield/group-check';
+import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
+import { store } from '@/infra/store';
+
+type Found<T> = (room: GroupRoom) => T | null;
+
+const DONE = {};
+const LONGEST_PAGE = 100;
+const TIMEOUT_SLACK_SECS = 120;
+const CLOCK_SLACK_SECS = 300;
+const INVITE_SLACK_MS = 60_000;
+
+const roomHere = (server: string): GroupRoom | null => {
+  const room = store.get(roomAtom);
+  return room?.name === server ? room : null;
+};
+
+async function shown<T>(server: string, look: Promise<T | null>): Promise<T | null> {
+  const done = await look;
+  if (done !== null && roomHere(server)) void reloadRoom();
+  return done;
+}
+
+const inRoom =
+  <T>(server: string, find: Found<T>) =>
+  async (): Promise<T | null> => {
+    const here = roomHere(server);
+    const seen = here && find(here);
+    return seen ?? shown(server, looked(() => api.group(server, 1)).then(find));
+  };
+
+const whether = (server: string, is: (room: GroupRoom) => boolean) => inRoom(server, (room) => (is(room) ? DONE : null));
+
+const isMember = (server: string, name: string): Promise<boolean> =>
+  looked(() => api.groupMember(server, name)).then(
+    () => true,
+    (err: unknown) => {
+      if (statusOf(err) === 404) return false;
+      throw err;
+    }
+  );
+
+const listed =
+  <T, R>(server: string, ask: () => Promise<Page<T>>, is: (item: T) => boolean, done: (item: T | undefined) => R | null) =>
+  () =>
+    shown(
+      server,
+      looked(ask).then(({ items, next_cursor }) => {
+        const item = items.find(is);
+        if (!item && next_cursor) throw new NoAnswer();
+        return done(item);
+      })
+    );
+
+const kept = (yes: boolean) => (yes ? DONE : null);
+
+const named = (name: string) => (item: { name: string }) => item.name === name;
+
+const unspaced = (words: string): string => words.replace(/\s/g, '');
+
+const orUnknown = (is: boolean): boolean => {
+  if (!is) throw new NoAnswer();
+  return is;
+};
+
+const inBans = (server: string, name: string, done: (ban: GroupBan | undefined) => boolean) =>
+  listed(
+    server,
+    () => api.groupBans(server, { q: name, limit: LONGEST_PAGE }),
+    named(name),
+    (ban) => kept(done(ban))
+  );
+
+const inTimeouts = (server: string, name: string, done: (timeout: GroupTimeout | undefined) => boolean) =>
+  listed(
+    server,
+    () => api.groupTimeouts(server, { q: name, limit: LONGEST_PAGE }),
+    named(name),
+    (timeout) => kept(done(timeout))
+  );
+
+const alike = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one) => b.includes(one));
+
+const inOrder = (order: readonly string[], channels: readonly Channel[]): boolean => {
+  const names = channels.map((channel) => channel.name);
+  const wanted = order.filter((name) => names.includes(name));
+  return names.filter((name) => wanted.includes(name)).every((name, i) => name === wanted[i]);
+};
+
+export const presses = {
+  setPublic: (server: string, isPublic: boolean) =>
+    press<object>({ at: [server, 'public'], wants: isPublic, send: () => api.setGroupPublic(server, isPublic), look: whether(server, (room) => room.public === isPublic) }),
+  setAdult: (server: string, adult: boolean) =>
+    press<object>({ at: [server, 'adult'], wants: adult, send: () => api.setGroupAdult(server, adult), look: whether(server, (room) => room.adult === adult) }),
+  liftAdultLock: (server: string) =>
+    press<object>({ at: [server, 'adult lock'], send: () => api.liftGroupAdultLock(server), look: whether(server, (room) => !room.adult_locked) }),
+  setMemberOrder: (server: string, order: Parameters<typeof api.setMemberOrder>[1]) =>
+    press<object>({ at: [server, 'member order'], wants: order, send: () => api.setMemberOrder(server, order), look: whether(server, (room) => room.member_order === order) }),
+  deleteGroup: (server: string) =>
+    press<object | null>({
+      at: [server, 'delete'],
+      doing: 'deleted',
+      send: () => api.deleteGroup(server),
+      look: () =>
+        looked(() => api.group(server, 1)).then(
+          () => null,
+          (err: unknown) => {
+            if (statusOf(err) === 404) return DONE;
+            throw err;
+          }
+        )
+    }),
+  createChannel: (server: string, name: string, kind: ChannelKind) =>
+    press<Channel>({
+      at: [server, 'new channel', name],
+      wants: kind,
+      doing: 'added',
+      send: () => api.createChannel(server, name, '', kind),
+      look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
+    }),
+  setChannelOrder: (server: string, order: string[]) =>
+    setChannelOrder(server, order, (send) =>
+      press<object>({ at: [server, 'channel order'], wants: order, send, look: () => looked(() => api.group(server, 1)).then((room) => kept(inOrder(order, room.channels ?? []))) })
+    ),
+  deleteChannel: (server: string, name: string, uid?: string) =>
+    press<object | void>({
+      at: [server, 'delete channel', uid ?? name],
+      doing: 'deleted',
+      send: () => deleteChannel(server, name, uid),
+      look: whether(server, (room) => !(room.channels ?? []).some((channel) => (uid ? channel.uid === uid : channel.name === name)))
+    }),
+  createRole: (server: string, role: RoleBody) =>
+    press<GroupRole>({
+      at: [server, 'new role', role.name],
+      doing: 'added',
+      send: () => api.createRole(server, role),
+      look: inRoom(server, (room) => room.roles.find((one) => one.name === role.name) ?? null)
+    }),
+  deleteRole: (server: string, id: string) =>
+    press<object | null>({
+      at: [server, 'delete role', id],
+      doing: 'deleted',
+      send: () => api.deleteRole(server, id),
+      look: whether(server, (room) => !room.roles.some((role) => role.id === id))
+    }),
+  holdRole: (server: string, id: string, name: string, holds: boolean) =>
+    press<object | null>({
+      at: [server, 'role', id, name],
+      wants: holds,
+      send: () => (holds ? api.giveRole(server, id, name) : api.takeRole(server, id, name)),
+      look: whether(server, (room) => !!room.holders && !!room.holders[id]?.includes(name) === holds)
+    }),
+  timeout: (server: string, name: string, seconds: number, { reason, was = null, add = seconds }: { reason?: string; was?: number | null; add?: number } = {}) => {
+    const ends = Date.now() / 1000 + seconds;
+    return press<object | null>({
+      at: [server, 'timeout', name],
+      wants: [was, add],
+      doing: was === null ? 'saved' : 'extended',
+      send: () => api.timeoutMember(server, name, seconds, reason),
+      look: inTimeouts(server, name, (now) => {
+        if (!now || now.until === was) return false;
+        const [due, slack] = was === null ? [now.created_at + seconds, TIMEOUT_SLACK_SECS] : [ends, CLOCK_SLACK_SECS];
+        return orUnknown(Math.abs(now.until - due) <= slack);
+      })
+    });
+  },
+  liftTimeout: (server: string, name: string) =>
+    press<object | null>({
+      at: [server, 'timeout', name],
+      wants: 'lift',
+      doing: 'lifted',
+      send: () => api.liftTimeout(server, name),
+      look: inTimeouts(server, name, (timeout) => !timeout)
+    }),
+  kick: (server: string, name: string) =>
+    press<object | null>({
+      at: [server, 'kick', name],
+      doing: 'kicked',
+      send: () => api.kickMember(server, name),
+      look: () => shown(server, isMember(server, name).then((stays) => kept(!stays)))
+    }),
+  ban: (server: string, name: string, reason: string) =>
+    press<object | null>({ at: [server, 'ban', name], wants: ['ban', reason], doing: 'banned', send: () => api.banMember(server, name, reason), look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason))) }),
+  unban: (server: string, name: string) =>
+    press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
+  transfer: (server: string, name: string) =>
+    press<object | null>({ at: [server, 'transfer'], wants: name, doing: 'transferred', send: () => api.transferOwnership(server, name), look: whether(server, (room) => !room.owner) }),
+  revokeOwner: (server: string, name: string) =>
+    press<object | null>({
+      at: [server, 'owner', name],
+      send: () => api.revokeOwner(server, name),
+      look: () =>
+        shown(
+          server,
+          looked(() => api.groupMember(server, name)).then(
+            (member) => kept(!member.owner),
+            (err: unknown) => {
+              if (statusOf(err) === 404) return DONE;
+              throw err;
+            }
+          )
+        )
+    }),
+  renameEmote: (server: string, id: string, name: string) =>
+    press<object>({
+      at: [server, 'emote', id],
+      wants: name,
+      send: () => api.renameEmote(server, id, name),
+      look: () => looked(() => api.groupEmotes(server)).then(({ emotes }) => kept(emotes.some((emote) => emote.id === id && emote.name === name)))
+    }),
+  deleteEmote: (server: string, id: string) =>
+    press<object | null>({
+      at: [server, 'emote', id],
+      doing: 'deleted',
+      send: () => api.deleteEmote(server, id),
+      look: () => looked(() => api.groupEmotes(server)).then(({ emotes }) => kept(!emotes.some((emote) => emote.id === id)))
+    }),
+  removeWord: (server: string, word: string) =>
+    press<object | null>({
+      at: [server, 'word', word],
+      doing: 'removed',
+      send: () => api.removeBannedWord(server, word),
+      look: () => looked(() => api.bannedWords(server, { q: word, limit: LONGEST_PAGE })).then(({ items, exact }) => kept(!exact && !items.some((item) => item.normalized === word)))
+    }),
+  setKeepers: (server: string, names: string[]) =>
+    press<{ keepers: string[] }>({
+      at: [server, 'keepers'],
+      wants: names,
+      send: () => groupApi.keepers(server, names),
+      look: inRoom(server, ({ shield }) => (shield && alike(shield.keepers, names) ? { keepers: shield.keepers } : null))
+    }),
+  makePrivate: (server: string, body: Parameters<typeof groupApi.flip>[1]) =>
+    press<object>({ at: [server, 'private'], wants: body.shield_id, send: () => groupApi.flip(server, body), look: whether(server, (room) => room.shield?.id === body.shield_id) }),
+  approve: (server: string, name: string, wraps: WrapWire[]) =>
+    press<object | null>({
+      at: [server, 'request', name],
+      wants: 'approve',
+      doing: 'approved',
+      send: () => groupApi.approve(server, name, wraps),
+      look: () => shown(server, isMember(server, name).then(kept))
+    }),
+  deny: (server: string, name: string) =>
+    press<object | null>({
+      at: [server, 'request', name],
+      wants: 'deny',
+      doing: 'denied',
+      send: () => groupApi.deny(server, name),
+      look: () => looked(() => groupApi.requests(server)).then((asks) => kept(!asks.some(named(name))))
+    }),
+  invite: (server: string, body: Parameters<typeof groupApi.invite>[1], known: readonly GroupInvite[] | null) =>
+    press<GroupInvite>({
+      at: [server, 'new invite', body],
+      doing: 'made',
+      send: () => groupApi.invite(server, body),
+      look: () =>
+        looked(() => groupApi.invites(server)).then((invites) => {
+          if (known === null) throw new NoAnswer();
+          const me = store.get(meAtom);
+          const lasts = (body.expires_in_secs ?? 0) * 1000;
+          const mine = (one: GroupInvite) => one.created_by === me && !one.revoked && one.auto_approve === body.auto_approve && Math.abs((one.expires_at ?? 0) - one.created_at - lasts) < INVITE_SLACK_MS;
+          return invites.find((one) => mine(one) && !known.some(({ code }) => code === one.code)) ?? null;
+        })
+    }),
+  revokeInvite: (server: string, code: string) =>
+    press<object | null>({
+      at: [server, 'invite', code],
+      doing: 'revoked',
+      send: () => groupApi.revokeInvite(server, code),
+      look: () => looked(() => groupApi.invites(server)).then((invites) => {
+          const one = invites.find((invite) => invite.code === code);
+          if (!one) throw new NoAnswer();
+          return kept(one.revoked);
+        })
+    })
+};

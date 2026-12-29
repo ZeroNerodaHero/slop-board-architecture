@@ -76,6 +76,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -118,6 +119,7 @@ import {
   errorText,
   frontAtom,
   groupPageUp,
+  isPress,
   lineInSight,
   nameGroup,
   noticeClosed,
@@ -131,7 +133,8 @@ import {
   withError,
   withUnsaved
 } from '@/infra/refusal-told';
-import { namesOf, type Tell, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { namesOf, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { Overtaken } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -1267,7 +1270,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
-      {refusal && <RefusalNotice refusal={refusal} />}
+      {refusal && <RefusalNotice key={`${isPress(refusal)}`} refusal={refusal} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
@@ -1290,7 +1293,6 @@ export function ServerPage({ server }: { server: string }) {
           room={room}
           me={me ?? null}
           onClose={() => setManaging(false)}
-          onLateError={tellError}
           onUnsaved={tellUnsaved}
           onDeleted={() => here.current && store.get(accountAtom) === account && navigate('/groups')}
         />
@@ -2072,7 +2074,6 @@ function ManageDialog({
   room,
   me,
   onClose,
-  onLateError,
   onUnsaved,
   onDeleted
 }: {
@@ -2081,7 +2082,6 @@ function ManageDialog({
   room: GroupRoom;
   me: string | null;
   onClose: () => void;
-  onLateError: (text: string) => void;
   onUnsaved: (unsaved: Unsaved) => void;
   onDeleted: () => void;
 }) {
@@ -2167,16 +2167,17 @@ function ManageDialog({
   const inNotice = wordsOf(notice.unsaved, false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved') => {
+  const run: Run = async (work, doing = 'saved', what) => {
+    const same = sameAccount();
     hush();
     try {
       await work();
     } catch (err) {
-      const error = { what: `not ${doing}`, why: messageOf(err) };
+      if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const inSight = lineInSight(line.current);
-        setTold((now) => withError(now, error, inSight));
-      } else onLateError(errorText(error));
+        setTold((now) => withError(now, { what: `not ${doing}`, why: messageOf(err) }, inSight));
+      } else onUnsaved(undone(doing, what, err));
     }
   };
 
@@ -2348,9 +2349,9 @@ function ManageDialog({
           onYes={() => {
             setDeleting(false);
             void run(async () => {
-              await api.deleteGroup(server);
+              await presses.deleteGroup(server);
               onDeleted();
-            }, 'deleted');
+            }, 'deleted', 'group');
           }}
           onNo={() => setDeleting(false)}
         />

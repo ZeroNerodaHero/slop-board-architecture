@@ -1,0 +1,59 @@
+import { inTime, refusedForSure } from '@/infra/api';
+import { NoAnswer } from '@/infra/ask-beside';
+import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
+import { store } from '@/infra/store';
+
+const LOOK_MS = 10_000;
+
+export interface Asked<T> {
+  at: readonly unknown[];
+  wants?: unknown;
+  doing?: string;
+  send: () => Promise<T>;
+  look: () => Promise<T | null>;
+}
+
+interface Out {
+  wants: string;
+  answer: Promise<unknown>;
+  over: boolean;
+}
+
+const presses = new Map<string, Out[]>();
+
+export class Overtaken extends Error {}
+
+export const looked = <T>(ask: () => Promise<T>): Promise<T> => inTime(ask, LOOK_MS);
+
+async function ending<T>({ doing = 'saved', send, look }: Asked<T>, isLast: () => boolean): Promise<T> {
+  const same = sameAccount();
+  try {
+    return await inTime(send);
+  } catch (err) {
+    if (refusedForSure(err) || !same()) throw err;
+    if (!isLast()) throw new Overtaken();
+    const done = await look().catch(() => undefined);
+    if (!same()) throw err;
+    if (!isLast()) throw new Overtaken();
+    if (done === undefined) throw err;
+    if (done !== null) return done;
+    throw err instanceof NoAnswer ? new Error(`not ${doing}: ${err.message}`) : err;
+  }
+}
+
+export function press<T>(asked: Asked<T>): Promise<T> {
+  const key = JSON.stringify([store.get(meAtom), ...asked.at]);
+  const wants = JSON.stringify(asked.wants ?? null);
+  const line = presses.get(key) ?? [];
+  const now = line.at(-1);
+  if (now && !now.over && now.wants === wants) return now.answer as Promise<T>;
+  const mine: Out = { wants, answer: Promise.resolve(), over: false };
+  line.push(mine);
+  presses.set(key, line);
+  const answer = ending(asked, () => line.at(-1) === mine).finally(() => {
+    mine.over = true;
+    if (line.every((one) => one.over)) presses.delete(key);
+  });
+  mine.answer = answer;
+  return answer;
+}

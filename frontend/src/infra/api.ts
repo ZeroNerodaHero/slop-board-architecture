@@ -710,6 +710,17 @@ const orNoAnswer = <T>(sent: Promise<T>): Promise<T> =>
     throw err instanceof Error && TIMED_OUT.includes(err.name) ? new NoAnswer() : err;
   });
 
+let pressWait: number | undefined;
+
+export function inTime<T>(ask: () => Promise<T>, timeoutMs = SAVE_WAIT_MS): Promise<T> {
+  pressWait = timeoutMs;
+  try {
+    return orNoAnswer(ask());
+  } finally {
+    pressWait = undefined;
+  }
+}
+
 const savedInTime = <T>(method: string, path: string, body: unknown, timeoutMs = SAVE_WAIT_MS): Promise<T> => orNoAnswer(request<T>(method, path, body, { timeoutMs }));
 
 export function keyed(key: string): RequestOptions {
@@ -733,11 +744,12 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   if (options.untilSilent) return linesInTime((wait) => request<T>(method, path, body, { ...options, ...wait, untilSilent: false }));
   const raw = body instanceof Blob;
   const asked = Date.now();
+  const timeoutMs = options.timeoutMs ?? pressWait;
   const res = fetch(path, {
     method,
     headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-    signal: options.signal ?? (options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs)),
+    signal: options.signal ?? (timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)),
     cache: options.cache,
     keepalive: options.keepalive
   });
@@ -1084,8 +1096,8 @@ export const api = {
   voiceMute: (group: string, name: string, muted: boolean) =>
     request<{ muted: boolean }>('POST', `/api/groups/${encodeURIComponent(group)}/voice-mute`, { name, muted }),
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
-  banMember: (group: string, name: string, reason: string, givesUp = false) =>
-    (givesUp ? savedInTime : request)<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
+  banMember: (group: string, name: string, reason: string) =>
+    request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
   saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>

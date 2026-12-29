@@ -7,6 +7,7 @@ import { turnKey, useBox } from '@/app/explore/useKeptField';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
 import { meAtom, sameAccount, untilViewerSure } from '@/infra/atoms/auth-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
 import { inTurn } from '@/infra/in-turn';
 import { isWriterChanged } from '@/infra/page-account';
@@ -138,7 +139,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     );
     return () => {
       live = false;
-      const toldLate = late();
+      const toldLate = late(undefined, 'filter');
       mine.show = (_, why) => {
         if (why) toldLate(why);
       };
@@ -169,7 +170,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
       setFull(true);
       return;
     }
-    const toldLate = late('added');
+    const toldLate = late('added', 'filter word');
     const same = sameAccount();
     sending.current = word;
     void inTurn(
@@ -197,10 +198,10 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   }
 
   async function remove(item: GroupBannedWord) {
-    const toldLate = late('removed');
+    const toldLate = late('removed', 'filter word');
     setBusy(true);
     try {
-      await api.removeBannedWord(server, item.normalized);
+      await presses.removeWord(server, item.normalized);
       words.put((list) => list.filter((w) => w.normalized !== item.normalized));
       setDropped({ page: words.last, key: item.normalized });
     } catch (err) {

@@ -130,3 +130,50 @@ test('a second error of the page takes the place of the first', () => {
   assert.deepEqual(drawn(), ['', '', 'moss'])
   down()
 })
+
+const { refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
+const not = (doing: string, what: string | undefined, why = 'no answer') => undone(doing, what, new Error(why))
+
+test('a press that is not done is told as today on the page of its group, and by name on another one', () => {
+  assert.deepEqual(refusalWords(not('kicked', 'fo3'), false), { text: 'not kicked: no answer' })
+  assert.deepEqual(refusalWords(not('kicked', 'fo3'), true), { text: 'not kicked: no answer', lead: 'fo3 not kicked' })
+  assert.deepEqual(refusalWords(not('saved', 'nsfw'), true), { text: 'not saved: no answer', lead: 'nsfw not saved' })
+  assert.deepEqual(refusalWords(not('saved', undefined), true), { text: 'not saved: no answer', lead: 'not saved' })
+})
+
+test('what a press says itself is not said twice', () => {
+  assert.deepEqual(refusalWords(not('saved', 'timeout of pal1', 'not lifted: no answer'), true), { text: 'not lifted: no answer', lead: 'timeout of pal1 not lifted' })
+})
+
+test('two presses are both named, more of them are changes', () => {
+  const two = withMore(not('kicked', 'fo3'), not('banned', 'pal1', 'not allowed'))
+  assert.deepEqual(refusalWords(two, true), { text: 'not kicked and not banned: no answer, not allowed', lead: 'fo3 not kicked and pal1 not banned' })
+  assert.deepEqual(refusalWords(withMore(two, not('saved', 'nsfw')), true), { text: 'not saved: no answer, not allowed', what: 'changes' })
+  assert.deepEqual(refusalWords(refused('about'), true), { text: 'not saved: not allowed', what: 'about' })
+})
+
+test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {
+  const words = () => {
+    const front = store.get(frontAtom)
+    const one = pageRefusalOf(front, 'garden') ?? awayOf(front)
+    return one && refusalWords(one.unsaved, one.title !== null).text
+  }
+  for (const leaves of [false, true])
+    for (const pressFirst of [false, true]) {
+      nameGroup('garden', 'garden')
+      const down = groupPageUp('garden')
+      const tells = [() => tellAfterLeaving('garden', refused('about')), () => tellAfterLeaving('garden', not('kicked', 'fo3'))]
+      const closes = [() => closeLeft('garden'), () => closeLeft('garden', true)]
+      const says = ['not saved: not allowed', 'not kicked: no answer']
+      const [first, second] = pressFirst ? [1, 0] : [0, 1]
+      tells[first]!()
+      tells[second]!()
+      if (leaves) down()
+      assert.equal(words(), says[first])
+      closes[first]!()
+      assert.equal(words(), says[second])
+      closes[second]!()
+      assert.equal(words(), null)
+      if (!leaves) down()
+    }
+})

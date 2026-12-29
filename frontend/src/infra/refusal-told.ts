@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
-import { type Unsaved, withMore } from '@/infra/unsaved';
+import { NAMES_THE_PRESS, type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface PressError {
   what: string;
@@ -32,7 +32,10 @@ const ROUNDING = 1;
 
 export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved: 'line' }, quiet: false };
 
-export const errorText = (error: PressError | null): string => (error ? `${error.what}: ${error.why}` : '');
+export const errorText = (error: PressError | null): string => {
+  if (!error) return '';
+  return NAMES_THE_PRESS.test(error.why) ? error.why : `${error.what}: ${error.why}`;
+};
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
 
@@ -80,6 +83,7 @@ export interface PageError {
 type Waiting = LeftRefusal | PageError;
 
 const isRefusal = (one: Waiting): one is LeftRefusal => 'unsaved' in one;
+export const isPress = ({ unsaved }: Pick<LeftRefusal, 'unsaved'>): boolean => unsaved.undone !== undefined;
 const ofPage = (one: Waiting): boolean => !isRefusal(one) || one.title === null;
 
 export const waitingAtom = atom<readonly Waiting[]>([]);
@@ -120,13 +124,13 @@ export function groupPageUp(group: string): () => void {
 
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
   change((now) => {
-    const was = now.filter(isRefusal).find((one) => one.group === group);
+    const was = now.filter(isRefusal).find((one) => one.group === group && isPress(one) === isPress({ unsaved }));
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
     return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { group, title, unsaved });
   });
 }
 
-export const closeLeft = (group: string): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group));
+export const closeLeft = (group: string, press = false): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group || isPress(one) !== press));
 
 export function tellPageError(group: string, error: string): void {
   change((now) => {

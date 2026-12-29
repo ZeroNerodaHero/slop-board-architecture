@@ -19,7 +19,7 @@ await setStage(
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
-    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what, group, onClose }) => { shows(text ? `${id}: ${text}` : ''); if (text) { globalThis.whats.push(what); globalThis.told = { group, close: onClose } } return null }"],
+    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what, lead, group, onClose }) => { shows(text ? `${id}: ${text}` : ''); if (text) { globalThis.whats.push(what); globalThis.told = { group, lead, close: onClose } } return null }"],
     [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen, error }) => { shows(error ? `${id}: ${error}` : ""); globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
@@ -42,7 +42,7 @@ const { startEvents } = await import('../src/infra/events.ts')
 const { askMod } = await import('../src/shared-components/GroupMod.tsx')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
-let notice: { group?: string; close?: () => void } = {}
+let notice: { group?: string; lead?: string; close?: () => void } = {}
 Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
 const { waitingAtom } = await import('../src/infra/refusal-told.ts')
 const leave = () => {
@@ -902,6 +902,96 @@ for (const [what, words, own, ask, work] of OWN) {
     }
   })
 }
+
+const UNANSWERED = OWN.filter(([, , , ask]) => ask && !/automod\$|words\$|keepers|shield/.test(ask.source))
+const givesUp = async (ask: RegExp) => {
+  lost = [ask, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+  await land()
+  lost = null
+}
+
+for (const [what, words, own, ask, work] of UNANSWERED) {
+  test(`${what}: no answer is told once, with the window open, closed and at another section`, async () => {
+    for (const [then, inside] of [[async () => undefined, false], [shut, false], [() => press('manage-tab-members'), true]] as const) {
+      slow = ask
+      await work()
+      await then()
+      await givesUp(ask!)
+      const within = has('group-manage') ? inManage() : ''
+      const told = [within, ...stage.shown, own === 'emote-error' && has(own) ? String(propsAt(own).children) : ''].join('')
+      assert.match(told, new RegExp(`${then === shut ? '^group-action-error: ' : ''}(${words}: )?no answer$`))
+      assert.equal(within !== '', inside)
+      leave()
+    }
+  })
+
+  test(`${what}: no answer is not told to the next account, with the window open or closed`, async () => {
+    for (const closes of [false, true]) {
+      store.set(auth.meAtom, 'ann')
+      slow = ask
+      await work()
+      if (closes) await shut()
+      store.set(auth.meAtom, 'eve')
+      await pass(500)
+      said.length = 0
+      await givesUp(ask!)
+      assert.deepEqual([stage.shown, has('group-manage') ? inManage() : ''], [[], ''])
+      assert.equal(said.filter((one) => /timeouts|bans|emotes$|words/.test(one)).length, 0)
+      leave()
+    }
+  })
+}
+
+const LEADS: Record<string, string> = {
+  'a timeout is not lifted': 'timeout of bob not lifted',
+  'a name is not banned': 'dan not banned',
+  'a name is not unbanned': 'cat not unbanned',
+  'a filter word is not removed': 'filter word not removed',
+  'a timeout is not extended': 'timeout of bob not extended',
+  'an emote is not renamed': 'emote name not saved',
+  'an emote is not deleted': 'emote not deleted'
+}
+for (const [what, words, , ask, work] of UNANSWERED) {
+  const gone = async () => {
+    slow = ask
+    await work()
+    await shut()
+    await move('/home')
+  }
+
+  test(`${what}: no answer after the group is left: told once, by name, on the page you are on`, async () => {
+    await gone()
+    await givesUp(ask!)
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [[`group-action-error: ${words}: no answer`], 'slop', LEADS[what]])
+    flushSync(() => notice.close!())
+    await move('/groups/slop')
+    await move('/home')
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${what}: done after the group is left: nothing is told`, async () => {
+    await gone()
+    await land()
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`${what}: no answer after the group is left: nothing is told to the next account`, async () => {
+    await gone()
+    store.set(auth.meAtom, 'eve')
+    await givesUp(ask!)
+    assert.deepEqual(stage.shown, [])
+  })
+}
+
+test('a lift without an answer leaves the row of a timeout made longer since', async () => {
+  await inTab('timeouts')
+  slow = /^DELETE .*\/timeout\/bob$/
+  await press('timeouts-lift-bob')
+  await pressWith('aria-label', 'extend bob')
+  await pressWith('data-pick', '600')
+  await givesUp(slow)
+  assert.deepEqual([stage.shown, has('timeouts-lift-bob')], [[], true])
+})
 
 test('an error of manage is also said where the channel is gone', async () => {
   await manage('/groups/slop/one', 'channels')
