@@ -3276,11 +3276,52 @@ for (const phone of [false, true])
           expect(rows === box, `the page has ${page}`);
         }
       ]);
+const LINES_OVER = [
+  ['the first word and a plain one', 0, 8, 'a\nb', [], 'a|bq day out', (m, link) => `${link ? 'a' : m('a')}\n\nbq day ${m('out')}`],
+  ['the first word and a plain one, three', 0, 8, 'a\nb\nc', [], 'a|b|cq day out', (m, link) => `${link ? 'a' : m('a')}\n\nb\n\ncq day ${m('out')}`],
+  ['the first word and a plain one, a break first', 0, 8, '\na', [], 'aq day out', (m, link) => `${link ? 'aq' : m('aq')} day ${m('out')}`],
+  ['the end of the first word and a plain one', 1, 7, 'a\nb', [], 'na|bq day out', (m, link) => `${link ? `${m('n')}a` : m('na')}\n\nbq day ${m('out')}`],
+  ['the first word and up to the next marked one', 0, 12, 'a\nb', [], 'a|bq out', (m, link) => `${link ? 'a' : m('a')}\n\nbq ${m('out')}`],
+  ['the first word and a plain one, undone and redone', 0, 8, 'a\nb', [UNDO, REDO], 'a|bq day out', (m, link) => `${link ? 'a' : m('a')}\n\nbq day ${m('out')}`],
+  ['the first word and a plain one, undone', 0, 8, 'a\nb', [UNDO], 'new tiny day out', (m) => `${m('new')} tiny day ${m('out')}`],
+  ['the first word and a plain one, joined with Backspace', 0, 8, 'a\nb', ['ArrowLeft', 'Backspace'], 'aqb day out', (m) => `${m('aq')}b day ${m('out')}`],
+  ['the first word and a plain one in a middle line', 0, 8, 'a\nb', [], 'one|a|bq day out|six', (m) => `one\n\n${m('a')}\n\nbq day ${m('out')}\n\nsix`, (line) => `one\n\n${line}\n\nsix`],
+  ['the first word and a plain one in a list', 0, 8, 'a\nb', [], 'one|a|bq day out|six', (m) => `- one\n- ${m('a')}\n- bq day ${m('out')}\n- six`, (line) => `- one\n- ${line}\n- six`],
+  ['a whole line and the first word of the next', 0, 20, 'a\nb', [], 'a|bq end here', (m, link) => `${link ? 'a' : m('a')}\n\nbq end here`, (line) => `${line}\n\nsix end here`]
+];
+const shownLines = (page) => page.locator(INK).evaluate((el) => [...el.querySelectorAll('p,li')].map((line) => line.innerText.replace(/\u00a0/g, ' ').replace(/[\u200b\n]/g, '')).join('|'));
+for (const phone of [false, true])
+  for (const [what, right, picked, words, keys, rows, want, around = (line) => line] of LINES_OVER)
+    for (const mark of phone || keys.length || rows.startsWith('one') ? GAP_MARKS.slice(0, 1) : GAP_MARKS) {
+      const md = around(`${mark('new')} tiny day ${mark('out')}`);
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: lines pasted over ${what} keep the space behind them in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('new', 0);
+            await pressAll(page, [...Array(right).fill('ArrowRight'), ...Array(picked).fill('Shift+ArrowRight')]);
+            const was = await wordsIn(page);
+            await pasteWords(page, words);
+            await pressAll(page, keys);
+            const now = await wordsIn(page);
+            expect(!now.includes('&nbsp;'), `the box holds ${now}`);
+            if (keys.at(-1) === UNDO) expect(now === was, `the undo leaves ${now}`);
+            else await page.keyboard.type('q');
+            const shown = await shownLines(page);
+            expect(shown.replace(/^\|/, '') === rows, `the box shows ${JSON.stringify(shown)}`);
+            return want(mark, mark('').startsWith('['));
+          });
+          const seen = page.split(/<\/(?:p|li)>/).map((row) => typedIn(row).trim()).filter(Boolean).join('|');
+          expect(seen === rows, `the page has ${page}`);
+        }
+      ]);
+    }
 const MANY_LINES = Array.from({ length: 1500 }, (_, i) => `line ${i + 1}`).join('\n');
 for (const [what, right, picked, end, md = 'we **love** summer'] of [
   ['behind the bold word', 7, 0, ' summer'],
   ['over a pick that starts at the bold word', 3, 6, 'ummer'],
   ['in front of the bold word', 3, 0, 'love** summer'],
+  ['over the bold word and a plain one', 3, 7, ' all summer', 'we **love** it all summer'],
   ['over the rest of the line behind the bold word', 7, 7, '**'],
   ['over a sized word', 3, 4, '', 'we {lg|love}']
 ])
