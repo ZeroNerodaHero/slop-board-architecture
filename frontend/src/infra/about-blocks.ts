@@ -1861,23 +1861,31 @@ export function fitGap(text: string, gap: Gap, max = MD_MAX): string {
   const { before, after } = gap;
   const { first, line, last, words, sized } = gap.rows ?? { first: gap.line, line: gap.line, last: after, words: true, sized: Infinity };
   const bare = line.replace(SIZES, '');
-  const sizeWith = (cut: string) => {
+  const saved = (cut: string) => {
     const [top = '', ...rows] = escapeAll(cut).split('\n');
-    const size = (start: string, joins: string[]) => htmlToMarkdown(start + top + rows.map((row, i) => joins[i] + row).join('') + (rows.length ? last : after)).length;
+    const md = (start: string, joins: string[]) => htmlToMarkdown(start + top + rows.map((row, i) => joins[i] + row).join('') + (rows.length ? last : after));
     const joins = rows.map((_, i) => (i === 0 ? first : i < sized ? line : bare));
-    const whole = size(before, joins);
+    const whole = md(before, joins);
     if (!gap.rows || !rows.length || !HEAD.test(first)) return whole;
-    const plain = joins.map((join, i) => (words && i === rows.length - 1 ? join : join.replace(HEAD, NO_HEAD)));
-    return Math.min(whole, size(words && HEAD.test(gap.line) ? before.replace(LAST_HEAD, NO_HEAD) : before, plain));
+    const plain = md(words && HEAD.test(gap.line) ? before.replace(LAST_HEAD, NO_HEAD) : before, joins.map((join, i) => (words && i === rows.length - 1 ? join : join.replace(HEAD, NO_HEAD))));
+    return plain.length < whole.length ? plain : whole;
+  };
+  const roomForBlanks = (cut: string, md: string) => {
+    const letters = cut.trimEnd();
+    const room = Math.max(0, max - md.length);
+    return cut.length - letters.length <= room || saved(letters) !== md ? cut : cut.slice(0, letters.length + room);
   };
   const whole = fitInsert('', 0, 0, text, MD_MAX);
-  if (!whole || sizeWith(whole) <= max) return whole;
+  if (!whole) return whole;
+  const md = saved(whole);
+  if (md.length <= max) return roomForBlanks(whole, md);
   let low = 0;
   let high = whole.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (sizeWith(whole.slice(0, mid)) <= max) low = mid;
+    if (saved(whole.slice(0, mid)).length <= max) low = mid;
     else high = mid - 1;
   }
-  return fitInsert('', 0, 0, whole, low);
+  const cut = fitInsert('', 0, 0, whole, low);
+  return roomForBlanks(cut, saved(cut));
 }

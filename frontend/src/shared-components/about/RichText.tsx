@@ -214,7 +214,7 @@ const fitText = (root: HTMLElement, at: Parameters<typeof gapAt>[1], text: strin
 function fitPaste(root: HTMLElement, at: Parameters<typeof gapAt>[1], text: string, lost: Lost, max: number): string {
   const cut = fitGap(text, gapOf(root, at, lost, text), max);
   const fits = dropsLink(text) === dropsLink(cut) ? cut : fitGap(cut, gapOf(root, at, lost, cut), max);
-  return fits !== text && fits.includes('\n') ? fits.trimEnd() : fits;
+  return leavesOut(text, fits) && fits.includes('\n') ? fits.trimEnd() : fits;
 }
 
 function cutCommit(root: HTMLElement, text: string, lost: Lost) {
