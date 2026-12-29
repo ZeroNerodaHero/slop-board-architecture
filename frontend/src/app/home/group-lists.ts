@@ -5,12 +5,13 @@ import { useMemo } from 'react'
 import { favoritesFirst, sortGroups } from '@/app/home/arrange'
 import { mayDiscover, type Server, type TrendingGroup } from '@/infra/api'
 import { meAtom, viewerSure } from '@/infra/atoms/auth-atoms'
-import { isOwnExplore, loadExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
+import { exploreQuery, isOwnExplore, SERVERS_FRESH_MS } from '@/infra/atoms/groups-atoms'
+import { useFirstLoad } from '@/infra/first-load'
 import { lastWho, type OwnGroup } from '@/infra/last-who'
 import { TAB_LONG } from '@/infra/query-client'
 import { olderThanOrRegrouped } from '@/infra/tab-return'
 
-export const EXPLORE = ['explore']
+export const EXPLORE = exploreQuery.queryKey
 
 export type Listed = Omit<TrendingGroup, 'score'> & Pick<Server, 'adult'>
 export type Row = { group: Listed; rank?: number }
@@ -57,13 +58,13 @@ interface Known {
 export function useGroupLists({ trending, trendingFailed, seen, held }: Known) {
   const me = useAtomValue(meAtom)
   const query = useQuery({
-    queryKey: EXPLORE,
-    queryFn: loadExplore,
+    ...exploreQuery,
     enabled: ({ state }) => viewerSure() && (seen || (!!me && (!state.data || !isOwnExplore(state.data)))),
     staleTime: SERVERS_FRESH_MS,
     refetchOnWindowFocus: olderThanOrRegrouped(SERVERS_FRESH_MS),
     ...TAB_LONG
   })
+  const { failure, retry } = useFirstLoad(EXPLORE, query.refetch)
   const data = query.data && isOwnExplore(query.data) ? query.data : undefined
   const who = data ? undefined : lastWho()
   const visitor = me === null || (me === undefined && who?.name === null)
@@ -72,7 +73,7 @@ export function useGroupLists({ trending, trendingFailed, seen, held }: Known) {
   const rows = useMemo(() => rowsOf(trending ?? [], data?.discover, own ?? [], held), [trending, data, own, held])
   const yours = useMemo(() => own && favoritesFirst(own.filter((group) => !held?.joined.includes(group.name) || !mayDiscover(group))), [own, held])
 
-  const out = !!query.error && !data
+  const out = (!!failure || !!query.error) && !data
   const known = !!data || rows.length > 0
   const yoursWait = !visitor && !yours && !out
   const made = own?.filter((group) => group.owner).length ?? 0
@@ -89,7 +90,7 @@ export function useGroupLists({ trending, trendingFailed, seen, held }: Known) {
     discoverFailed: !known && out,
     full: !visitor && cap !== undefined && made >= cap ? { made, cap } : null,
     sure: !!data || out,
-    again: () => void query.refetch(),
+    again: () => void retry(),
     hold: (name: string): Held => ({ places: held?.places ?? rows.map(({ group, rank }) => ({ name: group.name, rank })), joined: [...(held?.joined ?? []), name] })
   }
 }

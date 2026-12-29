@@ -245,7 +245,7 @@
       "how": [
         "It looks at the last 7 days and is worked out again every 5 minutes.",
         "Rows show the member count, and a blue bar marks groups you joined.",
-        "Private groups are left out.",
+        "Private groups are left out. A list that did not load is tried again by itself.",
         "Press the \"trending groups\" heading to open the groups page."
       ],
       "also": [
@@ -2420,7 +2420,7 @@
         "The group with the most members is the big featured one on top.",
         "your groups is a row on top, and discover shows the rest.",
         "The search box finds groups and people.",
-        "Private and nsfw groups are only shown to their members."
+        "Private and nsfw groups are only shown to their members. A list that did not load is tried again by itself."
       ],
       "also": [
         "explore",
@@ -4215,7 +4215,7 @@
       "how": [
         "\"yours\" starts with \"create group\", then your favorites and your other groups. Private ones have a lock.",
         "\"discover\" has the public groups you are not in, trending ones first. One you leave is there at once, but never an nsfw one.",
-        "Pressing the card opens the group, and \"join\" is its own button.",
+        "Pressing the card opens the group, and \"join\" is its own button. A list that did not load is tried again by itself.",
         "A joined card stays in its place and is under \"yours\" the next time."
       ],
       "also": [

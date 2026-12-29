@@ -301,3 +301,25 @@ for (const next of [null, 'bob']) {
     assert.deepEqual(marks(), joined);
   });
 }
+
+test('home opened in a short break has its groups seconds after it, not a minute', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  queryClient.clear();
+  asked.length = 0;
+  const replies: Reply[] = (held = []);
+  mountHome();
+  await settle();
+  replies[0](json({}, 503));
+  await settle();
+  mock.timers.tick(1000);
+  await settle();
+  replies[1](json({}, 503));
+  await settle();
+  held = null;
+  for (let second = 1; second <= 5; second++) {
+    mock.timers.tick(1000);
+    await settle();
+  }
+  assert.equal(trending(), 3);
+  assert.equal(queryClient.getQueryData(trendingQuery.queryKey)?.groups.length, 2);
+});

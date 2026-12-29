@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { api, type Explore, type Trending } from '@/infra/api';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { isOwnExplore } from '@/infra/atoms/groups-atoms';
-import { loadOptions } from '@/infra/first-load';
+import { comesBack, loadOptions, useFirstLoad } from '@/infra/first-load';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import { useLastCopy } from '@/infra/last-copy';
 import { groupsCopy, TRENDING } from '@/infra/last-groups';
@@ -19,7 +19,7 @@ const askTrending = () => api.trendingGroups(loadOptions(TRENDING));
 
 export const homeGroups = () => takePrefetched<Trending>('home:trending')?.answer ?? askTrending();
 
-export const trendingQuery = { queryKey: TRENDING, queryFn: homeGroups, refetchInterval: 60_000, refetchOnWindowFocus: olderThanOrRegrouped(60_000), ...TAB_LONG };
+export const trendingQuery = { queryKey: TRENDING, queryFn: homeGroups, refetchInterval: 60_000, refetchOnWindowFocus: olderThanOrRegrouped(60_000), meta: comesBack(), ...TAB_LONG };
 
 let me = store.get(meAtom);
 store.sub(meAtom, () => {
@@ -59,9 +59,10 @@ queryClient.getQueryCache().subscribe((event) => {
 
 export function useTrending() {
   const query = useQuery(trendingQuery);
+  const { failure, retry } = useFirstLoad(TRENDING, query.refetch);
   const last = useLastCopy(groupsCopy);
   const joined = query.data ? undefined : lastWho()?.joined;
   const kept = useMemo(() => last && { ...last, groups: last.groups.map((group) => ({ ...group, mine: !!joined?.includes(group.name) })) }, [last, joined]);
   const data = query.data ?? kept;
-  return { data, failed: !!query.error && !data, asking: query.isFetching, retry: () => void query.refetch() };
+  return { data, failed: (!!failure || !!query.error) && !data, asking: query.isFetching && !failure, retry: () => void retry() };
 }

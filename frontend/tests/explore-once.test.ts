@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { after, afterEach, beforeEach, test } from 'node:test';
+import { after, afterEach, beforeEach, mock, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import type { ReactElement, ReactNode } from 'react';
 import ts from 'typescript';
+
+import { passSeconds, startClock } from './clock.ts';
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -178,6 +180,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  mock.timers.reset();
   hold = null;
   release();
   mounted.splice(0).forEach((stop) => stop());
@@ -401,3 +404,20 @@ test('signing out, in as another and back never shows the other list', async () 
   assert.deepEqual(shown, ['otters']);
   assert.ok(!history.slice(1).some((list) => list?.includes('crabs')));
 });
+
+for (const name of [null, 'ann']) {
+  test(`${name ? 'a member' : 'a visitor'} who opened the page in a short break gets the list by itself`, async () => {
+    cookie = name;
+    store.set(auth.meAtom, name);
+    failing = true;
+    startClock();
+    mount(Page);
+    await passSeconds(2);
+    assert.equal(shown, null);
+    const before = asks();
+    failing = false;
+    await passSeconds(30);
+    assert.equal(asks(), before + 1);
+    assert.deepEqual(shown, groups[name ?? ''] ?? []);
+  });
+}
