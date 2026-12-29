@@ -693,7 +693,7 @@ pub(crate) fn room_of(server: &str, channel: &str) -> String {
 
 const LINE_LOCK: i32 = 7_312;
 const DELETES_LOCK: i32 = 7_313;
-const LINES_LOOKED_AT: i64 = 100;
+const LINES_LOOKED_AT: usize = 100;
 const PASSED_KEPT: i32 = 100;
 const FALL_BACK_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 1 });
 const SAID_PLACE: &str = "(EXTRACT(EPOCH FROM l.at) * 1000000)::bigint + LEAST(l.seq, 999)";
@@ -1036,7 +1036,7 @@ pub(crate) struct Dropped {
     back: Vec<Back>,
 }
 
-pub(crate) async fn drop_line(tx: &mut PgConnection, room: &str, key: &str, channel: Uuid, id: &str, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
+pub(crate) async fn drop_line(tx: &mut PgConnection, redis: &Redis, room: &str, key: &str, channel: Uuid, id: &str, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
     lock_line_rows(tx, channel, id).await?;
     let held: Vec<(i64, Uuid)> = sqlx::query_as(
         "WITH said AS (
@@ -1062,26 +1062,50 @@ pub(crate) async fn drop_line(tx: &mut PgConnection, room: &str, key: &str, chan
     .bind(MENTION_CHARS as i32)
     .fetch_all(&mut *tx)
     .await?;
-    drop_held(tx, room, id, held, admins).await
+    drop_held(tx, redis, room, id, held, admins).await
 }
 
-pub(crate) async fn drop_sealed_line(tx: &mut PgConnection, room: &str, id: i64, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
+pub(crate) async fn drop_sealed_line(tx: &mut PgConnection, redis: &Redis, room: &str, id: i64, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
     let line = Line::Sealed(id).stored();
     let held: Vec<(i64, Uuid)> = sqlx::query_as("SELECT id, user_id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 AND line_id = $2 ORDER BY id FOR UPDATE")
         .bind(room)
         .bind(&line)
         .fetch_all(&mut *tx)
         .await?;
-    drop_held(tx, room, &line, held, admins).await
+    drop_held(tx, redis, room, &line, held, admins).await
 }
 
-async fn drop_held(tx: &mut PgConnection, room: &str, line: &str, held: Vec<(i64, Uuid)>, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
+async fn said_in_redis(redis: &Redis, room: &str) -> Vec<Said> {
+    let read = tokio::time::timeout(FALL_BACK_LIMIT, crate::chat::newest_in_redis(redis, room, LINES_LOOKED_AT)).await;
+    let lines = match read {
+        Ok(Ok(lines)) => lines,
+        Ok(Err(e)) => {
+            log::warn!("notify: the lines of {room} in redis: {e}");
+            return Vec::new();
+        }
+        Err(_) => {
+            log::warn!("notify: the lines of {room} in redis took too long");
+            return Vec::new();
+        }
+    };
+    lines
+        .into_iter()
+        .filter(|line| line.verified)
+        .filter_map(|line| {
+            let (at, seq) = crate::history::at_seq(&line.id)?;
+            Some(Said { actor: line.user_id?, text: line.text.chars().take(TEXT_CHARS).collect(), id: line.id, at, seq })
+        })
+        .collect()
+}
+
+async fn drop_held(tx: &mut PgConnection, redis: &Redis, room: &str, line: &str, held: Vec<(i64, Uuid)>, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
     if held.is_empty() {
         return Ok(Dropped::default());
     }
     let (held, owners): (Vec<i64>, Vec<Uuid>) = held.into_iter().unzip();
+    let said = said_in_redis(redis, room).await;
     let mut trial = tx.begin().await?;
-    let back = match fall_back(&mut trial, room, line, (&held, &owners), admins).await {
+    let back = match fall_back(&mut trial, room, line, (&held, &owners), admins, &said).await {
         Ok(back) => {
             trial.commit().await?;
             back
@@ -1101,6 +1125,14 @@ async fn drop_held(tx: &mut PgConnection, room: &str, line: &str, held: Vec<(i64
     Ok(Dropped { gone: gone_of(rows), back })
 }
 
+struct Said {
+    id: String,
+    actor: Uuid,
+    text: String,
+    at: chrono::DateTime<chrono::Utc>,
+    seq: i64,
+}
+
 #[derive(sqlx::FromRow)]
 struct BackAt {
     id: i64,
@@ -1115,7 +1147,7 @@ struct BackAt {
     sealed: bool,
 }
 
-async fn fall_back(tx: &mut PgConnection, room: &str, line: &str, (held, owners): (&[i64], &[Uuid]), admins: &[Uuid]) -> Result<Vec<Back>, sqlx::Error> {
+async fn fall_back(tx: &mut PgConnection, room: &str, line: &str, (held, owners): (&[i64], &[Uuid]), admins: &[Uuid], said: &[Said]) -> Result<Vec<Back>, sqlx::Error> {
     let Some((server, channel)) = room.split_once('/') else { return Ok(Vec::new()) };
     let (limit, _): (String, String) = sqlx::query_as("WITH was AS MATERIALIZED (SELECT current_setting('statement_timeout') AS at) SELECT at, set_config('statement_timeout', CASE WHEN at IS NOT NULL THEN $1 END, true) FROM was")
         .bind(FALL_BACK_LIMIT.as_millis().to_string())
@@ -1140,6 +1172,11 @@ async fn fall_back(tx: &mut PgConnection, room: &str, line: &str, (held, owners)
              WHERE l.channel = (SELECT {key} FROM channels c WHERE c.server = $1 AND c.name = $2) AND l.id <> $6 AND l.user_id IS NOT NULL
                AND l.at >= to_timestamp((SELECT min(since_line) FROM heirs) / 1000000 - 1)
              ORDER BY l.at DESC, l.seq DESC LIMIT $8)
+            UNION ALL
+            (SELECT l.id, l.user_id, l.text, false, l.at, {SAID_PLACE}
+             FROM unnest($10::text[], $11::uuid[], $12::text[], $13::timestamptz[], $14::bigint[]) AS l(id, user_id, text, at, seq)
+             JOIN users u ON u.id = l.user_id
+             WHERE l.id <> $6)
             UNION ALL
             (SELECT 's' || l.id, l.from_id, '', true, l.sent_at, {SEALED_PLACE}
              FROM sealed_lines l
@@ -1171,8 +1208,13 @@ async fn fall_back(tx: &mut PgConnection, room: &str, line: &str, (held, owners)
         .bind(admins)
         .bind(line)
         .bind(TEXT_CHARS as i32)
-        .bind(LINES_LOOKED_AT)
+        .bind(LINES_LOOKED_AT as i64)
         .bind(owners)
+        .bind(said.iter().map(|s| s.id.as_str()).collect::<Vec<_>>())
+        .bind(said.iter().map(|s| s.actor).collect::<Vec<_>>())
+        .bind(said.iter().map(|s| s.text.as_str()).collect::<Vec<_>>())
+        .bind(said.iter().map(|s| s.at).collect::<Vec<_>>())
+        .bind(said.iter().map(|s| s.seq).collect::<Vec<_>>())
         .fetch_all(&mut *tx)
         .await?;
     sqlx::query("SELECT set_config('statement_timeout', $1, true)").bind(&limit).execute(tx).await?;
