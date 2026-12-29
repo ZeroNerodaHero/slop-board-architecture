@@ -820,47 +820,74 @@ test('newest: the read that should decide brings a higher stamp while an answer 
   assert.deepEqual([box.now(), extra.length], ['newest', 2]);
 });
 
-test('newest: the read that should decide ends without an answer: the next answer counts again', async () => {
+test('newest: the read that should decide ends without an answer: a slower one from before still gets its turn', async () => {
   let ends = nothing;
-  let asks = 0;
+  const extra: ((value: string) => boolean)[] = [];
   const box = newestOf<string>(String, () => {
-    asks += 1;
+    extra.push(box.ask());
     return new Promise<void>((done) => (ends = done));
   });
   box.ask()('old');
-  const [one, two] = [box.ask(), box.ask()];
+  const [one, two, slow] = [box.ask(), box.ask(), box.ask()];
   one('old');
   two('new');
-  assert.deepEqual([box.now(), asks], ['old', 1]);
-  const beside = box.ask();
+  assert.deepEqual([box.now(), extra.length], ['old', 1]);
   ends();
   await wait(1);
-  beside('new');
-  assert.deepEqual([box.now(), asks], ['new', 1]);
+  slow('new');
+  assert.equal(extra.length, 2);
+  extra[1]!('new');
+  assert.equal(box.now(), 'new');
 });
 
-test('the read that should decide is refused: a later crossing pair asks again, and the changed ones show', async () => {
+test('newest: a read for a save is never answered by something older than it brought', () => {
+  const box = newestOf<string>(String, () => true);
+  box.ask()('one');
+  const [first, second] = [box.ask(), box.ask()];
+  first('one');
+  second('three', 5);
+  assert.deepEqual([box.now(), box.orNewer('two', 4)], ['one', 'two']);
+});
+
+test('the read that should decide is refused: a slower one from before asks again, and the changed ones show', async () => {
   await open();
-  const crossing = async () => {
-    store.set(peeksAtom, {});
-    holds = /^get ann$/;
-    void askPeek('ann');
-    void readPage('ann');
-    await wait(20);
-    server.links = `elsewhere ${asked.length}`;
-    for (const { answer } of out.splice(0)) answer();
-  };
-  await crossing();
+  store.set(peeksAtom, {});
+  holds = /^get (ann|about-blocks|draft)$/;
+  void askPeek('ann');
+  void readPage('ann');
+  void askDraft('ann');
   await wait(20);
-  asked.length = 0;
-  refuses = /^get ann$/;
+  stored('get ann');
+  server.links = 'elsewhere';
   holds = null;
-  for (const { answer } of out.splice(0)) answer();
+  refuses = /^get ann$/;
+  const [card, own, draft] = out.splice(0);
+  refuses = null;
+  card!.answer();
+  await wait(5);
+  refuses = /^get ann$/;
+  own!.answer();
   await wait(30);
   refuses = null;
-  await readPage('ann');
-  await wait(30);
-  assert.equal(links(), server.links);
+  draft!.answer();
+  await wait(50);
+  assert.equal(links(), 'elsewhere');
+});
+
+test('ann is renamed and her name goes to another account with fewer changes, which logs in here: it sees and saves its own links', async () => {
+  rev = 50;
+  await open();
+  assert.equal(links(), 'old');
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  server = { links: 'theirs', bio: '', avatar: null, presence: 'online' };
+  rev = 2;
+  await sign({ ...WHO, id: 'id-3' });
+  await loadMyProfile();
+  await wait(20);
+  assert.equal(links(), 'theirs');
+  const opened = rowsOf(doc('theirs'));
+  await saveMySocials('ann', { ...opened, links: [...opened.links, newRow({ kind: 'web', url: 'https://shop.example/', label: 'mine' })] }, { now: opened });
+  assert.deepEqual([server.links, links()], ['theirs,mine', 'theirs,mine']);
 });
 
 for (const [name, read, what] of [

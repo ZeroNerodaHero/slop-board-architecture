@@ -49,7 +49,7 @@ export function newestOf<T>(keyOf: (value: T) => string, askAgain: () => unknown
   };
   return {
     now: () => known?.value,
-    orNewer: (value, rev) => (isOlder(rev) && known ? known.value : value),
+    orNewer: (value, rev) => (rev !== undefined && known?.rev !== undefined && rev < known.rev ? known.value : value),
     ask(early = false) {
       const asked = early ? 0 : ++clock;
       return (value, rev) => {

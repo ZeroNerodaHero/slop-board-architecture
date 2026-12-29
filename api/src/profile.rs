@@ -660,25 +660,47 @@ mod tests {
         sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
     }
 
-    #[test]
-    fn no_change_of_a_profile_forgets_the_stamp() {
-        let mut checked = 0;
-        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
-            let path = file.unwrap().path();
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let source = std::fs::read_to_string(&path).unwrap();
-            let shipped = source.split("#[cfg(test)]\nmod tests").next().unwrap();
-            for update in shipped.split("UPDATE users").skip(1) {
-                let set = update.split('"').next().unwrap().split("WHERE").next().unwrap();
-                if ["bio =", "avatar_at =", "socials ="].iter().any(|column| set.contains(column)) {
-                    checked += 1;
-                    assert!(set.contains("profile_rev = profile_rev + 1"), "{}: UPDATE users{set}", path.display());
-                }
+    fn sources(dir: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                found.push(path);
             }
         }
-        assert_eq!(checked, 6, "every UPDATE that changes a status, a picture or links is seen");
+    }
+
+    fn profile_changes(source: &str) -> Vec<String> {
+        let plain = source.to_lowercase().replace(['\\', '\n'], " ").replace('=', " = ").replace(',', " , ");
+        let words = plain.split_whitespace().collect::<Vec<_>>().join(" ").replace("public.users", "users");
+        let ends = |text: &str| text.split('"').next().unwrap().split(" where ").next().unwrap().to_owned();
+        let updates = words.split("update users ").skip(1).map(ends);
+        let upserts = words.split("insert into users ").skip(1).filter_map(|text| text.split('"').next().unwrap().split_once("do update set ").map(|(_, set)| ends(set)));
+        updates.chain(upserts).filter(|set| [" bio = ", " avatar_at = ", " socials = "].iter().any(|column| format!(" {set}").contains(column))).collect()
+    }
+
+    #[test]
+    fn no_change_of_a_profile_forgets_the_stamp() {
+        for (sql, seen) in [
+            ("\"UPDATE users SET bio = $2 WHERE id = $1\"", 1),
+            ("\"update public.users u\n   set socials=$2\"", 1),
+            ("\"INSERT INTO users (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET bio = ''\"", 1),
+            ("\"UPDATE users SET notify = $2 WHERE bio = ''\"", 0),
+        ] {
+            assert_eq!(profile_changes(sql).len(), seen, "{sql}");
+        }
+        let mut files = vec![];
+        sources(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut files);
+        let mut checked = 0;
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            for set in profile_changes(source.split("#[cfg(test)]\nmod tests").next().unwrap()) {
+                checked += 1;
+                assert!(set.contains("profile_rev = profile_rev + 1"), "{}: {set}", path.display());
+            }
+        }
+        assert_eq!(checked, 6, "every statement that changes a status, a picture or links is seen");
     }
 
     #[test]
