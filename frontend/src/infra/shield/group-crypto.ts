@@ -1,5 +1,6 @@
 import { api, ApiError, messageOf } from '@/infra/api';
-import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { NoAnswer } from '@/infra/ask-beside';
+import { mayRecover, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
@@ -43,6 +44,7 @@ const QUOTE_CHARS = 120;
 const ROTATE_JITTER_MS = 3000;
 const WRAP_JITTER_MS = 5000;
 const RETRY_MS = 5000;
+const RETRY_DOUBLINGS = 4;
 const TRIES = 3;
 const LOCKED = 'unlock private messages first';
 
@@ -51,9 +53,12 @@ let current: string | null = null;
 let gen = 0;
 let rotateTimer: ReturnType<typeof setTimeout> | null = null;
 let wrapTimer: ReturnType<typeof setTimeout> | null = null;
+let lineTimer: ReturnType<typeof setTimeout> | null = null;
+let lineTurns = 0;
 let rotating = false;
 let missed: { group: string; reason: string } | null = null;
 const history = new Map<string, Promise<PublicKey | null>>();
+const unheard = new Set<string>();
 
 const jitter = (ms: number) => Math.floor(Math.random() * ms);
 const placeOf = (sid: string) => `group:${sid}`;
@@ -100,13 +105,24 @@ function keyFor(book: Map<string, PublicKey>, kid: string): Promise<PublicKey | 
     got = api
       .shieldKeyHistory(kid)
       .then((w) => fromWire(w))
-      .catch(() => {
+      .catch((err: unknown) => {
         history.delete(kid);
+        if (mayRecover(err)) throw new NoAnswer();
         return null;
       });
     history.set(kid, got);
   }
   return got;
+}
+
+async function writerFor(book: Map<string, PublicKey>, kid: string): Promise<PublicKey | null> {
+  if (unheard.has(kid)) throw new NoAnswer();
+  try {
+    return await keyFor(book, kid);
+  } catch (err) {
+    unheard.add(kid);
+    throw err;
+  }
 }
 
 const groupKeyId = (sid: string, n: number) => `${sid}:${String(n).padStart(10, '0')}`;
@@ -158,6 +174,26 @@ export function close() {
   if (wrapTimer) clearTimeout(wrapTimer);
   rotateTimer = null;
   wrapTimer = null;
+  linesHeard();
+}
+
+function linesHeard() {
+  if (lineTimer) clearTimeout(lineTimer);
+  lineTimer = null;
+  lineTurns = 0;
+  unheard.clear();
+}
+
+function linesLater(group: string) {
+  if (lineTimer) return;
+  lineTimer = setTimeout(
+    () => {
+      lineTimer = null;
+      unheard.clear();
+      openShown(group);
+    },
+    RETRY_MS * 2 ** Math.min(lineTurns++, RETRY_DOUBLINGS)
+  );
 }
 
 const reload = (group: string, trying = false) => (current === group ? load(group, false, trying) : Promise.resolve());
@@ -173,17 +209,20 @@ export async function load(group: string, fresh = false, trying = false): Promis
     return;
   }
   if (store.get(groupKeysAtom)?.state !== 'ready') setGroupKeys(group, 'loading');
+  const opened = new Map<number, Uint8Array>();
+  const again = () => {
+    wipeKeys(opened);
+    if (mine === gen) setTimeout(() => mine === gen && void load(group, fresh), RETRY_MS);
+  };
   let info: GroupShieldLoad;
   let book: Map<string, PublicKey>;
   try {
     [info, book] = await Promise.all([groupApi.shield(group), bookOf(group)]);
   } catch {
-    if (mine === gen) setTimeout(() => mine === gen && void load(group, fresh), RETRY_MS);
-    return;
+    return again();
   }
   if (mine !== gen) return;
   const sid = info.shield_id;
-  const opened = new Map<number, Uint8Array>();
   const bad = (epochs: Epoch[] = []) => {
     wipeKeys(opened);
     if (mine !== gen) return;
@@ -196,18 +235,23 @@ export async function load(group: string, fresh = false, trying = false): Promis
   if (epochs.some((e) => e === null)) return bad();
   const valid = epochs as Epoch[];
   const creators = new Map<number, PublicKey | null>();
-  for (const e of valid) creators.set(e.epoch, await keyFor(book, b64u.encode(e.creatorKid)));
-  for (const wire of info.my_wraps) {
-    const wrap = wrapOf(sid, wire);
-    const wrapper = wrap ? await keyFor(book, wire.wrapper_kid) : null;
-    if (!wrap || !wrapper) return bad(valid);
-    if (!sameBytes(wrap.memberKid, signer.kid)) {
-      if (!isForOtherKey(signer, wrap, wrapper, await keyFor(book, wire.recipient_kid), valid)) return bad(valid);
-      continue;
+  try {
+    for (const e of valid) creators.set(e.epoch, await keyFor(book, b64u.encode(e.creatorKid)));
+    for (const wire of info.my_wraps) {
+      const wrap = wrapOf(sid, wire);
+      const wrapper = wrap ? await keyFor(book, wire.wrapper_kid) : null;
+      if (!wrap || !wrapper) return bad(valid);
+      if (!sameBytes(wrap.memberKid, signer.kid)) {
+        if (!isForOtherKey(signer, wrap, wrapper, await keyFor(book, wire.recipient_kid), valid)) return bad(valid);
+        continue;
+      }
+      const K = await openWrap(signer, wrap, wrapper);
+      if (!K) return bad(valid);
+      opened.set(wrap.epoch, K);
     }
-    const K = await openWrap(signer, wrap, wrapper);
-    if (!K) return bad(valid);
-    opened.set(wrap.epoch, K);
+  } catch (err) {
+    if (err instanceof NoAnswer) return again();
+    throw err;
   }
   for (const [n, K] of await cachedKeys(cache, sid)) if (!opened.has(n)) opened.set(n, K);
   const settled = info.rotate_since == null;
@@ -236,6 +280,7 @@ export async function load(group: string, fresh = false, trying = false): Promis
       .finally(() => copy.fill(0));
   }
   setGroupKeys(group, keys.has(checked.newest) ? 'ready' : 'awaiting');
+  linesHeard();
   openShown(group);
   if (!settled && !trying) rotateSoon(group, 'remove');
   if (info.keeper && info.pending.length > 0) wrapPendingSoon(group);
@@ -294,7 +339,7 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
     sid: o.sid,
     cid,
     rowFrom: from,
-    senderKey: (kid) => keyFor(o.book, kid),
+    senderKey: (kid) => writerFor(o.book, kid),
     epochKey: (n) => Promise.resolve(o.keys.get(n) ?? null)
   });
   if (opened.state !== 'ok') return { lock: opened.state };
@@ -321,11 +366,12 @@ function openShut(group: string, o: Open, line: ChatLine): Promise<void> {
   if (going) return going;
   const work = (async () => {
     await openQuoted(group, o, line).catch(() => undefined);
-    const shown = unlessLocked(await openOne(group, o, line).catch((): Partial<ChatLine> => ({ lock: 'bad' })));
+    const shown = unlessLocked(await openOne(group, o, line).catch((err: unknown): Partial<ChatLine> => ({ lock: err instanceof NoAnswer ? 'pending' : 'bad' })));
     if (open !== o) return;
+    if (shown.lock === 'pending') linesLater(group);
     serverChat(group).patchLine(line.channel ?? null, line.id, (l) => {
       const next = { ...l, ...shown };
-      if (next.lock !== 'locked') delete next.quotes;
+      if (next.lock !== 'locked' && next.lock !== 'pending') delete next.quotes;
       return next;
     });
   })().finally(() => opening.delete(key));
@@ -516,7 +562,7 @@ async function wrapPending(group: string): Promise<void> {
     const wraps = [];
     for (const p of info.pending) {
       if (!p.kid) continue;
-      const key = book.get(p.kid) ?? (await keyFor(book, p.kid));
+      const key = book.get(p.kid) ?? (await keyFor(book, p.kid).catch(() => null));
       if (!still()) return;
       if (!key || key.userId !== p.id) continue;
       wraps.push(wrapWire(await wrapTo(signer, key, info.shield_id, info.epoch, K)));
