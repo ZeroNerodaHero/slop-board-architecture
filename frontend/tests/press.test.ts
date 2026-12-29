@@ -123,6 +123,7 @@ const FLIP = { shield_id: 's2', epoch: {} as never, wraps: [], keepers: [] }
 const ROOM = ''
 const SOON = Math.floor(Date.now() / 1000)
 const invite = (code: string, more: object = {}) => ({ code, created_by: 'ann', auto_approve: false, revoked: false, created_at: 5000, expires_at: 86405000, ...more })
+const seated = (more: object) => ({ talk: [{ name: 'pal1', uid: 'u1', since: 1, ...more }] })
 const KINDS: [string, () => Promise<unknown>, string, object | null, object | null, string][] = [
   ['public', () => presses.setPublic('garden', false), ROOM, roomOf(), roomOf({ public: false }), 'saved'],
   ['adult', () => presses.setAdult('garden', true), ROOM, roomOf(), roomOf({ adult: true }), 'saved'],
@@ -142,6 +143,9 @@ const KINDS: [string, () => Promise<unknown>, string, object | null, object | nu
   ['kick', () => presses.kick('garden', 'pal1'), '/members/pal1', { name: 'pal1' }, null, 'kicked'],
   ['ban', () => presses.ban('garden', 'pal1', ' too  loud'), '/bans', page({ name: 'pal10', reason: '' }), page({ name: 'pal1', reason: 'too loud' }), 'banned'],
   ['unban', () => presses.unban('garden', 'pal1'), '/bans', page({ name: 'pal1' }), page({ name: 'pal10' }), 'unbanned'],
+  ['voice mute', () => presses.voiceMute('garden', 'pal1', true), ROOM, roomOf({ voice: seated({}) }), roomOf({ voice: seated({ muted: true }) }), 'muted'],
+  ['voice unmute', () => presses.voiceMute('garden', 'pal1', false), ROOM, roomOf({ voice: seated({ muted: true }) }), roomOf({ voice: seated({}) }), 'unmuted'],
+  ['voice disconnect', () => presses.voiceDisconnect('garden', 'pal1'), ROOM, roomOf({ voice: seated({}) }), roomOf(), 'disconnected'],
   ['transfer', () => presses.transfer('garden', 'pal1'), ROOM, roomOf(), roomOf({ owner: false }), 'transferred'],
   ['remove owner', () => presses.revokeOwner('garden', 'fo3'), '/members/fo3', { name: 'fo3', owner: true }, { name: 'fo3', owner: false }, 'saved'],
   ['rename emote', () => presses.renameEmote('garden', 'e1', 'hello'), '/emotes', { emotes: [{ id: 'e1', name: 'wave' }] }, { emotes: [{ id: 'e1', name: 'hello' }] }, 'saved'],
@@ -186,6 +190,7 @@ for (const [what, go, reads, before, after, doing] of KINDS)
 for (const [what, go, held] of [
   ['a page of a list that goes on does not say that a name is gone', () => presses.unban('garden', 'pal1'), { ...page({ name: 'pal10' }), next_cursor: 'more' }],
   ['another length of a timeout is not the one asked for', () => presses.timeout('garden', 'pal1', 86400), page({ name: 'pal1', until: 605, created_at: 5 })],
+  ['a mute of somebody who left the call is not known', () => presses.voiceMute('garden', 'pal1', true), roomOf()],
   ['another reason of a ban is not the one asked for', () => presses.ban('garden', 'pal1', 'too loud'), page({ name: 'pal1', reason: '' })],
   ['an invite that is not in the list is not known to be revoked', () => presses.revokeInvite('garden', 'abc'), []],
   ['a new invite is not known without the list from before', () => presses.invite('garden', { auto_approve: false, expires_in_secs: 86400 }, null), [invite('new')]]
@@ -220,3 +225,77 @@ test('what the page already shows needs no read', async () => {
     store.set(roomAtom, null)
   }
 })
+
+const answered = async (run: () => Promise<unknown>, answer: (ask: string) => Response) => {
+  store.set(auth.meAtom, 'ann')
+  const { fetch } = globalThis
+  const asked: string[] = []
+  globalThis.fetch = (async (path: string, init: RequestInit) => {
+    const ask = `${init.method ?? 'GET'} ${new URL(path, 'http://local').pathname}`
+    asked.push(ask)
+    return answer(ask)
+  }) as typeof fetch
+  try {
+    return [await run().then(() => null, messageOf), asked]
+  } finally {
+    globalThis.fetch = fetch
+    store.set(roomAtom, null)
+  }
+}
+const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
+const LINE_ID = '1700000000000-0'
+const line = (id: string) => ({ id, from: 'pal1', verified: true, text: 'hello', groups: [] })
+const DELETE = `DELETE /api/groups/garden/channels/music/messages/${LINE_ID}`
+const AROUND = `GET /chat/garden/music/around/${LINE_ID}`
+
+for (const [how, look, told] of [
+  ['the line is still there', () => json({ lines: [line(LINE_ID)] }), 'not deleted: no answer'],
+  ['the line is not among its neighbours', () => json({ lines: [line('1700000000001-0')] }), null],
+  ['the line is unknown', () => json({ error: 'no such line' }, 404), null],
+  ['the chat cannot be read', () => json({ error: 'server trouble' }, 500), 'no answer']
+] as const)
+  test(`a deleted message without an answer, ${how}`, async () => {
+    const end = await answered(
+      () => presses.deleteMessage('garden', 'music', LINE_ID),
+      (ask) => {
+        if (ask.startsWith('DELETE')) throw late()
+        return look()
+      }
+    )
+    assert.deepEqual(end, [told, [DELETE, AROUND]])
+  })
+
+test('a message somebody else deleted first is deleted', async () => {
+  assert.deepEqual(await answered(() => presses.deleteMessage('garden', 'music', LINE_ID), () => json({ error: 'no such line' }, 404)), [null, [DELETE]])
+})
+
+const both = (one: () => Promise<unknown>, two: () => Promise<unknown>) => () => Promise.all([one(), two()])
+const TIMED = roomOf({ roster: [{ name: 'pal1', timeout: SOON + 600 }] })
+for (const [what, run, sent] of [
+  ['a kick', both(() => presses.kick('garden', 'pal1'), () => presses.kick('garden', 'pal1')), 1],
+  ['a ban', both(() => presses.ban('garden', 'pal1', ''), () => presses.ban('garden', 'pal1', '')), 1],
+  ['a timeout', both(() => presses.timeout('garden', 'pal1', 600), () => presses.timeout('garden', 'pal1', 600, { reason: '' })), 1],
+  ['a role', both(() => presses.holdRole('garden', 'r1', 'pal1', false), () => presses.holdRole('garden', 'r1', 'pal1', false)), 1],
+  ['a channel', both(() => presses.createChannel('garden', 'extra', 'text'), () => presses.createChannel('garden', 'extra', 'text', '')), 1],
+  ['a timeout of another length', both(() => presses.timeout('garden', 'pal1', 600), () => presses.timeout('garden', 'pal1', 60)), 2]
+] as const)
+  test(`${what} pressed in the chat and in settings goes out ${sent === 1 ? 'once' : 'twice'}`, async () => {
+    const [told, asked] = await answered(run, () => json({ name: 'extra' }))
+    assert.deepEqual([told, asked!.length], [null, sent])
+  })
+
+for (const [how, until, told] of [
+  ['the old end still stands', SOON + 600, 'not saved: no answer'],
+  ['the new end is there', SOON + 603, null]
+] as const)
+  test(`a second timeout of the same length without an answer, ${how}`, async () => {
+    store.set(roomAtom, TIMED as never)
+    const [words] = await answered(
+      () => presses.timeout('garden', 'pal1', 600),
+      (ask) => {
+        if (ask.startsWith('POST')) throw late()
+        return json(page({ name: 'pal1', until, created_at: SOON }))
+      }
+    )
+    assert.equal(words, told)
+  })

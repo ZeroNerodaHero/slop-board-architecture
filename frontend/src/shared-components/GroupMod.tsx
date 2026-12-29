@@ -18,12 +18,16 @@ import { createPortal } from 'react-dom';
 import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, lineKey, serverChat } from '@/infra/atoms/chat-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { rowPressedTwice } from '@/infra/double-press';
 import { memberRoles, type Pending, settled } from '@/infra/member-roles';
-import { type ModPowers, modPowers, NONE, readsLog } from '@/infra/mod-powers';
+import { type ModPowers, modPowers, NONE, readsLog, voiceSeatOf } from '@/infra/mod-powers';
 import { plainEmotes } from '@/infra/emotes';
+import { Overtaken } from '@/infra/press';
+import { tellAfterLeaving } from '@/infra/refusal-told';
 import { store } from '@/infra/store';
+import { undone } from '@/infra/unsaved';
 import { BoundText } from '@/shared-components/BoundText';
 import { Button } from '@/shared-components/Button';
 import { DeletedMessage, type LineMenuItem, quoteWords, when } from '@/shared-components/ChatLine';
@@ -36,6 +40,7 @@ import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-com
 import type { CardAction } from '@/shared-components/peek';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { signPieces } from '@/shared-components/direction-marks';
+import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 export type ModKind = 'delete' | 'kick' | 'timeout' | 'ban' | 'mute' | 'disconnect';
@@ -67,14 +72,6 @@ export const TIMEOUT_PICKS: { seconds: number; label: string }[] = [
 ];
 
 export { type ModPowers, modPowers };
-
-export function voiceSeatOf(room: GroupRoom | null, name: string): { channel: string; muted: boolean } | null {
-  for (const [channel, people] of Object.entries(room?.voice ?? {})) {
-    const p = people.find((person) => person.name === name);
-    if (p) return { channel, muted: p.muted === true };
-  }
-  return null;
-}
 
 export function useCardMod(name: string, close: () => void): CardAction[] | null {
   const room = useAtomValue(roomAtom);
@@ -141,19 +138,18 @@ export function lineModItems(room: GroupRoom | null, me: string | null | undefin
   return items;
 }
 
-function said(server: string, err: unknown): void {
-  serverChat(server).showNotice(messageOf(err), 5000);
+async function ends(server: string, doing: string, what: string, work: () => Promise<unknown>): Promise<void> {
+  const same = sameAccount();
+  try {
+    await work();
+  } catch (err) {
+    if (same() && !(err instanceof Overtaken)) tellAfterLeaving(server, undone(doing, what, err));
+  }
 }
 
 async function setVoiceMute(name: string, muted: boolean): Promise<void> {
   const server = store.get(roomAtom)?.name;
-  if (!server) return;
-  const same = sameAccount();
-  try {
-    await api.voiceMute(server, name, muted);
-  } catch (err) {
-    if (same()) said(server, err);
-  }
+  if (server) await ends(server, muted ? 'muted' : 'unmuted', name, () => presses.voiceMute(server, name, muted));
 }
 
 export function GroupModHost({ server }: { server: string }) {
@@ -189,20 +185,20 @@ function ModConfirm({ server, ask, onDone }: { server: string; ask: ModAsk; onDo
   const words = TITLES[ask.kind](ask.name);
   const run = async () => {
     const { kind, name, line } = ask;
-    const same = sameAccount();
-    try {
-      if (kind === 'delete' && line) {
-        await api.deleteGroupMessage(server, line.channel, line.id);
+    if (kind === 'mute') return setVoiceMute(name, true);
+    if (kind === 'disconnect') return ends(server, 'disconnected', name, () => presses.voiceDisconnect(server, name));
+    if (kind === 'timeout') return ends(server, 'saved', `timeout of ${name}`, () => presses.timeout(server, name, seconds, { reason: reason.trim() }));
+    if (kind === 'delete') {
+      if (!line) return;
+      return ends(server, 'deleted', 'message', async () => {
+        await presses.deleteMessage(server, line.channel, line.id);
         serverChat(server).removeLine(line.id, line.channel);
-      } else if (kind === 'kick') await api.kickMember(server, name);
-      else if (kind === 'timeout') await api.timeoutMember(server, name, seconds, reason.trim());
-      else if (kind === 'ban') await api.banMember(server, name, reason.trim());
-      else if (kind === 'mute') await api.voiceMute(server, name, true);
-      else if (kind === 'disconnect') await api.voiceDisconnect(server, name);
-      if ((kind === 'kick' || kind === 'ban') && store.get(memberInfoAtom) === name) store.set(memberInfoAtom, null);
-    } catch (err) {
-      if (same()) said(server, err);
+      });
     }
+    await ends(server, kind === 'kick' ? 'kicked' : 'banned', name, async () => {
+      await (kind === 'kick' ? presses.kick(server, name) : presses.ban(server, name, reason.trim()));
+      if (store.get(memberInfoAtom) === name) store.set(memberInfoAtom, null);
+    });
   };
   return (
     <ConfirmDialog
@@ -285,6 +281,7 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [roleError, setRoleError] = useState('');
   const [seenHeld, setSeenHeld] = useState('');
   const end = useRef<HTMLLIElement | null>(null);
+  const here = useWindowUp();
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -352,12 +349,12 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
     setPending((was) => settled(shown?.roles ?? [], was));
   }
   const toggle = async (id: string, on: boolean) => {
+    const same = sameAccount();
     setRoleError('');
     setInflight((was) => [...was, id]);
     setPending((was) => ({ ...was, [id]: on }));
     try {
-      if (on) await api.giveRole(server, id, name);
-      else await api.takeRole(server, id, name);
+      await presses.holdRole(server, id, name, on);
       setMember((m) => {
         if (!m) return m;
         const role = room?.roles.find((r) => r.id === id);
@@ -369,7 +366,9 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
         const { [id]: _, ...rest } = was;
         return rest;
       });
-      setRoleError(messageOf(err));
+      if (!same() || err instanceof Overtaken) return;
+      if (here.current) setRoleError(messageOf(err));
+      else tellAfterLeaving(server, undone('saved', `roles of ${name}`, err));
     } finally {
       setInflight((was) => was.filter((x) => x !== id));
     }

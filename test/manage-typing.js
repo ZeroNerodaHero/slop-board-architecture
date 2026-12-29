@@ -103,15 +103,17 @@ function site(crowd) {
   at.sockets = sockets;
   at.moss = {};
   at.room = room;
-  const lists = { bans: [{ name: 'moss', avatar: null, reason: '', banned_at: 1, by: 'ann' }], timeouts: [{ name: 'pal2', avatar: null, until: now() + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], words: [{ word: 'weeds', normalized: 'weeds' }], emotes: [{ id: 'e1', name: 'wave', by: 'ann' }], asks: [{ name: 'fo4', avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true }], invites: [{ code: 'abc', url: '/join/abc', max_uses: null, uses: 0, auto_approve: false, expires_at: null, revoked: false, created_at: 1, created_by: 'ann' }] };
+  const said = (n) => ({ id: `${1700000000000 + n}-0`, from: 'pal1', text: `words number ${n}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: 1700000000000 + n, images: [], channel: 'general', reactions: [] });
+  const lists = { lines: [], bans: [{ name: 'moss', avatar: null, reason: '', banned_at: 1, by: 'ann' }], timeouts: [{ name: 'pal2', avatar: null, until: now() + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], words: [{ word: 'weeds', normalized: 'weeds' }], emotes: [{ id: 'e1', name: 'wave', by: 'ann' }], asks: [{ name: 'fo4', avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true }], invites: [{ code: 'abc', url: '/join/abc', max_uses: null, uses: 0, auto_approve: false, expires_at: null, revoked: false, created_at: 1, created_by: 'ann' }] };
   at.lists = lists;
   const page = (items) => ({ items, next_cursor: null, total: items.length });
   if (crowd) {
     const held = ({ id, name, color }) => ({ id, name, color });
     const person = (name, more) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: [], timeout: null, ...more });
+    lists.lines.push(said(1), said(2));
     room.roster.push(person('pal1', { roles: [held(room.roles[0])] }), person('pal2', { timeout: lists.timeouts[0].until }), person('fo3', { owner: true }));
     Object.assign(room, { members: 4, holders: { r1: ['pal1'] }, member_order: 'name', adult: false, adult_locked: false, ...(crowd === 'private' && { public: false, shield: { id: 's1', epoch: 1, rotate_since: null, keeper: true, keepers: [], pending_count: 0 } }) });
-    Object.assign(answers, { '/api/groups/garden/bans': page(lists.bans), '/api/groups/garden/timeouts': page(lists.timeouts), '/api/groups/garden/automod/words': page(lists.words), '/api/groups/garden/emotes': { emotes: lists.emotes, max: 50, manage: true }, '/api/groups/garden/join-requests': lists.asks, '/api/groups/garden/invites': lists.invites });
+    Object.assign(answers, { '/api/groups/garden/messages': { general: lists.lines }, '/api/groups/garden/bans': page(lists.bans), '/api/groups/garden/timeouts': page(lists.timeouts), '/api/groups/garden/automod/words': page(lists.words), '/api/groups/garden/emotes': { emotes: lists.emotes, max: 50, manage: true }, '/api/groups/garden/join-requests': lists.asks, '/api/groups/garden/invites': lists.invites });
   }
   const without = (list, is) => list.splice(0, list.length, ...list.filter((one) => !is(one)));
   const goes = (who) => {
@@ -146,6 +148,9 @@ function site(crowd) {
       room.roster.find(({ name }) => name === who).timeout = null;
     }],
     [/^POST kick$/, (_, { name }) => goes(name)],
+    [/^POST voice-mute$/, (_, { muted }) => (room.voice.talk[0].muted = muted)],
+    [/^POST voice-disconnect$/, () => (room.voice = {})],
+    [/^DELETE channels\/general\/messages\/([\d-]+)$/, (which) => without(lists.lines, ({ id }) => id === which)],
     [/^POST ban$/, (_, { name, reason }) => {
       goes(name);
       lists.bans.unshift({ name, avatar: null, reason, banned_at: now(), by: 'ann' });
@@ -184,9 +189,12 @@ function site(crowd) {
       if (at.readsFail) return [500, { error: 'server trouble' }];
       const who = /\/members\/(\w+)$/.exec(path)?.[1];
       const member = room.roster.find(({ name }) => name === who);
+      if (path.endsWith('/members/pal1/messages')) return [200, { lines: [], next: null }];
       if (who) return member ? [200, member] : [404, { error: 'they are not in the group' }];
       if (at.deleted) return [404, { error: 'no such group' }];
     }
+    const around = /^\/chat\/garden\/general\/around\/([\d-]+)$/.exec(path)?.[1];
+    if (around) return lists.lines.some(({ id }) => id === around) ? [200, { lines: lists.lines }] : [404, { error: 'no such line' }];
     const asks = `${method} ${path.replace(/^\/api\/groups\/garden\/?/, '')}`;
     const does = at.loses && DOES.find(([ask]) => ask.test(asks));
     if (does) {
@@ -220,7 +228,7 @@ function site(crowd) {
   return at;
 }
 
-async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set } = {}) {
+async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set, path = '/groups/garden?manage' } = {}) {
   const at = site(crowd);
   set?.(at);
   at.room.roster.push(...members);
@@ -254,8 +262,8 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
-  await page.goto(`${BASE}/groups/garden?manage`);
-  await page.locator('#manage-tab-bans').waitFor();
+  await page.goto(`${BASE}${path}`);
+  await page.locator(path.endsWith('manage') ? '#manage-tab-bans' : '#chat-lines [data-line-actions]').first().waitFor({ state: 'attached' });
   const press = async (selector) => {
     if (phone) await wait(NEXT_TAP_MS);
     await (phone ? page.locator(selector).tap() : page.locator(selector).click());
@@ -279,18 +287,18 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     await press('#group-manage-open');
     await page.locator('#group-manage').waitFor();
   };
-  const manage = async () => {
+  const manage = async (inSettings = true) => {
     await press('a[href^="/groups/garden"]:visible >> nth=0');
     await page.locator('#group-room').waitFor();
-    await settings();
+    if (inSettings) await settings();
   };
   return {
     at,
     context,
     manage,
-    fromList: async () => {
+    fromList: async (inSettings) => {
       await page.goto(`${BASE}/groups`);
-      await manage();
+      await manage(inSettings);
     },
     leaves: async (shut) => {
       if (!shut) await press('#group-manage-close');
@@ -1174,7 +1182,9 @@ const pressed = ([what, tab, presses, end]) => async (it, phone) => {
 };
 const menu = (label, pick) => async (it) => {
   await it.press(`button[aria-label="${label}"]`);
-  await it.page.locator(`[role=menuitem][data-pick="${pick}"]`).press('Enter');
+  const item = `[role=menuitem][data-pick="${pick}"]`;
+  await it.page.locator(item).waitFor();
+  await it.press(item);
 };
 const on = (selector) => (it) => it.press(selector);
 const steps = (...selectors) => async (it) => {
@@ -1263,7 +1273,7 @@ const ASKS = {
 };
 const GIVEN_UP_MS = 3500;
 const PATIENT_MS = 8000;
-const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
+const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #member-info-roles-error, #channel-make-status, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
 const within = async (read, want, what, ms = PATIENT_MS) => {
   const end = Date.now() + ms;
   let now = await read();
@@ -1281,10 +1291,10 @@ const presses = async (it, { tab, go }, loses) => {
   await within(async () => it.at.asked.length, 1, 'what was sent');
   it.at.reads = 0;
 };
-const quietNow = async (it) => {
+const quietNow = async (it, most = 4) => {
   await wait(400);
   const { reads } = it.at;
-  if (reads > 4) throw new Error(`${reads} reads after one press`);
+  if (reads > most) throw new Error(`${reads} reads after one press`);
   await wait(1200);
   same(it.at.reads, reads, 'reads after it was told');
 };
@@ -1493,6 +1503,119 @@ const MENU_ROWS = Object.entries(MENUS).flatMap(([name, menu]) => [false, true].
   [`the menu ${name}: a press on its icon or beside it, escape and tab close it and send nothing`, { members: MEMBERS }, leaves(menu), phone],
   ...(phone ? [[`the menu ${name}: a press the page is slow to take is sent once`, { members: MEMBERS }, picks(menu, slowly), phone]] : [])
 ]));
+const fromLine = (action) => async (it) => {
+  const item = it.page.locator('[role=menuitem]').getByText(action, { exact: true });
+  for (let i = 0; i < 20 && !(await item.isVisible()); i += 1) {
+    await it.page.evaluate(() => [...document.querySelectorAll('#chat-lines [data-line-actions] button[aria-label="more"]')].at(-1)?.click());
+    await wait(300);
+  }
+  await item.click();
+  const yes = `#mod-${action.split(' ')[0]}-yes`;
+  await it.page.locator(yes).waitFor();
+  await wait(NEXT_TAP_MS);
+  await it.press(yes);
+};
+const drawer = async (it) => {
+  if (await it.page.locator('[data-member=pal1]').isVisible()) return;
+  await it.press('#group-drawer-open');
+  await wait(400);
+};
+const fromCard = (action, yes) => async (it) => {
+  await drawer(it);
+  await it.page.mouse.move(200, 5);
+  await it.page.locator('[data-member=pal1]').hover();
+  await it.page.locator(`[data-card-action="${action}"]`).click();
+  if (!yes) return;
+  await it.page.locator(yes).waitFor();
+  await wait(NEXT_TAP_MS);
+  await it.press(yes);
+};
+const inCall = (muted) => ({ room }) => {
+  room.channels.push({ name: 'talk', uid: 'u3', kind: 'voice', about: '', cooldown: 0, hidden: false, can_delete: true, can_edit: true });
+  room.voice = { talk: [{ name: 'pal1', uid: 'p1', since: 1, avatar: null, ...(muted && { muted: true }) }] };
+};
+const FROM_CHAT = {
+  kick: { go: fromLine('kick'), says: 'not kicked', stored: ({ room }) => room.roster.length === 3, gone: '[data-member=pal1]' },
+  timeout: { go: fromLine('timeout'), says: 'not saved', stored: ({ lists }) => lists.timeouts[0].name === 'pal1' },
+  ban: { go: fromLine('ban'), says: 'not banned', stored: ({ lists }) => lists.bans[0]?.name === 'pal1', gone: '[data-member=pal1]' },
+  'delete a message': { go: fromLine('delete message'), says: 'not deleted', stored: ({ lists }) => lists.lines.length === 1, gone: '#chat-lines >> text=words number 2' },
+  mute: { go: fromCard('mute', '#mod-mute-yes'), set: inCall(false), says: 'not muted', stored: ({ room }) => room.voice.talk[0].muted === true },
+  unmute: { go: fromCard('unmute'), set: inCall(true), says: 'not unmuted', stored: ({ room }) => room.voice.talk[0].muted !== true },
+  disconnect: { go: fromCard('disconnect', '#mod-disconnect-yes'), set: inCall(false), says: 'not disconnected', stored: ({ room }) => !room.voice.talk },
+  'take a role': {
+    go: async (it) => {
+      await fromCard('info')(it);
+      await it.page.locator('#member-info [aria-label="take helpers from pal1"]').waitFor();
+      await wait(NEXT_TAP_MS);
+      await it.press('#member-info [aria-label="take helpers from pal1"]');
+    },
+    busy: true,
+    says: 'not saved',
+    stored: ({ room }) => room.holders.r1.length === 0,
+    gone: '#member-info [data-role=helpers]'
+  },
+  'add a channel': {
+    go: async (it) => {
+      if (!(await it.page.locator('#group-channel-add').isVisible())) await drawer(it);
+      await it.press('#group-channel-add');
+      await it.page.locator('#channel-make-name').fill('extra');
+      await it.page.locator('#channel-make-about').fill('the best bits');
+      await it.press('#channel-make-submit');
+    },
+    busy: true,
+    says: 'not added',
+    stored: ({ room }) => room.channels.length === 3,
+    gone: '#channel-make',
+    opens: 6
+  }
+};
+const chatPress = async (it, one, loses) => {
+  it.at.loses = loses;
+  await one.go(it);
+  await within(async () => it.at.asked.length, 1, 'what was sent');
+  it.at.reads = 0;
+};
+for (const [what, one] of Object.entries(FROM_CHAT)) {
+  const size = { crowd: 'public', waits: GIVEN_UP_MS * 2, set: one.set, path: '/groups/garden' };
+  ENDLESS.push(
+    [`${what} outside settings: no answer and not done: told once, a second press meanwhile is not sent`, size, async (it) => {
+      await chatPress(it, one, 'request');
+      if (!one.busy) await one.go(it);
+      await within(() => tells(it), `${one.says} no answer`, 'what is told', 14000);
+      same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
+      await quietNow(it);
+    }],
+    [`${what} outside settings: no answer and done: it is shown and nothing is told`, size, async (it) => {
+      await chatPress(it, one, 'answer');
+      if (one.gone) await it.page.locator(one.gone).first().waitFor({ state: 'hidden', timeout: 14000 });
+      await wait(GIVEN_UP_MS * 2 + 500);
+      same([await tells(it), it.at.asked.length, one.stored(it.at)], ['', 1, true], 'what is told, sent and stored');
+      await quietNow(it, one.opens);
+      same(await tells(it), '', 'what is told later');
+    }]
+  );
+}
+const FROM_LINE = { crowd: 'public', waits: 9000, path: '/groups/garden' };
+ENDLESS.push(
+  ['kick in the chat, then in settings: no answer and not done: sent once, told once', { ...FROM_LINE, waits: 12000 }, async (it) => {
+    await chatPress(it, FROM_CHAT.kick, 'request');
+    await it.settings();
+    await it.press('#manage-tab-members');
+    await it.press('[aria-label="kick pal1"]');
+    await it.press('#group-manage-close');
+    await it.gone('group-manage');
+    await within(() => tells(it), 'not kicked no answer', 'what is told', 16000);
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  }],
+  ['ban in the chat: no answer and not done, the group was left for home: told once, with the name of the group', FROM_LINE, async (it) => {
+    await it.fromList(false);
+    await chatPress(it, FROM_CHAT.ban, 'request');
+    await it.leaves(true);
+    await it.goes('home');
+    await within(() => tells(it), 'garden · pal1 not banned no answer', 'what is told', 14000);
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  }]
+);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),

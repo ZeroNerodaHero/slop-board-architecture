@@ -104,7 +104,7 @@ export { MAX_CHAT_IMAGES };
 const FAILED_SHOWN_MS = 6000;
 const HELD_BACK_MS = 500;
 const JOIN_FIRST = 'join the group first';
-const NO_SUCH_LINE = 'no such line';
+export const NO_SUCH_LINE = 'no such line';
 const UNANSWERED = new Set(['no answer', 'chat is down']);
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
@@ -2786,9 +2786,20 @@ export class ChatRoom {
     store.set(this.resultsForAtom, '');
   }
 
-  private async pageAround(name: string, id: string): Promise<SealedPage> {
-    if (this.seal && isSealedId(id)) return this.seal.around(this.channel, id);
-    return { lines: await chatGet(`/chat/${chatPath(name)}/around/${encodeURIComponent(id)}`), next: null };
+  private async pageAround(channel: string, id: string): Promise<SealedPage> {
+    if (this.seal && isSealedId(id)) return this.seal.around(channel, id);
+    return { lines: await chatGet(`/chat/${chatPath(`${this.server}/${channel}`)}/around/${encodeURIComponent(id)}`), next: null };
+  }
+
+  async hasLine(channel: string, id: string): Promise<boolean> {
+    if (store.get(this.deletedAtom).has(lineKey(channel, id))) return false;
+    try {
+      const { lines } = await this.pageAround(channel, id);
+      return lines.some((l) => l.id === id);
+    } catch (err) {
+      if (messageOf(err) === NO_SUCH_LINE) return false;
+      throw err;
+    }
   }
 
   async openLine(id: string, inChannel?: string, missing?: string): Promise<boolean> {
@@ -2804,7 +2815,7 @@ export class ChatRoom {
     const same = this.accountStays();
     const late = this.late.open();
     try {
-      const page = await this.pageAround(name, id);
+      const page = await this.pageAround(this.channel, id);
       if (!same() || this.httpRoom() !== name) return false;
       const lines = late.redo(page.lines, this.channel);
       if (!lines.some((l) => l.id === id)) {

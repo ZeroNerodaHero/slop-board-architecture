@@ -491,8 +491,6 @@ manage dialog's `color` section. `id` is the picker's.
 
 `export const TIMEOUT_PICKS`: How long a timeout runs, the picks (seconds): the api takes ten seconds to a week.
 
-`export function voiceSeatOf`: Where `name` sits in voice here, and whether a moderator muted them; null when they are not in voice.
-
 `export function useCardMod`: The buttons on `name`'s card (PersonCard.tsx `actions`), for the room on the page: mute or unmute
 and disconnect while they are in voice, then kick, time out and ban (red), then their info.
 Null when this login may do none of it. `close` takes the card away as a button opens its question.
