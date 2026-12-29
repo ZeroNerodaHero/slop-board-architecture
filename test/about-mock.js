@@ -11,6 +11,8 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
 };
+const TRIES = 3;
+const tooSlow = (waits, seen) => Object.assign(new Error('this machine was too slow to judge'), { waits: waits.join(' '), seen: JSON.stringify(seen) });
 const until = async (is, what) => {
   for (const end = Date.now() + 15000; !(await is()); await wait(50)) expect(Date.now() < end, `${what}: never`);
 };
@@ -187,13 +189,28 @@ async function run(cases, browser, engine, name, phone, options) {
     return others.at(-1);
   };
   try {
-    await cases[name](at);
+    const slow = await cases[name](at).then(() => undefined, (err) => (err.waits ? err : Promise.reject(err)));
     const [error] = at.threw();
     expect(!error, `the page threw ${error}`);
+    if (slow) throw slow;
   } finally {
     await shot(at.tab, 'end');
     for (const one of [at, ...others]) await one.context.close();
   }
+}
+
+async function judged(what, go) {
+  const slow = [];
+  while (slow.length < TRIES) {
+    try {
+      return await go();
+    } catch (err) {
+      if (!err.waits) throw err;
+      slow.push(err.waits);
+      console.log(`NOTE ${what}: try ${slow.length} could not be judged, ms between keys, moves and the look: ${err.waits}, the page then: ${err.seen}`);
+    }
+  }
+  throw new Error(`this machine was too slow to judge in ${TRIES} tries: ${slow.join(' | ')}`);
 }
 
 async function runAll(cases, options) {
@@ -209,7 +226,7 @@ async function runAll(cases, options) {
         const what = `${engine} ${job[1] ? 'phone' : 'computer'}: ${job[0]}`;
         ran += 1;
         try {
-          await run(cases, browser, engine, ...job, options);
+          await judged(what, () => run(cases, browser, engine, ...job, options));
           console.log(`ok   ${what}`);
         } catch (err) {
           failed += 1;
@@ -223,4 +240,4 @@ async function runAll(cases, options) {
   process.exit(failed ? 1 : 0);
 }
 
-module.exports = { expect, page, runAll, until, wait, wordsOf };
+module.exports = { expect, page, runAll, tooSlow, until, wait, wordsOf };

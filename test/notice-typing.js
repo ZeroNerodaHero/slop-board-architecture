@@ -1,4 +1,4 @@
-const { expect, runAll, until, wait, wordsOf } = require('./about-mock');
+const { expect, runAll, tooSlow, until, wait, wordsOf } = require('./about-mock');
 
 const REST = ' and we go to the sea at ten';
 const LINE = 'we all go to the sea  ok';
@@ -2044,7 +2044,9 @@ const movesOn = (where, gap) => async (held) => {
   await wait(200);
   await tab.evaluate(() => {
     window.keyAt = [];
+    window.quietFrom = [];
     addEventListener('keydown', () => window.keyAt.push(performance.now()), true);
+    for (const kind of ['keydown', 'input', 'focusin']) addEventListener(kind, () => window.quietFrom.push(performance.now()), true);
     document.addEventListener('focusin', () => (window.cropAt ??= document.activeElement.closest('#crop') ? performance.now() : undefined));
   });
   await tab.keyboard.type(' and', DELAY);
@@ -2053,14 +2055,16 @@ const movesOn = (where, gap) => async (held) => {
       new Promise((done) => {
         const go = () => {
           const field = document.querySelector(to);
-          if (!field || field.disabled) return requestAnimationFrame(go);
+          if (!field || field.disabled) return;
+          drawn.disconnect();
           field.focus({ preventScroll: true });
           if (field.select) field.select();
           else getSelection().selectAllChildren(field);
-          window.movedAt = performance.now();
           done();
         };
+        const drawn = new MutationObserver(go);
         setTimeout(() => {
+          drawn.observe(document, { childList: true, subtree: true, attributeFilter: ['disabled'] });
           if (button) document.querySelector(button).click();
           go();
         }, 700 - (performance.now() - window.keyAt.at(-1)));
@@ -2069,11 +2073,14 @@ const movesOn = (where, gap) => async (held) => {
   );
   await wait(gap);
   await tab.keyboard.type('we go - on', DELAY);
-  const { keys, moved } = await tab.evaluate(() => ({ keys: window.keyAt, moved: window.movedAt }));
-  const waits = [moved - keys[3], ...keys.slice(4).map((key, n) => key - (n ? keys[n + 3] : moved))];
-  expect(Math.max(...waits) < 950, `this machine was too slow to judge: ${waits.map(Math.round).join(' ')}`);
-  same([await valueOf(at, up.sel), await valueOf(at, sel), `#${await focus(at)}`], [`${up.words} and`, 'we go - on', sel], 'the words of both fields and the cursor');
-  same(await layers(at, [up.id, 'crop']), `${up.id}: gone, crop: beside`, 'the windows while typing goes on');
+  const [old, typed, cursor, windows] = await Promise.all([valueOf(at, up.sel), valueOf(at, sel), focus(at), layers(at, [up.id, 'crop'])]);
+  const waits = await tab.evaluate(() => {
+    const from = [...window.quietFrom.filter((time) => time >= window.keyAt[3]), performance.now()];
+    return from.slice(1).map((time, n) => Math.round(time - from[n]));
+  });
+  if (Math.max(...waits) >= 950) throw tooSlow(waits.filter((ms) => ms > 50), [old, typed, cursor, windows]);
+  same([old, typed, `#${cursor}`], [`${up.words} and`, 'we go - on', sel], 'the words of both fields and the cursor');
+  same(windows, `${up.id}: gone, crop: beside`, 'the windows while typing goes on');
   await at.shot(tab, 'moved-on');
   await cropFocus(at);
   const rest = await tab.evaluate(() => window.cropAt - window.keyAt.at(-1));
