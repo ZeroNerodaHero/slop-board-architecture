@@ -1,9 +1,10 @@
 import { api, ApiError, type DmLine, type DmReply, messageOf, type ShieldKey } from '@/infra/api';
-import { loginRefused, meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
+import { accountAtom, loginRefused, mayRecover, meAtom, myIdAtom, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { append, dmActiveAtom, dmResultsAtom, dmsAtom, dmThreadsAtom, find, lineOf, NOT_LOADED, patchLine, patchShield, patchThread, type SealedParts, setDmPrompt, showDmNotice, viewOf } from '@/infra/atoms/dm-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { loadShield, shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
 import { openUnlockSheet, shieldConfigAtom, shieldStateAtom } from '@/infra/atoms/shield-state';
+import { askAgain } from '@/infra/ask-again';
 import { codeFree } from '@/infra/code-text';
 import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
@@ -358,7 +359,50 @@ function placeOf(name: string): string | null {
 
 const keyCache = new Map<string, Promise<PublicKey | null>>();
 
+class Unanswered extends Error {}
+
+const unanswered = new Set<string>();
+let round = 0;
+let owed = false;
+const keysAgain = askAgain(() => void askKeysAgain(), viewerSure);
+
+function owe(err: unknown) {
+  if (!owed) owed = keysAgain.missed(err);
+}
+
+function nextRound() {
+  for (const kid of unanswered) keyCache.delete(kid);
+  unanswered.clear();
+  owed = false;
+  return ++round;
+}
+
+function stopKeysAgain() {
+  nextRound();
+  keysAgain.stop();
+}
+
+store.sub(accountAtom, stopKeysAgain);
+store.sub(shieldStateAtom, () => {
+  if (store.get(shieldStateAtom) !== 'ready') stopKeysAgain();
+});
+store.sub(viewerUnsureAtom, () => {
+  if (viewerSure()) keysAgain.returned();
+});
+
+async function askKeysAgain() {
+  const mine = nextRound();
+  keysAgain.asking();
+  const threads = Object.entries(store.get(dmThreadsAtom)).filter(([, t]) => t.lines.some((l) => shut(l) || l.reply?.waiting));
+  const lasts = store.get(dmsAtom).flatMap(({ name, last }) => (last && shut(last) ? [openLast(name, last)] : []));
+  await Promise.all([...threads.map(([name]) => openThread(name)), ...lasts, openHits()]).catch((err: unknown) => {
+    if (mine === round) owe(err);
+  });
+  if (mine === round && !owed) stopKeysAgain();
+}
+
 export const forgetKeys = () => {
+  stopKeysAgain();
   keyCache.clear();
   checkedKeys.clear();
   stopNext.clear();
@@ -370,14 +414,18 @@ function senderKeyFor(name: string) {
     if (signer && b64u.encode(signer.kid) === kid)
       return Promise.resolve({ userId: signer.userId, kid: signer.kid, x25519: signer.xpk, ed25519: signer.edpk, bindingSig: new Uint8Array(64), createdMs: 0 });
     const them = store.get(dmThreadsAtom)[name]?.keys?.them;
-    let got = keyCache.get(kid);
-    if (!got) {
-      got = (them?.kid === kid ? Promise.resolve(them) : api.shieldKeyHistory(kid)).then(fromWire).catch(() => {
-        keyCache.delete(kid);
-        return null;
-      });
-      keyCache.set(kid, got);
-    }
+    const known = keyCache.get(kid);
+    if (known && !(them?.kid === kid && unanswered.delete(kid))) return known;
+    const got: Promise<PublicKey | null> = (them?.kid === kid ? Promise.resolve(them) : api.shieldKeyHistory(kid)).then(fromWire).catch((err: unknown) => {
+      const mine = keyCache.get(kid) === got;
+      if (mine && mayRecover(err) && store.get(shieldStateAtom) === 'ready') {
+        unanswered.add(kid);
+        owe(err);
+      } else if (mine) keyCache.delete(kid);
+      if (mayRecover(err)) throw new Unanswered();
+      return null;
+    });
+    keyCache.set(kid, got);
     return got;
   };
 }
@@ -396,7 +444,10 @@ const quoteFrom = (id: number, from: string, { text, images, video, audio }: Quo
 async function quoteIn(name: string, line: DmLine, keep: boolean): Promise<DmReply> {
   const { id, from } = line;
   if (!line.sealed || line.lock === 'ok') return { id, from, text: line.text.slice(0, QUOTE_CHARS), images: line.images.length, video: !!line.video, audio: !!line.audio };
-  const read = await readInner(name, line, keep).catch(() => null);
+  const read = await readInner(name, line, keep).catch((err: unknown) => {
+    if (err instanceof Unanswered) throw err;
+    return null;
+  });
   return read && 'inner' in read && read.inner ? quoteFrom(id, from, read.inner) : { id, from };
 }
 
@@ -419,11 +470,17 @@ async function quoteOf(name: string, id: number): Promise<DmReply> {
   return isWhole(name, id) ? { id, gone: true } : { id, waiting: true };
 }
 
+const orLater = (quote: Promise<DmReply>) =>
+  quote.catch((err: unknown) => {
+    if (err instanceof Unanswered) return null;
+    throw err;
+  });
+
 async function shownOf(name: string, inner: Inner, from: string): Promise<Partial<DmLine>> {
   return {
     text: inner.text,
     ...(inner.mentions.length > 0 ? { mentions: inner.mentions } : {}),
-    reply: inner.reply && typeof inner.reply.id === 'number' ? await quoteOf(name, inner.reply.id) : null,
+    reply: inner.reply && typeof inner.reply.id === 'number' ? ((await orLater(quoteOf(name, inner.reply.id))) ?? { id: inner.reply.id, waiting: true }) : null,
     ...mediaOf(inner, placeOf(name), from)
   };
 }
@@ -438,7 +495,7 @@ function withoutHiddenCard(line: DmLine, shown: Partial<DmLine>): Partial<DmLine
 const unlessLocked = (shown: Partial<DmLine>): Partial<DmLine> => (store.get(shieldStateAtom) === 'ready' ? shown : { lock: 'locked' });
 
 async function openLine(name: string, line: DmLine): Promise<Partial<DmLine> | null> {
-  const shown = await readLine(name, line).catch(() => ({ lock: 'bad' as const }));
+  const shown = await readLine(name, line).catch((err: unknown) => ({ lock: err instanceof Unanswered ? ('pending' as const) : ('bad' as const) }));
   return shown && unlessLocked(shown);
 }
 
@@ -487,7 +544,9 @@ async function readLine(name: string, line: DmLine): Promise<Partial<DmLine> | n
   return { ...(inner ? withoutHiddenCard(line, await shownOf(name, inner, from)) : {}), lock: 'ok', ...(skew ? { skew } : {}) };
 }
 
-const lastShown = (last: DmLine, { sealed }: DmLine, shown: Partial<DmLine>): DmLine => ({ ...last, ...shown, ...(shown.lock === 'ok' ? { sealed } : {}) });
+const stillWaits = (line: DmLine, shown: Partial<DmLine>) => shown.lock === 'pending' && line.lock !== 'locked';
+
+const lastShown = (last: DmLine, { sealed }: DmLine, shown: Partial<DmLine>): DmLine => (stillWaits(last, shown) ? last : { ...last, ...shown, ...(shown.lock === 'ok' ? { sealed } : {}) });
 
 export async function openLast(name: string, line: DmLine) {
   const shown = await openLine(name, line);
@@ -501,7 +560,7 @@ export async function openLast(name: string, line: DmLine) {
 function patchOpened(name: string, id: number, shown: Partial<DmLine>) {
   const { text = '', mentions, lock } = shown;
   const words = { text, lock, ...(mentions ? { mentions } : {}) };
-  patchLine(name, id, (l) => ({ ...l, ...(l.sealed === true && l.lock === 'locked' ? words : shown) }));
+  patchLine(name, id, (l) => (stillWaits(l, shown) ? l : { ...l, ...(l.sealed === true && (l.lock === 'locked' || l.lock === 'pending') ? words : shown) }));
 }
 
 const shut = (line: DmLine) => !!line.sealed && (line.lock === 'pending' || (store.get(shieldStateAtom) === 'ready' && line.lock === 'locked'));
@@ -522,23 +581,30 @@ async function fillQuotes(name: string): Promise<void> {
   if (!signer || filling.get(name) === signer) return;
   filling.set(name, signer);
   let page: DmLine[] = [];
+  const later = new Map<number, number>();
   try {
     for (;;) {
       const id = waitingIn(name)
         .map((l) => l.reply!.id)
+        .filter((one) => later.get(one) !== round)
         .reduce((top, one) => Math.max(top, one), -1);
       if (id < 0) return;
-      let quote = await quoteOf(name, id);
-      if (quote.waiting) {
+      let quote = await orLater(quoteOf(name, id));
+      if (quote?.waiting) {
         page = await pageWith(name, id, page);
         if (shieldSigner() !== signer) return;
         const line = page.find((l) => l.id === id);
-        quote = line ? await quoteIn(name, line, false) : { id, gone: true };
+        quote = line ? await orLater(quoteIn(name, line, false)) : { id, gone: true };
       }
       if (shieldSigner() !== signer) return;
+      if (!quote) {
+        later.set(id, round);
+        continue;
+      }
       for (const l of waitingIn(name)) if (l.reply!.id === id) patchLine(name, l.id, (now) => ({ ...now, reply: quote }));
     }
-  } catch {
+  } catch (err) {
+    if (keysAgain.missing() && shieldSigner() === signer) owe(err);
   } finally {
     if (filling.get(name) === signer) filling.delete(name);
   }
@@ -562,7 +628,7 @@ export async function openThread(name: string): Promise<void> {
       opening.delete(key);
     }
   }
-  void fillQuotes(name);
+  await fillQuotes(name);
 }
 
 export async function openHits(): Promise<void> {
@@ -571,7 +637,7 @@ export async function openHits(): Promise<void> {
   const { name } = found;
   let page: DmLine[] = [];
   for (const { id, lock } of found.lines) {
-    if (lock !== 'locked' || lineIn(name, id)) continue;
+    if ((lock !== 'locked' && lock !== 'pending') || lineIn(name, id)) continue;
     page = await pageWith(name, id, page);
     if (store.get(dmResultsAtom)?.name !== name) return;
     const line = page.find((l) => l.id === id);
