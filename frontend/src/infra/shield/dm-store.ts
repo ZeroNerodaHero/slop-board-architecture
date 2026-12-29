@@ -64,8 +64,16 @@ const addNew = (book: SeenBook, mid: string, row: number): boolean => {
 };
 
 const takeKept = (book: Book, kept: Kept | undefined) => {
-  for (const [mid, row] of kept?.pairs ?? []) addNew(book, mid, row);
   book.read = true;
+  const pairs = kept?.pairs ?? [];
+  const from = book.order.length - pairs.length;
+  if (pairs.every(([mid], i) => book.order[from + i] === mid)) return;
+  const waiting = new Set(book.unsaved.map(({ mid }) => mid));
+  const stored = new Map(pairs.filter(([mid]) => !waiting.has(mid)));
+  const own = book.order.filter((mid) => !stored.has(mid)).map((mid): [string, number] => [mid, book.byMid.get(mid)!]);
+  const older = own.filter(([mid]) => !waiting.has(mid));
+  const newer = own.filter(([mid]) => waiting.has(mid));
+  Object.assign(book, newSeenBook([...older, ...stored, ...newer]));
 };
 
 const readBook = (sender: string, book: Book): Promise<void> =>
@@ -90,16 +98,18 @@ export function addSeen(sender: string, book: Book, mid: string, row: number, st
   if (!still() || !addNew(book, mid, row)) return;
   book.unsaved.push({ mid, row, still });
   let due = new Set<Note>();
+  let after: Kept | undefined;
   const withDue = (kept: Kept | undefined): Kept | undefined => {
     const had = kept?.pairs ?? [];
     due = new Set(book.unsaved.filter((note) => note.still()));
     const added = [...due].filter((note) => !had.some(([id, at]) => id === note.mid || at === note.row));
-    return added.length > 0 ? { pairs: [...had, ...added.map((note): [string, number] => [note.mid, note.row])].slice(-SEEN_KEEP) } : undefined;
+    after = added.length > 0 ? { pairs: [...had, ...added.map((note): [string, number] => [note.mid, note.row])].slice(-SEEN_KEEP) } : kept;
+    return after === kept ? undefined : after;
   };
   void change<Kept>('seen', sender, withDue, still)
-    .then((kept) => {
-      takeKept(book, kept);
+    .then(() => {
       book.unsaved = book.unsaved.filter((note) => !due.has(note));
+      takeKept(book, after);
     })
     .catch(() => undefined);
 }

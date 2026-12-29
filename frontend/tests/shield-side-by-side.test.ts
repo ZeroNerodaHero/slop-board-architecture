@@ -171,6 +171,30 @@ test('a full list loses its oldest lines only', async () => {
   assert.deepEqual([kept.length, kept[0], kept.slice(-2)], [SEEN_KEEP, ['old3', 3], [['a', 9001], ['b', 9002]]])
 })
 
+test('a full list keeps its newest line in the tab too', async () => {
+  const tab = await opened()
+  fill(BEN.id, SEEN_KEEP)
+  for (const [mid, id] of [['a', 9001], ['b', 9002]] as const) {
+    assert.equal(await add(tab, mid, id), 'new')
+    await settle()
+    assert.deepEqual([await check(tab, mid, id), await check(tab, mid, id + 500)], ['same', 'replay'])
+  }
+  assert.deepEqual([await check(tab, 'old2', 9500), await check(tab, 'old3', 9500)], ['new', 'replay'])
+})
+
+test('a full list in a tab that saved nothing for a while loses its oldest lines only', async () => {
+  const [one, two] = [await opened(), await opened()]
+  fill(BEN.id, SEEN_KEEP)
+  await check(two, 'old1', 1)
+  for (let i = 1; i <= 20; i++) await add(one, `a${i}`, 9000 + i)
+  await settle()
+  await add(two, 'b', 9100)
+  await settle()
+  const known = (await (await lists(two)).seenBook(BEN.id)).order
+  assert.equal(known.length, SEEN_KEEP)
+  assert.deepEqual(known, pairs(BEN.id).map(([mid]) => mid))
+})
+
 const chat = {
   private: { from: BEN.id, open: async (tab: Tab) => {
     await tab.dms.loadDms()
