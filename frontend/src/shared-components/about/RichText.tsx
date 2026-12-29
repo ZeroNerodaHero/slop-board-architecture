@@ -58,6 +58,7 @@ import {
   spacedBreak,
   spotIn,
   spotsAfter,
+  spotUnder,
   type Times
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
@@ -177,13 +178,38 @@ function resize(root: HTMLElement, level: number, full: () => void): boolean {
 
 const keepable = (md: string) => md.length <= MD_MAX || [...md].length <= MD_MAX;
 
-function takeBack(root: HTMLElement, html: string, further: boolean) {
-  const restore = keptSpot(root);
+function takeBack(root: HTMLElement, html: string, further: boolean, pickBack: (() => void) | null) {
+  const restore = pickBack ?? keptSpot(root);
   document.execCommand('undo');
   if (further && htmlToMarkdown(root.innerHTML).length <= MD_MAX) return;
   if (root.innerHTML !== html) root.innerHTML = html;
   restore();
 }
+
+type Source = { field: HTMLElement; pick: () => void };
+
+const isField = (el: unknown) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+
+function sourceOf(target: EventTarget | null): Source | null {
+  if (isField(target)) {
+    const { selectionStart, selectionEnd } = target;
+    return { field: target, pick: () => target.setSelectionRange(selectionStart, selectionEnd) };
+  }
+  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  const field = el?.closest<HTMLElement>('[contenteditable]:not([contenteditable="false"])');
+  const at = field && spotIn(field)?.cloneRange();
+  if (!field || !at) return null;
+  return { field, pick: () => window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset) };
+}
+
+function takeFrom({ field, pick }: Source) {
+  if (!field.isConnected) return;
+  field.focus({ preventScroll: true });
+  pick();
+  document.execCommand('delete');
+}
+
+const copies = (e: DragEvent) => e.dataTransfer?.dropEffect === 'copy' || (/Mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey);
 
 const sidesOf = (box: HTMLElement) => {
   const [before = '', after = ''] = box.innerHTML.split(`<!--${GAP}-->`);
@@ -629,6 +655,9 @@ export function RichText({
   const inserting = useRef(false);
   const refusedAt = useRef(0);
   const dragged = useRef(false);
+  const moving = useRef(false);
+  const origin = useRef<(() => void) | null>(null);
+  const source = useRef<Source | null>(null);
   const half = useRef<{ html: string; back: boolean } | null>(null);
   const steps = useRef<ReturnType<typeof ownSteps> | null>(null);
   const [pastes] = useState(pastedSizes);
@@ -672,7 +701,7 @@ export function RichText({
         const tried = wordsOf(el);
         undoing.current = true;
         try {
-          takeBack(el, good.current, further);
+          takeBack(el, good.current, further, origin.current);
         } finally {
           undoing.current = false;
         }
@@ -680,6 +709,7 @@ export function RichText({
         next = htmlToMarkdown(html);
         look = !keepable(next) || wordsOf(el) === tried;
       }
+      origin.current = null;
       good.current = html;
       if (what === 'step') tellStep(look);
       else if (refused) tellFull(what);
@@ -769,13 +799,23 @@ export function RichText({
     if (line) placeCaret(line, lineSpot(line, at) - 1);
     return [words, fits];
   };
-  const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string) => {
+  const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string): boolean => {
     window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset);
     const spot = spotIn(el);
-    if (!spot) return;
+    if (!spot) return false;
+    const was = el.innerHTML;
     const [words, fits] = putPaste(el, spot, dropped);
     if (leavesOut(dropped, words)) tellFull('words', true);
     else if (!fits && !told.current) tellFull('look');
+    return words === dropped && !refusedAt.current && el.innerHTML !== was;
+  };
+  const movedOut = () => {
+    dragged.current = false;
+    const el = ref.current;
+    if (!el || !moving.current) return;
+    moving.current = false;
+    ahead.current = [];
+    latest.current(false, false, 'look', noteStep(el));
   };
   const finishStep = () => {
     const el = ref.current;
@@ -869,6 +909,10 @@ export function RichText({
     const cap = (e: InputEvent) => {
       if (joining.current) return;
       if (e.inputType === 'historyUndo' && pastes.takeOff(el)) setTimeout(putSizesOn);
+      if (e.inputType === 'deleteByDrag' && dragged.current) {
+        moving.current = true;
+        setTimeout(movedOut);
+      }
       if (!e.inputType.startsWith('history')) forgetBare(el, taken.current);
       if ((e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') && !composing.current) keepLook(el);
       split.current = e.inputType === 'insertParagraph' ? splitAt(el) : null;
@@ -898,6 +942,7 @@ export function RichText({
         return;
       }
       dragged.current = false;
+      if (e.inputType === 'insertFromDrop' && moving.current) return;
       if (!data || !spot) return;
       const noted = picks.current.length;
       if (over && breaks && whole(() => joinPicked(el, e.inputType === 'insertParagraph' ? [] : splits.current, picks.current, lost.current, over, ''))) {
@@ -951,6 +996,21 @@ export function RichText({
     el.addEventListener(SIZE_EVENT, size);
     return () => el.removeEventListener(SIZE_EVENT, size);
   });
+
+  useEffect(() => {
+    if (!editable) return;
+    const note = (e: DragEvent) => {
+      source.current = e.type === 'dragstart' ? sourceOf(e.target) : null;
+    };
+    document.addEventListener('dragstart', note);
+    document.addEventListener('drop', note);
+    document.addEventListener('dragend', note);
+    return () => {
+      document.removeEventListener('dragstart', note);
+      document.removeEventListener('drop', note);
+      document.removeEventListener('dragend', note);
+    };
+  }, [editable]);
 
   useEffect(() => {
     if (!editable) return;
@@ -1010,6 +1070,9 @@ export function RichText({
           kept.current = null;
           if (native.inputType === 'insertParagraph' && !moved) noteSpace(e.currentTarget, lost.current, made ? dropsSpace(made) : false);
           if (!history) followLines(e.currentTarget, lost.current);
+          if (native.inputType === 'deleteByDrag' && moving.current) return;
+          const own = native.inputType === 'insertFromDrop' && moving.current;
+          if (own) moving.current = false;
           if (!history) {
             ahead.current = [];
             if (!composing.current && !inserting.current)
@@ -1027,7 +1090,7 @@ export function RichText({
           if (back) caretIntoLine(e.currentTarget);
           if (native.inputType === 'historyRedo' && !stepped) caretPastRedo(e.currentTarget, good.current);
           if (native.inputType === 'insertCompositionText' && composing.current) first.current ||= native.data ?? '';
-          emit(true, back, history ? 'step' : native.inputType.startsWith('insert') ? 'words' : 'look');
+          emit(true, back, history ? 'step' : native.inputType.startsWith('insert') && !own ? 'words' : 'look');
         }}
         onCompositionStart={(e) => {
           const el = e.currentTarget;
@@ -1069,11 +1132,32 @@ export function RichText({
         onCopy={(e) => copiesPlainLinks(e.currentTarget)}
         onCut={(e) => copiesPlainLinks(e.currentTarget)}
         onDragStart={(e) => {
+          const el = e.currentTarget;
+          const at = spotIn(el);
           dragged.current = true;
-          copiesPlainLinks(e.currentTarget);
+          moving.current = false;
+          origin.current = at && pickAgain(el, at);
+          copiesPlainLinks(el);
         }}
         onDragEnd={() => {
           dragged.current = false;
+          setTimeout(() => (origin.current = null));
+        }}
+        onDrop={(e) => {
+          const el = e.currentTarget;
+          const taken = source.current;
+          const words = e.dataTransfer.getData('text/plain');
+          if (!taken || taken.field === el || !words) return;
+          e.preventDefault();
+          const copy = copies(e.nativeEvent) || taken.field.dataset.keepsWords !== undefined;
+          const at = spotUnder(el, e.clientX, e.clientY);
+          if (!at) return;
+          el.focus({ preventScroll: true });
+          if (!putDrop(el, at, words) || copy) return;
+          const caret = spotIn(el)?.cloneRange();
+          takeFrom(taken);
+          el.focus({ preventScroll: true });
+          if (caret) window.getSelection()?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.endContainer, caret.endOffset);
         }}
         onBlur={finishStep}
         onKeyUp={finishStep}

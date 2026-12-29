@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { MD_MAX } from '../src/infra/about-blocks.ts';
-import { engine, happen, html, open, pick, redo, text, told, undo } from './fake-editor.ts';
+import { dropHere, engine, happen, html, open, pick, picked, redo, takeOut, text, told, undo } from './fake-editor.ts';
 
 const drop = (words: string) =>
   happen('beforeinput', {
@@ -40,6 +40,47 @@ test('words moved inside the box are left to the browser, and only that one time
   assert.equal(text(), 'moss **elk** fern');
   assert.equal(drop('elk'), false);
   assert.equal(text(), 'mosselk **elk** fern');
+});
+
+test('a word moved inside a full box that gets too long there goes back to its place', async () => {
+  const md = `moss fern **bold elk** ${'a'.repeat(MD_MAX - 23)}`;
+  open(md);
+  pick([0, 15], [0, 18]);
+  happen('dragstart');
+  takeOut('deleteByDrag', [0, 15], [0, 18]);
+  assert.equal(text(), md);
+  pick([0, 7]);
+  assert.equal(drop('elk'), true);
+  dropHere('<b>elk</b>');
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(text(), md);
+  assert.ok(html().includes('<strong>bold elk</strong>'));
+  assert.deepEqual(picked(), [[0, 15], [0, 18]]);
+  assert.deepEqual(told, ['look']);
+});
+
+test('a word moved inside a full box that still fits moves', () => {
+  const rest = 'a'.repeat(MD_MAX - 10);
+  open(`moss fern ${rest}`);
+  pick([0, 0], [0, 4]);
+  happen('dragstart');
+  takeOut('deleteByDrag', [0, 0], [0, 4]);
+  pick([0, 5]);
+  assert.equal(drop('moss'), true);
+  dropHere('moss');
+  happen('dragend');
+  assert.equal(text(), `fernmoss ${rest}`);
+  assert.deepEqual(told, []);
+});
+
+test('a word dragged out of the box into another field leaves the box', async () => {
+  open('moss elk fern');
+  pick([0, 5], [0, 8]);
+  happen('dragstart');
+  takeOut('deleteByDrag', [0, 5], [0, 8]);
+  assert.equal(text(), 'moss elk fern');
+  await new Promise((done) => setTimeout(done, 5));
+  assert.match(text(), /^moss +fern$/);
 });
 
 test('a drag that began in the box and ended without a drop is forgotten', () => {

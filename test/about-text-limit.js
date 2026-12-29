@@ -707,6 +707,152 @@ const dropped = {
   'words dragged onto a tagline with room for just them go in whole': drags(6, 'wolves')
 };
 
+const SITE = 'https://fern.example/';
+const FEW = 'moss lark fern\n\nthe **bold elk** end\n\n### big head\n\n';
+const spotted = (free, few = FEW) => `${few}${words(MAX - few.length - free)}`;
+
+const boxSpot = ({ page }, word, letter) =>
+  page.evaluate(([what, text, at]) => {
+    const walk = document.createTreeWalker(document.querySelector(what), NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const i = node.data.indexOf(text);
+      if (i < 0) continue;
+      const range = document.createRange();
+      range.setStart(node, i + at);
+      range.setEnd(node, i + at + 1);
+      const { left, top, height } = range.getBoundingClientRect();
+      return { x: left + 1, y: top + height / 2 };
+    }
+    throw new Error(`no ${text}`);
+  }, [box(FIRST), word, letter]);
+
+const pickInLink = ({ page }, from) =>
+  page.locator(LINK).evaluate((el, start) => {
+    el.focus();
+    el.setSelectionRange(start, el.value.length);
+    const { font, paddingLeft } = getComputedStyle(el);
+    const pen = Object.assign(document.createElement('canvas').getContext('2d'), { font });
+    const { left, top, height } = el.getBoundingClientRect();
+    return { x: left + parseFloat(paddingLeft) + pen.measureText(el.value.slice(0, start)).width - el.scrollLeft + 10, y: top + height / 2 };
+  }, from);
+
+const pickInBox = ({ page }, first, last) =>
+  page.evaluate(([what, from, to]) => {
+    const root = document.querySelector(what);
+    const spot = (text) => {
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.data.includes(text)) return [node, node.data.indexOf(text)];
+      throw new Error(`no ${text}`);
+    };
+    const [node, at] = spot(from);
+    const [end, stop] = spot(to);
+    root.focus();
+    getSelection().setBaseAndExtent(node, at, end, stop + to.length);
+  }, [box(FIRST), first, last]);
+
+const pickedWords = ({ page }) => page.evaluate(() => getSelection().toString().replace(/\s+/g, ' '));
+
+const mouseDrag = async ({ page }, from, to) => {
+  await page.evaluate(() => {
+    window.dropped = false;
+    addEventListener('drop', () => (window.dropped = true), true);
+  });
+  await wait(200);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await wait(400);
+  await page.mouse.move(from.x + 9, from.y + 3, { steps: 5 });
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await wait(100);
+  await page.mouse.up();
+  await until(() => page.evaluate(() => window.dropped), 'the words were dropped');
+  await wait(200);
+};
+
+const boxLetters = ({ page }) => page.locator(box(FIRST)).evaluate((el) => el.innerText);
+
+const fromLink = (word, free, arrives) => [{ md: spotted(free), href: `${SITE}wolves` }, async (at) => {
+  const whole = arrives === word;
+  await edit(at, FIRST);
+  await listen(at);
+  await at.page.locator(LINK).fill(`${SITE}${word}`);
+  const from = await pickInLink(at, SITE.length);
+  await mouseDrag(at, from, await boxSpot(at, 'fern', 2));
+  expect((await at.page.locator(LINK).inputValue()) === `${SITE}${whole ? '' : word}`, `the link has ${await at.page.locator(LINK).inputValue()}`);
+  await says(at, whole ? '' : CUT, whole ? 0 : 1);
+  const now = await boxLetters(at);
+  expect(now.startsWith(`moss lark fe${arrives}rn\n`), `the box has ${now.slice(0, 30)}`);
+  await kept(at, FIRST);
+  await until(() => md(at, FIRST).startsWith(`moss lark fe${arrives}rn\n`), 'the box is saved');
+  expect(md(at, FIRST).length <= MAX, `${md(at, FIRST).length} characters are saved`);
+  await until(() => href(at) === new URL(`${SITE}${whole ? '' : word}`).href || href(at) === `${SITE}${whole ? '' : word}`, `the link is saved, not ${href(at)}`);
+}];
+
+const inBox = (first, last, to, moved) => [spotted(0), async (at) => {
+  await edit(at, FIRST);
+  await listen(at);
+  const was = await boxLetters(at);
+  const spot = await boxSpot(at, first, 1);
+  await pickInBox(at, first, last);
+  const chosen = await pickedWords(at);
+  await mouseDrag(at, spot, await boxSpot(at, to, 2));
+  const now = await boxLetters(at);
+  if (moved) expect(moved.test(now), `the box has ${now.slice(0, 40)}`);
+  else expect(now === was, `the box has ${now.slice(0, 40)}`);
+  expect((await pickedWords(at)) === chosen, `picked is ${await pickedWords(at)}`);
+  await says(at, moved ? '' : FULL, moved ? 0 : 1);
+  await at.page.keyboard.press(`${mod}+z`);
+  const back = await boxLetters(at);
+  expect(back === was, `the undo leaves ${JSON.stringify(back.slice(0, 60))}`);
+  if (moved) await at.page.keyboard.press(`${mod}+Shift+z`);
+  await kept(at, FIRST);
+  const saved = md(at, FIRST);
+  expect(saved.length <= MAX && (moved ?? /^moss lark fern\n\nthe \*\*bold elk\*\* end\n/).test(saved), `saved ${saved.slice(0, 50)}`);
+}];
+
+const draggedIn = {
+  'words dragged from the link onto a full text box stay in the link': fromLink('wolves', 0, ''),
+  'words dragged from the link onto a nearly full text box stay in the link': fromLink('wolves', 4, 'wolv'),
+  'words dragged from the link into a text box with room for them move': fromLink('wolves', 300, 'wolves'),
+  'words dragged from the link with a flag that does not fit stay whole': fromLink(`elk${FLAG}`, 6, 'elk'),
+  'a bold word dragged inside a full text box stays when it would get too long': inBox('elk', 'elk', 'fern'),
+  'a word dragged into a heading of a full text box stays when it would get too long': inBox('lark', 'lark', 'head'),
+  'lines dragged inside a full text box stay when they would get too long': inBox('lark', 'elk', 'head'),
+  'a plain word dragged inside a full text box moves': inBox('lark', 'lark', 'end', /^moss fern\n+the \**bold elk\** e\w*lark\w*d\n/),
+  ...Object.fromEntries([['a word', 'lark', 'moss fern\n'], ['all of a bold text', 'bold elk', 'moss lark fern\n\nthe end\n']].map(([what, word, left]) => [
+    `${what} dragged from the text box into the link is saved in both`,
+    [{ md: spotted(0), href: SITE }, async (at) => {
+      await edit(at, FIRST);
+      const spot = await boxSpot(at, word, 1);
+      await pickInBox(at, word, word);
+      const { x, y, width, height } = await at.page.locator(LINK).boundingBox();
+      await mouseDrag(at, spot, { x: x + width - 12, y: y + height / 2 });
+      await until(() => decodeURI(href(at)) === `${SITE}${word}`, `the link is saved, not ${href(at)}`);
+      await until(() => md(at, FIRST).replace(/ +/g, ' ').startsWith(left), `the box is saved, not ${md(at, FIRST).slice(0, 40)}`);
+    }]
+  ])),
+  ...Object.fromEntries([['a full', 0, ''], ['a roomy', 300, 'wolves']].map(([how, free, arrives]) => [
+    `a word dragged from another text field onto ${how} text box is in one of the two`,
+    [spotted(free), async (at) => {
+      await edit(at, FIRST);
+      const from = await at.page.evaluate(() => {
+        const field = Object.assign(document.createElement('div'), { id: 'other-field', contentEditable: 'true', textContent: 'wolves' });
+        field.style.cssText = 'position: fixed; left: 8px; top: 8px; width: 160px; z-index: 2147483647; background: black; color: white';
+        document.querySelector('#about-block-modal').append(field);
+        field.focus();
+        getSelection().selectAllChildren(field);
+        const { left, top, height } = field.getBoundingClientRect();
+        return { x: left + 12, y: top + height / 2 };
+      });
+      await mouseDrag(at, from, await boxSpot(at, 'fern', 2));
+      const left = await at.page.locator('#other-field').textContent();
+      expect(left === (arrives ? '' : 'wolves'), `the other field has ${JSON.stringify(left)}`);
+      const now = await boxLetters(at);
+      expect(now.startsWith(`moss lark fe${arrives}rn\n`), `the box has ${now.slice(0, 30)}`);
+    }]
+  ]))
+};
+
 const signs = Object.fromEntries(
   [['flag', FLAG], ['family', FAMILY], ['dark thumb', '\u{1F44D}\u{1F3FF}'], ['loose accent', 'e\u0301'], ['key cap', '1\ufe0f\u20e3']].map(([name, sign]) => [
     `a ${name} at the limit goes in whole or not at all`,
@@ -727,6 +873,7 @@ const tests = {
   ...full('title'),
   ...full('sub'),
   ...dropped,
+  ...draggedIn,
   ...signs,
   'link: an address over the limit stays whole, is marked and is not saved': ['odd', async (at) => {
     await edit(at, FIRST);

@@ -809,6 +809,12 @@ export function takeOut(inputType: string, from: Spot, to: Spot) {
   return true;
 }
 
+export function dropHere(left: string) {
+  edit(() => put(left));
+  input('insertFromDrop');
+  show(text());
+}
+
 export function rewrite(change: (html: string) => string) {
   box().innerHTML = change(html());
   past = past.map((step) => ({ ...step, was: change(step.was), now: change(step.now) }));

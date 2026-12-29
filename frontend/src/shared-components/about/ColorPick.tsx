@@ -198,6 +198,7 @@ export function ColorPick({
           value={text}
           maxLength={alpha ? 11 : 7}
           spellCheck={false}
+          data-keeps-words=""
           placeholder="hex"
           onChange={(e) => {
             setText(e.target.value);

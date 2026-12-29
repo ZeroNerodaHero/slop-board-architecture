@@ -8,7 +8,7 @@ import { cn } from '@/utils/cn';
 
 import { FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
-import { keepInText, spotIn } from './text-room';
+import { keepInText, spotIn, spotUnder } from './text-room';
 
 type Ends = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
 
@@ -48,13 +48,6 @@ function nodeAt(el: HTMLElement, offset: number): [Node, number] {
 }
 
 const pick = (el: HTMLElement, from: number, to: number) => window.getSelection()?.setBaseAndExtent(...nodeAt(el, from), ...nodeAt(el, to));
-
-function spotUnder(el: HTMLElement, x: number, y: number): Range | null {
-  const at = document.caretPositionFromPoint?.(x, y);
-  const spot = at ? document.createRange() : (document.caretRangeFromPoint?.(x, y) ?? null);
-  if (at) spot?.setStart(at.offsetNode, at.offset);
-  return spot && el.contains(spot.startContainer) ? spot : null;
-}
 
 function replacesWord(e: InputEvent, el: HTMLElement, spot: Ends): boolean {
   if (e.inputType === 'insertReplacementText') return true;
