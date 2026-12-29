@@ -395,6 +395,32 @@ for (const [name, lost, base, mine, there, want] of RENAMED)
     assert.equal(words(kept), want);
   });
 
+const GUESSED: [string, [string, string][], string, string][] = [
+  ['removed here', [['B@2', 'A@2']], '', 'A@2'],
+  ['its address changed here', [['B@2', 'A@2']], 'B>B@0', 'A@2 B@0'],
+  ['removed here and added anew', [['B@2', 'A@2']], 'D@2', 'A@2 D@2'],
+  ['saved again without an answer, removed there', [['B@3', 'C@3'], ['B>B@3', '']], 'B>B@3', 'B@3'],
+  ['saved again without an answer, removed here', [['B@3', 'C@3'], ['B>B@3', 'C@3']], '', 'C@3']
+];
+for (const [name, presses, last, want] of GUESSED)
+  test(`a link added here, not stored, the same address added there, ${name}: only what was taken out goes`, async () => {
+    let mine = rowsOf(doc() as Socials);
+    const ground = { now: mine };
+    me = WHO;
+    store.set(meAtom, undefined);
+    await reloadMe();
+    kept = doc();
+    for (const [typed, there] of presses) {
+      mine = from(mine, list(typed));
+      refuses = 'save';
+      await assert.rejects(saveMySocials('ann', mine, ground));
+      refuses = null;
+      kept = doc(...list(there));
+    }
+    await saveMySocials('ann', from(mine, list(last)), ground);
+    assert.equal(words(kept), want);
+  });
+
 test('a save without an answer: two alike, one corrected and moved up, the corrected one removed there, saved again: the other one stays', async () => {
   const base = rowsOf(doc('v', 'v') as Socials);
   const [one, two] = base.links;
@@ -479,13 +505,13 @@ test('a save without an answer, names and addresses that are there twice, rename
   const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
   let fresh = 10;
   const some = (at: number | string = random(6), names = 'ABCDEFGH') => link(`${names[random(8)]}@${at}`);
-  const change = (rows: SocialsRows, here: boolean): SocialsRows => {
+  const change = (rows: SocialsRows, here: boolean, taken = rows): SocialsRows => {
     const links = [...rows.links];
     for (let i = random(4); i > 0; i--) {
       const at = random(links.length + 1);
       const had = links[at];
       const what = random(here ? 5 : 4);
-      if (!had || what === 0) links.splice(at, 0, newRow(here ? some() : some(links[random(links.length * 2)]?.url.split('/').at(-1) ?? fresh++, 'STUVWXYZ') as never));
+      if (!had || what === 0) links.splice(at, 0, newRow(here ? some() : some(taken.links[random(taken.links.length * 2)]?.url.split('/').at(-1) ?? fresh++, 'STUVWXYZ') as never));
       else if (what === 1) links.splice(at, 1);
       else if (what === 2) links.push(...links.splice(at, 1));
       else links[at] = { ...had, ...(what === 3 ? { label: some(0, here ? undefined : 'STUVWXYZ').label } : { url: some().url }) };
@@ -493,27 +519,36 @@ test('a save without an answer, names and addresses that are there twice, rename
     return { ...rows, links };
   };
   const urls = (socials: Socials) => socials.links.map(({ url }) => url).sort();
+  const single = (socials: Socials) => new Set(urls(socials)).size === socials.links.length;
   me = WHO;
   store.set(meAtom, undefined);
   await reloadMe();
   for (let run = 0; run < 4000; run++) {
     const base = rowsOf({ ...doc(), links: Array.from({ length: random(4) }, () => some()) } as Socials);
-    const mine = change(base, true);
     const ground = { now: base };
+    const said = [words(base as never)];
+    let [mine, truth, gone] = [base, base, false];
     kept = { ...doc(), links: base.links as never };
-    refuses = random(2) ? 'answer' : 'save';
-    puts = [];
-    await saveMySocials('ann', mine, ground).catch(() => undefined);
-    const truth = refuses === 'answer' && puts.length ? mine : base;
-    const said = [words(base as never), words(mine as never), `${refuses} ${words(kept)}`];
-    const was = rowsOf(kept as unknown as Socials);
-    const there = change(was, false);
-    const gone = was.links.some(({ row }) => !there.links.some((one) => one.row === row));
-    kept = { ...kept, links: there.links as never };
-    said.push(`there ${words(kept)}`);
+    const presses = 1 + random(3);
+    let clear = single(base);
+    for (let press = 0; press < presses; press++) {
+      if (mine === base || random(3) === 0) mine = change(mine, true);
+      refuses = random(2) ? 'answer' : 'save';
+      puts = [];
+      const answered = await saveMySocials('ann', mine, ground).then(() => true, () => false);
+      if (answered || refuses === 'answer') [truth, gone] = [mine, false];
+      said.push(words(mine as never), `${answered ? 'nothing sent' : refuses} ${words(kept)}`);
+      const was = rowsOf(kept as unknown as Socials);
+      const there = change(was, false, random(2) ? mine : was);
+      gone ||= was.links.some(({ row }) => !there.links.some((one) => one.row === row));
+      kept = { ...kept, links: there.links as never };
+      said.push(`there ${words(kept)}`);
+      clear &&= single(mine) && single(was) && single(there);
+    }
     refuses = null;
-    const want = mergeSocials(truth, mine, there);
+    const want = mergeSocials(truth, mine, kept as unknown as Socials);
     await saveMySocials('ann', mine, ground);
+    if (presses > 1 && !clear) continue;
     const got = urls(kept as unknown as Socials);
     const line = `${run}: ${said.join(' | ')} | got ${words(kept)} | want ${words(want as never)}`;
     for (const url of urls(want)) assert.ok(got.includes(url), `lost ${line}`);
