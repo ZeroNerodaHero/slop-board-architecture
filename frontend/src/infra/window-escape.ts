@@ -43,6 +43,7 @@ export function installOneEscape(): void {
       if (!e.repeat) {
         window.removeEventListener('keydown', closesOneOfMany);
         window.addEventListener('keydown', closesOneOfMany);
+        setTimeout(() => window.removeEventListener('keydown', closesOneOfMany));
         return;
       }
       e.preventDefault();
