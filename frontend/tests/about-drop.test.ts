@@ -75,3 +75,12 @@ test('lines dropped from windows come in with plain line breaks', () => {
   engine.splits = false;
   assert.equal(text(), 'moss elk\n\nox');
 });
+
+test('lines dropped behind a bold word keep the space that follows it', () => {
+  engine.splits = true;
+  open('we **love** summer');
+  pick([0, 7]);
+  assert.equal(drop('a\nb'), false);
+  engine.splits = false;
+  assert.equal(text(), 'we **lovea**\n\nb summer');
+});
