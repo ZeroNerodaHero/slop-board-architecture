@@ -51,6 +51,7 @@ interface Fiber {
   type: unknown
 }
 let nodes: Node[] = []
+let scrolled = false
 const yes: Record<string, () => void> = {}
 const no: Record<string, () => void> = {}
 const picks: Record<string, (file: File) => void> = {}
@@ -93,7 +94,7 @@ Object.assign(document, {
           setImmediate(() => flushSync(() => propsOf(node)?.onClose?.({ target: node, currentTarget: node, stopPropagation: () => undefined })))
         }
       })
-    Object.assign(node, { closest: () => null })
+    Object.assign(node, { closest: () => null, parentElement: { getBoundingClientRect: () => ({ top: scrolled ? 100 : 0, bottom: 600 }) } })
     nodes.push(node)
     return node
   }
@@ -257,6 +258,7 @@ const move = async (to: string) => {
 
 beforeEach(() => {
   nodes = []
+  scrolled = false
   said.length = 0
   seers.length = 0
   puts.length = 0
@@ -725,6 +727,17 @@ const WORKS: [string, RegExp, () => Promise<void>][] = [
 ]
 
 for (const [i, [words, ask, work]] of WORKS.entries()) {
+  test(`manage ${i}, an error with the line out of sight comes as a notice, and the line stands`, async () => {
+    slow = ask
+    await work()
+    scrolled = true
+    await fails()
+    assert.deepEqual([inManage(), stage.shown], ['broke', ['group-manage-notice: broke']])
+    scrolled = false
+    await press('manage-tab-about')
+    assert.deepEqual([inManage(), stage.shown], ['', []])
+  })
+
   test(`manage ${i}, "${words}" is said on the page once the window is gone, also over a new one`, async () => {
     for (const again of [false, true]) {
       slow = ask
@@ -2506,6 +2519,20 @@ for (const [what, open, id, path, , [first, second]] of PRESSED)
       if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [named]])
       else assert.equal(inWindow(), `${named} not saved: not allowed`)
     })
+    if (!closes)
+      test(`${what}: the last press refused is told by the same name in a notice when the line is out of sight`, async () => {
+        await open()
+        type(id, words[0]!)
+        slow = path
+        await submit(id)
+        type(id, words[1]!)
+        await submit(id)
+        scrolled = true
+        lost = [path, () => says(403, { error: 'not allowed' })]
+        whats.length = 0
+        await ends()
+        assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, `${named} not saved: not allowed`])
+      })
   }
 
 for (const [what, open, path, cooldown] of [

@@ -2571,7 +2571,7 @@
       "date": "2026-10-27",
       "how": [
         "Up to 200 characters.",
-        "What you type while it is being saved stays in the field. If your last save is not stored, a notice names it, also after you closed settings.",
+        "What you type while it is being saved stays in the field. If your last save is not stored, you are told so, also after you scrolled down or closed settings.",
         "Owners and roles with the about power can change it."
       ],
       "also": [
