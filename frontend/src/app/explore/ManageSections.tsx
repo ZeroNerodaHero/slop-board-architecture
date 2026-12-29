@@ -974,7 +974,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.banMember(server, member.name, ''), 'banned')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.banMember(server, member.name, '', true), 'banned')}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -1258,7 +1258,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
         setBanning(who);
         try {
           if (!same()) return;
-          await api.banMember(server, who, why);
+          await api.banMember(server, who, why, true);
           if (nameNow.current === name) {
             list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
             setName('');
@@ -1626,8 +1626,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
 
   async function send(asked: ChannelDraft, stay: boolean, waited: boolean) {
     const live = roomNow(room);
-    const held = openNow.current;
-    const wanted = held && sameOpening(held, asked) ? held : (wantedOf.current.get(asked.opening) ?? asked);
+    const wanted = wantedOf.current.get(asked.opening) ?? asked;
     const item = channelOf(live.channels, wanted);
     if (!item) return;
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
@@ -1681,7 +1680,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
           await orTried(api.setChannelCooldown(server, open.from, open.cooldown), (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] }));
         if (!same()) return;
         inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
-        if (clean !== open.from) await editChannel(server, open.from, { name: clean });
+        if (clean !== open.from) await editChannel(server, open.from, { name: clean }, true);
         last.current = { draft: open, saved: true };
         if (!stay) close();
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
@@ -2080,7 +2079,7 @@ function freshRoleName(roles: GroupRole[]): string {
 }
 
 function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLElement | null }) {
-  const [draft, openNow, setDraft] = useBox<RoleDraft | null>(null);
+  const [draft, , setDraft] = useBox<RoleDraft | null>(null);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const owner = useKeptField({
     what: 'owner role',
@@ -2103,6 +2102,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   const openRole = draft === null ? undefined : room.roles.find((role) => role.id === draft.id);
   const open = openRole ? draft : null;
   const last = useRef<{ id: string; owed: string; saved: boolean } | null>(null);
+  const wantedOf = useRef(new Map<number, RoleDraft>());
   const editing = open !== null || ownerOpen;
   const was = useRef(editing);
   const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
@@ -2172,12 +2172,13 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
   function persistRole(stay: boolean) {
     if (!open || !shown?.name.trim()) return;
     const same = sameAccount();
+    wantedOf.current.set(open.opening, open);
     void inTurn(turnKey(server, `role ${open.id}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
   }
 
   async function send(asked: RoleDraft, stay: boolean, waited: boolean) {
     const live = roomNow(room);
-    const open = openNow.current && sameOpening(openNow.current, asked) ? openNow.current : asked;
+    const open = wantedOf.current.get(asked.opening) ?? asked;
     const openRole = live.roles.find((role) => role.id === open.id);
     if (!openRole) return;
     const owed = roleOwed(open.edits, openRole);
@@ -2191,12 +2192,15 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
       if (before?.id === open.id && before.owed === words) return before.saved && !stay ? close() : undefined;
       if (sent.get('name') === '') return;
     }
-    const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) =>
-      setDraft((now) => {
-        if (!now || !sameOpening(now, open)) return now;
+    const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) => {
+      const edited = (now: RoleDraft): RoleDraft => {
         const edits = roleEdits(now.edits).map(([field, one]) => [field, sent.has(field) ? edit(field, one) : one] as const);
         return { ...now, edits: Object.fromEntries(edits.filter(([, one]) => one !== null)) };
-      });
+      };
+      const kept = wantedOf.current.get(open.opening);
+      if (kept) wantedOf.current.set(open.opening, edited(kept));
+      setDraft((now) => (now && sameOpening(now, open) ? edited(now) : now));
+    };
     last.current = { id: open.id, owed: words, saved: false };
     inOpen((field, now) => ({ ...now, tried: [...now.tried, sent.get(field)!] }));
     await run(async () => {

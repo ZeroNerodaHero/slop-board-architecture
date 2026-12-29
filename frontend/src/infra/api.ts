@@ -999,8 +999,8 @@ export const api = {
   joinVoice: (server: string, channel: string, tab: string, rejoin = false) =>
     request<VoiceGrant>('POST', `/api/groups/${encodeURIComponent(server)}/voice/${encodeURIComponent(channel)}/join`, { tab, rejoin }, { report: false }),
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
-  editChannel: (server: string, channel: string, edit: { name?: string; about?: string }) =>
-    savedInTime<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
+  editChannel: (server: string, channel: string, edit: { name?: string; about?: string }, givesUp = false) =>
+    (givesUp ? savedInTime : request)<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
   setChannelCooldown: (server: string, channel: string, seconds: number) =>
@@ -1081,7 +1081,8 @@ export const api = {
   voiceMute: (group: string, name: string, muted: boolean) =>
     request<{ muted: boolean }>('POST', `/api/groups/${encodeURIComponent(group)}/voice-mute`, { name, muted }),
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
-  banMember: (group: string, name: string, reason: string) => savedInTime<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
+  banMember: (group: string, name: string, reason: string, givesUp = false) =>
+    (givesUp ? savedInTime : request)<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
   saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>

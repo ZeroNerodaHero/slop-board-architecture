@@ -358,10 +358,10 @@ export async function setChannelOrder(server: string, order: string[]): Promise<
 
 const edits = new Set<GroupChange[]>();
 
-export async function editChannel(server: string, from: string, edit: { name?: string; about?: string }): Promise<void> {
+export async function editChannel(server: string, from: string, edit: { name?: string; about?: string }, givesUp = false): Promise<void> {
   const heard: GroupChange[] = [];
   edits.add(heard);
-  const done = await api.editChannel(server, from, edit).finally(() => edits.delete(heard));
+  const done = await api.editChannel(server, from, edit, givesUp).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
