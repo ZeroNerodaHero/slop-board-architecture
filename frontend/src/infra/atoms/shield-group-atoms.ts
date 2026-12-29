@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 
-import { type GroupRoom, type GroupShield, messageOf } from '@/infra/api';
+import { type GroupRoom, type GroupShield, inTime, messageOf } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatRoom, type SealedPage, type SealHooks, serverChat } from '@/infra/atoms/chat-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
@@ -336,7 +336,7 @@ export function makePrivate(group: string, keepers: string[]): Promise<string | 
   return groupCrypto()
     .then((m) => m.flip(group, keepers))
     .then(async (error) => {
-      if (!error) await reloadRoom();
+      if (!error) await inTime(reloadRoom).catch(() => undefined);
       return error;
     })
     .catch((err: unknown) => messageOf(err));

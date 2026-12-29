@@ -26,9 +26,9 @@ const MOSS = {
   '/api/groups/moss/channels': [409, { error: 'name taken' }]
 };
 
-function site() {
+function site(crowd) {
   const sockets = new Set();
-  const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null };
+  const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null, loses: null, asked: [], reads: 0 };
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, renamed_at: YEARS_AGO, badge_changed_at: YEARS_AGO };
   group.channels = [
     { name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: true, about: '', cooldown: 0, hidden: false },
@@ -103,6 +103,73 @@ function site() {
   at.sockets = sockets;
   at.moss = {};
   at.room = room;
+  const lists = { bans: [{ name: 'moss', avatar: null, reason: '', banned_at: 1, by: 'ann' }], timeouts: [{ name: 'pal2', avatar: null, until: now() + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], words: [{ word: 'weeds', normalized: 'weeds' }], emotes: [{ id: 'e1', name: 'wave', by: 'ann' }], asks: [{ name: 'fo4', avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true }], invites: [{ code: 'abc', url: '/join/abc', max_uses: null, uses: 0, auto_approve: false, expires_at: null, revoked: false, created_at: 1, created_by: 'ann' }] };
+  at.lists = lists;
+  const page = (items) => ({ items, next_cursor: null, total: items.length });
+  if (crowd) {
+    const held = ({ id, name, color }) => ({ id, name, color });
+    const person = (name, more) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: [], timeout: null, ...more });
+    room.roster.push(person('pal1', { roles: [held(room.roles[0])] }), person('pal2', { timeout: lists.timeouts[0].until }), person('fo3', { owner: true }));
+    Object.assign(room, { members: 4, holders: { r1: ['pal1'] }, member_order: 'name', adult: false, adult_locked: false, ...(crowd === 'private' && { public: false, shield: { id: 's1', epoch: 1, rotate_since: null, keeper: true, keepers: [], pending_count: 0 } }) });
+    Object.assign(answers, { '/api/groups/garden/bans': page(lists.bans), '/api/groups/garden/timeouts': page(lists.timeouts), '/api/groups/garden/automod/words': page(lists.words), '/api/groups/garden/emotes': { emotes: lists.emotes, max: 50, manage: true }, '/api/groups/garden/join-requests': lists.asks, '/api/groups/garden/invites': lists.invites });
+  }
+  const without = (list, is) => list.splice(0, list.length, ...list.filter((one) => !is(one)));
+  const goes = (who) => {
+    without(room.roster, ({ name }) => name === who);
+    room.holders.r1 = room.holders.r1.filter((name) => name !== who);
+  };
+  const DOES = [
+    [/^PUT access$/, (_, body) => Object.assign(room, body)],
+    [/^PUT adult$/, (_, body) => Object.assign(room, body)],
+    [/^DELETE adult\/lock$/, () => Object.assign(room, { adult_locked: false })],
+    [/^PUT order$/, (_, { order }) => (room.member_order = order)],
+    [/^POST channels$/, (_, { name, kind }) => room.channels.push({ name, kind, uid: `u-${name}`, about: '', home: false, can_delete: true, can_edit: true, made_by: 'ann', cooldown: 0 })],
+    [/^PUT channels$/, (_, { order }) => room.channels.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))],
+    [/^DELETE channels\/(\w+)$/, (who) => without(room.channels, ({ name }) => name === who)],
+    [/^POST roles$/, (_, body) => room.roles.push({ ...body, id: `r-${body.name.replace(' ', '')}`, position: 9 })],
+    [/^DELETE roles\/(\w+)$/, (who) => without(room.roles, ({ id }) => id === who)],
+    [/^POST roles\/r2\/members$/, (_, { name }) => {
+      room.holders.r2 = [name];
+      room.roster.find((one) => one.name === name).roles.push({ id: 'r2', name: 'keepers', color: '#58a6ff' });
+    }],
+    [/^DELETE roles\/r1\/members\/(\w+)$/, (who) => {
+      room.holders.r1 = [];
+      room.roster.find(({ name }) => name === who).roles = [];
+    }],
+    [/^POST timeout$/, (_, { name, seconds }) => {
+      without(lists.timeouts, (one) => one.name === name);
+      lists.timeouts.unshift({ name, avatar: null, until: now() + seconds, reason: '', by: 'ann', member: true, created_at: now() });
+      room.roster.find((one) => one.name === name).timeout = now() + seconds;
+    }],
+    [/^DELETE timeout\/(\w+)$/, (who) => {
+      without(lists.timeouts, ({ name }) => name === who);
+      room.roster.find(({ name }) => name === who).timeout = null;
+    }],
+    [/^POST kick$/, (_, { name }) => goes(name)],
+    [/^POST ban$/, (_, { name, reason }) => {
+      goes(name);
+      lists.bans.unshift({ name, avatar: null, reason, banned_at: now(), by: 'ann' });
+    }],
+    [/^DELETE bans\/(\w+)$/, (who) => without(lists.bans, ({ name }) => name === who)],
+    [/^POST transfer$/, (_, { name }) => {
+      room.owner = false;
+      room.roster[0].owner = false;
+      room.roster.find((one) => one.name === name).owner = true;
+    }],
+    [/^DELETE owners\/(\w+)$/, (who) => (room.roster.find(({ name }) => name === who).owner = false)],
+    [/^PATCH emotes\/e1$/, (_, { name }) => (lists.emotes[0].name = name)],
+    [/^DELETE emotes\/e1$/, () => lists.emotes.splice(0)],
+    [/^DELETE automod\/words\/weeds$/, () => lists.words.splice(0)],
+    [/^POST join-requests\/fo4\/approve$/, () => {
+      lists.asks.splice(0);
+      room.roster.push({ ...room.roster[1], name: 'fo4', roles: [] });
+    }],
+    [/^POST join-requests\/fo4\/deny$/, () => lists.asks.splice(0)],
+    [/^POST invites$/, (_, body) => lists.invites.unshift({ ...lists.invites[0], auto_approve: body.auto_approve, created_at: Date.now(), expires_at: Date.now() + body.expires_in_secs * 1000, code: 'new', url: '/join/new' })],
+    [/^DELETE invites\/abc$/, () => (lists.invites[0].revoked = true)],
+    [/^PUT keepers$/, (_, { names }) => (room.shield.keepers = names)],
+    [/^DELETE $/, () => (at.deleted = true)]
+  ];
   at.respond = async (method, path, body) => {
     if (path === '/api/logout') answers['/api/me'] = { name: null };
     if (path === '/api/login') answers['/api/me'] = { ...me, id: '00000000-0000-0000-0000-000000000002', name: body.name };
@@ -111,6 +178,21 @@ function site() {
     if (method !== 'GET' && path in MOSS) {
       await new Promise((go) => (at.moss[path] = go));
       return MOSS[path];
+    }
+    if (crowd && method === 'GET' && path.startsWith('/api/groups/garden')) {
+      at.reads += 1;
+      if (at.readsFail) return [500, { error: 'server trouble' }];
+      const who = /\/members\/(\w+)$/.exec(path)?.[1];
+      const member = room.roster.find(({ name }) => name === who);
+      if (who) return member ? [200, member] : [404, { error: 'they are not in the group' }];
+      if (at.deleted) return [404, { error: 'no such group' }];
+    }
+    const asks = `${method} ${path.replace(/^\/api\/groups\/garden\/?/, '')}`;
+    const does = at.loses && DOES.find(([ask]) => ask.test(asks));
+    if (does) {
+      at.asked.push(asks);
+      if (at.loses === 'answer') does[1](does[0].exec(asks)[1], body);
+      return new Promise(() => undefined);
     }
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return path in answers ? [200, answers[path]] : [404, null];
@@ -138,8 +220,9 @@ function site() {
   return at;
 }
 
-async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [] } = {}) {
-  const at = site();
+async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set } = {}) {
+  const at = site(crowd);
+  set?.(at);
   at.room.roster.push(...members);
   if (members.length) at.room.member_order = 'name';
   const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width, height } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
@@ -147,6 +230,11 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
+  if (waits)
+    await context.addInitScript((ms) => {
+      const limit = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (asked) => limit(asked === 20000 ? ms : asked);
+    }, waits);
   if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', String(size)), text);
   await context.routeWebSocket(/.*/, (socket) => {
     at.sockets.add(socket);
@@ -1084,6 +1172,199 @@ const pressed = ([what, tab, presses, end]) => async (it, phone) => {
   await sees(it, phone ? '' : why, [], 'after ok');
   same(await toldSince(it), [], 'what is told after ok');
 };
+const menu = (label, pick) => async (it) => {
+  await it.press(`button[aria-label="${label}"]`);
+  await it.page.locator(`[role=menuitem][data-pick="${pick}"]`).press('Enter');
+};
+const on = (selector) => (it) => it.press(selector);
+const steps = (...selectors) => async (it) => {
+  for (const selector of selectors) await it.press(selector);
+};
+const ASKS = {
+  'server privacy': { tab: 'about', go: on('#room-private'), says: 'not saved', stored: ({ room }) => room.public === false },
+  'nsfw switch': { tab: 'about', go: on('#group-adult'), says: 'not saved', stored: ({ room }) => room.adult === true, shows: '#group-adult[aria-checked=true], #group-adult:checked' },
+  'lift the nsfw lock': { tab: 'about', set: ({ room }) => Object.assign(room, { admin: true, adult_locked: true }), go: on('#group-adult-unlock'), says: 'not saved', stored: ({ room }) => !room.adult_locked, hides: '#group-adult-unlock' },
+  'sort members': { tab: 'members', go: on('#member-order-newest'), says: 'not saved', stored: ({ room }) => room.member_order === 'newest', shows: '#member-order-newest[aria-checked=true]' },
+  'add a channel': { tab: 'channels', go: on('#manage-channel-add'), busy: true, says: 'not added', stored: ({ room }) => room.channels.length === 3, shows: '#channel-form' },
+  'add a voice channel': { tab: 'channels', go: on('#manage-voice-add'), busy: true, says: 'not added', stored: ({ room }) => room.channels.length === 3, shows: '#channel-form' },
+  'move a channel': {
+    tab: 'channels',
+    go: async (it) => {
+      await it.page.locator('#channel-drag-music').focus();
+      await it.keys('Space', 'ArrowUp', 'Space');
+    },
+    busy: true,
+    says: 'not saved',
+    stored: ({ room }) => room.channels[0].name === 'music',
+    shows: '#manage-channels li:first-child[data-channel=music], [data-channel=music]:first-child'
+  },
+  'delete a channel': { tab: 'channels', go: steps('#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes'), says: 'not deleted', stored: ({ room }) => room.channels.length === 1, hides: '[data-channel=music]' },
+  'add a role': { tab: 'roles', go: on('#role-add'), busy: true, says: 'not added', stored: ({ room }) => room.roles.length === 3, shows: '#role-form' },
+  'delete a role': { tab: 'roles', go: steps('#role-row-r1', '#role-delete'), busy: true, says: 'not deleted', stored: ({ room }) => room.roles.length === 1, hides: '#role-form' },
+  'give a role': { tab: 'members', go: menu('give pal1 a role', 'r2'), says: 'not saved', stored: ({ room }) => room.holders.r2?.includes('pal1') === true, shows: '[data-member=pal1] [data-held=keepers]' },
+  'take a role': { tab: 'members', go: on('[aria-label="take helpers from pal1"]'), says: 'not saved', stored: ({ room }) => room.holders.r1.length === 0, hides: '[data-member=pal1] [data-held=helpers]' },
+  'time a member out': { tab: 'members', go: menu('time pal1 out', '600'), says: 'not saved', stored: ({ lists }) => lists.timeouts[0].name === 'pal1', shows: '#timeout-lift-pal1' },
+  'lift a timeout in members': { tab: 'members', go: on('#timeout-lift-pal2'), says: 'not lifted', stored: ({ lists }) => lists.timeouts.length === 0, hides: '#timeout-lift-pal2' },
+  kick: { tab: 'members', go: on('[aria-label="kick pal1"]'), says: 'not kicked', stored: ({ room }) => room.roster.length === 3, hides: '[data-member=pal1]' },
+  'ban a member': { tab: 'members', go: on('[aria-label="ban pal1"]'), says: 'not banned', stored: ({ lists }) => lists.bans[0]?.name === 'pal1', hides: '[data-member=pal1]' },
+  'transfer the group': { tab: 'members', go: steps('#transfer-owner-pal1', '#transfer-owner-pal1-confirm-yes'), says: 'not transferred', stored: ({ room }) => !room.owner, hides: '#transfer-owner-pal1' },
+  'remove an owner': { tab: 'members', go: on('[aria-label="remove fo3 as owner"]'), says: 'not saved', stored: ({ room }) => !room.roster.find(({ name }) => name === 'fo3').owner, hides: '[aria-label="remove fo3 as owner"]' },
+  'lift a timeout': { tab: 'timeouts', go: on('#timeouts-lift-pal2'), says: 'not lifted', stored: ({ lists }) => lists.timeouts.length === 0, hides: '#timeouts-lift-pal2' },
+  'extend a timeout': { tab: 'timeouts', go: menu('extend pal2', '3600'), says: 'not extended', stored: ({ lists }) => lists.timeouts[0]?.until > Date.now() / 1000 + 5000 },
+  'ban a name': {
+    tab: 'bans',
+    go: async (it) => {
+      await it.write('ban-name', 'pal1');
+      await it.keys('Enter');
+    },
+    busy: true,
+    says: 'not banned',
+    stored: ({ lists }) => lists.bans[0]?.name === 'pal1',
+    shows: '#bans-unban-pal1'
+  },
+  unban: { tab: 'bans', go: steps('#bans-unban-moss', '#unban-confirm-yes'), busy: true, says: 'not unbanned', stored: ({ lists }) => lists.bans.length === 0, hides: '#bans-unban-moss' },
+  'approve an ask': { tab: 'bans', go: on('#request-approve-fo4'), busy: true, says: 'not approved', stored: ({ lists, room }) => lists.asks.length === 0 && room.roster.length === 5, hides: '#request-approve-fo4' },
+  'deny an ask': { tab: 'bans', go: on('#request-deny-fo4'), busy: true, says: 'not denied', stored: ({ lists }) => lists.asks.length === 0, hides: '#request-deny-fo4' },
+  'rename an emote': {
+    tab: 'emotes',
+    go: async (it) => {
+      await it.press('[data-emote-id=e1]');
+      await it.press('#emote-view-rename');
+      await it.write('emote-rename-e1', 'hello');
+      await it.press('#emote-rename-save');
+    },
+    again: async (it) => {
+      await it.press('#emote-view-rename');
+      await it.write('emote-rename-e1', 'hello');
+      await it.press('#emote-rename-save');
+    },
+    says: 'not saved',
+    stored: ({ lists }) => lists.emotes[0].name === 'hello',
+    shows: '[data-emote=hello]'
+  },
+  'delete an emote': { tab: 'emotes', go: steps('[data-emote-id=e1]', '#emote-view-delete', '#emote-delete-confirm-yes'), says: 'not deleted', stored: ({ lists }) => lists.emotes.length === 0, hides: '[data-emote-id=e1]' },
+  'remove a filter word': { tab: 'automod', go: steps('#automod-remove-weeds', '#automod-remove-confirm-yes'), busy: true, says: 'not removed', stored: ({ lists }) => lists.words.length === 0, hides: '#automod-remove-weeds' },
+  'new invite': { crowd: 'private', tab: 'invites', go: on('#invite-create'), says: 'not made', stored: ({ lists }) => lists.invites.length === 2, shows: '[data-invite=new]' },
+  'revoke an invite': { crowd: 'private', tab: 'invites', go: on('#invite-revoke-abc'), says: 'not revoked', stored: ({ lists }) => lists.invites[0].revoked, hides: '[data-invite=abc]' },
+  'delete the group': {
+    tab: 'about',
+    go: async (it) => {
+      if (!(await it.page.locator('#room-delete-ask').isVisible())) await it.press('#group-manage-back');
+      await it.press('#room-delete-ask');
+      await it.press('#room-delete-input');
+      await it.page.keyboard.type((await it.page.locator('#room-delete-phrase').innerText()).trim());
+      await it.press('#room-delete-yes');
+    },
+    busy: true,
+    says: 'not deleted',
+    stored: ({ deleted }) => deleted === true,
+    hides: '#group-manage'
+  }
+};
+const GIVEN_UP_MS = 3500;
+const PATIENT_MS = 8000;
+const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
+const within = async (read, want, what, ms = PATIENT_MS) => {
+  const end = Date.now() + ms;
+  let now = await read();
+  while (now !== want && Date.now() < end) {
+    await wait(50);
+    now = await read();
+  }
+  same(now, want, what);
+};
+const presses = async (it, { tab, go }, loses) => {
+  await it.page.locator('#group-manage').waitFor();
+  if (await it.page.locator(`#manage-tab-${tab}`).isVisible()) await it.press(`#manage-tab-${tab}`);
+  it.at.loses = loses;
+  await go(it);
+  await within(async () => it.at.asked.length, 1, 'what was sent');
+  it.at.reads = 0;
+};
+const quietNow = async (it) => {
+  await wait(400);
+  const { reads } = it.at;
+  if (reads > 4) throw new Error(`${reads} reads after one press`);
+  await wait(1200);
+  same(it.at.reads, reads, 'reads after it was told');
+};
+const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
+  const size = { crowd: one.crowd ?? 'public', waits: GIVEN_UP_MS, set: one.set };
+  return [
+    [`${what}: no answer and not done: told once, a second press meanwhile is not sent`, size, async (it) => {
+      await presses(it, one, 'request');
+      if (!one.busy) {
+        await wait(NEXT_TAP_MS);
+        await (one.again ?? one.go)(it);
+      }
+      await within(() => tells(it), `${one.says} no answer`, 'what is told');
+      same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
+      await quietNow(it);
+    }],
+    [`${what}: no answer and done: it is shown and nothing is told`, size, async (it) => {
+      await presses(it, one, 'answer');
+      if (one.shows) await it.page.locator(one.shows).first().waitFor({ timeout: PATIENT_MS });
+      if (one.hides) await it.page.locator(one.hides).first().waitFor({ state: 'hidden', timeout: PATIENT_MS });
+      await wait(GIVEN_UP_MS);
+      same([await tells(it), it.at.asked.length, one.stored(it.at)], ['', 1, true], 'what is told, sent and stored');
+      await quietNow(it);
+      same(await tells(it), '', 'what is told later');
+    }]
+  ];
+});
+const KICK = ASKS.kick;
+ENDLESS.push(
+  ['nsfw switch: no answer and told after 20 seconds', { crowd: 'public' }, async (it) => {
+    await presses(it, ASKS['nsfw switch'], 'request');
+    await wait(18500);
+    same(await tells(it), '', 'what is told after 18.5 seconds');
+    await within(() => tells(it), 'not saved no answer', 'what is told after 20 seconds');
+  }],
+  ['kick: no answer and the group cannot be read: told as not known', { crowd: 'public', waits: GIVEN_UP_MS }, async (it, phone) => {
+    await presses(it, KICK, 'answer');
+    it.at.readsFail = true;
+    await within(() => tells(it), phone ? 'not kicked no answer' : 'no answer', 'what is told');
+  }],
+  ...[['request', 'told by name', 'not kicked no answer'], ['answer', 'nothing is told', '']].map(([loses, how, words]) => [
+    `kick: no answer and settings closed, ${loses === 'answer' ? 'done' : 'not done'}: ${how}`,
+    { crowd: 'public', waits: GIVEN_UP_MS },
+    async (it) => {
+      await presses(it, KICK, loses);
+      await it.press('#group-manage-close');
+      await it.gone('group-manage');
+      if (!words) await wait(GIVEN_UP_MS + 1000);
+      await within(() => tells(it), words, 'what is told');
+    }
+  ])
+);
+const KICKED_FOR = { crowd: 'public', waits: 12000 };
+const kickedThenLeft = async (it, loses, to) => {
+  await it.fromList();
+  await presses(it, KICK, loses);
+  await it.leaves();
+  await it.goes(to);
+  same(await it.said(), '', 'what is told before the wait is over');
+};
+ENDLESS.push(
+  ...LEFT_FOR.map((to) => [`kick: no answer and not done, the group was left for ${to}: told once, with the name of the group`, KICKED_FOR, async (it) => {
+    await kickedThenLeft(it, 'request', to);
+    const path = it.path();
+    await within(() => tells(it), 'garden · pal1 not kicked no answer', 'what is told', 14000);
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+    await closes(it, 'ok', path);
+  }]),
+  ['kick: no answer and done, the group was left for home: nothing is told', KICKED_FOR, async (it) => {
+    await kickedThenLeft(it, 'answer', 'home');
+    await wait(13000);
+    same([await it.said(), await it.notices(), KICK.stored(it.at)], ['', 0, true], 'what is told and stored');
+  }],
+  ['kick: no answer and somebody else is logged in: nothing is told', KICKED_FOR, async (it) => {
+    await kickedThenLeft(it, 'request', 'home');
+    await it.becomes('pal1');
+    await wait(13000);
+    same([await it.said(), await it.notices()], ['', 0], 'what is told');
+  }]
+);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
@@ -1133,7 +1414,8 @@ for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel
       const jobs = Object.entries(CASES)
         .filter(([name]) => ONLY.test(name))
         .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
-        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run, phone = false]) => [name, phone, run, size]));
+        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run, phone = false]) => [name, phone, run, size]))
+        .concat(ENDLESS.filter(([name]) => ONLY.test(name)).flatMap(([name, size, run]) => [true, false].map((phone) => [name, phone, run, size])));
       if (!jobs.length) failed += 1;
       await Promise.all(
         Array.from({ length: LANES }, async () => {

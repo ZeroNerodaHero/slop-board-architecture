@@ -1,7 +1,8 @@
-import { api, ApiError, messageOf } from '@/infra/api';
+import { api, ApiError, inTime, messageOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { mayRecover, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, type ChatReply, serverChat } from '@/infra/atoms/chat-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { shieldPreviewsAtom } from '@/infra/atoms/settings-atoms';
 import { shieldCacheKey, shieldSigner } from '@/infra/atoms/shield-atoms';
@@ -579,7 +580,7 @@ async function wrapPending(group: string): Promise<void> {
 }
 
 async function keyOfName(name: string): Promise<PublicKey | null> {
-  const wire = await api.shieldKeysOf(name).catch(() => null);
+  const wire = await inTime(() => api.shieldKeysOf(name)).catch(() => null);
   const key = wire ? fromWire(wire) : null;
   return key && wire && key.userId === wire.user_id ? key : null;
 }
@@ -594,7 +595,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
   const stopped = () => (same() ? LOCKED : null);
   const shieldId = crypto.randomUUID();
   const keyed = new Map<string, PublicKey>();
-  for (const key of (await bookOf(group).catch(() => new Map<string, PublicKey>())).values()) keyed.set(key.userId, key);
+  for (const key of (await inTime(() => bookOf(group)).catch(() => new Map<string, PublicKey>())).values()) keyed.set(key.userId, key);
   keyed.set(signer.userId, selfKey(signer));
   for (let tries = 0; tries < TRIES; tries++) {
     let asked = false;
@@ -605,7 +606,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
         for (const key of keyed.values()) wraps.push(wrapWire(await wrapTo(signer, key, shieldId, 1, K)));
         if (!still()) return false;
         asked = true;
-        await groupApi.flip(group, { shield_id: shieldId, epoch: epochWire(epoch), wraps, keepers: keepers.slice(0, 10) });
+        await presses.makePrivate(group, { shield_id: shieldId, epoch: epochWire(epoch), wraps, keepers: keepers.slice(0, 10) });
         await keepKey(cache, shieldId, 1, K, kept).catch(() => undefined);
         return true;
       });
@@ -631,7 +632,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
 
 export async function approve(group: string, name: string, kid: string | null): Promise<string | null> {
   if (!kid) {
-    await groupApi.approve(group, name, []);
+    await presses.approve(group, name, []);
     return null;
   }
   const same = sameAccount();
@@ -643,7 +644,7 @@ export async function approve(group: string, name: string, kid: string | null): 
   if (!held) return 'awaiting keys';
   const K = Uint8Array.from(held);
   return holding(K, async () => {
-    const wire = await api.shieldKeysOf(name);
+    const wire = await inTime(() => api.shieldKeysOf(name));
     if (!still()) return same() ? LOCKED : null;
     const key = fromWire(wire);
     if (!key || wire.kid !== kid || key.userId !== wire.user_id) return "their keys don't check out";
@@ -652,7 +653,7 @@ export async function approve(group: string, name: string, kid: string | null): 
       return null;
     });
     if (!wrap || !still()) return same() ? LOCKED : null;
-    await groupApi.approve(group, name, [wrapWire(wrap)]);
+    await presses.approve(group, name, [wrapWire(wrap)]);
     return null;
   });
 }

@@ -29,6 +29,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
+import { Overtaken } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
   type ChannelRename,
@@ -332,17 +333,17 @@ export async function setPinned(server: string, channel: string, id: string, on:
   }
 }
 
-export async function setChannelOrder(server: string, order: string[]): Promise<void> {
+export async function setChannelOrder(server: string, order: string[], sent: (send: () => Promise<object>) => Promise<unknown> = (send) => send()): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   const mine = attempt;
   const was = room.channels ?? [];
   store.set(roomAtom, { ...room, channels: sortChannels(was, order) });
   try {
-    await api.setChannelOrder(server, order);
+    await sent(() => api.setChannelOrder(server, order));
   } catch (err) {
     const current = store.get(roomAtom);
-    if (mine === attempt && current) {
+    if (mine === attempt && current && !(err instanceof Overtaken)) {
       store.set(roomAtom, {
         ...current,
         channels: sortChannels(

@@ -5125,7 +5125,7 @@
       "how": [
         "You can search the list.",
         "A timeout can be made longer or lifted.",
-        "A ban can be lifted. If a change fails after you closed the window, the group's page says so.",
+        "A ban can be lifted. If a change fails, you are told, also after you closed the window or left the group. After 20 seconds without an answer the page checks if it was made.",
         "Only people allowed to moderate the group see it."
       ],
       "also": [

@@ -102,3 +102,7 @@ test('an error of the line stays the notice of a narrow window when another refu
 test('the notice of a press says what was not done and why, and nothing without one', () => {
   assert.deepEqual([errorText(BROKE), errorText(null)], ['not kicked: broke', ''])
 })
+
+test('a press that says itself what was not done is not named twice', () => {
+  assert.equal(errorText({ what: 'not saved', why: 'not lifted: no answer' }), 'not lifted: no answer')
+})

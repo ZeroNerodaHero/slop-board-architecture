@@ -2,9 +2,10 @@ import { RiErrorWarningLine, RiUserAddLine } from '@remixicon/react';
 import { type MouseEvent, useState } from 'react';
 
 import { EmptyNote } from '@/app/explore/ModLists';
+import { presses } from '@/infra/atoms/group-presses';
 import { approveJoin } from '@/infra/atoms/shield-group-atoms';
 import { rowPressedTwice } from '@/infra/double-press';
-import { groupApi, type JoinRequest } from '@/infra/shield/group-api';
+import type { JoinRequest } from '@/infra/shield/group-api';
 import { Button } from '@/shared-components/Button';
 import { Face } from '@/shared-components/Face';
 import { AltChip, IpBannedChip } from '@/shared-components/FlagChip';
@@ -81,7 +82,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
       } finally {
         setBusy(null);
       }
-    }, doing);
+    }, doing, ask.name);
   };
 
   return (
@@ -104,7 +105,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
                 onClick={(e) =>
                   handle(e, ask, 'approved', async () => {
                     if (!sealed) {
-                      await groupApi.approve(server, ask.name, []);
+                      await presses.approve(server, ask.name, []);
                       return;
                     }
                     const failed = await approveJoin(server, ask.name, ask.kid);
@@ -121,7 +122,7 @@ function AskRows({ server, sealed, list, drop, run }: { server: string; sealed: 
                 disabled={busy !== null}
                 onClick={(e) =>
                   handle(e, ask, 'denied', async () => {
-                    await groupApi.deny(server, ask.name);
+                    await presses.deny(server, ask.name);
                   })
                 }
               >

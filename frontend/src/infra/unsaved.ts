@@ -6,6 +6,12 @@ export interface Unsaved {
   whats: string[];
   whys: string[];
   alone: boolean;
+  undone?: Undone[];
+}
+
+export interface Undone {
+  doing: string;
+  what?: string;
 }
 
 export type Tell = (unsaved: Unsaved | null) => void;
@@ -46,8 +52,11 @@ const isOwed = ({ owed = true }: Part): boolean => owed;
 
 const together = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
 
-export const withMore = (now: Unsaved | null, next: Unsaved): Unsaved =>
-  now ? { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false } : next;
+export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
+  if (!now) return next;
+  const undone = [...(now.undone ?? []), ...(next.undone ?? [])];
+  return { whats: together(now.whats, next.whats), whys: together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }) };
+}
 
 export function namesOf(whats: string[]): string {
   const [first = '', second = ''] = whats;
@@ -58,6 +67,26 @@ export function namesOf(whats: string[]): string {
 }
 
 export const unsavedText = ({ whys }: Unsaved): string => (whys.length > 0 ? `not saved: ${whys.join(', ')}` : 'not saved');
+
+export const NAMES_THE_PRESS = /^not (\w+): /;
+
+export function undone(doing: string, what: string | undefined, err: unknown): Unsaved {
+  const why = messageOf(err);
+  const [says = '', own = doing] = NAMES_THE_PRESS.exec(why) ?? [];
+  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what }] };
+}
+
+export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; what?: string; lead?: string } {
+  const presses = unsaved.undone ?? [];
+  const words = (own: boolean) =>
+    together(
+      presses.map(({ doing, what }) => (own && what ? `${what} not ${doing}` : `not ${doing}`)),
+      []
+    );
+  if (presses.length === 0) return { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
+  if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };
+  return { text: `${words(false).join(' and ')}: ${unsaved.whys.join(', ')}`, ...(named && { lead: words(true).join(' and ') }) };
+}
 
 function pressOf(book: Book, press: number, by: number): Press {
   let sending: Part[] = [];

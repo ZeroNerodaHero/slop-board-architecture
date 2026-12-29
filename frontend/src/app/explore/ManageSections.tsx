@@ -57,7 +57,8 @@ import {
 import { AltChip } from '@/shared-components/FlagChip';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
-import { deleteChannel, loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, savedInRoom, setChannelOrder, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
+import { presses } from '@/infra/atoms/group-presses';
+import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -459,7 +460,7 @@ function PicturesSection({ server, room, run, draft, pictures }: ManageProps & {
   async function pick(file: File, kind: 'icon' | 'banner') {
     const jpeg = await cropPicture(file, kind === 'icon' ? GROUP_ICON : GROUP_BANNER);
     if (!jpeg) return;
-    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg, late());
+    await sendGroupPicture(kind === 'icon' ? iconUp : bannerUp, server, kind, jpeg, late('saved', kind === 'icon' ? 'picture' : 'banner'));
   }
 
   return (
@@ -785,7 +786,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
           isPublic={privacy.isPublic}
           disabled={privacy.disabled}
           ids={['room-public', 'room-private']}
-          onChange={(next) => void run(() => api.setGroupPublic(server, next))}
+          onChange={(next) => void run(() => presses.setPublic(server, next), 'saved', 'privacy')}
         />
       </div>
       <GroupShieldSection server={server} room={room} run={run} />
@@ -800,7 +801,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
             </span>
             <span className="flex items-center gap-3">
               {room.admin && room.adult_locked && (
-                <Button id="group-adult-unlock" size="sm" variant="secondary" onClick={() => void run(() => api.liftGroupAdultLock(server))}>
+                <Button id="group-adult-unlock" size="sm" variant="secondary" onClick={() => void run(() => presses.liftAdultLock(server), 'saved', 'nsfw lock')}>
                   lift lock
                 </Button>
               )}
@@ -811,7 +812,7 @@ function PrivacySection({ server, room, run }: ManageProps) {
                 on={NSFW_ON}
                 off={NSFW_OFF}
                 disabled={why !== null}
-                onChange={(next) => void run(() => api.setGroupAdult(server, next))}
+                onChange={(next) => void run(() => presses.setAdult(server, next), 'saved', 'nsfw')}
               />
             </span>
           </div>
@@ -902,7 +903,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
             label="sort members"
             options={ORDERS}
             value={order}
-            onChange={(next) => void run(() => api.setMemberOrder(server, next))}
+            onChange={(next) => void run(() => presses.setMemberOrder(server, next), 'saved', 'member order')}
             className="h-8 shrink-0 max-md:h-10 slim:grow"
           />
         )}
@@ -944,7 +945,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-timed-out
                             aria-label={`lift ${member.name}'s timeout`}
                             className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
-                            onClick={() => void run(() => api.liftTimeout(server, member.name))}
+                            onClick={() => void run(() => presses.liftTimeout(server, member.name), 'saved', `timeout of ${member.name}`)}
                           >
                             <RiTimerLine aria-hidden size={16} />
                           </button>
@@ -954,7 +955,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           <HoverMenu
                             label={`time ${member.name} out`}
                             items={TIMEOUTS}
-                            onPick={(seconds) => void run(() => api.timeoutMember(server, member.name, Number(seconds)))}
+                            onPick={(seconds) => void run(() => presses.timeout(server, member.name, Number(seconds)), 'saved', `timeout of ${member.name}`)}
                             className={MEMBER_ACT}
                           >
                             <RiTimerLine aria-hidden size={16} />
@@ -967,7 +968,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`kick ${member.name}`}
                           className={MEMBER_ACT}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.kickMember(server, member.name), 'kicked')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.kick(server, member.name), 'kicked', member.name)}
                         >
                           <RiLogoutBoxRLine aria-hidden size={16} />
                         </button>
@@ -979,7 +980,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`ban ${member.name}`}
                           className={cn(MEMBER_ACT, 'text-decrease hover:border-decrease hover:text-decrease')}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.banMember(server, member.name, '', true), 'banned')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.ban(server, member.name, ''), 'banned', member.name)}
                         >
                           <RiForbidLine aria-hidden size={16} />
                         </button>
@@ -991,7 +992,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`remove ${member.name} as owner`}
                           className={MEMBER_ACT}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.revokeOwner(server, member.name))}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.revokeOwner(server, member.name), 'saved', 'owners')}
                         >
                           <RiUserUnfollowLine aria-hidden size={16} />
                         </button>
@@ -1030,7 +1031,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-icon14
                             className="-mr-1 inline-flex h-4 w-4 slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-3 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                             aria-label={`take ${role.name} from ${member.name}`}
-                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => api.takeRole(server, role.id, member.name))}
+                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.holdRole(server, role.id, member.name, false), 'saved', `roles of ${member.name}`)}
                           >
                             <RiCloseLine aria-hidden size={12} />
                           </button>
@@ -1043,7 +1044,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                       <HoverMenu
                         label={`give ${member.name} a role`}
                         items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                        onPick={(id) => void run(() => api.giveRole(server, id, member.name))}
+                        onPick={(id) => void run(() => presses.holdRole(server, id, member.name, true), 'saved', `roles of ${member.name}`)}
                         className={cn(MEMBER_ACT, 'h-6 w-6 slim:after:-inset-y-[9px]')}
                       >
                         <RiAddLine aria-hidden size={14} />
@@ -1070,7 +1071,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
           onYes={() => {
             const name = handing;
             setHanding(null);
-            void run(() => api.transferOwnership(server, name), 'transferred');
+            void run(() => presses.transfer(server, name), 'transferred', 'group');
           }}
           onNo={() => setHanding(null)}
         />
@@ -1116,9 +1117,9 @@ function TimeoutsSection({ server, run }: ManageProps) {
   });
 
   async function lift(item: GroupTimeout) {
-    const toldLate = late('lifted');
+    const toldLate = late('lifted', `timeout of ${item.name}`);
     try {
-      await api.liftTimeout(server, item.name);
+      await presses.liftTimeout(server, item.name);
       list.put((rows) => rows.filter((t) => t.name !== item.name));
     } catch (err) {
       if (!toldLate(err)) setError(messageOf(err));
@@ -1126,8 +1127,8 @@ function TimeoutsSection({ server, run }: ManageProps) {
   }
 
   function extend(item: GroupTimeout, add: string) {
-    const toldLate = late('extended');
-    api.timeoutMember(server, item.name, extendedSeconds(item.until, add), item.reason).catch((err: unknown) => {
+    const toldLate = late('extended', `timeout of ${item.name}`);
+    presses.timeout(server, item.name, extendedSeconds(item.until, add), { reason: item.reason, was: item.until, add: Number(add) }).catch((err: unknown) => {
       if (!toldLate(err)) setError(messageOf(err));
     });
   }
@@ -1254,7 +1255,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   function ban() {
     if (!who || listed || asked.current === who) return;
     asked.current = who;
-    const toldLate = late('banned');
+    const toldLate = late('banned', who);
     const same = sameAccount();
     const why = reason.trim();
     void inTurn(
@@ -1263,7 +1264,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
         setBanning(who);
         try {
           if (!same()) return;
-          await api.banMember(server, who, why, true);
+          await presses.ban(server, who, why);
           if (nameNow.current === name) {
             list.put((rows) => withFirst(rows, { name: who, avatar: null, reason: why, banned_at: Math.floor(Date.now() / 1000), by: null }, banKey));
             setName('');
@@ -1281,10 +1282,10 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   }
 
   async function unban(item: GroupBan) {
-    const toldLate = late('unbanned');
+    const toldLate = late('unbanned', item.name);
     setBusy(true);
     try {
-      await api.unbanMember(server, item.name);
+      await presses.unban(server, item.name);
       list.put((rows) => rows.filter((b) => b.name !== item.name));
     } catch (err) {
       if (!toldLate(err)) setError(messageOf(err));
@@ -1624,13 +1625,13 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const textReorder = useReorder({
     keys: textNames,
     name: (name) => `#${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to)))),
+    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to))), 'saved', 'channel order'),
     lift: true
   });
   const voiceReorder = useReorder({
     keys: voiceNames,
     name: (name) => `voice channel ${name}`,
-    onMove: (name, to) => void run(() => setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to)))),
+    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to))), 'saved', 'channel order'),
     lift: true
   });
 
@@ -1653,11 +1654,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     setAdding(true);
     try {
       await run(async () => {
-        const made = await api.createChannel(server, freshChannelName(channels, kind), '', kind);
+        const made = await presses.createChannel(server, freshChannelName(channels, kind), kind);
         if (openNow.current !== draft) return;
         const was = { roles: [], cooldown: made.cooldown ?? 0 };
         setDraft({ opening: opened(), from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
-      }, 'added');
+      }, 'added', 'channel');
     } finally {
       setAdding(false);
     }
@@ -1787,9 +1788,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const here = samePage();
     const same = sameAccount();
     await run(async () => {
-      await deleteChannel(server, name, uid);
+      await presses.deleteChannel(server, name, uid);
       if (name === channel && same() && here()) navigate(groupPath(server));
-    }, 'deleted');
+    }, 'deleted', `channel ${name}`);
   }
 
   function row(name: string, reorder: ChannelReorder) {
@@ -2235,7 +2236,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
     setAdding(true);
     try {
       await run(async () => {
-        const made = await api.createRole(server, {
+        const made = await presses.createRole(server, {
           name: freshRoleName(room.roles),
           color: COLORS[0],
           perms: NO_PERMS,
@@ -2246,7 +2247,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
         drill('role-add');
         openOwner(false);
         setDraft({ opening: opened(), id: made.id, edits: {}, fresh: true });
-      }, 'added');
+      }, 'added', 'role');
     } finally {
       setAdding(false);
     }
@@ -2349,9 +2350,9 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
     setRemoving(true);
     try {
       await run(async () => {
-        await api.deleteRole(server, open.id);
+        await presses.deleteRole(server, open.id);
         setDraft((now) => (now?.id === open.id ? null : now));
-      }, 'deleted');
+      }, 'deleted', 'role');
     } finally {
       setRemoving(false);
     }

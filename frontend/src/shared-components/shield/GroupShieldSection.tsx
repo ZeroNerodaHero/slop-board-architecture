@@ -3,9 +3,9 @@ import { useAtomValue } from 'jotai';
 import { useRef, useState } from 'react';
 
 import { type GroupRoom, messageOf } from '@/infra/api';
+import { presses } from '@/infra/atoms/group-presses';
 import { roomAtom } from '@/infra/atoms/room-atoms';
 import { makePrivate, shieldGroupsOnAtom } from '@/infra/atoms/shield-group-atoms';
-import { groupApi } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -34,7 +34,7 @@ export function GroupShieldSection({ server, room, run }: { server: string; room
 
   const flip = async () => {
     const at = closes.current;
-    const toldLate = late();
+    const toldLate = late('saved', 'privacy');
     setBusy(true);
     setError('');
     const failed = await makePrivate(server, picked);
@@ -46,11 +46,11 @@ export function GroupShieldSection({ server, room, run }: { server: string; room
 
   const saveKeepers = async (stay = false) => {
     const at = closes.current;
-    const toldLate = late();
+    const toldLate = late('saved', 'keepers');
     setBusy(true);
     setError('');
     try {
-      const saved = await groupApi.keepers(server, picked);
+      const saved = await presses.setKeepers(server, picked);
       const now = store.get(roomAtom);
       if (now?.name === server && now.shield) store.set(roomAtom, { ...now, shield: { ...now.shield, keepers: saved.keepers } });
       if (!stay && at === closes.current) close();
