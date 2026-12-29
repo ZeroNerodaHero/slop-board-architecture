@@ -2428,6 +2428,20 @@ mod tests {
             id
         }
 
+        async fn sends(&self, who: &Account, text: &str) -> String {
+            let fields = [("from", who.name.clone()), ("text", text.to_owned()), ("v", "1".into()), ("uid", who.id.to_string())];
+            redis::AsyncCommands::xadd(&mut self.s.redis.clone(), crate::chat::room_key(&notify::room_of(&self.group, "memes")), "*", &fields).await.unwrap()
+        }
+
+        async fn saves(&self, who: &Account, id: &str, text: &str) {
+            crate::history::store(&self.s.db, &self.key().await, id, (&who.name, Some(who.id)), text, None, (None, None), true, &[], None, &[]).await.unwrap();
+        }
+
+        async fn rings(&self, who: &Account, id: &str, text: &str) {
+            let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
+            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Said { channel, id: id.to_owned() }, who.id, text, &[], &[]).await;
+        }
+
         async fn key(&self) -> String {
             crate::set_aside::key_of(&self.s.db, &notify::room_of(&self.group, "memes")).await.unwrap().unwrap()
         }
@@ -2476,6 +2490,7 @@ mod tests {
         }
 
         async fn end(self) {
+            let _: () = redis::AsyncCommands::del(&mut self.s.redis.clone(), crate::chat::room_key(&notify::room_of(&self.group, "memes"))).await.unwrap();
             sqlx::query(concat!("DELETE FROM chat_lines WHERE channel IN (SELECT ", crate::set_aside::key_sql!("c"), " FROM channels c WHERE c.server = $1)")).bind(&self.group).execute(&self.s.db).await.unwrap();
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.s.db).await.unwrap();
             sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![self.owner.id, self.friend.id, self.gone.id]).execute(&self.s.db).await.unwrap();
@@ -2742,6 +2757,86 @@ mod tests {
         let other = |name: &str| if name == "muted for one line" { rows_of(&[("chat", "unheard")]) } else { rows_of(&[("chat", "older")]) };
         let want: Vec<_> = cases.iter().map(|(name, ..)| (*name, if *name == "nothing" { other(name) } else { vec![] }, if *name == "kept to a role" { vec![] } else { other(name) })).collect();
         assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_row_falls_back_to_an_older_line_that_is_not_saved_yet() {
+        let mut got = Vec::new();
+        for (tag, late) in [("ifu", false), ("ifv", true)] {
+            let it = Inbox::new(tag).await;
+            let older = it.sends(&it.gone, "older").await;
+            if !late {
+                it.saves(&it.gone, &older, "older").await;
+            }
+            it.rings(&it.gone, &older, "older").await;
+            let own = it.sends(&it.friend, "my own").await;
+            it.rings(&it.friend, &own, "my own").await;
+            let newest = it.said(&it.owner, "newest", &[]).await;
+            it.takes(&newest).await;
+            let fell = (it.words(&it.friend).await, it.words(&it.gone).await);
+            if late {
+                it.saves(&it.gone, &older, "older").await;
+            }
+            let same_time = it.unread(&it.friend).await.iter().all(|row| row.5);
+            it.takes(&own).await;
+            it.takes(&older).await;
+            let last = (it.words(&it.friend).await, it.words(&it.gone).await);
+            it.end().await;
+            got.push((tag, fell, same_time, last));
+        }
+        let want = |tag| (tag, (rows_of(&[("chat", "older")]), rows_of(&[("chat", "my own")])), true, (vec![], vec![]));
+        assert_eq!(got, [want("ifu"), want("ifv")]);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_line_not_saved_yet_comes_back_only_where_a_saved_one_would() {
+        const MUTE: &str = "INSERT INTO channel_mutes (user_id, server, channel) VALUES ($1, $2, 'memes')";
+        const READ: &str = "UPDATE notifications SET read_at = now() WHERE user_id = $1 AND $2 <> ''";
+        const CLEARED: &str = "DELETE FROM notifications WHERE user_id = $1 AND $2 <> ''";
+        const LEFT: &str = "DELETE FROM memberships WHERE user_id = $1 AND group_name = $2";
+        const KEPT: &str = "WITH r AS (INSERT INTO roles (group_name, name, color) SELECT $2, 'crew', '#ffffff' WHERE $1 IS NOT NULL RETURNING id)
+                            INSERT INTO channel_roles (server, channel, role_id) SELECT $2, 'memes', id FROM r";
+        let cases = [("read", READ, true), ("cleared", CLEARED, true), ("muted", MUTE, false), ("left", LEFT, false), ("kept to a role", KEPT, false), ("deleted", "", true), ("writer gone", "", true)];
+        let mut got = Vec::new();
+        for (n, (name, step, before)) in cases.into_iter().enumerate() {
+            let it = Inbox::new(&format!("ifw{n}")).await;
+            it.said(&it.owner, "saved", &[]).await;
+            let writer = if name == "writer gone" { &it.gone } else { &it.owner };
+            let older = it.sends(writer, "older").await;
+            it.rings(writer, &older, "older").await;
+            if before && !step.is_empty() {
+                it.run(step, &it.friend).await;
+            }
+            let newest = it.said(&it.owner, "newest", &[]).await;
+            if !before {
+                it.run(step, &it.friend).await;
+            }
+            match name {
+                "deleted" => it.takes(&older).await,
+                "writer gone" => it.run("DELETE FROM users WHERE id = $1 AND $2 <> ''", &it.gone).await,
+                _ => {}
+            }
+            it.takes(&newest).await;
+            got.push((name, it.words(&it.friend).await));
+            it.end().await;
+        }
+        let want = cases.map(|(name, ..)| (name, if matches!(name, "deleted" | "writer gone") { rows_of(&[("chat", "saved")]) } else { vec![] }));
+        assert_eq!(got, want);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_locked_line_gives_way_to_a_plain_one_that_is_not_saved_yet() {
+        let it = Inbox::new("ifx").await;
+        let plain = it.sends(&it.gone, "plain").await;
+        it.rings(&it.gone, &plain, "plain").await;
+        let locked = it.sealed(&it.owner).await;
+        it.unsays(locked).await;
+        let left = it.words(&it.friend).await;
+        it.end().await;
+        assert_eq!(left, rows_of(&[("chat", "plain")]));
     }
 
     #[tokio::test]

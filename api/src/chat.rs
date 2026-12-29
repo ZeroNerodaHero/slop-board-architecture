@@ -1797,7 +1797,7 @@ pub(crate) async fn remove_line(Held { uid, mut tx, room, key, slot }: Held, r: 
         .xdel(room_key(room), &[id])
         .query_async(r)
         .await?;
-    let dropped = crate::notify::drop_line(&mut tx, room, &key, uid, id, admins).await?;
+    let dropped = crate::notify::drop_line(&mut tx, r, room, &key, uid, id, admins).await?;
     if !crate::slots::is_preview() {
         history::unquote(&mut *tx, &key, id).await?;
         sqlx::query("DELETE FROM chat_lines WHERE channel = $1 AND id = $2").bind(&key).bind(id).execute(&mut *tx).await?;
@@ -2452,6 +2452,11 @@ pub(crate) async fn latest(s: &ChatState, name: &str) -> Result<Vec<Line>, redis
     lines.reverse();
     with_faces(&s.db, &mut lines).await;
     Ok(lines)
+}
+
+pub(crate) async fn newest_in_redis(redis: &Redis, room: &str, count: usize) -> Result<Vec<Line>, redis::RedisError> {
+    let reply: StreamRangeReply = redis.clone().xrevrange_count(room_key(room), "+", "-", count).await?;
+    Ok(reply.ids.into_iter().filter_map(line_from).collect())
 }
 
 pub(crate) const MAX_IMAGES: usize = 10;

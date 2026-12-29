@@ -1910,7 +1910,7 @@ pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
     let sid = format!("s{}", at.id);
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3").bind(&at.server).bind(channel).bind(&sid).execute(&mut *tx).await?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let dropped = crate::notify::drop_sealed_line(&mut tx, &crate::notify::room_of(&at.server, channel), at.id, &admins).await?;
+    let dropped = crate::notify::drop_sealed_line(&mut tx, &s.redis, &crate::notify::room_of(&at.server, channel), at.id, &admins).await?;
     tx.commit().await?;
     crate::notify::tell_dropped(&s.redis, dropped).await;
     if unpinned.rows_affected() > 0 {
