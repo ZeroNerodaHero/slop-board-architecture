@@ -740,7 +740,7 @@ for (const [i, [words, ask, work]] of WORKS.entries()) {
     await work()
     scrolled = true
     await fails()
-    assert.deepEqual([inManage(), stage.shown], ['broke', [`group-manage-notice: ${words.startsWith('not saved') ? words : 'broke'}`]])
+    assert.deepEqual([inManage(), stage.shown], ['broke', [`group-manage-notice: ${words}`]])
     scrolled = false
     await press('manage-tab-about')
     assert.deepEqual([inManage(), stage.shown], ['', []])
