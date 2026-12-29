@@ -3692,7 +3692,7 @@
       "pr": 1075,
       "how": [
         "You can have 20 links, each with its own label of up to 40 characters. Close settings while they are being saved, open it again, and you still see the new ones. Correct them and save again meanwhile, and the newest are kept. Links you changed on another device show the next time you open settings or your page, and a save here keeps them.",
-        "Drag to change the order, and choose a row or a grid and one of three sizes. If they are not saved, a notice says so, also after you closed settings, and never takes your letters while you type.",
+        "Drag to change the order, and choose a row or a grid and one of three sizes. If they are not saved, a notice says so, also after you closed settings, and never takes your letters while you type. Save again then, and all you changed is sent.",
         "Visitors see them where you put a \"socials\" block on your about page.",
         "On a phone other people's socials do not show."
       ],

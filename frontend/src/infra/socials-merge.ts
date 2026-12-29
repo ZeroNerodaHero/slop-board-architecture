@@ -30,11 +30,63 @@ function weave<T>(main: T[], other: T[]): T[] {
   return out;
 }
 
+const count = ({ links }: Socials, link: SocialLink) => links.filter((one) => same(one, link)).length;
+
+function shared(links: SocialLink[], others: SocialLink[]): SocialLink[] {
+  const left = [...others];
+  return links.filter((link) => {
+    const at = left.findIndex((one) => same(one, link));
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
+}
+
+function sameOrder(a: Socials, b: Socials): boolean {
+  const theirs = shared(b.links, a.links);
+  return shared(a.links, b.links).every((link, i) => same(link, theirs[i]!));
+}
+
+function linksLanded(sent: Socials, before: Socials, now: Socials): boolean {
+  const changed = [...before.links, ...sent.links].filter((link) => count(before, link) !== count(sent, link));
+  return changed.every((link) => count(now, link) === count(sent, link)) && (sameOrder(before, sent) || sameOrder(sent, now));
+}
+
 export function hasLanded(sent: Socials, before: Socials, now: Socials): boolean {
   if (socialsKey(now) === socialsKey(sent)) return true;
-  const count = ({ links }: Socials, link: SocialLink) => links.filter((one) => same(one, link)).length;
-  const changed = [...before.links, ...sent.links].filter((link) => count(before, link) !== count(sent, link));
-  return changed.length > 0 && changed.every((link) => Math.abs(count(now, link) - count(sent, link)) < Math.abs(count(now, link) - count(before, link)));
+  if (socialsKey(before) === socialsKey(sent)) return false;
+  return now.layout === sent.layout && now.size === sent.size && linksLanded(sent, before, now);
+}
+
+export interface Unsure {
+  words: SocialsRows;
+  sent: Socials;
+  before: Socials;
+}
+
+export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure, now: Socials): SocialsRows {
+  const look = { layout: now.layout === words.layout ? words.layout : ground.layout, size: now.size === words.size ? words.size : ground.size };
+  if (linksLanded(sent, before, now)) return { ...look, links: words.links };
+  const left = now.links.map(plain);
+  const claim = (link: SocialLink) => {
+    const at = left.findIndex((one) => same(one, link));
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  };
+  const was = new Map(ground.links.map((link) => [link.row, link]));
+  const typed = words.links.filter((link) => {
+    const had = was.get(link.row);
+    if (!had || !same(had, link)) return true;
+    claim(link);
+    return false;
+  });
+  for (const link of typed) {
+    const had = was.get(link.row);
+    if (!(had && claim(had)) && claim(link)) was.set(link.row, link);
+  }
+  const mine = words.links.map((link) => link.row).filter((row) => was.has(row));
+  const old = ground.links.map((link) => link.row);
+  const order = sameOrder(words, now) ? weave(mine, old) : weave(old, mine);
+  return { ...look, links: order.map((row) => was.get(row)!) };
 }
 
 export function mergeSocials(base: SocialsRows, mine: SocialsRows, newest: Socials): Socials {

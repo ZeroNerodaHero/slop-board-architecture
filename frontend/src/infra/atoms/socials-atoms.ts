@@ -7,7 +7,7 @@ import { loadMyProfile } from '@/infra/atoms/profile-atoms';
 import { type Newest, newestOf } from '@/infra/newest';
 import { onOwnReads } from '@/infra/own-reads';
 import { cleanSocials, type Socials, socialsKey } from '@/infra/socials';
-import { hasLanded, mergeSocials, type SocialsRows } from '@/infra/socials-merge';
+import { groundAfter, hasLanded, mergeSocials, type SocialsRows, type Unsure } from '@/infra/socials-merge';
 import { store } from '@/infra/store';
 
 export const savedSocialsAtom = atom<Record<string, Socials>>({});
@@ -15,7 +15,7 @@ export const sendingSocialsAtom = atom<SocialsRows | null>(null);
 
 export interface Ground {
   now: SocialsRows;
-  unsure?: { words: SocialsRows; sent: Socials; before: Socials } | null;
+  unsure?: Unsure | null;
 }
 const grounds = new WeakMap<SocialsRows, Ground>();
 export const groundOf = (rows: SocialsRows): Ground => grounds.get(rows) ?? { now: rows };
@@ -69,7 +69,7 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
     if (!same()) throw new Error('logged out');
     const { unsure } = ground;
     const landed = !unsure || hasLanded(unsure.sent, unsure.before, now);
-    if (unsure && landed) ground.now = unsure.words;
+    if (unsure) ground.now = landed ? unsure.words : groundAfter(ground.now, unsure, now);
     const merged = mergeSocials(ground.now, doc, now);
     let kept = now;
     if (!landed || socialsKey(merged) !== socialsKey(now)) {
