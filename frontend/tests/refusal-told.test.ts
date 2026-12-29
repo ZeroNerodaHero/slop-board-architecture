@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+
+import './alias.ts'
+
+const { lineInSight, lineSpeaks, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withUnsaved } = await import('../src/infra/refusal-told.ts')
+
+const about = { whats: ['about'], whys: ['not allowed'], alone: true }
+const title = { whats: ['tab title'], whys: ['server trouble'], alone: true }
+const both = { whats: ['about', 'tab title'], whys: ['not allowed', 'server trouble'], alone: false }
+const NONE = { error: '', unsaved: null }
+
+const styled = globalThis.getComputedStyle
+afterEach(() => {
+  globalThis.getComputedStyle = styled
+})
+const lineAt = (top: number) => {
+  globalThis.getComputedStyle = (() => ({ paddingTop: '12px', lineHeight: '20px', fontSize: '14px' })) as unknown as typeof getComputedStyle
+  return { getBoundingClientRect: () => ({ top }), parentElement: { getBoundingClientRect: () => ({ top: 100, bottom: 600 }) } } as unknown as HTMLElement
+}
+
+test('words are readable only when the pane shows them whole', () => {
+  const pane = { top: 100, bottom: 600 }
+  assert.equal(readable({ top: 100, bottom: 114 }, pane), true)
+  assert.equal(readable({ top: 99.4, bottom: 113.4 }, pane), true)
+  assert.equal(readable({ top: 97, bottom: 111 }, pane), false)
+  assert.equal(readable({ top: 40, bottom: 54 }, pane), false)
+  assert.equal(readable({ top: 590, bottom: 604 }, pane), false)
+})
+
+test('the line is judged by its letters, not by the room over them', () => {
+  assert.equal(lineInSight(lineAt(140)), true)
+  assert.equal(lineInSight(lineAt(85)), true)
+  assert.equal(lineInSight(lineAt(83)), false)
+  assert.equal(lineInSight(null), false)
+})
+
+test('a refusal in sight has no notice, and the line speaks', () => {
+  for (const now of [withError(NOTHING_TOLD, 'broke', true), withUnsaved(NOTHING_TOLD, about, true)]) {
+    assert.deepEqual(noticeOf(now, false), NONE)
+    assert.equal(lineSpeaks(now), true)
+  }
+})
+
+test('a refusal out of sight has one notice and a silent line, and the line stays when the notice is closed', () => {
+  const now = withUnsaved(NOTHING_TOLD, about, false)
+  assert.deepEqual([noticeOf(now, false), now.line, lineSpeaks(now)], [{ error: '', unsaved: about }, { error: '', unsaved: about }, false])
+  const closed = noticeClosed(now, 'unsaved', false)
+  assert.deepEqual([noticeOf(closed, false), closed.line.unsaved, lineSpeaks(closed)], [NONE, about, false])
+  assert.deepEqual(noticeOf(closed, true), NONE)
+})
+
+test('a second refusal joins the notice that is up, also when the line is in sight again', () => {
+  const now = withUnsaved(withUnsaved(NOTHING_TOLD, about, false), title, true)
+  assert.deepEqual([noticeOf(now, false).unsaved, now.line.unsaved], [both, both])
+})
+
+test('a second refusal out of sight names what the line names', () => {
+  const now = withUnsaved(withUnsaved(NOTHING_TOLD, about, true), title, false)
+  assert.deepEqual([noticeOf(now, false).unsaved, now.line.unsaved], [both, both])
+})
+
+test('a second refusal in sight after the notice was closed is only in the line, which speaks again', () => {
+  const now = withUnsaved(noticeClosed(withUnsaved(NOTHING_TOLD, about, false), 'unsaved', false), title, true)
+  assert.deepEqual([noticeOf(now, false), now.line.unsaved, lineSpeaks(now)], [NONE, both, true])
+})
+
+test('an error and an unsaved field out of sight are told one after the other', () => {
+  const now = withUnsaved(withError(NOTHING_TOLD, 'broke', false), about, false)
+  assert.deepEqual(noticeOf(now, false), { error: 'broke', unsaved: about })
+  const next = noticeClosed(now, 'error', false)
+  assert.deepEqual([noticeOf(next, false), next.line], [{ error: '', unsaved: about }, { error: 'broke', unsaved: about }])
+})
+
+test('a phone has the notice alone: closing it forgets the words', () => {
+  const now = withUnsaved(withError(NOTHING_TOLD, 'broke', false), about, false)
+  const next = noticeClosed(now, 'error', true)
+  assert.deepEqual(noticeOf(next, true), { error: '', unsaved: about })
+  const last = noticeClosed(next, 'unsaved', true)
+  assert.deepEqual([noticeOf(last, true), last.line], [NONE, NONE])
+})
+
+test('a window made narrow while only the line stands tells it as a notice, one after the other', () => {
+  const now = withUnsaved(withError(NOTHING_TOLD, 'broke', true), about, true)
+  assert.deepEqual(noticeOf(now, true), { error: 'broke', unsaved: about })
+  assert.deepEqual(noticeOf(noticeClosed(now, 'error', true), true), { error: '', unsaved: about })
+})

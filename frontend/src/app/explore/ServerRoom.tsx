@@ -114,6 +114,7 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
+import { lineInSight, lineSpeaks, noticeClosed, noticeOf, NOTHING_TOLD, type Refusal, withError, withUnsaved } from '@/infra/refusal-told';
 import { namesOf, type Tell, type Unsaved, unsavedText, withMore } from '@/infra/unsaved';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -2034,6 +2035,12 @@ function ManageBodySkeleton() {
   );
 }
 
+function wordsOf(unsaved: Unsaved | null, alone: boolean): { text: string; what?: string } {
+  if (unsaved === null) return { text: '' };
+  if (alone && unsaved.alone && unsaved.whys.length > 0) return { text: unsaved.whys.join(', ') };
+  return { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
+}
+
 function ManageDialog({
   server,
   channel,
@@ -2056,8 +2063,8 @@ function ManageDialog({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const here = useWindowUp();
-  const [error, setError] = useState('');
-  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
+  const [told, setTold] = useState(NOTHING_TOLD);
+  const line = useRef<HTMLParagraphElement | null>(null);
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
@@ -2117,27 +2124,33 @@ function ManageDialog({
   useSheetBack(openList, place === 'tab');
 
   function hush() {
-    setError('');
-    setUnsaved(null);
+    setTold(NOTHING_TOLD);
   }
 
   const tell: Tell = (next) => {
     if (next === null) return hush();
     if (!here.current) return onUnsaved(next);
-    setUnsaved((now) => withMore(now, { ...next, alone: next.alone && shownTab.current === tab }));
+    const inSight = lineInSight(line.current);
+    const alone = next.alone && shownTab.current === tab;
+    setTold((now) => withUnsaved(now, { ...next, alone }, inSight));
   };
+  const heardOf = (kind: keyof Refusal) => () => setTold((now) => noticeClosed(now, kind, phone));
 
-  const atField = unsaved !== null && unsaved.alone && unsaved.whys.length > 0 && !error;
-  const unsavedOf = unsaved === null || atField ? undefined : namesOf(unsaved.whats);
-  const unsavedWords = unsaved === null ? '' : atField ? unsaved.whys.join(', ') : unsavedText(unsaved);
+  const { error, unsaved } = told.line;
+  const inLine = wordsOf(unsaved, !error);
+  const notice = noticeOf(told, phone);
+  const inNotice = wordsOf(notice.unsaved, true);
+  const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
   const run: Run = async (work, doing = 'saved') => {
     hush();
     try {
       await work();
     } catch (err) {
-      if (here.current) setError(messageOf(err));
-      else onLateError(`not ${doing}: ${messageOf(err)}`);
+      if (here.current) {
+        const inSight = lineInSight(line.current);
+        setTold((now) => withError(now, messageOf(err), inSight));
+      } else onLateError(`not ${doing}: ${messageOf(err)}`);
     }
   };
 
@@ -2280,8 +2293,8 @@ function ManageDialog({
                   >
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
-                  <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {[error, unsavedOf ? `${unsavedOf} ${unsavedWords}` : unsavedWords].filter(Boolean).join(', ')}
+                  <p ref={line} id="group-manage-error" aria-live={lineSpeaks(told) ? 'polite' : 'off'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                    {[error, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ')}
                   </p>
                 </>
               )}
@@ -2298,8 +2311,8 @@ function ManageDialog({
           </div>
         )}
       </div>
-      {phone && <TextNotice id="group-manage-error" text={error} onClose={() => setError('')} />}
-      {phone && !error && <TextNotice id="group-manage-error" text={unsavedWords} what={unsavedOf} onClose={() => setUnsaved(null)} />}
+      <TextNotice id={noticeId} text={notice.error} onClose={heardOf('error')} />
+      {!notice.error && <TextNotice id={noticeId} text={inNotice.text} what={inNotice.what} onClose={heardOf('unsaved')} />}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"

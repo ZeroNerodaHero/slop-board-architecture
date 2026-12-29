@@ -111,13 +111,14 @@ function site() {
   return at;
 }
 
-async function open(browser, phone) {
+async function open(browser, phone, { width = 1280, text = 100 } = {}) {
   const at = site();
-  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
+  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'light' });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
   });
+  if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', String(size)), text);
   await context.routeWebSocket(/.*/, (socket) => {
     at.sockets.add(socket);
     socket.onMessage((raw) => {
@@ -185,6 +186,7 @@ async function open(browser, phone) {
       if (!phone) await press('a[href="/groups"]:visible');
       await manage();
     },
+    page,
     press,
     field,
     keys: async (...names) => {
@@ -615,6 +617,203 @@ CASES['channel name: somebody else renames it while you type'] = async (it) => {
   same(await it.field('channel-name'), 'musictwomore[]', 'the field');
 };
 
+const pane = (it, act, by) => it.page.evaluate(([act, by]) => {
+  const line = document.getElementById('group-manage-error');
+  const box = line.parentElement;
+  const { paddingTop, lineHeight, fontSize } = getComputedStyle(line);
+  const letters = () => line.getBoundingClientRect().top - box.getBoundingClientRect().top + parseFloat(paddingTop) + (parseFloat(lineHeight) - parseFloat(fontSize)) / 2;
+  if (act === 'top') box.scrollTop = 0;
+  if (act === 'end') box.scrollTop = box.scrollHeight;
+  if (act === 'hides') box.scrollTop += letters() + by;
+  return Math.round(box.scrollTop);
+}, [act, by]);
+const seen = (it) => it.page.evaluate(() => {
+  const text = (id) => document.getElementById(id)?.textContent.trim() ?? '';
+  const front = [...document.querySelectorAll('dialog[open]')].filter((el) => el.id !== 'group-manage');
+  return { line: text('group-manage-error'), notices: front.map((el) => [text(`${el.id}-title`), text(`${el.id}-message`)].filter(Boolean).join(': ')), settings: document.getElementById('group-manage')?.open === true };
+});
+const sees = async (it, line, notices, what) => {
+  const want = { line, notices, settings: true };
+  const end = Date.now() + 3000;
+  while (JSON.stringify(await seen(it)) !== JSON.stringify(want) && Date.now() < end) await wait(30);
+  await wait(200);
+  same(await seen(it), want, what);
+};
+const listens = (it) => it.page.evaluate(() => {
+  const words = () => new Map([...document.querySelectorAll('[role=alert], [role=status], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off').map((el) => [el, el.textContent.replace(/\s+/g, ' ').trim()]));
+  window.told = [];
+  let was = words();
+  new MutationObserver(() => {
+    const now = words();
+    for (const [el, says] of now) if (says && was.get(el) !== says) window.told.push(says);
+    was = now;
+  }).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+  document.addEventListener('focusin', ({ target }) => {
+    const notice = target.closest('dialog');
+    if (notice && notice.id !== 'group-manage' && !notice.contains(window.within)) window.told.push(notice.querySelector('h2').textContent.trim());
+    window.within = target;
+  });
+});
+const toldSince = (it) => it.page.evaluate(() => window.told.splice(0));
+const DENIED = 'not allowed';
+const ABOUT = 'group-about';
+const typesAbout = async (it, ends, then = 'more') => {
+  it.at.ends = ends;
+  await it.into('about', ABOUT);
+  await it.type(ABOUT, 'two');
+  await it.keys('Enter');
+  await it.out(1);
+  if (then) await it.type(ABOUT, then);
+  await listens(it);
+};
+const twoFail = async (it) => {
+  await typesAbout(it, ['refused', 'broken'], '');
+  await it.into('about', 'group-tab-title');
+  await it.type('group-tab-title', 'one');
+  await it.keys('Enter');
+  await it.out(2);
+};
+const BOTH = 'about and tab title not saved: not allowed, server trouble';
+const PLACES = {
+  'the end: a notice and the line, told once, the next press clears both': async (it) => {
+    await typesAbout(it, ['refused']);
+    const at = await pane(it, 'end');
+    await it.answer();
+    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    same(await toldSince(it), [DENIED], 'what a screen reader is told');
+    await it.type(ABOUT, 'x');
+    await wait(1100);
+    await it.keys('Escape');
+    await sees(it, DENIED, [], 'after escape');
+    same([await it.field(ABOUT), await pane(it), await toldSince(it)], ['a place to talktwomorex[]', at, []], 'the field, the place and what is told after escape');
+    await pane(it, 'top');
+    await sees(it, DENIED, [], 'scrolled up');
+    await it.keys('Enter');
+    await it.out(1);
+    await sees(it, '', [], 'after the next press');
+    await it.answer();
+    same([it.at.room.about, await toldSince(it)], ['a place to talktwomorex', []], 'what is stored and told');
+  },
+  'the end, the color: a notice in front, ok closes only it': async (it) => {
+    it.at.ends = ['refused'];
+    await it.press('#manage-tab-about');
+    await it.press('[data-swatch="#f85149"]');
+    await it.press('#group-color-save');
+    await it.out(1);
+    await listens(it);
+    const at = await pane(it, 'end');
+    await it.answer();
+    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    same(await toldSince(it), [DENIED], 'what a screen reader is told');
+    await it.press('#group-manage-notice-ok');
+    await sees(it, DENIED, [], 'after ok');
+    same([await pane(it), await toldSince(it), await it.color()], [at, [], '#f85149'], 'the place, what is told and the color');
+  },
+  'the top: the line and no notice, told once': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'top');
+    await it.answer();
+    await sees(it, DENIED, [], 'the line and the notices');
+    same([await toldSince(it), await it.field(ABOUT)], [[DENIED], 'a place to talktwomore[]'], 'what a screen reader is told and the field');
+    await pane(it, 'end');
+    await sees(it, DENIED, [], 'scrolled down afterwards');
+    same(await toldSince(it), [], 'what is told after scrolling');
+  },
+  'the end, two presses refused: named in the notice and in the line': async (it) => {
+    await typesAbout(it, ['refused', 'refused']);
+    await it.keys('Enter');
+    await pane(it, 'end');
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await sees(it, 'about not saved: not allowed', ['about not saved: not allowed'], 'the line and the notices');
+    same(await toldSince(it), ['about not saved not allowed'], 'what a screen reader is told');
+  }
+};
+const ONCE = {
+  'the line just whole: no notice': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'top');
+    await pane(it, 'hides', 0);
+    await it.answer();
+    await sees(it, DENIED, [], 'the line and the notices');
+  },
+  'the line half cut: a notice': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'top');
+    await pane(it, 'hides', 6);
+    await it.answer();
+    await sees(it, DENIED, [DENIED], 'the line and the notices');
+  },
+  'the end, broken: a notice': async (it) => {
+    await typesAbout(it, ['broken']);
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, 'server trouble', ['server trouble'], 'the line and the notices');
+  },
+  'the end, cut: a notice': async (it) => {
+    await typesAbout(it, ['cut']);
+    await pane(it, 'end');
+    await it.answer();
+    const { line } = await seen(it);
+    if (!line) throw new Error('the line is empty');
+    await sees(it, line, [line], 'the line and the notices');
+  },
+  'the end, no answer: a notice': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'end');
+    await wait(NO_ANSWER_MS);
+    await sees(it, 'no answer', ['no answer'], 'the line and the notices');
+  },
+  'the end, a switch that is not stored: a notice': async (it) => {
+    await it.press('#manage-tab-about');
+    await pane(it, 'end');
+    await it.press('#group-adult');
+    await sees(it, 'could not reach the server', ['could not reach the server'], 'the line and the notices');
+  },
+  'the end, two fields refused: one notice and one line': async (it) => {
+    await twoFail(it);
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, DENIED, [DENIED], 'after the first answer');
+    await it.answer();
+    await sees(it, BOTH, [BOTH], 'after the second answer, the notice still up');
+    await wait(1100);
+    await it.keys('Escape');
+    await sees(it, BOTH, [], 'after escape');
+  },
+  'two fields refused, the first in sight, the second not: one notice': async (it) => {
+    await twoFail(it);
+    await pane(it, 'top');
+    await it.answer();
+    await sees(it, DENIED, [], 'after the first answer');
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, BOTH, [BOTH], 'after the second answer');
+  },
+  'the end, the window made narrow and wide again: one notice, and none once it is closed': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, DENIED, [DENIED], 'the line and the notices');
+    for (const width of [390, 1280]) {
+      await it.page.setViewportSize({ width, height: 700 });
+      await sees(it, width === 390 ? '' : DENIED, [DENIED], `${width} wide`);
+    }
+    await wait(1100);
+    await it.keys('Escape');
+    await sees(it, DENIED, [], 'after escape');
+    for (const width of [390, 1280]) {
+      await it.page.setViewportSize({ width, height: 700 });
+      await sees(it, width === 390 ? '' : DENIED, [], `closed, ${width} wide`);
+    }
+  }
+};
+const WIDE = [
+  ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
+  ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run])
+];
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
@@ -622,16 +821,17 @@ CASES['channel name: somebody else renames it while you type'] = async (it) => {
     try {
       const jobs = Object.entries(CASES)
         .filter(([name]) => ONLY.test(name))
-        .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]));
+        .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
+        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run]) => [name, false, run, size]));
       if (!jobs.length) failed += 1;
       await Promise.all(
         Array.from({ length: LANES }, async () => {
           for (let job = jobs.shift(); job; job = jobs.shift()) {
-            const [name, phone, run] = job;
-            const at = `${engine}-${phone ? 390 : 1280}`;
+            const [name, phone, run, size = {}] = job;
+            const at = `${engine}-${phone ? 390 : (size.width ?? 1280)}`;
             let it;
             try {
-              it = await open(browser, phone);
+              it = await open(browser, phone, size);
               await run(it, phone);
               console.log(`PASS  ${at}: ${name}`);
             } catch (e) {
