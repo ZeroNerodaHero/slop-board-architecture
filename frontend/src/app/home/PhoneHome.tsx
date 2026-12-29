@@ -41,8 +41,11 @@ function still(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
-function slide(el: HTMLElement | null, to: number) {
-  if (el) el.scrollTo({ left: to * el.clientWidth, behavior: still() ? 'instant' : 'smooth' })
+function slide(el: HTMLElement | null, to: number, drawnLeft: RefObject<number>) {
+  if (!el) return
+  const instant = still()
+  el.scrollTo({ left: to * el.clientWidth, behavior: instant ? 'instant' : 'smooth' })
+  if (instant) drawnLeft.current = el.scrollLeft
 }
 
 function useTabsWidth(tabs: RefObject<HTMLDivElement | null>) {
@@ -66,6 +69,7 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
   const here = useRef(asked)
   const settled = useRef(asked)
   const settleNow = useRef(() => {})
+  const drawnLeft = useRef(0)
 
   useLayoutEffect(() => {
     const el = pages.current
@@ -91,7 +95,8 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     }
     const draw = () => {
       const last = HOME_VIEWS.length - 1
-      const pulled = el.scrollLeft / (el.clientWidth || 1)
+      drawnLeft.current = el.scrollLeft
+      const pulled = drawnLeft.current / (el.clientWidth || 1)
       const part = Math.max(0, Math.min(last, pulled))
       if (row.scrollWidth > row.clientWidth + 1) row.scrollLeft = rowAt(marks, part, row.clientWidth, WORD_PAD)
       rail()
@@ -124,16 +129,20 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     const onClick = (e: MouseEvent) => {
       if ((e.target as Element).closest('a')) settle()
     }
+    const place = () => {
+      width = el.clientWidth
+      el.scrollTo({ left: here.current * width, behavior: 'instant' })
+    }
+    const onResize = () => {
+      if (width === el.clientWidth && Math.abs(el.scrollLeft - drawnLeft.current) > width / 2) place()
+    }
     const measure = () => {
       const left = row.getBoundingClientRect().left - row.scrollLeft
       marks = words.map((word) => {
         const box = word.getBoundingClientRect()
         return { x: box.left - left, w: box.width }
       })
-      if (width !== el.clientWidth) {
-        width = el.clientWidth
-        el.scrollTo({ left: here.current * width, behavior: 'instant' })
-      }
+      if (width !== el.clientWidth) place()
       draw()
     }
     measure()
@@ -144,22 +153,24 @@ function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLD
     el.addEventListener('scroll', onScroll, { passive: true })
     el.addEventListener('click', onClick, { capture: true })
     row.addEventListener('scroll', rail, { passive: true })
+    window.addEventListener('resize', onResize)
     return () => {
       window.clearTimeout(timer)
       watch.disconnect()
       el.removeEventListener('scroll', onScroll)
       el.removeEventListener('click', onClick, { capture: true })
       row.removeEventListener('scroll', rail)
+      window.removeEventListener('resize', onResize)
     }
   }, [pages, tabs, bar, fill, navigate])
 
   useEffect(() => {
     if (settled.current === asked) return
     settled.current = asked
-    if (asked !== here.current) slide(pages.current, asked)
+    if (asked !== here.current) slide(pages.current, asked, drawnLeft)
   }, [asked, pages])
 
-  return { at, named: params.has('view'), settleNow }
+  return { at, named: params.has('view'), settleNow, drawnLeft }
 }
 
 function Page({ at, name, restore, className, children }: { at: number; name: string; restore: boolean; className?: string; children: ReactNode }) {
@@ -216,12 +227,12 @@ export function PhoneHome() {
   const bar = useRef<HTMLSpanElement>(null)
   const fill = useRef<HTMLSpanElement>(null)
   useTabsWidth(tabs)
-  const { at, named, settleNow } = usePager(pages, tabs, bar, fill)
+  const { at, named, settleNow, drawnLeft } = usePager(pages, tabs, bar, fill)
   const [near, setNear] = useState(at >= PROFILE - 1)
   if (!near && at >= PROFILE - 1) setNear(true)
   const go = (to: number) => {
     if (to === PROFILE) setNear(true)
-    slide(pages.current, to)
+    slide(pages.current, to, drawnLeft)
   }
   const ring = (on: boolean) => {
     if (tabs.current) tabs.current.dataset.ring = on ? 'on' : 'off'

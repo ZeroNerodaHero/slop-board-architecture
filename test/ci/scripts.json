@@ -106,7 +106,7 @@
     { "script": "page-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 55 } },
     { "script": "picture-again", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 65 } },
     { "script": "phone-boards-scroll", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },
-    { "script": "phone-home-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },
+    { "script": "phone-home-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 65 } },
     { "script": "phone-password", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 15, "webkit": 50 } },
     { "script": "profile-bio-font", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 15 } },
     { "script": "profile-in-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },

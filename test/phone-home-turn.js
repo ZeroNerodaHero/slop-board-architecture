@@ -27,7 +27,7 @@ function answer(p) {
   return undefined;
 }
 
-async function open(browser, [width, height], path) {
+async function open(browser, [width, height], path, framed = false) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
   const context = await browser.newContext({ ...phone, viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -43,11 +43,17 @@ async function open(browser, [width, height], path) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  await page.goto(BASE + path);
-  await page.locator('#home-tab-1').waitFor();
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  let site = page;
+  if (framed) {
+    const body = `<meta name="viewport" content="width=device-width"><body style="margin:0"><iframe name="site" src="${path}" style="border:0;width:${width}px;height:${height}px"></iframe>`;
+    await page.route(`${BASE}/framed`, (route) => route.fulfill({ contentType: 'text/html', body }));
+    await page.goto(`${BASE}/framed`);
+    site = page.frame('site');
+  } else await page.goto(BASE + path);
+  await site.locator('#home-tab-1').waitFor();
+  await site.evaluate(() => document.fonts.ready.then(() => undefined));
   await wait(300);
-  return page;
+  return site;
 }
 
 const seen = (page) =>
@@ -80,6 +86,64 @@ const turn = async (page, phone, at, what) => {
   await holds(page, at, `${what}, upright again`);
 };
 
+const swipeTo = (site, part) =>
+  site.evaluate(async (to) => {
+    const pages = document.querySelector('#home-pages');
+    pages.style.scrollSnapType = 'none';
+    pages.scrollLeft = to * pages.clientWidth;
+    for (let i = 0; i < 3; i += 1) await new Promise(requestAnimationFrame);
+  }, part);
+const inOneFrame = (site, sizes, press) =>
+  site.evaluate(
+    ([all, word]) => {
+      const pages = document.querySelector('#home-pages');
+      const places = [];
+      pages.style.scrollSnapType = '';
+      if (word !== undefined) document.querySelector(`#home-tab-${word}`).click();
+      for (const [width, height] of all) {
+        Object.assign(frameElement.style, { width: `${width}px`, height: `${height}px` });
+        places.push(`${pages.scrollLeft / pages.clientWidth} at ${innerWidth}`);
+      }
+      return places.join(', ');
+    },
+    [sizes, press]
+  );
+
+const AT_ONCE = PHONES.flatMap((phone) => {
+  const [width, height] = phone;
+  const wide = [height, width];
+  return [
+    ...VIEWS.map((view, at) => [
+      `${phone.join('x')}: ${view} stays, turned there and back within one frame`,
+      async (browser) => {
+        const site = await open(browser, phone, at ? `/?view=${view}` : '/', true);
+        await holds(site, at, 'at the start');
+        for (const [what, sizes] of Object.entries({ 'one turn': [wide, phone], 'two turns': [wide, phone, wide, phone] })) {
+          const places = await inOneFrame(site, sizes);
+          await holds(site, at, `${what} (page ${places})`);
+        }
+        await site.page().context().close();
+      }
+    ]),
+    [
+      `${phone.join('x')}: a swipe or a press goes on through a new size within one frame`,
+      async (browser) => {
+        const site = await open(browser, phone, '/?view=groups', true);
+        for (const [part, at] of [[1.7, 2], [2.3, 2], [2.7, 3], [1.3, 1]]) {
+          await swipeTo(site, part);
+          const places = await inOneFrame(site, [wide, phone]);
+          await holds(site, at, `a turn at ${part} (page ${places})`);
+        }
+        for (const [press, at] of [[3, 3], [0, 0], [2, 2]]) {
+          await inOneFrame(site, [[width, height - 60], phone], press);
+          await holds(site, at, `${VIEWS[at]} pressed as the height changes`);
+        }
+        await site.page().context().close();
+      }
+    ]
+  ];
+});
+
 const CASES = Object.fromEntries(
   PHONES.flatMap((phone) =>
     VIEWS.map((view, at) => [
@@ -95,7 +159,7 @@ const CASES = Object.fromEntries(
         await page.context().close();
       }
     ])
-  )
+  ).concat(AT_ONCE)
 );
 
 (async () => {
