@@ -174,7 +174,7 @@ const paths = (n) => 'C:\\Users\\ann\\notes\\'.repeat(Math.ceil(n / 19)).slice(0
 const HEAD = '## head **wolf** end\n\n';
 const heading = (free) => HEAD + words(MAX - HEAD.length - free);
 
-const listen = ({ page }) =>
+const listen = ({ page }, place = notice) =>
   page.evaluate((what) => {
     const line = document.querySelector(what);
     if (!line) throw new Error('there is no place for a notice');
@@ -182,9 +182,9 @@ const listen = ({ page }) =>
     new MutationObserver((all) => {
       for (const one of all) for (const node of one.addedNodes) if (!node.ariaHidden) window.said.push(node.textContent);
     }).observe(line, { childList: true, subtree: true, characterData: true });
-  }, notice);
+  }, place);
 
-const heard = ({ page }) => page.locator(notice).evaluate((e) => [...e.children].filter((c) => !c.ariaHidden).map((c) => c.textContent).join(''));
+const heard = ({ page }, place = notice) => page.locator(place).evaluate((e) => [...e.children].filter((c) => !c.ariaHidden).map((c) => c.textContent).join(''));
 
 const drawn = ({ page }) =>
   page.locator(notice).evaluate((e) => {
@@ -533,6 +533,139 @@ const titles = (field) => {
   };
 };
 
+const lineOf = (field) => `${ink(field)}-full`;
+
+const around = ({ page }, field) =>
+  page.evaluate((line) => JSON.stringify([innerWidth, document.documentElement.scrollWidth, ...[...document.querySelectorAll('#about-block-modal :is(section,header,h2,button,input,aside,p,[role=textbox],.tabular-nums,#about-modal-block,#about-modal-face)')].filter((e) => !e.closest(line)).map((e) => {
+    const { x, y, width, height } = e.getBoundingClientRect();
+    return [e.id, x, y, width, height];
+  })]), lineOf(field));
+
+const fieldSays = async (at, field, text, times) => {
+  await until(async () => (await heard(at, lineOf(field))) === text, `the ${field} says ${JSON.stringify(text)}`);
+  await wait(150);
+  const seen = await at.page.evaluate(([what, line, box]) => {
+    const [el, note, model] = [what, line, box].map((one) => document.querySelector(one));
+    const [words, r, face] = [el, note, document.querySelector('#about-modal-face')].map((one) => one.getBoundingClientRect());
+    const [look, other] = [getComputedStyle(note), getComputedStyle(model)];
+    const flat = note.offsetHeight ? r.height / note.offsetHeight : 1;
+    return {
+      heard: note.getAttribute('role') === 'status' && !note.closest('[aria-hidden]'),
+      left: getComputedStyle(note).textAlign === 'left' && Math.abs(r.left - el.parentElement.getBoundingClientRect().left) < 0.6,
+      under: !note.textContent || (r.top >= words.bottom - 3 && r.bottom <= face.bottom + 0.5 && note.scrollWidth <= note.clientWidth + 1),
+      same: look.color === other.color && Math.abs(parseFloat(look.fontSize) * flat - parseFloat(other.fontSize)) < 0.6,
+      header: model.textContent,
+      typing: document.activeElement === el,
+      said: window.said
+    };
+  }, [ink(field), lineOf(field), notice]);
+  expect(seen.heard, 'a screen reader does not hear the line');
+  expect(seen.left && seen.under, `the line is not under the ${field}: ${JSON.stringify(seen)}`);
+  expect(!text || seen.same, 'the line does not look like the one of the text box');
+  expect(seen.header === '', 'the header says it too');
+  expect(seen.typing, `the ${field} lost the focus`);
+  expect(seen.said.length === times, `it was said ${seen.said.length} times, not ${times}`);
+};
+
+const full = (field) => {
+  const start = (free) => headed(field, free);
+  const other = field === 'title' ? 'sub' : 'title';
+  const begin = async (at, place = 10, picked = 0) => {
+    await enterField(at, field, place, picked);
+    await wait(500);
+    await listen(at, lineOf(field));
+  };
+  return {
+    [`notice: a full ${field} says so once, until there is room`]: [start(1), async (at) => {
+      await begin(at);
+      await fieldSays(at, field, '', 0);
+      await at.page.keyboard.type('!');
+      await fieldSays(at, field, '', 0);
+      const before = await around(at, field);
+      await at.page.keyboard.type('?');
+      await fieldSays(at, field, FULL, 1);
+      expect((await around(at, field)) === before, 'something moved when the line came');
+      await at.page.keyboard.type('abcde');
+      await fieldSays(at, field, FULL, 1);
+      await at.page.keyboard.press('Backspace');
+      await fieldSays(at, field, '', 1);
+      await at.page.keyboard.type('xyz');
+      await fieldSays(at, field, FULL, 2);
+      expect((await around(at, field)) === before, 'something moved when the line came again');
+    }],
+    [`notice: a cut paste into a ${field} is told each time, and undo ends it`]: [start(3), async (at) => {
+      await begin(at);
+      await pasteInto(at, field, 'pasted\nwords');
+      await fieldSays(at, field, CUT, 1);
+      await pasteInto(at, field, 'more');
+      await fieldSays(at, field, CUT, 2);
+      await at.page.keyboard.type('!');
+      await fieldSays(at, field, CUT, 2);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldSays(at, field, '', 2);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await fieldSays(at, field, CUT, 3);
+    }],
+    [`notice: a paste that just fits a ${field} says nothing`]: [start(3), async (at) => {
+      await begin(at);
+      await pasteInto(at, field, 'abc');
+      await fieldIs(at, field, `${start(3)[field].slice(0, 10)}abc${start(3)[field].slice(10)}`, 13);
+      await fieldSays(at, field, '', 0);
+    }],
+    [`notice: a letter over a picked one ends the line of a full ${field}, and so does leaving it`]: [start(0), async (at) => {
+      await begin(at, 4, 1);
+      await at.page.keyboard.press('ArrowRight');
+      await at.page.keyboard.insertText(FLAG);
+      await fieldSays(at, field, FULL, 1);
+      await at.page.keyboard.press('Shift+ArrowLeft');
+      await at.page.keyboard.type('W');
+      await fieldSays(at, field, '', 1);
+      await at.page.keyboard.type('!');
+      await fieldSays(at, field, FULL, 2);
+      await at.page.locator(ink(other)).click();
+      await until(async () => (await heard(at, lineOf(field))) === '', 'the line goes with the field');
+    }],
+    [`notice: on a narrow phone the line of a full ${field} is short and stays inside`]: [{ ...start(3), w: 8 }, async (at) => {
+      await at.page.setViewportSize({ width: 320, height: 640 });
+      await begin(at);
+      await pasteInto(at, field, 'pasted words');
+      await until(async () => (await heard(at, lineOf(field))) === CUT, 'the whole sentence is heard');
+      const seen = await at.page.locator(lineOf(field)).evaluate((e) => ({
+        text: [...e.children].filter((c) => getComputedStyle(c).opacity === '1').map((c) => c.textContent).join(),
+        lines: Math.round(e.offsetHeight / parseFloat(getComputedStyle(e).lineHeight)),
+        inside: e.scrollWidth <= e.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth
+      }));
+      expect([CUT, FULL].includes(seen.text) && seen.lines === 1 && seen.inside, `the line is ${JSON.stringify(seen)}`);
+    }],
+    [`cdp: notice: a composed word that has no room in a ${field} is told once`]: [start(1), async (at) => {
+      await begin(at);
+      await compose(at, ['n', 'ni', 'nih'], '你好');
+      await fieldSays(at, field, CUT, 1);
+      await compose(at, ['n', 'ni'], '你');
+      await fieldSays(at, field, CUT, 1);
+      await at.page.keyboard.press('Backspace');
+      await fieldSays(at, field, '', 1);
+      await compose(at, ['n', 'ni'], '你');
+      await fieldSays(at, field, '', 1);
+      await compose(at, ['n', 'ni'], '你');
+      await fieldSays(at, field, FULL, 2);
+    }],
+    [`notice: a word composed as in safari in a full ${field} is told`]: [start(0), async (at) => {
+      await begin(at);
+      for (let i = 0; i < 3; i += 1) {
+        await composeEvents(at, ink(field), 'safari', ['n', 'ni'], '你');
+        await fieldSays(at, field, FULL, 1);
+      }
+    }],
+    [`notice: a line break in a short ${field} says nothing`]: [{ ...start(0), [field]: 'the wolves' }, async (at) => {
+      await begin(at, 3);
+      await at.page.locator(ink(field)).evaluate((el) => el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true })));
+      await fieldIs(at, field, 'the  wolves', 4);
+      await fieldSays(at, field, '', 0);
+    }]
+  };
+};
+
 const pointAt = ({ page }, field, at) =>
   page.evaluate(([what, n]) => {
     const range = document.createRange();
@@ -561,6 +694,11 @@ const drags = (free, arrives) => [{ ...headed('sub', free), title: 'wolves and m
   const { sub } = headed('sub', free);
   await fieldIs(at, 'sub', `${sub.slice(0, 4)}${arrives}${sub.slice(4)}`, null);
   await fieldIs(at, 'title', 'wolves and moons', null);
+  await until(async () => (await heard(at, lineOf('sub'))) === (arrives === 'wolves' ? '' : CUT), 'the tagline says what was left out');
+  if (arrives) return;
+  await at.page.keyboard.press('End');
+  await at.page.keyboard.type('!');
+  await until(async () => (await heard(at, lineOf('sub'))) === '', 'the line goes with the next letter elsewhere');
 }];
 
 const dropped = {
@@ -586,6 +724,8 @@ const signs = Object.fromEntries(
 const tests = {
   ...titles('title'),
   ...titles('sub'),
+  ...full('title'),
+  ...full('sub'),
   ...dropped,
   ...signs,
   'link: an address over the limit stays whole, is marked and is not saved': ['odd', async (at) => {

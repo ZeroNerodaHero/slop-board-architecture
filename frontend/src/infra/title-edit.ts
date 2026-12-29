@@ -27,3 +27,36 @@ export function fitAdded(was: string, now: string, at: readonly [number, number]
   const [from, to] = addedSpan(was, now, at);
   return { from, to, cut: cap(now.slice(from, to), max - countPoints(now.slice(0, from)) - countPoints(now.slice(to))) };
 }
+
+export type Full = 'words' | 'look';
+
+export const leavesOut = (words: string, cut: string) => words !== cut && (!cut || words.slice(cut.length).trim() !== '');
+
+export function fullTeller(tell: (what: Full | null) => void) {
+  let told = false;
+  const cuts = new Set<string>();
+  const say = (what: Full | null) => {
+    told = what !== null;
+    tell(what);
+  };
+  const room = (now?: string) => {
+    if (now !== undefined) cuts.delete(now);
+    if (told) say(null);
+  };
+  return {
+    room,
+    typed(now: string, cut: string) {
+      if (cut) cuts.add(now);
+      if (!told) say(cut ? 'words' : 'look');
+    },
+    put(now: string, words: string, cut: string) {
+      if (!leavesOut(words, cut)) return;
+      if (cut) cuts.add(now);
+      say('words');
+    },
+    stepped(now: string) {
+      if (!cuts.has(now)) room();
+      else if (!told) say('words');
+    }
+  };
+}
