@@ -69,6 +69,7 @@ import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
+import { type Part, type Press, saveInTurn, type Tell } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -403,6 +404,8 @@ interface ManageProps {
   run: Run;
 }
 
+type FieldProps = Omit<ManageProps, 'run'> & { tell: Tell };
+
 interface GroupColors {
   color: string;
   ink: string | null;
@@ -423,20 +426,20 @@ function patchSaved<K extends 'about' | 'tab_title' | 'color'>(server: string, k
   return save().then((done) => patchRoom(server, (room) => (room[key] === before?.[key] ? { ...room, ...done } : room)));
 }
 
-function useColorDraft({ server, room, run }: ManageProps): ColorDraft {
+function useColorDraft({ server, room, tell }: FieldProps): ColorDraft {
   const { value, changed, type, save } = useKeptField({
     what: 'color',
     room,
     read: colorsOf,
     alike: alikeColors,
-    run,
+    tell,
     send: ({ color, ink }) => patchSaved(server, 'color', () => api.saveGroupColor(server, color, ink))
   });
   return { ...value, changed, pick: (next) => type({ ...value, ...next }), save };
 }
 
-function ProfileSections({ server, room, run }: ManageProps) {
-  const draft = useColorDraft({ server, room, run });
+function ProfileSections({ server, room, run, tell }: ManageProps & FieldProps) {
+  const draft = useColorDraft({ server, room, tell });
   return (
     <>
       <PicturesSection server={server} room={room} run={run} draft={draft} pictures={ownsPictures(room)} />
@@ -579,10 +582,10 @@ const hasWords = (words: string): boolean => words.trim() !== '';
 
 const titleOf = (room: GroupRoom): string => groupTitle({ name: room.name, title: room.title });
 
-function NameSection({ server, room, run }: ManageProps) {
+function NameSection({ server, room, tell }: FieldProps) {
   const saved = titleOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'name', room, read: titleOf, alike: alikeWords, run, fits: hasWords, send: (name) => renameGroup(server, name.trim()) });
+  const field = useKeptField({ what: 'name', named: 'group name', room, read: titleOf, alike: alikeWords, tell, fits: hasWords, send: (name) => renameGroup(server, name.trim()) });
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
   const saveRef = useSaveShortcut({ dirty: field.changed, enabled: wait === 0, save: () => field.save() });
   return (
@@ -626,10 +629,10 @@ async function rebadgeGroup(server: string, badge: string): Promise<void> {
 
 const badgeOf = (room: GroupRoom): string => room.badge;
 
-function BadgeSection({ server, room, run }: ManageProps) {
+function BadgeSection({ server, room, tell }: FieldProps) {
   const saved = badgeOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, run, fits: hasWords, send: (badge) => rebadgeGroup(server, badge) });
+  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, tell, fits: hasWords, send: (badge) => rebadgeGroup(server, badge) });
   const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
   const dirty = field.value !== '' && field.changed;
   const shown = wait > 0 ? saved : field.value;
@@ -681,13 +684,13 @@ function BadgeSection({ server, room, run }: ManageProps) {
 
 const aboutOf = (room: GroupRoom): string => room.about;
 
-function AboutSection({ server, room, run }: ManageProps) {
+function AboutSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'about',
     room,
     read: aboutOf,
     alike: alikeWords,
-    run,
+    tell,
     send: (about) => patchSaved(server, 'about', () => api.saveGroupAbout(server, about.trim()))
   });
   const saveRef = useSaveShortcut({ dirty: field.changed, save: () => field.save() });
@@ -722,13 +725,13 @@ function AboutSection({ server, room, run }: ManageProps) {
 
 const tabTitleOf = (room: GroupRoom): string => room.tab_title ?? '';
 
-function TabTitleSection({ server, room, run }: ManageProps) {
+function TabTitleSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'tab title',
     room,
     read: tabTitleOf,
     alike: alikeWords,
-    run,
+    tell,
     send: (title) => patchSaved(server, 'tab_title', () => api.saveGroupTabTitle(server, title.trim()))
   });
   const saveRef = useSaveShortcut({ dirty: field.changed, save: () => field.save() });
@@ -1495,6 +1498,26 @@ function cooldownOwed({ cooldown, was, tried }: ChannelDraft, item: Channel): bo
   return cooldown !== was.cooldown || mayHaveArrived(tried.cooldown, item.cooldown ?? 0, cooldown);
 }
 
+function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel): Part[] {
+  const clean = cleanName(open.name);
+  const live = () => channelOf(roomNow(room).channels, open);
+  const seersStored = () => {
+    const now = live();
+    return now !== undefined && seersPicked(open) === seersWord(keptTo(roomNow(room), now.name).map((role) => role.id), now.hidden);
+  };
+  return [
+    { field: 'seers', what: 'channel visibility', value: seersPicked(open), owed: seersOwed(open, room, item) !== null, stored: seersStored },
+    {
+      field: 'cooldown',
+      what: 'channel cooldown',
+      value: String(open.cooldown),
+      owed: !isVoice(item) && cooldownOwed(open, item),
+      stored: () => (live()?.cooldown ?? 0) === open.cooldown
+    },
+    { field: 'name', what: 'channel name', value: clean, owed: clean !== item.name, stored: () => live()?.name === clean }
+  ];
+}
+
 function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | undefined {
   if (roles.length === 0 && opened) return undefined;
   const before = [was.roles, ...tried.seers.map((word) => (word === 'everyone' ? [] : word.split(' ')))];
@@ -1546,7 +1569,7 @@ function SeersMark({ roles, hidden }: { roles: GroupRole[]; hidden?: boolean }) 
 
 type ChannelReorder = ReturnType<typeof useReorder<string>>;
 
-function ChannelsSection({ server, channel, room, run }: ManageProps & { channel: string }) {
+function ChannelsSection({ server, channel, room, run, tell }: ManageProps & FieldProps & { channel: string }) {
   const navigate = useNavigate();
   const channels = room.channels ?? [];
   const textNames = channels.filter((item) => !isVoice(item)).map((item) => item.name);
@@ -1622,14 +1645,16 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(open.opening, open);
-    void inTurn(turnKey(server, `channel ${open.uid ?? open.from}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
+    void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited) =>
+      same() ? send(open, stay, waited, press) : Promise.resolve()
+    );
   }
 
-  async function send(asked: ChannelDraft, stay: boolean, waited: boolean) {
+  async function send(asked: ChannelDraft, stay: boolean, waited: boolean, press: Press) {
     const live = roomNow(room);
     const wanted = wantedOf.current.get(asked.opening) ?? asked;
     const item = channelOf(live.channels, wanted);
-    if (!item) return;
+    if (!item) return press.gone();
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     const clean = cleanName(open.name);
     const same = sameAccount();
@@ -1641,7 +1666,11 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     const close = () => setDraft((now) => (now && (sameOpening(now, open) ? alikeChannel(now, open) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
-      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open)) return before.saved && !stay ? close() : undefined;
+      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open)) {
+        if (!before.saved) return;
+        press.owes([]);
+        return stay ? undefined : close();
+      }
       if (!isValidName(clean)) return;
     }
     const orTried = async <T,>(sent: Promise<T>, add: (tried: Tried) => Tried): Promise<T> => {
@@ -1654,8 +1683,8 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
     };
     last.current = { draft: open, saved: false };
     setSaving({ stay, draft: open });
+    press.owes(channelParts(open, live, item));
     try {
-      await run(async () => {
         const seers = orders ? seersOwed(open, live, item) : null;
         if (seers === 'pick') throw new Error('pick everyone or a role');
         if (seers === 'send') {
@@ -1670,6 +1699,7 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
             roles: keptBy(now.roles, open.from, roles)
           }));
         }
+        press.done('seers');
         inOpen((now) => ({
           ...now,
           opened: now.opened && now.roles !== open.roles,
@@ -1679,14 +1709,17 @@ function ChannelsSection({ server, channel, room, run }: ManageProps & { channel
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         if (orders && !isVoice(item) && cooldownOwed(open, itemNow))
           await orTried(api.setChannelCooldown(server, open.from, open.cooldown), (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] }));
+        press.done('cooldown');
         if (!same()) return;
         inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         if (clean !== open.from) await editChannel(server, open.from, { name: clean }, true);
+        press.done('name');
         last.current = { draft: open, saved: true };
         if (!stay) close();
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         inOpen((now) => (now.name === open.name ? { ...now, from: clean, name: clean, typed: false } : { ...now, from: clean }));
-      });
+    } catch (err) {
+      press.failed(err);
     } finally {
       setSaving((now) => (now?.draft === open ? null : now));
     }
@@ -2069,6 +2102,18 @@ function roleOwed(edits: RoleEdits, live: GroupRole): [RoleField, RoleValue][] {
     .map(({ field, value }) => [field, value]);
 }
 
+function roleParts(id: string, values: [RoleField, RoleValue][], room: GroupRoom): Part[] {
+  return values.map(([field, value]) => ({
+    field,
+    what: field === 'name' || field === 'color' || field === 'cooldown' ? `role ${field}` : 'role powers',
+    value: String(value),
+    stored: () => {
+      const role = roomNow(room).roles.find((one) => one.id === id);
+      return role !== undefined && roleValue(role, field) === value;
+    }
+  }));
+}
+
 const roleEditWords = ({ edits }: RoleDraft): string => JSON.stringify(roleEdits(edits).map(([field, { value }]) => [field, value]).sort());
 
 function freshRoleName(roles: GroupRole[]): string {
@@ -2079,7 +2124,7 @@ function freshRoleName(roles: GroupRole[]): string {
   return `new role ${n}`;
 }
 
-function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLElement | null }) {
+function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProps & { head: HTMLElement | null }) {
   const [draft, , setDraft] = useBox<RoleDraft | null>(null);
   const [ownerOpen, setOwnerOpen] = useState(false);
   const owner = useKeptField({
@@ -2087,7 +2132,7 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     room,
     read: ownerRoleOf,
     alike: alikeWords,
-    run,
+    tell,
     fits: hasWords,
     send: async (name) => {
       const saved = await api.renameOwnerRole(server, name.trim());
@@ -2174,14 +2219,17 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     if (!open || !shown?.name.trim()) return;
     const same = sameAccount();
     wantedOf.current.set(open.opening, open);
-    void inTurn(turnKey(server, `role ${open.id}`), (waited) => (same() ? send(open, stay, waited) : Promise.resolve()));
+    const pressed = roleEdits(open.edits).map(([field, { value }]): [RoleField, RoleValue] => [field, typeof value === 'string' ? value.trim() : value]);
+    void saveInTurn(turnKey(server, `role ${open.id}`), tell, roleParts(open.id, pressed, room), open.opening, (press, waited) =>
+      same() ? send(open, stay, waited, press) : Promise.resolve()
+    );
   }
 
-  async function send(asked: RoleDraft, stay: boolean, waited: boolean) {
+  async function send(asked: RoleDraft, stay: boolean, waited: boolean, press: Press) {
     const live = roomNow(room);
     const open = wantedOf.current.get(asked.opening) ?? asked;
     const openRole = live.roles.find((role) => role.id === open.id);
-    if (!openRole) return;
+    if (!openRole) return press.gone();
     const owed = roleOwed(open.edits, openRole);
     const words = JSON.stringify(owed);
     const sent = new Map(owed);
@@ -2189,8 +2237,12 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     const close = () => setDraft((now) => (now && sameOpening(now, open) && roleEditWords(now) === picked ? null : now));
     if (waited) {
       const before = last.current;
-      if (owed.length === 0) return stay ? undefined : close();
-      if (before?.id === open.id && before.owed === words) return before.saved && !stay ? close() : undefined;
+      const known = before?.id === open.id && before.owed === words;
+      if (known && !before.saved && owed.length > 0) return;
+      if (known || owed.length === 0) {
+        press.owes([]);
+        return stay ? undefined : close();
+      }
       if (sent.get('name') === '') return;
     }
     const inOpen = (edit: (field: RoleField, now: RoleEdit) => RoleEdit | null) => {
@@ -2204,7 +2256,8 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
     };
     last.current = { id: open.id, owed: words, saved: false };
     inOpen((field, now) => ({ ...now, tried: [...now.tried, sent.get(field)!] }));
-    await run(async () => {
+    press.owes(roleParts(open.id, owed, room));
+    try {
       if (owed.length > 0) {
         const { name, color, perms, cooldown, channels = [] } = roleWith(openRole, owed);
         const seen = new Set((live.channels ?? []).map((item) => item.name));
@@ -2216,11 +2269,14 @@ function RolesSection({ server, room, run, head }: ManageProps & { head: HTMLEle
           throw err;
         }
         last.current = { id: open.id, owed: words, saved: true };
+        press.owes([]);
         if (!stay) close();
         patchRoom(server, (now) => ({ ...now, roles: now.roles.map((role) => (role.id === saved.id ? saved : role)) }));
         inOpen((field, now) => (field !== 'name' && now.value === sent.get(field) ? null : { ...now, was: sent.get(field)!, tried: [] }));
       } else if (!stay) close();
-    });
+    } catch (err) {
+      press.failed(err);
+    }
   }
 
   function persistOwner(stay: boolean) {
@@ -2605,6 +2661,7 @@ export function ManageBody({
   room,
   me,
   run,
+  tell,
   head,
   asks
 }: {
@@ -2614,6 +2671,7 @@ export function ManageBody({
   room: GroupRoom;
   me: string | null;
   run: Run;
+  tell: Tell;
   head: HTMLElement | null;
   asks: JoinAsks;
 }) {
@@ -2621,16 +2679,16 @@ export function ManageBody({
     <div data-slim className="contents">
       {tab === 'about' && (
         <div className="divide-y divide-primaryStroke">
-          <ProfileSections server={server} room={room} run={run} />
-          <NameSection server={server} room={room} run={run} />
-          <BadgeSection server={server} room={room} run={run} />
-          <AboutSection server={server} room={room} run={run} />
-          <TabTitleSection server={server} room={room} run={run} />
+          <ProfileSections server={server} room={room} run={run} tell={tell} />
+          <NameSection server={server} room={room} tell={tell} />
+          <BadgeSection server={server} room={room} tell={tell} />
+          <AboutSection server={server} room={room} tell={tell} />
+          <TabTitleSection server={server} room={room} tell={tell} />
           <PrivacySection server={server} room={room} run={run} />
         </div>
       )}
-      {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} />}
-      {tab === 'roles' && <RolesSection server={server} room={room} run={run} head={head} />}
+      {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} tell={tell} />}
+      {tab === 'roles' && <RolesSection server={server} room={room} run={run} tell={tell} head={head} />}
       {tab === 'emotes' && <EmotesSection server={server} run={run} />}
       {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
       {tab === 'requests' && <JoinRequests server={server} sealed={!!room.shield} asks={asks} run={run} />}

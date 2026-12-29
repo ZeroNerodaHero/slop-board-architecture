@@ -19,7 +19,7 @@ await setStage(
     [/FileDrop\.tsx$/, 'import { createContext } from "react"; export const useFileDrop = () => ({ handlers: {}, over: false }); export const DropSinkContext = createContext(null)'],
     [/ChatSearch\.tsx$/, "export const useChatSearch = () => ({ query: '' })"],
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
-    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text }) => { shows(text ? `${id}: ${text}` : ''); return null }"],
+    [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what }) => { shows(text ? `${id}: ${text}` : ''); if (text) globalThis.whats.push(what); return null }"],
     [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen, error }) => { shows(error ? `${id}: ${error}` : ""); globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
@@ -56,6 +56,7 @@ const no: Record<string, () => void> = {}
 const picks: Record<string, (file: File) => void> = {}
 const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
+const whats: (string | undefined)[] = []
 class Upload {
   status = 0
   responseText = ''
@@ -75,7 +76,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, keys, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, keys, whats, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -2257,3 +2258,87 @@ for (const [what, start, told] of [
     await pass(2_000)
     assert.match(told(), /no answer/)
   })
+
+const failsOnce = (path: RegExp, answer: () => Response = () => says(403, { error: 'not allowed' })) => {
+  lost = [path, () => ((lost = null), answer())]
+}
+const ends = async () => {
+  await land()
+  await pass(500)
+}
+const inWindow = () => String([inManage()].flat().join(''))
+
+for (const [what, open, id, path, , [first, second]] of PRESSED)
+  for (const closes of [false, true]) {
+    const how = closes ? ', settings closed' : ''
+    const words = what === 'channel' ? ['one1', 'two2'] : [first, second].map((one) => /(\w+)"?\}?$/.exec(one)![1]!)
+    const named = { color: 'color', channel: 'channel name', role: 'role name' }[what] ?? what
+
+    test(`${what}: a refused save says nothing when the next press is stored${how}`, async () => {
+      await open()
+      type(id, words[0]!)
+      slow = path
+      await submit(id)
+      type(id, words[1]!)
+      await submit(id)
+      if (closes) await shut()
+      failsOnce(path)
+      await ends()
+      assert.deepEqual([stage.shown, closes ? '' : inWindow()], [[], ''])
+    })
+
+    test(`${what}: the last press refused is told by name${how}`, async () => {
+      await open()
+      type(id, words[0]!)
+      slow = path
+      await submit(id)
+      type(id, words[1]!)
+      await submit(id)
+      if (closes) await shut()
+      let answers = 0
+      lost = [path, () => ((answers += 1), says(403, { error: 'not allowed' }))]
+      whats.length = 0
+      await ends()
+      assert.equal(answers, 2)
+      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [named]])
+      else assert.equal(inWindow(), `${named} not saved: not allowed`)
+    })
+  }
+
+for (const [what, open, path, cooldown] of [
+  ['channel', openTwo, /\/channels\/two$/, /\/channels\/two\/cooldown$/],
+  ['role', openRole, /\/roles\/red$/, /\/roles\/red$/]
+] as const)
+  for (const closes of [false, true])
+    test(`${what}: a refused name is told when the form opened again stores only its cooldown${closes ? ', settings closed' : ''}`, async () => {
+      await open()
+      type(`${what}-name`, 'first')
+      slow = path
+      await submit(`${what}-name`)
+      await press(`${what}-cancel`)
+      await press(what === 'channel' ? 'channel-open-two' : 'role-row-red')
+      await press(`${what}-cooldown-30`)
+      await submit(`${what}-name`)
+      if (closes) await shut()
+      failsOnce(path)
+      said.length = 0
+      whats.length = 0
+      await ends()
+      assert.equal(said.some((ask) => cooldown.test(ask)), true)
+      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [`${what} name`]])
+      else assert.equal(inWindow(), `${what} name not saved: not allowed`)
+    })
+
+test('about: a save without an answer says nothing when the next press is stored, settings closed', async () => {
+  await openField('group-about')
+  type('group-about', 'one')
+  slow = /\/slop\/about$/
+  await submit('group-about')
+  type('group-about', 'two')
+  await submit('group-about')
+  await shut()
+  slow = null
+  await pass(21_000)
+  waits = []
+  assert.deepEqual([fieldSaves, stage.shown], [['about: two'], []])
+})
