@@ -301,6 +301,22 @@ const CASES = {
     await page.locator('#chat-picture-voice-discard').waitFor();
     await turn(page, sizes[0]);
     await page.locator('#chat-picture-voice-discard').waitFor();
+  },
+  'a microphone that was not allowed yet can be asked for again': async ({ page }, sizes) => {
+    await page.evaluate(() => {
+      const { mediaDevices } = navigator;
+      const { getUserMedia } = mediaDevices;
+      mediaDevices.getUserMedia = () => new Promise(() => {});
+      window.allowed = () => (mediaDevices.getUserMedia = getUserMedia);
+    });
+    await click(page, '#chat-picture');
+    await click(page, '#chat-picture-voice');
+    await wait(200);
+    await turn(page, sizes[1]);
+    await page.evaluate(() => void window.allowed());
+    await click(page, '#chat-picture');
+    await click(page, '#chat-picture-voice');
+    await page.locator('#chat-picture-voice-stop').waitFor();
   }
 };
 

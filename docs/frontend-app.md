@@ -143,7 +143,7 @@ A phone and a desktop frame the room differently, but what is inside the frame h
 768 px (a turned phone, a computer window made narrow) keeps the chat and its message box the same elements: the cursor, the picked words,
 a word half written with an input method and the phone's keyboard stay. On an iPhone a box that is swapped while the phone turns
 ends under Safari's bar, so do not build the box anew there. The banner, the channel list, the roster, the messages, the attach menu and
-a voice channel are built again (`key`), so a menu that was open closes. The windows the
+a voice channel are built again (`key`), so a menu that was open closes, and a recording ends and waits in the box. The windows the
 page opens (manage, share, a channel's dialog, leave, and GroupModHost's ban, timeout and member info) are drawn beside the page
 and not inside it, so they stay open with the words in them. `test/room-turn.js` checks all of it.
 An open picture or video of the chat is drawn beside the tree too (`MediaKeeper`, frontend-shared-components.md).
