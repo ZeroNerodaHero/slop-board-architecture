@@ -82,14 +82,13 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
-import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { forgetScroll, GLIDE_MS, glidesOn, handOn, keepFocus, noteScrollUp, pressing, pullStopsGlide, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
 import { cn } from '@/utils/cn';
 
 const PEEK_MS = 300;
-const GLIDE_MS = 900;
 
 interface ChatPanelProps {
   name: string;
@@ -1049,6 +1048,8 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         room.setFollowing(false);
       };
+      const pull = pullStopsGlide(glideStart);
+      const pulled = (e: TouchEvent) => pull.moved(e, el);
       let stall = { top: -1, at: 0 };
       let freeing: ReturnType<typeof setTimeout> | null = null;
       const unstall = (e: WheelEvent) => {
@@ -1125,6 +1126,8 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('wheel', unstall, { passive: true });
       el.addEventListener('wheel', turnMarks, { passive: true });
       el.addEventListener('touchstart', grab, { passive: true });
+      el.addEventListener('touchstart', pull.down, { passive: true });
+      el.addEventListener('touchmove', pulled, { passive: true });
       el.addEventListener('pointerdown', grab);
       el.addEventListener('scroll', hold, { passive: true });
       el.addEventListener('scroll', markBack, { passive: true });
@@ -1147,6 +1150,8 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('wheel', unstall);
         el.removeEventListener('wheel', turnMarks);
         el.removeEventListener('touchstart', grab);
+        el.removeEventListener('touchstart', pull.down);
+        el.removeEventListener('touchmove', pulled);
         el.removeEventListener('pointerdown', grab);
       };
     },

@@ -431,7 +431,7 @@ test('a hand on the wheel, a finger, or a key ends the jump where it is', () => 
   const row = new FakeElement('p')
   const hands = {
     wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: 1 })),
-    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row })),
+    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] })),
     keydown: () => tellWindow('keydown')
   }
   for (const [name, take] of Object.entries(hands)) {
@@ -489,7 +489,7 @@ test('a press still held when the jump starts is a hand, the press that asked is
   const mouse = [() => log().heard.pointerdown!.forEach((run) => run({})), () => tellWindow('pointerup')]
   const finger = [
     () => {
-      log().heard.touchstart!.forEach((run) => run({ target: row }))
+      log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
       tellWindow('pointercancel')
     },
     () => row.heard.touchend!.forEach((run) => run({ touches: [] }))
@@ -741,7 +741,7 @@ test('a hand that comes as a glide ends short keeps the chat', () => {
   const row = new FakeElement('p')
   const hands = {
     wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })),
-    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row })),
+    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] })),
     pointerdown: () => log().heard.pointerdown!.forEach((run) => run({})),
     keydown: () => {
       log().heard.keydown!.forEach((run) => run({ key: 'ArrowUp' }))

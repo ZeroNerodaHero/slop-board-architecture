@@ -311,6 +311,7 @@ const handled = new WeakMap<HTMLElement, { touching: boolean; finger: boolean; a
 const HAND_MS = 600;
 const STILL_MS = 200;
 const TURN_MS = 800;
+export const GLIDE_MS = 900;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
@@ -421,6 +422,26 @@ export function pressing(el: HTMLElement): boolean {
 export function followsEnd(el: Element): boolean {
   const hand = handled.get(el as HTMLElement);
   return !!hand && hand.follows();
+}
+
+type Fingers = { touches: { length: number; [at: number]: { clientY: number } } };
+
+export function pullStopsGlide(started: { current: number }) {
+  let from: number | null = null;
+  return {
+    down: (e: Fingers) => {
+      from = e.touches.length === 1 && performance.now() - started.current <= GLIDE_MS ? e.touches[0]!.clientY : null;
+    },
+    moved: (e: Fingers, el: HTMLElement) => {
+      if (from === null) return;
+      const y = e.touches[0]!.clientY;
+      from = Math.min(from, y);
+      if (y - from <= TAP_SLOP) return;
+      from = null;
+      started.current = -GLIDE_MS;
+      el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
+    }
+  };
 }
 
 export function noteScrollUp(el: Element) {

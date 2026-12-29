@@ -103,7 +103,7 @@ import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { forgetScroll, handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
+import { forgetScroll, GLIDE_MS, handOn, keepFocus, pullStopsGlide, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { typesElsewhere } from '@/infra/late-notice';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
@@ -1111,6 +1111,8 @@ export function FriendChat() {
   const stop = useRef<(() => void) | null>(null);
   const stuck = useRef(true);
   const settling = useRef(false);
+  const glideStart = useRef(-GLIDE_MS);
+  const [pull] = useState(() => pullStopsGlide(glideStart));
   const [paused, setPaused] = useState(false);
   const [fresh, setFresh] = useState(0);
   const anchor = useRef<Held | null>(null);
@@ -1899,6 +1901,7 @@ export function FriendChat() {
     const smooth = touch ? smoothOnPhone() : smoothResume(el);
     stuck.current = true;
     settling.current = smooth;
+    if (smooth) glideStart.current = performance.now();
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     unpause();
     restSoon();
@@ -2254,9 +2257,11 @@ export function FriendChat() {
                 onWheel={() => {
                   settling.current = false;
                 }}
-                onTouchStart={() => {
+                onTouchStart={(e) => {
+                  pull.down(e);
                   settling.current = false;
                 }}
+                onTouchMove={(e) => pull.moved(e, e.currentTarget)}
                 onKeyDown={(e) => {
                   if (!paused || !isEndKey(e)) return;
                   e.preventDefault();
