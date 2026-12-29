@@ -55,18 +55,12 @@ const write = (what: LockChange | typeof OPENING): void => {
   } catch {}
 };
 
-const lastHeard = (): string | null => {
-  const heard = seen;
-  return read() === heard ? heard : null;
-};
-
 export function unlockBegins(): void {
-  if (changeOf(lastHeard()) === 'locked') write(OPENING);
+  if (changeOf(seen) === 'locked' && read() === seen) write(OPENING);
 }
 
 export function tellLock(change: LockChange): void {
-  const last = change === 'open' ? lastHeard() : null;
-  if (change === 'locked' || changeOf(last) === 'locked' || last?.startsWith(OPENING)) write(change);
+  if (change === 'locked' || read() === seen) write(change);
 }
 
 export function onLockElsewhere(run: (change: LockChange) => void): void {

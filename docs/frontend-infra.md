@@ -574,8 +574,10 @@ or wait for that box to be empty when it already has something.
 Tells this browser's other tabs that private messages were locked or opened again. The mark in
 localstorage (`shield-lock`) is the word `locked` or `open`, a time and a random number: no key, no
 name and no text. A tab hears a change from the `storage` event, or when it is shown again or
-restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
-lock opens again, from the keys the browser keeps for the same account. In between the word is `opening`: an unlock
+restored by the back button. `open` is written at every unlock, also the first one in a browser,
+but never over a mark this tab has not heard. It opens every tab that waits for the phrase, from the keys the browser
+keeps for the same account: one closed by a lock, one loaded while the chats were locked, and one that is still
+loading. Between a lock and the unlock after it the word is `opening`: an unlock
 writes it before it saves the keys, and other tabs do nothing on it. `noLockSince()` tells work that takes a
 while whether a lock came since it began, here or in another tab, also before the `storage` event arrives. An unlock
 that began after a lock is not stopped when that lock is heard late. What is saved for private messages also asks
