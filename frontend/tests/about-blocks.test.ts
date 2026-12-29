@@ -63,6 +63,8 @@ import {
   hsvToHex,
   inkOn,
   cleanLink,
+  faultyDrop,
+  heldLink,
   httpUrl,
   LINK_MAX,
   linkFault,
@@ -826,4 +828,29 @@ test('words on a panel, on a colour and in a days block show in full while their
   assert.match(part('Shell'), open, 'the last lines on a colour or a picture are cut in the editor');
   assert.match(part('Schedule'), /<Shell [^>]*\[\[data-fitting\]_&\]:h-auto \[\[data-fitting\]_&\]:min-h-full/, 'the last line of a days block is cut in the editor');
   assert.match(part('Schedule'), /overflow-hidden[^"]*\[\[data-fitting\]_&\]:flex-none/, 'the last line of a days block is cut in the editor');
+});
+
+test('words dropped into a link are only refused a move when the link is not saved with them', () => {
+  const site = 'https://fern.example/';
+  const room = 500 - site.length;
+  assert.equal(faultyDrop(site, site.length, 'a'.repeat(room)), null);
+  assert.equal(faultyDrop('', 0, 'lark'), null);
+  assert.equal(faultyDrop('my shop', 0, ''), null);
+  const words = 'a'.repeat(room + 1);
+  assert.deepEqual(faultyDrop(site, site.length, words), { words, href: site + words, held: site });
+  assert.deepEqual(faultyDrop('fern.example', 4, 'elk\r\nox\n'), { words: 'elk ox ', href: 'fernelk ox .example', held: 'https://fern.example/' });
+  assert.equal(faultyDrop('', 0, 'my shop')?.held, '');
+  assert.equal(faultyDrop('my shop', 7, 's', site)?.held, site);
+});
+
+test('a link that a drop made faulty is saved as it was before, until it is right again', () => {
+  const site = 'https://fern.example/';
+  const long = site + 'a'.repeat(500);
+  const b = blankBlock('text', { md: 'hi', href: long, held: site });
+  assert.equal(wireBlock(b).href, site);
+  assert.ok(!('held' in wireBlock(b)));
+  assert.equal(heldLink(long, site), site);
+  assert.equal(heldLink(`${site}a`, site), undefined);
+  assert.equal(heldLink('', site), undefined);
+  assert.equal(wireBlock({ ...b, href: `${site}a` }).href, `${site}a`);
 });

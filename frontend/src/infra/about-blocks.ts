@@ -275,6 +275,7 @@ export interface AboutBlock {
   md: string;
   file: number;
   bg: number;
+  held?: string;
   html?: string;
   video?: boolean;
   label?: string;
@@ -789,14 +790,24 @@ export function cleanLink(raw: string): string | null {
   return href && !urlFault(address) ? href : null;
 }
 
+export function heldLink(next: string, held?: string): string | undefined {
+  return linkFault(next) ? held : undefined;
+}
+
+export function faultyDrop(link: string, at: number, dropped: string, held?: string): { words: string; href: string; held: string } | null {
+  const words = dropped.replace(/\r\n?|\n/g, ' ');
+  const href = link.slice(0, at) + words + link.slice(at);
+  return words && linkFault(href) ? { words, href, held: cleanLink(link) ?? held ?? '' } : null;
+}
+
 export function wireBlock(b: AboutBlock): AboutBlock {
-  const { html: _html, ...rest } = b;
+  const { html: _html, held, ...rest } = b;
   return {
     ...rest,
     valign: valignOf(b.valign),
     pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
-    href: cleanLink(b.href) ?? ''
+    href: cleanLink(b.href) ?? held ?? ''
   };
 }
 
