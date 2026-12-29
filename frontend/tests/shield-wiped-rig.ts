@@ -74,10 +74,14 @@ function transaction(names: string | string[], mode = 'readonly') {
     assert.ok([names].flat().includes(name), `${name} is not in this transaction`)
     const rows = disk.get(name)!
     return {
-      get: (key: string) => add(() => rows.get(key)),
+      get: (key: string) => add(() => structuredClone(rows.get(key))),
       getKey: (key: string) => add(() => (rows.has(key) ? key : undefined)),
       count: () => add(() => rows.size),
-      put: (value: unknown, key: string) => add(() => void rows.set(key, value)),
+      put: (value: unknown, key: string) =>
+        add(() => {
+          puts.push(name)
+          rows.set(key, structuredClone(value))
+        }),
       delete: (key: string) => add(() => void rows.delete(key)),
       clear: () => add(() => rows.clear()),
       getAll: ({ lo, hi }: { lo: string; hi: string }) => add(() => [...rows].filter(([key]) => key >= lo && key <= hi).map(([, row]) => row))
@@ -88,6 +92,7 @@ function transaction(names: string | string[], mode = 'readonly') {
     await later()
     await heldHere(tab)
     if (cutHere(tab, `before ${what}`) || gone.has(tab)) return
+    if (mode === 'readonly' && [names].flat().includes('seen') && missedReads > 0 && missedReads--) return (tx.onabort as (() => void) | undefined)?.()
     if (broken === 'all' || (broken === 'writes' && mode === 'readwrite')) return (tx.onabort as (() => void) | undefined)?.()
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       next.req.result = next.act()
@@ -112,6 +117,8 @@ const refused = () => {
   if (shut) throw new DOMException('refused', 'SecurityError')
 }
 let broken: 'nothing' | 'writes' | 'all' = 'nothing'
+let missedReads = 0
+let puts: string[] = []
 const setMark = (key: string, value: string) => {
   refused()
   const tab = whose()
@@ -361,7 +368,8 @@ let alone = false
 beforeEach(() => (alone ? undefined : begin()))
 after(() => setTimeout(() => process.exit(), 50).unref())
 
-groupLines = [await groupFrom(BEN, 'one')]
+const FIRST = [await groupFrom(BEN, 'one')]
+groupLines = [...FIRST]
 const works: Record<string, (tab: Tab) => Promise<() => unknown>> = {
   'a private chat opens': async (tab) => {
     dmLines.set(ANN, [await dmFrom(BEN, ANN, 'one'), await dmFrom(ANN, BEN, 'two')])
@@ -521,7 +529,7 @@ export function nextAccount() {
     })
 }
 
-export const people = { ANN, CAT }
+export const people = { ANN, BEN, CAT }
 export const world = {
   visit,
   hear,
@@ -551,12 +559,28 @@ export const world = {
     shut = false
     room = Infinity
     broken = 'nothing'
+    missedReads = 0
+    puts = []
     deaf = false
+    groupLines = [...FIRST]
     cookie = ANN
     annsWire = ANN.wire
     dmLines = new Map()
   },
   signedInAs: (who: Person | null) => void (cookie = who),
   signedIn: () => cookie,
+  missReads: (times: number) => void (missedReads = times),
+  saved: () => puts.splice(0),
+  says: async (text: string) => {
+    const said = [await dmFrom(BEN, ANN, text), await groupFrom(BEN, text)] as const
+    dmLines.set(ANN, [...(dmLines.get(ANN) ?? []), said[0]])
+    groupLines = [...groupLines, said[1]]
+    return said
+  },
+  repeats: (at: number) => {
+    const lines = dmLines.get(ANN)!
+    dmLines.set(ANN, [...lines, { ...lines.at(at)!, id: ++rowId }])
+    groupLines = [...groupLines, { ...groupLines.at(at)!, id: `s${++rowId}` }]
+  },
   chatWith: async () => void dmLines.set(ANN, [await dmFrom(BEN, ANN, 'one'), await dmFrom(ANN, BEN, 'two')])
 }

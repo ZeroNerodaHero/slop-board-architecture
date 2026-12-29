@@ -15,7 +15,7 @@ import { isWriterChanged } from '@/infra/page-account';
 import { type Bytes, b64u, random, sameBytes, utf8 } from '@/infra/shield/codec';
 import { get, noWipeSince, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenCheck } from '@/infra/shield/dm-logic';
-import { addSeen, cacheGet, cachePut, seenBook } from '@/infra/shield/dm-store';
+import { addSeen, cacheGet, cachePut, sawKept, seenBook } from '@/infra/shield/dm-store';
 import { openGroup, sealGroup } from '@/infra/shield/envelope';
 import { groupApi, type GroupShieldLoad } from '@/infra/shield/group-api';
 import { checkGroup, epochOf, epochWire, wrapOf, wrapWire } from '@/infra/shield/group-check';
@@ -336,8 +336,12 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
   if (!cache || !from || !cid) return { lock: 'bad' };
   const row = rowOf(line.id);
   const mid = (line.sealed as { mid?: unknown }).mid;
+  const seenKey = `g:${from}`;
   const hit = await cacheGet(cache, placeOf(o.sid), row).catch(() => null);
-  if (hit && hit.mid === mid && hit.from === from) return shownOf(group, o.sid, line, hit.inner, from);
+  if (hit && hit.mid === mid && hit.from === from) {
+    sawKept(seenKey, hit.mid, row, still);
+    return shownOf(group, o.sid, line, hit.inner, from);
+  }
   const opened = await openGroup(line.sealed, {
     sid: o.sid,
     cid,
@@ -347,7 +351,6 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
   });
   if (opened.state !== 'ok') return { lock: opened.state };
   if (opened.inner.kind !== 'text') return { lock: 'bad' };
-  const seenKey = `g:${opened.from}`;
   const book = await seenBook(seenKey);
   const seen = seenCheck(book, opened.mid, row);
   if (seen === 'swapped' || seen === 'replay') return { lock: 'bad' };

@@ -1,6 +1,6 @@
 import { b64u, fromUtf8, random, utf8 } from './codec.ts';
-import { del, get, keysWithin, noWipeSince, put, putIf, within } from './db.ts';
-import { newSeenBook, seenAdd, type SeenBook, seenPairs } from './dm-logic.ts';
+import { change, del, get, keysWithin, noWipeSince, put, putIf, within } from './db.ts';
+import { newSeenBook, SEEN_KEEP, seenAdd, type SeenBook, seenCheck } from './dm-logic.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
 import { gcmOpen, gcmSeal } from './primitives.ts';
@@ -51,23 +51,62 @@ export async function cacheAll(cache: CryptoKey, place: string): Promise<Cached[
   return out;
 }
 
-const books = new Map<string, Promise<SeenBook>>();
+type Kept = { pairs: [string, number][] };
+type Note = { mid: string; row: number; still: () => boolean };
+export type Book = SeenBook & { read: boolean; reading: Promise<void> | null; unsaved: Note[] };
 
-export function seenBook(sender: string): Promise<SeenBook> {
+const books = new Map<string, Book>();
+
+const addNew = (book: SeenBook, mid: string, row: number): boolean => {
+  const isNew = seenCheck(book, mid, row) === 'new';
+  if (isNew) seenAdd(book, mid, row);
+  return isNew;
+};
+
+const takeKept = (book: Book, kept: Kept | undefined) => {
+  for (const [mid, row] of kept?.pairs ?? []) addNew(book, mid, row);
+  book.read = true;
+};
+
+const readBook = (sender: string, book: Book): Promise<void> =>
+  get<Kept>('seen', sender)
+    .then((kept) => takeKept(book, kept))
+    .catch(() => undefined)
+    .finally(() => {
+      book.reading = null;
+    });
+
+export async function seenBook(sender: string): Promise<Book> {
   let book = books.get(sender);
   if (!book) {
-    book = get<{ pairs: [string, number][] }>('seen', sender)
-      .then((row) => newSeenBook(row?.pairs ?? []))
-      .catch(() => newSeenBook());
+    book = { ...newSeenBook(), read: false, reading: null, unsaved: [] };
     books.set(sender, book);
   }
+  if (!book.read) await (book.reading ??= readBook(sender, book));
   return book;
 }
 
-export function addSeen(sender: string, book: SeenBook, mid: string, row: number, still: () => boolean): void {
-  if (!still()) return;
-  seenAdd(book, mid, row);
-  void put('seen', sender, { pairs: seenPairs(book) }, still).catch(() => undefined);
+export function addSeen(sender: string, book: Book, mid: string, row: number, still: () => boolean): void {
+  if (!still() || !addNew(book, mid, row)) return;
+  book.unsaved.push({ mid, row, still });
+  let due = new Set<Note>();
+  const withDue = (kept: Kept | undefined): Kept | undefined => {
+    const had = kept?.pairs ?? [];
+    due = new Set(book.unsaved.filter((note) => note.still()));
+    const added = [...due].filter((note) => !had.some(([id, at]) => id === note.mid || at === note.row));
+    return added.length > 0 ? { pairs: [...had, ...added.map((note): [string, number] => [note.mid, note.row])].slice(-SEEN_KEEP) } : undefined;
+  };
+  void change<Kept>('seen', sender, withDue, still)
+    .then((kept) => {
+      takeKept(book, kept);
+      book.unsaved = book.unsaved.filter((note) => !due.has(note));
+    })
+    .catch(() => undefined);
+}
+
+export function sawKept(sender: string, mid: string, row: number, still: () => boolean): void {
+  const book = books.get(sender);
+  if (book && still()) addNew(book, mid, row);
 }
 
 export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };

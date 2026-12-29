@@ -135,8 +135,6 @@ export function seenAdd(book: SeenBook, mid: string, row: number, keep = SEEN_KE
   }
 }
 
-export const seenPairs = (book: SeenBook): [string, number][] => book.order.map((mid) => [mid, book.byMid.get(mid) ?? 0]);
-
 type WindowLine = { id: number; sealed?: unknown; notice?: DmNotice | null; call?: unknown; kind?: string };
 
 export function isMyPlaintext(line: WindowLine & { from: string }, me: string): boolean {

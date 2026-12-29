@@ -76,19 +76,21 @@ const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObject
 
 export const get = <T>(store: Store, key: IDBValidKey) => run<T | undefined>(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
 export const put = (store: Store, key: IDBValidKey, value: unknown, still?: () => boolean) => run(store, 'readwrite', (s) => s.put(value, key), still);
-export const putIf = <T>(store: Store, key: IDBValidKey, value: unknown, fits: (there: T | undefined) => boolean, still: () => boolean) =>
+export const change = <T>(store: Store, key: IDBValidKey, next: (there: T | undefined) => T | undefined, still: () => boolean) =>
   run<T | undefined>(
     store,
     'readwrite',
     (s) => {
       const there = s.get(key) as IDBRequest<T | undefined>;
       there.onsuccess = () => {
-        if (fits(there.result)) s.put(value, key);
+        const value = next(there.result);
+        if (value !== undefined) s.put(value, key);
       };
       return there;
     },
     still
   );
+export const putIf = <T>(store: Store, key: IDBValidKey, value: T, fits: (there: T | undefined) => boolean, still: () => boolean) => change<T>(store, key, (there) => (fits(there) ? value : undefined), still);
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
 export const keysWithin = (store: Store, lo: string, hi: string) => run(store, 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(lo, hi)));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
