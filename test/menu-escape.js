@@ -42,12 +42,13 @@ const pinned = { pins: [{ ...withPicture, pinned_by: 'ann' }] };
 const room = { ...group, owner: false, owner_role: 'owner', perms: {}, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, roster: members, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
 
 const CALL_ROOM = { peer: 'ann', server: `dm--${'0a'.repeat(14)}`, channel: 'call', state: 'ringing' };
-const kept = { ...group, name: 'kept', slug: 'kept', title: 'kept' };
+const roles = ['helpers', 'keepers'].map((name, n) => ({ id: `r${n}`, name, color: '#58a6ff', perms: {}, channels: [], cooldown: 0, position: n + 1 }));
+const kept = { ...group, name: 'kept', slug: 'kept', title: 'kept', roles, roster: [...members, { ...members[1], name: 'cleo' }] };
 
 function answer(path, req) {
   const p = path.replace('/api/groups/kept', '/api/groups/slop');
   if (path === '/api/groups/kept/messages') return { general: lines.map((line, n) => ({ ...line, from: n % 2 ? 'billy' : 'ann' })) };
-  if (path === '/api/groups/kept') return { ...room, ...kept, perms: { channels: true } };
+  if (path === '/api/groups/kept') return { ...room, ...kept, perms: { channels: true, roles: true, kick: true } };
   if (p === '/api/me') return { id: ID, name: 'billy', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (p === '/api/users/billy') return { name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 };
   if (p === '/api/users/billy/about-blocks') return req.method() === 'PUT' ? { ...about, ...req.postDataJSON(), changed: true } : about;
@@ -643,6 +644,82 @@ const scrollBarsOfAnIphone = (page) =>
     for (const sheet of document.styleSheets) clean(sheet);
   });
 
+const TAP_AGAIN = 550;
+
+async function lineMore(page, { phone }) {
+  await page.locator(`#chat-lines ${MORE}`).last().waitFor({ state: 'attached' });
+  await wait(600);
+  await page.evaluate(() => {
+    const above = [...document.querySelectorAll('#chat-lines [data-id]')].filter((el) => el.getBoundingClientRect().bottom < innerHeight / 2);
+    above.at(-1).setAttribute('data-try', '');
+  });
+  const line = page.locator('[data-try]');
+  if (!phone) await line.hover();
+  else
+    await line.evaluate(async (el) => {
+      const words = [...el.querySelectorAll('*')].find((one) => !one.children.length && /^line \d+$/.test(one.textContent));
+      const r = words.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 5, isPrimary: true, clientX: r.left + 10, clientY: r.top + r.height / 2 };
+      words.dispatchEvent(new PointerEvent('pointerover', at));
+      words.dispatchEvent(new PointerEvent('pointerdown', at));
+      await new Promise((done) => setTimeout(done, 700));
+      words.dispatchEvent(new PointerEvent('pointerup', at));
+      await new Promise((done) => setTimeout(done, 500));
+    });
+  return `[data-try] ${MORE}`;
+}
+
+async function memberRole(page, { phone }) {
+  if (phone) {
+    await page.locator('#group-drawer-open').tap();
+    await page.waitForFunction((drawer) => document.activeElement.closest(drawer), DRAWER);
+    await wait(600);
+  }
+  await page.locator('#group-roster [data-member=cleo]').evaluate((row) => row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' })));
+  await page.locator('#roster-peek-cleo-mod [data-card-action=info]').evaluate((info) => info.click());
+  return '#member-info-add-role';
+}
+
+async function viewer(page, { phone }, say) {
+  await friend(page, phone);
+  await wait(400);
+  say('picture');
+  await page.locator('#friend-chat-log img[src*=pinned]').last().click();
+  await viewed(page);
+  await wait(400);
+  return '#chat-media-download';
+}
+
+const pressedAgain = (find) => async (page, size, say) => {
+  await wait(900);
+  const button = page.locator(await find(page, size, say));
+  const press = async () => {
+    await wait(TAP_AGAIN);
+    await (size.phone ? button.tap() : button.click());
+    await wait(400);
+    return page.locator(MENU).count();
+  };
+  for (const round of [1, 2]) {
+    expect((await press()) === 1, `press ${round * 2 - 1} does not open the menu`);
+    expect((await press()) === 0, `press ${round * 2} leaves the menu open`);
+    expect(await button.evaluate((el) => el === document.activeElement), `press ${round * 2} does not leave the focus on the button`);
+  }
+  expect((await press()) === 1, 'the last press does not open the menu');
+  await wait(TAP_AGAIN);
+  await (size.phone ? page.touchscreen.tap(12, 300) : page.mouse.click(700, 12));
+  await wait(400);
+  expect((await page.locator(MENU).count()) === 0, 'a press beside the menu leaves it open');
+};
+
+const AGAIN = Object.fromEntries(
+  [
+    ['a message', '/groups/slop', lineMore],
+    ['a member', '/groups/kept', memberRole],
+    ['a picture', '/profile/ann', viewer],
+    ['the own picture', '/profile/billy', async () => '#profile-picture']
+  ].flatMap(([name, path, find]) => [1280, 390].map((width) => [`the button of the open menu of ${name} pressed again at ${width}`, [path, pressedAgain(find), width]]))
+);
+
 const lower = (page, width) => async () => {
   await page.setViewportSize({ width, height: LOW });
   await wait(800);
@@ -786,7 +863,8 @@ const CASES = {
       expect((await look(page)).places === '700', 'the page is not at 700');
       await still(page);
     }
-  ]
+  ],
+  ...AGAIN
 };
 
 (async () => {

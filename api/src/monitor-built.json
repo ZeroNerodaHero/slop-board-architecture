@@ -4424,7 +4424,8 @@
       "pr": 1197,
       "how": [
         "On a thread post you get reply and \"copy text\", and \"add friend\" on other people's posts.",
-        "Press somewhere else to put the buttons away."
+        "Press somewhere else to put the buttons away.",
+        "Press the three dots again to close their menu, in Safari too."
       ],
       "also": [
         "long press",

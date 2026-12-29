@@ -119,10 +119,15 @@ export function MenuButton({
     rows[(i + (ahead ? 1 : -1) + rows.length) % rows.length]?.focus();
   }
 
+  const holdsFocus = () => !!menu.current?.contains(document.activeElement);
+  const giveBack = () => {
+    if (holdsFocus()) button.current?.focus({ preventScroll: true });
+  };
+
   function pickedInBody(e: MouseEvent<HTMLUListElement>) {
     if (!body || !(e.target instanceof Element) || !e.target.closest('[role="menuitem"]')) return;
     setOpen(false);
-    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+    giveBack();
   }
 
   if (items.length === 0 && !body) return null;
@@ -138,7 +143,11 @@ export function MenuButton({
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           {...buttonAttrs}
+          onMouseDown={(e) => {
+            if (holdsFocus()) e.preventDefault();
+          }}
           onClick={() => {
+            giveBack();
             setHost(button.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
             setArmed(null);
             setOpen((was) => !was);
@@ -204,7 +213,7 @@ export function MenuButton({
                     }
                     setOpen(false);
                     item.onPick();
-                    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+                    giveBack();
                   }}
                 >
                   {item.icon}
