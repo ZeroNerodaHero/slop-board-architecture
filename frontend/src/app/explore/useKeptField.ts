@@ -65,14 +65,13 @@ export function useKeptField<T>({
     void inTurn(turnKey(room.name, what), async (waited) => {
       if (!same()) return;
       const now = read(roomNow(room));
-      const typedNow = box.current.now === null ? asked : box.current;
-      const value = shownOf(typedNow, now);
+      const value = shownOf(asked, now);
       const done = () => {
         if (box.current.now === null || alike(box.current.now, value)) whenDone?.();
       };
       const before = last.current;
       if (waited && before && alike(value, before.value)) return before.saved ? done() : undefined;
-      if (waited && !typedNow.unsure && alike(value, now)) return done();
+      if (waited && !asked.unsure && !box.current.unsure && alike(value, now)) return done();
       if (waited && !fits(value)) return;
       put((is) => sending(is, value));
       await run(async () => {

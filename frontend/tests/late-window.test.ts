@@ -24,7 +24,7 @@ await setStage(
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -38,6 +38,7 @@ const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
 const servers = await import('../src/infra/atoms/groups-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
+const { askMod } = await import('../src/shared-components/GroupMod.tsx')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 const { shieldConfigAtom, shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
@@ -157,7 +158,11 @@ const inner = globalThis.fetch
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
-  if (slow?.test(ask)) await new Promise<void>((next) => waits.push({ ask, go: next }))
+  if (slow?.test(ask))
+    await new Promise<void>((next, stop) => {
+      waits.push({ ask, go: next })
+      init?.signal?.addEventListener('abort', () => stop(init.signal!.reason))
+    })
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
   if (lost?.[0].test(ask)) return lost[1]()
@@ -2149,3 +2154,106 @@ for (const [what, open, id, path] of [
     assert.deepEqual([has(id), names()], [false, ['"first"', '"second"']])
   })
 }
+
+const PRESSED: [string, () => Promise<unknown>, string, RegExp, () => string[], [string, string, string]][] = [
+  ['about', () => openField('group-about'), 'group-about', /\/slop\/about$/, () => fieldSaves, ['about: one', 'about: two', 'about: three']],
+  ['tab title', () => openField('group-tab-title'), 'group-tab-title', /\/tab-title$/, () => fieldSaves, ['tab-title: one', 'tab-title: two', 'tab-title: three']],
+  ['color', inAbout, 'group-color', /\/color$/, () => fieldSaves, ['color: one', 'color: two', 'color: three']],
+  ['owner role', () => openField('owner-role-name'), 'owner-role-name', /\/owner-role$/, () => fieldSaves, ['owner-role: one', 'owner-role: two', 'owner-role: three']],
+  ['channel', () => openTwo(), 'channel-name', /\/channels\/\w+$/, () => puts.map((one) => one.split(' ')[1]!), ['"one1"', '"two2"', '"three3"']],
+  ['role', openRole, 'role-name', /\/roles\/red$/, () => roleSaves.map(([, part]) => JSON.stringify(part)), ['{"name":"one"}', '{"name":"two"}', '{"name":"three"}']]
+]
+const openTwo = async () => {
+  await manage('/groups/slop', 'channels')
+  await press('channel-open-two')
+}
+
+for (const [what, open, id, path, stored, [one, two, three]] of PRESSED) {
+  const [first, second, third] = what === 'channel' ? ['one1', 'two2', 'three3'] : ['one', 'two', 'three']
+  for (const closes of [false, true]) {
+    test(`${what}: a save that waited sends what was there at the press, not what was typed after it${closes ? ', settings closed' : ''}`, async () => {
+      await open()
+      type(id, first)
+      slow = path
+      await submit(id)
+      type(id, second)
+      await submit(id)
+      type(id, third)
+      if (closes) await shut()
+      await land()
+      assert.deepEqual(stored(), [one, two])
+      if (closes) return
+      assert.equal(shows(id), third)
+      await submit(id)
+      await pass(100)
+      assert.deepEqual(stored(), [one, two, three])
+    })
+
+    test(`${what}: what is typed after the only press is not sent${closes ? ', settings closed' : ''}`, async () => {
+      await open()
+      type(id, first)
+      slow = path
+      await submit(id)
+      type(id, third)
+      if (closes) await shut()
+      await land()
+      assert.deepEqual(stored(), [one])
+      if (!closes) assert.equal(shows(id), third)
+    })
+  }
+}
+
+test('role: a save that waited sends only what the press before it did not store', async () => {
+  await openRole()
+  await press('role-cooldown-15')
+  slow = /\/roles\/red$/
+  await submit('role-name')
+  type('role-name', 'crew')
+  await submit('role-name')
+  await press('role-cooldown-30')
+  await land()
+  assert.deepEqual(roleSaves.map(([, part]) => part), [{ cooldown: 15 }, { name: 'crew' }])
+  assert.equal(propsAt('role-cooldown-30')['aria-pressed'], true)
+})
+
+test('a ban from the chat is not given up after 20 seconds', async () => {
+  await arrive('/groups/slop')
+  flushSync(() => askMod({ kind: 'ban', name: 'pal1' }))
+  await settle()
+  slow = /\/ban$/
+  say('mod-ban')
+  await pass(25_000)
+  assert.deepEqual([waits.length, stage.shown], [1, []])
+  await land()
+  assert.deepEqual([fieldSaves, stage.shown], [['ban: pal1'], []])
+})
+
+test('a channel saved from the room is not given up after 20 seconds', async () => {
+  await editLate()
+  await pass(25_000)
+  assert.deepEqual([waits.length, stage.shown, has(SHUT.edit), propsAt('channel-edit-submit').disabled], [1, [], true, true])
+  await land()
+  assert.deepEqual([has(SHUT.edit), stage.shown], [false, []])
+})
+
+for (const [what, start, told] of [
+  ['ban', async () => {
+    await manage('/groups/slop', 'bans')
+    type('ban-name', 'pal1')
+    slow = /\/ban$/
+    await submit('ban-name')
+  }, () => stage.shown.join()],
+  ['channel', async () => {
+    await openTwo()
+    type('channel-name', 'news')
+    slow = /\/channels\/two$/
+    await submit('channel-name')
+  }, () => String(inManage())]
+] as const)
+  test(`${what}: a save in settings is given up after 20 seconds`, async () => {
+    await start()
+    await pass(19_000)
+    assert.doesNotMatch(told(), /no answer/)
+    await pass(2_000)
+    assert.match(told(), /no answer/)
+  })

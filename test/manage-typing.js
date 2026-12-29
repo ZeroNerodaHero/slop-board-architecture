@@ -27,6 +27,7 @@ function site() {
   const SAVES = [
     [/^PUT .*\/garden\/about$/, ({ about }) => ((room.about = about), ['about', { about }, { about }])],
     [/^PUT .*\/garden\/tab-title$/, ({ tab_title }) => ((room.tab_title = tab_title), ['tab_title', { tab_title }, { tab_title }])],
+    [/^PUT .*\/garden\/color$/, ({ color }) => (Object.assign(room, { color, text_color: null }), ['color', { color, text_color: null }, { color, text_color: null }])],
     [/^PUT .*\/garden\/name$/, ({ name }) => {
       if (at.title === null) Object.assign(room, { title: name, renamed_at: now() });
       const done = { title: room.title, renamed_at: room.renamed_at, slug: 'garden' };
@@ -150,6 +151,8 @@ async function open(browser, phone) {
       await press(`#${id}`);
       await page.evaluate((id) => document.getElementById(id).setSelectionRange(99, 99), id);
     },
+    color: () => page.evaluate(() => document.getElementById('group-color').value),
+    gone: async (id) => until(() => page.evaluate((id) => !document.getElementById(id), id), true, `#${id} gone`),
     out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
     answer: async () => {
       at.held.shift()();
@@ -198,6 +201,61 @@ for (const [what, [tab, id, before, row]] of Object.entries(FIELDS)) {
     await it.out(1);
     await it.answer();
     same([await it.field(id), it.at.sent, it.at.held.length], [CLOSES.has(what) ? null : `${before}twomore[]`, [`${before}two`, `${before}twomore`], 0], 'the field and what was sent');
+  };
+}
+const LEAVES = {
+  'and waits': null,
+  'and closes settings': async (it) => it.press('#group-manage-close'),
+  'and presses escape': async (it) => it.keys('Escape')
+};
+const PRESSED = {
+  ...Object.fromEntries(Object.entries(FIELDS).map(([what, [tab, id, before, row]]) => [what, {
+    id,
+    into: (it) => it.into(tab, id, row),
+    put: (it, words) => it.type(id, words),
+    save: (it) => it.keys('Enter'),
+    words: [`${before}two`, `${before}twomore`],
+    left: `${before}twomorelast[]`
+  }])),
+  color: {
+    id: 'group-color',
+    into: (it) => it.press('#manage-tab-about'),
+    put: (it, words) => it.press(`[data-swatch="${{ two: '#f85149', more: '#f2cc60', last: '#bc8cff' }[words]}"]`),
+    save: (it) => it.press('#group-color-save'),
+    words: ['#f85149', '#f2cc60'],
+    left: '#bc8cff'
+  }
+};
+for (const [what, { id, into, put, save, words, left }] of Object.entries(PRESSED)) {
+  for (const [how, leave] of Object.entries(LEAVES))
+    CASES[`${what}: saves twice, types on ${how}: the second press is stored`] = async (it) => {
+      await into(it);
+      await put(it, 'two');
+      await save(it);
+      await it.out(1);
+      await put(it, 'more');
+      await save(it);
+      await put(it, 'last');
+      if (leave) {
+        await leave(it);
+        await it.gone(id);
+      }
+      await it.answer();
+      await it.out(1);
+      await it.answer();
+      same([it.at.sent, it.at.held.length], [words, 0], 'what was sent');
+      if (!leave) same(what === 'color' ? await it.color() : await it.field(id), left, 'the field');
+    };
+  CASES[`${what}: saves once, types on and closes settings: the press is stored`] = async (it) => {
+    await into(it);
+    await put(it, 'two');
+    await save(it);
+    await it.out(1);
+    await put(it, 'more');
+    await it.press('#group-manage-close');
+    await it.gone(id);
+    await it.answer();
+    same([it.at.sent, it.at.held.length], [words.slice(0, 1), 0], 'what was sent');
   };
 }
 const REFUSED = { ...FIELDS, name: ['about', 'group-name', 'garden'], badge: ['about', 'group-badge', 'GR'] };
