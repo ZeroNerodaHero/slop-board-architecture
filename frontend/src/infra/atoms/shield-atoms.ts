@@ -46,6 +46,7 @@ let signer: Signer | null = null;
 let cacheKey: CryptoKey | null = null;
 let loading: { id: string | null; work: Promise<void> } | null = null;
 let pressed = false;
+let unlocks = 0;
 
 export const shieldSigner = () => signer;
 export const shieldCacheKey = () => cacheKey;
@@ -153,6 +154,7 @@ async function load(known?: ShieldConfig): Promise<void> {
   if (left()) return;
   store.set(shieldMeAtom, info);
   if (SHIELD_REMEMBER) await loadRemember(myId, info.key?.kid ?? null);
+  const from = unlocks;
   const local = await loadSelf().catch(() => undefined);
   if (left()) return;
   if (local && local.accountId !== myId) {
@@ -171,7 +173,7 @@ async function load(known?: ShieldConfig): Promise<void> {
   }
   if (SHIELD_REMEMBER && (await fromDevice(myId, info.key.kid, !!mine, still))) return;
   if (left()) return;
-  if (!still()) return load(config);
+  if (!still() || unlocks !== from) return load(config);
   if (mine) await forget('locked');
   else store.set(shieldStateAtom, 'locked');
 }
@@ -484,19 +486,26 @@ export const lockShield = () =>
     await wiped;
   });
 
+const waits = () => pressed || store.get(shieldStateAtom) === 'locked';
+
 const openAgain = async () => {
   const myId = store.get(myIdAtom);
   const unlocked = noLockSince();
-  const still = () => pressed && unlocked() && store.get(myIdAtom) === myId;
+  const still = () => waits() && unlocked() && store.get(myIdAtom) === myId;
   const local = await loadSelf().catch(() => undefined);
-  if (!still() || !local || local.accountId !== myId) return;
-  if (b64u.encode(local.kid) === store.get(shieldMeAtom)?.key?.kid) await setReady(local, still);
+  const kid = store.get(shieldMeAtom)?.key?.kid;
+  if (!still() || !myId || (local && local.accountId !== myId)) return;
+  if (!local) {
+    const copied = SHIELD_REMEMBER && !!kid && (await hasDeviceSeed(myId, kid).catch(() => false));
+    if (copied && still()) await fromDevice(myId, kid, false, unlocked);
+  } else if (b64u.encode(local.kid) === kid) await setReady(local, still);
   else await loadShield(store.get(shieldConfigAtom) ?? undefined);
 };
 
 onLockElsewhere((change) => {
   if (change === 'open') {
-    if (pressed) void shieldTurns(openAgain());
+    unlocks++;
+    if (waits()) void shieldTurns(openAgain());
     return;
   }
   forgetUnstored();

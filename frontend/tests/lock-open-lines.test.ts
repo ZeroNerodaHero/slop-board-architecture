@@ -725,15 +725,26 @@ test('unlocking again opens every line in every tab that was open', async () => 
   await opened(two)
 })
 
-test('unlocking leaves a tab that was locked from the start as it is', async () => {
+test('unlocking opens a tab that was loaded while the chats were locked', async () => {
+  const one = await unlocked()
+  await one.shield.lockShield()
+  await settle()
+  const two = await open()
+  isLocked(two)
+  two.states.length = 0
+  assert.equal(await one.shield.unlockShield(ANN.phrase), 'ok')
+  await opened(one)
+  await opened(two)
+  assert.deepEqual(two.states, ['ready'])
+})
+
+test('the first unlock opens every tab that waits for it', async () => {
   const one = await open()
   const two = await open()
   assert.deepEqual([one.state(), two.state()], ['locked', 'locked'])
   assert.equal(await one.shield.unlockShield(ANN.phrase), 'ok')
   await opened(one)
-  await settle()
-  assert.equal(two.state(), 'locked')
-  assert.equal(kept.has(MARK), false)
+  await opened(two)
 })
 
 test('a tab that slept through a lock and an unlock never closes', async () => {

@@ -751,3 +751,62 @@ test('a browser that does not read its keys back opens them from the remembered 
   assert.equal(tab.store.get(tab.shield.shieldRememberedAtom), true);
   assert.equal((await visit(opens)).shown(), 'ready');
 });
+
+const waitingPair = async () => {
+  hidesKeys = true;
+  const tab = await opened();
+  await tab.shield.lockShield();
+  hear();
+  const late = await visit();
+  return { tab, late };
+};
+
+test('a browser that does not read its keys back opens a waiting tab from the remembered copy', async () => {
+  const { tab, late } = await waitingPair();
+  const states: string[] = [];
+  late.store.sub(late.state.shieldStateAtom, () => states.push(late.shown()));
+  assert.equal(await tab.shield.unlockShield(U.phrase), 'ok');
+  hear();
+  await settle();
+  assert.deepEqual([late.shown(), states], ['ready', ['ready']]);
+  assert.equal(stored(), 2);
+  assert.equal((await visit(opens)).shown(), 'ready');
+});
+
+test('a browser that does not read its keys back keeps a waiting tab locked when nothing is remembered', async () => {
+  const { tab, late } = await waitingPair();
+  await tab.shield.setShieldRemember(false);
+  assert.equal(await tab.shield.unlockShield(U.phrase), 'ok');
+  hear();
+  await settle();
+  assert.deepEqual([late.shown(), late.shield.shieldSigner()], ['locked', null]);
+});
+
+test('a browser that does not read its keys back opens nothing of the next account, and leaves its copy alone', async () => {
+  const { tab, late } = await waitingPair();
+  assert.equal(await tab.shield.unlockShield(U.phrase), 'ok');
+  const theirs = { ...(tables!.get('device')!.get('seed') as object), accountId: BOB.id, kid: bobKid };
+  tables!.get('device')!.set('seed', theirs);
+  cookie = BOB;
+  hear();
+  await settle();
+  assert.deepEqual([late.shown(), late.shield.shieldSigner()], ['locked', null]);
+  assert.equal(tables!.get('device')!.get('seed') === theirs, true);
+});
+
+test('a lock at each step while a waiting tab opens from the remembered copy keeps it locked', async () => {
+  const { tab, late } = await waitingPair();
+  await atEachStep(
+    late,
+    async () => {
+      await tab.shield.lockShield();
+      hear();
+    },
+    async () => assert.equal(await tab.shield.unlockShield(U.phrase), 'ok'),
+    async () => {
+      hear();
+      await settle();
+    },
+    (when) => staysLocked(late, when)
+  );
+});
