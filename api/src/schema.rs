@@ -41,6 +41,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
 
 const BUSY_TABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const BUSY_TABLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(40);
+const SHORT_TRY: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Debug)]
 struct BusyTable(String);
@@ -89,10 +90,10 @@ async fn locked_into<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only
     Ok(())
 }
 
-fn failed(name: &str, e: sqlx::Error) -> anyhow::Error {
+fn failed(name: &str, e: sqlx::Error, took: std::time::Duration) -> anyhow::Error {
     let said = format!("migration {name}: {e}");
     let busy = e.as_database_error().and_then(|e| e.code()).is_some_and(|code| code == "55P03");
-    if busy && GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
+    if busy && took < SHORT_TRY && GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
         return BusyTable(said).into();
     }
     anyhow::anyhow!(said)
@@ -149,10 +150,11 @@ async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], a
     }
     for (name, sql) in pending {
         let mut tx = conn.begin().await?;
+        let started = std::time::Instant::now();
         if GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
             tx.execute("SET LOCAL lock_timeout = '1s'").await?;
         }
-        tx.execute(sql).await.map_err(|e| failed(name, e))?;
+        tx.execute(sql).await.map_err(|e| failed(name, e, started.elapsed()))?;
         sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(name).execute(&mut *tx).await?;
         tx.commit().await?;
         log::info!("migration {name} applied");
@@ -503,6 +505,11 @@ mod tests {
             assert!(busy.to_string().ends_with("canceling statement due to lock timeout"), "{busy}");
             assert_eq!(busy.is::<BusyTable>(), again, "{name}");
         }
+        let slow = "CREATE TABLE built_first AS SELECT pg_sleep(1.5)::text AS slept; ALTER TABLE users ADD COLUMN IF NOT EXISTS about_stamp text;";
+        let started = std::time::Instant::now();
+        let busy = until_free(&pool, &[("0021-profile-rev", slow)], long, long * 2).await.unwrap_err().to_string();
+        assert!(busy.ends_with("canceling statement due to lock timeout"), "{busy}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10), "a try that did long work first is not repeated, {:?}", started.elapsed());
         reader.rollback().await.unwrap();
         drop_own_db(shared, own, pool).await;
     }
