@@ -4173,7 +4173,8 @@
       "how": [
         "Press a word or swipe sideways to change page, and a bar moves under the word you are on.",
         "The profile page is your own profile, or \"sign up\" and \"log in\" when you are logged out.",
-        "Your pfp is on the right, or \"log in\" when you are logged out."
+        "Your pfp is on the right, or \"log in\" when you are logged out.",
+        "Turning the phone keeps the page you are on, also when you turn it there and back at once."
       ],
       "also": [
         "phone tabs",
