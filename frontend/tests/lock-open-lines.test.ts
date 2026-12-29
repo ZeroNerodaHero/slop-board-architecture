@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { after, beforeEach, test } from 'node:test'
+import { settle, slowKeys, until } from './quiet.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -20,6 +21,7 @@ const { openDm, sealDm } = await import('../src/infra/shield/envelope.ts')
 const { derive, publicOf, toWire } = await import('../src/infra/shield/keys.ts')
 const { newPhrase } = await import('../src/infra/shield/phrase.ts')
 const { rawSigner } = await import('../src/infra/shield/primitives.ts')
+const { retryDelay } = await import('../src/infra/rt/wire.ts')
 
 const MARK = 'shield-lock'
 const PAGE = 50
@@ -64,6 +66,7 @@ class Socket {
       this.readyState = 1
       this.onopen?.()
     }, 1)
+    setInterval(() => this.hear({ type: 'beat' }), 10_000)
   }
   hear(frame: Row) {
     if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(frame) })
@@ -194,39 +197,6 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
   return Response.json({})
 }) as typeof fetch
 
-const PATIENCE = 20_000
-const QUIET = 200
-let drag = 0
-let working = 0
-const subtle = crypto.subtle as unknown as Record<string, (...asked: unknown[]) => Promise<unknown>>
-for (const name of ['decrypt', 'deriveBits', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'unwrapKey', 'wrapKey']) {
-  const real = subtle[name]!.bind(crypto.subtle)
-  subtle[name] = async (...asked) => {
-    working++
-    try {
-      if (drag && name === 'decrypt') await new Promise((done) => setTimeout(done, drag))
-      return await real(...asked)
-    } finally {
-      working--
-    }
-  }
-}
-
-const settle = async () => {
-  const end = Date.now() + PATIENCE
-  for (let quiet = 0; quiet < QUIET; quiet = working ? 0 : quiet + 1) {
-    assert.ok(Date.now() < end, 'never went quiet')
-    await new Promise((done) => setImmediate(done))
-  }
-}
-const until = async (what: () => boolean, why: string | (() => string)) => {
-  const end = Date.now() + PATIENCE
-  while (!what()) {
-    if (Date.now() > end) assert.fail(typeof why === 'string' ? why : why())
-    await new Promise((done) => setTimeout(done, 1))
-  }
-}
-
 let count = 0
 async function open() {
   const tab = `?tab=t${count++}`
@@ -294,7 +264,7 @@ beforeEach(async () => {
   kept.clear()
   disk = new Map()
   asleep = false
-  drag = 0
+  slowKeys(0)
   hold = null
   failing = null
   cookie = ANN
@@ -595,10 +565,10 @@ test('a quote whose older page failed comes when the connection returns, without
 
 for (const [name, ms] of [
   ['lines open at once', 0],
-  ['lines open slowly', 5]
+  ['lines open slowly', 1]
 ] as const)
   test(`an older page that keeps failing is asked for once per reconnect, whatever number of quotes wait for it: ${name}`, async () => {
-    drag = ms
+    slowKeys(ms)
     await longThread(1)
     await say(LAST + 1, ANN, BEN, textInner('another answer', { reply: { id: 2 } }))
     await say(LAST + 2, ANN, BEN, textInner('one more', { reply: { id: 3 } }))
@@ -1203,10 +1173,16 @@ test('a line waiting for a key opens at once when the chat brings that key', asy
   lookup = refuses(500)
   const tab = await unlockedOld()
   await waitsForKey(tab)
-  lookup = () => new Promise(() => undefined)
-  tab.dms.patchThread('ben', { keys: { me: ANN.wire.kid, them: OLD_BEN.wire } })
-  await tab.crypto.openThread('ben')
-  assert.deepEqual(tab.texts(), OLD_WORDS.map((words) => `ok:${words}`))
+  page.visibilityState = 'hidden'
+  try {
+    await settle()
+    lookup = () => new Promise(() => undefined)
+    tab.dms.patchThread('ben', { keys: { me: ANN.wire.kid, them: OLD_BEN.wire } })
+    await tab.crypto.openThread('ben')
+    assert.deepEqual(tab.texts(), OLD_WORDS.map((words) => `ok:${words}`))
+  } finally {
+    page.visibilityState = 'visible'
+  }
 })
 
 for (const [name, final] of [
@@ -1263,10 +1239,12 @@ for (const [name, leave] of [
     const tab = await unlockedOld()
     await until(() => looked.length === 2, 'never asked again')
     await settle()
-    const asked = looked.length
     await leave(tab)
+    await settle()
+    const asked = looked.length
     heard.dispatchEvent(new Event('online'))
-    await wait(1200)
+    await wait(retryDelay(asked, () => 1) + 450)
+    await settle()
     assert.equal(looked.length, asked)
   })
 

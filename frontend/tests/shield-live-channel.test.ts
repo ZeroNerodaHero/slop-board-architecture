@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { after, test } from 'node:test'
+import { settle } from './quiet.ts'
 
 registerHooks({
   resolve(specifier, context, next) {
@@ -218,6 +219,7 @@ test('the panel is told to keep its place when an encrypted line opens and when 
   store.sub(chat.resizedAtom, () => times++)
   const told = () => times
   const line = () => store.get(chat.linesAtom).find((l) => l.id === 's301')
+  await settle()
   const start = told()
   hear({ type: 'group', group: 'club', what: 'sealed', channel: 'clips', line: await sealedBy(301, 'see this', CLIPS, 'clips', null, { url: 'https://a.example/', title: 'a page' }) })
   await until(() => line()?.lock === 'ok', () => shown().join())

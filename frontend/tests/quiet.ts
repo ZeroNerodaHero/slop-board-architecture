@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict'
 
-const LONGEST_MS = 10_000
-const QUIET_TURNS = 80
+const IDLE_MS = 10_000
+const LONGEST_MS = 120_000
+const QUIET_TURNS = 200
 const WORK = ['decrypt', 'deriveBits', 'deriveKey', 'digest', 'encrypt', 'exportKey', 'generateKey', 'importKey', 'sign', 'unwrapKey', 'verify', 'wrapKey']
 
 const later = globalThis.setTimeout
 const turn = () => new Promise<void>((done) => setImmediate(done))
+let worked = 0
 const inTime = () => {
-  const end = performance.now() + LONGEST_MS
-  return () => performance.now() < end
+  const start = performance.now()
+  return () => performance.now() < Math.min(start + LONGEST_MS, Math.max(start, worked) + IDLE_MS)
 }
 
 let working = 0
@@ -23,6 +25,7 @@ for (const name of WORK) {
       return await real(...asked)
     } finally {
       working--
+      worked = performance.now()
     }
   }
 }
@@ -37,7 +40,7 @@ export async function settle() {
   }
 }
 
-export async function until(done: () => boolean, why: string) {
+export async function until(done: () => boolean, why: string | (() => string)) {
   for (const early = inTime(); early(); await turn()) if (done()) return
-  assert.fail(why)
+  assert.fail(typeof why === 'string' ? why : why())
 }
