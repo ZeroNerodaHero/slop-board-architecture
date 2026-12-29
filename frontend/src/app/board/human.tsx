@@ -3,8 +3,9 @@ import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState }
 
 import { humanQueue } from '@/app/board/human-queue'
 import { meAtom } from '@/infra/atoms/auth-atoms'
+import { store } from '@/infra/store'
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog'
-import { loadScript, Turnstile, turnstileConfigAtom } from '@/shared-components/Turnstile'
+import { loadScript, loadTurnstileConfig, Turnstile, turnstileConfigAtom } from '@/shared-components/Turnstile'
 
 export { HUMAN_BROKEN, HUMAN_FAILED, HUMAN_GONE } from '@/app/board/human-queue'
 
@@ -63,7 +64,11 @@ export function useHumanTokens(id: string, shown: boolean, quiet = false) {
     handlers.asked(now)
   }
 
-  const take = (): Promise<string | undefined> => queue.take()
+  const take = (): Promise<string | undefined> => {
+    const token = queue.take()
+    if (typeof store.get(meAtom) !== 'string') loadTurnstileConfig().catch(queue.refuse)
+    return token
+  }
 
   const inSight = useRef(false)
   const sighted = inDialog && asking

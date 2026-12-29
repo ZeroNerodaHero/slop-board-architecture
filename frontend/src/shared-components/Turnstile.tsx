@@ -2,7 +2,9 @@ import { RiCheckLine, RiLoader4Line } from '@remixicon/react';
 import { atom, useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { api } from '@/infra/api';
+import { api, quietly } from '@/infra/api';
+import { askAgain } from '@/infra/ask-again';
+import { NoAnswer, Stay } from '@/infra/ask-beside';
 import { paletteAtom } from '@/infra/atoms/settings-atoms';
 import { store } from '@/infra/store';
 import { schemeOf } from '@/infra/theme';
@@ -30,15 +32,33 @@ const SCRIPT_URL = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render
 
 export const turnstileConfigAtom = atom<TurnstileConfig | undefined>(undefined);
 
-let configAsked: Promise<void> | null = null;
+const PRESS_WAIT_MS = 30_000;
 
-function loadTurnstileConfig(): Promise<void> {
+let configAsked: Promise<void> | null = null;
+let readers = 0;
+const configAgain = askAgain(
+  () => void readTurnstileConfig(),
+  () => readers > 0
+);
+
+const readTurnstileConfig = () => loadTurnstileConfig().catch(() => undefined);
+
+export function loadTurnstileConfig(): Promise<void> {
+  if (store.get(turnstileConfigAtom)) return Promise.resolve();
   if (!configAsked) {
+    const options = configAgain.missing() ? quietly(true) : { beside: new Stay() };
+    configAgain.asking();
     configAsked = api
-      .turnstileConfig()
-      .then((r) => store.set(turnstileConfigAtom, { enabled: r.enabled === true && !!r.siteKey, siteKey: r.siteKey }))
-      .catch(() => {
-        store.set(turnstileConfigAtom, { enabled: false, siteKey: null });
+      .turnstileConfig(options)
+      .then((r) => {
+        store.set(turnstileConfigAtom, { enabled: r.enabled === true && !!r.siteKey, siteKey: r.siteKey });
+        configAgain.stop();
+      })
+      .catch((err: unknown) => {
+        if (readers === 0 || !configAgain.missed(err)) configAgain.stop();
+        throw err;
+      })
+      .finally(() => {
         configAsked = null;
       });
   }
@@ -66,10 +86,6 @@ export function loadScript(): Promise<TurnstileApi> {
     });
   }
   return scriptLoaded;
-}
-
-export function useTurnstileOn(): boolean {
-  return useAtomValue(turnstileConfigAtom)?.enabled === true;
 }
 
 interface TurnstileProps {
@@ -104,7 +120,12 @@ export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietR
   });
 
   useEffect(() => {
-    void loadTurnstileConfig();
+    readers += 1;
+    void readTurnstileConfig();
+    return () => {
+      readers -= 1;
+      if (readers === 0) configAgain.stop();
+    };
   }, []);
 
   useEffect(() => {
@@ -172,8 +193,16 @@ export function Turnstile({ id, onToken, onAsk, onFail, onGone, resetKey, quietR
   );
 }
 
+interface Press {
+  give: (pass: { token?: string } | null) => void;
+  fail: (err: unknown) => void;
+  limit: ReturnType<typeof setTimeout>;
+}
+
 export function useTurnstile(id: string, buttonId: string) {
-  const on = useTurnstileOn();
+  const config = useAtomValue(turnstileConfigAtom);
+  const on = config?.enabled === true;
+  const press = useRef<Press | null>(null);
   const refocus = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [round, setRound] = useState(0);
@@ -193,7 +222,41 @@ export function useTurnstile(id: string, buttonId: string) {
     button.focus();
   });
 
+  function endPress(tell: (waiting: Press) => void) {
+    const waiting = press.current;
+    if (!waiting) return;
+    press.current = null;
+    clearTimeout(waiting.limit);
+    tell(waiting);
+  }
+
+  const drop = () => endPress((waiting) => waiting.give(null));
+
+  useEffect(() => {
+    if (!config) return;
+    if (!on || token !== null) endPress((waiting) => waiting.give({ token: token ?? undefined }));
+    else if (failed) drop();
+  }, [config, on, token, failed]);
+
+  useEffect(() => drop, []);
+
+  function pass(): Promise<{ token?: string } | null> {
+    const known = store.get(turnstileConfigAtom);
+    if (known && (!known.enabled || token !== null)) return Promise.resolve({ token: token ?? undefined });
+    drop();
+    return new Promise((give, fail) => {
+      const tooLate = () => endPress(() => (store.get(turnstileConfigAtom) ? give(null) : fail(new NoAnswer())));
+      const mine: Press = { give, fail, limit: setTimeout(tooLate, PRESS_WAIT_MS) };
+      press.current = mine;
+      loadTurnstileConfig().catch((err: unknown) => {
+        if (press.current === mine) endPress(() => fail(err));
+      });
+    });
+  }
+
   return {
+    pass,
+    drop,
     token: token ?? undefined,
     ready: !on || token !== null,
     failed: on && failed,

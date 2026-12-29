@@ -193,7 +193,7 @@ test('the hook runs every wait through the queue and wires render failures to it
   assert.match(human, /onFail=\{handlers\.lose\}/)
   assert.match(human, /queue\.begin\(\)\s+return queue\.end/)
   assert.match(human, /if \(exempt\) queue\.free\(\)\s+else queue\.close\(\)/)
-  assert.match(human, /const take = \(\): Promise<string \| undefined> => queue\.take\(\)/)
+  assert.match(human, /const token = queue\.take\(\)\s+if \(typeof store\.get\(meAtom\) !== 'string'\) loadTurnstileConfig\(\)\.catch\(queue\.refuse\)\s+return token/)
   assert.match(human, /handlers\.moved\(\)\s+setClicky\(true\)/)
   assert.match(human, /if \(!inSight\.current\) return\s+queue\.cancel\(\)\s+setSitting/)
   assert.match(human, /onGone=\{queue\.forget\}/)

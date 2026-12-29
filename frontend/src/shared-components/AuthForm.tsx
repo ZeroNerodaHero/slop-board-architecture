@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { api } from '@/infra/api';
-import { authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, register } from '@/infra/atoms/auth-atoms';
+import { authBusyAtom, authErrorAtom, clearAuthError, login, meAtom, register, showAuthError } from '@/infra/atoms/auth-atoms';
 import { authenticate, intentOf, submitLabel } from '@/infra/auth-intent';
 import { checkNames, type NameAnswer, nameStateOf } from '@/infra/name-check';
 import { identityChanged } from '@/infra/atoms/profile-atoms';
@@ -57,6 +57,8 @@ export function AuthForm({ onDone }: AuthFormProps) {
     checker.current?.typed(name);
   }, [name]);
 
+  useEffect(() => human.drop(), [name, password]);
+
   useEffect(() => {
     if (!human.ready || !waiting.current) return;
     const resolve = waiting.current;
@@ -74,10 +76,15 @@ export function AuthForm({ onDone }: AuthFormProps) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (working || unmet || !human.ready) return;
-    const token = human.token;
     const spend = () => human.spent();
     setTried(true);
     setSending(true);
+    const pass = await human.pass().catch((err: unknown) => {
+      showAuthError(err);
+      return null;
+    });
+    if (!pass) return setSending(false);
+    const { token } = pass;
     const outcome = await authenticate(intent, {
       free: () =>
         api
