@@ -3276,6 +3276,8 @@ for (const phone of [false, true])
           expect(rows === box, `the page has ${page}`);
         }
       ]);
+const wider = (line) => line.replace(' tiny', '  tiny');
+const boldLink = (line) => `one\n\n${line.replace(/^\S+/, `**[new]${LINK}**`)}\n\nsix`;
 const LINES_OVER = [
   ['the first word and a plain one', 0, 8, 'a\nb', [], 'a|bq day out', (m, link) => `${link ? 'a' : m('a')}\n\nbq day ${m('out')}`],
   ['the first word and a plain one, three', 0, 8, 'a\nb\nc', [], 'a|b|cq day out', (m, link) => `${link ? 'a' : m('a')}\n\nb\n\ncq day ${m('out')}`],
@@ -3298,27 +3300,35 @@ const LINES_OVER = [
   ['the first word, an empty one first', 0, 3, '\na\nb', [], 'a|bq tiny day out', (m, link) => `${link ? 'a' : m('a')}\n\nbq tiny day ${m('out')}`],
   ['the first word in a middle line, a space in the first of them', 0, 3, 'a b\nc', [], 'one|a b|cq tiny day out|six', (m) => `one\n\n${m('a b')}\n\ncq tiny day ${m('out')}\n\nsix`, (line) => `one\n\n${line}\n\nsix`],
   ['the first word in a list, a space in the first of them', 0, 3, 'a b\nc', [], 'one|a b|cq tiny day out|six', (m) => `- one\n- ${m('a b')}\n- cq tiny day ${m('out')}\n- six`, (line) => `- one\n- ${line}\n- six`],
-  ['the first word and a plain one, a space in the first of them', 0, 8, 'a b\nc', [], 'a b|cq day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq day ${m('out')}`]
+  ['the first word and a plain one, a space in the first of them', 0, 8, 'a b\nc', [], 'a b|cq day out', (m, link) => `${link ? 'a b' : m('a b')}\n\ncq day ${m('out')}`],
+  ['the first word, two spaces behind it,', 0, 3, 'ab\nc', [], 'ab|cq tiny day out', (m) => `${m('ab')}\n\ncq tiny day ${m('out')}`, wider],
+  ['the end of the first word, two spaces behind it,', 1, 2, 'ab\nc', [], 'nab|cq tiny day out', (m) => `${m('nab')}\n\ncq tiny day ${m('out')}`, wider],
+  ['the first word, two spaces behind it, undone and redone', 0, 3, 'ab\nc', [UNDO, REDO], 'ab|cq tiny day out', (m) => `${m('ab')}\n\ncq tiny day ${m('out')}`, wider],
+  ['the first word, two spaces behind it, undone', 0, 3, 'ab\nc', [UNDO], 'new tiny day out', (m) => `${m('new')} tiny day ${m('out')}`, wider],
+  ['the first word in a list, three spaces behind it,', 0, 3, 'ab\nc', [], 'one|ab|cq tiny day out|six', (m) => `- one\n- ${m('ab')}\n- cq tiny day ${m('out')}\n- six`, (line) => `- one\n- ${wider(wider(line))}\n- six`],
+  ['a bold link', 0, 3, 'h\nb c', [], 'one|h|b cq tiny day out|six', (m) => `one\n\n${ENGINE === 'webkit' ? `**[h]${LINK}**` : '**h**'}\n\nb cq tiny day ${m('out')}\n\nsix`, boldLink],
+  ['a bold link, undone and redone', 0, 3, 'h\nb c', [UNDO, REDO], 'one|h|b cq tiny day out|six', (m) => `one\n\n${ENGINE === 'webkit' ? `**[h]${LINK}**` : '**h**'}\n\nb cq tiny day ${m('out')}\n\nsix`, boldLink]
 ];
 const shownLines = (page) => page.locator(INK).evaluate((el) => [...el.querySelectorAll('p,li')].map((line) => line.innerText.replace(/\u00a0/g, ' ').replace(/[\u200b\n]/g, '')).join('|'));
 for (const phone of [false, true])
   for (const [what, right, picked, words, keys, rows, want, around = (line) => line] of LINES_OVER)
     for (const mark of phone || keys.length || rows.startsWith('one') ? GAP_MARKS.slice(0, 1) : GAP_MARKS) {
       const md = around(`${mark('new')} tiny day ${mark('out')}`);
+      const fold = (text) => (md.includes('  ') ? text.replace(/(?:[ \u00a0]|&nbsp;){2,}/g, ' ') : text);
       CASES.push([
         `${phone ? 'phone' : 'desktop'}: lines pasted over ${what} keep the space behind them in ${JSON.stringify(md)}`,
         async (browser, user) => {
           const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
             await caret('new', 0);
             await pressAll(page, [...Array(right).fill('ArrowRight'), ...Array(picked).fill('Shift+ArrowRight')]);
-            const was = await wordsIn(page);
+            const was = fold(await wordsIn(page));
             await pasteWords(page, words);
             await pressAll(page, keys);
-            const now = await wordsIn(page);
+            const now = fold(await wordsIn(page));
             expect(!now.includes('&nbsp;'), `the box holds ${now}`);
             if (keys.at(-1) === UNDO) expect(now === was, `the undo leaves ${now}`);
             else await page.keyboard.type('q');
-            const shown = await shownLines(page);
+            const shown = fold(await shownLines(page));
             expect(shown.replace(/^\|/, '') === rows, `the box shows ${JSON.stringify(shown)}`);
             return want(mark, mark('').startsWith('['));
           });

@@ -157,16 +157,27 @@ export function holdSpace(root: HTMLElement, spot: Spot, words: string, firm: Se
   if (!last && (words.endsWith('\n') || (text === endContainer && at > 0))) return false;
   const past = document.createRange();
   past.setStart(text, at + 1);
-  if (!/^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)))) return false;
+  const next = /[ \t]$/.test(words) ? /^\u200b*[^ \n\u200b]/ : /^ *\u200b*[^ \n\u200b]/;
+  if (!next.test(plainRows(partOf(line, past, false)))) return false;
   turnSpace(text, '\u00a0', at);
   firm.add(text);
   return true;
 }
 
-export function overSpaces(root: HTMLElement, { startContainer, startOffset, endContainer, endOffset }: Spot, words: string): { text: Text; at: number; spaces: string } | null {
-  if (startContainer === endContainer && (startOffset === endOffset || !/^(?:\n|[^\n]*[ \t])/.test(words))) return null;
+function losesLink(line: HTMLElement, text: Text, at: number): boolean {
+  const link = closest(text, 'a', line);
+  return link !== null && (text.parentElement !== link || link.parentElement !== line) && startsRow(line, text, at);
+}
+
+export function overSpaces(root: HTMLElement, { startContainer, startOffset, endContainer, endOffset }: Spot, words: string, chromium = false): { text: Text; at: number; spaces: string } | null {
   const line = lineAt(root, endContainer);
-  const [text, at = 0] = (line && signAfter(line, endContainer, endOffset)) ?? [];
+  if (!line) return null;
+  if (startContainer === endContainer) {
+    const [first, from = 0] = signAfter(line, startContainer, startOffset) ?? [];
+    const loose = /^(?:\n|[^\n]*[ \t])/.test(words) || (chromium && /^.\n/.test(words) && first !== undefined && losesLink(line, first, from));
+    if (startOffset === endOffset || !loose) return null;
+  }
+  const [text, at = 0] = signAfter(line, endContainer, endOffset) ?? [];
   const spaces = text && text !== startContainer && /^([ \u00a0]+)\u200b*[^ \u00a0\n\u200b]/.exec(text.data.slice(at))?.[1];
   return spaces ? { text, at: at + spaces.length, spaces } : null;
 }
