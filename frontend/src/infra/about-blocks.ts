@@ -864,7 +864,7 @@ export function blockWord(b: AboutBlock): string {
   return word ? `${kindWord(b.kind)} · ${word.slice(0, 40)}` : kindWord(b.kind);
 }
 
-type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; from?: number; kids: HNode[]; worn?: readonly string[] };
+type HNode = string | { tag: string; href: string; size: TextSize | null; head: number; from?: number; kids: HNode[]; worn?: readonly string[]; off?: readonly string[]; bare?: boolean };
 type HEl = Exclude<HNode, string>;
 
 const VOID_TAGS = new Set(['br', 'img', 'hr', 'meta', 'link', 'input', 'wbr']);
@@ -905,10 +905,15 @@ function decodeEntities(s: string): string {
 }
 
 const STYLED: readonly [string, ReadonlySet<string>, RegExp][] = [
-  ['b', new Set(['b', 'strong']), /(?:^|;)\s*font-weight\s*:\s*(?:bold|[6-9]00)/i],
+  ['b', new Set(['b', 'strong']), /(?:^|;)\s*font-weight\s*:\s*(?:bold|5(?!00)\d\d|[6-9]\d\d)/i],
   ['i', new Set(['i', 'em']), /(?:^|;)\s*font-style\s*:\s*italic/i],
   ['s', new Set(['s', 'strike', 'del']), /(?:^|;)\s*text-decoration(?:-line)?\s*:[^;]*line-through/i]
 ];
+const UNSTYLED: Record<string, RegExp> = {
+  b: /(?:^|;)\s*font-weight\s*:\s*(?:normal|lighter|(?:500|[1-4]?\d?\d)(?![\d.]))/i,
+  i: /(?:^|;)\s*font-style\s*:\s*normal/i,
+  s: /(?:^|;)\s*text-decoration(?:-line)?\s*:(?![^;]*line-through)/i
+};
 const STYLED_TAGS = new Set(['p', 'a', 'u', 'span', ...STYLED.flatMap(([, tags]) => [...tags])]);
 export const STYLE_SIZES: Record<string, TextSize> = { '0.75em': 'xs', '0.875em': 'sm', 'min(1.25em, 8rem)': 'lg', 'min(1.5em, 8rem)': 'xl', 'min(2em, 8rem)': '2xl' };
 const STYLE_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s])/i;
@@ -916,12 +921,16 @@ const STYLE_SIZE = /(?:^|;)\s*font-size\s*:\s*([^;]*[^;\s])/i;
 function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
   const written = /(?:^|\s)style="([^"]*)"/i.exec(attrs)?.[1] ?? '';
   const style = STYLED_TAGS.has(el.tag) ? written : '';
-  const above = open[open.length - 1]?.worn ?? [];
+  const none = STYLED.filter(([tag]) => UNSTYLED[tag]?.test(style));
+  el.off = none.map(([tag]) => tag).filter((tag) => tag !== 's');
+  el.bare = none.some(([, tags]) => tags.has(el.tag));
+  const above = (open[open.length - 1]?.worn ?? []).filter((tag) => !el.off?.includes(tag));
   const own = STYLED.filter(([, , on]) => on.test(style));
   el.worn = [...above, ...own.map(([tag]) => tag)];
-  const lit = ([tag, tags]: (typeof STYLED)[number]) => above.includes(tag) || open.some((n) => tags.has(n.tag));
-  const inside = (tags: ReadonlySet<string>) => open.some((n) => n.head < 0 && tags.has(n.tag));
-  const again = STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look[1]) || (own.includes(look) && lit(look))));
+  const marks = ([tag, tags]: (typeof STYLED)[number]) => (el.off?.includes(tag) ? [] : open.slice(open.findLastIndex((n) => n.off?.includes(tag)) + 1).filter((n) => tags.has(n.tag) && !n.bare));
+  const lit = (look: (typeof STYLED)[number]) => above.includes(look[0]) || marks(look).length > 0;
+  const inside = (look: (typeof STYLED)[number]) => marks(look).some((n) => n.head < 0);
+  const again = el.bare || STYLED.some((look) => look[1].has(el.tag) && (above.includes(look[0]) || inside(look) || (own.includes(look) && lit(look))));
   const size = el.size ? undefined : STYLE_SIZES[STYLE_SIZE.exec(style)?.[1] ?? ''];
   const line = el.tag === 'p';
   const kid = again || line ? { ...el, tag: 'span' } : el;
@@ -935,14 +944,42 @@ function inStyle(el: HEl, attrs: string, open: readonly HEl[]): HEl {
 function addWorn(kids: HNode[], n: HNode) {
   const last = kids.at(-1);
   const look = typeof n === 'string' || n.worn ? undefined : STYLED.find(([tag]) => tag === n.tag);
-  if (!look || typeof n === 'string' || typeof last !== 'object' || last.head >= 0 || !look[1].has(last.tag)) kids.push(n);
+  if (!look || typeof n === 'string' || typeof last !== 'object' || last.head >= 0 || last.off?.length || !look[1].has(last.tag)) kids.push(n);
   else for (const kid of n.kids) addWorn(last.kids, kid);
+}
+
+const takesOff = (n: HNode, tag: string): boolean => typeof n !== 'string' && (n.off?.includes(tag) || n.kids.some((k) => takesOff(k, tag)));
+
+function aroundPlain(nodes: HNode[], mark: HEl, tag: string): HNode[] {
+  const out: HNode[] = [];
+  let run: HEl | null = null;
+  for (const n of nodes) {
+    if (typeof n === 'string' || !takesOff(n, tag)) {
+      if (!run) out.push((run = { ...mark, kids: [] }));
+      run.kids.push(n);
+      continue;
+    }
+    run = null;
+    const off = [...(n.off ?? []), ...(mark.off ?? [])];
+    out.push({ ...n, off, kids: n.off?.includes(tag) ? n.kids : aroundPlain(n.kids, mark, tag) });
+  }
+  return out;
+}
+
+function liftPlain(nodes: HNode[]): HNode[] {
+  return nodes.flatMap((n) => {
+    if (typeof n === 'string') return [n];
+    const kids = liftPlain(n.kids);
+    const look = STYLED.find(([, tags]) => tags.has(n.tag));
+    return look && kids.some((k) => takesOff(k, look[0])) ? aroundPlain(kids, n, look[0]) : [{ ...n, kids }];
+  });
 }
 
 function parseHtml(html: string): HNode[] {
   const root: HEl = { tag: '#root', href: '', size: null, head: -1, kids: [] };
   const stack: HEl[] = [root];
   let skip = 0;
+  let plain = false;
   const re = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^>]*)>|([^<]+|<)/g;
   for (let m = re.exec(html); m; m = re.exec(html)) {
     const top = stack[stack.length - 1] ?? root;
@@ -975,8 +1012,9 @@ function parseHtml(html: string): HNode[] {
     };
     addWorn(top.kids, inStyle(el, m[3] ?? '', stack));
     if (!VOID_TAGS.has(tag) && !/\/\s*$/.test(m[3] ?? '')) stack.push(el);
+    plain ||= el.off !== undefined && el.off.length > 0;
   }
-  return root.kids;
+  return plain ? liftPlain(root.kids) : root.kids;
 }
 
 const LEAN_ON = '\ufdd0';

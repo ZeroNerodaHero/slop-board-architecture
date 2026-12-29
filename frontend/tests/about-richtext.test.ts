@@ -215,6 +215,46 @@ const AROUND: readonly [string, string][] = [
   ['q', 'z']
 ];
 
+const PLAINS: readonly [readonly string[], string, readonly string[], (words: string) => string][] = [
+  [['font-weight: normal', 'font-weight: 400', 'font-weight:500', 'font-weight: 50', 'font-weight: lighter'], 'font-weight: bold', ['b', 'strong'], (w) => `**${w}**`],
+  [['font-style: normal'], 'font-style: italic', ['i', 'em'], (w) => `*${w}*`]
+];
+
+test('a word whose style takes a look away is saved plain', () => {
+  for (const [offs, on, tags, mark] of PLAINS)
+    for (const off of offs) {
+      const saves = (html: string, md: string) => assert.equal(htmlToMarkdown(html), md, html);
+      const plain = `<span style="${off}; color: red;">elk</span>`;
+      for (const tag of tags) {
+        saves(`<p><${tag}>moss ${plain} fern</${tag}></p>`, `${mark('moss')} elk ${mark('fern')}`);
+        saves(`<p><${tag}>${plain} fern</${tag}></p>`, `elk ${mark('fern')}`);
+        saves(`<p><${tag}>${plain}</${tag}></p>`, 'elk');
+        saves(`<p><${tag} style="${off}">elk</${tag}> ox</p>`, 'elk ox');
+        saves(`<p><${tag}>moss <span style="${off}">elk <${tag}>ox</${tag}></span></${tag}></p>`, `${mark('moss')} elk ${mark('ox')}`);
+        saves(`<p><${tag}>moss <span data-size="lg" style="${off}">elk</span></${tag}></p>`, `${mark('moss')} {lg|elk}`);
+        saves(`<p><${tag}>moss <a href="https://x.example/a" style="${off}">elk</a></${tag}></p>`, `${mark('moss')} [elk](https://x.example/a)`);
+      }
+      saves(`<p>a <span style="${on}">moss ${plain} fern</span></p>`, `a ${mark('moss')} elk ${mark('fern')}`);
+      saves(`<p style="${on}">moss ${plain} fern</p><p>end</p>`, `${mark('moss')} elk ${mark('fern')}\n\nend`);
+    }
+  assert.equal(htmlToMarkdown('<p><b><i>moss <span style="font-weight: normal;">elk</span></i></b></p>'), '***moss** elk*');
+  assert.equal(htmlToMarkdown('<p><s><b>moss <span style="font-weight: normal;">elk</span></b></s></p>'), '~~**moss** elk~~');
+});
+
+test('a word stays bold, slanted or struck when its style takes nothing away', () => {
+  for (const style of ['font-weight: 550', 'font-weight: 600', 'font-weight: bolder', 'font-weight: inherit']) assert.equal(htmlToMarkdown(`<p><b>moss <span style="${style}">elk</span></b></p>`), '**moss elk**', style);
+  assert.equal(htmlToMarkdown('<p>a <span style="font-weight: 550">elk</span></p>'), 'a **elk**');
+  assert.equal(htmlToMarkdown('<p><i>moss <span style="font-style: inherit">elk</span></i></p>'), '*moss elk*');
+  for (const style of ['text-decoration: none', 'text-decoration-line: none', 'text-decoration: underline']) {
+    for (const tag of ['s', 'strike', 'del']) {
+      assert.equal(htmlToMarkdown(`<p><${tag}>moss <span style="${style}">elk</span></${tag}></p>`), '~~moss elk~~', style);
+      assert.equal(htmlToMarkdown(`<p><${tag} style="${style}">elk</${tag}> ox</p>`), 'elk ox', style);
+    }
+    assert.equal(htmlToMarkdown(`<p><span style="text-decoration: line-through">moss <span style="${style}">elk</span></span></p>`), '~~moss elk~~', style);
+    assert.equal(htmlToMarkdown(`<p style="text-decoration: line-through">moss <span style="${style}">elk</span></p>`), '~~moss elk~~', style);
+  }
+});
+
 test('a look inside the same look as a style is saved once', () => {
   const link = '(https://x.example/a)';
   for (const [style, tags, mark] of WORN)
