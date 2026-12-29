@@ -67,7 +67,7 @@ function LiveFrame({ live, name, meta, className }: { live: Live; name: string; 
   return (
     <div ref={setFrame} inert aria-hidden data-preset-live="" className={cn('pointer-events-none relative select-none overflow-hidden', className)}>
       <div style={{ width: PHONE_AT, transform: `scale(${width / PHONE_AT})` }} className="absolute left-0 top-0 origin-top-left">
-        <GridFrame rows={live.rows} cols={live.cols}>
+        <GridFrame rows={live.rows} cols={live.cols} width={PHONE_AT}>
           {live.blocks.map((b) => (
             <div key={b.id} data-kind={b.kind} style={cellStyle(b)} className="min-w-0">
               <BlockView b={b} name={name} meta={meta} still />

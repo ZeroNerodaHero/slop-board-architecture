@@ -1,14 +1,15 @@
 import { type CSSProperties, type HTMLAttributes, type ReactNode, type Ref, useLayoutEffect, useState } from 'react';
 
 import { type AboutBlock, gapFor } from '@/infra/about-blocks';
+import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit';
 import { cn } from '@/utils/cn';
 
 export { gapFor };
 
 export const PHONE_AT = 560;
 
-export function cellSize(cols: number): string {
-  return `calc((100cqw - ${(cols - 1) * gapFor(cols)}px) / ${cols})`;
+export function cellSize(cols: number, width?: number): string {
+  return `calc((${width ? `${width}px` : '100cqw'} - ${(cols - 1) * gapFor(cols)}px) / ${cols})`;
 }
 
 export function useWidth(el: HTMLElement | null): number {
@@ -44,6 +45,7 @@ export function cellStyle(b: AboutBlock): CSSProperties {
 export function GridFrame({
   rows,
   cols,
+  width,
   fixed = false,
   children,
   className,
@@ -52,12 +54,13 @@ export function GridFrame({
 }: {
   rows: number;
   cols: number;
+  width?: number;
   fixed?: boolean;
   children: ReactNode;
   className?: string;
   gridRef?: Ref<HTMLDivElement>;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'className'>) {
-  const cell = cellSize(cols);
+  const cell = cellSize(cols, SLOW_CONTAINER_UNIT ? width : undefined);
   return (
     <div className="[container-type:inline-size]">
       <div

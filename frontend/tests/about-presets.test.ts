@@ -190,7 +190,7 @@ test('a saved preset thumbnail renders its real text and picture blocks', () => 
   const parts = src('shared-components/about/PresetParts.tsx');
   assert.match(parts, /import \{ BlockView, type PageMeta \} from '\.\/BlockView';/);
   assert.match(parts, /<BlockView b=\{b\} name=\{name\} meta=\{meta\} still \/>/);
-  assert.match(parts, /<GridFrame rows=\{live\.rows\} cols=\{live\.cols\}>/);
+  assert.match(parts, /<GridFrame rows=\{live\.rows\} cols=\{live\.cols\} width=\{PHONE_AT\}>/);
   assert.match(parts, /transform: `scale\(\$\{width \/ PHONE_AT\}\)`/);
   const view = src('shared-components/about/BlockView.tsx');
   assert.match(view, /loading=\{still \? 'lazy' : undefined\}/);

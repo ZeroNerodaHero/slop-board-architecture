@@ -531,6 +531,17 @@ test('existing heading blocks still start with rows', () => {
 
 const aboutSrc = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '../src/shared-components/about', f), 'utf8');
 
+test('a touch chrome gets no container unit on screen, because one slows enter in a long text', () => {
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, '../src', f), 'utf8');
+  const home = src('app/home/PhoneHome.tsx');
+  const [, touch, others] = /WORD_SIZES = SLOW_CONTAINER_UNIT\s+\? ('.*')\s+: ('.*')/.exec(home) ?? [];
+  assert.doesNotMatch(touch, /\dcq/);
+  assert.match(others, /4\.71cqw.*12cqw/);
+  assert.doesNotMatch(home.replace(others, '').replace('print:![--tabs-width:100cqw]', ''), /\dcq/);
+  assert.match(aboutSrc('AboutEditor.tsx'), /width=\{scaled \? DESIGN_WIDTH : openWidth\}/);
+  assert.match(aboutSrc('AboutGrid.tsx'), /cellSize\(cols, SLOW_CONTAINER_UNIT \? width : undefined\)/);
+});
+
 test('pickers list kinds from ADD_KINDS', () => {
   assert.match(aboutSrc('GridParts.tsx'), /ADD_KINDS\.map/);
   assert.doesNotMatch(aboutSrc('GridParts.tsx'), /BLOCK_KINDS\.map/);

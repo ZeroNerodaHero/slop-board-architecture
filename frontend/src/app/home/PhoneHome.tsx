@@ -12,6 +12,7 @@ import { PhoneHomeFound, PhoneHomeSearch, usePhoneSearch } from '@/app/search/ph
 import { askDraft, heldDraft } from '@/infra/about-held'
 import { meAtom } from '@/infra/atoms/auth-atoms'
 import { spotUnder } from '@/infra/block-spot'
+import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit'
 import { PHONE_SHELL } from '@/infra/mobile'
 import { isValidName } from '@/infra/names'
 import { EditorPart } from '@/shared-components/about/editor-part'
@@ -31,7 +32,9 @@ const EDITOR_WAIT_MS = 4000
 const SEARCH = { place: '', field: 'home-search', opener: 'home-search-open' }
 const PENCIL = 'home-profile-edit'
 const PROFILE = HOME_VIEWS.indexOf('profile')
-const WORD_SIZES = '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
+const WORD_SIZES = SLOW_CONTAINER_UNIT
+  ? '[--word:clamp(13px,calc(var(--tabs-width)*4.71/100+3.2px),17px)] [--gap:clamp(6px,calc(var(--tabs-width)*12/100-18.9px),16px)]'
+  : '[--word:clamp(13px,calc(4.71cqw+3.2px),17px)] [--gap:clamp(6px,calc(12cqw-18.9px),16px)]'
 const RING_KEYS = ['Tab', 'ArrowLeft', 'ArrowRight', 'Enter', ' ']
 
 function still(): boolean {
@@ -40,6 +43,19 @@ function still(): boolean {
 
 function slide(el: HTMLElement | null, to: number) {
   if (el) el.scrollTo({ left: to * el.clientWidth, behavior: still() ? 'instant' : 'smooth' })
+}
+
+function useTabsWidth(tabs: RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const row = tabs.current
+    const box = row?.parentElement
+    if (!SLOW_CONTAINER_UNIT || !row || !box) return
+    const size = () => box.style.setProperty('--tabs-width', `${row.getBoundingClientRect().width}px`)
+    size()
+    const watch = new ResizeObserver(size)
+    watch.observe(row)
+    return () => watch.disconnect()
+  }, [tabs])
 }
 
 function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLDivElement | null>, bar: RefObject<HTMLSpanElement | null>, fill: RefObject<HTMLSpanElement | null>) {
@@ -199,6 +215,7 @@ export function PhoneHome() {
   const tabs = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
   const fill = useRef<HTMLSpanElement>(null)
+  useTabsWidth(tabs)
   const { at, named, settleNow } = usePager(pages, tabs, bar, fill)
   const [near, setNear] = useState(at >= PROFILE - 1)
   if (!near && at >= PROFILE - 1) setNear(true)
@@ -244,7 +261,7 @@ export function PhoneHome() {
     <SearchTurnContext value={turn}>
       <main ref={main} className={PHONE_SHELL}>
         <PhoneTop>
-          <div data-search-away="" className="flex min-w-0 flex-1 [container-type:inline-size]">
+          <div data-search-away="" className="flex min-w-0 flex-1 [container-type:inline-size] print:![--tabs-width:100cqw]">
             <div
               ref={tabs}
               role="tablist"

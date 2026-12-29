@@ -67,6 +67,7 @@ import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture, cropWanted } from '@/infra/atoms/crop-atoms';
 import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
+import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -110,6 +111,7 @@ const DRAW_HOLD = 150;
 const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
+const PAGE_SIDES = 32;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
@@ -1657,12 +1659,16 @@ export function AboutEditor({
   const shape = useAtomValue(shapeAtom);
   const canvasProps = { id: 'about-canvas' };
 
-  const touchMin = { '--grid-min': `${cols * TOUCH_CELL + (cols - 1) * gapFor(cols)}px` } as CSSProperties;
+  const leastWidth = cols * TOUCH_CELL + (cols - 1) * gapFor(cols);
+  const touchMin = { '--grid-min': `${leastWidth}px` } as CSSProperties;
+  const opensSmall = SLOW_CONTAINER_UNIT && width === 0 && window.innerWidth < PHONE_AT;
+  const openWidth = opensSmall ? Math.max(leastWidth, document.documentElement.getBoundingClientRect().width - PAGE_SIDES) : undefined;
 
   const grid = (
     <GridFrame
       rows={rows}
       cols={cols}
+      width={scaled ? DESIGN_WIDTH : openWidth}
       fixed
       gridRef={setGrid}
       role="group"
