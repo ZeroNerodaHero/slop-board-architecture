@@ -2163,7 +2163,7 @@ function ManageDialog({
   const { error, unsaved } = told.line;
   const inLine = wordsOf(unsaved, !error);
   const notice = noticeOf(told, phone);
-  const inNotice = wordsOf(notice.unsaved, true);
+  const inNotice = wordsOf(notice.unsaved, false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
   const run: Run = async (work, doing = 'saved') => {

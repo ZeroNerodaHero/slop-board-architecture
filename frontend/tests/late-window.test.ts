@@ -740,7 +740,7 @@ for (const [i, [words, ask, work]] of WORKS.entries()) {
     await work()
     scrolled = true
     await fails()
-    assert.deepEqual([inManage(), stage.shown], ['broke', ['group-manage-notice: broke']])
+    assert.deepEqual([inManage(), stage.shown], ['broke', [`group-manage-notice: ${words.startsWith('not saved') ? words : 'broke'}`]])
     scrolled = false
     await press('manage-tab-about')
     assert.deepEqual([inManage(), stage.shown], ['', []])
@@ -2542,6 +2542,20 @@ for (const [what, open, id, path, , [first, second]] of PRESSED)
         assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, `${named} not saved: not allowed`])
       })
   }
+
+for (const [what, open, id, path, , [first]] of PRESSED)
+  test(`${what}: one press refused is named in the notice and not in the line`, async () => {
+    const named = { color: 'color', channel: 'channel name', role: 'role name' }[what] ?? what
+    await open()
+    type(id, what === 'channel' ? 'one1' : /(\w+)"?\}?$/.exec(first!)![1]!)
+    slow = path
+    await submit(id)
+    scrolled = true
+    lost = [path, () => says(403, { error: 'not allowed' })]
+    whats.length = 0
+    await ends()
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, 'not allowed'])
+  })
 
 for (const [what, open, path, cooldown] of [
   ['channel', openTwo, /\/channels\/two$/, /\/channels\/two\/cooldown$/],
