@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { capLines, capText } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
-import { fitAdded, fullTeller } from '@/infra/title-edit';
+import { fitAdded, fullTeller, leavesOut } from '@/infra/title-edit';
 import { countPoints } from '@/infra/whole-signs';
 import { cn } from '@/utils/cn';
 
+import { copies, takeFrom, useDragSource } from './drag-source.ts';
 import { COUNTED, FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn, spotUnder } from './text-room';
@@ -85,6 +86,7 @@ export function InlineText({
   const [teller] = useState(() => fullTeller(onFull));
   const cutting = useRef(0);
   const settling = useRef(false);
+  const source = useDragSource(editable);
   const cap = lines ? capLines : capText;
   const over = (el: HTMLElement) => countPoints(wordsOf(el)) > max;
   const roomAt = (el: HTMLElement, spot: Ends) => max - countPoints(wordsOf(el)) + countPoints(rangeOf(spot).toString());
@@ -254,13 +256,21 @@ export function InlineText({
           const spot = cut === text && countPoints(text) + SPACES_AROUND <= room ? null : spotUnder(el, e.clientX, e.clientY);
           if (!spot) return;
           e.preventDefault();
+          const taken = source.current;
+          const all = cap(text, Infinity);
+          const was = wordsOf(el);
           if (cut) {
             el.focus();
             const [at] = offsetsIn(el, spot);
             pick(el, at, at);
             document.execCommand('insertText', false, cut);
+            if (taken && taken.field !== el && wordsOf(el) !== was && !leavesOut(all, cut) && !copies(e.nativeEvent, taken)) {
+              takeFrom(taken);
+              el.focus({ preventScroll: true });
+              pick(el, at + cut.length, at + cut.length);
+            }
           }
-          teller.put(wordsOf(el), cap(text, Infinity), cut);
+          teller.put(wordsOf(el), all, cut);
         }}
         onPaste={(e) => {
           e.preventDefault();

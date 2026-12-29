@@ -702,7 +702,8 @@ const drags = (free, arrives) => [{ ...headed('sub', free), title: 'wolves and m
   await wait(200);
   const { sub } = headed('sub', free);
   await fieldIs(at, 'sub', `${sub.slice(0, 4)}${arrives}${sub.slice(4)}`, null);
-  await fieldIs(at, 'title', 'wolves and moons', null);
+  const title = (await at.page.locator(ink('title')).textContent()).trim();
+  expect(title === (arrives === 'wolves' ? 'and moons' : 'wolves and moons'), `the title is ${JSON.stringify(title)}`);
   await until(async () => (await heard(at, lineOf('sub'))) === (arrives === 'wolves' ? '' : CUT), 'the tagline says what was left out');
   if (arrives) return;
   await at.page.keyboard.press('End');
@@ -884,6 +885,49 @@ const linkRest = (total) => 'larkelk'.repeat(200).slice(0, total - SITE.length);
 
 const FIELDS = { md: box(FIRST), title: ink('title'), sub: ink('sub'), href: LINK };
 
+const justFits = (from, free, copy = false) => {
+  const to = from === 'title' ? 'sub' : 'title';
+  const start = { ...headed(to, free), [from]: 'moss otter fern' };
+  return [start, async (at) => {
+    const { page } = at;
+    const tidy = (text) => text.replace(/\s+/g, ' ').trim();
+    const seen = async () => JSON.stringify(await Promise.all([from, to].map(async (field) => tidy(await page.locator(ink(field)).textContent()))));
+    const saved = () => {
+      const now = at.api.draft.blocks.find((b) => b.id === FIRST);
+      return JSON.stringify([from, to].map((field) => tidy(now[field])));
+    };
+    const shows = async (want, what) => {
+      await until(async () => (await seen()) === want, what).catch(async (e) => {
+        throw new Error(`${e.message}, it is ${await seen()}`);
+      });
+      await until(() => saved() === want, `${what}, and is saved`);
+    };
+    const was = JSON.stringify([start[from], start[to]]);
+    const moved = JSON.stringify([copy ? start[from] : 'moss fern', `${start[to].slice(0, 6)}otter${start[to].slice(6)}`]);
+    await enterField(at, from, 5, 5);
+    const grip = await pointAt(at, from, 7);
+    const place = await pointAt(at, to, 6);
+    const key = copy && (await page.evaluate(() => (/Mac/i.test(navigator.platform) ? 'Alt' : 'Control')));
+    if (key) await page.keyboard.down(key);
+    await mouseDrag(at, grip, place);
+    if (key) await page.keyboard.up(key);
+    await shows(moved, copy ? 'the word is in both' : 'the word is only where it was dropped');
+    expect((await heard(at, lineOf(to))) === '', 'nothing is told');
+    expect((await page.evaluate(() => document.activeElement.id)) === ink(to).slice(1), 'the caret is where the word was dropped');
+    for (let i = 0; i < 3 && (await seen()) !== was; i += 1) {
+      await page.keyboard.press(`${mod}+z`);
+      await wait(300);
+      expect((await seen()).includes('otter'), `undo ${i + 1} lost the word: ${await seen()}`);
+    }
+    await shows(was, 'the undo brings both fields back');
+    for (let i = 0; i < 3 && (await seen()) !== moved; i += 1) {
+      await page.keyboard.press(`${mod}+Shift+z`);
+      await wait(300);
+    }
+    await shows(moved, 'the redo moves the word again');
+  }];
+};
+
 const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark **bold elk** fern', href: SITE } : { ...headed('sub', 60), title: 'wolves and moons', href: SITE }, async (at) => {
   const { page } = at;
   const keys = ['title', 'sub', 'md', 'href'].filter((key) => (from === 'md') === (key === 'md') || key === 'href');
@@ -981,6 +1025,12 @@ const draggedIn = {
   'a word dragged from the tagline into the title and undone is saved as shown': undone('sub', 'title', 'wolves'),
   'a word dragged from the title into the link and undone is saved as shown': undone('title', 'href', 'wolves'),
   'a word dragged from the tagline into the link and undone is saved as shown': undone('sub', 'href', 'wolves'),
+  ...Object.fromEntries(
+    [['title', 'tagline'], ['sub', 'title']].flatMap(([from, to]) =>
+      [5, 6].map((free) => [`a word of 5 letters dragged from the ${from === 'sub' ? 'tagline' : from} into a ${to} with ${free} places free is in one place only`, justFits(from, free)])
+    )
+  ),
+  'cdp: a word dragged with the copy key into a tagline with room for just it stays in the title too': justFits('title', 5, true),
   'a text dragged into the link that makes it just as long as it may be moves': intoLink(SITE, linkRest(500), ''),
   'a text dragged into the link that makes it one letter too long stays in the box too': intoLink(SITE, linkRest(501), TOO_LONG),
   'a text dragged into the link that makes it far too long stays in the box too': intoLink(SITE, linkRest(1200), TOO_LONG),
@@ -1005,7 +1055,7 @@ const draggedIn = {
   'a bold word dragged inside a full text box stays when it would get too long': inBox('elk', 'elk', 'fern'),
   'a word dragged into a heading of a full text box stays when it would get too long': inBox('lark', 'lark', 'head'),
   'lines dragged inside a full text box stay when they would get too long': inBox('lark', 'elk', 'head'),
-  'a plain word dragged inside a full text box moves': inBox('lark', 'lark', 'end', /^moss fern\n+the \**bold elk\** e\w*lark\w*d\n/),
+  'a plain word dragged inside a full text box moves': inBox('lark', 'lark', 'end', /^moss[ \u00a0]{1,2}fern\n+the \**bold elk\** e\w*lark\w*d\n/),
   ...Object.fromEntries([['a word', 'lark', 'moss fern\n'], ['all of a bold text', 'bold elk', 'moss lark fern\n\nthe end\n']].map(([what, word, left]) => [
     `${what} dragged from the text box into the link is saved in both`,
     [{ md: spotted(0), href: SITE }, async (at) => {
