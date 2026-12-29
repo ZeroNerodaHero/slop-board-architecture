@@ -219,7 +219,7 @@ export function formatWord(type: string): string {
   return type === 'image/jpeg' ? 'jpeg' : type === 'image/webp' ? 'webp' : type === 'image/gif' ? 'gif' : 'png';
 }
 
-function drawScaled(source: CanvasImageSource, sx: number, sy: number, sw: number, sh: number, width: number, height: number, turns: Turns = 0): HTMLCanvasElement {
+function drawScaled(source: ImageBitmap | HTMLCanvasElement, sx: number, sy: number, sw: number, sh: number, width: number, height: number, turns: Turns = 0): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -229,7 +229,9 @@ function drawScaled(source: CanvasImageSource, sx: number, sy: number, sw: numbe
   ctx.imageSmoothingQuality = 'high';
   const local = turnedSize(width, height, turns);
   ctx.setTransform(...drawTransform(turns, width, height));
-  ctx.drawImage(source, sx, sy, sw, sh, 0, 0, local.width, local.height);
+  const x = clamp(sx, 0, source.width);
+  const y = clamp(sy, 0, source.height);
+  ctx.drawImage(source, x, y, Math.min(sw, source.width - x), Math.min(sh, source.height - y), 0, 0, local.width, local.height);
   return canvas;
 }
 
@@ -239,7 +241,7 @@ export function releaseCanvas(canvas: HTMLCanvasElement): void {
 }
 
 export function drawPicture(picture: ImageBitmap, rect: Rect, width: number, height: number, turns: Turns = 0): HTMLCanvasElement {
-  let source: CanvasImageSource = picture;
+  let source: ImageBitmap | HTMLCanvasElement = picture;
   let { x, y, w, h } = rect;
   const local = turnedSize(width, height, turns);
   while (w >= local.width * 2 && h >= local.height * 2) {

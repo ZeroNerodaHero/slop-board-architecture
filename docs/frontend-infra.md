@@ -662,7 +662,9 @@ size the api wants and encoded here. So the api never decodes an image (profile.
 checks the first bytes and the size, and puts the bytes in the bucket as they came.
 
 This file is the geometry (the rectangle, kept inside the picture and in shape) and the cut
-itself. The dialog draws it; `crop-atoms.ts` opens it.
+itself. The dialog draws it; `crop-atoms.ts` opens it. The rectangle can lie a hair outside the
+picture (rounding, 1e-13 px). Safari's engine draws nothing from such a rectangle and the cut
+comes out black, so `drawScaled` holds it inside right where it is drawn.
 
  A rectangle of the picture, in the picture's own pixels.
 

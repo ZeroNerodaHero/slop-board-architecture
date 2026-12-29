@@ -215,23 +215,46 @@ const during = (what) => async (at) => {
   await at.turn();
   await at.discarded();
 };
-const picture = (page) =>
-  page.evaluate(async () => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 60;
-    canvas.height = 40;
-    canvas.getContext('2d').fillRect(0, 0, 60, 40);
-    const url = canvas.toDataURL('image/png');
-    return url.slice(url.indexOf(',') + 1);
-  });
-const choose = async (at) => {
-  const buffer = Buffer.from(await picture(at.page), 'base64');
+const picture = (page, [width, height, color]) =>
+  page.evaluate(
+    async ([width, height, color]) => {
+      const canvas = Object.assign(document.createElement('canvas'), { width, height });
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, width, height);
+      const url = canvas.toDataURL('image/png');
+      return url.slice(url.indexOf(',') + 1);
+    },
+    [width, height, color]
+  );
+const choose = async (at, look = [60, 40, '#000']) => {
+  const buffer = Buffer.from(await picture(at.page, look), 'base64');
   await at.hit(`#about-editor [data-block="${PIC}"] > [role=button]`);
   await at.page.locator('#about-block-modal').waitFor();
   await at.page.locator('#about-picture-file').evaluate((el) => (el.click = () => undefined));
   await at.hit('#about-change-image');
   await at.page.locator('#about-picture-file').setInputFiles({ name: 'p.png', mimeType: 'image/png', buffer });
   await at.page.locator('#crop-use:not([disabled])').waitFor();
+};
+const cutColor = (turns) => async (at) => {
+  await at.page.evaluate(() => {
+    const { toBlob } = HTMLCanvasElement.prototype;
+    HTMLCanvasElement.prototype.toBlob = function (done, ...how) {
+      toBlob.call(this, (blob) => done((window.cut = blob)), ...how);
+    };
+  });
+  await choose(at, [4032, 3024, '#fff']);
+  for (let i = 0; i < turns; i += 1) await at.hit('#crop-rotate');
+  await at.hit('#crop-use');
+  await landed(at);
+  const [width, height, light] = await at.page.evaluate(async () => {
+    const cut = await createImageBitmap(window.cut);
+    const canvas = Object.assign(document.createElement('canvas'), { width: cut.width, height: cut.height });
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(cut, 0, 0);
+    return [cut.width, cut.height, ctx.getImageData(cut.width >> 1, cut.height >> 1, 1, 1).data[0]];
+  });
+  expect(width < height && light > 250, `a white photo was cut to ${width} x ${height} with a light of ${light}`);
 };
 const landed = (at) => until(() => at.api.draft?.blocks.find((b) => b.id === PIC)?.file === 77, 'the picture is in the draft');
 const gone = async (at, sel) => {
@@ -877,6 +900,12 @@ const CASES = {
       await landed(at);
     }
   },
+  ...Object.fromEntries(
+    [
+      ['', 0, 4, 11],
+      [', turned', 1, 3, 4]
+    ].map(([how, turns, w, h]) => [`crop: a photo in a tall block keeps its color${how}`, { desktop: true, blocks: [{ ...block(PIC, 1, '', 'image'), w, h }], run: cutColor(turns) }])
+  ),
   'open: an upload on its way': {
     run: async (at) => {
       at.api.ms.file = 1500;

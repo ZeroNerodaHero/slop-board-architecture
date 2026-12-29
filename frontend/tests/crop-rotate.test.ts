@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { gapFor, unitPx } from '../src/infra/about-blocks.ts';
 import {
   centredRect,
   cornerRect,
+  drawPicture,
   drawTransform,
   keepsFile,
   maxZoom,
@@ -227,4 +229,72 @@ test('a free cut is sized in the turned picture, and a turned picture never goes
     const size = turnedSize(2000, 1000, t);
     assert.equal(keepsFile(FREE_PICTURE, file, centredRect(size.width, size.height, null), size.width, size.height, t), false);
   }
+});
+
+class FakeCanvas {
+  width = 0;
+  height = 0;
+  getContext() {
+    return { setTransform: () => undefined, drawImage: (source: { width: number; height: number }, ...at: number[]) => drawn.push({ source: [source.width, source.height], at }) };
+  }
+}
+const drawn: { source: [number, number]; at: number[] }[] = [];
+const drawnFrom = (rect: Rect, width: number, height: number, out: number, t: Turns = 0) => {
+  const { document: page, HTMLCanvasElement: canvas } = globalThis;
+  Object.assign(globalThis, { document: { createElement: () => new FakeCanvas() }, HTMLCanvasElement: FakeCanvas });
+  drawn.length = 0;
+  try {
+    drawPicture({ width, height } as ImageBitmap, rect, out, out, t);
+  } finally {
+    Object.assign(globalThis, { document: page, HTMLCanvasElement: canvas });
+  }
+  return drawn.map(({ source, at }) => ({ source: { width: source[0], height: source[1] }, at }));
+};
+const fits = (at: number, length: number, most: number) => at >= 0 && length > 0 && at + length <= most && Math.fround(Math.fround(at) + Math.fround(length)) <= most;
+const wholly = ([x, y, w, h]: number[], width: number, height: number) => fits(x, w, width) && fits(y, h, height);
+const held = (rect: Rect, width: number, height: number, t: Turns = 0) => {
+  const from = [rect.x, rect.y, rect.w, rect.h];
+  const steps = drawnFrom(rect, width, height, 1600, t);
+  for (const { source, at } of steps) assert.ok(wholly(at, source.width, source.height), `${at.slice(0, 4)} is not inside ${source.width} x ${source.height}`);
+  const [first] = steps;
+  if (wholly(from, width, height)) assert.deepEqual(first.at.slice(0, 4), from);
+  else first.at.slice(0, 4).forEach((n, i) => near(n, from[i], Math.max(width, height) * 2 ** -22));
+};
+
+test('the frame of a block is drawn from inside the picture', () => {
+  const photos = [
+    [4032, 3024],
+    [3024, 4032],
+    [4000, 3000],
+    [1920, 1080],
+    [1179, 2556],
+    [6000, 4000],
+    [1023, 767],
+    [333, 1000],
+    [97, 61],
+    [1, 20000]
+  ];
+  for (const [width, height] of photos)
+    for (let bw = 1; bw <= 16; bw++)
+      for (let bh = 1; bh <= 14; bh++) {
+        const cells = (unitPx(16) * bw - gapFor(16)) / (unitPx(16) * bh - gapFor(16));
+        const aspect = cells >= 1 ? 1600 / Math.round(1600 / cells) : Math.round(1600 * cells) / 1600;
+        let [w, h] = [width, height];
+        let r = centredRect(w, h, aspect);
+        for (const t of TURNS) {
+          held(sourceRect(r, width, height, t), width, height, t);
+          held(sourceRect(movedRect(scaledRect(r, 1 / 1.7, aspect, w, h), w, h, w, h), width, height, t), width, height, t);
+          r = rotatedCrop(r, w, h, aspect);
+          [w, h] = [h, w];
+        }
+      }
+});
+
+test('a frame that ends at the edge is drawn from inside a picture of any size', () => {
+  for (const most of [1, 2, 3, 7, 97, 1023, 3024, 4032, 4097, 20000])
+    for (let i = 0; i <= 500; i++) {
+      const at = (most * i) / 501;
+      held({ x: at, y: 0, w: most - at, h: 1 }, most, 1);
+      held({ x: 0, y: at, w: 1, h: most - at }, 1, most);
+    }
 });
