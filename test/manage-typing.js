@@ -1066,7 +1066,7 @@ const pressed = ([what, tab, presses, end]) => async (it, phone) => {
       if (!phone) await pane(it, 'end');
       await listens(it);
     }
-    if (phone) await it.press(`${selector} >> nth=0`);
+    if (phone && selector !== '[role=menuitem]') await it.press(`${selector} >> nth=0`);
     else await it.page.evaluate((selector) => document.querySelector(selector).click(), selector);
   }
   if (end) {
