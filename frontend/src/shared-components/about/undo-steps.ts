@@ -1,8 +1,8 @@
-import { type Composed, isHalfComposed, seenHtml } from '@/infra/about-lines';
+import { type Composed, isHalfComposed, rowsOf, seenHtml } from '@/infra/about-lines';
 
 export type Place = [line: number, spot: number];
 
-export type Pick = { was: number; now: number; halves: number[]; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
+export type Pick = { was: number; now: number; halves: number[]; rows?: number[]; start?: Place; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
 
 export function shotOf(html: string): number {
   const seen = seenHtml(html);
@@ -16,6 +16,8 @@ export function shotOf(html: string): number {
   }
   return (high & 0x1fffff) * 0x100000000 + (low >>> 0);
 }
+
+export const rowsShot = (html: string) => shotOf(rowsOf(html));
 
 export function knows(picks: Pick[], ahead: Pick[], html: string): boolean {
   const now = shotOf(html);
@@ -32,7 +34,8 @@ export function stepTo(picks: Pick[], ahead: Pick[], old: string, html: string, 
   const now = shotOf(html);
   const [left, gone] = back ? [picks, ahead] : [ahead, picks];
   const shown = (p: Pick) => (back ? p.was : p.now) === now;
-  const at = left.findLastIndex((p) => shown(p) || p.halves.includes(now));
+  const rows = left.some((p) => p.rows) ? rowsShot(html) : 0;
+  const at = left.findLastIndex((p) => shown(p) || p.halves.includes(now) || p.rows?.includes(rows));
   const to = left[at];
   if (to) {
     const passed = left.splice(shown(to) ? at : at + 1).reverse();

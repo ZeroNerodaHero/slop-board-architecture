@@ -2,6 +2,8 @@ process.env.ENGINE ||= 'chromium';
 const { expect, runAll, until, wait } = require('./about-mock');
 const LINES = 400;
 const MOST = 50;
+const ROWS = 200;
+const PASTE_MOST = 3000;
 const BOX = '#about-block-modal [contenteditable="true"]';
 const BOARD = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 0, posts: 0, images: 0, archived: 0, category: 'main' };
 const HOME = {
@@ -19,11 +21,22 @@ const fill = ({ api }) => {
   api.draft.blocks[0].md = 'a few words\n'.repeat(LINES).trim();
 };
 
-const enter = async ({ context, tab, press }) => {
+const openBox = async ({ tab, press }) => {
   await press('[data-block="held1"] > [role=button]');
   const box = tab.locator(BOX);
   await box.waitFor();
   await until(() => box.evaluate((el) => document.activeElement === el), 'the box has the caret');
+  return box;
+};
+
+const countLayouts = async ({ context, tab }) => {
+  const chrome = await context.newCDPSession(tab);
+  await chrome.send('Performance.enable');
+  return async () => (await chrome.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount').value;
+};
+
+const enter = async ({ context, tab, press }) => {
+  const box = await openBox({ tab, press });
   const words = () => box.evaluate((el) => el.innerText.split('\n').filter((line) => line.trim()).length);
   const before = await words();
   expect(before === LINES, `the box has ${before} lines, not ${LINES}`);
@@ -34,14 +47,77 @@ const enter = async ({ context, tab, press }) => {
     getSelection().collapse(texts[texts.length >> 1], 5);
   });
   await wait(700);
-  const chrome = await context.newCDPSession(tab);
-  await chrome.send('Performance.enable');
-  const layouts = async () => (await chrome.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount').value;
+  const layouts = await countLayouts({ context, tab });
   const start = await layouts();
   await tab.keyboard.press('Enter');
   await until(async () => (await words()) === LINES + 1, 'enter parts the line');
   const took = (await layouts()) - start;
   expect(took <= MOST, `enter in the middle of ${LINES} lines took ${took} layouts, more than ${MOST}`);
+};
+
+const rowsIn = (box) => box.evaluate((el) => el.innerText.split('\n').filter((line) => line.trim()));
+const viewIn = (box) =>
+  box.evaluate((el) => {
+    let at = el;
+    while (at && at.scrollTop === 0) at = at.parentElement;
+    return at && { top: at.scrollTop, most: at.scrollHeight - at.clientHeight };
+  });
+const named = (name, count) => Array.from({ length: count }, (_, i) => `${name} ${i + 100}`);
+
+const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press, edit, reload }) => {
+  const old = named('old row', ROWS);
+  const fresh = named('new row', ROWS);
+  api.draft.blocks[0].md = look + old.join('\n') + unlook;
+  await reload();
+  await edit();
+  const box = await openBox({ tab, press });
+  const spot = await box.evaluate((el, word) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode() && !walk.currentNode.data.includes(word));
+    getSelection().collapse(walk.currentNode, 4);
+    return walk.currentNode.data.slice(0, 4);
+  }, old[ROWS / 2]);
+  expect(spot === 'old ', `the caret stands behind ${JSON.stringify(spot)}`);
+  await wait(700);
+  const layouts = await countLayouts({ context, tab });
+  const start = await layouts();
+  await box.evaluate((el, words) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', words);
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  }, fresh.join('\n'));
+  const took = (await layouts()) - start;
+  expect(took <= PASTE_MOST, `${ROWS} lines pasted between ${ROWS} took ${took} layouts, more than ${PASTE_MOST}`);
+  const [head, tail] = [old.slice(0, ROWS / 2), old.slice(ROWS / 2 + 1)];
+  const want = (typed = '') => [...head, `old ${fresh[0]}`, ...fresh.slice(1, -1), `${fresh.at(-1)}${typed}${old[ROWS / 2].slice(4)}`, ...tail].join('\n');
+  const holds = async (words, what) => {
+    const now = (await rowsIn(box)).join('\n');
+    expect(now === words, `${what}: the box has ${now.split('\n').length} lines, ${JSON.stringify(now.slice(0, 200))}`);
+  };
+  const stays = async (view, what) => {
+    const now = await viewIn(box);
+    const top = now && Math.min(view.top, now.most);
+    expect(now && Math.abs(now.top - top) <= 1, `${what}: the box is scrolled to ${now?.top}px, not ${top}px`);
+  };
+  await holds(want(), 'pasted');
+  await tab.keyboard.press('ArrowLeft');
+  await tab.keyboard.press('ArrowRight');
+  await wait(200);
+  const view = await viewIn(box);
+  expect(view, 'the arrow keys bring the caret into view');
+  await tab.keyboard.press('ControlOrMeta+z');
+  await wait(100);
+  await holds(old.join('\n'), 'one undo');
+  await stays(view, 'one undo');
+  await tab.keyboard.press('ControlOrMeta+Shift+z');
+  await wait(100);
+  await holds(want(), 'one redo');
+  await stays(view, 'one redo');
+  await tab.keyboard.type('!');
+  await holds(want('!'), 'a letter typed after the redo');
+  await until(() => api.draft.blocks[0].md.includes(`${fresh.at(-1)}!`), 'the pasted lines are saved');
+  const saved = api.draft.blocks[0].md.match(/(?:old|new) row \d+/g);
+  expect(saved.filter((row) => row.startsWith('new')).join() === fresh.join(), 'the saved lines are not the pasted ones in their order');
 };
 
 const watchFirstPass = () => {
@@ -67,6 +143,9 @@ const opensSquare = (size) => async ({ api, context, tab, edit, reload }) => {
 };
 
 runAll({
+  'lines pasted into the middle of many short lines lay the page out a few times, and are one step': pasteBetween(''),
+  'the same in bold lines': pasteBetween('**'),
+  'the same in large lines': pasteBetween('{lg|', '}'),
   ...Object.fromEntries([80, 90, 100, 110, 125].map((size) => [`phone only: the editor opens with square cells at text size ${size}`, opensSquare(size)])),
   'phone only: enter in the middle of a long text lays the page out a few times': async (at) => {
     fill(at);
