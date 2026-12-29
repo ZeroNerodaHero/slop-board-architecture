@@ -33,6 +33,7 @@ import {
   freeSpace,
   GAP,
   gapAt,
+  holdLone,
   holdSpace,
   keepInText,
   keepLook,
@@ -629,6 +630,7 @@ export function RichText({
   const times = useRef<Times>({ at: 0, seen: [] });
   const kept = useRef<Left | null>(null);
   const firm = useRef(new Set<Text>());
+  const lone = useRef(false);
   const taken = useRef<Taken[]>([]);
   const joining = useRef(false);
   const held = useRef<Held | null>(null);
@@ -792,7 +794,8 @@ export function RichText({
     const spots = over && { from: spotOf(el, startContainer, startOffset), to: spotOf(el, endContainer, endOffset) };
     if (over) window.getSelection()?.setBaseAndExtent(startContainer, startOffset, over.text, over.at);
     const wider = spaced ? ' ' : (over?.spaces ?? '');
-    const fits = insert(`${words}${wider}`, false, heads, apart && !wider && holdSpace(el, spot, words, firm.current));
+    const holds = apart ? !wider && holdSpace(el, spot, words, firm.current) : inChromium() && holdLone(el, spot, words, firm.current);
+    const fits = insert(`${words}${wider}`, false, heads, holds);
     if (words && refusedAt.current && tries > 1) {
       const less = Math.floor((max * MD_MAX) / refusedAt.current);
       picks.current.splice(noted);
@@ -1013,7 +1016,11 @@ export function RichText({
       }
       if (cut === data) {
         if (over && breaks) firmSpace(el, over, firm.current);
-        if (e.inputType !== 'insertText' || inserting.current || composing.current || !mayEnd(kit, spot, data)) return;
+        if (e.inputType !== 'insertText' || inserting.current || composing.current) return;
+        if (!mayEnd(kit, spot, data)) {
+          lone.current = over !== undefined && inChromium() && holdLone(el, over, data, firm.current);
+          return;
+        }
         e.preventDefault();
         endMark(el, data);
         return;
@@ -1021,7 +1028,7 @@ export function RichText({
       e.preventDefault();
       if (cut) {
         window.getSelection()?.setBaseAndExtent(spot.startContainer, spot.startOffset, spot.endContainer, spot.endOffset);
-        insert(cut, true);
+        insert(cut, true, undefined, over !== undefined && inChromium() && holdLone(el, spot, cut, firm.current));
       }
       const typed = breaks || e.inputType === 'insertText';
       if (typed || leavesOut(data, cut)) tellFull(typed && !cut ? 'typed' : 'words', !typed);
@@ -1093,6 +1100,8 @@ export function RichText({
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);
+          if (lone.current) freeSpace(e.currentTarget);
+          lone.current = false;
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
           const moved = kept.current !== null && moveSpace(e.currentTarget, kept.current, lost.current);

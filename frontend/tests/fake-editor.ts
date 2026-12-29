@@ -745,8 +745,18 @@ function loosen(words: string) {
   if (loses && next?.data.startsWith('\u00a0')) next.replaceData(0, 1, ' ');
 }
 
+function eatLone(words: string) {
+  const { startContainer, startOffset, endContainer: text, endOffset } = selection.range!;
+  if (!(text instanceof FakeText) || (startContainer === text && startOffset === endOffset) || text.data.slice(endOffset) !== ' ' || !/^[^\n]*[ \t][^\n]*$/.test(words)) return;
+  const row = new FakeRange();
+  row.from = [linesOf().find((one) => one.contains(startContainer))!, 0];
+  row.to = [startContainer, startOffset];
+  if (!row.cloneContents().textContent) text.replaceData(endOffset, 1, '');
+}
+
 function putSplit(words: string) {
   loosen(words);
+  eatLone(words);
   for (const [i, line] of words.split('\n').entries()) {
     if (i) breakLine(true);
     if (i && line) landRow();
