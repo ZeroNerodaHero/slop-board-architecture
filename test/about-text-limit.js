@@ -33,7 +33,7 @@ async function open(browser, phone, md) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const live = { cols: 16, pcols: 3, blocks: [block(FIRST, 1, md), block(SECOND, 9, 'second')] };
+  const live = { cols: 16, pcols: 3, blocks: [typeof md === 'string' ? block(FIRST, 1, md) : { ...block(FIRST, 1, ''), ...md }, block(SECOND, 9, 'second')] };
   const api = { draft: live, saves: 0, refused: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
@@ -312,7 +312,7 @@ const composeEvents = ({ page }, id, order, letters, text, held = '') =>
     change('deleteCompositionText', null, false)();
     change('insertFromComposition', end, false, true)();
     if (how === 'safari') done();
-  }, [box(id), order, letters, text, held]);
+  }, [id.startsWith('#') ? id : box(id), order, letters, text, held]);
 
 const saves = async (at, text) => {
   await kept(at, FIRST);
@@ -360,7 +360,234 @@ const enterLink = async (at, text) => {
   await at.page.keyboard.insertText(text);
 };
 
+const TITLE_LIMITS = { title: 80, sub: 160 };
+const FLAG = '\u{1F1EB}\u{1F1F7}';
+const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200d\u{1F466}';
+const headed = (field, free) => ({ kind: 'heading', w: 16, title: 'my page', sub: 'made up', [field]: `the wolves ${words(TITLE_LIMITS[field] - free - 12)}Z` });
+const ink = (field) => `#about-modal-ink-${FIRST}-${field}`;
+const LINE = `#about-canvas [data-block="${FIRST}"]`;
+
+const enterField = async ({ page }, field, at, picked = 0) => {
+  await page.locator(`${LINE} > [role=button]`).focus();
+  await page.keyboard.press('Enter');
+  await page.locator(ink(field)).waitFor();
+  await page.evaluate(([what, from, to]) => {
+    const el = document.querySelector(what);
+    el.focus();
+    getSelection().setBaseAndExtent(el.firstChild, from, el.firstChild, to);
+  }, [ink(field), at, at + picked]);
+};
+
+const pasteInto = ({ page }, field, text) =>
+  page.evaluate(([what, words]) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', words);
+    document.querySelector(what).dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, [ink(field), text]);
+
+const fieldIs = async ({ page }, field, text, caret) => {
+  const look = () =>
+    page.evaluate(([what, care]) => {
+      const el = document.querySelector(what);
+      const s = getSelection();
+      if (!care) return JSON.stringify([el.textContent, null]);
+      const before = document.createRange();
+      before.selectNodeContents(el);
+      before.setEnd(s.focusNode, s.focusOffset);
+      return JSON.stringify([el.textContent, before.toString().length]);
+    }, [ink(field), caret !== null]);
+  const want = JSON.stringify([text, caret]);
+  await until(async () => (await look()) === want, `the ${field} is ${want}`).catch(async (e) => {
+    throw new Error(`${e.message}, it is ${await look()}`);
+  });
+};
+
+const titleSaves = async (at, field, text) => {
+  await until(() => at.api.draft.blocks.find((b) => b.id === FIRST)[field] === text, `saved ${text}`);
+  await at.page.locator('#about-modal-close').click();
+  await at.page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  const drawn = await at.page.locator(`${LINE} ${field === 'title' ? 'h2' : 'h2 + p'}`).textContent();
+  expect(drawn === text, `the page shows ${drawn}`);
+  expect(at.api.draft.blocks.find((b) => b.id === FIRST)[field] === text, 'the saved words changed');
+};
+
+const titles = (field) => {
+  const start = (free) => headed(field, free);
+  const was = (free) => start(free)[field];
+  const put = (free, at, text, picked = 0) => was(free).slice(0, at) + text + was(free).slice(at + picked);
+  return {
+    [`a full ${field} refuses a letter anywhere`]: [start(0), async (at) => {
+      const full = was(0);
+      for (const place of [10, 0, full.length]) {
+        await enterField(at, field, place);
+        await at.page.keyboard.type('!?');
+        await fieldIs(at, field, full, place);
+        await at.page.locator('#about-modal-close').click();
+        await at.page.locator('#about-block-modal').waitFor({ state: 'detached' });
+      }
+      await enterField(at, field, 10);
+      await at.page.keyboard.type('!');
+      await at.page.keyboard.press('Backspace');
+      await at.page.keyboard.type('?!');
+      await fieldIs(at, field, `${full.slice(0, 9)}?${full.slice(10)}`, 10);
+      await titleSaves(at, field, `${full.slice(0, 9)}?${full.slice(10)}`);
+    }],
+    [`undo in a ${field} takes back what went in before a refused letter`]: [start(1), async (at) => {
+      await enterField(at, field, 10);
+      await at.page.keyboard.type('!?.');
+      await fieldIs(at, field, put(1, 10, '!'), 11);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldIs(at, field, was(1), 10);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await fieldIs(at, field, put(1, 10, '!'), 11);
+      await titleSaves(at, field, put(1, 10, '!'));
+    }],
+    [`a letter over picked words goes into a full ${field}`]: [start(0), async (at) => {
+      await enterField(at, field, 4, 6);
+      await at.page.keyboard.type('!');
+      await fieldIs(at, field, put(0, 4, '!', 6), 5);
+      await titleSaves(at, field, put(0, 4, '!', 6));
+    }],
+    [`a paste into a ${field} is cut, not its end`]: [start(3), async (at) => {
+      await enterField(at, field, 10);
+      await pasteInto(at, field, 'pasted\nwords');
+      await fieldIs(at, field, put(3, 10, 'pas'), 13);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldIs(at, field, was(3), 10);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await titleSaves(at, field, put(3, 10, 'pas'));
+    }],
+    [`a sign that does not fit whole is left out of a ${field}`]: [start(4), async (at) => {
+      await enterField(at, field, 10);
+      await pasteInto(at, field, `abc${FLAG}`);
+      await fieldIs(at, field, put(4, 10, 'abc'), 13);
+      await at.page.keyboard.insertText(FLAG);
+      await at.page.keyboard.insertText(FAMILY);
+      await fieldIs(at, field, put(4, 10, 'abc'), 13);
+      await titleSaves(at, field, put(4, 10, 'abc'));
+    }],
+    [`a longer word from the browser leaves a full ${field} alone`]: [start(0), async (at) => {
+      await enterField(at, field, 10);
+      const stopped = await at.page.evaluate((what) => {
+        const el = document.querySelector(what);
+        const word = new StaticRange({ startContainer: el.firstChild, startOffset: 4, endContainer: el.firstChild, endOffset: 10 });
+        return !el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertReplacementText', data: 'wolverines', bubbles: true, cancelable: true, targetRanges: [word] }));
+      }, ink(field));
+      expect(stopped, 'the longer word was let in');
+      await fieldIs(at, field, was(0), 10);
+    }],
+    [`cdp: a composed word that fits goes into a ${field}`]: [start(2), async (at) => {
+      await enterField(at, field, 10);
+      await compose(at, ['n', 'ni', 'nih', 'niha', 'nihao'], '你好');
+      await fieldIs(at, field, put(2, 10, '你好'), 12);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldIs(at, field, was(2), null);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await fieldIs(at, field, put(2, 10, '你好'), 12);
+      await titleSaves(at, field, put(2, 10, '你好'));
+    }],
+    [`cdp: a composed word that is too long is cut in a ${field}`]: [start(3), async (at) => {
+      await enterField(at, field, 10);
+      await compose(at, ['n', 'ni', 'nih', 'nihao'], '你好你好呀');
+      await fieldIs(at, field, put(3, 10, '你好你'), 13);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldIs(at, field, was(3), 10);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await titleSaves(at, field, put(3, 10, '你好你'));
+    }],
+    [`cdp: a composed word leaves a full ${field} alone`]: [start(0), async (at) => {
+      await enterField(at, field, 10);
+      await compose(at, ['n', 'ni'], '你');
+      await fieldIs(at, field, was(0), 10);
+      await at.page.keyboard.press('Backspace');
+      await titleSaves(at, field, was(0).slice(0, 9) + was(0).slice(10));
+    }],
+    [`cdp: a word taken up again by the keyboard is cut in its place in a ${field}`]: [start(1), async (at) => {
+      await enterField(at, field, 10);
+      const cdp = await at.context.newCDPSession(at.page);
+      await cdp.send('Input.imeSetComposition', { text: 'wolver', selectionStart: 6, selectionEnd: 6, replacementStart: 4, replacementEnd: 10 });
+      await cdp.send('Input.imeSetComposition', { text: 'wolverines', selectionStart: 10, selectionEnd: 10 });
+      await cdp.send('Input.insertText', { text: 'wolverines' });
+      await fieldIs(at, field, put(1, 4, 'wolveri', 6), 11);
+      await titleSaves(at, field, put(1, 4, 'wolveri', 6));
+    }],
+    [`events: a word taken up again is cut in its place in a ${field}`]: [start(1), async (at) => {
+      await enterField(at, field, 10);
+      await composeEvents(at, ink(field), 'firefox', ['wolfho'], 'wolfhounds', 'wolves');
+      await fieldIs(at, field, put(1, 4, 'wolfhou', 6), 11);
+      await titleSaves(at, field, put(1, 4, 'wolfhou', 6));
+    }],
+    ...Object.fromEntries(
+      ['safari', 'firefox', ...(ENGINE === 'webkit' ? ['end first'] : [])].map((order) => [
+        `events as in ${order}: a composed word in a ${field} loses its Latin letters, not the end`,
+        [start(3), async (at) => {
+          await enterField(at, field, 10);
+          await composeEvents(at, ink(field), order, ['n', 'ni', 'nih', 'nihao'], '你好');
+          await fieldIs(at, field, put(3, 10, '你好'), 12);
+          await composeEvents(at, ink(field), order, ['n', 'ni', 'nih'], '你好');
+          await fieldIs(at, field, put(3, 10, '你好你'), 13);
+          await titleSaves(at, field, put(3, 10, '你好你'));
+        }]
+      ])
+    )
+  };
+};
+
+const pointAt = ({ page }, field, at) =>
+  page.evaluate(([what, n]) => {
+    const range = document.createRange();
+    const text = document.querySelector(what).firstChild;
+    range.setStart(text, n);
+    range.setEnd(text, n + 1);
+    const { left, top, height } = range.getBoundingClientRect();
+    return { x: left + 1, y: top + height / 2 };
+  }, [ink(field), at]);
+
+const drags = (free, arrives) => [{ ...headed('sub', free), title: 'wolves and moons' }, async (at) => {
+  await enterField(at, 'title', 0);
+  await at.page.evaluate(() => addEventListener('drop', () => (window.dropped = true), true));
+  const from = await pointAt(at, 'title', 3);
+  const to = await pointAt(at, 'sub', 4);
+  await at.page.mouse.dblclick(from.x, from.y);
+  await wait(700);
+  await at.page.mouse.down();
+  await wait(400);
+  await at.page.mouse.move(from.x + 9, from.y + 5, { steps: 5 });
+  await at.page.mouse.move(to.x, to.y, { steps: 8 });
+  await wait(100);
+  await at.page.mouse.up();
+  await until(() => at.page.evaluate(() => window.dropped), 'the words were dropped');
+  await wait(200);
+  const { sub } = headed('sub', free);
+  await fieldIs(at, 'sub', `${sub.slice(0, 4)}${arrives}${sub.slice(4)}`, null);
+  await fieldIs(at, 'title', 'wolves and moons', null);
+}];
+
+const dropped = {
+  'words dragged onto a full tagline stay in the title': drags(0, ''),
+  'words dragged onto a nearly full tagline stay in the title': drags(3, 'wol'),
+  'words dragged onto a tagline with room for just them go in whole': drags(6, 'wolves')
+};
+
+const signs = Object.fromEntries(
+  [['flag', FLAG], ['family', FAMILY], ['dark thumb', '\u{1F44D}\u{1F3FF}'], ['loose accent', 'e\u0301'], ['key cap', '1\ufe0f\u20e3']].map(([name, sign]) => [
+    `a ${name} at the limit goes in whole or not at all`,
+    [words(MAX - 2 - sign.length), async (at) => {
+      await edit(at, FIRST);
+      await paste(at, FIRST, `abc${sign}`);
+      await saves(at, `${words(MAX - 2 - sign.length)}abc`);
+      await at.page.keyboard.press('Backspace');
+      await at.page.keyboard.insertText(sign);
+      await saves(at, `${words(MAX - 2 - sign.length)}ab${sign}`);
+    }]
+  ])
+);
+
 const tests = {
+  ...titles('title'),
+  ...titles('sub'),
+  ...dropped,
+  ...signs,
   'link: an address over the limit stays whole, is marked and is not saved': ['odd', async (at) => {
     await edit(at, FIRST);
     await enterLink(at, address(500));
@@ -977,7 +1204,7 @@ const tests = {
 
 (async () => {
   const browser = await playwright[ENGINE].launch();
-  const jobs = [false, true].flatMap((phone) => Object.entries(tests).map(([name, [start, run]]) => [`${phone ? 'phone' : 'desktop'}: ${name}`, phone, start, run])).filter(([name]) => ONLY.test(name) && (ENGINE === 'chromium' || !/phone keyboard|cdp:/.test(name)));
+  const jobs = [false, true].flatMap((phone) => Object.entries(tests).map(([name, [start, run]]) => [`${phone ? 'phone' : 'desktop'}: ${name}`, phone, start, run])).filter(([name, phone]) => ONLY.test(name) && !(phone && name.includes('dragged')) && (ENGINE === 'chromium' || !/phone keyboard|cdp:/.test(name)));
   expect(jobs.length, `no test is called ${ONLY}`);
   let failed = 0;
   const line = async () => {

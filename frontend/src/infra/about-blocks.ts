@@ -3,6 +3,7 @@ import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type 
 import { fitInsert } from './composer-state.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import type { Socials } from './socials.ts';
+import { fitPoints } from './whole-signs.ts';
 
 export {
   type Align,
@@ -1837,11 +1838,11 @@ export function htmlToMarkdown(html: string): string {
 }
 
 export function capLines(s: string, max: number): string {
-  return [...s.replace(/\r\n?/g, '\n').replace(/\t/g, ' ')].slice(0, max).join('');
+  return fitPoints(s.replace(/\r\n?/g, '\n').replace(/\t/g, ' '), max);
 }
 
 export function capText(s: string, max: number): string {
-  return [...s.replace(/[\r\n]+/g, ' ')].slice(0, max).join('');
+  return fitPoints(s.replace(/[\r\n]+/g, ' '), max);
 }
 
 export interface Gap {

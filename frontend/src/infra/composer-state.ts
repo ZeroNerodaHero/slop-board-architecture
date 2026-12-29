@@ -1,3 +1,5 @@
+import { signStart } from './whole-signs.ts';
+
 export type ComposerIcon = 'lock' | 'key' | 'unlock' | 'spinner' | 'login' | 'picture';
 
 export interface ComposerAction {
@@ -28,11 +30,7 @@ export function clampWords(text: string, max = MAX_WORDS): string {
 export function fitInsert(value: string, start: number, end: number, text: string, max?: number): string {
   if (max === undefined || max < 0) return text;
   const room = Math.max(0, max - (value.length - (end - start)));
-  if (text.length <= room) return text;
-  let cut = text.slice(0, room);
-  const last = cut.charCodeAt(cut.length - 1);
-  if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
-  return cut;
+  return text.slice(0, signStart(text, room));
 }
 
 export function flashLive(flash: ComposerFlash | null, now: number): boolean {

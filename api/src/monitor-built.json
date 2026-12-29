@@ -3415,7 +3415,7 @@
         "There is bold, italic, strike, a size from very small to very large, and a link, also for the first words of an empty box.",
         "A new line inside such words keeps the look on both lines. Visitors see each look as the box shows it, also after lines are joined. Words dragged in from another page take the look of their place.",
         "One text can hold 10,000 characters, and a web address counts once. Correct a saved web address, and its link leads to the new one. A bold or larger word inside an address stays in the link, and an address typed right before a link stays its own.",
-        "Text over the limit is cut off, and the editor says so."
+        "Text over the limit is cut off, and the editor says so. A full title or tagline takes no more letters. An emoji is never cut in half."
       ],
       "also": [
         "rich text",
