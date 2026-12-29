@@ -104,3 +104,30 @@ test('an escape that is held down closes one', () => {
   for (let n = 0; n < 5; n += 1) assert.equal(press({ repeat: true }), true)
   assert.deepEqual(after(), [true, true, false])
 })
+
+test('nothing listens for longer than the key, also when somebody stops it on the way', () => {
+  const { addEventListener: add, removeEventListener: remove } = window
+  const added = new Set<unknown>()
+  let adds = 0
+  window.addEventListener = (type: string, fn: EventListener) => {
+    adds += 1
+    added.add(fn)
+    add(type, fn)
+  }
+  window.removeEventListener = (type: string, fn: EventListener) => {
+    added.delete(fn)
+    remove(type, fn)
+  }
+  for (let n = 1; n <= 3; n += 1) {
+    press()
+    after()
+    assert.deepEqual([adds, added.size], [n, 0])
+  }
+  const stop = (e: Event) => e.stopImmediatePropagation()
+  add('keydown', stop, { capture: true })
+  press()
+  after()
+  remove('keydown', stop, { capture: true })
+  Object.assign(window, { addEventListener: add, removeEventListener: remove })
+  assert.deepEqual([adds, added.size], [4, 0])
+})
