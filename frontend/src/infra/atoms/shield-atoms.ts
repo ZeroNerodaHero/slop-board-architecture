@@ -22,13 +22,16 @@ import { shieldAuthLost } from '@/infra/session-check';
 import { type SeedDeps, type SeedResult, useSeedWith } from '@/infra/shield/seed-use';
 import {
   loadShieldPasskeys,
+  shieldAsks,
   shieldConfigAtom,
   shieldLocksAtom,
   shieldMeAtom,
+  shieldMissed,
   shieldPasskeysAtom,
   type ShieldState,
   shieldStateAtom,
-  shieldTurns
+  shieldTurns,
+  shieldWait
 } from '@/infra/atoms/shield-state';
 import { store } from '@/infra/store';
 
@@ -117,25 +120,34 @@ async function load(known?: ShieldConfig): Promise<void> {
   }
   const still = noLockSince();
   const left = () => store.get(myIdAtom) !== myId;
-  const config = known ?? (await api.shieldConfig().catch(() => null));
+  let config = known;
+  try {
+    config ??= await api.shieldConfig(shieldWait());
+  } catch (err) {
+    if (!left()) shieldMissed(err);
+    return;
+  }
   if (left()) return;
   store.set(shieldConfigAtom, config);
-  if (!config?.enabled.keys || !config.allowed) {
+  if (!config?.enabled?.keys || !config.allowed) {
+    shieldAsks.stop();
     store.set(shieldStateAtom, 'hidden');
     return;
   }
   if (!supported()) {
+    shieldAsks.stop();
     store.set(shieldStateAtom, 'unsupported');
     return;
   }
   let info: ShieldMe;
   try {
-    info = await api.shieldMe();
+    info = await api.shieldMe(shieldWait());
   } catch (err) {
-    if (!left()) await failed(err);
+    if (!left() && !shieldMissed(err)) await failed(err);
     return;
   }
   if (left()) return;
+  shieldAsks.stop();
   const cleared = leftCleared();
   if (cleared && !(await cleared)) throw new Error('not cleared yet');
   if (left()) return;
@@ -489,7 +501,7 @@ onLockElsewhere((change) => {
   }
   forgetUnstored();
   if (store.get(shieldStateAtom) === 'ready') lockHere();
-  else if (loading) pressed = true;
+  else if (loading || shieldAsks.missing()) pressed = true;
   void dropOpened(lastLockStands()).catch(() => undefined);
 });
 
