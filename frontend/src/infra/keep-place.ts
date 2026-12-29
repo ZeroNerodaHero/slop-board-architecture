@@ -52,11 +52,18 @@ export function backTo(el: HTMLElement, place: Place): void {
 
 type Edge = 'top' | 'bottom';
 
-export type Resized = { place: { id: string; at: number }[]; scroll: number; edge: Edge };
+export type Resized = { place: { id: string; at: number }[]; scroll: number; edge: Edge; landed?: boolean };
 
 const byReader = (el: HTMLElement): number => el.scrollTop - corrected(el);
 
-export function offPlace(el: HTMLElement, { place, scroll, edge }: Resized): number | null {
+function forgetCut(el: HTMLElement, was: Resized): void {
+  const by = byReader(el) - was.scroll;
+  if (was.landed && by < 0 && el.scrollTop >= el.scrollHeight - el.clientHeight - 1) was.scroll += by;
+}
+
+export function offPlace(el: HTMLElement, was: Resized): number | null {
+  forgetCut(el, was);
+  const { place, scroll, edge } = was;
   for (const { id, at } of place) {
     const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
     if (row) return row.getBoundingClientRect()[edge] - el.getBoundingClientRect().top - at + byReader(el) - scroll;
@@ -64,13 +71,21 @@ export function offPlace(el: HTMLElement, { place, scroll, edge }: Resized): num
   return null;
 }
 
-export function resizedNow(el: HTMLElement, off = 0, edge: Edge = 'top'): Resized {
+export function rowOnScreen(el: HTMLElement, id: string | null, off = 0): HTMLElement | null {
+  const row = id === null ? null : el.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
+  if (!row) return null;
+  const [box, view] = [row.getBoundingClientRect(), el.getBoundingClientRect()];
+  return box.bottom - off > view.top && box.top - off < view.bottom ? row : null;
+}
+
+export function resizedNow(el: HTMLElement, off = 0, edge: Edge = 'top', held: HTMLElement | null = null): Resized {
   const from = el.getBoundingClientRect().top + off;
-  const place = [...el.querySelectorAll<HTMLElement>('[data-id]')].flatMap((row) => {
+  const rows = [...el.querySelectorAll<HTMLElement>('[data-id]')];
+  const place = rows.slice(held ? Math.max(0, rows.indexOf(held)) : 0).flatMap((row) => {
     const box = row.getBoundingClientRect();
-    return box.top >= from ? [{ id: row.dataset.id ?? '', at: box[edge] - from }] : [];
+    return held || box.top >= from ? [{ id: row.dataset.id ?? '', at: box[edge] - from }] : [];
   });
-  return { place, scroll: byReader(el), edge };
+  return { place, scroll: byReader(el), edge, landed: held !== null };
 }
 
 export function shiftToStay(was: readonly { id: string }[], now: readonly { id: string }[], from: string | undefined): number | null {
