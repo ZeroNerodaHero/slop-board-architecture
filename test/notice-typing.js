@@ -1439,6 +1439,65 @@ const bioElsewhere = async (at) => {
   await at.shot(tab, 'page');
   same([(await cardOf(at)).trim(), server.sent], ['new words', []], 'the bio on the own page behind settings, and the saves');
 };
+const OLD = { words: 'old words', link: 'hill', avatar: 1 };
+const NEW = { words: 'new words', link: 'lake', avatar: 2 };
+const ownServer = async (at) => {
+  const { tab, api } = at;
+  Object.assign(api.live.blocks[0], { kind: 'socials', md: '', title: '' });
+  api.draft = null;
+  const server = { kept: OLD, holds: false, waits: [], asked: [] };
+  const socials = () => ({ layout: 'row', size: 'medium', links: [{ kind: 'web', url: `https://example.com/${server.kept.link}`, label: server.kept.link }] });
+  tab.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/api/')) server.asked.push(`${request.method()} ${pathname}`);
+  });
+  await tab.route('**/api/users/ann', async (route) => {
+    const read = () => ({ name: 'ann', bio: server.kept.words, verified: true, avatar: server.kept.avatar, presence: 'online', followers: 3, following: 2, has_page: true, socials: socials() });
+    if (!server.holds) return json(route, read());
+    const one = { store: () => (one.data ??= read()) };
+    await new Promise((done) => {
+      one.answer = done;
+      server.waits.push(one);
+    });
+    return json(route, one.store());
+  });
+  await tab.route('**/api/users/ann/about-blocks', (route) =>
+    route.request().method() === 'GET' ? json(route, { ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: server.kept.avatar, socials: socials() }) : route.fallback()
+  );
+  await tab.route('**/api/users/ann/avatar/use', (route) => json(route, { avatar: server.kept.avatar, custom_avatar: server.kept.avatar }));
+  await at.reload();
+  await tab.locator('#about-edit:not([disabled])').waitFor();
+  await wait(700);
+  return server;
+};
+const pictureOf = ({ tab }, where) => tab.evaluate((id) => Number(/[?&]v=(\d+)/.exec(document.querySelector(`${id} img`)?.src ?? '')?.[1] ?? 0), where);
+const ownPage = async (at) => ({ words: (await cardOf(at)).trim(), link: (await at.tab.locator(OWN_LINK).evaluateAll((all) => all.map((a) => a.getAttribute('aria-label').split(',')[0]))).join(' '), avatar: await pictureOf(at, '#profile-picture') });
+const ownSettings = async (at) => ({ words: await valueOf(at, BIO), link: await linksShown(at), avatar: await pictureOf(at, '#profile-avatar-open') });
+const readsCross = (read, answered) => async (at) => {
+  const server = await ownServer(at);
+  same(await ownPage(at), OLD, 'the own page before');
+  server.asked.length = 0;
+  server.holds = true;
+  await openProfile(at);
+  await until(() => server.waits.length === 2, 'two reads of the profile are out');
+  server.holds = false;
+  const both = server.waits.splice(0);
+  both[read].store();
+  server.kept = NEW;
+  both[1 - read].store();
+  both[answered].answer();
+  await wait(700);
+  const first = await ownPage(at);
+  both[1 - answered].answer();
+  await wait(1200);
+  await at.shot(at.tab, 'both answered');
+  same([await ownPage(at), await ownSettings(at)], [NEW, NEW], `the own page and settings, the page showed ${JSON.stringify(first)} first`);
+  const reads = server.asked.filter((what) => what === 'GET /api/users/ann').length;
+  expect(reads <= 3, `the profile was asked ${reads} times`);
+  server.asked.length = 0;
+  await wait(3000);
+  same(server.asked, [], 'what is asked while nobody does anything');
+};
 const waitingPickLeft = async (at) => {
   const server = await presenceServer(at, 'before');
   await picksStatus(at, 'settings', 'dnd');
@@ -2756,6 +2815,11 @@ const CASES = {
   'two tabs, the presence picked in the first is stored after a pick in the second: both show the stored one': twoTabs('before'),
   'links saved here, then changed on another device: the own page shows the changed ones': linksElsewhere,
   'a bio changed on another device and read by settings: the own page shows it': bioElsewhere,
+  ...Object.fromEntries(
+    ['first', 'second'].flatMap((read, i) =>
+      ['first', 'second'].map((answered, n) => [`settings opened, changed on another device between two reads, the ${read} is read first, the ${answered} answered first: the changed ones stay, then nothing is asked`, readsCross(i, n)])
+    )
+  ),
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
   'settings closed and opened again before the answer, saved links: they show at once': linksKept,

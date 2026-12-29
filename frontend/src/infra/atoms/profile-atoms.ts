@@ -58,8 +58,18 @@ let generation = 0;
 let asking = 0;
 let saves = 0;
 
-const newBio = () => newestOf<string>(String, () => void loadMyProfile());
-const newAvatar = () => newestOf<number | null>(String, () => void loadMyProfile());
+let reading = false;
+export function readAgain() {
+  if (reading) return;
+  reading = true;
+  queueMicrotask(() => {
+    reading = false;
+    void loadMyProfile();
+  });
+}
+
+const newBio = () => newestOf<string>(String, readAgain);
+const newAvatar = () => newestOf<number | null>(String, readAgain);
 let ownBio = newBio();
 let ownAvatar = newAvatar();
 
@@ -162,6 +172,7 @@ export async function loadMyProfile(): Promise<void> {
     asking = 0;
     if (saved !== saves) return loadMyProfile();
     hearCard({ ...p, bio: p.bio ?? '', avatar: p.avatar ?? null });
+    if (reading) return;
     tellMyBio();
     if (mine !== generation || !store.get(canEditProfileAtom)) return;
     const hearInUse = askOwn(name);
