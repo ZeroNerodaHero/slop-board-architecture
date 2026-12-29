@@ -88,6 +88,7 @@ export const putIf = <T>(store: Store, key: IDBValidKey, value: unknown, fits: (
     still
   );
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
+export const keysWithin = (store: Store, lo: string, hi: string) => run(store, 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(lo, hi)));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
 const withSelf = async (stores: Store[], act: (tx: IDBTransaction, held: boolean, self: unknown) => boolean): Promise<boolean> => {
