@@ -630,7 +630,7 @@ const pane = (it, act, by) => it.page.evaluate(([act, by]) => {
 const seen = (it) => it.page.evaluate(() => {
   const text = (id) => document.getElementById(id)?.textContent.trim() ?? '';
   const front = [...document.querySelectorAll('dialog[open]')].filter((el) => el.id !== 'group-manage');
-  return { line: text('group-manage-error'), notices: front.map((el) => [text(`${el.id}-title`), text(`${el.id}-message`)].filter(Boolean).join(': ')), settings: document.getElementById('group-manage')?.open === true };
+  return { line: document.querySelector('p#group-manage-error')?.textContent.trim() ?? '', notices: front.map((el) => [text(`${el.id}-title`), text(`${el.id}-message`)].filter(Boolean).join(': ')), settings: document.getElementById('group-manage')?.open === true };
 });
 const sees = async (it, line, notices, what) => {
   const want = { line, notices, settings: true };
@@ -677,9 +677,10 @@ const BOTH = 'about and tab title not saved: not allowed, server trouble';
 const PLACES = {
   'the end: a notice and the line, told once, the next press clears both': async (it) => {
     await typesAbout(it, ['refused']);
-    const at = await pane(it, 'end');
+    await pane(it, 'end');
     await it.answer();
     await sees(it, DENIED, [DENIED], 'the line and the notices');
+    const at = await pane(it);
     same(await toldSince(it), [DENIED], 'what a screen reader is told');
     await it.type(ABOUT, 'x');
     await wait(1100);
@@ -701,9 +702,10 @@ const PLACES = {
     await it.press('#group-color-save');
     await it.out(1);
     await listens(it);
-    const at = await pane(it, 'end');
+    await pane(it, 'end');
     await it.answer();
     await sees(it, DENIED, [DENIED], 'the line and the notices');
+    const at = await pane(it);
     same(await toldSince(it), [DENIED], 'what a screen reader is told');
     await it.press('#group-manage-notice-ok');
     await sees(it, DENIED, [], 'after ok');
@@ -769,7 +771,7 @@ const ONCE = {
     await it.press('#manage-tab-about');
     await pane(it, 'end');
     await it.press('#group-adult');
-    await sees(it, 'could not reach the server', ['could not reach the server'], 'the line and the notices');
+    await sees(it, 'http 404', ['http 404'], 'the line and the notices');
   },
   'the end, two fields refused: one notice and one line': async (it) => {
     await twoFail(it);

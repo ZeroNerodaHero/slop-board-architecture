@@ -114,7 +114,7 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { lineInSight, lineSpeaks, noticeClosed, noticeOf, NOTHING_TOLD, type Refusal, withError, withUnsaved } from '@/infra/refusal-told';
+import { lineInSight, noticeClosed, noticeOf, NOTHING_TOLD, type Refusal, withError, withUnsaved } from '@/infra/refusal-told';
 import { namesOf, type Tell, type Unsaved, unsavedText, withMore } from '@/infra/unsaved';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -2293,7 +2293,7 @@ function ManageDialog({
                   >
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
-                  <p ref={line} id="group-manage-error" aria-live={lineSpeaks(told) ? 'polite' : 'off'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                  <p ref={line} id="group-manage-error" aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
                     {[error, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ')}
                   </p>
                 </>
