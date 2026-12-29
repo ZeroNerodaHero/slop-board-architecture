@@ -1236,40 +1236,56 @@ const heldSaves = async ({ tab }, url) => {
   return saves;
 };
 const CHOICES = ['online', 'dnd', 'invisible'];
-const LIMIT_MS = 2000;
+const SAVE_WAIT_MS = 20000;
 const ENDS = {
   'down for a moment': ({ route }) => json(route, DOWN, 503),
   'could not reach the server': ({ route }) => route.abort().catch(() => undefined),
-  'no answer': async ({ route }) => {
+  'no answer': async ({ route }, tab) => {
+    await tab.evaluate(() => window.endWaits());
     await until(() => route.request().failure(), 'the limit ends the save');
   }
 };
 const takes = ({ route, sent }) => json(route, { status: sent.status, presence: sent.status === 'invisible' ? 'offline' : sent.status }, 200);
+const picksOneByOne = async ({ tab }) => {
+  const saves = Object.assign([], { atOnce: 0 });
+  await tab.route('**/api/users/ann/presence', (route) => {
+    saves.push({ route, sent: route.request().postDataJSON(), out: true });
+    saves.atOnce = Math.max(saves.atOnce, saves.filter(({ out }) => out).length);
+  });
+  await tab.evaluate((wait) => {
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    const waits = [];
+    AbortSignal.timeout = (ms) => {
+      if (ms !== wait) return limit(ms);
+      waits.push(new AbortController());
+      return waits.at(-1).signal;
+    };
+    window.endWaits = () => waits.splice(0).forEach((one) => one.abort(new DOMException('the wait is over', 'TimeoutError')));
+  }, SAVE_WAIT_MS);
+  return saves;
+};
 const twoPicks = (closed, ends, tellings, keeps) => async (at) => {
   const { tab } = at;
-  const saves = await heldSaves(at, '**/api/users/ann/presence');
-  await tab.evaluate((ms) => {
-    const limit = AbortSignal.timeout.bind(AbortSignal);
-    window.shortLimit = false;
-    AbortSignal.timeout = (wanted) => limit(window.shortLimit && wanted === 20000 ? ms : wanted);
-  }, LIMIT_MS);
+  const saves = await picksOneByOne(at);
   let kept = 'online';
   for (const [why, refuses] of Object.entries(ENDS)) {
     await openProfile(at);
     const picks = CHOICES.filter((choice) => choice !== kept);
-    saves.length = 0;
-    const shorten = (saved) => tab.evaluate((short) => (window.shortLimit = short), why === 'no answer' && !saved);
-    await shorten(ends[0]);
-    await at.press(`label:has(#presence-${picks[0]})`);
-    await until(() => saves.length === 1, 'the first pick is out');
-    await shorten(ends[1]);
-    await at.press(`label:has(#presence-${picks[1]})`);
+    Object.assign(saves, { length: 0, atOnce: 0 });
+    for (const pick of picks) {
+      await at.press(`label:has(#presence-${pick})`);
+      await tab.locator(`#presence-${pick}:checked`).waitFor({ state: 'attached' });
+      await until(() => saves.length, 'the first pick is out');
+    }
     if (closed) await shutsSettings(at);
     const told = [];
     for (const [n, saved] of ends.entries()) {
       await until(() => saves.length > n, `pick ${n + 1} is out`);
-      same(saves.length, n + 1, 'the saves that were sent');
-      await (saved ? takes : refuses)(saves[n]);
+      await wait(300);
+      same([saves.length, saves.atOnce], [n + 1, 1], 'the saves that were sent, and how many were out at once');
+      saves[n].out = false;
+      await (saved ? takes : refuses)(saves[n], tab);
+      if (tellings && n === ends.length - 1) await until(async () => (await notices(at)).length, 'the refusal is told');
       await wait(500);
       for (const [title, message] of await notices(at)) {
         told.push([title, message]);
@@ -1281,7 +1297,7 @@ const twoPicks = (closed, ends, tellings, keeps) => async (at) => {
     await openProfile(at);
     await wait(500);
     const shown = await tab.locator('input[name=presence]:checked').getAttribute('id');
-    same([told, shown, await notices(at)], [Array.from({ length: tellings }, () => [closed ? 'presence not saved' : 'not saved', why]), `presence-${kept}`, []], `refused by ${why}: what is told, the choice and the notices left`);
+    same([told, shown, await notices(at), saves.length], [Array.from({ length: tellings }, () => [closed ? 'presence not saved' : 'not saved', why]), `presence-${kept}`, [], picks.length], `refused by ${why}: what is told, the choice, the notices left and the saves`);
   }
 };
 const presenceServer = async ({ tab }, phase) => {
