@@ -124,7 +124,8 @@ const page: Record<string, unknown> = {
   nodeName: '#document',
   addEventListener: (type: string, run: () => void) => void (type === 'visibilitychange' && seen.add(run)),
   removeEventListener: (_: string, run: () => void) => void seen.delete(run),
-  activeElement: null
+  activeElement: null,
+  getSelection: () => null
 }
 page.createElement = (name: string) => new FakeElement(name)
 page.createElementNS = (_: string, name: string) => new FakeElement(name)
@@ -559,6 +560,35 @@ test('the message box lets go of the focus before its window goes, and keeps it 
     composer().field({}).props.ref.current = null
     globalThis.innerWidth = 1280
     act(() => asked.get(PHONE)?.forEach((run) => run()))
+  }
+})
+
+test('a turned phone gives the cursor to the new message box, and only when it was there and nothing else took it', async () => {
+  const composer = () => (globalThis as unknown as { composer: Composer }).composer
+  const other = new FakeElement('input')
+  const turn = (width: number) => act(() => void ((globalThis.innerWidth = width), asked.get(PHONE)?.forEach((run) => run())))
+  for (const [way, had, taken, wanted] of [
+    ['the cursor was in the box', true, null, ['3 5', 'focus']],
+    ['the box was left', false, null, []],
+    ['another field took the focus', true, other, []]
+  ] as const) {
+    await reading()
+    const heard: string[] = []
+    const box = Object.assign(new FakeElement('div'), {
+      selectionStart: 3,
+      selectionEnd: 5,
+      setSelectionRange: (from: number, to: number) => void heard.push(`${from} ${to}`),
+      focus: () => void heard.push('focus'),
+      blur: () => void Object.assign(document, { activeElement: taken })
+    })
+    composer().field({}).props.ref.current = box
+    Object.assign(document, { activeElement: had ? box : null })
+    turn(390)
+    assert.deepEqual(heard, wanted, way)
+    Object.assign(document, { activeElement: null })
+    composer().field({}).props.ref.current = null
+    turn(1280)
+    assert.deepEqual(heard, wanted, `${way}, and turned back without a box`)
   }
 })
 
