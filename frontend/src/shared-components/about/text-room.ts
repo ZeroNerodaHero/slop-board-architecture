@@ -312,7 +312,7 @@ export function spacedBreak(root: HTMLElement, spot: Spot): { line: HTMLElement;
   return first ? { line, copy: firmStart(copy), after: spots + 1 } : { line, copy, after: spots };
 }
 
-export type Left = { words: string; to: number; bare: boolean; headless: boolean };
+export type Left = { words: string; to: number; bare: boolean; headless: boolean; own: number };
 
 type Space = Left & { shown: boolean; above: Element | null; over: string; near: boolean };
 
@@ -328,21 +328,23 @@ const wordRows = (line: Node) => plainRows(line).replace(/[ \n]+$/, '');
 
 const showsSpace = (line: HTMLElement) => /^\u200b*\u00a0/.test(line.textContent ?? '');
 
+const standsThere = (line: HTMLElement, { to, own }: Pick<Left, 'to' | 'own'>) => to === 0 && own === 0 && showsSpace(line);
+
 export function noteSpace(root: HTMLElement, lost: Lost, dropped: boolean) {
   const at = spotIn(root);
   const line = at && lineAt(root, at.startContainer);
   const words = line ? wordRows(line) : '';
   const above = line?.previousElementSibling ?? null;
   const bare = !dropped && line !== null && nodeAt(line, 1)[0].parentNode === line;
-  if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), to: 0, bare, headless: false, shown: showsSpace(line), above, over: wordRows(above), near: true });
+  if (line && above && (dropped || /^ +[^ \n]/.test(words))) lost.set(line, { words: words.trimStart(), to: 0, bare, headless: false, own: 0, shown: showsSpace(line), above, over: wordRows(above), near: true });
 }
 
 function seenNow(root: HTMLElement, lost: Lost, rows: number): Seen {
   const lines = lost.size > 0 ? linesOf(root) : [];
   for (const line of lost.keys()) if (!root.contains(line)) lost.delete(line);
-  const spaces = [...lost].flatMap(([line, { words, to, bare, headless, over }]) => {
+  const spaces = [...lost].flatMap(([line, { words, to, bare, headless, own, over }]) => {
     const spot = lines.indexOf(line);
-    return spot < 0 || words !== wordRows(line).trimStart() ? [] : [{ spot, held: heldSpace(line, lost) !== null, space: { to, bare, headless, over } }];
+    return spot < 0 || words !== wordRows(line).trimStart() ? [] : [{ spot, held: heldSpace(line, lost) !== null, space: { to, bare, headless, own, over } }];
   });
   return { rows, spaces };
 }
@@ -369,19 +371,24 @@ export function followSpace(root: HTMLElement, lost: Lost) {
   if (!caret || !line || !was) return;
   caret.collapse(false);
   const row = wordRows(line);
-  const now = row.trimStart();
-  const typed = Math.max(0, Math.min(plainRows(partOf(line, caret, true)).length, row.length) - (row.length - now.length));
-  const old = was.words.length - (now.length - typed);
-  const same = old >= 0 && was.words.endsWith(now.slice(typed));
-  const alike = sharedStart(was.words, now);
+  const shown = row.trimStart();
+  const typed = Math.max(0, Math.min(plainRows(partOf(line, caret, true)).length, row.length) - (row.length - shown.length));
+  const words = ' '.repeat(was.own) + was.words;
+  const own = typed === 0 && words.endsWith(shown) ? (/ *$/.exec(words.slice(0, words.length - shown.length))?.[0].length ?? 0) : 0;
+  const now = ' '.repeat(own) + shown;
+  const old = words.length - (now.length - typed);
+  const same = old >= 0 && words.endsWith(now.slice(typed));
+  const alike = sharedStart(words, now);
   const start = Math.min(old, typed, alike);
-  if (!same && was.to >= 0 && was.words.length - sharedEnd(was.words, now) <= was.to) was.to += now.length - was.words.length;
+  if (!same && was.to >= 0 && words.length - sharedEnd(words, now) <= was.to) was.to += now.length - words.length;
   else if (!same) was.to = alike > was.to ? was.to : -1;
   else if (old > was.to && start < was.to) was.to = -1;
   else if (old > was.to) was.headless = start > was.to ? was.headless : typed === start;
   else if (was.headless && start === was.to) was.headless = typed === start;
   else was.to += typed - old;
-  was.words = now;
+  if (was.to > 0) was.to = Math.max(0, was.to - own);
+  was.words = shown;
+  was.own = was.headless ? own : 0;
 }
 
 function caretInside(root: HTMLElement, line: Element): boolean {
@@ -427,7 +434,7 @@ export function refindSpaces(root: HTMLElement, html: string, lost: Lost, times:
   for (const { spot, held, space } of found.spaces) {
     const line = lines[spot];
     const unsure = same.some(({ spaces }) => spaces.some((other) => other.spot === spot && other.space.to !== space.to));
-    if (line && !unsure) lost.set(line, { ...space, words: wordRows(line).trimStart(), shown: showsSpace(line), above: held ? line.previousElementSibling : null, near: held });
+    if (line && !unsure) lost.set(line, { ...space, words: wordRows(line).trimStart(), shown: standsThere(line, space), above: held ? line.previousElementSibling : null, near: held });
   }
 }
 
@@ -441,6 +448,7 @@ const ownSpace = (line: HTMLElement, lost: Lost) => (lost.get(line)?.to ? lost.g
 
 function withSpace(line: HTMLElement, { at, bare }: { at: number; bare: boolean }): HTMLElement {
   const copy = line.cloneNode(true) as HTMLElement;
+  if (plainRows(copy)[at] === ' ') return copy;
   let [node, offset] = nodeAt(copy, at || 1);
   if (at === 0) offset = 0;
   if (at === 0 && bare) while (node.parentNode && node.parentNode !== copy) node = node.parentNode;
@@ -461,12 +469,12 @@ export function spaceBack(first: HTMLElement, line: HTMLElement, lost: Lost): HT
 function restSpaced(line: HTMLElement, end: Range, lost: Lost): HTMLElement | null {
   const was = ownSpace(line, lost);
   const row = wordRows(line);
-  if (!was || showsSpace(line) || was.words !== row.trimStart()) return null;
+  if (!was || (was.to === 0 && showsSpace(line)) || was.words !== row.trimStart()) return null;
   const left = Math.max(0, plainRows(partOf(line, end, true)).length - (row.length - was.words.length));
   if (left > was.to || (left < was.to && was.words[was.to - 1] === ' ')) return null;
   const part = boxed(partOf(line, end, false));
   const rest = dropEmpty(left > 0 ? part : trimmed(part, false));
-  return withSpace(rest, { at: was.to - left, bare: was.bare });
+  return withSpace(rest, { at: wordRows(rest).length - was.words.length + was.to, bare: was.bare });
 }
 
 export function keptSpace(root: HTMLElement, spot: Spot, lost: Lost, apart = false): Left | null {
@@ -479,9 +487,9 @@ export function keptSpace(root: HTMLElement, spot: Spot, lost: Lost, apart = fal
   at.setStart(spot.endContainer, spot.endOffset);
   const was = apart || wordRows(first) ? ownSpace(last, lost) : lost.get(last);
   const now = wordRows(last);
-  if (!was || showsSpace(last) || was.words !== now.trimStart()) return null;
+  if (!was || standsThere(last, was) || was.words !== now.trimStart()) return null;
   const left = Math.max(0, plainRows(partOf(last, at, true)).length - (now.length - was.words.length));
-  return left > was.to ? null : { words: was.words.slice(left), to: was.to - left, bare: was.bare, headless: was.headless };
+  return left > was.to ? null : { words: was.words.slice(left), to: was.to - left, bare: was.bare, headless: was.headless, own: left > 0 ? 0 : was.own };
 }
 
 export function moveSpace(root: HTMLElement, kept: Left, lost: Lost): boolean {
@@ -494,7 +502,8 @@ export function moveSpace(root: HTMLElement, kept: Left, lost: Lost): boolean {
   const anew = kept.headless && kept.to === 0 && typed > 0;
   const to = anew ? 0 : typed + kept.to;
   if (!line || !above || !words.endsWith(kept.words)) return false;
-  lost.set(line, { ...kept, headless: kept.headless && !anew, words, to, shown: showsSpace(line), above, over: wordRows(above), near: true });
+  const own = typed > 0 ? 0 : kept.own;
+  lost.set(line, { ...kept, headless: kept.headless && !anew, own, words, to, shown: standsThere(line, { to, own }), above, over: wordRows(above), near: true });
   return true;
 }
 

@@ -1396,6 +1396,95 @@ for (const md of [RED_BOLD, '**red** green blue'])
     assert.deepEqual(shownRows(), ['redabc green blue']);
   });
 
+const firstWords = (line: number) =>
+  (box().querySelectorAll('p,li')[line]!.all.filter((node) => node.nodeName === '#text') as unknown as Text[]).find((node) => /[^ ]/.test(node.data.replace(/\u00a0/g, ' ')))!;
+
+const letterByLetter = (line: number, was: string, now: string) => {
+  const step = (from: string, to: string, inputType: string) => {
+    const first = firstWords(line);
+    const rest = first.data.replace(/^[ \u00a0]+/, (space) => (from ? '' : space.at(-1)!)).slice(from.length);
+    first.data = to ? to + rest.replace(/^\u00a0/, ' ') : rest.replace(/^ /, '\u00a0');
+    getSelection()!.collapse(first, to.length);
+    happen('input', { inputType, data: inputType === 'insertText' ? to.at(-1) : null });
+  };
+  for (let left = was.length; left > 0; left -= 1) step(was.slice(0, left), was.slice(0, left - 1), 'deleteContentBackward');
+  for (let typed = 1; typed <= now.length; typed += 1) step(now.slice(0, typed - 1), now.slice(0, typed), 'insertText');
+};
+
+const BEFORE = ['**red**', '*red*', '~~red~~', '{lg|red}', `[red]${A}`];
+
+const allBack = (how: keyof typeof TAKES, enters: number) => {
+  for (let left = enters; left > 0; left -= 1) takeBack(left > 1 && how === 'a pick and a letter' ? 'backspace' : how, left, left === 1 ? 3 : 0);
+  return how === 'a pick and a letter' ? 'x' : '';
+};
+
+for (const before of BEFORE)
+  for (const md of [`${before} green blue`, `${before} **green** blue`, `- ${before} green blue\n- tea`])
+    for (const how of Object.keys(TAKES) as (keyof typeof TAKES)[])
+      for (const enters of [1, 2])
+        test(`${enters} enters, a word begun with a space typed there and ${how} keep both spaces in ${JSON.stringify(md)}`, () => {
+          enter(md, 0, 3);
+          for (let more = 1; more < enters; more += 1) press('insertParagraph');
+          typeBefore('green', enters, '\u00a0ridge');
+          const over = allBack(how, enters);
+          assert.equal(shownRows()[0], `red${over} ridge green blue`);
+        });
+
+for (const before of BEFORE)
+  for (const how of Object.keys(TAKES) as (keyof typeof TAKES)[])
+    for (const [what, steps, words] of [
+      ['typed again', () => letterByLetter(1, 'green', 'winter'), ' winter blue'],
+      ['typed again twice', () => (letterByLetter(1, 'green', 'win'), letterByLetter(1, 'win', 'winter')), ' winter blue'],
+      ['left empty', () => letterByLetter(1, 'green', ''), ' blue'],
+      ['typed again behind letters put there', () => (typeBefore('green', 1, 'ridge'), letterByLetter(1, 'ridgegreen', 'winter')), ' winter blue'],
+      ['typed again with letters put in front of it', () => (letterByLetter(1, 'green', 'winter'), typeBefore('winter', 1, 'ridge')), 'ridge winter blue']
+    ].filter(([what]) => what !== 'left empty' || how !== 'a pick and a letter') as [string, () => unknown, string][])
+      test(`the first word deleted letter by letter and ${what} keeps the space at the break after ${how} behind ${before}`, () => {
+        enter(`${before} green blue`, 0, 3);
+        steps();
+        const over = allBack(how, 1);
+        assert.deepEqual(shownRows(), [`red${over}${words}`]);
+      });
+
+for (const how of ['backspace', 'a pick and backspace'] as const)
+  test(`the first word deleted behind letters put there leaves one space after ${how}`, () => {
+    enter('**red** green blue', 0, 3);
+    typeBefore('green', 1, '\u00a0r');
+    letterByLetter(1, 'rgreen', 'r');
+    takeBack(how, 1, 3);
+    assert.deepEqual(shownRows(), ['red r blue']);
+  });
+
+test('the first word deleted under two breaks and typed again after one is picked away keeps the space', () => {
+  enter('**red** green blue', 0, 3);
+  press('insertParagraph');
+  letterByLetter(2, 'green', '');
+  takeBack('a pick and backspace', 2, 0);
+  letterByLetter(1, '', 'winter');
+  takeBack('backspace', 1, 3);
+  assert.deepEqual(shownRows(), ['red winter blue']);
+});
+
+test('enter behind a word begun with a space keeps the hidden space for the line below', () => {
+  enter('**red** green blue', 0, 3);
+  typeBefore('green', 1, '\u00a0grove');
+  press('insertParagraph');
+  typeBefore('green', 2, 'k');
+  takeBack('backspace', 2, 6);
+  takeBack('backspace', 1, 3);
+  assert.deepEqual(shownRows(), ['red grovek green blue']);
+});
+
+test('an undo and a redo of the first word typed again keep the space at the break', () => {
+  enter('**red** green blue', 0, 3);
+  letterByLetter(1, 'green', '');
+  over('insertText', [1, 0], [1, 1], 'w ');
+  undo([1, 0]);
+  redo([1, 1]);
+  takeBack('backspace', 1, 3);
+  assert.deepEqual(shownRows(), ['red w blue']);
+});
+
 test('a line typed in between gets no space from the letters below it', () => {
   enter(RED_BOLD, 0, 3);
   typeBefore('green', 1, 'x');

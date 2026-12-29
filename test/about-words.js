@@ -3187,6 +3187,41 @@ for (const [md, at, keys, box, want] of [
         expect(shown === words || shown.replace('q', '') === words, `the page has ${page}`);
       }
     ]);
+const RED_PLAIN = '**red** green blue';
+const gone = (word) => [[word], ...Array(word.length).fill('Backspace')];
+const RIDGE = ['Enter', ...' ridge', ['ridge', 0], 'ArrowLeft'];
+const WINTER = ['Enter', ...gone('green'), ...'winter', ['winter', 0]];
+for (const [what, md, keys, box, want] of [
+  ['a word begun with a space, the break picked', RED_PLAIN, [...RIDGE, ...PICK_BACK], 'red ridge green blue', '**redq** ridge green blue'],
+  ['a word begun with a space, the break picked and deleted forward', RED_PLAIN, [...RIDGE, BREAK_BACK, 'Delete'], 'red ridge green blue', '**redq** ridge green blue'],
+  ['a word begun with a space, the break picked from the line above', RED_PLAIN, [...RIDGE, ['red'], 'Shift+ArrowRight', 'Backspace'], 'red ridge green blue', '**redq** ridge green blue'],
+  ['a word begun with a space, the break picked', RED_GREEN, [...RIDGE, ...PICK_BACK], 'red ridge green blue', '**redq ridge green** blue'],
+  ['two breaks and a word begun with a space, both picked', RED_PLAIN, ['Enter', ...RIDGE, ...PICK_BACK, ...PICK_BACK], 'red ridge green blue', '**redq** ridge green blue'],
+  ['a word begun with a space, the break picked', `[red]${LINK} green blue`, [...RIDGE, ...PICK_BACK], 'red ridge green blue', `[red]${LINK}q ridge green blue`],
+  ['a word begun with a space, enter behind it and a letter', RED_PLAIN, ['Enter', ...' grove', 'Enter', 'k', ['k', 0], 'Backspace', ['grove', 0], 'ArrowLeft', 'Backspace'], 'red grovek green blue', '**redq** grovek green blue'],
+  ['the first word deleted and typed again', RED_PLAIN, [...WINTER, 'Backspace'], 'red winter blue', '**redq** winter blue'],
+  ['the first word deleted and typed again, the break picked', RED_PLAIN, [...WINTER, ...PICK_BACK], 'red winter blue', '**redq** winter blue'],
+  ['the first word deleted and typed again, delete from the line above', RED_PLAIN, [...WINTER, ['red'], 'Delete'], 'red winter blue', '**redq** winter blue'],
+  ['two breaks, the first word deleted and typed again', RED_PLAIN, ['Enter', ...WINTER, 'Backspace', 'Backspace'], 'red winter blue', '**redq** winter blue'],
+  ['the first word deleted and typed again', '- {lg|red} green blue\n- tea', [...WINTER, 'Backspace'], 'red winter blue', '- {lg|redq} winter blue\n- tea'],
+  ['letters put there and the first word deleted with them and typed again', RED_PLAIN, ['Enter', ...'ridge', ...gone('ridgegreen'), ...'winter', ['winter', 0], 'Backspace'], 'red winter blue', '**redq** winter blue']
+])
+  for (const phone of [false, true])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: enter, ${what} and the break taken back keep every space in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          await caret('red');
+          for (const key of keys) await (Array.isArray(key) ? caret(...key) : page.keyboard.press(key));
+          const now = await page.locator(INK).evaluate((el) => el.querySelector('p,li').textContent.replace(/\u00a0/g, ' ').replace(/\u200b/g, ''));
+          expect(now === box, `the box shows ${JSON.stringify(now)}`);
+          await page.keyboard.type('q');
+          return want;
+        });
+        const shown = typedIn(page.replace(/<\/li>/g, '|')).trim();
+        expect(shown.split('|')[0].replace('q', '') === box, `the page has ${page}`);
+      }
+    ]);
 CASES.push([
   'enter, two lines pasted over the picked break keep the space behind them',
   async (browser, user) => {
