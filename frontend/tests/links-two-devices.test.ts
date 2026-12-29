@@ -321,6 +321,128 @@ for (const [name, start, first, then, want] of LOST)
     assert.deepEqual([words(kept), listed(), told()], [want, want, 0]);
   });
 
+const look = (socials: Doc) => `${socials.layout} ${socials.size} ${words(socials)}`.trim();
+const looks = (line: string) => {
+  const [layout, size, ...links] = line.split(' ');
+  return { ...doc(...links), layout: layout!, size: size! };
+};
+const H = () => adds(1, 'H');
+const sets = (id: string) => () => change(`socials-${id}`, '');
+const PROMISES: [string, 'save' | 'answer', (() => Promise<unknown>)[], string, (() => Promise<unknown>)[], string, number][] = [
+  ['a link and the size, not stored; the same link added there', 'save', [H, sets('size-large')], 'row medium a H', [], 'row large a H', 1],
+  ['a link and the layout, not stored; the same link added there', 'save', [H, sets('layout-grid')], 'row medium a H', [], 'grid medium a H', 1],
+  ['a link and the size, not stored; the size and another layout set there', 'save', [H, sets('size-large')], 'grid large a', [], 'grid large a H', 1],
+  ['two copies, not stored; one of them added there', 'save', [H, () => adds(2, 'H')], 'row medium a H', [], 'row medium a H H', 1],
+  ['three copies, not stored; two of them added there', 'save', [H, () => adds(2, 'H'), () => adds(3, 'H')], 'row medium a H H', [], 'row medium a H H H', 1],
+  ['only the size, not stored; a link added there', 'save', [sets('size-large')], 'row medium a P', [], 'row large a P', 1],
+  ['only a link, not stored; another one added there', 'save', [H], 'row medium a P', [], 'row medium a P H', 1],
+  ['only a link, not stored; the same one added there', 'save', [H], 'row medium a H', [], 'row medium a H', 0],
+  ['a link and the size, stored', 'answer', [H, sets('size-large')], 'row large a H', [], 'row large a H', 0],
+  ['a link and the size, stored; a link added there', 'answer', [H, sets('size-large')], 'row large a H P', [], 'row large a H P', 0],
+  ['only the size, stored; a link added there', 'answer', [sets('size-large')], 'row large a P', [], 'row large a P', 0],
+  ['a link and the size, stored; another size set there', 'answer', [H, sets('size-large')], 'row small a H', [], 'row large a H', 1],
+  ['a link and the size, stored; another size set there, the link removed here', 'answer', [H, sets('size-large')], 'row small a H', [() => click('socials-remove-1')], 'row large a', 1],
+  ['a link and the size, stored; another size set there, the link corrected here', 'answer', [H, sets('size-large')], 'row small a H', [() => types(1, 'I')], 'row large a I', 1],
+  ['a link and the size, stored; the link removed there, the size put back here', 'answer', [H, sets('size-large')], 'row large a', [sets('size-medium')], 'row medium a H', 1],
+  ['a link and the size, stored; another size set there, the first size picked here', 'answer', [H, sets('size-large')], 'row small a H', [sets('size-medium')], 'row medium a H', 1],
+  ['a link and the size, not stored; another size set there, the first size picked here', 'save', [H, sets('size-large')], 'row small a', [sets('size-medium')], 'row medium a H', 1],
+  ['a link corrected and the size, not stored; the corrected one added there', 'save', [() => types(0, 'H'), sets('size-large')], 'row medium a H', [], 'row large H', 1]
+];
+for (const [name, lost, first, there, then, want, sends] of PROMISES)
+  test(`a save without an answer, saved again: ${name}`, async () => {
+    await open('a');
+    for (const step of first) await step();
+    refuses = lost;
+    await click('socials-save');
+    refuses = null;
+    assert.equal(told(), 1);
+    await press('socials-status-dialog-ok');
+    kept = looks(there);
+    for (const step of then) await step();
+    puts = [];
+    await click('socials-save');
+    assert.deepEqual([look(kept), puts.length, listed(), editing(), told()], [want, sends, want.split(' ').slice(2).join(' '), false, 0]);
+  });
+
+test('a save without an answer: two alike, one corrected and moved up, the corrected one removed there, saved again: the other one stays', async () => {
+  const base = rowsOf(doc('v', 'v') as Socials);
+  const [one, two] = base.links;
+  const mine = { ...base, links: [{ ...two!, ...(link('X') as object) }, one!] } as SocialsRows;
+  const ground = { now: base };
+  me = WHO;
+  store.set(meAtom, undefined);
+  await reloadMe();
+  kept = doc('v', 'v');
+  refuses = 'answer';
+  await assert.rejects(saveMySocials('ann', mine, ground));
+  refuses = null;
+  kept = doc('v');
+  await saveMySocials('ann', mine, ground);
+  assert.equal(words(kept), 'X v');
+});
+
+test('a save without an answer, only some of it shown, and the next one refused too: it is told again, and the third press sends it all', async () => {
+  await open('a');
+  await H();
+  await change('socials-size-large', '');
+  refuses = 'save';
+  await click('socials-save');
+  await press('socials-status-dialog-ok');
+  kept = doc('a', 'H');
+  await click('socials-save');
+  assert.deepEqual([look(kept), told(), editing()], ['row medium a H', 1, true]);
+  refuses = null;
+  await press('socials-status-dialog-ok');
+  await click('socials-save');
+  assert.deepEqual([look(kept), told(), editing()], ['row large a H', 0, false]);
+});
+
+test('a save without an answer, random changes here and there around it: no press is dropped, nothing removed here comes back', async () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  const one = <T>(all: T[]) => all[random(all.length)]!;
+  me = WHO;
+  store.set(meAtom, undefined);
+  await reloadMe();
+  const change = (doc: SocialsRows, mark: string): SocialsRows => {
+    const links = doc.links.filter(() => random(4) > 0).map((row) => (random(5) === 0 ? { ...row, ...(link(`${row.label}${mark}`) as object) } : row));
+    for (let i = random(3); i > 0; i--) links.splice(random(links.length + 1), 0, newRow(link(`${mark}${i}`) as never));
+    return { layout: random(4) ? doc.layout : one(['row', 'grid']), size: random(3) ? doc.size : one(['small', 'medium', 'large']), links };
+  };
+  const labels = (socials: Socials) => socials.links.map(({ label }) => label);
+  for (let run = 0; run < 3000; run++) {
+    const base = rowsOf({ ...doc(...Array.from({ length: random(5) }, (_, i) => `b${i}`)), size: one(['small', 'medium', 'large']) } as Socials);
+    const first = change(base, 'x');
+    const ground = { now: base };
+    kept = base as unknown as Doc;
+    refuses = one(['save', 'answer']);
+    const lost = refuses;
+    puts = [];
+    await saveMySocials('ann', first, ground).catch(() => undefined);
+    refuses = null;
+    const sent = puts.length > 0;
+    const left = kept as unknown as Socials;
+    const there = random(4) ? change(rowsOf(left), 't') : rowsOf(left);
+    if (random(4) === 0)
+      for (const row of first.links) if (!base.links.some((had) => had.label === row.label) && !there.links.some((had) => had.label === row.label) && random(2)) there.links.push(newRow(row));
+    kept = there as unknown as Doc;
+    const last = random(2) ? change(first, 'y') : first;
+    puts = [];
+    await saveMySocials('ann', last, ground);
+    const got = kept as unknown as Socials;
+    const said = JSON.stringify([run, lost, sent, base, first, left, there, last, got].map((it) => (typeof it === 'object' ? `${it.layout} ${it.size} ${labels(it)}` : it)));
+    const stood = sent && there.layout === first.layout && there.size === first.size;
+    for (const part of ['layout', 'size'] as const) {
+      if (last[part] !== first[part] || (first[part] !== base[part] && !stood)) assert.equal(got[part], last[part], said);
+      if (last[part] === first[part] && first[part] === base[part]) assert.equal(got[part], there[part], said);
+    }
+    const shown = [...labels(base), ...labels(first), ...labels(left)];
+    for (const label of labels(there)) if (!shown.includes(label) && !labels(first).some((mine) => mine.startsWith(label))) assert.ok(labels(got).includes(label), `lost ${label} ${said}`);
+    for (const label of [...labels(base), ...labels(first)]) if (!labels(last).includes(label) && !labels(there).some((it) => it !== label && (it.startsWith(label) || label === `${it}x`))) assert.ok(!labels(got).includes(label), `came back ${label} ${said}`);
+    for (const label of labels(last)) if (!labels(base).includes(label) && !(labels(left).includes(label) && !labels(there).includes(label))) assert.ok(labels(got).includes(label), `dropped ${label} ${said}`);
+  }
+});
+
 test('a save without an answer that is not stored yet, then the links put back: they are sent, so the late one does not stand', async () => {
   await open('a');
   await adds(1, 'H');

@@ -1618,6 +1618,29 @@ const addsLake = async (at) => {
   await at.press('#socials-label-2');
   await at.tab.keyboard.type('lake', DELAY);
 };
+const linksPromised = async (at) => {
+  const { tab } = at;
+  const server = await linksServer(at);
+  server.kept = { ...server.kept, size: 'medium', links: ['hill', 'wood'].map(linkOf) };
+  await openProfile(at);
+  await wait(400);
+  await at.press('#socials-edit');
+  await addsLake(at);
+  await at.press('label:has(#socials-size-large)');
+  await at.press('#socials-save');
+  await server.answer(true);
+  await tab.locator('#socials-status-dialog').waitFor();
+  server.kept = { ...server.kept, links: ['hill', 'wood', 'lake'].map(linkOf) };
+  await at.press('#socials-status-dialog-ok');
+  await tab.locator('#socials-status-dialog').waitFor({ state: 'detached' });
+  await wait(600);
+  await at.press('#socials-save');
+  await server.answer();
+  await tab.locator('#socials-editor').waitFor({ state: 'detached' });
+  await wait(300);
+  await at.shot(tab, 'saved');
+  same([server.puts, server.kept.size, await linksShown(at), await notices(at)], [['hill wood lake', 'hill wood lake'], 'large', 'hill wood lake', []], 'the saves, the size on the server, settings and the notices');
+};
 const linksRefusedInSettings = async (at) => {
   const server = await savesLinksAndLeaves(at);
   await server.answer(true);
@@ -2748,6 +2771,7 @@ const CASES = {
   'settings open on the links, one removed on another device, another changed here: both count': linksOnTwo({ there: ['wood', 'river'], here: (at) => labelRow(at, 1, 'forest'), sends: 'forest river', shown: 'forest river' }),
   'settings open on the links, one removed here, one added on another device: it stays': linksOnTwo({ there: ['hill', 'wood', 'river'], here: (at) => at.press('#socials-remove-1'), sends: 'hill river', shown: 'hill river' }),
   'settings open on the links, the newest can not be read: told, nothing sent, the next press keeps both': linksOnTwo({ there: ['hill', 'wood', 'river'], here: addsLake, refused: true, sends: 'hill wood river lake', shown: 'hill wood river lake' }),
+  'settings open on the links, a link and the size lost, the link added on another device: the size is sent again': linksPromised,
   'the links are corrected and saved again, then the status is typed: every letter stays and is saved': linksCorrectedWhileTyping,
   'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
   'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),

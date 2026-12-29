@@ -372,8 +372,14 @@ lays over them only what was done in this editor (`mergeSocials`, below). When t
 unless the save before failed and is not stored: then they are sent, so that one does not stand when it is stored late.
 When they cannot be read, nothing is sent either and the save is refused. A `Ground` is the list the changes of an editor
 count from: the links it opened on, and the words of a save once that save has landed. An editor opened on links that are still on
-their way shares the ground of that save (`groundOf`). A save that failed may have been stored all the same: the next read tells
-(`hasLanded`), and then its words are the ground.
+their way shares the ground of that save (`groundOf`).
+
+A save that failed may have been stored all the same, and the next read tells (`hasLanded`). It counts as stored only when that read
+shows all the press sent: the layout, the size, each link it changed in exactly the count sent, and the order when it moved
+links. Then its words are the ground. In every other case the next press sends, and a refusal is told. So a link another device
+added too never hides a size that did not arrive. What the read does show of that save joins the ground (`groundAfter`), so a link that arrived
+and is then removed here goes, even when the other device has changed the size since. A layout or size picked
+after the lost press always counts, also when it is the one the editor opened on.
 
 ## `socials-merge.ts`
 
