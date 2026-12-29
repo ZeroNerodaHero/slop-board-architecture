@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { clearOnEscape } from '@/app/explore/ModLists';
 import type { GroupMember } from '@/infra/api';
 import { findMembers } from '@/infra/member-list';
 import { Button } from '@/shared-components/Button';
@@ -21,6 +22,7 @@ export function KeeperPicker({ id, members, picked, onPick }: { id: string; memb
           label="search members"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={clearOnEscape(query, () => setQuery(''))}
           onClear={() => setQuery('')}
           maxLength={32}
           autoComplete="off"

@@ -71,3 +71,13 @@ test('the sidebar keeps its folded rail and its mirrored side', () => {
   assert.match(field, /right-\[9px\]/);
   assert.match(field, /folded && 'min-w-0 text-transparent placeholder:text-transparent'/);
 });
+
+test('escape empties a member search of the group settings before it closes the window', () => {
+  const tags = (path: string) => read(path).match(/<SearchInput\b[\s\S]*?\/>/g) ?? [];
+  const found = ['app/explore/ManageSections.tsx', 'shared-components/shield/KeeperPicker.tsx'].flatMap(tags);
+  assert.equal(found.length, 3);
+  for (const tag of found) {
+    const [, value, set] = tag.match(/value=\{(\w+)\}[\s\S]*onClear=\{\(\) => (\w+)\(''\)\}/) ?? [];
+    assert.ok(tag.includes(`onKeyDown={clearOnEscape(${value}, () => ${set}(''))}`), tag);
+  }
+});
