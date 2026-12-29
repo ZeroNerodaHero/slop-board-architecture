@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 
-import { closeLeft, type LeftRefusal, leftRefusalsAtom } from '@/infra/refusal-told';
+import { awayOf, closeLeft, frontAtom, type LeftRefusal } from '@/infra/refusal-told';
 import { namesOf, unsavedText } from '@/infra/unsaved';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 
@@ -20,6 +20,6 @@ export function RefusalNotice({ refusal: { group, title, unsaved } }: { refusal:
 }
 
 export function RefusalsAway() {
-  const away = useAtomValue(leftRefusalsAtom).find((one) => one.title !== null);
+  const away = awayOf(useAtomValue(frontAtom));
   return away ? <RefusalNotice key={away.group} refusal={away} /> : null;
 }

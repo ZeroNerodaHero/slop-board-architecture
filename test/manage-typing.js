@@ -21,6 +21,11 @@ const ENDS = {
   'turned down': { answer: [400, { error: 'too long' }], says: / too long$/ }
 };
 
+const MOSS = {
+  '/api/groups/moss/about': [400, { error: 'too long' }],
+  '/api/groups/moss/channels': [409, { error: 'name taken' }]
+};
+
 function site() {
   const sockets = new Set();
   const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null };
@@ -92,12 +97,17 @@ function site() {
     '/api/dms': []
   };
   at.sockets = sockets;
+  at.moss = {};
   at.room = room;
   at.respond = async (method, path, body) => {
     if (path === '/api/logout') answers['/api/me'] = { name: null };
     if (path === '/api/login') answers['/api/me'] = { ...me, id: '00000000-0000-0000-0000-000000000002', name: body.name };
     if (path === '/api/logout' || path === '/api/login') return [200, { name: answers['/api/me'].name }];
     if (path.endsWith('/free')) return [200, { free: false }];
+    if (method !== 'GET' && path in MOSS) {
+      await new Promise((go) => (at.moss[path] = go));
+      return MOSS[path];
+    }
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return path in answers ? [200, answers[path]] : [404, null];
     at.sent.push(Object.values(body)[0]);
@@ -170,12 +180,15 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
     if (!el) return null;
     return `${el.value.slice(0, el.selectionStart)}[${el.value.slice(el.selectionStart, el.selectionEnd)}]${el.value.slice(el.selectionEnd)}${el === document.activeElement ? '' : ' left'}${el.disabled ? ' shut' : ''}`;
   }, id);
-  const manage = async () => {
-    await press('a[href^="/groups/garden"]:visible >> nth=0');
-    await page.locator('#group-room').waitFor();
+  const settings = async () => {
     if (!(await page.locator('#group-manage-open').isVisible())) await press('#group-drawer-open');
     await press('#group-manage-open');
     await page.locator('#group-manage').waitFor();
+  };
+  const manage = async () => {
+    await press('a[href^="/groups/garden"]:visible >> nth=0');
+    await page.locator('#group-room').waitFor();
+    await settings();
   };
   return {
     at,
@@ -229,6 +242,22 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
       const title = notice.querySelector('h2');
       return notice.scrollWidth <= notice.clientWidth && title.scrollWidth <= title.clientWidth;
     }),
+    settings,
+    moss: async (path) => {
+      at.moss[path]();
+      await wait(250);
+    },
+    mossHeld: (n) => until(async () => Object.keys(at.moss).length, n, 'saves of moss on their way'),
+    named: async (name, why) => {
+      const now = await page.evaluate(() => {
+        const [notice, ...others] = document.querySelectorAll('dialog[open]');
+        const ids = [...document.querySelectorAll('[id^="group-action-error"]')].map(({ id }) => id);
+        const said = (attribute) => document.getElementById(notice?.getAttribute(attribute))?.innerText;
+        return [notice?.id, others.length, ids.length - new Set(ids).size, said('aria-labelledby'), said('aria-describedby'), notice?.querySelector('h2').innerText];
+      });
+      same(now, ['group-action-error', 0, 0, name, why, name], 'the notice, others, ids twice and its words');
+      same(await page.getByRole('dialog', { name, exact: true }).count(), 1, `dialogs called ${name}`);
+    },
     notices: () => page.locator('dialog[open]').count(),
     path: () => new URL(page.url()).pathname,
     comesBack: async () => {
@@ -664,6 +693,34 @@ for (const to of LEFT_FOR)
     await heard(it, /^garden · channel cooldown not saved the channel is gone$/);
     await closes(it, 'ok', path);
   };
+const WAITS = {
+  'its own refusal': [(it) => it.moss('/api/groups/moss/about'), 'about not saved', 'too long'],
+  'its action error': [(it) => it.moss('/api/groups/moss/channels'), 'not added', 'name taken'],
+  'a late refusal of the group left': [(it) => it.answer(), 'garden · about not saved', 'not allowed']
+};
+for (const [one, [first, name, why]] of Object.entries(WAITS))
+  for (const [two, [second, nameNext, whyNext]] of Object.entries(WAITS))
+    for (const [how, howNext] of one === two ? [] : [['ok', 'escape'], ['escape', 'ok']])
+      CASES[`on another group ${one}, then ${two}, closed by ${how}: one notice at a time, each in its own words`] = async (it) => {
+        await leftWith(it, 'about', ['refused'], 'another group');
+        await it.settings();
+        await it.into('about', 'group-about');
+        await it.type('group-about', 'two');
+        await it.keys('Enter');
+        await it.press('#manage-tab-channels');
+        await it.press('#manage-channel-add');
+        await it.mossHeld(2);
+        await it.press('#group-manage-close');
+        await it.gone('group-manage');
+        const path = it.path();
+        await first(it);
+        await second(it);
+        await it.named(name, why);
+        await (how === 'ok' ? it.press(`${TOLD}-ok`) : it.keys('Escape'));
+        await heard(it, new RegExp(`^${nameNext} ${whyNext}$`));
+        await it.named(nameNext, whyNext);
+        await closes(it, howNext, path);
+      };
 CASES['the longest name of a group and two fields fit in the notice after the group was left for home'] = async (it) => {
   const name = 'mossgardenmossgardenmossgardenmo';
   it.at.room.title = name;

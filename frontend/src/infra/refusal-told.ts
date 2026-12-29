@@ -65,41 +65,67 @@ export interface LeftRefusal {
   unsaved: Unsaved;
 }
 
-export const leftRefusalsAtom = atom<readonly LeftRefusal[]>([]);
+export interface PageError {
+  group: string;
+  error: string;
+}
+
+type Waiting = LeftRefusal | PageError;
+
+const isRefusal = (one: Waiting): one is LeftRefusal => 'unsaved' in one;
+const ofPage = (one: Waiting): boolean => !isRefusal(one) || one.title === null;
+
+export const waitingAtom = atom<readonly Waiting[]>([]);
+const pageUpAtom = atom<string | null>(null);
+
+export const frontAtom = atom((get) => {
+  const page = get(pageUpAtom);
+  return get(waitingAtom).find((one) => !ofPage(one) || one.group === page) ?? null;
+});
+
+export const pageErrorOf = (front: Waiting | null, group: string): string => (front && !isRefusal(front) && front.group === group ? front.error : '');
+
+export const pageRefusalOf = (front: Waiting | null, group: string): LeftRefusal | null =>
+  front && isRefusal(front) && front.title === null && front.group === group ? front : null;
+
+export const awayOf = (front: Waiting | null): LeftRefusal | null => (front && isRefusal(front) && front.title !== null ? front : null);
 
 const titles = new Map<string, string>();
-let pageUp: string | null = null;
 
 const titleOf = (group: string): string => titles.get(group) ?? group;
+
+const change = (edit: (now: readonly Waiting[]) => readonly Waiting[]): void => store.set(waitingAtom, edit(store.get(waitingAtom)));
+
+const replaced = (now: readonly Waiting[], was: Waiting | undefined, next: Waiting): readonly Waiting[] =>
+  was ? now.map((one) => (one === was ? next : one)) : [...now, next];
 
 export const nameGroup = (group: string, title: string): void => void titles.set(group, title);
 
 export function groupPageUp(group: string): () => void {
-  pageUp = group;
+  const own = (one: Waiting) => one.group === group && ofPage(one);
+  change((now) => [...now.filter((one) => !own(one)), ...now.filter(own)]);
+  store.set(pageUpAtom, group);
   return () => {
-    if (pageUp === group) pageUp = null;
-    store.set(
-      leftRefusalsAtom,
-      store.get(leftRefusalsAtom).map((one) => (one.group === group && one.title === null ? { ...one, title: titleOf(group) } : one))
-    );
+    if (store.get(pageUpAtom) === group) store.set(pageUpAtom, null);
+    change((now) => now.map((one) => (isRefusal(one) && own(one) ? { ...one, title: titleOf(group) } : one)));
   };
 }
 
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
-  const now = store.get(leftRefusalsAtom);
-  const was = now.find((one) => one.group === group);
-  store.set(
-    leftRefusalsAtom,
-    was
-      ? now.map((one) => (one === was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : one))
-      : [...now, { group, title: pageUp === group ? null : titleOf(group), unsaved }]
-  );
+  change((now) => {
+    const was = now.filter(isRefusal).find((one) => one.group === group);
+    const title = store.get(pageUpAtom) === group ? null : titleOf(group);
+    return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { group, title, unsaved });
+  });
 }
 
-export const closeLeft = (group: string): void =>
-  store.set(
-    leftRefusalsAtom,
-    store.get(leftRefusalsAtom).filter((one) => one.group !== group)
-  );
+export const closeLeft = (group: string): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group));
 
-onAccountLeft(() => store.set(leftRefusalsAtom, []));
+export function tellPageError(group: string, error: string): void {
+  change((now) => {
+    const was = now.find((one) => !isRefusal(one) && one.group === group);
+    return error ? replaced(now, was, { group, error }) : now.filter((one) => one !== was);
+  });
+}
+
+onAccountLeft(() => store.set(waitingAtom, []));

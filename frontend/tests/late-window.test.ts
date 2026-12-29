@@ -44,10 +44,10 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { store } = await import('../src/infra/store.ts')
 let notice: { group?: string; close?: () => void } = {}
 Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
-const { leftRefusalsAtom } = await import('../src/infra/refusal-told.ts')
+const { waitingAtom } = await import('../src/infra/refusal-told.ts')
 const leave = () => {
   leavePage()
-  store.set(leftRefusalsAtom, [])
+  store.set(waitingAtom, [])
 }
 const { shieldConfigAtom, shieldStateAtom } = await import('../src/infra/atoms/shield-state.ts')
 

@@ -115,15 +115,18 @@ import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
+  frontAtom,
   groupPageUp,
-  leftRefusalsAtom,
   lineInSight,
   nameGroup,
   noticeClosed,
   noticeOf,
   NOTHING_TOLD,
+  pageErrorOf,
+  pageRefusalOf,
   type Refusal,
   tellAfterLeaving,
+  tellPageError,
   withError,
   withUnsaved
 } from '@/infra/refusal-told';
@@ -685,14 +688,20 @@ export function ServerPage({ server }: { server: string }) {
   const stillHere = isAt(pathname);
   const followed = useRef<{ visit: string; slug?: string; moving: boolean; last?: ChannelRename }>({ visit, slug: params.server, moving: false });
   const [busy, setBusy] = useState(false);
-  const [actionError, setActionError] = useState('');
+  const here = useWindowUp();
+  const front = useAtomValue(frontAtom);
+  const actionError = pageErrorOf(front, server);
+  const refusal = pageRefusalOf(front, server);
+  const setActionError = (text: string) => {
+    if (here.current) tellPageError(server, text);
+  };
+  useEffect(() => () => tellPageError(server, ''), [server]);
   const tellError = (text: string) => {
     if (store.get(accountAtom) === account) setActionError(text);
   };
   const tellUnsaved = (next: Unsaved) => {
     if (store.get(accountAtom) === account) tellAfterLeaving(server, next);
   };
-  const refusal = useAtomValue(leftRefusalsAtom).find((one) => one.group === server && one.title === null);
   const iconUp = useUpload();
   const bannerUp = useUpload();
   const clearIcon = iconUp.clear;
@@ -700,7 +709,6 @@ export function ServerPage({ server }: { server: string }) {
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState('');
   const leaveUp = useWindowUp(leaving);
-  const here = useWindowUp();
   const [managing, setManaging] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [search, setSearch] = useSearchParams();
@@ -753,7 +761,6 @@ export function ServerPage({ server }: { server: string }) {
   useLayoutEffect(
     () =>
       onAccountLeft(() => {
-        setActionError('');
         clearIcon();
         clearBanner();
       }),
@@ -1259,7 +1266,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
-      {refusal && !actionError && <RefusalNotice refusal={refusal} />}
+      {refusal && <RefusalNotice refusal={refusal} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
