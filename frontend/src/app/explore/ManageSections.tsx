@@ -30,7 +30,7 @@ import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { focusNowhere, KeepRowFocus } from '@/app/explore/KeepRowFocus';
-import { roomNow, turnKey, useBox, useKeptField } from '@/app/explore/useKeptField';
+import { roomFollowed, roomNow, turnKey, useBox, useKeptField } from '@/app/explore/useKeptField';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { asksWithBans, NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import {
@@ -1646,18 +1646,26 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     typedAt.current = caretNow();
     wantedOf.current.set(open.opening, open);
     void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited) =>
-      same() ? send(open, stay, waited, press) : Promise.resolve()
+      same() ? send(open, draftItem, stay, waited, press) : Promise.resolve()
     );
   }
 
-  async function send(asked: ChannelDraft, stay: boolean, waited: boolean, press: Press) {
-    const live = roomNow(room);
+  async function send(asked: ChannelDraft, pressed: Channel, stay: boolean, waited: boolean, press: Press) {
+    const same = sameAccount();
+    const here = roomFollowed(server);
+    const found = here ?? (await api.groupInTime(server).catch(() => null));
+    if (!same()) return;
+    const live = found ?? room;
     const wanted = wantedOf.current.get(asked.opening) ?? asked;
-    const item = channelOf(live.channels, wanted);
-    if (!item) return press.gone();
+    const known = { ...pressed, name: wanted.from };
+    const item = found ? channelOf(found.channels, wanted) : known;
+    if (!item) {
+      if (here) return press.gone();
+      press.owes(channelParts(wanted, room, known));
+      return press.failed(new Error('no such channel'));
+    }
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     const clean = cleanName(open.name);
-    const same = sameAccount();
     const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => {
       const kept = wantedOf.current.get(open.opening);
       if (kept) wantedOf.current.set(open.opening, edit(kept));

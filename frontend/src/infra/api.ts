@@ -979,6 +979,7 @@ export const api = {
       tellsTime: true,
       ...askedAgain(again)
     }).then(learnedOne),
+  groupInTime: (name: string) => request<GroupRoom>('GET', `/api/groups/${encodeURIComponent(name)}?roster=1`, undefined, { timeoutMs: SAVE_WAIT_MS }),
   groupMessages: async (name: string, limit?: number, again = false, wanted?: () => boolean, seen?: GroupLines): Promise<GroupLines> => {
     let same = false;
     let tag: string | null = null;

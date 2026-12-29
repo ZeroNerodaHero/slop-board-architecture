@@ -2273,6 +2273,140 @@ for (const [what, [open, id, row, path, stored, { name, cooldown }]] of Object.e
       else assert.equal(inWindow(), `${what} cooldown not saved: not allowed`)
     })
 
+const AWAY = async () => {
+  await shut()
+  await move('/elsewhere')
+}
+const oneNow = (more: object) => {
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, ...more } : one)) }
+}
+
+for (const [what, open, id, path, stored, old, then] of [
+  ['about', () => openField('group-about'), 'group-about', /\/slop\/about$/, () => fieldSaves, '', ['about: beats', 'about: ']],
+  ['tab title', () => openField('group-tab-title'), 'group-tab-title', /\/tab-title$/, () => fieldSaves, '', ['tab-title: beats', 'tab-title: ']],
+  ['color', inAbout, 'group-color', /\/color$/, () => fieldSaves, '#112233', ['color: beats', 'color: #112233']],
+  ['owner role', () => openField('owner-role-name'), 'owner-role-name', /\/owner-role$/, () => fieldSaves, 'owner', ['owner-role: beats', 'owner-role: owner']],
+  ['role', openRole, 'role-name', /\/roles\/red$/, () => roleSaves.map(([, part]) => JSON.stringify(part)), 'red', ['{"name":"beats"}', '{"name":"red"}']]
+] as [string, () => Promise<unknown>, string, RegExp, () => string[], string, string[]][]) {
+  for (const [words, second] of [['the old words', old], ['new words', 'songs']] as const)
+    test(`${what}: ${words} saved while a save is out are sent after the group is left`, async () => {
+      await open()
+      type(id, 'beats')
+      slow = path
+      await submit(id)
+      type(id, second)
+      await submit(id)
+      await AWAY()
+      await land()
+      assert.deepEqual(stored(), [then[0], words === 'new words' ? then[0]!.replace('beats', 'songs') : then[1]])
+    })
+
+  test(`${what}: the same words saved twice are sent once after the group is left`, async () => {
+    await open()
+    type(id, 'beats')
+    slow = path
+    await submit(id)
+    await submit(id)
+    await AWAY()
+    await land()
+    assert.deepEqual(stored(), [then[0]])
+  })
+}
+
+for (const [what, change, second] of [
+  ['the old name', () => type('channel-name', 'one'), 'beats "one"'],
+  ['a new name', () => type('channel-name', 'songs'), 'beats "songs"'],
+  ['a cooldown', () => press('channel-cooldown-30'), 'beats/cooldown 30']
+] as [string, () => unknown, string][])
+  for (const reads of [true, false])
+    test(`channel: ${what} saved while a rename is out goes to the renamed channel after the group is left${reads ? '' : ', also when the group cannot be read'}`, async () => {
+      await openOne()
+      type('channel-name', 'beats')
+      slow = /^PUT .*\/channels\/one$/
+      await submit('channel-name')
+      await change()
+      await submit('channel-name')
+      await AWAY()
+      oneNow({ name: 'beats' })
+      if (!reads) refused = /^GET .*\/slop$/
+      await land()
+      assert.deepEqual(puts, ['one "beats"', second])
+    })
+
+test('channel: a save that waits goes to the name somebody else gave the channel after the group was left', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await AWAY()
+  oneNow({ name: 'other', cooldown: 30 })
+  await land()
+  assert.deepEqual(puts, ['one/cooldown 30', 'other/cooldown 0'])
+})
+
+test('channel: a save that waits is not sent to a new channel that took the name after the group was left', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await AWAY()
+  oneNow({ uid: 'another' })
+  await land()
+  assert.deepEqual(puts, ['one/cooldown 30'])
+})
+
+test('channel: a save that waits is not sent for the next account while the left group is read', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await AWAY()
+  const [first] = waits.splice(0)
+  slow = /^GET .*\/slop$/
+  first!.go()
+  await pass(300)
+  assert.equal(waits.length, 1)
+  store.set(auth.meAtom, 'bob')
+  await land()
+  assert.deepEqual(puts, ['one/cooldown 30'])
+})
+
+test('channel: a save that waits is sent when the left group is not read within 20 seconds', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  slow = /\/cooldown$/
+  await submit('channel-name')
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await AWAY()
+  const [first] = waits.splice(0)
+  slow = /^GET .*\/slop$/
+  first!.go()
+  await pass(300)
+  slow = null
+  await pass(21_000)
+  assert.deepEqual(puts, ['one/cooldown 30', 'one/cooldown 0'])
+})
+
+test('about: the old words saved while a save is out are sent when the group was left and opened again meanwhile', async () => {
+  await openField('group-about')
+  type('group-about', 'beats')
+  slow = /\/slop\/about$/
+  await submit('group-about')
+  type('group-about', '')
+  await submit('group-about')
+  await AWAY()
+  await move('/groups/slop')
+  await land()
+  assert.deepEqual(fieldSaves, ['about: beats', 'about: '])
+})
+
 test('role: a save that waited sends only what the press before it did not store', async () => {
   await openRole()
   await press('role-cooldown-15')
