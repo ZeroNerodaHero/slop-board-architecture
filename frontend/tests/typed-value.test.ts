@@ -87,6 +87,13 @@ test('one is out at a time and only the last one asked for follows', async () =>
   await answer()
 })
 
+test('one asked for by another takes nobody\'s place, and all go in the order they were asked for', async () => {
+  const { ran, go, answer } = line()
+  for (const [name, by] of [['a', 1], ['b', 1], ['c', 2], ['d', 2], ['e', 3], ['f', 2]] as const) void inTurn('forms', go(name), false, { by })
+  for (let i = 0; i < 4; i += 1) await answer()
+  assert.deepEqual(ran, ['a', 'b waited', 'e waited', 'f waited'])
+})
+
 test('in a line where each counts none is dropped', async () => {
   const { ran, go, answer } = line()
   for (const name of ['a', 'b', 'c']) void inTurn('each', go(name), true)

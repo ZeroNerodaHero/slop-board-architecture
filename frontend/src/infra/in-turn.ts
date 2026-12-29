@@ -1,19 +1,24 @@
 type Go = (waited: boolean) => Promise<void>;
 
-const lines = new Map<string, Go[]>();
+interface Press {
+  go: Go;
+  by: unknown;
+}
 
-export async function inTurn(key: string, go: Go, each = false): Promise<void> {
+const lines = new Map<string, Press[]>();
+
+export async function inTurn(key: string, go: Go, each = false, { by }: { by?: unknown } = {}): Promise<void> {
   const waiting = lines.get(key);
   if (waiting) {
-    if (!each) waiting.length = 0;
-    waiting.push(go);
+    const kept = each ? waiting : waiting.filter((press) => press.by !== by);
+    waiting.splice(0, waiting.length, ...kept, { go, by });
     return;
   }
-  const line: Go[] = [];
+  const line: Press[] = [];
   lines.set(key, line);
   try {
     await go(false);
-    for (let next = line.shift(); next; next = line.shift()) await next(true);
+    for (let next = line.shift(); next; next = line.shift()) await next.go(true);
   } finally {
     lines.delete(key);
   }
