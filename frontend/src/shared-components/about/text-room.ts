@@ -163,10 +163,11 @@ export function holdSpace(root: HTMLElement, spot: Spot, words: string, firm: Se
   return true;
 }
 
-export function overSpaces(root: HTMLElement, { startContainer, endContainer, endOffset }: Spot): { text: Text; at: number; spaces: string } | null {
-  const line = startContainer === endContainer ? null : lineAt(root, endContainer);
+export function overSpaces(root: HTMLElement, { startContainer, startOffset, endContainer, endOffset }: Spot, words: string): { text: Text; at: number; spaces: string } | null {
+  if (startContainer === endContainer && (startOffset === endOffset || !/^(?:\n|[^\n]*[ \t])/.test(words))) return null;
+  const line = lineAt(root, endContainer);
   const [text, at = 0] = (line && signAfter(line, endContainer, endOffset)) ?? [];
-  const spaces = text && /^([ \u00a0]+)\u200b*[^ \u00a0\n\u200b]/.exec(text.data.slice(at))?.[1];
+  const spaces = text && text !== startContainer && /^([ \u00a0]+)\u200b*[^ \u00a0\n\u200b]/.exec(text.data.slice(at))?.[1];
   return spaces ? { text, at: at + spaces.length, spaces } : null;
 }
 

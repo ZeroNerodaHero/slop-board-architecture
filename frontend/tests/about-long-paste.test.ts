@@ -66,6 +66,18 @@ for (const [name, md, words] of [
     assert.equal(pasted('Chrome', md, 2, words).writes, 1);
   });
 
+test('many lines pasted behind a marked word are written in three parts', () => {
+  const marks = document as unknown as { queryCommandState: (name: string) => boolean };
+  const plain = marks.queryCommandState;
+  marks.queryCommandState = (name) => name === 'bold';
+  try {
+    assert.equal(pasted('Chrome', `**bold** words\n${OLD}`, 4, FRESH.join('\n')).writes, 3);
+  } finally {
+    marks.queryCommandState = plain;
+  }
+  assert.ok(text().includes('new39 words'), text().slice(-400));
+});
+
 test('a paste inside a link or in front of one is written in one part', () => {
   const md = `one [link](https://a.example/b)\n${OLD}`;
   for (const letters of [4, 6, 8]) assert.equal(pasted('Chrome', md, letters, FRESH.join('\n')).writes, 1);

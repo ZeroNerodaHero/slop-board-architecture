@@ -730,7 +730,19 @@ function landRow() {
   } else selection.collapse(next ?? own, 0);
 }
 
+function loosen(words: string) {
+  const { startContainer: text, startOffset, endContainer, endOffset } = selection.range!;
+  if (!(text instanceof FakeText) || text !== endContainer || startOffset === endOffset || endOffset < text.length || text.parentElement?.closest('a')) return;
+  const texts = linesOf()
+    .find((one) => one.contains(text))!
+    .all.filter((one) => one instanceof FakeText) as FakeText[];
+  const next = texts[texts.indexOf(text) + 1];
+  const loses = /^\n+[^\n]+\n/.test(words) || (texts[0] === text && startOffset === 0 && /^[^\n]*[ \t][^\n]*\n/.test(words));
+  if (loses && next?.data.startsWith('\u00a0')) next.replaceData(0, 1, ' ');
+}
+
 function putSplit(words: string) {
+  loosen(words);
   for (const [i, line] of words.split('\n').entries()) {
     if (i) breakLine(true);
     if (i && line) landRow();

@@ -5,6 +5,7 @@ import { beyond, box, compose, composeHere, engine, happen, html, open, pageOf, 
 
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
 const { dropsSpace, keepSplit } = await import('../src/infra/about-lines.ts');
+const { overSpaces } = await import('../src/shared-components/about/text-room.ts');
 
 const THREE = 'alpha words\n\nbeta words\n\ngamma words';
 const TEXTS = [THREE, '- alpha\n- beta\n- gamma', '> alpha\n\n> beta\n\n> gamma', '{lg|alpha}\n\n{lg|beta}\n\n{lg|gamma}'];
@@ -1600,7 +1601,14 @@ for (const [open_, close] of NEXT_TO)
       ['the first word and a plain one, three', 0, 8, 'x\ny\nz', ['x', 'y', 'z day out']],
       ['the first word and a part of a plain one', 0, 6, 'x\ny', ['x', 'yny day out']],
       ['the first word and a plain one and its space', 0, 9, 'x\ny', ['x', 'yday out']],
-      ['the end of the first word and a plain one', 1, 8, 'x\ny', ['nx', 'y day out']]
+      ['the end of the first word and a plain one', 1, 8, 'x\ny', ['nx', 'y day out']],
+      ['the first word', 0, 3, 'x\ny', ['x', 'y tiny day out']],
+      ['the first word, a space in the first of them,', 0, 3, 'x y\nz', ['x y', 'z tiny day out']],
+      ['the first word, a space in the first of three,', 0, 3, 'x y\nz\nx', ['x y', 'z', 'x tiny day out']],
+      ['the first word, a tab in the first of them,', 0, 3, 'x\ty\nz', ['x\ty', 'z tiny day out']],
+      ['the first word, an empty one first,', 0, 3, '\nx\ny', ['', 'x', 'y tiny day out']],
+      ['the end of the first word, a space in the first of them,', 1, 3, 'x y\nz', ['nx y', 'z tiny day out']],
+      ['the end of the first word, an empty one first,', 1, 3, '\nx\ny', ['n', 'x', 'y tiny day out']]
     ] as const) {
       const md = `${over_}${open_}new${close} tiny day out${below}`;
       test(`lines pasted ${where}over ${what} keep the space behind them in ${JSON.stringify(md)}`, () => {
@@ -1648,6 +1656,21 @@ for (const [what, words, spaces] of [
       document.execCommand = run;
     }
     assert.deepEqual(put, [words + ' '.repeat(spaces)]);
+  });
+
+for (const [what, from, end, words, spaces] of [
+  ['the first of them with a space', 0, 3, 'x y\nz', ' '],
+  ['the first of them with a tab', 0, 3, 'x\ty\nz', ' '],
+  ['an empty one first', 0, 3, '\nx\ny', ' '],
+  ['over the end of the word', 1, 3, 'x y\nz', ' '],
+  ['no space in the first of them', 0, 3, 'x\ny z', undefined],
+  ['a pick that ends inside the word', 0, 2, 'x y\nz', undefined],
+  ['nothing picked', 3, 3, 'x y\nz', undefined]
+] as const)
+  test(`the space behind one marked word is ${spaces ? '' : 'not '}taken along by pasted lines: ${what}`, () => {
+    open('**new** tiny day out');
+    pick([0, from], [0, end]);
+    assert.equal(overSpaces(box() as unknown as HTMLElement, getSelection()!.getRangeAt(0), words)?.spaces, spaces);
   });
 
 test('lines pasted over a marked word and words of the next line keep the space behind them', () => {
