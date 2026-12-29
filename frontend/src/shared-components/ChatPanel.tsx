@@ -566,6 +566,7 @@ const CUT_FRAMES = 6;
 const CALM_FRAMES = 6;
 const REST_MS = 200;
 const CENTRE_PX = 40;
+const RIDES_PX = 24;
 const CHASE_MS = 3000;
 const CHASE_LOOKS = 60;
 const MOSTLY = 0.9;
@@ -661,7 +662,7 @@ function useRowCtx(
   return { room, shape, flash, me, roleColor, ...extra };
 }
 
-function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: boolean } | null {
+function rowAim(el: HTMLElement, id: string): { off: number; gap: number; high: number; seen: boolean } | null {
   const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
   if (!row) return null;
   const box = el.getBoundingClientRect();
@@ -669,7 +670,7 @@ function rowAim(el: HTMLElement, id: string): { off: number; gap: number; seen: 
   const most = el.scrollHeight - el.clientHeight;
   const off = (at.top + at.bottom - box.top - box.bottom) / 2;
   const shown = Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top);
-  return { off, gap: Math.min(most, most - el.scrollTop - off), seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
+  return { off, gap: Math.min(most, most - el.scrollTop - off), high: at.height, seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
 }
 
 function atEnd(el: HTMLElement): boolean {
@@ -1209,6 +1210,7 @@ const ChatLog = memo(function ChatLog({
       let firstSeen = 0;
       let looks = 0;
       let painted: number | null = null;
+      let high = 0;
       hand.current = false;
       const beforePaint = new ResizeObserver(() => {
         beforePaint.disconnect();
@@ -1227,13 +1229,17 @@ const ChatLog = memo(function ChatLog({
         const undrawn = !!el && !row && !held && !hand.current && shown.current.some((l) => l.id === id);
         const still = off !== null && was !== null ? Math.abs(off - was) < 1 : off === was;
         calm = still ? calm + 1 : 0;
-        const slip = row && off !== null && calm >= CALM_FRAMES ? row.off - off : 0;
+        const owes = el && landedOn.current === id && holding.current ? offPlace(el, holding.current.was) : null;
+        const slip = owes ?? (row && off !== null && calm >= CALM_FRAMES ? row.off - off : 0);
         if (!still) rested = now;
         was = off;
         firm = el?.scrollHeight === tall ? firm + 1 : 0;
         tall = el?.scrollHeight ?? 0;
         if (row) firstSeen ||= now;
         const growing = !!el && (held || hand.current) && firm < CALM_FRAMES && now - (firstSeen || start) < AIM_MS;
+        const grew = row && high ? row.high - high : 0;
+        high = row?.high ?? high;
+        if (el && grew && !aim.current && !hand.current && !held) el.scrollTop += grew / 2;
         if (!found && !growing && (row || late || hand.current || !el)) {
           found = true;
           const near = !el || (!undrawn && !isAway() && (row && !hand.current ? row.gap <= FOLLOW_PX : atEnd(el)));
@@ -1456,15 +1462,27 @@ const ChatLog = memo(function ChatLog({
     };
   }, [pre, holdResized]);
 
+  const landHere = useCallback(
+    (el: HTMLElement, id: string) => {
+      if (!landing.current || hand.current || pressing(el) || !rowAim(el, id)?.seen) return false;
+      const by = offCentre(el, id);
+      dropAim();
+      if (Math.abs(by) > RIDES_PX) el.scrollTop += by;
+      landedOn.current = id;
+      return true;
+    },
+    [dropAim]
+  );
+
   const placeNow = useCallback(
     (edge: Resized['edge']): Resized | null => {
       const el = scroller.current;
       if (following.current || aim.current) dropHeld();
-      if (!el || following.current || aim.current) return null;
+      if (!el || following.current || (aim.current && !landHere(el, aim.current))) return null;
       const off = (holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
       return resizedNow(el, off, edge, rowOnScreen(el, landedOn.current, off));
     },
-    [dropHeld]
+    [dropHeld, landHere]
   );
 
   useEffect(() => dropHeld, [dropHeld]);

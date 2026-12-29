@@ -20,7 +20,11 @@ const ABOVE_MS = 20000;
 const OLDER_PX = 900;
 const LAND_MS = 3000;
 const STAY_MS = 700;
+const CARD_MS = [0, 30, 80, 150, 300];
+const JUMP_SLOWED = 4;
 const SETTLES_PX = 12;
+const STANDS_PX = 3;
+const STOOD_MS = 1200;
 const MIDDLE_PX = 60;
 const PAGE_MS = 4000;
 const AFTER_PAGE_MS = 1000;
@@ -315,9 +319,9 @@ async function reaches(page, n, start) {
 const jumpsTo = (page, how, n) =>
   landsOn(page, n, () => page.evaluate(async ([name, how, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name)[how](id), [NAME, how, lineOf(n).id]));
 
-async function staysLanded(page, id, act = null) {
+async function staysLanded(page, id, act = null, cards = null) {
   const watch = page.evaluate(
-    async ([name, id, frames, middle, limit]) => {
+    async ([name, id, frames, middle, limit, cards]) => {
       const kick = document.createElement('div');
       kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
       let deep = kick;
@@ -330,10 +334,12 @@ async function staysLanded(page, id, act = null) {
       const first = new ResizeObserver(() => (deep.style.width = wide ? '2px' : '1px'));
       const last = new ResizeObserver(() => {
         const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
-        const row = list?.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+        const line = list?.querySelector(`[data-id="${id}"]`);
+        const row = line?.getBoundingClientRect();
+        const item = line?.closest('[data-index]').getBoundingClientRect();
         const box = list?.getBoundingClientRect();
         const left = list ? list.scrollHeight - list.clientHeight - list.scrollTop : 0;
-        placed = !!row && (Math.abs(row.top + row.bottom - box.top - box.bottom) / 2 <= middle || left < 2 || list.scrollTop < 2);
+        placed = !!row && (Math.abs(item.top + item.bottom - box.top - box.bottom) / 2 <= middle || left < 2 || list.scrollTop < 2);
         told(row && row.bottom > box.top && row.top < box.bottom ? row.top - box.top : null);
       });
       first.observe(kick);
@@ -351,29 +357,34 @@ async function staysLanded(page, id, act = null) {
       let rest = null;
       let same = 0;
       let most = 0;
+      const places = [];
       for (const end = performance.now() + limit; performance.now() < end && !window.landedDone; ) {
         const top = await painted();
+        if (top !== places.at(-1)) places.push(top);
         if (window.atRest) most = Math.max(most, top === null ? Infinity : Math.abs(top - rest));
         else {
           same = placed && top !== null && rest !== null && Math.abs(top - rest) < 1 ? same + 1 : 0;
           rest = top;
           window.atRest = same >= frames;
+          if (window.atRest && cards) setTimeout(() => cards.ids.forEach((id) => room.onWire({ type: 'embed', id, embed: { url: 'https://a.example/', title: 'a page' } }, 'general')), cards.wait);
         }
       }
       first.disconnect();
       last.disconnect();
       kick.remove();
-      return window.atRest ? most : 'never at rest';
+      const rested = window.atRest;
+      window.atRest = false;
+      return { most: rested ? most : 'never at rest', places };
     },
-    [NAME, id, 6, MIDDLE_PX, 30000]
+    [NAME, id, cards ? 3 : 6, MIDDLE_PX, 30000, cards]
   );
   watch.catch(() => {});
   await page.waitForFunction(() => window.atRest, null, { timeout: 10000 });
   await act?.();
-  await page.waitForTimeout(STAY_MS);
+  await page.waitForTimeout(cards ? cards.wait + STOOD_MS : STAY_MS);
   await page.evaluate(() => (window.landedDone = true));
-  const most = await watch;
-  expect(most < SETTLES_PX, `the line jumped to moved ${most}${typeof most === 'number' ? 'px' : ''}`);
+  const { most, places } = await watch;
+  expect(most < (cards ? STANDS_PX : SETTLES_PX), `the line jumped to moved ${most}${typeof most === 'number' ? 'px' : ''}, painted at ${places.join(', ')}px`);
   return most;
 }
 
@@ -1019,6 +1030,20 @@ const CASES = {
     const moved = mostMoved(tops, at);
     expect(moved < 4, `after a wheel the line being read moved ${moved}px`);
     return `${most.toFixed(1)}px, after a wheel ${moved.toFixed(1)}px`;
+  },
+  'link previews that open as a jump lands do not move its line for a frame': async ({ page }) => {
+    const cdp = process.env.WEBKIT ? null : await page.context().newCDPSession(page);
+    await cdp?.send('Emulation.setCPUThrottlingRate', { rate: JUMP_SLOWED });
+    const moves = [];
+    for (const [turn, wait] of CARD_MS.entries()) {
+      const n = 230 - turn * 9;
+      moves.push(await staysLanded(page, lineOf(n).id, null, { ids: [1, 3, 5].map((up) => lineOf(n - up).id), wait }));
+      const tall = await page.evaluate((id) => document.querySelector(`#chat-lines [data-id="${id}"]`).getBoundingClientRect().height, lineOf(n - 1).id);
+      expect(tall > 50, `the line above is ${tall}px tall`);
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+    }
+    return `${moves.map((by) => by.toFixed(1)).join(', ')}px`;
   },
   'a link preview above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
