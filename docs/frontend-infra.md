@@ -369,7 +369,7 @@ the newest links are read for it.
 
 The api replaces the whole list, so a save reads the newest links first, at its turn (`newestUser`, given up after 10 seconds), and
 lays over them only what was done in this editor (`mergeSocials`, below). When that gives the newest links again, nothing is sent.
-When they cannot be read, nothing is sent either and the save is refused. A `Ground` is the list the changes of an editor
+When they cannot be read, nothing is sent either and the save is refused. A `Ground` is the list the changes of an editor After a save that failed the links are sent even then, so one stored late does not stand.
 count from: the links it opened on, and the words of a save once that save has landed. An editor opened on links that are still on
 their way shares the ground of that save (`groundOf`). A save that failed may have been stored all the same: the next read tells
 (`hasLanded`), and then its words are the ground.

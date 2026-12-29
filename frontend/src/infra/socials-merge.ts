@@ -64,7 +64,8 @@ export function mergeSocials(base: SocialsRows, mine: SocialsRows, newest: Socia
     }
   };
 
-  place(same);
+  const still = theirs.length === base.links.length && theirs.every((now, n) => same(now, base.links[n]!));
+  place((link, now, i, at) => same(link, now) && (!still || i === at));
   const gone = new Set<number>();
   const twins = new Map<LinkRow, SocialLink>();
   for (const link of typed) {

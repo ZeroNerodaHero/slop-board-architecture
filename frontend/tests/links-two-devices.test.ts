@@ -54,7 +54,7 @@ const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs } = await import('../src/infra/atoms/presence-atoms.ts');
 const { loadMyProfile } = await import('../src/infra/atoms/profile-atoms.ts');
-const { saveMySocials } = await import('../src/infra/atoms/socials-atoms.ts');
+const { saveMySocials, sendingSocialsAtom } = await import('../src/infra/atoms/socials-atoms.ts');
 const { mergeSocials, newRow, rowsOf } = await import('../src/infra/socials-merge.ts');
 type SocialsRows = import('../src/infra/socials-merge.ts').SocialsRows;
 type Socials = import('../src/infra/socials.ts').Socials;
@@ -112,12 +112,14 @@ const PAIRS: [string, string, string, string, string][] = [
   ['moved on both', 'a b c', 'c a b', 'b a c', 'c a b'],
   ['moved here, one put on top there', 'a b', 'b a', 'P a b', 'P b a'],
   ['two alike, one removed here', 'a a b', 'a b', 'a a b P', 'a b P'],
+  ['two alike apart, the first removed here', 'a c a', '0', 'a c a', 'c a'],
   ['two alike, one removed on both', 'a a', 'a', 'a', 'a']
 ];
+const mineOf = (rows: SocialsRows, line: string) => (line === '0' ? { ...rows, links: rows.links.slice(1) } : from(rows, list(line)));
 const list = (line: string) => line.split(' ').filter(Boolean);
 for (const [name, base, mine, newest, want] of PAIRS)
   test(`links laid over a newer list: ${name}`, () => {
-    assert.equal(words(lay(doc(...list(base)), (rows) => from(rows, list(mine)), doc(...list(newest)))), want);
+    assert.equal(words(lay(doc(...list(base)), (rows) => mineOf(rows, mine), doc(...list(newest)))), want);
   });
 
 test('links laid over a newer list: the layout and the size follow whoever changed them', () => {
@@ -319,6 +321,18 @@ for (const [name, start, first, then, want] of LOST)
     assert.deepEqual([words(kept), listed(), told()], [want, want, 0]);
   });
 
+test('a save without an answer that is not stored yet, then the links put back: they are sent, so the late one does not stand', async () => {
+  await open('a');
+  await adds(1, 'H');
+  refuses = 'save';
+  await click('socials-save');
+  refuses = null;
+  await press('socials-status-dialog-ok');
+  await click('socials-remove-1');
+  await click('socials-save');
+  assert.deepEqual(puts, ['ann: a H', 'ann: a']);
+});
+
 test('two rows swapped, stored, the answer lost, saved again: they stay swapped', async () => {
   await open('a', 'b');
   await types(0, 'b');
@@ -331,16 +345,17 @@ test('two rows swapped, stored, the answer lost, saved again: they stay swapped'
   assert.equal(words(kept), 'b a');
 });
 
-test('links pressed while nobody knows who is logged in go out under the name they were typed for, never under the next one', async () => {
+test('links pressed while nobody knows who is logged in are not sent, and never shown to the next one', async () => {
   await open('a');
   store.set(meAtom, undefined);
   holds = 'read';
   const saving = saveMySocials('ann', rowsOf(doc('a', 'H') as Socials), { now: rowsOf(doc('a') as Socials) }).catch(() => undefined);
   await wait(50);
   store.set(meAtom, 'bob');
+  assert.equal(store.get(sendingSocialsAtom), null);
   await go();
   await saving;
-  assert.deepEqual(puts.filter((one) => !one.startsWith('ann:')), []);
+  assert.deepEqual(puts, []);
 });
 
 test('20 links on the other device and one more here: told, nothing lost on either side', async () => {

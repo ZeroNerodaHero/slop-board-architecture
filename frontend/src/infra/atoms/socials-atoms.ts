@@ -59,19 +59,20 @@ async function newestSocials(nameNow: () => string, same: () => boolean): Promis
 }
 
 export async function saveMySocials(name: string, doc: SocialsRows, ground: Ground): Promise<Socials> {
+  if (store.get(meAtom) !== name) throw new Error('logged out');
   const same = sameAccount();
   const mine = ++newest;
-  const mineNow = store.get(meAtom) === name;
-  const nameNow = () => (mineNow && same() && store.get(meAtom)) || name;
+  const nameNow = () => (same() && store.get(meAtom)) || name;
   const send = async () => {
     if (!same()) throw new Error('logged out');
     const now = await newestSocials(nameNow, same);
     if (!same()) throw new Error('logged out');
     const { unsure } = ground;
-    if (unsure && hasLanded(unsure.sent, unsure.before, now)) ground.now = unsure.words;
+    const landed = !unsure || hasLanded(unsure.sent, unsure.before, now);
+    if (unsure && landed) ground.now = unsure.words;
     const merged = mergeSocials(ground.now, doc, now);
     let kept = now;
-    if (socialsKey(merged) !== socialsKey(now)) {
+    if (!landed || socialsKey(merged) !== socialsKey(now)) {
       ground.unsure = { words: doc, sent: merged, before: now };
       const out = linksOf(nameNow()).send();
       kept = cleanSocials((await api.saveSocials(nameNow(), merged)).socials);
