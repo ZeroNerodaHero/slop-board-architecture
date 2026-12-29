@@ -321,10 +321,14 @@ A rewritten field has no undo for the paste, in Chromium and in WebKit: undo lea
 The field shows the saved status and changes only by what the person types, so words nobody typed are never sent. The profile
 is read when settings opens and when the field is pressed (`lookAtMyBio`). When that read brings another status (`bioArrives`),
 because it was changed on another device or in another tab, an untouched field takes it, also under a resting cursor, which then
-stands at its end. Words typed and not saved yet stay, and the next save is theirs. Words typed and saved in the same visit
-stay while the cursor is in the field (`bioOutdated`); once it is left the newer status is there. A status typed over before
-the read has answered wins over the newer one. Until the first read has answered, for a page just loaded or another account,
-the field is shut (`profileBioWaitsAtom`) and shows a grey bar; after ten seconds it offers to try again, and the page also asks
+stands at its end. While text in the field is picked, its words and the pick stay, so the next key still does what it would have
+done (`bioPicked` reads the pick from the field itself, when the words come; a button or finger still down in it counts as one). The
+end of a pick is heard on the document (`selectionchange`, `PRESS_ENDS`; a right click on a Mac has no `pointerup`): the `onSelect` of React misses a press inside the pick in
+WebKit and a drag that comes back to where it began. Once the pick ends with nothing typed (`takeNewerBio`), or the field is left,
+the newest status is there and nothing is sent. Words typed and not saved yet stay, and the next save is theirs. Words typed and
+saved in the same visit stay while the cursor is in the field (`bioOutdated`); once it is left the newer status is there. A
+status typed over before the read has answered wins over the newer one. Until the first read has answered, for a page just
+loaded or another account, the field is shut (`profileBioWaitsAtom`) and shows a grey bar; after ten seconds it offers to try again, and the page also asks
 again by itself after a failure. A rename keeps the status in the field, since it is the same person's.
 Words that were refused and are still not saved wait in the field, so the refusal is told again each time settings is opened,
 once the read that this opening starts has answered (`openMyBio` keeps it in `bioUntold`, `tellMyBio` tells it). Nothing is
