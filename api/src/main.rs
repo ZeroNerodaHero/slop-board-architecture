@@ -1412,7 +1412,7 @@ mod tests {
         let Json(card) = ask(&real).await.expect("an account");
         let mut keys: Vec<&str> = card.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "has_page", "joined_at", "name", "oauth_verified", "presence", "socials", "verified"]);
+        assert_eq!(keys, ["avatar", "badge", "bio", "followers", "following", "follows_you", "has_page", "joined_at", "name", "oauth_verified", "presence", "rev", "socials", "verified"]);
         assert_eq!(card["name"], real.as_str());
         assert_eq!(card["verified"], true);
         assert!(card["joined_at"].is_string());
