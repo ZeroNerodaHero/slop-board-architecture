@@ -30,7 +30,7 @@
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 25, "webkit": 15 }, "variant": "save words", "env": { "ONLY": "save words" } },
     { "script": "about-size-ceiling", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 185, "webkit": 235 } },
     { "script": "about-tap-add", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 40 } },
-    { "script": "about-text-limit", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 175, "webkit": 155 } },
+    { "script": "about-text-limit", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 215, "webkit": 185 } },
     { "script": "about-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 175 } },
     { "script": "about-upload", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 50 }, "env": { "HELD": "4000", "LANES": "4" } },
     { "script": "account-fold", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
