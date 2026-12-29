@@ -2903,7 +2903,7 @@ mod tests {
             }
         }
 
-        async fn deletes_while(&self, id: &str, table: &str, what: Meanwhile) -> Result<StatusCode, (StatusCode, String)> {
+        async fn deletes_while(&self, id: &str, table: &str, what: Meanwhile, first: impl std::future::Future<Output = ()>) -> Result<StatusCode, (StatusCode, String)> {
             let asker = self.s.db.connect_options().as_ref().clone().application_name(&self.group);
             let db = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(asker).await.unwrap();
             let s = AppState { db, ..self.s.clone() };
@@ -2911,6 +2911,7 @@ mod tests {
             sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")).execute(&mut *held).await.unwrap();
             let change = async {
                 self.until_blocked().await;
+                first.await;
                 self.changes(&mut held, what).await;
                 held.commit().await.unwrap();
             };
@@ -2978,7 +2979,7 @@ mod tests {
             for sealed in [false, true] {
                 let it = Inbox::new_in(&format!("idr{n}{}", u8::from(sealed)), own.at.clone()).await;
                 let (id, table) = if sealed { (format!("s{}", it.sealed(&it.owner).await), "sealed_lines") } else { (it.said(&it.owner, "words", &[]).await, "chat_lines") };
-                let first = it.deletes_while(&id, table, what).await;
+                let first = it.deletes_while(&id, table, what, std::future::ready(())).await;
                 let there = it.has_line(&id).await;
                 let channel_gone = matches!(what, Meanwhile::Deleted);
                 let want = if channel_gone { gone_as("no such channel") } else { Ok(StatusCode::NO_CONTENT) };
@@ -3004,23 +3005,32 @@ mod tests {
         let line = format!("s{}", other.sealed(&other.owner).await);
         let mut reading = it.s.db.begin().await.unwrap();
         let _: i64 = sqlx::query_scalar("SELECT count(*) FROM sealed_lines WHERE server = $1").bind(&it.group).fetch_one(&mut *reading).await.unwrap();
+        let locked = async || -> bool {
+            let sql = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'relation' AND mode = 'AccessExclusiveLock' AND relation = 'sealed_lines'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
+            sqlx::query_scalar(sql).fetch_one(&other.s.db).await.unwrap()
+        };
+        let (done, fell_back) = tokio::sync::oneshot::channel();
         let taken = async {
-            let held = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'relation' AND mode = 'AccessExclusiveLock' AND relation = 'sealed_lines'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
-            for _ in 0..200 {
-                if sqlx::query_scalar(held).fetch_one(&other.s.db).await.unwrap() {
+            for _ in 0..1000 {
+                if locked().await {
                     break;
                 }
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
+            let before = locked().await;
             it.takes(&newest).await;
+            let after = locked().await;
             reading.rollback().await.unwrap();
+            done.send(()).unwrap();
+            (before, after)
         };
-        let answer = tokio::join!(other.deletes_while(&line, "sealed_lines", Meanwhile::Renamed), taken).0;
+        let (answer, held) = tokio::join!(other.deletes_while(&line, "sealed_lines", Meanwhile::Renamed, async { fell_back.await.unwrap() }), taken);
         let left = (it.words(&it.friend).await, it.words(&it.gone).await);
         it.end().await;
         other.end().await;
         own.end().await;
         let older = rows_of(&[("chat", "older")]);
+        assert_eq!(held, (true, true), "the table is locked before and after the other channel's fall back");
         assert_eq!((answer, left), (Ok(StatusCode::NO_CONTENT), (older.clone(), older)));
     }
 
