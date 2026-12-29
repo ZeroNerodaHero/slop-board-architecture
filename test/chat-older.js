@@ -16,8 +16,12 @@ const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const OPEN_MS = 120000;
+const ABOVE_MS = 20000;
+const OLDER_PX = 900;
 const LAND_MS = 3000;
 const STAY_MS = 700;
+const SETTLES_PX = 12;
+const MIDDLE_PX = 60;
 const PAGE_MS = 4000;
 const AFTER_PAGE_MS = 1000;
 const BUSY_MS = 400;
@@ -120,6 +124,10 @@ async function openSealed(browser, view, mobile, count, words) {
     if (!url.pathname.endsWith('/general/sealed')) return json(route, null, route.request().method() === 'GET' ? 404 : 403);
     const before = url.searchParams.get('before');
     const at = before ? lines.findIndex(({ id }) => id === before) : lines.length;
+    const placeOf = (what) => lines.findIndex(({ id }) => id === url.searchParams.get(what));
+    const [mid, from] = [placeOf('around'), placeOf('after')];
+    if (mid >= 0) return json(route, { lines: lines.slice(Math.max(0, mid - 25), mid + 25), next: mid > 25 ? lines[mid - 25].id : null });
+    if (from >= 0) return json(route, { lines: lines.slice(from + 1, from + 1 + PAGE), next: null });
     const page = url.searchParams.has('after') ? [] : lines.slice(Math.max(0, at - PAGE), at);
     if (before) {
       net.older.push(at);
@@ -306,6 +314,68 @@ async function reaches(page, n, start) {
 }
 const jumpsTo = (page, how, n) =>
   landsOn(page, n, () => page.evaluate(async ([name, how, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name)[how](id), [NAME, how, lineOf(n).id]));
+
+async function staysLanded(page, id, act = null) {
+  const watch = page.evaluate(
+    async ([name, id, frames, middle, limit]) => {
+      const kick = document.createElement('div');
+      kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+      let deep = kick;
+      for (let i = 0; i < 120; i++) deep = deep.appendChild(document.createElement('div'));
+      deep.style.cssText = 'width:1px;height:1px';
+      document.body.appendChild(kick);
+      let wide = false;
+      let told = () => {};
+      let placed = false;
+      const first = new ResizeObserver(() => (deep.style.width = wide ? '2px' : '1px'));
+      const last = new ResizeObserver(() => {
+        const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+        const row = list?.querySelector(`[data-id="${id}"]`)?.getBoundingClientRect();
+        const box = list?.getBoundingClientRect();
+        const left = list ? list.scrollHeight - list.clientHeight - list.scrollTop : 0;
+        placed = !!row && (Math.abs(row.top + row.bottom - box.top - box.bottom) / 2 <= middle || left < 2 || list.scrollTop < 2);
+        told(row && row.bottom > box.top && row.top < box.bottom ? row.top - box.top : null);
+      });
+      first.observe(kick);
+      last.observe(deep);
+      const painted = () =>
+        new Promise((done) =>
+          requestAnimationFrame(() => {
+            told = done;
+            kick.style.width = (wide = !wide) ? '2px' : '1px';
+          })
+        );
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      window.atRest = window.landedDone = false;
+      void room.jumpToReply(id);
+      let rest = null;
+      let same = 0;
+      let most = 0;
+      for (const end = performance.now() + limit; performance.now() < end && !window.landedDone; ) {
+        const top = await painted();
+        if (window.atRest) most = Math.max(most, top === null ? Infinity : Math.abs(top - rest));
+        else {
+          same = placed && top !== null && rest !== null && Math.abs(top - rest) < 1 ? same + 1 : 0;
+          rest = top;
+          window.atRest = same >= frames;
+        }
+      }
+      first.disconnect();
+      last.disconnect();
+      kick.remove();
+      return window.atRest ? most : 'never at rest';
+    },
+    [NAME, id, 6, MIDDLE_PX, 30000]
+  );
+  watch.catch(() => {});
+  await page.waitForFunction(() => window.atRest, null, { timeout: 10000 });
+  await act?.();
+  await page.waitForTimeout(STAY_MS);
+  await page.evaluate(() => (window.landedDone = true));
+  const most = await watch;
+  expect(most < SETTLES_PX, `the line jumped to moved ${most}${typeof most === 'number' ? 'px' : ''}`);
+  return most;
+}
 
 async function wheelUntil(page, done, dy = -300, limit = 160) {
   for (let i = 0; i < limit; i++) {
@@ -586,6 +656,23 @@ async function atRest(page) {
   return lineInView(page);
 }
 
+async function undrawnAbove(page) {
+  const lines = async () => ({ first: numberOf((await heldBy(page)).first), drawn: numberOf((await look(page)).rows[0].id) });
+  const enough = async () => {
+    const { first, drawn } = await lines();
+    return drawn > first + 1;
+  };
+  for (const end = Date.now() + ABOVE_MS; Date.now() < end; await page.waitForTimeout(250)) {
+    if (await enough()) {
+      await settled(page);
+      if (await enough()) return lineInView(page);
+    }
+    if ((await look(page)).top < OLDER_PX) await wheel(page, -90);
+  }
+  const { first, drawn } = await lines();
+  throw new Error(`no older lines came in ${ABOVE_MS} ms: line ${first} is the first, line ${drawn} the first drawn`);
+}
+
 async function linesGo(page, read, steps, rest = 30) {
   const at = await paintedTop(page, read);
   const ids = steps.flat().flatMap(({ type, id }) => (type === 'delete' ? [id] : []));
@@ -749,7 +836,8 @@ const tell = (page, steps) => {
         window.pauses = [];
         store.sub(room.pausedAtom, () => window.pauses.push(store.get(room.pausedAtom)));
       }
-      for (const { lines, jump, resume, frames, gone } of steps) {
+      for (const { lines, jump, resume, frames, gone, card } of steps) {
+        if (card) room.onWire({ type: 'embed', id: card, embed: { url: 'https://a.example/', title: 'a page' } }, 'general');
         if (gone) room.onWire({ type: 'delete', id: gone }, 'general');
         for (const line of lines ?? []) room.onWire({ ...line, type: 'message' }, 'general');
         if (jump) void room.jumpToReply(jump);
@@ -901,6 +989,19 @@ const CASES = {
     const took = await reaches(page, wanted, Date.now());
     return `${had} lines held, landed after ${took} ms`;
   },
+  'a link preview that lands on screen above the line of a jump does not move it': async ({ page }) => {
+    const fresh = run(262, 24);
+    await tell(page, [{ lines: fresh }]);
+    await comeToRest(page);
+    const most = await staysLanded(page, fresh[6].id, () => tell(page, [{ card: fresh[4].id }]));
+    await wheel(page, -90);
+    await settled(page);
+    const { read, above, at } = await readLine(page);
+    const { tops } = await cardsLand(page, read, above.slice(-1), true);
+    const moved = mostMoved(tops, at);
+    expect(moved < 4, `after a wheel the line being read moved ${moved}px`);
+    return `${most.toFixed(1)}px, after a wheel ${moved.toFixed(1)}px`;
+  },
   'a link preview above the line being read does not move it': async ({ page }) => {
     await wheelUntil(page, atLine(page, 150));
     await comeToRest(page);
@@ -1015,7 +1116,8 @@ const CASES = {
     return stood(most);
   },
   'a line deleted far above the drawn ones does not move the line being read': async ({ page }) => {
-    const { read } = await atRest(page);
+    await atRest(page);
+    const { read } = await undrawnAbove(page);
     const { first } = await heldBy(page);
     const drawn = numberOf((await look(page)).rows[0].id);
     expect(drawn > numberOf(first) + 1, `line ${numberOf(first)} is the first, line ${drawn} the first drawn`);
@@ -2356,6 +2458,16 @@ const UNSTORED = {
 };
 
 const SEALED = {
+  'encrypted lines with link previews that open after a jump do not move its line': async ({ page, phrase }) => {
+    await comeToRest(page);
+    const late = await staysLanded(page, 's80', () => unlocks(page, phrase));
+    await page.evaluate(async (name) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name).resume(false), NAME);
+    await page.waitForFunction(() => document.querySelector('#chat-lines [data-id="s260"]'));
+    await opened(page);
+    await comeToRest(page);
+    const open = await staysLanded(page, 's80', () => opened(page));
+    return `${late.toFixed(1)}px as the keys came, ${open.toFixed(1)}px as the lines opened`;
+  },
   'encrypted lines with link previews that open above the line being read do not move it': async ({ page, phrase }) => {
     await wheelUntil(page, atLine(page, 150));
     await settled(page);

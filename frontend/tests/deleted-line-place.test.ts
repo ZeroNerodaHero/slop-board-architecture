@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 await import('./alias.ts');
-const { offPlace, resizedNow, shiftToStay } = await import('../src/infra/keep-place.ts');
+const { offPlace, resizedNow, rowOnScreen, shiftToStay } = await import('../src/infra/keep-place.ts');
 
 const run = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => ({ id: `${from + i}` }));
 const without = (lines: { id: string }[], from: number, to = from) => lines.filter(({ id }) => Number(id) < from || Number(id) > to);
@@ -30,10 +30,11 @@ test('without a line to stay by there is no number to keep', () => {
 });
 
 function chat(rows: { id: string; top: number; bottom: number }[]) {
-  const drawn = () => rows.map((row) => ({ dataset: { id: row.id }, getBoundingClientRect: () => ({ top: row.top + 10, bottom: row.bottom + 10 }) }));
+  const all = rows.map((row) => ({ dataset: { id: row.id }, getBoundingClientRect: () => ({ top: row.top + 10, bottom: row.bottom + 10 }) }));
+  const drawn = () => all;
   return {
     scrollTop: 500,
-    getBoundingClientRect: () => ({ top: 10, height: 100 }),
+    getBoundingClientRect: () => ({ top: 10, bottom: 110, height: 100 }),
     querySelectorAll: drawn,
     querySelector: (at: string) => drawn().find(({ dataset }) => at.includes(`"${dataset.id}"`)) ?? null
   } as unknown as HTMLElement;
@@ -60,4 +61,31 @@ test('when every line on screen went, the next one below keeps its place', () =>
 test('a hold that is still on is taken out of the noted place', () => {
   const was = resizedNow(chat([{ id: 'b', top: 26, bottom: 46 }]), 26, 'bottom');
   assert.equal(offPlace(chat([{ id: 'b', top: 0, bottom: 20 }]), was), 0);
+});
+
+const jumped = [{ id: 'a', top: 0, bottom: 20 }, { id: 'b', top: 20, bottom: 40 }, { id: 'c', top: 40, bottom: 60 }];
+
+test('the line of a jump is the one that keeps its place, also when a line on screen above it grows', () => {
+  const el = chat(jumped);
+  const was = resizedNow(el, 0, 'top', rowOnScreen(el, 'c'));
+  assert.deepEqual(was.place.map(({ id }) => id), ['c']);
+  assert.equal(offPlace(chat([jumped[0]!, { id: 'b', top: 20, bottom: 107 }, { id: 'c', top: 107, bottom: 127 }]), was), 67);
+  assert.equal(offPlace(chat([jumped[0]!, { id: 'b', top: 20, bottom: 107 }, { id: 'c', top: 107, bottom: 127 }]), resizedNow(el)), 0);
+});
+
+test('the line of a jump counts as on screen by the place it is held at', () => {
+  assert.equal(rowOnScreen(chat(jumped), null), null);
+  assert.equal(rowOnScreen(chat(jumped), 'z'), null);
+  assert.equal(rowOnScreen(chat([{ id: 'c', top: -60, bottom: -40 }]), 'c'), null);
+  assert.equal(rowOnScreen(chat([{ id: 'c', top: -60, bottom: -40 }]), 'c', -100)?.dataset.id, 'c');
+  assert.equal(rowOnScreen(chat([{ id: 'c', top: 130, bottom: 150 }]), 'c'), null);
+});
+
+test('a list cut short at its end does not carry the line of a jump along, a scroll of the reader does', () => {
+  const el = chat(jumped);
+  const was = resizedNow(el, 0, 'top', rowOnScreen(el, 'c'));
+  const cut = Object.assign(chat([{ id: 'c', top: 147, bottom: 167 }]), { scrollTop: 393, scrollHeight: 493, clientHeight: 100 });
+  assert.equal(offPlace(cut, was), 107);
+  const turned = Object.assign(chat([{ id: 'c', top: 130, bottom: 150 }]), { scrollTop: 303, scrollHeight: 900, clientHeight: 100 });
+  assert.equal(offPlace(turned, was), 0);
 });

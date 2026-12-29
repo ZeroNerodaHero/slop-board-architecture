@@ -80,7 +80,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, shiftToStay, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { forgetScroll, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -752,6 +752,7 @@ const ChatLog = memo(function ChatLog({
   const aim = useRef<string | null>(null);
   const aimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listAims = useRef(false);
+  const landedOn = useRef<string | null>(null);
   const endAimed = useRef(-AIM_MS);
   const hand = useRef(false);
   const landing = useRef(back ? -1 : 0);
@@ -897,6 +898,7 @@ const ChatLog = memo(function ChatLog({
   const stopLanding = useCallback(() => {
     cancelAnimationFrame(landing.current);
     landing.current = 0;
+    landedOn.current = null;
     unplace.current?.();
     unplace.current = null;
   }, []);
@@ -972,6 +974,15 @@ const ChatLog = memo(function ChatLog({
     };
   }, [touch, repin, settle]);
 
+  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
+    const el = scroller.current;
+    const list = el?.querySelector<HTMLElement>(ROWS);
+    if (!el || !list) return;
+    unshift.current?.stop();
+    holding.current?.stop();
+    holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
+  }, []);
+
   const dropListAim = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -988,6 +999,7 @@ const ChatLog = memo(function ChatLog({
 
   const letGo = useCallback(() => {
     hand.current = true;
+    landedOn.current = null;
     dropAim();
   }, [dropAim]);
 
@@ -1184,7 +1196,6 @@ const ChatLog = memo(function ChatLog({
       cameDown.current = false;
       const start = performance.now();
       let found = false;
-      let centred = false;
       let calm = 0;
       let rested = start;
       let was: number | null = null;
@@ -1192,20 +1203,28 @@ const ChatLog = memo(function ChatLog({
       let firm = 0;
       let firstSeen = 0;
       let looks = 0;
+      let painted: number | null = null;
       hand.current = false;
+      const beforePaint = new ResizeObserver(() => {
+        beforePaint.disconnect();
+        painted = (scroller.current && rowAim(scroller.current, id)?.off) ?? null;
+      });
+      unplace.current = () => beforePaint.disconnect();
       const look = () => {
         const el = scroller.current;
         const row = el && rowAim(el, id);
+        const off = row ? (painted ?? row.off) : null;
         const held = !!el && pressing(el);
         if (held && row?.seen) letGo();
         const now = performance.now();
         looks += 1;
         const late = now - start >= AIM_MS;
         const undrawn = !!el && !row && !held && !hand.current && shown.current.some((l) => l.id === id);
-        const still = row && was !== null ? Math.abs(row.off - was) < 1 : !row && was === null;
+        const still = off !== null && was !== null ? Math.abs(off - was) < 1 : off === was;
         calm = still ? calm + 1 : 0;
+        const slip = row && off !== null && calm >= CALM_FRAMES ? row.off - off : 0;
         if (!still) rested = now;
-        was = row ? row.off : null;
+        was = off;
         firm = el?.scrollHeight === tall ? firm + 1 : 0;
         tall = el?.scrollHeight ?? 0;
         if (row) firstSeen ||= now;
@@ -1234,17 +1253,20 @@ const ChatLog = memo(function ChatLog({
             return;
           }
         }
-        if (el && !centred && !hand.current && !held && row?.seen && calm >= CALM_FRAMES) {
-          centred = true;
-          const by = offCentre(el, id);
-          if (Math.abs(by) > CENTRE_PX) {
-            el.scrollTop += by;
-            calm = 0;
-          }
+        if (el && !hand.current && !held && row?.seen && (late || calm >= CALM_FRAMES)) {
+          const by = offCentre(el, id) - slip;
+          if (Math.abs(by) > CENTRE_PX) el.scrollTop += by;
         }
         if (!el || (found && (hand.current || (row?.seen ? late || calm >= CALM_FRAMES : now - start >= CHASE_MS && (!undrawn || looks >= CHASE_LOOKS))))) {
           stopLanding();
-          if (row?.seen) dropAim();
+          if (el && row?.seen) {
+            const was = resizedNow(el, slip, 'top', rowOnScreen(el, id, slip));
+            dropAim();
+            if (!hand.current) {
+              landedOn.current = id;
+              holdResized(was);
+            }
+          }
           if (el && cameDown.current && atEnd(el)) reachEnd();
           else noteSpot();
           return;
@@ -1254,11 +1276,13 @@ const ChatLog = memo(function ChatLog({
           else aimAgain(id);
           rested = now;
         }
+        const list = el.querySelector(ROWS);
+        if (list) beforePaint.observe(list);
         landing.current = requestAnimationFrame(look);
       };
       look();
     },
-    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, dropAim, isAway]
+    [room, stopLanding, noteSpot, repin, reachEnd, aimAgain, letGo, dropAim, holdResized, isAway]
   );
 
   const onScroll = useCallback(
@@ -1284,15 +1308,6 @@ const ChatLog = memo(function ChatLog({
     shown.current = lines;
   }, [lines, room]);
 
-  const holdResized = useCallback((was: Resized, ends?: () => boolean) => {
-    const el = scroller.current;
-    const list = el?.querySelector<HTMLElement>(ROWS);
-    if (!el || !list) return;
-    unshift.current?.stop();
-    holding.current?.stop();
-    holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
-  }, []);
-
   const dropHeld = useCallback(() => {
     holding.current?.stop();
     holding.current = null;
@@ -1312,11 +1327,11 @@ const ChatLog = memo(function ChatLog({
     if (!pre.restore || !el || !list || following.current || aim.current || landing.current) return;
     if (holding.current) return holdResized(holding.current.was, holding.current.ends);
     const edge = el.getBoundingClientRect().top;
-    const row = [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
+    const owed = carried?.() ?? 0;
+    const row = rowOnScreen(el, landedOn.current, owed) ?? [...list.querySelectorAll('[data-id]')].find((one) => one.getBoundingClientRect().top >= edge);
     if (!row) return;
     const shown = () => row.getBoundingClientRect().top;
     const at = () => shown() - liftOf(list);
-    const owed = carried?.() ?? 0;
     let was = at() - owed;
     let last = was + owed;
     let owes = owed;
@@ -1362,7 +1377,7 @@ const ChatLog = memo(function ChatLog({
       seen.disconnect();
       cancelAnimationFrame(frame);
       const slip = row.isConnected ? at() - was : 0;
-      const place = resizedNow(el, slip + liftOf(list));
+      const place = resizedNow(el, slip + liftOf(list), 'top', rowOnScreen(el, landedOn.current, slip + liftOf(list)));
       const hadSpace = margin();
       const hadPaid = corrected(el);
       paid = () => {
@@ -1381,7 +1396,7 @@ const ChatLog = memo(function ChatLog({
         }
         list.style.transform = '';
         owes = 0;
-        if (!drop && correct(el, slip)) holds(resizedNow(el));
+        if (!drop && correct(el, slip)) holds(resizedNow(el, 0, 'top', rowOnScreen(el, landedOn.current)));
       };
       frame = requestAnimationFrame(() => {
         put = true;
@@ -1441,7 +1456,8 @@ const ChatLog = memo(function ChatLog({
       const el = scroller.current;
       if (following.current || aim.current) dropHeld();
       if (!el || following.current || aim.current) return null;
-      return resizedNow(el, (holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0, edge);
+      const off = (holding.current ? offPlace(el, holding.current.was) : unshift.current?.off()) ?? 0;
+      return resizedNow(el, off, edge, rowOnScreen(el, landedOn.current, off));
     },
     [dropHeld]
   );
