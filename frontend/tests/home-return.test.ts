@@ -124,6 +124,15 @@ function Thread() {
 
 const Elsewhere = () => null
 
+let drawn: unknown = null
+
+function Page({ view }: { view: () => unknown }) {
+  useEffect(() => {
+    drawn = view
+  })
+  return createElement(view as () => null)
+}
+
 const root = createRoot(box as unknown as Element)
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
@@ -157,7 +166,9 @@ async function go(view: () => unknown) {
   shown = []
   looks = []
   lists = {}
-  root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(view as () => null)))
+  drawn = null
+  root.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Page, { view })))
+  await until(() => drawn === view)
   await sleep(10)
   if (!hold) await rest()
 }
