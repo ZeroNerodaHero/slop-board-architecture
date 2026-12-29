@@ -43,14 +43,15 @@ pub(crate) struct Profile {
     pub(crate) has_page: bool,
     pub(crate) joined: Option<DateTime<Utc>>,
     pub(crate) socials: Socials,
+    pub(crate) rev: i64,
 }
 
-type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, bool, bool);
+type ProfileRow = (String, Option<i64>, bool, Option<DateTime<Utc>>, Value, i64, bool, bool);
 
 pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Option<Profile>, sqlx::Error> {
     let row: Option<ProfileRow> = sqlx::query_as(concat!(
         "SELECT bio, (EXTRACT(EPOCH FROM avatar_at))::bigint, password_hash IS NOT NULL,
-                CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, ",
+                CASE WHEN password_hash IS NOT NULL THEN created_at END, socials, profile_rev, ",
         crate::oauth::linked_sql!("users"),
         ", ",
         crate::about_blocks::has_page_sql!("users"),
@@ -59,12 +60,12 @@ pub(crate) async fn load_profile(db: &PgPool, name: &str) -> Result<Option<Profi
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let Some((bio, avatar, verified, joined, socials, oauth_verified, has_page)) = row.filter(|r| r.2) else {
+    let Some((bio, avatar, verified, joined, socials, rev, oauth_verified, has_page)) = row.filter(|r| r.2) else {
         return Ok(None);
     };
     let socials = serde_json::from_value(socials).unwrap_or_default();
     let oauth_verified = oauth_verified && verified;
-    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, has_page, joined, socials }))
+    Ok(Some(Profile { name: name.to_owned(), bio, avatar, verified, oauth_verified, has_page, joined, socials, rev }))
 }
 
 fn avatar_key(id: Uuid) -> String {
@@ -182,9 +183,9 @@ async fn put_avatar(
     if let Err(e) = s3::put(&s.s3, &avatar_key(id), &body, pictures::WEBP).await {
         return Err(picture_failed(&name, "could not save the picture", e));
     }
-    let version = stamp_avatar(&s.db, id).await?;
+    let (version, rev) = stamp_avatar(&s.db, id).await?;
     log::info!("{name}: new picture, {} bytes", body.len());
-    Ok(Json(json!({ "name": name, "avatar": version })))
+    Ok(Json(json!({ "name": name, "avatar": version, "rev": rev })))
 }
 
 async fn delete_avatar(
@@ -201,7 +202,7 @@ async fn delete_avatar(
     if let Err(e) = s3::delete(&s.s3, &avatar_key(id)).await {
         return Err(picture_failed(&name, "could not remove the picture", e));
     }
-    sqlx::query("UPDATE users SET avatar_at = NULL, custom_avatar_at = NULL, updated_at = now() WHERE id = $1")
+    sqlx::query("UPDATE users SET avatar_at = NULL, custom_avatar_at = NULL, profile_rev = profile_rev + 1, updated_at = now() WHERE id = $1")
         .bind(id)
         .execute(&s.db)
         .await?;
@@ -212,10 +213,10 @@ async fn delete_avatar(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn stamp_avatar(db: &PgPool, id: Uuid) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "UPDATE users SET avatar_at = now(), custom_avatar_at = NULL, updated_at = now() WHERE id = $1
-         RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint",
+async fn stamp_avatar(db: &PgPool, id: Uuid) -> Result<(i64, i64), sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE users SET avatar_at = now(), custom_avatar_at = NULL, profile_rev = profile_rev + 1, updated_at = now() WHERE id = $1
+         RETURNING (EXTRACT(EPOCH FROM avatar_at))::bigint, profile_rev",
     )
     .bind(id)
     .fetch_one(db)
@@ -240,24 +241,26 @@ pub(crate) struct AvatarInUse {
     avatar: Option<i64>,
     custom_avatar: Option<i64>,
     avatar_generated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rev: Option<i64>,
 }
 
 pub(crate) async fn avatar_in_use(db: &PgPool, name: &str) -> Result<AvatarInUse, sqlx::Error> {
-    let row: Option<(Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint, (EXTRACT(EPOCH FROM custom_avatar_at))::bigint FROM users WHERE name = $1",
+    let row: Option<(Option<i64>, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint, (EXTRACT(EPOCH FROM custom_avatar_at))::bigint, profile_rev FROM users WHERE name = $1",
     )
     .bind(name)
     .fetch_optional(db)
     .await?;
-    let (avatar, kept) = row.unwrap_or((None, None));
-    Ok(AvatarInUse { avatar, custom_avatar: avatar.or(kept), avatar_generated: kept.is_some() })
+    let (avatar, kept, rev) = row.map_or((None, None, None), |(avatar, kept, rev)| (avatar, kept, Some(rev)));
+    Ok(AvatarInUse { avatar, custom_avatar: avatar.or(kept), avatar_generated: kept.is_some(), rev })
 }
 
 pub(crate) async fn use_avatar(db: &PgPool, name: &str, pick: AvatarUse) -> Result<AvatarInUse, ApiError> {
     match pick {
         AvatarUse::Generated => {
             sqlx::query(
-                "UPDATE users SET custom_avatar_at = avatar_at, avatar_at = NULL, updated_at = now()
+                "UPDATE users SET custom_avatar_at = avatar_at, avatar_at = NULL, profile_rev = profile_rev + 1, updated_at = now()
                  WHERE name = $1 AND avatar_at IS NOT NULL",
             )
             .bind(name)
@@ -266,7 +269,7 @@ pub(crate) async fn use_avatar(db: &PgPool, name: &str, pick: AvatarUse) -> Resu
         }
         AvatarUse::Custom => {
             sqlx::query(
-                "UPDATE users SET avatar_at = custom_avatar_at, custom_avatar_at = NULL, updated_at = now()
+                "UPDATE users SET avatar_at = custom_avatar_at, custom_avatar_at = NULL, profile_rev = profile_rev + 1, updated_at = now()
                  WHERE name = $1 AND custom_avatar_at IS NOT NULL",
             )
             .bind(name)
@@ -500,13 +503,13 @@ async fn put_socials(
     let me = auth::may_act_as(&name, &me)?;
     let Json(body) = body?;
     let socials = clean_socials(body)?;
-    sqlx::query("UPDATE users SET socials = $2, updated_at = now() WHERE id = $1")
+    let rev: i64 = sqlx::query_scalar("UPDATE users SET socials = $2, profile_rev = profile_rev + 1, updated_at = now() WHERE id = $1 RETURNING profile_rev")
     .bind(me.id)
     .bind(serde_json::to_value(&socials).unwrap_or_else(|_| json!({})))
-    .execute(&s.db)
+    .fetch_one(&s.db)
     .await?;
     log::info!("{name}: {} links", socials.links.len());
-    Ok(Json(json!({ "name": name, "socials": socials })))
+    Ok(Json(json!({ "name": name, "socials": socials, "rev": rev })))
 }
 
 pub(crate) fn public_url() -> Option<&'static str> {
@@ -580,24 +583,102 @@ mod tests {
         let name = format!("keep-{}-{}", std::process::id(), OsRng.next_u32());
         let id = crate::auth::tests::row(&pool, &name, Some("h")).await;
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.err().map(|e| e.0), Some(StatusCode::CONFLICT));
-        assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), AvatarInUse { avatar: None, custom_avatar: None, avatar_generated: false });
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), AvatarInUse { avatar: None, custom_avatar: None, avatar_generated: false, rev: Some(0) });
 
-        let v = stamp_avatar(&pool, id).await.unwrap();
-        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false });
+        let (v, rev) = stamp_avatar(&pool, id).await.unwrap();
+        assert_eq!(rev, 1);
+        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false, rev: Some(1) });
 
-        let generated = AvatarInUse { avatar: None, custom_avatar: Some(v), avatar_generated: true };
+        let generated = AvatarInUse { avatar: None, custom_avatar: Some(v), avatar_generated: true, rev: Some(2) };
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated);
         assert_eq!(use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap(), generated, "twice is the same as once");
         assert_eq!(load_profile(&pool, &name).await.unwrap().expect("an account").avatar, None, "the public profile shows the generated face");
         let public: Option<i64> = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM avatar_at))::bigint FROM users WHERE id = $1").bind(id).fetch_one(&pool).await.unwrap();
         assert_eq!(public, None, "every read of avatar_at sends no picture");
 
-        assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false });
+        assert_eq!(use_avatar(&pool, &name, AvatarUse::Custom).await.unwrap(), AvatarInUse { avatar: Some(v), custom_avatar: Some(v), avatar_generated: false, rev: Some(3) });
         assert_eq!(load_profile(&pool, &name).await.unwrap().expect("an account").avatar, Some(v));
 
         use_avatar(&pool, &name, AvatarUse::Generated).await.unwrap();
-        let fresh = stamp_avatar(&pool, id).await.unwrap();
-        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(fresh), custom_avatar: Some(fresh), avatar_generated: false }, "a new upload is in use");
+        let (fresh, _) = stamp_avatar(&pool, id).await.unwrap();
+        assert_eq!(avatar_in_use(&pool, &name).await.unwrap(), AvatarInUse { avatar: Some(fresh), custom_avatar: Some(fresh), avatar_generated: false, rev: Some(5) }, "a new upload is in use");
+    }
+
+    async fn answered(res: impl IntoResponse) -> Value {
+        let res = res.into_response();
+        assert_eq!(res.status(), StatusCode::OK);
+        serde_json::from_slice(&axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn every_change_of_status_picture_and_links_raises_the_stamp_and_every_answer_carries_it() {
+        let s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let name = format!("rev-{}-{}", std::process::id(), OsRng.next_u32());
+        let id = crate::auth::tests::row(&s.db, &name, Some("h")).await;
+        let me = || Me(Some(auth::Account { id, name: name.clone() }));
+        let at = || Name(name.clone());
+        let read = || async { answered(crate::get_user(State(s.clone()), at(), me(), HeaderMap::new()).await.ok().unwrap()).await };
+        assert_eq!(read().await["rev"], json!(0), "an account that never changed anything");
+
+        let bio = answered(crate::put_user(State(s.clone()), at(), me(), Ok(Json(crate::BioBody { bio: "words".into() }))).await.ok().unwrap()).await;
+        assert_eq!((&bio["bio"], &bio["rev"]), (&json!("words"), &json!(1)));
+        let links = SocialsBody { layout: None, size: None, links: vec![LinkBody { kind: "web".into(), url: "https://shop.example/".into(), label: "shop".into() }] };
+        let links = answered(put_socials(State(s.clone()), at(), me(), Ok(Json(links))).await.ok().unwrap()).await;
+        assert_eq!(links["rev"], json!(2));
+        assert_eq!(stamp_avatar(&s.db, id).await.unwrap().1, 3);
+        let used = answered(put_avatar_use(State(s.clone()), at(), me(), Ok(Json(AvatarUseBody { pick: AvatarUse::Generated }))).await.ok().unwrap()).await;
+        assert_eq!(used["rev"], json!(4));
+        assert_eq!(answered(get_avatar_use(State(s.clone()), at(), me()).await.ok().unwrap()).await["rev"], json!(4));
+        let card = read().await;
+        assert_eq!((&card["rev"], &card["bio"], &card["socials"]), (&json!(4), &json!("words"), &links["socials"]));
+
+        sqlx::query("UPDATE users SET status = 'dnd', notify = '{}' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        assert_eq!(read().await["rev"], json!(4), "another setting is no change of the profile");
+        sqlx::query("UPDATE users SET bio = 'by an older build', updated_at = now() WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+        let older = read().await;
+        assert_eq!((&older["rev"], &older["bio"]), (&json!(4), &json!("by an older build")), "an older build leaves the stamp as it is, the page asks once more then");
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_stamp_grows_across_two_overlapping_changes() {
+        let pool = crate::auth::tests::test_db().await;
+        let name = format!("rev2-{}-{}", std::process::id(), OsRng.next_u32());
+        let id = crate::auth::tests::row(&pool, &name, Some("h")).await;
+        let mut first = pool.begin().await.unwrap();
+        sqlx::query("SELECT now()").execute(&mut *first).await.unwrap();
+        let (_, second) = stamp_avatar(&pool, id).await.unwrap();
+        let third: i64 = sqlx::query_scalar("UPDATE users SET bio = 'late', profile_rev = profile_rev + 1, updated_at = now() WHERE id = $1 RETURNING profile_rev").bind(id).fetch_one(&mut *first).await.unwrap();
+        let other = pool.clone();
+        let waits = tokio::spawn(async move { stamp_avatar(&other, id).await.unwrap().1 });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!waits.is_finished(), "the row is held by the change that is still open");
+        first.commit().await.unwrap();
+        assert_eq!((second, third, waits.await.unwrap()), (1, 2, 3));
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&pool).await.unwrap();
+    }
+
+    #[test]
+    fn no_change_of_a_profile_forgets_the_stamp() {
+        let mut checked = 0;
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_none_or(|e| e != "rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let shipped = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for update in shipped.split("UPDATE users").skip(1) {
+                let set = update.split('"').next().unwrap().split("WHERE").next().unwrap();
+                if ["bio =", "avatar_at =", "socials ="].iter().any(|column| set.contains(column)) {
+                    checked += 1;
+                    assert!(set.contains("profile_rev = profile_rev + 1"), "{}: UPDATE users{set}", path.display());
+                }
+            }
+        }
+        assert_eq!(checked, 6, "every UPDATE that changes a status, a picture or links is seen");
     }
 
     #[test]

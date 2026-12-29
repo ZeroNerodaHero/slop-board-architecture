@@ -779,10 +779,11 @@ struct Loaded {
     socials: Value,
     joined: Option<DateTime<Utc>>,
     avatar: Option<i64>,
+    rev: Option<i64>,
     version: Option<Version>,
 }
 
-type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>, Option<String>, Option<i64>, i64);
+type LoadRow = (uuid::Uuid, Option<Value>, Option<Value>, Value, Option<DateTime<Utc>>, Option<i64>, i64, Option<String>, Option<i64>, i64);
 
 const PUT_DRAFT: &str = "UPDATE users SET about_draft = $2, updated_at = now(), about_stamp = $3, about_stamp_at = clock_timestamp(),
         about_stamp_of = md5(id::text || chr(31) || coalesce($2::jsonb::text, '') || chr(31) || coalesce(about_published::text, ''))
@@ -829,7 +830,7 @@ async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiErro
 async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Loaded, ApiError> {
     let row: Option<LoadRow> = sqlx::query_as(
         "SELECT id, about_draft, about_published, socials, CASE WHEN password_hash IS NOT NULL THEN created_at END,
-                (EXTRACT(EPOCH FROM avatar_at))::bigint,
+                (EXTRACT(EPOCH FROM avatar_at))::bigint, profile_rev,
                 CASE WHEN about_stamp_of = state.sum THEN about_stamp ELSE '~' || state.sum END,
                 (EXTRACT(EPOCH FROM clock_timestamp() - CASE WHEN about_stamp_of = state.sum THEN about_stamp_at ELSE updated_at END) * 1000)::bigint,
                 (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint
@@ -842,8 +843,8 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
     .fetch_optional(&mut *conn)
     .await?;
     let have = files_for(conn, name).await?;
-    let Some((row, draft, published, socials, joined, avatar, stamp, age, now)) = row else {
-        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None, version: None });
+    let Some((row, draft, published, socials, joined, avatar, rev, stamp, age, now)) = row else {
+        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None, rev: None, version: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
     Ok(Loaded {
@@ -854,6 +855,7 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
         socials,
         joined,
         avatar,
+        rev: Some(rev),
         version: stamp.map(|stamp| Version { stamp, age_ms: age.unwrap_or(0), now_ms: now }),
     })
 }
@@ -934,7 +936,7 @@ async fn followers(s: &AppState, name: &str) -> Result<i64, sqlx::Error> {
 async fn answer(l: &Loaded, page: &Page, followers: i64) -> Result<(Value, bool), ApiError> {
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
     let drawn = drawn(&page.blocks).await?;
-    Ok((json!({ "blocks": shown(&page.blocks, &drawn), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials }), drawn.cut))
+    Ok((json!({ "blocks": shown(&page.blocks, &drawn), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials, "rev": l.rev }), drawn.cut))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
@@ -1459,7 +1461,7 @@ mod tests {
         let Json(page) = get_published(State(s.clone()), Name(real.clone())).await.expect("an account");
         let mut keys: Vec<&str> = page.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "socials"]);
+        assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "rev", "socials"]);
         assert!(page["joined"].is_string());
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
     }

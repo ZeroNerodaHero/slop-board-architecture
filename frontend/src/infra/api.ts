@@ -74,6 +74,7 @@ export interface UserCard extends OAuthVerified {
   follows_you?: boolean;
   joined_at?: string | null;
   badge?: GroupBadge | null;
+  rev?: number;
 }
 
 export interface DmLine {
@@ -1179,7 +1180,7 @@ export const api = {
   readNotifications: (id: number) => request<null>('PUT', '/api/notifications/read', { id }),
   dismissNotification: (id: number) => request<null>('DELETE', `/api/notifications/${id}`),
   saveNotifySettings: (settings: NotifySettings, timeoutMs?: number) => request<NotifySettings>('PUT', '/api/notifications/settings', settings, { timeoutMs }),
-  saveBio: (name: string, bio: string, timeoutMs?: number) => request<{ name: string; bio: string }>('PUT', `/api/users/${name}`, { bio }, { timeoutMs }),
+  saveBio: (name: string, bio: string, timeoutMs?: number) => request<{ name: string; bio: string; rev?: number }>('PUT', `/api/users/${name}`, { bio }, { timeoutMs }),
   aboutBlocks: (name: string, options?: RequestOptions) =>
     request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks`, undefined, options).then(withCols),
   aboutDraft: (name: string, timeoutMs?: number) => request<AboutPage>('GET', `/api/users/${encodeURIComponent(name)}/about-blocks/draft`, undefined, { timeoutMs }).then(withCols),
@@ -1196,10 +1197,10 @@ export const api = {
   saveAboutFile: (name: string, type: 'image' | 'video', file: Blob, onProgress?: Progress) =>
     uploadWithProgress<{ id: number; type: string; src: string }>('PUT', `/api/users/${encodeURIComponent(name)}/about-file?type=${type}`, file, onProgress),
   saveAvatar: (name: string, jpeg: Blob, onProgress?: Progress) =>
-    uploadPicture<{ name: string; avatar: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
+    uploadPicture<{ name: string; avatar: number; rev?: number }>('PUT', `/api/users/${name}/avatar`, jpeg, onProgress),
   avatarInUse: (name: string, again = false) => request<AvatarInUse>('GET', `/api/users/${name}/avatar/use`, undefined, quietly(again)),
   useAvatar: (name: string, pick: AvatarPick) => savedInTime<AvatarInUse>('PUT', `/api/users/${name}/avatar/use`, { use: pick }),
-  saveSocials: (name: string, socials: Socials) => savedInTime<{ name: string; socials: Socials }>('PUT', `/api/users/${name}/socials`, socials),
+  saveSocials: (name: string, socials: Socials) => savedInTime<{ name: string; socials: Socials; rev?: number }>('PUT', `/api/users/${name}/socials`, socials),
   setPresence: (name: string, status: PresenceChoice) => savedInTime<{ status: PresenceChoice; presence: Presence }>('PUT', `/api/users/${name}/presence`, { status }),
   avatarUrl: (name: string, version: number) => `/api/users/${encodeURIComponent(name)}/avatar?v=${version}`,
   health: async (): Promise<Health> => {

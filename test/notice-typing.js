@@ -1445,14 +1445,15 @@ const ownServer = async (at) => {
   const { tab, api } = at;
   Object.assign(api.live.blocks[0], { kind: 'socials', md: '', title: '' });
   api.draft = null;
-  const server = { kept: OLD, holds: false, waits: [], asked: [] };
+  const server = { kept: OLD, holds: false, waits: [], asked: [], rev: undefined };
+  const stamped = (body) => ({ ...body, rev: server.rev });
   const socials = () => ({ layout: 'row', size: 'medium', links: [{ kind: 'web', url: `https://example.com/${server.kept.link}`, label: server.kept.link }] });
   tab.on('request', (request) => {
     const { pathname } = new URL(request.url());
     if (pathname.startsWith('/api/')) server.asked.push(`${request.method()} ${pathname}`);
   });
   await tab.route('**/api/users/ann', async (route) => {
-    const read = () => ({ name: 'ann', bio: server.kept.words, verified: true, avatar: server.kept.avatar, presence: 'online', followers: 3, following: 2, has_page: true, socials: socials() });
+    const read = () => stamped({ name: 'ann', bio: server.kept.words, verified: true, avatar: server.kept.avatar, presence: 'online', followers: 3, following: 2, has_page: true, socials: socials() });
     if (!server.holds) return json(route, read());
     const one = { store: () => (one.data ??= read()) };
     await new Promise((done) => {
@@ -1461,11 +1462,11 @@ const ownServer = async (at) => {
     });
     return json(route, one.store());
   });
-  const about = () => ({ ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: server.kept.avatar, socials: socials() });
+  const about = () => stamped({ ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: server.kept.avatar, socials: socials() });
   await tab.route('**/api/users/ann/about-blocks', (route) => (route.request().method() === 'GET' ? json(route, about()) : route.fallback()));
   await tab.route('**/api/users/ann/about-blocks/draft', (route) => json(route, { ...about(), cut: false, changed: false, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id }));
   await tab.route('**/api/users/ann/avatar?v=*', (route) => route.fulfill({ contentType: 'image/png', body: DOT }));
-  await tab.route('**/api/users/ann/avatar/use', (route) => json(route, { avatar: server.kept.avatar, custom_avatar: server.kept.avatar }));
+  await tab.route('**/api/users/ann/avatar/use', (route) => json(route, stamped({ avatar: server.kept.avatar, custom_avatar: server.kept.avatar })));
   await at.reload();
   await tab.locator('#about-edit:not([disabled])').waitFor();
   await wait(700);
@@ -1498,6 +1499,46 @@ const readsCross = (read, answered) => async (at) => {
   server.asked.length = 0;
   await wait(3000);
   same(server.asked, [], 'what is asked while nobody does anything');
+};
+const readsLag = async (at) => {
+  const server = await ownServer(at);
+  const opened = async (kept, rev) => {
+    Object.assign(server, { kept, rev });
+    await shutsSettings(at);
+    server.asked.length = 0;
+    await openProfile(at);
+    await wait(1200);
+    return server.asked.filter((what) => what === 'GET /api/users/ann').length;
+  };
+  await openProfile(at);
+  const usual = await opened(OLD, 4);
+  same([await opened(NEW, 5), await ownPage(at), await ownSettings(at)], [usual, NEW, NEW], 'the reads, the own page and settings after the change');
+  const reads = await opened(OLD, 4);
+  await at.shot(at.tab, 'answered from a copy that lags');
+  same([reads, await ownPage(at), await ownSettings(at)], [usual, NEW, NEW], 'the reads, the own page and settings once the server answers from an older state');
+  server.asked.length = 0;
+  await wait(3000);
+  same(server.asked, [], 'what is asked while nobody does anything');
+  const later = { words: 'later words', link: 'sea', avatar: 3 };
+  same([await opened(later, 6), await ownPage(at), await ownSettings(at)], [usual, later, later], 'the reads, the own page and settings after one more change');
+};
+const stampsCross = (answered) => async (at) => {
+  const server = await ownServer(at);
+  server.asked.length = 0;
+  Object.assign(server, { holds: true, rev: 4 });
+  await openProfile(at);
+  await until(() => server.waits.length === 2, 'two reads of the profile are out');
+  server.holds = false;
+  const both = server.waits.splice(0);
+  both[1].store();
+  Object.assign(server, { kept: NEW, rev: 5 });
+  both[0].store();
+  both[answered].answer();
+  await wait(700);
+  both[1 - answered].answer();
+  await wait(1200);
+  same([await ownPage(at), await ownSettings(at)], [NEW, NEW], 'the own page and settings');
+  same(server.asked.filter((what) => what === 'GET /api/users/ann').length, 2, 'the reads of the profile');
 };
 const visitedAgain = async (at) => {
   const { tab, api } = at;
@@ -2847,6 +2888,9 @@ const CASES = {
       ['first', 'second'].map((answered, n) => [`settings opened, changed on another device between two reads, the ${read} is read first, the ${answered} answered first: the changed ones stay, then nothing is asked`, readsCross(i, n)])
     )
   ),
+  'settings opened again, the server answers from a copy that lags: the changed ones stay, nothing more is asked': readsLag,
+  'settings opened, two reads with stamps cross, the newer one answered first: it shows, nothing more is asked': stampsCross(0),
+  'settings opened, two reads with stamps cross, the older one answered first: the newer one shows, nothing more is asked': stampsCross(1),
   'status, links and picture changed on another device, the own page visited again at once: it shows the changed ones, somebody else keeps their card': visitedAgain,
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),

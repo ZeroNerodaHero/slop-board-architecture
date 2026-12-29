@@ -395,8 +395,18 @@ there by all its words, then by its address, then by its place between its neigh
 
 ## `newest.ts`, `own-reads.ts`
 
-A window never ends on an older value of my own links, bio or picture than one it has shown. `newestOf` keeps one value. The api
-tells no time of change, so what counts is which requests were out together:
+A window never ends on an older value of my own links, bio or picture than one it has shown. `newestOf` keeps one value.
+
+The answers with my profile carry `rev`, a count of the changes of bio, picture and links of that account (`users.profile_rev`, raised by the
+same statement as the change). The public profile may be read from a copy of the database that lags, so a read asked later can be older.
+
+- an answer with a lower `rev` than one already heard is dropped, whenever it was asked, and nothing more is asked for it.
+- one with a higher `rev` is taken, also when it was asked earlier. A save's answer has its own: a read from before the save is dropped.
+- a links save counts from the newest links heard when its read came from such a copy (`orNewer`), so it writes nothing old back.
+- `rev` orders bio, picture and links only. Followers, presence, the badge and `has_page` are not counted by it.
+
+An older api sends no `rev`, and a save by one leaves it as it was. For an answer without one, or two with the same and other words, what counts
+is which requests were out together:
 
 - a read asked after another one was answered, or after a save was answered, is newer and takes its place, so a change made on
   another device shows.
@@ -406,6 +416,7 @@ tells no time of change, so what counts is which requests were out together:
   value that is being asked again is not asked a second time for the same pair. Another read that was out beside it and differs from it is one more pair. Nothing is asked by the clock.
   A value that was held back like this and was known when a save went out counts as a former one for that save.
 - two reads out together that bring the same settle it: nothing is asked.
+- when that extra read ends without an answer, the next answer is judged as if there had been no doubt.
 - a read asked before this tab knew who is logged in counts as asked before all others.
 - links of an account this tab had before can not be asked for again, so there the read asked last counts.
 - one that ran beside a save and brings neither the former value nor the saved one settles nothing: the profile is asked again.

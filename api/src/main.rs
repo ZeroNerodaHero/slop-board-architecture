@@ -417,12 +417,12 @@ async fn put_user(
     let me = auth::may_act_as(&name, &me)?;
     let Json(body) = body?;
     let bio = clean_bio(&body.bio)?;
-    let bio: String = sqlx::query_scalar("UPDATE users SET bio = $2, updated_at = now() WHERE id = $1 RETURNING bio")
+    let (bio, rev): (String, i64) = sqlx::query_as("UPDATE users SET bio = $2, profile_rev = profile_rev + 1, updated_at = now() WHERE id = $1 RETURNING bio, profile_rev")
     .bind(me.id)
     .bind(&bio)
     .fetch_one(&s.db)
     .await?;
-    Ok(Json(json!({ "name": name, "bio": bio })))
+    Ok(Json(json!({ "name": name, "bio": bio, "rev": rev })))
 }
 
 type UserReads = (profile::Profile, follows::Stats, Option<groups::Badge>);
@@ -454,7 +454,7 @@ async fn get_user(State(s): State<AppState>, Name(name): Name, me: Me, headers: 
     let presence = presence::presence(&s, &name).await?;
     Ok(Json(json!({
         "name": p.name, "bio": p.bio, "avatar": p.avatar, "verified": p.verified, "oauth_verified": p.oauth_verified, "presence": presence,
-        "socials": p.socials,
+        "socials": p.socials, "rev": p.rev,
         "followers": follows.followers, "following": follows.following, "follows_you": follows.follows_you,
         "joined_at": p.joined, "badge": badge, "has_page": p.has_page,
     })))

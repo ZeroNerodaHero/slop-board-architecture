@@ -4,6 +4,7 @@ export interface OwnRead {
   bio?: string;
   avatar?: number | null;
   socials?: Socials;
+  rev?: number;
 }
 export type OwnAsk = 'card' | 'page';
 type Hear = (read: OwnRead) => void;
@@ -26,6 +27,6 @@ export function askOwn(name: string, what: OwnAsk = 'card'): Hear {
 export async function pageOf<T extends OwnRead>(name: string, ask: () => Promise<T>): Promise<T> {
   const hear = askOwn(name, 'page');
   const page = await ask();
-  hear({ avatar: page.avatar, socials: page.socials });
+  hear({ avatar: page.avatar, socials: page.socials, rev: page.rev });
   return page;
 }
