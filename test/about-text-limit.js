@@ -615,6 +615,26 @@ const full = (field) => {
       await at.page.keyboard.press(`${mod}+Shift+z`);
       await fieldSays(at, field, CUT, 3);
     }],
+    [`notice: words put into a ${field} at once are told when they are cut`]: [start(2), async (at) => {
+      const text = start(2)[field];
+      const cut = `${text.slice(0, 10)}ab${text.slice(10)}`;
+      await begin(at);
+      await at.page.keyboard.insertText('abcd');
+      await fieldIs(at, field, cut, 12);
+      await fieldSays(at, field, CUT, 1);
+      await at.page.keyboard.press(`${mod}+z`);
+      await fieldIs(at, field, text, 10);
+      await fieldSays(at, field, '', 1);
+      await at.page.keyboard.press(`${mod}+Shift+z`);
+      await fieldIs(at, field, cut, 12);
+      await fieldSays(at, field, CUT, 2);
+      await at.page.keyboard.press('Backspace');
+      await fieldSays(at, field, '', 2);
+      await at.page.keyboard.insertText('z');
+      await fieldSays(at, field, '', 2);
+      await at.page.keyboard.insertText('yz');
+      await fieldSays(at, field, FULL, 3);
+    }],
     [`notice: a paste that just fits a ${field} says nothing`]: [start(3), async (at) => {
       await begin(at);
       await pasteInto(at, field, 'abc');
