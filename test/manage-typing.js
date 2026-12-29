@@ -101,6 +101,8 @@ function site() {
       return [403, { error: 'not allowed' }];
     }
     if (!at.newsFirst) await hold;
+    const channel = /\/channels\/([\w-]+)/.exec(path)?.[1];
+    if (channel && !room.channels.some(({ name }) => name === channel)) return [404, { error: `no such channel: ${channel}` }];
     const [what, news, done] = save[1](body);
     if (what) at.news(what, news);
     if (at.newsFirst) await hold;
@@ -154,9 +156,35 @@ async function open(browser, phone) {
     if (!el) return null;
     return `${el.value.slice(0, el.selectionStart)}[${el.value.slice(el.selectionStart, el.selectionEnd)}]${el.value.slice(el.selectionEnd)}${el === document.activeElement ? '' : ' left'}${el.disabled ? ' shut' : ''}`;
   }, id);
+  const manage = async () => {
+    await press('a[href^="/groups/garden"]:visible >> nth=0');
+    await page.locator('#group-room').waitFor();
+    if (!(await page.locator('#group-manage-open').isVisible())) await press('#group-drawer-open');
+    await press('#group-manage-open');
+    await page.locator('#group-manage').waitFor();
+  };
   return {
     at,
     context,
+    manage,
+    fromList: async () => {
+      await page.goto(`${BASE}/groups`);
+      await manage();
+    },
+    leaves: async () => {
+      await press('#group-manage-close');
+      await page.locator('#group-manage-title').waitFor({ state: 'detached' });
+      if (!phone) await press('a[href="/"]:visible');
+      for (let i = 0; phone && i < 4 && (await page.locator('#group-room').count()); i += 1) {
+        await page.goBack();
+        await wait(300);
+      }
+      await page.locator('#group-room').waitFor({ state: 'detached' });
+    },
+    comesBack: async () => {
+      if (!phone) await press('a[href="/groups"]:visible');
+      await manage();
+    },
     press,
     field,
     keys: async (...names) => {
@@ -340,6 +368,54 @@ for (const [what, { into, again, cancel, save, now, fields }] of Object.entries(
           same([now(it.at.room), it.at.sent.length, it.at.held.length], [{ ...start, ...first, ...wants, ...last }, 3, 0], 'what is stored');
           await heard(it, null);
         };
+const STORED = {
+  about: (room) => room.about,
+  'tab title': (room) => room.tab_title ?? '',
+  'owner role': (room) => room.owner_role,
+  'channel name': (room) => room.channels[1].name,
+  'role name': (room) => room.roles[0].name
+};
+const ROWS = { 'channel name': (name) => `channel-open-${name}` };
+for (const [what, [tab, id, before, row]] of Object.entries(FIELDS))
+  for (const [words, again] of [['the old words again', before], ['new words', `${before}more`]])
+    CASES[`${what}: saves twice, ${words}, and leaves the group: the second press is stored`] = async (it) => {
+      await it.fromList();
+      await it.into(tab, id, row);
+      await it.type(id, 'two');
+      await it.keys('Enter');
+      await it.out(1);
+      await it.keys('Backspace', 'Backspace', 'Backspace');
+      if (again !== before) await it.type(id, 'more');
+      await it.keys('Enter');
+      await it.leaves();
+      await it.answer();
+      await it.out(1);
+      await it.answer();
+      same([it.at.sent, STORED[what](it.at.room), it.at.held.length], [[`${before}two`, again], again, 0], 'what was sent and what is stored');
+      await it.comesBack();
+      await it.into(tab, id, ROWS[what]?.(again) ?? row);
+      same(await it.field(id), `${again}[]`, 'the field when settings is opened again');
+    };
+for (const [what, wait30, save, kept] of [
+  ['channel name', '#channel-cooldown-30', '#channel-save', (room) => room.channels[1]],
+  ['role name', '#role-cooldown-30', '#role-save', (room) => room.roles[0]]
+])
+  CASES[`${what}: saves it, then a cooldown, and leaves the group: both are stored`] = async (it) => {
+    const [tab, id, before, row] = FIELDS[what];
+    await it.fromList();
+    await it.into(tab, id, row);
+    await it.type(id, 'two');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.press(wait30);
+    await it.press(save);
+    await it.leaves();
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    const { name, cooldown } = kept(it.at.room);
+    same([name, cooldown], [`${before}two`, 30], 'what is stored');
+  };
 const REFUSED = { ...FIELDS, name: ['about', 'group-name', 'garden'], badge: ['about', 'group-badge', 'GR'] };
 for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
   CASES[`${what}: typing on while a save is refused`] = async (it, phone) => {
@@ -360,13 +436,6 @@ for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
     same(it.at.sent, [`${before}${first}`, `${before}${first}${then}`], 'what was sent');
     await it.told('');
   };
-const STORED = {
-  about: (room) => room.about,
-  'tab title': (room) => room.tab_title ?? '',
-  'owner role': (room) => room.owner_role,
-  'channel name': (room) => room.channels[1].name,
-  'role name': (room) => room.roles[0].name
-};
 const COOLDOWN = {
   'channel name': ['channel', (room) => room.channels[1].cooldown],
   'role name': ['role', (room) => room.roles[0].cooldown]

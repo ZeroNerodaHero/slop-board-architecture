@@ -21,10 +21,12 @@ export function useBox<T>(first: T): [T, { readonly current: T }, (next: Edit<T>
 
 export const turnKey = (server: string, what: string): string => JSON.stringify([store.get(meAtom), server, what]);
 
-export function roomNow(room: GroupRoom): GroupRoom {
+export function roomFollowed(server: string): GroupRoom | null {
   const now = store.get(roomAtom);
-  return now?.name === room.name ? now : room;
+  return now?.name === server ? now : null;
 }
+
+export const roomNow = (room: GroupRoom): GroupRoom => roomFollowed(room.name) ?? room;
 
 interface KeptField<T> {
   value: T;
@@ -69,7 +71,8 @@ export function useKeptField<T>({
     const part = { field: what, what: named, value, stored: () => alike(shownOf(asked, live()), live()) };
     void saveInTurn(turnKey(room.name, what), tell, [part], 0, async (press, waited) => {
       if (!same()) return;
-      const now = read(roomNow(room));
+      const live = roomFollowed(room.name);
+      const now = live ? read(live) : stored;
       const value = shownOf(asked, now);
       const done = () => {
         if (box.current.now === null || alike(box.current.now, value)) whenDone?.();
@@ -80,7 +83,7 @@ export function useKeptField<T>({
         press.owes([]);
         return done();
       }
-      if (waited && !asked.unsure && !box.current.unsure && alike(value, now)) {
+      if (waited && live && !asked.unsure && !box.current.unsure && alike(value, now)) {
         press.owes([]);
         return done();
       }
