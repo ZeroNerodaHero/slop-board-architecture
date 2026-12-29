@@ -29,6 +29,15 @@ backend. Which one, in order:
 The backend's cert is self-signed, so `secure: false`. Voice packets go straight to
 the backend's udp 7883 the same way they would from its own pages.
 
+**Lazy parts** (`partDoors`): a file's name is a hash of its content, so a file that spells out the name of a lazily loaded part changes with that part, and so does every file that loads it by name. One changed page used to rename `index`, `room-atoms` and `dm-atoms`, and with them 150 kB of the first load. So the code holds a fixed key (`__part("ServerRoom")`) and the boot file, whose name changes anyway, holds the table: each part's file, and what it needs that the first load does not bring.
+
+- the rewrite runs in `renderChunk`, before the names are hashed. vite adds its own preload list (`__vite__mapDeps`) after that, so a list left in the code would give one name two contents.
+- the key is the chunk's name. two parts with one name get `~2`, `~3` in the order of their modules.
+- vite's preload helper asks the table for the files, so preloads, `vite:preloadError` and the `.again.js` doors of `chunk-reload.ts` work as before. a page whose boot file did not come asks for it once more, for the table only (`__partsOnly`). if it stays away, the part fails like a missing file, and the page reloads once.
+- vite's own `build.chunkImportMap` does the same with an inline import map, which the content rules refuse (`docs/csp.md`).
+- a lazy import of only a stylesheet stays with vite, which drops such a file from the build.
+- `tests/release-files.test.ts` builds twice with one changed word and compares the names, and checks every part's file, exports, list and stylesheet.
+
 ## `frontend/index.html`
 
 - the theme and the size this browser keeps, before first paint: the css variables the appearance setting derived (src/infra/atoms/settings-atoms.ts writes them under settings.themeVars) and the root font size as a percentage (settings.textSize; 100 is the browser's own and sets nothing), applied inline on <html> so a light or custom theme does not flash dark, nor a smaller page large, while the bundle loads. vite keeps a classic inline script as it is. nor may this comment spell the end-of-head tag out: vite's build injects the bundle before the first one it finds, and would put it inside the comment. (at `<script>`)

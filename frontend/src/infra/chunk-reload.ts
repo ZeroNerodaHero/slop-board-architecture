@@ -83,7 +83,7 @@ export function sameOriginAssets(urls: Iterable<string>, origin: string): string
 
 function loadedAssets(): string[] {
   const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"], link[rel="stylesheet"]')].map((link) => link.href);
-  const scripts = [...document.querySelectorAll<HTMLScriptElement>('script[type="module"][src]')].map((script) => script.src);
+  const scripts = [...document.querySelectorAll<HTMLScriptElement>('script[src]')].map((script) => script.src);
   return sameOriginAssets([...links, ...scripts], location.origin);
 }
 
