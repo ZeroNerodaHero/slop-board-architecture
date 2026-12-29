@@ -66,7 +66,7 @@ import { MOBILE_QUERY } from '@/infra/mobile';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { isHeic } from '@/infra/heic';
 import { cropPicture, cropWanted } from '@/infra/atoms/crop-atoms';
-import { shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
+import { rootPx, shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
@@ -111,7 +111,7 @@ const DRAW_HOLD = 150;
 const CROP_LONG = 1600;
 const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=toolbar]';
 const TOUCH_CELL = 28;
-const PAGE_SIDES = 32;
+const PAGE_SIDES_REM = 2;
 const COALESCE_MS = 1000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
@@ -1662,7 +1662,7 @@ export function AboutEditor({
   const leastWidth = cols * TOUCH_CELL + (cols - 1) * gapFor(cols);
   const touchMin = { '--grid-min': `${leastWidth}px` } as CSSProperties;
   const opensSmall = SLOW_CONTAINER_UNIT && width === 0 && window.innerWidth < PHONE_AT;
-  const openWidth = opensSmall ? Math.max(leastWidth, document.documentElement.getBoundingClientRect().width - PAGE_SIDES) : undefined;
+  const openWidth = opensSmall ? Math.max(leastWidth, document.documentElement.getBoundingClientRect().width - PAGE_SIDES_REM * rootPx()) : undefined;
 
   const grid = (
     <GridFrame

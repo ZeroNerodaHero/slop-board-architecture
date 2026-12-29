@@ -22,7 +22,7 @@
     { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 365 }, "env": { "LANES": "4" } },
     { "script": "about-left-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 110 }, "env": { "LANES": "4" } },
     { "script": "about-list-numbers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
-    { "script": "about-long-text", "on": "build", "engines": ["chromium"], "seconds": 20 },
+    { "script": "about-long-text", "on": "build", "engines": ["chromium"], "seconds": 30 },
     { "script": "about-preview-back", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 65 } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 260, "webkit": 305 }, "variant": "block", "env": { "SHAPES": "block", "LANES": "4", "ONLY": "^(?!.*save words)" } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 260, "webkit": 305 }, "variant": "soft", "env": { "SHAPES": "soft", "LANES": "4", "ONLY": "^(?!.*save words)" } },

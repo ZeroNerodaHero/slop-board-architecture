@@ -44,7 +44,30 @@ const enter = async ({ context, tab, press }) => {
   expect(took <= MOST, `enter in the middle of ${LINES} lines took ${took} layouts, more than ${MOST}`);
 };
 
+const watchFirstPass = () => {
+  const { observe } = ResizeObserver.prototype;
+  ResizeObserver.prototype.observe = function (el, ...rest) {
+    if (el.id === 'about-canvas' && !window.firstPass) {
+      const { gridTemplateColumns, gridTemplateRows } = getComputedStyle(el);
+      window.firstPass = { wide: parseFloat(gridTemplateColumns), high: parseFloat(gridTemplateRows) };
+    }
+    return observe.call(this, el, ...rest);
+  };
+};
+
+const opensSquare = (size) => async ({ api, context, tab, edit, reload }) => {
+  Object.assign(api.draft, { cols: 8, blocks: api.draft.blocks.map((b) => ({ ...b, w: 8 })) });
+  await context.addInitScript((text) => localStorage.setItem('settings.textSize', String(text)), size);
+  await context.addInitScript(watchFirstPass);
+  await reload();
+  await edit();
+  const { root, wide, high } = await tab.evaluate(() => ({ ...window.firstPass, root: parseFloat(getComputedStyle(document.documentElement).fontSize) }));
+  expect(root === (16 * size) / 100, `the text size is ${root}px, not ${size}%`);
+  expect(wide > 28 && Math.abs(wide - high) < 0.1, `the first pass draws cells ${wide}px wide and ${high}px high`);
+};
+
 runAll({
+  ...Object.fromEntries([80, 90, 100, 110, 125].map((size) => [`phone only: the editor opens with square cells at text size ${size}`, opensSquare(size)])),
   'phone only: enter in the middle of a long text lays the page out a few times': async (at) => {
     fill(at);
     await at.reload();
