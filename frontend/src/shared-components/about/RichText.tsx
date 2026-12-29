@@ -51,6 +51,7 @@ import {
   nodeAt,
   noteSpace,
   onlyBreak,
+  overSpaces,
   type Picked,
   pickOver,
   placeCaret,
@@ -784,7 +785,12 @@ export function RichText({
     const spaces = [...lost.current].map(([line, space]) => [line, { ...space }] as const);
     kept.current = spot.collapsed && !apart ? null : keptSpace(el, spot, lost.current, apart);
     const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
-    const fits = insert(spaced ? `${words} ` : words, false, heads, apart && !spaced && holdSpace(el, spot, words, firm.current));
+    const { startContainer, startOffset, endContainer, endOffset } = spot;
+    const over = !spaced && /[^\n]\n+[^\n]+$/.test(words) ? overSpaces(el, spot) : null;
+    const spots = over && { from: spotOf(el, startContainer, startOffset), to: spotOf(el, endContainer, endOffset) };
+    if (over) window.getSelection()?.setBaseAndExtent(startContainer, startOffset, over.text, over.at);
+    const wider = spaced ? ' ' : (over?.spaces ?? '');
+    const fits = insert(`${words}${wider}`, false, heads, apart && !wider && holdSpace(el, spot, words, firm.current));
     if (words && refusedAt.current && tries > 1) {
       const less = Math.floor((max * MD_MAX) / refusedAt.current);
       picks.current.splice(noted);
@@ -793,9 +799,11 @@ export function RichText({
       const again = spotIn(el);
       if (again) return putPaste(el, again, pasted, less, tries - 1);
     }
-    const at = spaced ? spotIn(el) : null;
+    const at = wider && !refusedAt.current ? spotIn(el) : null;
     const line = at && lineAt(el, at.startContainer);
-    if (line) placeCaret(line, lineSpot(line, at) - 1);
+    if (line) placeCaret(line, lineSpot(line, at) - wider.length);
+    const made = picks.current.length > noted ? picks.current.at(-1) : undefined;
+    if (spots && made && !refusedAt.current) Object.assign(made, spots, { at: caretSpot(el) });
     return [words, fits];
   };
   const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string): boolean => {

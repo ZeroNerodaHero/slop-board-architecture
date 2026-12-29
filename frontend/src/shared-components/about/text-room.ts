@@ -163,6 +163,13 @@ export function holdSpace(root: HTMLElement, spot: Spot, words: string, firm: Se
   return true;
 }
 
+export function overSpaces(root: HTMLElement, { startContainer, endContainer, endOffset }: Spot): { text: Text; at: number; spaces: string } | null {
+  const line = startContainer === endContainer ? null : lineAt(root, endContainer);
+  const [text, at = 0] = (line && signAfter(line, endContainer, endOffset)) ?? [];
+  const spaces = text && /^([ \u00a0]+)\u200b*[^ \u00a0\n\u200b]/.exec(text.data.slice(at))?.[1];
+  return spaces ? { text, at: at + spaces.length, spaces } : null;
+}
+
 export function freeSpace(root: HTMLElement) {
   const at = spotIn(root);
   const line = at && lineAt(root, at.endContainer);

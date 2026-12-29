@@ -1589,6 +1589,75 @@ for (const [open_, close] of NEXT_TO) {
     });
 }
 
+for (const [open_, close] of NEXT_TO)
+  for (const [where, over_, below] of [
+    ['', '', ''],
+    ['in a middle line ', 'first\n\n', '\n\nlast'],
+    ['in a list ', '- first\n- ', '\n- last']
+  ] as const)
+    for (const [what, from, end, words, rows] of [
+      ['the first word and a plain one', 0, 8, 'x\ny', ['x', 'y day out']],
+      ['the first word and a plain one, three', 0, 8, 'x\ny\nz', ['x', 'y', 'z day out']],
+      ['the first word and a part of a plain one', 0, 6, 'x\ny', ['x', 'yny day out']],
+      ['the first word and a plain one and its space', 0, 9, 'x\ny', ['x', 'yday out']],
+      ['the end of the first word and a plain one', 1, 8, 'x\ny', ['nx', 'y day out']]
+    ] as const) {
+      const md = `${over_}${open_}new${close} tiny day out${below}`;
+      test(`lines pasted ${where}over ${what} keep the space behind them in ${JSON.stringify(md)}`, () => {
+        open(md);
+        const line = over_ ? 1 : 0;
+        const around = (...middle: string[]) => (over_ ? ['first', ...middle, 'last'] : middle);
+        pick([line, from], [line, end]);
+        pasteLines(words);
+        const last = line + rows.length - 1;
+        const typed = words.length - words.lastIndexOf('\n') - 1;
+        assert.deepEqual(shownRows(), around(...rows));
+        assert.deepEqual(picked(), [
+          [last, typed],
+          [last, typed]
+        ]);
+        assert.ok(!html().includes('&nbsp;'), html());
+        undo([line, from], [line, end]);
+        assert.deepEqual(shownRows(), around('new tiny day out'));
+        assert.equal(text(), md);
+        redo([last, typed]);
+        assert.deepEqual(shownRows(), around(...rows));
+      });
+    }
+
+for (const [what, words, spaces] of [
+  ['two lines', 'x\ny', 1],
+  ['an empty line between them', 'x\n\ny', 1],
+  ['an empty first line', '\ny', 0],
+  ['two empty lines first', '\n\ny', 0],
+  ['a break at the end', 'x\ny\n', 0],
+  ['one line', 'x', 0]
+] as const)
+  test(`the space behind a marked word and a plain one is ${spaces ? '' : 'not '}written again with ${what}`, () => {
+    open('**new** tiny day out');
+    pick([0, 0], [0, 8]);
+    const put: string[] = [];
+    const run = document.execCommand;
+    document.execCommand = (name: string, ui?: boolean, value?: string) => {
+      if (name === 'insertText') put.push(value ?? '');
+      return run.call(document, name, ui, value);
+    };
+    try {
+      pasteLines(words);
+    } finally {
+      document.execCommand = run;
+    }
+    assert.deepEqual(put, [words + ' '.repeat(spaces)]);
+  });
+
+test('lines pasted over a marked word and words of the next line keep the space behind them', () => {
+  open('**new** tiny day\n\nlast words here');
+  pick([0, 0], [1, 4]);
+  pasteLines('x\ny');
+  assert.deepEqual(shownRows(), ['x', 'y words here']);
+  assert.ok(!html().includes('&nbsp;'), html());
+});
+
 test('lines pasted twice between two marked words keep the space behind them', () => {
   open('**red** *green* blue');
   pick([0, 3]);
