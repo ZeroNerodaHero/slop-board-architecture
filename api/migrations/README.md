@@ -21,6 +21,11 @@
   name in `GIVES_UP_ON_A_BUSY_TABLE` in `api/src/schema.rs`, and the runner sets `lock_timeout` for it. a
   `SET LOCAL lock_timeout` in the file does the same, but is not additive, so beta and live hold that
   version until someone promotes it.
+- `api migrate-additive` tries such a migration again while its table is busy: a new try 3 seconds after the
+  last one gave up, for 40 seconds, so 10 tries at most, with one log line each. between tries it holds no
+  lock, no transaction and not the advisory lock, so an api that starts meanwhile does not wait for it. any
+  other error ends it at once. an api that starts, `api release` and `api passwd` try once: docker calls an
+  api that does not answer unhealthy after about 45 seconds, and a roll then puts the old image back.
 - the baseline has no `IF NOT EXISTS`: never apply it by hand to a database the api will start on.
 - slots never migrate at boot. before a slot comes up, `slot-up.sh` runs `api migrate-additive` from the
   new image against the live database: it applies the pending ones through the same runner and table,

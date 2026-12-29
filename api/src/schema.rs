@@ -39,22 +39,63 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0021-profile-rev",
 ];
 
+const BUSY_TABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const BUSY_TABLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(40);
+
+#[derive(Debug)]
+struct BusyTable(String);
+
+impl std::fmt::Display for BusyTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BusyTable {}
+
 pub(crate) async fn ensure(db: &PgPool) -> anyhow::Result<()> {
     locked(db, MIGRATIONS, false).await.map(|_| ())
 }
 
 pub(crate) async fn ensure_additive(db: &PgPool) -> anyhow::Result<Vec<&'static str>> {
-    locked(db, MIGRATIONS, true).await
+    until_free(db, MIGRATIONS, BUSY_TABLE_WAIT, BUSY_TABLE_LIMIT).await
+}
+
+async fn until_free<'a>(db: &PgPool, list: &[(&'a str, &'a str)], wait: std::time::Duration, limit: std::time::Duration) -> anyhow::Result<Vec<&'a str>> {
+    let started = std::time::Instant::now();
+    let mut applied = vec![];
+    loop {
+        match locked_into(db, list, true, &mut applied).await {
+            Err(e) if e.is::<BusyTable>() && started.elapsed() + wait < limit => log::warn!("{e}. its table is busy, the next try is in {}s", wait.as_secs_f32()),
+            done => return done.map(|()| applied),
+        }
+        tokio::time::sleep(wait).await;
+    }
 }
 
 async fn locked<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
+    let mut applied = vec![];
+    locked_into(db, list, additive_only, &mut applied).await?;
+    Ok(applied)
+}
+
+async fn locked_into<'a>(db: &PgPool, list: &[(&'a str, &'a str)], additive_only: bool, applied: &mut Vec<&'a str>) -> anyhow::Result<()> {
     let mut conn = crate::db_pool::without_limit(db).await?;
     conn.execute("SELECT pg_advisory_lock(839201)").await?;
-    let applied = apply(&mut conn, list, additive_only).await;
+    let done = apply(&mut conn, list, additive_only, applied).await;
     let unlocked = conn.execute("SELECT pg_advisory_unlock(839201)").await;
-    let applied = applied?;
+    done?;
     unlocked?;
-    Ok(applied)
+    Ok(())
+}
+
+fn failed(name: &str, e: sqlx::Error) -> anyhow::Error {
+    let said = format!("migration {name}: {e}");
+    let busy = e.as_database_error().and_then(|e| e.code()).is_some_and(|code| code == "55P03");
+    if busy && GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
+        return BusyTable(said).into();
+    }
+    anyhow::anyhow!(said)
 }
 
 fn refused(pending: &[(&str, &str)]) -> Option<String> {
@@ -94,7 +135,7 @@ pub(crate) async fn wait_for_migrations(db: &PgPool, limit: std::time::Duration)
     }
 }
 
-async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], additive_only: bool) -> anyhow::Result<Vec<&'a str>> {
+async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], additive_only: bool, applied: &mut Vec<&'a str>) -> anyhow::Result<()> {
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz DEFAULT now() NOT NULL)",
     )
@@ -106,19 +147,18 @@ async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], a
             anyhow::bail!(why);
         }
     }
-    let mut applied = vec![];
     for (name, sql) in pending {
         let mut tx = conn.begin().await?;
         if GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
             tx.execute("SET LOCAL lock_timeout = '1s'").await?;
         }
-        tx.execute(sql).await.map_err(|e| anyhow::anyhow!("migration {name}: {e}"))?;
+        tx.execute(sql).await.map_err(|e| failed(name, e))?;
         sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(name).execute(&mut *tx).await?;
         tx.commit().await?;
         log::info!("migration {name} applied");
         applied.push(name);
     }
-    Ok(applied)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -337,6 +377,134 @@ mod tests {
         assert!(locked(&pool, channels, true).await.unwrap().is_empty());
         pool.close().await;
         sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
+    async fn own_db(what: &str) -> (PgPool, String, PgPool) {
+        let shared = crate::auth::tests::test_db().await;
+        let own = format!("schema_{what}_{}", &crate::github_gate::random_hex()[..16]);
+        sqlx::query(&format!("CREATE DATABASE {own}")).execute(&shared).await.unwrap();
+        let options = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&own);
+        let pool = crate::db_pool::options().max_connections(4).connect_with(options).await.unwrap();
+        (shared, own, pool)
+    }
+
+    async fn drop_own_db(shared: PgPool, own: String, pool: PgPool) {
+        pool.close().await;
+        sqlx::query(&format!("DROP DATABASE {own} WITH (FORCE)")).execute(&shared).await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_slot_change_lands_when_its_table_is_busy_for_three_seconds() {
+        let (shared, own, pool) = own_db("busy").await;
+        ensure(&pool).await.unwrap();
+        let stamps = "0010-about-draft-stamp";
+        sqlx::query("DELETE FROM schema_migrations WHERE name = $1").bind(stamps).execute(&pool).await.unwrap();
+        let mut reader = pool.begin().await.unwrap();
+        reader.execute("SELECT count(*) FROM users").await.unwrap();
+        let reading = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            reader.rollback().await.unwrap();
+        });
+        let landed = ensure_additive(&pool).await.map_err(|e| e.to_string());
+        reading.await.unwrap();
+        assert_eq!(landed, Ok(vec![stamps]));
+        let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM schema_migrations WHERE name = $1").bind(stamps).fetch_one(&pool).await.unwrap();
+        assert_eq!(rows, 1);
+        drop_own_db(shared, own, pool).await;
+    }
+
+    const SOON: std::time::Duration = std::time::Duration::from_millis(100);
+
+    fn listed(name: &str) -> (&'static str, &'static str) {
+        *MIGRATIONS.iter().find(|(n, _)| *n == name).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_table_that_stays_busy_ends_a_slot_change_with_the_same_error() {
+        let (shared, own, pool) = own_db("held").await;
+        ensure(&pool).await.unwrap();
+        let stamps = listed("0010-about-draft-stamp");
+        sqlx::query("DELETE FROM schema_migrations WHERE name = $1").bind(stamps.0).execute(&pool).await.unwrap();
+        let mut reader = pool.begin().await.unwrap();
+        reader.execute("SELECT count(*) FROM users").await.unwrap();
+        let started = std::time::Instant::now();
+        let one = ensure(&pool).await.unwrap_err().to_string();
+        assert!(started.elapsed() < std::time::Duration::from_secs(3), "a start tries once, {:?}", started.elapsed());
+        let started = std::time::Instant::now();
+        let many = until_free(&pool, &[("9001-first", "CREATE TABLE first_of_two (n int);"), stamps], SOON, std::time::Duration::from_millis(2500)).await.unwrap_err().to_string();
+        let took = started.elapsed();
+        assert_eq!(many, one);
+        assert!(many.starts_with("migration 0010-about-draft-stamp: ") && many.ends_with("canceling statement due to lock timeout"), "{many}");
+        assert!(took >= std::time::Duration::from_secs(2) && took < std::time::Duration::from_secs(5), "{took:?}");
+        reader.rollback().await.unwrap();
+        let there: Vec<String> = sqlx::query_scalar("SELECT name FROM schema_migrations WHERE name = $1 OR name = '9001-first'").bind(stamps.0).fetch_all(&pool).await.unwrap();
+        assert_eq!(there, ["9001-first"], "what landed before the busy table stays");
+        drop_own_db(shared, own, pool).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn nothing_is_held_between_two_tries_and_a_change_someone_else_made_is_not_made_twice() {
+        let (shared, own, pool) = own_db("between").await;
+        let index = "0009-notifications-channel-index";
+        let rest: Vec<_> = MIGRATIONS.iter().copied().filter(|(n, _)| *n != index).collect();
+        locked(&pool, &rest, false).await.unwrap();
+        let mut writer = pool.begin().await.unwrap();
+        writer.execute("LOCK TABLE notifications IN ROW EXCLUSIVE MODE").await.unwrap();
+        let trying = tokio::spawn({
+            let pool = pool.clone();
+            async move { until_free(&pool, &[("9001-first", "CREATE TABLE first_of_two (n int);"), listed(index)], std::time::Duration::from_secs(4), std::time::Duration::from_secs(30)).await.map_err(|e| e.to_string()) }
+        });
+        let waits = "SELECT count(*) FROM pg_locks WHERE NOT granted AND relation = 'public.notifications'::regclass";
+        let eye = look_into(&own).await;
+        for there in [1, 0] {
+            while sqlx::query_scalar::<_, i64>(waits).fetch_one(&eye).await.unwrap() != there {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let held: Vec<String> = sqlx::query_scalar("SELECT l.locktype || ' ' || l.mode FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.pid <> pg_backend_pid()").fetch_all(&eye).await.unwrap();
+        assert_eq!(held, ["relation RowExclusiveLock"], "only the writer holds something");
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL").fetch_one(&eye).await.unwrap();
+        assert_eq!(open, 1, "only the writer has a transaction open");
+        assert!(!trying.is_finished());
+        writer.rollback().await.unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(locked(&pool, &[listed(index)], false).await.unwrap(), vec![index], "another api that starts meanwhile is not held up");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
+        assert_eq!(trying.await.unwrap(), Ok(vec!["9001-first"]));
+        drop_own_db(shared, own, pool).await;
+    }
+
+    async fn look_into(own: &str) -> PgPool {
+        let options = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(own);
+        crate::db_pool::options().max_connections(1).connect_with(options).await.unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn only_a_busy_table_of_a_listed_change_is_tried_again() {
+        let (shared, own, pool) = own_db("other").await;
+        ensure(&pool).await.unwrap();
+        let long = std::time::Duration::from_secs(60);
+        let started = std::time::Instant::now();
+        sqlx::query("DELETE FROM schema_migrations WHERE name = '0009-notifications-channel-index'").execute(&pool).await.unwrap();
+        let broken = until_free(&pool, &[("0009-notifications-channel-index", "CREATE TABLE public.users (id int);")], long, long * 2).await;
+        assert!(broken.unwrap_err().to_string().ends_with("already exists"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        let mut reader = pool.begin().await.unwrap();
+        reader.execute("SELECT count(*) FROM users").await.unwrap();
+        let sql = "SET LOCAL lock_timeout = '100ms'; LOCK TABLE users;";
+        for (name, again) in [("9001-not-listed", false), ("0021-profile-rev", true)] {
+            sqlx::query("DELETE FROM schema_migrations WHERE name = $1").bind(name).execute(&pool).await.unwrap();
+            let busy = locked(&pool, &[(name, sql)], false).await.unwrap_err();
+            assert!(busy.to_string().ends_with("canceling statement due to lock timeout"), "{busy}");
+            assert_eq!(busy.is::<BusyTable>(), again, "{name}");
+        }
+        reader.rollback().await.unwrap();
+        drop_own_db(shared, own, pool).await;
     }
 
     #[tokio::test]
