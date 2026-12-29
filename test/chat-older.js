@@ -877,6 +877,24 @@ async function clickQuote(page, n, wait = 500) {
   await page.waitForTimeout(wait);
 }
 
+async function wheelsFarUp(page, n) {
+  await tell(page, [{ lines: [quoting(n, 180)] }]);
+  if ((await state(page, n)).paused) await tell(page, [{ resume: true }]);
+  await page.waitForTimeout(1300);
+  await clickQuote(page, n, 1600);
+  const bar = await page.locator('#chat-latest').boundingBox();
+  await wheel(page, -500);
+  return () => page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
+}
+
+async function comesBack(page, n) {
+  for (const end = Date.now() + LAND_MS; Date.now() < end; await page.waitForTimeout(50)) {
+    const now = await state(page, n);
+    if (now.gap <= 1 && now.top !== null && !now.paused && !now.bar) return true;
+  }
+  return false;
+}
+
 const follows = (now, when) => expect(now.gap <= 1 && !now.paused && !now.bar && now.count === 0, `${when}: ${JSON.stringify(now)}`);
 const waits = (now, count, when) => expect(now.gap > 48 && now.top !== null && now.paused && now.bar && now.count === count, `${when}: ${JSON.stringify(now)}`);
 
@@ -1564,6 +1582,28 @@ const BACK = {
       await tell(page, [{ frames }, { resume: true }]);
       await page.waitForTimeout(1500);
       follows(await state(page, 261), `pressed ${frames} frames after the wheel`);
+    }
+  },
+  'a click on back to latest far up as a wheel glides ends at the newest line': async ({ page }) => {
+    const short = [];
+    for (let turn = 0; turn < 10; turn++) {
+      const click = await wheelsFarUp(page, 262 + turn);
+      await page.waitForTimeout(turn % 2 ? 60 : 0);
+      await click();
+      if (!(await comesBack(page, 262 + turn))) short.push((await state(page, 262 + turn)).gap);
+    }
+    expect(short.length === 0, `${short.length} of 10 clicks ended short of the newest line, by ${short.join(', ')}px`);
+  },
+  'a wheel up right after a click on back to latest pauses the chat': async ({ page }) => {
+    for (const [turn, wait] of [0, 30, 60, 200].entries()) {
+      const click = await wheelsFarUp(page, 262 + turn);
+      await page.waitForTimeout(60);
+      await click();
+      await page.waitForTimeout(wait);
+      await wheel(page, -400);
+      await page.waitForTimeout(1500);
+      const now = await state(page, 262 + turn);
+      expect(now.gap > 48 && now.paused && now.bar, `a wheel ${wait} ms after the click: ${JSON.stringify(now)}`);
     }
   }
 };

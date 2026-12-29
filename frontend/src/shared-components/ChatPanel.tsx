@@ -1704,7 +1704,11 @@ export function ChatPanel({
     lines
   });
 
-  const resume = () => room.resume(touch ? smoothOnPhone() : smoothResume(linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null));
+  const resume = () => {
+    const el = linesRef.current?.querySelector<HTMLElement>('[data-virtuoso-scroller]') ?? null;
+    if (el) forgetScroll(el);
+    room.resume(touch ? smoothOnPhone() : smoothResume(el));
+  };
   const attachRef = useRef<AttachHandle | null>(null);
   const [attachError, setAttachError] = useState<string | null>(null);
   const showAttachError = setAttachError;

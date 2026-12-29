@@ -103,7 +103,7 @@ import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
+import { forgetScroll, handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { typesElsewhere } from '@/infra/late-notice';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
@@ -1873,6 +1873,7 @@ export function FriendChat() {
   function resume() {
     const el = log.current;
     if (!el) return;
+    forgetScroll(el);
     if (away.current) {
       toLatest();
       return;

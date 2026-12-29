@@ -253,6 +253,21 @@ const finger = (at, down) =>
     else window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
   }, down);
 
+const wheelsFarUp = async (at) => {
+  await at.scroll('end');
+  await wait(300);
+  await at.scroll(await at.page.evaluate(() => document.querySelector('#friend-chat-log').scrollHeight - 5000));
+  await wait(1200);
+  const bar = await at.page.locator('#friend-chat-latest').boundingBox();
+  const box = await at.page.locator('#friend-chat-log').boundingBox();
+  await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await at.page.mouse.wheel(0, -500);
+  return async () => {
+    await at.page.mouse.click(bar.x + bar.width / 2, bar.y + bar.height / 2);
+    await at.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  };
+};
+
 const TALL = { view: { width: 1440, height: 2300 }, box: { x: 20, y: 8, w: 700, h: 2284 } };
 const grow = async (at) => {
   const { x, y, width, height } = await at.page.locator('#friend-chat').boundingBox();
@@ -283,6 +298,36 @@ const tallPage = async (at, to) => {
   expect((await pageTop(at)) === to, `the page is at ${await pageTop(at)}px, not at ${to}`);
 };
 const CASES = {
+  'a click on back to latest far up as a wheel glides ends at the newest line': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    const short = [];
+    for (let i = 0; i < 10; i++) {
+      const click = await wheelsFarUp(at);
+      await wait(i % 2 ? 60 : 0);
+      await click();
+      await wait(1000);
+      const { gap, paused } = await at.look();
+      if (gap > 1 || paused) short.push(Math.round(gap));
+    }
+    expect(short.length === 0, `${short.length} of 10 clicks ended short of the newest line, by ${short.join(', ')}px`);
+    return at;
+  },
+  'a wheel up right after a click on back to latest pauses the chat': async (browser) => {
+    const at = await open(browser);
+    await at.open();
+    for (const ms of [0, 30, 60, 200]) {
+      const click = await wheelsFarUp(at);
+      await wait(60);
+      await click();
+      await wait(ms);
+      await at.page.mouse.wheel(0, -400);
+      await wait(1200);
+      const { gap, paused } = await at.look();
+      expect(gap > 48 && paused, `a wheel ${ms} ms after the click: ${Math.round(gap)}px from the end, paused ${paused}`);
+    }
+    return at;
+  },
   'wheel turns while reading back leave the page behind the chat alone, also while an older page is late': async (browser) => {
     const at = await open(browser);
     await tallPage(at, 700);
