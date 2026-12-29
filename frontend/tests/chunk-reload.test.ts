@@ -166,6 +166,14 @@ test('a file missing after a deploy reloads the page once, not over and over', a
   assert.equal(seen.reloads, 1);
 });
 
+test('the reload brings the boot file past the cache too, because it names the parts', async () => {
+  const seen = browser();
+  const scripts = ['/assets/boot-1d2e5de6bd.js', '/assets/index-Dm1_yGcZ.js', 'https://challenges.cloudflare.com/turnstile/v0/api.js'].map((src) => ({ src }));
+  Object.assign(globalThis.document, { querySelectorAll: (wanted: string) => (wanted === 'script[src]' ? scripts : []) });
+  assert.equal(await reloadOnChunkError(new TypeError(MISSING)), true);
+  assert.deepEqual(seen.asked.slice(1), ['http://site.test/assets/boot-1d2e5de6bd.js', 'http://site.test/assets/index-Dm1_yGcZ.js']);
+});
+
 test('a failed preload reloads unless a part on screen is handling it', async () => {
   const seen = browser();
   const target = new EventTarget();

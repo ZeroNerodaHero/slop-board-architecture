@@ -105,7 +105,7 @@ const remixIcons = (): Plugin => {
   };
 };
 
-type BootParts = Map<'preload' | 'stylesheet', string>;
+type BootParts = Map<'parts' | 'preload' | 'stylesheet', string>;
 
 const BOOT_FILES = ['theme.js', 'prefetch.js'];
 
@@ -130,8 +130,9 @@ const bootScript = (dir: string, boot: BootParts): Plugin[] => {
         order: 'post',
         handler(html, ctx) {
           if (!ctx.bundle) return;
-          const parts = [...BOOT_FILES.map((file) => readFileSync(join(dir, file), 'utf8')), boot.get('preload') ?? '', boot.get('stylesheet') ?? ''];
-          const code = parts.filter((part) => part.trim()).map((part) => `(function(){\n${part.trim()}\n})();\n`).join('');
+          const own = (part: string) => (part.trim() ? `(function(){\n${part.trim()}\n})();\n` : '');
+          const once = [...BOOT_FILES.map((file) => readFileSync(join(dir, file), 'utf8')), boot.get('preload') ?? '', boot.get('stylesheet') ?? ''];
+          const code = `${own(boot.get('parts') ?? '')}if(!self.__partsOnly){\n${once.map(own).join('')}}\n`;
           const hash = createHash('sha256').update(code).digest('hex').slice(0, 10);
           emitted = { fileName: `assets/boot-${hash}.js`, code };
           const anchor = /<style id="shell-css">[\s\S]*?<\/style>/.exec(html) ?? /<meta name="viewport"[^>]*>/.exec(html);
@@ -247,31 +248,164 @@ const deferStylesheet = (boot: BootParts, stylesheet: string, path: string): Plu
 
 const PRELOAD_HELPER = '\0vite/preload-helper.js';
 const PRELOAD_FAILED = 'e.payload = err;';
-const PART_IMPORT = /\bimport\((["'`])(\.\/[^"'`]+\.js)\1\)/g;
+const PRELOAD_START = 'let promise = Promise.resolve();';
+const PRELOAD_FILES = `
+if (typeof deps === "string") {
+  const key = deps;
+  deps = [];
+  if (!globalThis.__partFiles) return tableAgain().then(() => __vitePreload(baseModule, key, importerUrl), handlePreloadError);
+  deps = globalThis.__partFiles(key);
+}`;
+const TABLE_AGAIN = `
+let asking;
+const tableAgain = () =>
+  (asking ??= new Promise((done, fail) => {
+    const script = document.createElement("script");
+    script.src = document.querySelector('script[src*="/assets/boot-"]')?.src ?? "/assets/boot.js";
+    script.onload = script.onerror = () => {
+      asking = undefined;
+      if (globalThis.__partFiles) done();
+      else fail(new TypeError("Failed to fetch dynamically imported module: " + script.src));
+    };
+    globalThis.__partsOnly = true;
+    document.head.append(script);
+  }));
+`;
+const PRELOAD_MARK = '__VITE_PRELOAD__';
 
-const partDoors = (): Plugin => ({
-  name: 'part-doors',
-  apply: 'build',
-  transform(code, id) {
-    if (id !== PRELOAD_HELPER) return null;
-    if (code.split(PRELOAD_FAILED).length !== 2) throw new Error(`vite's preload helper changed shape: no single ${PRELOAD_FAILED}`);
-    return { code: code.replace(PRELOAD_FAILED, `${PRELOAD_FAILED} e.files = deps;`), map: null };
-  },
-  renderChunk(code) {
-    if (code.search(PART_IMPORT) < 0) return null;
-    return { code: code.replace(PART_IMPORT, '(globalThis.__mended?.["$2"]??$&)'), map: null };
-  },
-  generateBundle(_options, bundle) {
-    const chunks = Object.values(bundle).filter((file) => file.type === 'chunk');
-    if (!chunks.some((chunk) => chunk.code.includes('__mended?.['))) throw new Error('no part import asks for its mended copy');
-    for (const chunk of chunks) {
-      if (!chunk.isDynamicEntry) continue;
-      const from = `from"./${chunk.fileName.split('/').at(-1)}";\n`;
-      const source = `export*${from}${chunk.exports.includes('default') ? `export{default}${from}` : ''}`;
-      this.emitFile({ type: 'asset', fileName: chunk.fileName.replace(/\.js$/, '.again.js'), source });
+const ASSETS = 'assets/';
+const PART_TABLE = `
+var nameOf=function(i){return [].concat(files[i])[0]};
+self.__part=function(key){var name=nameOf(parts[key]);return (self.__mended||{})['./'+name]||import(base+'${ASSETS}'+name)};
+self.__partFiles=function(key){
+var seen=new Set(),walk=function(i){if(seen.has(i))return;seen.add(i);[].concat(files[i]).slice(1).forEach(walk)};
+if(typeof files[parts[key]]!=='string')walk(parts[key]);
+return seen.size?Array.from(seen,nameOf).concat(styles).map(function(name){return '${ASSETS}'+name}):[]};`;
+
+const edited = (code: string, changes: [from: string, to: string][]) =>
+  changes.reduce((text, [from, to]) => {
+    if (text.split(from).length !== 2) throw new Error(`vite's preload helper changed shape: no single ${from}`);
+    return text.replace(from, to);
+  }, code);
+
+type Syntax = { type: string; start: number; end: number; name?: string; value?: unknown; source?: Syntax; arguments?: Syntax[] };
+type PartImport = { file: string; call: Syntax; mark: Syntax };
+
+const partImports = (node: Syntax, mark?: Syntax): PartImport[] => {
+  const files = node.type === 'CallExpression' ? node.arguments?.[1] : undefined;
+  const near = files?.name === PRELOAD_MARK ? files : mark;
+  const file = node.type === 'ImportExpression' && typeof node.source?.value === 'string' ? /^\.\/(.+\.js)$/.exec(node.source.value)?.[1] : undefined;
+  const inner = Object.values(node)
+    .flat()
+    .filter((child): child is Syntax => typeof (child as Syntax | null)?.type === 'string')
+    .flatMap((child) => partImports(child, near));
+  return file && near ? [{ file, call: node, mark: near }, ...inner] : inner;
+};
+
+type Chunk = { name: string; dynamicImports: string[]; moduleIds: string[]; modules: Record<string, { code: string | null }> };
+
+const onlyStyles = (chunk: Chunk) => chunk.moduleIds.every((id) => /\.css(\?|$)/.test(id) || !chunk.modules[id]?.code);
+
+const partDoors = (boot: BootParts): Plugin => {
+  let base = '/';
+  const parts = new Map<string, string>();
+  const keyOf = (file: string, chunks: Record<string, Chunk>) => {
+    const name = chunks[file]!.name;
+    const first = (part: string) => chunks[part]?.moduleIds[0] ?? '';
+    const same = [...new Set(Object.values(chunks).flatMap((chunk) => chunk.dynamicImports))]
+      .filter((part) => chunks[part]?.name === name)
+      .sort((a, b) => (first(a) < first(b) ? -1 : 1));
+    const at = same.indexOf(file);
+    return at > 0 ? `${name}~${at + 1}` : name;
+  };
+  return {
+    name: 'part-doors',
+    apply: 'build',
+    configResolved(config) {
+      base = config.base;
+    },
+    renderStart() {
+      parts.clear();
+    },
+    transform(code, id) {
+      if (id !== PRELOAD_HELPER) return null;
+      return {
+        code:
+          TABLE_AGAIN +
+          edited(code, [
+            [PRELOAD_FAILED, `${PRELOAD_FAILED} e.files = deps;`],
+            [PRELOAD_START, `${PRELOAD_FILES} ${PRELOAD_START}`]
+          ]),
+        map: null
+      };
+    },
+    renderChunk(code, chunk, _options, meta) {
+      if (!code.includes(PRELOAD_MARK)) return null;
+      const edits = partImports(this.parse(code) as unknown as Syntax).flatMap(({ file, call, mark }) => {
+        const path = chunk.fileName.replace(/[^/]*$/, file);
+        const part = meta.chunks[path];
+        if (!part || onlyStyles(part)) return [];
+        const key = keyOf(path, meta.chunks);
+        parts.set(key, path);
+        return [
+          { at: call, text: `globalThis.__part(${JSON.stringify(key)})` },
+          { at: mark, text: JSON.stringify(key) }
+        ];
+      });
+      if (edits.length === 0) return null;
+      const next = edits.sort((a, b) => b.at.start - a.at.start).reduce((text, { at, text: now }) => text.slice(0, at.start) + now + text.slice(at.end), code);
+      return { code: next, map: null };
+    },
+    generateBundle(_options, bundle) {
+      if (parts.size === 0) throw new Error('no lazy part goes through the boot file');
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== 'chunk' || !chunk.isDynamicEntry) continue;
+        const from = `from"./${chunk.fileName.split('/').at(-1)}";\n`;
+        const source = `export*${from}${chunk.exports.includes('default') ? `export{default}${from}` : ''}`;
+        this.emitFile({ type: 'asset', fileName: chunk.fileName.replace(/\.js$/, '.again.js'), source });
+      }
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        if (!ctx.bundle) return;
+        const chunks = Object.values(ctx.bundle).filter((file) => file.type === 'chunk');
+        const byName = new Map(chunks.map((chunk) => [chunk.fileName, chunk]));
+        const needs = (chunk: (typeof chunks)[number]) => [...chunk.imports, ...(chunk.viteMetadata?.importedCss ?? [])];
+        const first = new Set<string>();
+        const eager = (file: string) => {
+          if (first.has(file)) return;
+          first.add(file);
+          const chunk = byName.get(file);
+          if (chunk) needs(chunk).forEach(eager);
+        };
+        chunks.filter((chunk) => chunk.isEntry).forEach((chunk) => eager(chunk.fileName));
+
+        const at = new Map<string, number>();
+        const files: (string | (string | number)[])[] = [];
+        const add = (file: string): number => {
+          const known = at.get(file);
+          if (known !== undefined) return known;
+          const name = file.slice(ASSETS.length);
+          const mine = files.push(name) - 1;
+          at.set(file, mine);
+          const chunk = byName.get(file);
+          const wanted = chunk ? needs(chunk) : [];
+          if (wanted.length > 0) files[mine] = [name, ...wanted.filter((need) => !first.has(need)).map(add)];
+          return mine;
+        };
+        const keys = [...parts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, path]) => {
+          const chunk = chunks.find((one) => one.preliminaryFileName === path);
+          if (!chunk) throw new Error(`no file for the lazy part ${key}`);
+          return [key, add(chunk.fileName)];
+        });
+        const styles = [...first].filter((file) => file.endsWith('.css')).map((file) => file.slice(ASSETS.length));
+        const table = { files, parts: Object.fromEntries(keys), styles, base };
+        boot.set('parts', `var ${Object.entries(table).map(([name, value]) => `${name}=${JSON.stringify(value)}`).join(',')};\n${PART_TABLE}`);
+      }
     }
-  }
-});
+  };
+};
 
 const buildMeta = (build: string): Plugin => ({
   name: 'build-meta',
@@ -337,8 +471,8 @@ export default defineConfig(({ mode }) => {
         { path: '^/profile/[^/]+/?$', module: '/src/app/profile/ProfilePage.tsx' }
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
+      partDoors(boot),
       bootScript(join(here, 'src', 'boot'), boot),
-      partDoors(),
       buildMeta(build),
       versionFile(build, version),
       shareShellFile(),
