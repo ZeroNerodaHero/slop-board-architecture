@@ -116,7 +116,7 @@ afterEach(async () => {
   warnings.length = 0;
 });
 
-test('links saved after settings was opened again show at once, and a second press sends them', async () => {
+test('links saved after settings was opened again show at once, and a second press has nothing to send', async () => {
   await open();
   await saveLinks('new');
   await reopen();
@@ -124,7 +124,8 @@ test('links saved after settings was opened again show at once, and a second pre
   assert.deepEqual([listed(), notices()], [['new'], []]);
   await click('socials-edit');
   await click('socials-save');
-  assert.deepEqual(sent, ['new', 'new']);
+  await wait(300);
+  assert.deepEqual([sent, editing(), listed()], [['new'], false, ['new']]);
 });
 
 test('links read before the save went through do not come back when that read is answered last', async () => {

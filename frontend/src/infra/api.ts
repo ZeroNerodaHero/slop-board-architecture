@@ -702,6 +702,7 @@ export async function textInPieces(res: Response, heard: () => void): Promise<st
 
 const SAVE_WAIT_MS = 20_000;
 const RENAME_WAIT_MS = 120_000;
+const NEWEST_WAIT_MS = 10_000;
 
 const orNoAnswer = <T>(sent: Promise<T>): Promise<T> =>
   sent.catch((err: unknown) => {
@@ -1098,6 +1099,7 @@ export const api = {
   addSiteJanny: (who: string) => request<null>('POST', '/api/jannies', { name: who }),
   removeSiteJanny: (who: string) => request<null>('DELETE', `/api/jannies/${encodeURIComponent(who)}`),
   user: (name: string, options?: RequestOptions) => request<UserCard>('GET', `/api/users/${name}`, undefined, options),
+  newestUser: (name: string) => savedInTime<UserCard>('GET', `/api/users/${name}`, undefined, NEWEST_WAIT_MS),
   following: (options?: RequestOptions) => request<Followed[]>('GET', '/api/following', undefined, options),
   follow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/follow`, undefined, fromPage),
   unfollow: (name: string) => request<null>('POST', `/api/users/${encodeURIComponent(name)}/unfollow`, undefined, fromPage),

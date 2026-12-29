@@ -1507,9 +1507,9 @@ const olderRefused = (what) => async (at) => {
 const linksServer = async (at, onPage = false) => {
   const { tab, api } = at;
   const kept = { layout: 'row', size: 'medium', links: [{ kind: 'web', url: 'https://example.com/hill', label: 'hill' }] };
-  const server = { kept, puts: [], waits: [], renames: [], renamed: null };
+  const server = { kept, puts: [], waits: [], renames: [], renamed: null, down: false };
   await tab.route(/\/api\/users\/ann(ie)?$/, (route) =>
-    route.request().method() === 'GET' ? json(route, { name: api.who.name, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true, socials: server.kept }) : route.fallback()
+    route.request().method() !== 'GET' ? route.fallback() : server.down ? json(route, { error: 'down for a moment' }, 503) : json(route, { name: api.who.name, bio: '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true, socials: server.kept })
   );
   await tab.route(/\/api\/users\/ann(ie)?\/socials$/, async (route) => {
     const doc = route.request().postDataJSON();
@@ -1542,11 +1542,14 @@ const linksServer = async (at, onPage = false) => {
   return server;
 };
 const linksShown = ({ tab }) => tab.evaluate(() => [...document.querySelectorAll('#profile-links a[data-kind]')].map((a) => a.textContent).join(' '));
-const labelLink = async (at, words) => {
-  if (!(await at.tab.locator('#socials-label-0').count())) await at.press('#socials-edit');
-  await at.press('#socials-label-0');
+const labelRow = async (at, row, words) => {
+  await at.press(`#socials-label-${row}`);
   await at.tab.keyboard.press('ControlOrMeta+a');
   await at.tab.keyboard.type(words, DELAY);
+};
+const labelLink = async (at, words) => {
+  if (!(await at.tab.locator('#socials-label-0').count())) await at.press('#socials-edit');
+  await labelRow(at, 0, words);
 };
 const savesLinksAndLeaves = async (at) => {
   const server = await linksServer(at);
@@ -1566,8 +1569,8 @@ const linksKept = async (at) => {
   same([await linksShown(at), await notices(at)], ['sea', []], 'the links once they are saved');
   await at.press('#socials-edit');
   await at.press('#socials-save');
-  await server.answer();
-  same([server.puts, await linksShown(at)], [['sea', 'sea'], 'sea'], 'the links a second press sends');
+  await at.tab.locator('#socials-editor').waitFor({ state: 'detached' });
+  same([server.puts, await linksShown(at)], [['sea'], 'sea'], 'what a second press with nothing changed sends, and the links');
 };
 const linksKeptInEditor = async (at) => {
   const server = await savesLinksAndLeaves(at);
@@ -1579,6 +1582,41 @@ const linksKeptInEditor = async (at) => {
   await at.press('#socials-save');
   await server.answer();
   same(server.puts, ['sea', 'sea '], 'the links that were sent');
+};
+const linkOf = (word) => ({ kind: 'web', url: `https://example.com/${word}`, label: word });
+const linksOnTwo = ({ there, here = async () => undefined, sends = null, shown, refused = false }) => async (at) => {
+  const server = await linksServer(at);
+  server.kept = { ...server.kept, links: ['hill', 'wood'].map(linkOf) };
+  await openProfile(at);
+  await wait(400);
+  await at.press('#socials-edit');
+  await at.press('#socials-url-0');
+  server.kept = { ...server.kept, links: there.map(linkOf) };
+  await here(at);
+  if (refused) {
+    server.down = true;
+    await at.press('#socials-save');
+    await at.tab.locator('#socials-status-dialog').waitFor();
+    await at.shot(at.tab, 'refused');
+    same([server.puts, server.kept.links.map((link) => link.label), (await notices(at)).length], [[], there, 1], 'the saves, the server and the notices while the newest links can not be read');
+    server.down = false;
+    await wait(600);
+    await at.press('#socials-status-dialog-ok');
+    await at.tab.locator('#socials-status-dialog').waitFor({ state: 'detached' });
+    await wait(600);
+  }
+  await at.press('#socials-save');
+  if (sends) await server.answer();
+  await at.tab.locator('#socials-editor').waitFor({ state: 'detached' });
+  await wait(300);
+  await at.shot(at.tab, 'saved');
+  same([server.puts, server.kept.links.map((link) => link.label).join(' '), await linksShown(at), await notices(at)], [sends ? [sends] : [], shown, shown, []], 'the saves, the server, settings and the notices');
+};
+const addsLake = async (at) => {
+  await at.press('#socials-add-web');
+  await at.tab.keyboard.type('example.com/lake', DELAY);
+  await at.press('#socials-label-2');
+  await at.tab.keyboard.type('lake', DELAY);
 };
 const linksRefusedInSettings = async (at) => {
   const server = await savesLinksAndLeaves(at);
@@ -2705,6 +2743,11 @@ const CASES = {
   'typing in the links while a rename is accepted: one section, every letter stays': renamedWhileTyping,
   'the links are saved while the status is typed: every letter stays': linksSavedWhileTyping,
   'the links are saved while the name is typed: every letter stays': linksSavedWhileNaming,
+  'settings open on the links, one added on another device, saved with nothing typed: it stays': linksOnTwo({ there: ['hill', 'wood', 'river'], shown: 'hill wood river' }),
+  'settings open on the links, one added on another device and one here: both stay': linksOnTwo({ there: ['hill', 'wood', 'river'], here: addsLake, sends: 'hill wood river lake', shown: 'hill wood river lake' }),
+  'settings open on the links, one removed on another device, another changed here: both count': linksOnTwo({ there: ['wood', 'river'], here: (at) => labelRow(at, 1, 'forest'), sends: 'forest river', shown: 'forest river' }),
+  'settings open on the links, one removed here, one added on another device: it stays': linksOnTwo({ there: ['hill', 'wood', 'river'], here: (at) => at.press('#socials-remove-1'), sends: 'hill river', shown: 'hill river' }),
+  'settings open on the links, the newest can not be read: told, nothing sent, the next press keeps both': linksOnTwo({ there: ['hill', 'wood', 'river'], here: addsLake, refused: true, sends: 'hill wood river lake', shown: 'hill wood river lake' }),
   'the links are corrected and saved again, then the status is typed: every letter stays and is saved': linksCorrectedWhileTyping,
   'the links are saved by a press, nobody moves on: the focus is on edit links': linksShutAtRest('press'),
   'the links are saved by enter on save links, nobody moves on: the focus is on edit links': linksShutAtRest('enter'),

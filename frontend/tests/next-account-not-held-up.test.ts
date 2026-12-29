@@ -17,7 +17,8 @@ const auth = await import('../src/infra/atoms/auth-atoms.ts');
 const { groupsBusyAtom, groupsStatusAtom, setPrimaryGroup } = await import('../src/infra/atoms/groups-atoms.ts');
 const { identifiedAs, presenceChoiceAtom, presenceChoiceNoteAtom, setPresenceChoice } = await import('../src/infra/atoms/presence-atoms.ts');
 const { myBioWaits, profileBioNoticeAtom, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
-const { savedSocialsAtom, saveMySocials, sendingSocialsAtom } = await import('../src/infra/atoms/socials-atoms.ts');
+const { savedSocialsAtom, saveMySocials: saveRows, sendingSocialsAtom } = await import('../src/infra/atoms/socials-atoms.ts');
+const { rowsOf } = await import('../src/infra/socials-merge.ts');
 const { queryClient } = await import('../src/infra/query-client.ts');
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, reloadMe } = auth;
@@ -29,11 +30,12 @@ const PAL: Who = { id: 'id-2', name: 'pal1' };
 const NOBODY: Who = { id: null, name: null };
 type Call = { path: string; body: Record<string, unknown>; answer: (status: number, data: unknown) => Promise<void> };
 
+const NO_LINKS = { layout: 'row' as const, size: 'medium' as const, links: [] };
 let me = ANN;
 let out: Call[] = [];
 let meDown = false;
 const reads: string[] = [];
-stage.answer = (path) => says(path === '/api/me' && meDown ? 503 : 200, path === '/api/me' ? me : path === '/api/groups' ? [] : path === '/api/explore' ? { yours: [], discover: [], groups_per_owner: 2 } : {});
+stage.answer = (path) => says(path === '/api/me' && meDown ? 503 : 200, path === '/api/me' ? me : path === '/api/groups' ? [] : /^\/api\/users\/\w+$/.test(path) ? { socials: NO_LINKS } : path === '/api/explore' ? { yours: [], discover: [], groups_per_owner: 2 } : {});
 const inner = globalThis.fetch;
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (!init?.method || init.method === 'GET') {
@@ -57,6 +59,7 @@ const become = async (who: Who) => {
   await settle();
 };
 const doc = (label: string) => ({ layout: 'row' as const, size: 'medium' as const, links: [{ kind: 'web' as const, url: 'https://example.com/', label }] });
+const saveMySocials = (name: string, words: ReturnType<typeof doc>) => saveRows(name, rowsOf(words), { now: rowsOf(NO_LINKS) });
 const DOWN = { error: 'down for a moment' };
 
 beforeEach(async () => {
@@ -130,7 +133,7 @@ for (const [name, save] of Object.entries(SAVES))
         await out[0]!.answer(end === 'saved' ? 200 : 503, end === 'saved' ? save.saved('ann') : DOWN);
         await first;
         assert.deepEqual([store.get(meAtom), save.busy(), save.told()], ['pal1', true, ''], 'the late answer reached pal1');
-        assert.deepEqual([store.get(auth.renamedAtAtom), store.get(savedSocialsAtom).pal1], [null, undefined]);
+        assert.deepEqual([store.get(auth.renamedAtAtom), store.get(savedSocialsAtom).pal1?.links], [null, []]);
         await out[1]!.answer(503, DOWN);
         await second;
         assert.equal(save.told().includes(DOWN.error), name !== 'links' && name !== 'password');
@@ -139,6 +142,7 @@ for (const [name, save] of Object.entries(SAVES))
 test('links of ann that wait are never sent once pal1 is here, and those of pal1 go under the own name', async () => {
   const saves = [saveMySocials('ann', doc('one')), saveMySocials('ann', doc('two'))];
   const ends = Promise.allSettled(saves);
+  await settle();
   await become(PAL);
   const third = saveMySocials('pal1', doc('three'));
   await settle();

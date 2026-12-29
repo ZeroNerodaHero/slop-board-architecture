@@ -364,7 +364,27 @@ the line once it has ended. Until the answer `sendingSocialsAtom` holds the newe
 as it does with the bio and the presence.
 `savedSocialsAtom` holds the newest links I was given, by name: settings, the profile page and the card show what a save kept at
 once, until a later read brings other ones (`newest.ts` below). A rename moves it to the new name. A refusal of older links is not told while
-newer ones wait, since those are told by their own answer. Leaving the account drops a save that has not gone out yet.
+newer ones wait, since those are told by their own answer. Leaving the account drops a save that has not gone out yet, also while
+the newest links are read for it.
+
+The api replaces the whole list, so a save reads the newest links first, at its turn (`newestUser`, given up after 10 seconds), and
+lays over them only what was done in this editor (`mergeSocials`, below). When that gives the newest links again, nothing is sent.
+When they cannot be read, nothing is sent either and the save is refused. A `Ground` is the list the changes of an editor
+count from: the links it opened on, and the words of a save once that save has landed. An editor opened on links that are still on
+their way shares the ground of that save (`groundOf`). A save that failed may have been stored all the same: the next read tells
+(`hasLanded`), and then its words are the ground.
+
+## `socials-merge.ts`
+
+`mergeSocials(base, mine, newest)`: what was added, removed, changed or moved between `base` and `mine`, done to `newest`. Rows of an
+editor carry a number, so a row stays the same one through typing and moving. The server's list has no such number, so a link is found
+there by all its words, then by its address, then by its place between its neighbours when kind and label (and, for a `web` link without one, the site) still fit.
+
+- changed on both sides: this editor wins for that link. changed here and removed there, or
+  taken there for quite another link: it stays, as changed here, beside the other one.
+- removed here: gone, also when only its label was changed there. a link there with another address counts as a new one and stays.
+- the same link added on both sides is kept once. new links go behind those of the other device, or behind the row they follow.
+- the order is the newest list's, unless rows were moved here. layout and size are the newest list's, unless changed here.
 
 ## `newest.ts`, `own-reads.ts`
 
