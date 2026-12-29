@@ -794,10 +794,13 @@ export function heldLink(next: string, held?: string): string | undefined {
   return linkFault(next) ? held : undefined;
 }
 
-export function faultyDrop(link: string, at: number, dropped: string, held?: string): { words: string; href: string; held: string } | null {
+export function ownDrop(link: string, at: number, dropped: string, held?: string): { words: string; href: string; held?: string; faulty: boolean } | null {
   const words = dropped.replace(/\r\n?|\n/g, ' ');
-  const href = link.slice(0, at) + words + link.slice(at);
-  return words && linkFault(href) ? { words, href, held: cleanLink(link) ?? held ?? '' } : null;
+  const put = (text: string) => link.slice(0, at) + text + link.slice(at);
+  const href = put(words);
+  if (!words) return null;
+  if (linkFault(href)) return { words, href, held: cleanLink(link) ?? held ?? '', faulty: true };
+  return linkFault(put(` ${words} `)) ? { words, href, held: undefined, faulty: false } : null;
 }
 
 export function wireBlock(b: AboutBlock): AboutBlock {
