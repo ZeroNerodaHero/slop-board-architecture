@@ -419,6 +419,10 @@ published page. `socials-atoms.ts` and `profile-atoms.ts` listen with `onOwnRead
 the card, the corner and the lines of open chats. For another name nothing listens, except that a page read also counts for links
 this tab still holds from an account it had before.
 
+A card is kept for 30 seconds (`askPeek` in `follow-atoms.ts`). The answer that is an about page has no bio, so a visit to my own page reads my
+card anew each time, also when an earlier read of it is still out (`loadPeek(name, visit)`, from the two headers of the profile page).
+Cards of other people, and my own card anywhere else, stay as they are for those 30 seconds.
+
 ## `atoms/profile-popup-atoms.ts`
 
 The profile popup (ProfilePopup.tsx, docs/follows.md): somebody's page over the page you are

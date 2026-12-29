@@ -144,7 +144,7 @@
     { "script": "notice-typing", "variant": "pairs on a phone", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 70, "webkit": 85 }, "env": { "PART": "pairs on a phone", "LANES": "4" } },
     { "script": "notice-typing", "variant": "pairs on a computer", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 70 }, "env": { "PART": "pairs on a computer", "LANES": "4" } },
     { "script": "notice-typing", "variant": "bio", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 265, "webkit": 310 }, "env": { "PART": "bio", "LANES": "4" } },
-    { "script": "notice-typing", "variant": "settings", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 455, "webkit": 595 }, "env": { "PART": "settings", "LANES": "4" } },
+    { "script": "notice-typing", "variant": "settings", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 460, "webkit": 600 }, "env": { "PART": "settings", "LANES": "4" } },
     { "script": "notice-typing", "variant": "preset and status", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 290, "webkit": 290 }, "env": { "PART": "preset and status", "LANES": "4" } },
     { "script": "notice-typing", "variant": "rest", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 195, "webkit": 200 }, "env": { "PART": "rest", "LANES": "4" } },
     { "script": "notifications", "on": "stack", "engines": ["chromium"], "seconds": 95 },

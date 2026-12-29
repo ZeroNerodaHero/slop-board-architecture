@@ -1499,6 +1499,32 @@ const readsCross = (read, answered) => async (at) => {
   await wait(3000);
   same(server.asked, [], 'what is asked while nobody does anything');
 };
+const visitedAgain = async (at) => {
+  const { tab, api } = at;
+  const server = await ownServer(at);
+  await tab.route('**/api/users/pal', (route) => json(route, { name: 'pal', bio: server.kept.words, verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true }));
+  await tab.route('**/api/users/pal/about-blocks', (route) => json(route, { ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] } }));
+  const visit = async (name) => {
+    await go(at, '/board');
+    await tab.locator('#profile-line').waitFor({ state: 'detached' });
+    await wait(300);
+    server.asked.length = 0;
+    await go(at, `/profile/${name}`);
+    await tab.locator('#profile-line').waitFor();
+    await wait(700);
+    return server.asked.filter((what) => /^GET \/api\/users\/\w+$/.test(what));
+  };
+  same([await ownPage(at), await visit('pal')], [OLD, ['GET /api/users/pal']], 'the own page before, and the cards a first visit to somebody else asks for');
+  server.kept = NEW;
+  const asked = await visit('ann');
+  await at.shot(tab, 'visited again');
+  same([await ownPage(at), asked], [NEW, ['GET /api/users/ann']], 'the own page visited again and the cards it asked for');
+  same([await visit('pal'), (await cardOf(at)).trim()], [[], OLD.words], 'the cards a second visit to somebody else asks for, and the kept one');
+  await wait(700);
+  server.asked.length = 0;
+  await wait(3000);
+  same(server.asked, [], 'what is asked while nobody does anything');
+};
 const waitingPickLeft = async (at) => {
   const server = await presenceServer(at, 'before');
   await picksStatus(at, 'settings', 'dnd');
@@ -2821,6 +2847,7 @@ const CASES = {
       ['first', 'second'].map((answered, n) => [`settings opened, changed on another device between two reads, the ${read} is read first, the ${answered} answered first: the changed ones stay, then nothing is asked`, readsCross(i, n)])
     )
   ),
+  'status, links and picture changed on another device, the own page visited again at once: it shows the changed ones, somebody else keeps their card': visitedAgain,
   'settings closed, links refused after newer ones were saved: nobody is told': olderRefused('links'),
   'settings closed, a picture refused after a newer one was saved: nobody is told': olderRefused('avatar'),
   'settings closed and opened again before the answer, saved links: they show at once': linksKept,
