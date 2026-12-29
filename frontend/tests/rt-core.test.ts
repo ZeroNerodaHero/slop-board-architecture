@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { CHECK_GAP_MS, CHECK_SPREAD_MS, LINGER_MS } from '../src/infra/rt/core.ts';
 import { HOLD_MS, retryDelay, RETRY_MAX_MS, TAB_DEAD_MS, TAB_PING_MS, WATCHDOG_MS, wildcardOf, covers } from '../src/infra/rt/wire.ts';
-import { rig } from './rt-harness.ts';
+import { FakePort, rig } from './rt-harness.ts';
 
 test('the first tab opens one socket and says hello', () => {
   const { sockets, tab, socket } = rig();
@@ -93,6 +93,27 @@ test('a tab from another build is told the worker is stale and is not attached',
   const old = tab('b0');
   assert.deepEqual(old.got, [{ kind: 'stale', build: 'b1' }]);
   assert.equal(core.tabCount(), 0);
+});
+
+test('a port that never attaches is told to come back, once, and let go', () => {
+  const { clock, core } = rig();
+  const port = new FakePort();
+  const say = core.connect(port);
+  say({ kind: 'set', topics: ['chat:cats'] });
+  say({ kind: 'ping' });
+  clock.advance(2_000);
+  assert.deepEqual(port.got, [{ kind: 'gone' }], 'within two seconds');
+  clock.advance(TAB_DEAD_MS * 2);
+  assert.deepEqual([port.got, port.closed, core.tabCount()], [[{ kind: 'gone' }], true, 0]);
+});
+
+test('a tab that attaches is not told to come back', () => {
+  const { clock, tab, up } = rig();
+  const a = tab();
+  const old = tab('b0');
+  up();
+  clock.advance(TAB_PING_MS);
+  assert.deepEqual([a, old].map((one) => [one.got.filter((msg) => msg.kind === 'gone').length, one.closed]), [[0, false], [0, false]]);
 });
 
 test('a reply that does not match the set at that rev is resent; a stale reply is ignored', () => {

@@ -25,6 +25,7 @@ import {
 import { HeardCalls, isCallStep } from '../calls-heard.ts';
 
 export const LINGER_MS = 5_000;
+export const ATTACH_WAIT_MS = 1_000;
 export const CHECK_SPREAD_MS = 3_000;
 export const CHECK_GAP_MS = 10_000;
 const CHECK_TOPICS = 16;
@@ -170,8 +171,16 @@ export class RtCore {
 
   connect(port: Port): (msg: ToCore) => void {
     let tab: Tab | null = null;
+    let left = false;
+    const orphaned = this.clock.setTimeout(() => {
+      left = true;
+      port.post({ kind: 'gone' });
+      port.close();
+    }, ATTACH_WAIT_MS);
     return (msg) => {
+      if (left) return;
       if (msg.kind === 'attach') {
+        this.clock.clearTimeout(orphaned);
         if (msg.build !== this.build) {
           port.post({ kind: 'stale', build: this.build });
           return;
