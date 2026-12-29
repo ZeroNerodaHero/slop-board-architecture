@@ -3,7 +3,7 @@ import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type 
 import { fitInsert } from './composer-state.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import type { Socials } from './socials.ts';
-import { fitPoints } from './whole-signs.ts';
+import { fitPoints, noHalves } from './whole-signs.ts';
 
 export {
   type Align,
@@ -810,7 +810,10 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     valign: valignOf(b.valign),
     pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
-    href: cleanLink(b.href) ?? held ?? ''
+    href: cleanLink(b.href) ?? held ?? '',
+    title: noHalves(b.title),
+    sub: noHalves(b.sub),
+    md: noHalves(b.md)
   };
 }
 

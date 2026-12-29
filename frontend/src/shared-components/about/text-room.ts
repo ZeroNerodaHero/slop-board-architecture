@@ -1,4 +1,5 @@
 import { rowsOf as seenRows } from '@/infra/about-lines';
+import { pastEmoji } from '@/infra/whole-signs';
 
 import { SIZED } from './format.ts';
 import { shotOf } from './undo-steps.ts';
@@ -643,11 +644,13 @@ export function spotUnder(el: HTMLElement, x: number, y: number): Range | null {
 
 export const roomIn = (node: Node) => (node instanceof Text ? node.length : node.childNodes.length);
 
+const besideSign = (node: Node, offset: number) => (node instanceof Text ? pastEmoji(node.data, Math.min(offset, node.length)) : Math.min(offset, roomIn(node)));
+
 export function keepInText() {
   const s = window.getSelection();
   if (!s?.anchorNode || !s.focusNode) return;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = s;
-  const [from, to] = [Math.min(anchorOffset, roomIn(anchorNode)), Math.min(focusOffset, roomIn(focusNode))];
+  const [from, to] = [besideSign(anchorNode, anchorOffset), besideSign(focusNode, focusOffset)];
   if (from !== anchorOffset || to !== focusOffset) s.setBaseAndExtent(anchorNode, from, focusNode, to);
 }
 

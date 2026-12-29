@@ -13,6 +13,17 @@ export function signStart(text: string, at: number): number {
   return signs?.segment(text).containing(at)?.index ?? pairStart(text, at);
 }
 
+const JOINED = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u;
+
+export function pastEmoji(text: string, at: number): number {
+  if (at <= 0 || at >= text.length) return at;
+  const sign = signs?.segment(text).containing(at);
+  if (sign && sign.index < at && JOINED.test(sign.segment)) return sign.index + sign.segment.length;
+  return pairStart(text, at) < at ? at + 1 : at;
+}
+
+export const noHalves = (text: string) => text.replace(/\p{Surrogate}/gu, '');
+
 export const countPoints = (text: string) => [...text].length;
 
 export function fitPoints(text: string, room: number): string {

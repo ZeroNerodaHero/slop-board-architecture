@@ -296,3 +296,46 @@ for (const [agent, md, ...left] of [
       [1, 0]
     ]);
   });
+
+const SIGNS = { fox: '🦊', flag: '🇫🇷', family: '👨‍👩‍👧', 'dark thumb': '👍🏿', 'key cap': '1️⃣' };
+
+for (const [name, sign] of Object.entries(SIGNS))
+  test(`a caret the undo or redo leaves inside a ${name} goes behind it`, () => {
+    const end = 4 + sign.length;
+    for (let left = 5; left < end; left += 1) {
+      open(`ab d${sign}efg`);
+      const was = html();
+      pick([0, end + 3]);
+      press('insertText', 'x');
+      undo([0, left]);
+      assert.equal(html(), was);
+      assert.deepEqual(picked(), [
+        [0, end],
+        [0, end]
+      ]);
+      redo([0, left]);
+      assert.deepEqual(picked(), [
+        [0, end],
+        [0, end]
+      ]);
+    }
+  });
+
+test('a caret the undo leaves beside an emoji or inside joined letters stays there', () => {
+  for (const [words, left] of [
+    ['ab d🦊efg', 4],
+    ['ab d🦊efg', 6],
+    ['🦊🦊', 2],
+    ['cafe\u0301s', 4],
+    ['\u0915\u094d\u0937\u093f', 2]
+  ] as const) {
+    open(words);
+    pick([0, words.length]);
+    press('insertText', 'x');
+    undo([0, left]);
+    assert.deepEqual(picked(), [
+      [0, left],
+      [0, left]
+    ]);
+  }
+});
