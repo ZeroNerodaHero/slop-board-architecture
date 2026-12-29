@@ -819,7 +819,51 @@ const inBox = (first, last, to, moved) => [spotted(0), async (at) => {
   expect(saved.length <= MAX && (moved ?? /^moss lark fern\n\nthe \*\*bold elk\*\* end\n/).test(saved), `saved ${saved.slice(0, 50)}`);
 }];
 
+const intoLink = (before, word, mark, more = async () => {}) => [{ md: `moss ${word} fern`, href: before }, async (at) => {
+  const field = at.page.locator(LINK);
+  const both = `${before}${word}`;
+  const saved = mark ? before : both;
+  const rest = mark ? `moss ${word} fern` : 'moss fern';
+  const boxed = async () => (await boxLetters(at)).replace(/\s+/g, ' ').trim();
+  const check = async () => {
+    await link(at, both, mark, saved);
+    expect((await boxed()) === rest, `the box has ${(await boxed()).length} letters, not ${rest.length}`);
+    expect(md(at, FIRST).replace(/\s+/g, ' ').trim() === rest, `the saved text has ${md(at, FIRST).length} letters`);
+  };
+  await edit(at, FIRST);
+  const spot = await boxSpot(at, word, 1);
+  await pickInBox(at, word, word);
+  const { x, y, width, height } = await field.boundingBox();
+  await mouseDrag(at, spot, { x: x + width - 12, y: y + height / 2 });
+  await check();
+  await more(at, both, boxed, rest);
+  const last = href(at);
+  await enter(at);
+  await edit(at, FIRST);
+  expect((await field.inputValue()) === last, `after a reload the link has ${(await field.inputValue()).length} signs`);
+  expect((await boxed()) === rest, `after a reload the box has ${(await boxed()).length} letters`);
+}];
+
+const linkRest = (total) => 'larkelk'.repeat(200).slice(0, total - SITE.length);
+
 const draggedIn = {
+  'a text dragged into the link that makes it just as long as it may be moves': intoLink(SITE, linkRest(500), ''),
+  'a text dragged into the link that makes it one letter too long stays in the box too': intoLink(SITE, linkRest(501), TOO_LONG),
+  'a text dragged into the link that makes it far too long stays in the box too': intoLink(SITE, linkRest(1200), TOO_LONG),
+  'a text dragged into the link that makes it too long, undone and done again, stays in the box too': intoLink(SITE, linkRest(501), TOO_LONG, async (at, both, boxed, rest) => {
+    await at.page.keyboard.press(`${mod}+z`);
+    await link(at, SITE, '', SITE);
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await link(at, both, TOO_LONG, SITE);
+    expect((await boxed()) === rest, 'the box keeps the words');
+  }),
+  'words dragged into the link that make no address stay in the box too': intoLink('', 'my shop', NO_START),
+  'a text dragged into the link stays in the box when the link is made shorter': intoLink(SITE, linkRest(501), TOO_LONG, async (at, both, boxed, rest) => {
+    await at.page.keyboard.press('ArrowRight');
+    await at.page.keyboard.press('Backspace');
+    await link(at, both.slice(0, -1), '', both.slice(0, -1));
+    expect((await boxed()) === rest, 'the box keeps the words');
+  }),
   'words dragged from the link onto a full text box stay in the link': fromLink('wolves', 0, ''),
   'words dragged from the link onto a nearly full text box stay in the link': fromLink('wolves', 4, 'wolv'),
   'words dragged from the link into a text box with room for them move': fromLink('wolves', 300, 'wolves'),

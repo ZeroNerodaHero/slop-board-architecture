@@ -10,9 +10,9 @@ import {
   RiFileCopyLine,
   RiImageEditLine
 } from '@remixicon/react';
-import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
-import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, linkFault } from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, faultyDrop, heldLink, linkFault } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -123,8 +123,26 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
   );
 }
 
-function LinkInput({ id, value, onChange, label = 'link' }: { id: string; value: string; onChange: (v: string) => void; label?: string }) {
+type LinkPart = Pick<AboutBlock, 'href' | 'held'>;
+
+function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; value: string; held?: string; onChange: (part: LinkPart) => void; label?: string }) {
+  const own = useRef(false);
+  const dropped = useRef<LinkPart | null>(null);
   const fault = linkFault(value);
+  const onDrop = (e: DragEvent<HTMLInputElement>) => {
+    if (own.current) return;
+    const el = e.currentTarget;
+    const spot = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+    const at = spot?.offsetNode === el ? spot.offset : el.value.length;
+    const drop = faultyDrop(el.value, at, e.dataTransfer.getData('text/plain'), held);
+    if (!drop) return;
+    e.preventDefault();
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(at, at);
+    dropped.current = drop;
+    document.execCommand('insertText', false, drop.words);
+    el.setSelectionRange(at, at + drop.words.length);
+  };
   return (
     <div className="relative flex min-w-0 flex-1 items-center">
       <input
@@ -134,7 +152,10 @@ function LinkInput({ id, value, onChange, label = 'link' }: { id: string; value:
         aria-describedby={fault ? `${id}-error` : undefined}
         value={value}
         placeholder="link"
-        onChange={(e) => onChange(e.target.value)}
+        onChange={({ target: { value: href } }) => onChange({ href, held: heldLink(href, dropped.current?.href === href ? dropped.current.held : held) })}
+        onDragStart={() => (own.current = true)}
+        onDragEnd={() => (own.current = false)}
+        onDrop={onDrop}
         className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', fault && 'border-decrease pr-7 focus:border-decrease')}
       />
       {fault && (
@@ -307,7 +328,7 @@ export function BlockSettings({
       <section id="about-block-footer" aria-label="block" className={cn(SECTION, 'mt-auto')}>
         {link && (
           <Row id={id('link-row')} label="link" htmlFor={id('href')}>
-            <LinkInput id={id('href')} value={b.href} onChange={(href) => onPatch({ href })} />
+            <LinkInput id={id('href')} value={b.href} held={b.held} onChange={onPatch} />
           </Row>
         )}
         {size && (
