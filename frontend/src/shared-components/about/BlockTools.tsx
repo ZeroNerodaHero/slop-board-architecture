@@ -12,7 +12,7 @@ import {
 } from '@remixicon/react';
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
-import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, cleanLink, isVideo } from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, linkFault } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -52,6 +52,7 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
+const LINK_FAULT = { start: 'needs http or https', long: `too long: ${LINK_MAX} characters at most` };
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
@@ -123,26 +124,25 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
 }
 
 function LinkInput({ id, value, onChange, label = 'link' }: { id: string; value: string; onChange: (v: string) => void; label?: string }) {
-  const bad = cleanLink(value) === null;
+  const fault = linkFault(value);
   return (
     <div className="relative flex min-w-0 flex-1 items-center">
       <input
         id={id}
         aria-label={label}
-        aria-invalid={bad || undefined}
-        aria-describedby={bad ? `${id}-error` : undefined}
+        aria-invalid={fault ? true : undefined}
+        aria-describedby={fault ? `${id}-error` : undefined}
         value={value}
-        maxLength={500}
         placeholder="link"
         onChange={(e) => onChange(e.target.value)}
-        className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', bad && 'border-decrease pr-7 focus:border-decrease')}
+        className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', fault && 'border-decrease pr-7 focus:border-decrease')}
       />
-      {bad && (
+      {fault && (
         <>
           <span id={`${id}-error`} className="sr-only">
-            needs http or https
+            {LINK_FAULT[fault]}
           </span>
-          <Tooltip content="needs http or https">
+          <Tooltip content={LINK_FAULT[fault]}>
             <span className="absolute right-2 flex text-decrease">
               <RiErrorWarningLine size={15} aria-hidden />
             </span>

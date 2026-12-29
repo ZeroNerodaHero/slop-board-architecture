@@ -1,16 +1,29 @@
 export const MD_MAX = 10_000;
 export const LINK_MAX = 500;
 
-export function httpUrl(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > LINK_MAX) return null;
+function webUrl(address: string): URL | null {
   try {
-    const url = new URL(trimmed);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) return null;
-    return url.href.length <= LINK_MAX ? url.href : null;
+    const url = new URL(address);
+    return (url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password ? null : url;
   } catch {
     return null;
   }
+}
+
+export function httpUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > LINK_MAX) return null;
+  const url = webUrl(trimmed);
+  return url && url.href.length <= LINK_MAX ? url.href : null;
+}
+
+export type UrlFault = 'start' | 'long';
+
+export function urlFault(raw: string): UrlFault | null {
+  const trimmed = raw.trim();
+  const url = webUrl(trimmed);
+  if (!url || url.hostname.includes('%20')) return 'start';
+  return trimmed.length > LINK_MAX || url.href.length > LINK_MAX ? 'long' : null;
 }
 
 export function sitePath(raw: string): string | null {

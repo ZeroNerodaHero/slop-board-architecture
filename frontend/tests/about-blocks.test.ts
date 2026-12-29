@@ -64,6 +64,8 @@ import {
   inkOn,
   cleanLink,
   httpUrl,
+  LINK_MAX,
+  linkFault,
   isBlank,
   kindWord,
   markdownToHtml,
@@ -115,6 +117,48 @@ test('links are http or https only', () => {
   assert.equal(cleanLink(''), '');
   assert.equal(cleanLink('kit.co/wolf'), 'https://kit.co/wolf');
   assert.equal(cleanLink('data:text/html,hi'), null);
+});
+
+const longLink = (n: number, start = 'https://shop.example/item?track=', end = 'THE-END') => start + 'k'.repeat(n - start.length - end.length) + end;
+
+test('a block link that is too long says so and is never cut', () => {
+  const stored = (raw: string) => wireBlock(blankBlock('text', { md: 'hi', href: raw })).href;
+  const good = (raw: string, href = raw) => assert.deepEqual([linkFault(raw), stored(raw)], [null, href], raw.slice(0, 60));
+  const bad = (raw: string, fault: string) => assert.deepEqual([linkFault(raw), cleanLink(raw), stored(raw)], [fault, null, ''], raw.slice(0, 60));
+  for (const n of [LINK_MAX - 1, LINK_MAX]) {
+    good(longLink(n));
+    good(longLink(n, 'https://shop.example/#'));
+    good(longLink(n, 'http://shop.example/a/'));
+    good(`  ${longLink(n)}\n`, longLink(n));
+    good(longLink(n - 8, 'shop.example/item?id='), longLink(n, 'https://shop.example/item?id='));
+  }
+  for (const n of [LINK_MAX + 1, 521, 5000, 200_000]) {
+    bad(longLink(n), 'long');
+    bad(longLink(n, 'https://shop.example/#'), 'long');
+    bad(` ${longLink(n)} `, 'long');
+    bad(longLink(n - 8, 'shop.example/item?id='), 'long');
+    bad(longLink(n, 'ftp://shop.example/'), 'start');
+    bad(longLink(n, 'javascript:alert(1)//'), 'start');
+    bad(longLink(n, 'https://ann:pw@shop.example/'), 'start');
+  }
+});
+
+test('a block link is measured as it is written on the web', () => {
+  const start = 'https://ja.example/';
+  const most = Math.floor((LINK_MAX - start.length) / 9);
+  for (const [sign, web] of [['あ', 9], ['م', 6], ['🐺', 12]] as const) {
+    const fits = Math.floor((LINK_MAX - start.length) / web);
+    assert.deepEqual([linkFault(start + sign.repeat(fits)), linkFault(start + sign.repeat(fits + 1))], [null, 'long'], sign);
+  }
+  assert.equal(cleanLink(start + 'あ'.repeat(most))?.length, start.length + most * 9);
+  assert.equal(linkFault('https://日本語.example/'), null);
+});
+
+test('a block link that cannot be an address keeps its own words', () => {
+  for (const raw of ['', '   ', 'kit.co/wolf', 'http://kit.co']) assert.equal(linkFault(raw), null, raw);
+  for (const raw of ['ftp://x.example', 'javascript:alert(1)', 'https://', 'my shop.example', 'https://my%20shop.example/', 'https://ann@x.example']) assert.deepEqual([linkFault(raw), cleanLink(raw)], ['start', null], raw);
+  assert.equal(httpUrl(longLink(LINK_MAX)), longLink(LINK_MAX));
+  assert.equal(httpUrl(longLink(LINK_MAX + 1)), null);
 });
 
 test('wire blocks drop html and bad links', () => {
