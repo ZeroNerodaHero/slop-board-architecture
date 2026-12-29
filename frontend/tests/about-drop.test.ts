@@ -73,13 +73,13 @@ test('a word moved inside a full box that still fits moves', () => {
   assert.deepEqual(told, []);
 });
 
-test('a word dragged out of the box into another field leaves the box', () => {
+test('a word dragged out of the box into another field leaves the box', async () => {
   open('moss elk fern');
   pick([0, 5], [0, 8]);
   happen('dragstart');
   takeOut('deleteByDrag', [0, 5], [0, 8]);
   assert.equal(text(), 'moss elk fern');
-  happen('dragend');
+  await new Promise((done) => setTimeout(done, 5));
   assert.match(text(), /^moss +fern$/);
 });
 

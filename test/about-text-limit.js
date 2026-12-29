@@ -819,15 +819,38 @@ const draggedIn = {
   'a word dragged into a heading of a full text box stays when it would get too long': inBox('lark', 'lark', 'head'),
   'lines dragged inside a full text box stay when they would get too long': inBox('lark', 'elk', 'head'),
   'a plain word dragged inside a full text box moves': inBox('lark', 'lark', 'end', /^moss fern\n+the \**bold elk\** e\w*lark\w*d\n/),
-  'a word dragged from the text box into the link is saved in both': [{ md: spotted(0), href: SITE }, async (at) => {
-    await edit(at, FIRST);
-    const spot = await boxSpot(at, 'lark', 1);
-    await pickInBox(at, 'lark', 'lark');
-    const { x, y, width, height } = await at.page.locator(LINK).boundingBox();
-    await mouseDrag(at, spot, { x: x + width - 12, y: y + height / 2 });
-    await until(() => href(at) === `${SITE}lark`, `the link is saved, not ${href(at)}`);
-    await until(() => md(at, FIRST).startsWith('moss fern\n'), `the box is saved, not ${md(at, FIRST).slice(0, 20)}`);
-  }]
+  ...Object.fromEntries([['a word', 'lark', 'moss fern\n'], ['all of a bold text', 'bold elk', 'moss lark fern\n\nthe end\n']].map(([what, word, left]) => [
+    `${what} dragged from the text box into the link is saved in both`,
+    [{ md: spotted(0), href: SITE }, async (at) => {
+      await edit(at, FIRST);
+      const spot = await boxSpot(at, word, 1);
+      await pickInBox(at, word, word);
+      const { x, y, width, height } = await at.page.locator(LINK).boundingBox();
+      await mouseDrag(at, spot, { x: x + width - 12, y: y + height / 2 });
+      await until(() => decodeURI(href(at)) === `${SITE}${word}`, `the link is saved, not ${href(at)}`);
+      await until(() => md(at, FIRST).replace(/ +/g, ' ').startsWith(left), `the box is saved, not ${md(at, FIRST).slice(0, 40)}`);
+    }]
+  ])),
+  ...Object.fromEntries([['a full', 0, ''], ['a roomy', 300, 'wolves']].map(([how, free, arrives]) => [
+    `a word dragged from another text field onto ${how} text box is in one of the two`,
+    [spotted(free), async (at) => {
+      await edit(at, FIRST);
+      const from = await at.page.evaluate(() => {
+        const field = Object.assign(document.createElement('div'), { id: 'other-field', contentEditable: 'true', textContent: 'wolves' });
+        field.style.cssText = 'position: fixed; left: 8px; top: 8px; width: 160px; z-index: 2147483647; background: black; color: white';
+        document.querySelector('#about-block-modal').append(field);
+        field.focus();
+        getSelection().selectAllChildren(field);
+        const { left, top, height } = field.getBoundingClientRect();
+        return { x: left + 12, y: top + height / 2 };
+      });
+      await mouseDrag(at, from, await boxSpot(at, 'fern', 2));
+      const left = await at.page.locator('#other-field').textContent();
+      expect(left === (arrives ? '' : 'wolves'), `the other field has ${JSON.stringify(left)}`);
+      const now = await boxLetters(at);
+      expect(now.startsWith(`moss lark fe${arrives}rn\n`), `the box has ${now.slice(0, 30)}`);
+    }]
+  ]))
 };
 
 const signs = Object.fromEntries(
