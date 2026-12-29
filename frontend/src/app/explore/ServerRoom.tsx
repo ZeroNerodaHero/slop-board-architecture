@@ -103,7 +103,6 @@ import {
 import { type ChannelRename, channelAfter } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
-import { groupPageUp, nameGroup, refusalsAtom, tellRefusal } from '@/infra/late-refusals';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
 import { SECTION_SNAP, TOP_VIEW } from '@/infra/page-snap';
 import { RENAMED } from '@/infra/page-turns';
@@ -115,8 +114,20 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { lineInSight, noticeClosed, noticeOf, NOTHING_TOLD, type Refusal, withError, withUnsaved } from '@/infra/refusal-told';
-import { namesOf, type Tell, type Unsaved, unsavedText, withMore } from '@/infra/unsaved';
+import {
+  groupPageUp,
+  leftRefusalsAtom,
+  lineInSight,
+  nameGroup,
+  noticeClosed,
+  noticeOf,
+  NOTHING_TOLD,
+  type Refusal,
+  tellAfterLeaving,
+  withError,
+  withUnsaved
+} from '@/infra/refusal-told';
+import { namesOf, type Tell, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -679,9 +690,9 @@ export function ServerPage({ server }: { server: string }) {
     if (store.get(accountAtom) === account) setActionError(text);
   };
   const tellUnsaved = (next: Unsaved) => {
-    if (store.get(accountAtom) === account) tellRefusal(server, next);
+    if (store.get(accountAtom) === account) tellAfterLeaving(server, next);
   };
-  const refusal = useAtomValue(refusalsAtom).find((one) => one.group === server && one.title === null);
+  const refusal = useAtomValue(leftRefusalsAtom).find((one) => one.group === server && one.title === null);
   const iconUp = useUpload();
   const bannerUp = useUpload();
   const clearIcon = iconUp.clear;

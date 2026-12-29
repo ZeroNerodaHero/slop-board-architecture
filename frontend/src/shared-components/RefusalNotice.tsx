@@ -1,12 +1,12 @@
 import { useAtomValue } from 'jotai';
 
-import { closeRefusal, type Refusal, refusalsAtom } from '@/infra/late-refusals';
+import { closeLeft, type LeftRefusal, leftRefusalsAtom } from '@/infra/refusal-told';
 import { namesOf, unsavedText } from '@/infra/unsaved';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 
 const stays = () => undefined;
 
-export function RefusalNotice({ refusal: { group, title, unsaved } }: { refusal: Refusal }) {
+export function RefusalNotice({ refusal: { group, title, unsaved } }: { refusal: LeftRefusal }) {
   return (
     <TextNotice
       id="group-action-error"
@@ -14,12 +14,12 @@ export function RefusalNotice({ refusal: { group, title, unsaved } }: { refusal:
       text={unsavedText(unsaved)}
       what={namesOf(unsaved.whats)}
       onGone={stays}
-      onClose={() => closeRefusal(group)}
+      onClose={() => closeLeft(group)}
     />
   );
 }
 
 export function RefusalsAway() {
-  const away = useAtomValue(refusalsAtom).find((one) => one.title !== null);
+  const away = useAtomValue(leftRefusalsAtom).find((one) => one.title !== null);
   return away ? <RefusalNotice key={away.group} refusal={away} /> : null;
 }
