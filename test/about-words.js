@@ -3146,6 +3146,44 @@ for (const [keys, box, want] of [
           expect(!/ {2}|&nbsp;|\u00a0/.test(page), `the page has ${page}`);
         }
       ]);
+const RED_GREEN = '**red** **green** blue';
+const ONE_TWO = 'one two three';
+const BOLD_LINE = 'one\n\n**two** three';
+const NO_FLAT_LINE = (page) => page.locator(INK).evaluate((el) => [...el.children].every((line) => line.getBoundingClientRect().height > 5));
+const overTwo = ['Enter', ...Array(3).fill('Shift+ArrowRight'), 'k'];
+const overEmpty = ['Enter', 'Enter', 'ArrowRight', BREAK_BACK, BREAK_BACK, 'ControlOrMeta+b', 'Enter'];
+for (const [md, at, keys, box, want] of [
+  [RED_GREEN, 'red', ['Enter', 'x', 'ArrowLeft', 'Backspace'], 'redx green blue', '**redqx green** blue'],
+  [RED_GREEN, 'red', ['Enter', 'Enter', 'x', 'ArrowLeft', 'Backspace', 'Backspace'], 'redx green blue', '**redqx green** blue'],
+  [RED_GREEN, 'red', ['Enter', 'Enter', 'Enter', 'x', 'ArrowLeft', 'Backspace', 'Backspace', 'Backspace'], 'redx green blue', '**redqx green** blue'],
+  [RED_GREEN, 'red', ['Enter', 'x', 'ArrowLeft', 'ArrowLeft', 'Delete'], 'redx green blue', '**redqx green** blue'],
+  [RED_GREEN, 'red', ['Enter', 'x', 'ArrowLeft', ...PICK_BACK], 'redx green blue', '**redqx green** blue'],
+  [ONE_TWO, 'one', ['Enter', 'Delete', 'Backspace'], 'onetwo three', 'oneqtwo three'],
+  [ONE_TWO, 'one', [...overTwo, 'ArrowLeft', 'Backspace'], 'oneko three', 'oneqko three'],
+  [ONE_TWO, 'one', [...overTwo, 'e', 'ArrowLeft', 'Enter', 'ArrowLeft', 'ArrowLeft', ...PICK_BACK], 'onek|eo three', 'oneqk\n\neo three'],
+  [BOLD_LINE, 'one', overEmpty, 'one||two three', null],
+  [BOLD_LINE, 'one', [...overEmpty, 'Backspace'], 'one|two three', null],
+  [BOLD_LINE, 'one', [...overEmpty, 'Backspace', 'Backspace'], 'onetwo three', 'oneq**two** three']
+])
+  for (const phone of [false, true])
+    CASES.push([
+      `${phone ? 'phone' : 'desktop'}: ${keys.join(', ')} behind ${at} leave every space and line as the person made them in ${JSON.stringify(md)}`,
+      async (browser, user) => {
+        const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+          await caret(at);
+          await presses(page, ...keys);
+          const now = await GAP_ROWS(page);
+          expect(now === box, `the box shows ${JSON.stringify(now)}`);
+          expect(await NO_FLAT_LINE(page), 'a line has no height');
+          if (want === null) return md;
+          await page.keyboard.type('q');
+          return want;
+        });
+        const shown = typedIn(page.replace(/<\/p><p>/g, '|'));
+        const words = box.replace('||', '|');
+        expect(shown === words || shown.replace('q', '') === words, `the page has ${page}`);
+      }
+    ]);
 CASES.push([
   'enter, two lines pasted over the picked break keep the space behind them',
   async (browser, user) => {

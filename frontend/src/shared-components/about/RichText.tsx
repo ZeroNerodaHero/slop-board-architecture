@@ -398,7 +398,9 @@ function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], 
   if (html === null || liftsLine(picked)) return false;
   const fresh = spaced && first.nextElementSibling === last && splits.some((s) => sameWords(s, first.innerHTML, last.innerHTML));
   const second = fresh ? spotOf(root, last, 0) : null;
+  const space = wordsOf(picked.before) ? null : keptSpace(root, spot, lost);
   writeLine(root, picks, at, first, last, html, lineSpot(picked.after));
+  if (space) moveSpace(root, space, lost);
   const pick = picks.at(-1);
   if (pick && second) Object.assign(pick, { from: second, to: second });
   return true;
@@ -421,6 +423,11 @@ const lineHtml = (line: HTMLElement, ...words: string[]) => {
   return list ? `<${list}>${lines}</${list}>` : lines;
 };
 
+function keptLine(part: HTMLElement): string {
+  if (!/[^ \n]/.test(part.textContent ?? '') && !part.querySelector('br')) ([...part.querySelectorAll('*')].at(-1) ?? part).append(document.createElement('br'));
+  return part.innerHTML;
+}
+
 function keepBreak(root: HTMLElement, picks: Pick[], spot: Over): boolean {
   const over = breakOver(root, spot);
   const at = spotIn(root);
@@ -432,11 +439,12 @@ function keepBreak(root: HTMLElement, picks: Pick[], spot: Over): boolean {
     writeOver(root, picks, at, spot, html, () => placeCaret(linesOf(root)[next] ?? root, 0));
     return true;
   };
-  if (first !== last && first.tagName === last.tagName && first.nextElementSibling === last) return write(last, 0, after.innerHTML);
+  const below = first.nextElementSibling;
+  if (first !== last && below?.tagName === last.tagName && first.tagName === last.tagName && (below === last || first.matches(KINDS))) return write(below, 0, after.innerHTML);
   if (first.matches(KINDS)) return write(spot.startContainer, spot.startOffset, lineHtml(first, after.innerHTML));
   if (rest && !wordsOf(rest)) return false;
   end.setEnd(last, last.childNodes.length);
-  return write(first, 0, lineHtml(first, before.innerHTML || '<br>', after.innerHTML) + (rest ? lineHtml(last, rest.innerHTML) : ''));
+  return write(first, 0, lineHtml(first, keptLine(before), after.innerHTML) + (rest ? lineHtml(last, rest.innerHTML) : ''));
 }
 
 type Held = { line: number; left: number; picked: Picked; gap: ReturnType<typeof gapOf> };
