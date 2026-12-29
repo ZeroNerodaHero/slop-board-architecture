@@ -1461,9 +1461,10 @@ const ownServer = async (at) => {
     });
     return json(route, one.store());
   });
-  await tab.route('**/api/users/ann/about-blocks', (route) =>
-    route.request().method() === 'GET' ? json(route, { ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: server.kept.avatar, socials: socials() }) : route.fallback()
-  );
+  const about = () => ({ ...api.live, pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: server.kept.avatar, socials: socials() });
+  await tab.route('**/api/users/ann/about-blocks', (route) => (route.request().method() === 'GET' ? json(route, about()) : route.fallback()));
+  await tab.route('**/api/users/ann/about-blocks/draft', (route) => json(route, { ...about(), cut: false, changed: false, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id }));
+  await tab.route('**/api/users/ann/avatar?v=*', (route) => route.fulfill({ contentType: 'image/png', body: DOT }));
   await tab.route('**/api/users/ann/avatar/use', (route) => json(route, { avatar: server.kept.avatar, custom_avatar: server.kept.avatar }));
   await at.reload();
   await tab.locator('#about-edit:not([disabled])').waitFor();
