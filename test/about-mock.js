@@ -23,6 +23,7 @@ const block = (n, md) => ({
 const page = (...words) => ({ cols: 16, blocks: words.map((md, n) => block(n + 1, md)) });
 const wordsOf = (doc) => doc && doc.blocks.map((b) => b.md).join('|');
 const CUT_OFF = /(due to access control checks|Importing a module script failed)\.$/;
+const NO_LINKS = { layout: 'row', size: 'medium', links: [] };
 const PAL = { name: 'pal', bio: '', verified: true, oauth_verified: false, avatar: null, presence: 'online' };
 const PAL_LINE = { id: 1, from: 'pal', to: NAME, text: 'hello', at: Date.UTC(2026, 11, 7, 9), images: [], reply: null };
 const FRIENDS = {
@@ -54,7 +55,7 @@ async function open(browser, engine, phone, shot, { friends = false, read = fals
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     const down = () => json({ error: 'down for a moment' }, 503);
     const drawn = (doc) => ({ ...doc, blocks: doc.blocks.map((b) => (read ? b : { ...b, html: `<p>${b.md}</p>` })) });
-    const whole = (doc) => ({ pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: { layout: 'row', size: 'medium', links: [] }, ...drawn(doc) });
+    const whole = (doc) => ({ pcols: 3, followers: 3, joined: '2026-10-01T00:00:00Z', avatar: null, socials: NO_LINKS, ...drawn(doc) });
     const own = () => ({ ...whole(api.draft || api.live), cut: false, changed: api.draft !== null, version: api.version, age: Date.now() - api.at, now: Date.now(), owner: api.who.id });
     if (friends && FRIENDS[p]) return json(FRIENDS[p]);
     if (p === '/api/me') return json({ ...api.who, renamed_at: null, has_password: true, held: [], oauth_verified: true });
@@ -62,7 +63,7 @@ async function open(browser, engine, phone, shot, { friends = false, read = fals
       api.bio = req.postDataJSON().bio;
       return json({ name: NAME, bio: api.bio });
     }
-    if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: api.bio ?? '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true });
+    if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: api.bio ?? '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true, socials: NO_LINKS });
     if (p.endsWith('/presets')) return json({ slots: [null, null, null] });
     const what = p.endsWith('/publish') ? 'publish' : method === 'PUT' && p.endsWith('/about-blocks') ? 'save' : null;
     if (what) {
