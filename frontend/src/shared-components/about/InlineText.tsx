@@ -9,6 +9,7 @@ import { cn } from '@/utils/cn';
 import { COUNTED, FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn, spotUnder } from './text-room';
+import { useUndoElsewhere } from './undo-elsewhere.ts';
 
 type Ends = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
 
@@ -175,6 +176,7 @@ export function InlineText({
     el.addEventListener('beforeinput', guard);
     return () => el.removeEventListener('beforeinput', guard);
   });
+  useUndoElsewhere(ref, editable, (el) => !settling.current && !composing.current && wordsOf(el) !== value);
   useEffect(() => {
     if (!full.what) return;
     const leave = (e: Event) => {

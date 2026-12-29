@@ -277,6 +277,9 @@ class FakeElement extends FakeNode {
     return this.querySelectorAll(what)[0] ?? null;
   }
   focus() {}
+  dispatchEvent({ type, inputType }: FakeInputEvent) {
+    return fire(type, { inputType, data: null });
+  }
   addEventListener(type: string, run: Heard['run'], how?: boolean | { capture?: boolean }) {
     this.heard.push({ type, run, capture: typeof how === 'object' ? Boolean(how.capture) : Boolean(how) });
   }
@@ -517,6 +520,19 @@ const page = Object.assign(new FakeElement('#document'), {
 const pixelsOf = (el: FakeElement | null): number =>
   el ? parseFloat(el.style.fontSize) || pixelsOf(el.parentElement) * (el.dataset.size === 'lg' ? 1.25 : 1) : 14;
 
+class FakeInputEvent {
+  type: string;
+  inputType: string;
+  isTrusted: boolean;
+  target: FakeElement | null;
+  constructor(type: string, { inputType }: { inputType: string }, target: FakeElement | null = null) {
+    this.type = type;
+    this.inputType = inputType;
+    this.target = target;
+    this.isTrusted = target !== null;
+  }
+}
+
 const pastes: string[] = [];
 const frames: (() => void)[] = [];
 Object.assign(globalThis, {
@@ -527,6 +543,8 @@ Object.assign(globalThis, {
   Element: FakeElement,
   HTMLElement: FakeElement,
   HTMLIFrameElement: class {},
+  HTMLInputElement: class {},
+  InputEvent: FakeInputEvent,
   NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
   CompositionEvent: class {},
   TextEvent: class {},
@@ -720,7 +738,7 @@ function putSplit(words: string) {
   }
 }
 
-export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false, shows: false, tells: false };
+export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false, shows: false, tells: false, elsewhere: false };
 let held: (() => void)[] | null = null;
 
 function breakInside() {
@@ -749,7 +767,14 @@ function step(back: boolean) {
   else selection.collapse(one.path.slice(0, -1).reduce<FakeNode>((node, i) => node.childNodes[i]!, page.body), one.path.at(-1)!);
   const { from, to } = selection.range!;
   selection.setBaseAndExtent(from[0], from[1] + engine.past[0]!, to[0], to[1] + engine.past[1]!);
-  input(back ? 'historyUndo' : 'historyRedo');
+  const inputType = back ? 'historyUndo' : 'historyRedo';
+  if (engine.elsewhere) elsewhere(inputType);
+  else input(inputType);
+}
+
+export function elsewhere(inputType: string) {
+  const link = new FakeElement('input');
+  for (const one of page.heard) if (one.type === 'input') one.run(new FakeInputEvent('input', { inputType }, link));
 }
 
 function command(name: string, value: string) {
