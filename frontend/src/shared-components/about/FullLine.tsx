@@ -1,9 +1,11 @@
-import { type CSSProperties, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { BOX_FULL, END_LEFT_OUT } from '@/infra/about-finish';
 import type { Full } from '@/infra/title-edit';
 import { cn } from '@/utils/cn';
+
+export const COUNTED = 'text-[11px] font-normal tabular-nums';
 
 type Told = { what: Full | null; nth: number };
 
@@ -35,9 +37,9 @@ function FullNote({ what, lines }: { what: Full; lines: number }) {
   );
 }
 
-export function FullLine({ id, full, lines, className, style }: { id: string; full: Told; lines: number; className: string; style?: CSSProperties }) {
+export function FullLine({ id, full, lines, className }: { id: string; full: Told; lines: number; className: string }) {
   return (
-    <span id={id} role="status" style={style} className={cn('font-code text-[0.6875rem] text-decrease', className)}>
+    <span id={id} role="status" className={cn(COUNTED, '!text-decrease relative min-w-0 flex-1 text-right normal-case tracking-normal', className)}>
       {full.what && <FullNote key={full.nth} what={full.what} lines={lines} />}
     </span>
   );

@@ -28,7 +28,7 @@ export function fitAdded(was: string, now: string, at: readonly [number, number]
   return { from, to, cut: cap(now.slice(from, to), max - countPoints(now.slice(0, from)) - countPoints(now.slice(to))) };
 }
 
-export type Full = 'words' | 'look';
+export type Full = 'words' | 'typed' | 'look';
 
 export const leavesOut = (words: string, cut: string) => words !== cut && (!cut || words.slice(cut.length).trim() !== '');
 

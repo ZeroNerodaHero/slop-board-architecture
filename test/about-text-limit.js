@@ -211,7 +211,7 @@ const needs = ({ page }) =>
   }, CUT);
 
 const narrow = async (at, lines) => {
-  await at.page.locator(notice).evaluate((e, text) => document.fonts.load(getComputedStyle(e).font, text).then(() => undefined), CUT);
+  await at.page.locator(notice).evaluate((e, text) => document.fonts.load(`${getComputedStyle(e).fontSize} ${getComputedStyle(e).fontFamily}`, text).then(() => undefined), CUT);
   let width = 325;
   let now = 0;
   while (now < lines && width > 200) {
@@ -246,12 +246,14 @@ const says = async (at, text, times = 1) => {
       heard: line.getAttribute('role') === 'status' && !line.closest('[aria-hidden]') && line.closest('[role=dialog][aria-modal=true]') !== null,
       shows: !line.textContent || (inside && r.top >= 0 && line.contains(top) && line.scrollWidth <= line.clientWidth + 1),
       typing: document.activeElement === document.querySelector(id),
+      look: ((s) => [s.fontSize, s.fontWeight, s.fontFamily === getComputedStyle(document.body).fontFamily].join())(getComputedStyle(line)),
       said: window.said
     };
   }, [notice, box(FIRST)]);
   expect(seen.heard, 'a screen reader does not hear the notice');
   expect(seen.shows, 'the notice is not in sight');
   expect(seen.typing, 'the box lost the focus');
+  expect(seen.look === '11px,400,true', `the notice is drawn in ${seen.look}`);
   expect(seen.said.length === times, `it was said ${seen.said.length} times, not ${times}`);
 };
 
@@ -546,22 +548,28 @@ const fieldSays = async (at, field, text, times) => {
   await wait(150);
   const seen = await at.page.evaluate(([what, line, box]) => {
     const [el, note, model] = [what, line, box].map((one) => document.querySelector(one));
-    const [words, r, face] = [el, note, document.querySelector('#about-modal-face')].map((one) => one.getBoundingClientRect());
-    const [look, other] = [getComputedStyle(note), getComputedStyle(model)];
-    const flat = note.offsetHeight ? r.height / note.offsetHeight : 1;
+    const count = note.nextElementSibling;
+    const [r, next, field, face] = [note, count ?? note, el.parentElement, document.querySelector('#about-modal-face')].map((one) => one.getBoundingClientRect());
+    const shown = [...note.children].find((one) => getComputedStyle(one).opacity === '1');
+    const range = document.createRange();
+    if (shown) range.selectNodeContents(shown);
+    const text = range.getBoundingClientRect();
+    const scale = field.width / el.parentElement.offsetWidth;
+    const [look, other, model_] = [note, count ?? note, model].map((one) => getComputedStyle(one));
+    const letters = ['fontSize', 'fontFamily', 'fontWeight', 'fontVariantNumeric'];
     return {
       heard: note.getAttribute('role') === 'status' && !note.closest('[aria-hidden]'),
-      left: getComputedStyle(note).textAlign === 'left' && Math.abs(r.left - el.parentElement.getBoundingClientRect().left) < 0.6,
-      under: !note.textContent || (r.top >= words.bottom - 3 && r.bottom <= face.bottom + 0.5 && note.scrollWidth <= note.clientWidth + 1),
-      same: look.color === other.color && Math.abs(parseFloat(look.fontSize) * flat - parseFloat(other.fontSize)) < 0.6,
+      place: !note.textContent || (/^\d+\/\d+$/.test(count.textContent) && next.left - text.right > 2 * scale && next.left - text.right < 9 * scale && Math.abs(r.bottom - next.bottom) < 0.6 && Math.abs(r.height - next.height) < 0.6),
+      inside: !note.textContent || (text.left >= field.left - 0.6 && r.bottom <= face.bottom + 0.5 && note.scrollWidth <= note.clientWidth + 1),
+      same: look.color === model_.color && letters.every((one) => look[one] === other[one]),
       header: model.textContent,
       typing: document.activeElement === el,
       said: window.said
     };
   }, [ink(field), lineOf(field), notice]);
   expect(seen.heard, 'a screen reader does not hear the line');
-  expect(seen.left && seen.under, `the line is not under the ${field}: ${JSON.stringify(seen)}`);
-  expect(!text || seen.same, 'the line does not look like the one of the text box');
+  expect(seen.place && seen.inside, `the line of the ${field} is not just left of the count: ${JSON.stringify(seen)}`);
+  expect(!text || seen.same, 'the line does not look like the count, in the red of the text box');
   expect(seen.header === '', 'the header says it too');
   expect(seen.typing, `the ${field} lost the focus`);
   expect(seen.said.length === times, `it was said ${seen.said.length} times, not ${times}`);
@@ -582,6 +590,7 @@ const full = (field) => {
       await at.page.keyboard.type('!');
       await fieldSays(at, field, '', 0);
       const before = await around(at, field);
+      expect(JSON.parse(before).length > 12, 'nothing was measured');
       await at.page.keyboard.type('?');
       await fieldSays(at, field, FULL, 1);
       expect((await around(at, field)) === before, 'something moved when the line came');
@@ -1018,12 +1027,12 @@ const tests = {
     const before = await places(at);
     await at.page.keyboard.type('ijklm');
     await at.page.keyboard.press('Enter');
-    await says(at, CUT);
+    await says(at, FULL);
     expect((await places(at)) === before, 'something moved when the notice came');
     await at.page.keyboard.press('Backspace');
     await says(at, '');
     await at.page.keyboard.type('xyz');
-    await says(at, CUT, 2);
+    await says(at, FULL, 2);
     await saves(at, `${words(MAX - 2)}gx`);
   }],
   ...Object.fromEntries([['Enter', 'an enter'], ['Space', 'a space']].map(([key, name]) => [
@@ -1037,7 +1046,7 @@ const tests = {
       await at.page.keyboard.press(key);
       await at.page.keyboard.press(key);
       await wait(300);
-      await says(at, CUT);
+      await says(at, FULL);
       expect((await letters(at)) === full && (await lines()) === rows, `${name} went in`);
       await at.page.keyboard.press('Backspace');
       await says(at, '');
@@ -1048,7 +1057,7 @@ const tests = {
     await edit(at, FIRST);
     await listen(at);
     await at.page.keyboard.type('\\*');
-    await says(at, CUT);
+    await says(at, FULL);
   }],
   'notice: bold that does not fit is told': [words(MAX - 3), async (at) => {
     await edit(at, FIRST, 5, 9);

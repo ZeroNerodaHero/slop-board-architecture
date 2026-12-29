@@ -89,10 +89,10 @@ test('a letter that finds no room and then a deletion are both told', () => {
   open(over);
   pick([0, 3]);
   press('insertText', 'b');
-  assert.deepEqual(told, ['words']);
+  assert.deepEqual(told, ['typed']);
   cut(0, 1);
   assert.equal(text(), over);
-  assert.deepEqual(told, ['words', 'look']);
+  assert.deepEqual(told, ['typed', 'look']);
 });
 
 test('a box whose letters the server still takes is saved after a deletion', () => {
