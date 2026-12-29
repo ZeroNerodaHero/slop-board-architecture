@@ -44,7 +44,7 @@ async function open(browser, phone, md) {
     if (p === '/api/users/billy') return json({ name: 'billy', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (p === '/api/users/billy/about-blocks' && req.method() === 'PUT') {
       const { blocks, cols, pcols } = req.postDataJSON();
-      if (blocks.some((b) => !b.md.isWellFormed())) {
+      if (blocks.some((b) => ![b.title, b.sub, b.md, b.href].every((text) => text.isWellFormed()))) {
         api.refused += 1;
         return json({ error: 'bad json body' }, 400);
       }
@@ -720,7 +720,7 @@ const SITE = 'https://fern.example/';
 const FEW = 'moss lark fern\n\nthe **bold elk** end\n\n### big head\n\n';
 const spotted = (free, few = FEW) => `${few}${words(MAX - few.length - free)}`;
 
-const boxSpot = ({ page }, word, letter) =>
+const boxSpot = ({ page }, word, letter, place = box(FIRST)) =>
   page.evaluate(([what, text, at]) => {
     const walk = document.createTreeWalker(document.querySelector(what), NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
@@ -733,7 +733,7 @@ const boxSpot = ({ page }, word, letter) =>
       return { x: left + 1, y: top + height / 2 };
     }
     throw new Error(`no ${text}`);
-  }, [box(FIRST), word, letter]);
+  }, [place, word, letter]);
 
 const pickInLink = ({ page }, from) =>
   page.locator(LINK).evaluate((el, start) => {
@@ -745,7 +745,7 @@ const pickInLink = ({ page }, from) =>
     return { x: left + parseFloat(paddingLeft) + pen.measureText(el.value.slice(0, start)).width - el.scrollLeft + 10, y: top + height / 2 };
   }, from);
 
-const pickInBox = ({ page }, first, last) =>
+const pickInBox = ({ page }, first, last, place = box(FIRST)) =>
   page.evaluate(([what, from, to]) => {
     const root = document.querySelector(what);
     const spot = (text) => {
@@ -757,7 +757,7 @@ const pickInBox = ({ page }, first, last) =>
     const [end, stop] = spot(to);
     root.focus();
     getSelection().setBaseAndExtent(node, at, end, stop + to.length);
-  }, [box(FIRST), first, last]);
+  }, [place, first, last]);
 
 const pickedWords = ({ page }) => page.evaluate(() => getSelection().toString().replace(/\s+/g, ' '));
 
@@ -936,7 +936,37 @@ const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark 
   expect((await seen()) === back, `a reload shows ${await seen()}, not ${back}`);
 }];
 
+const besideSign = (field, sign) => {
+  const was = `ab d${sign}efg hij`;
+  return [field === 'md' ? { md: was } : { ...headed('sub', 60), [field]: was }, async (at) => {
+    const { page } = at;
+    const place = FIELDS[field];
+    const enterBlock = () => (field === 'md' ? edit(at, FIRST) : enterField(at, field, 0));
+    const seen = () => page.locator(place).evaluate((el) => el.textContent.replace(/\u00a0/g, ' '));
+    const saved = () => at.api.draft.blocks.find((b) => b.id === FIRST)[field];
+    await enterBlock();
+    const from = await boxSpot(at, 'b', 0, place);
+    await pickInBox(at, 'b', 'b', place);
+    await mouseDrag(at, from, await boxSpot(at, 'efg', 0, place));
+    expect((await seen()) !== was, 'the letter moved');
+    await page.keyboard.press(`${mod}+z`);
+    await until(async () => (await seen()) === was, 'the undo puts the letter back');
+    await wait(300);
+    await page.keyboard.type('Q');
+    const now = await seen();
+    expect([`ab d${sign}Qefg hij`, `aQ d${sign}efg hij`].includes(now), `the text is ${JSON.stringify(now)}`);
+    await until(() => saved() === now, `the text is saved, not ${JSON.stringify(saved())}`);
+    expect(at.api.refused === 0, `${at.api.refused} saves were refused`);
+    await enter(at);
+    await enterBlock();
+    expect((await seen()) === now, `a reload shows ${JSON.stringify(await seen())}`);
+  }];
+};
+
 const draggedIn = {
+  ...Object.fromEntries(Object.entries({ fox: '\u{1F98A}', flag: FLAG, family: FAMILY, 'dark thumb': '\u{1F44D}\u{1F3FF}' }).flatMap(([name, sign]) =>
+    ['md', 'title', 'sub'].map((field) => [`a letter dragged behind a ${name} in the ${field} and undone leaves the ${name} whole for the next letter`, besideSign(field, sign)])
+  )),
   'a word picked with a double click and dragged into the site name of the link moves whole': betweenLetters(SITE, 'lark', 10, { twice: true }),
   'a word picked with a double click and dragged into the link that makes it just as long as it may be moves': betweenLetters(`${SITE}wolves`, linkRest(494), -1, { twice: true }),
   'a word picked with a double click and dragged into the scheme of the link stays in the box too': betweenLetters(SITE, 'lark', 4, { twice: true, mark: NO_START }),

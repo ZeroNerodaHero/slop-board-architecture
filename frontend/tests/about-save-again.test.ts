@@ -95,6 +95,7 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
   if (waiting) await new Promise<void>((go) => waiting.push(go));
   if (what && what !== 'answer lost') return failed(what, init.signal);
   if (url !== `/api/users/${cookie.name}/about-blocks`) return says({ error: 'not yours' }, 403);
+  if (body.blocks.some(({ title, sub, md, href }) => ![title, sub, md, href].every((words) => words.isWellFormed()))) return says({ error: 'bad json body' }, 400);
   if (body.over && !body.over.includes(version) && body.stamp !== version) return says({ error: 'the draft changed since', code: 'draft_moved', version, age: Date.now() - writtenAt }, 409);
   save.landed = true;
   draft = { cols: body.cols, blocks: body.blocks };
@@ -451,6 +452,36 @@ test('an edit put back from the device whose save failed before the editor showe
   failure = null;
   await pass(5_000);
   assert.deepEqual([idsOf(draft), e.desk.unsaved], [['a', 'b'], false]);
+});
+
+const HALF = 'ab d\ud83eQ\udd8aefg';
+const wordsOf = (d: Doc | null) => d?.blocks.map(({ title, sub, md }) => [title, sub, md]) ?? null;
+
+test('half an emoji in a block is left out of the save and holds up no other words', async () => {
+  const e = await (await openTab()).edit();
+  const { blocks } = doc('a', 'b', 'c');
+  Object.assign(blocks[0]!, { md: HALF });
+  Object.assign(blocks[1]!, { title: HALF, sub: '\ud83e', md: '👨‍👩‍👧 🇫🇷 👍🏿' });
+  e.desk.remember(true);
+  e.desk.edit(blocks, 16, true);
+  await pass(5_000);
+  assert.deepEqual(wordsOf(draft), [['', '', 'ab dQefg'], ['ab dQefg', '', '👨‍👩‍👧 🇫🇷 👍🏿'], ['', '', 'c']]);
+  assert.deepEqual([e.desk.unsaved, saves.length, kept()], [false, 1, []]);
+});
+
+test('an edit kept on the device with half an emoji, which no server took, is saved again', async () => {
+  const first = await (await openTab()).edit();
+  failure = 'cut';
+  await first.type('a', 'later');
+  first.close();
+  await pass(3_000);
+  const [key] = kept();
+  disk.set(key!, disk.get(key!)!.replace('"md":"a"', `"md":${JSON.stringify(HALF)}`));
+  assert.ok(disk.get(key!)!.includes('\\ud83eQ'));
+  failure = null;
+  const e = await (await openTab()).edit();
+  await pass(5_000);
+  assert.deepEqual([wordsOf(draft), e.desk.unsaved], [[['', '', 'ab dQefg'], ['', '', 'later']], false]);
 });
 
 test('an edit that cannot be told from a newer draft waits for a press, also when the connection comes back', async () => {
