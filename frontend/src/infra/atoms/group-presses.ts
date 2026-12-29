@@ -1,4 +1,4 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
@@ -251,8 +251,12 @@ export const presses = {
       send: () => api.kickMember(server, name),
       look: () => shown(server, isMember(server, name).then((stays) => kept(!stays)))
     }),
-  ban: (server: string, name: string, reason: string) =>
-    press<object | null>({ at: [server, 'ban', name], wants: ['ban', reason], doing: 'banned', send: () => api.banMember(server, name, reason), look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason))) }),
+  ban: async (server: string, name: string, reason: string, turn?: SaveTurn): Promise<object | null> => {
+    if (turn?.leaving) return api.banMember(server, name, reason, turn);
+    const done = await press<object | null>({ at: [server, 'ban', name], wants: ['ban', reason], doing: 'banned', send: () => api.banMember(server, name, reason, turn), look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason))) });
+    turn?.ended(false);
+    return done;
+  },
   unban: (server: string, name: string) =>
     press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
   voiceMute: (server: string, name: string, muted: boolean) => {

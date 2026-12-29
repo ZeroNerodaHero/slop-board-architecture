@@ -1211,7 +1211,12 @@ async fn set_channel_roles(
 ) -> ApiResult {
     let who = me.ok_or_else(login)?;
     let Json(body) = body?;
-    let (group, channel) = groups::channel_names(&group, &channel)?;
+    let uid = groups::meant(body.uid.as_deref());
+    groups::by_uid(&s, who.id, &group, channel, uid, |channel| keep_channel(&s, &group, channel, &who, &body)).await
+}
+
+async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::auth::Account, body: &ChannelRolesIn) -> ApiResult {
+    let (group, channel) = groups::channel_names(group, &channel)?;
     let group = server(&s.db, &group).await?;
     let found: Option<(uuid::Uuid, bool)> =
         sqlx::query_as("SELECT uid, home FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&channel).fetch_optional(&s.db).await?;
@@ -1226,10 +1231,10 @@ async fn set_channel_roles(
     }
     let part = body.add.is_some() || body.remove.is_some();
     let for_all = body.roles.is_empty();
-    let mut wanted = if part { body.add.unwrap_or_default() } else { body.roles };
+    let mut wanted = if part { body.add.clone().unwrap_or_default() } else { body.roles.clone() };
     wanted.sort();
     wanted.dedup();
-    let let_go = body.remove.unwrap_or_default();
+    let let_go = body.remove.clone().unwrap_or_default();
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
     let me = channel_keeper(&mut tx, &s, who.id, &group).await?;
@@ -3264,10 +3269,17 @@ mod tests {
     #[test]
     fn every_route_that_can_take_sight_drops_the_unseeing() {
         let src = include_str!("group_mod.rs");
-        for route in ["create_role", "save_role", "delete_role", "take_role", "set_channel_roles", "transfer_ownership", "revoke_owner"] {
-            let from = src.find(&format!("\nasync fn {route}(")).unwrap_or_else(|| panic!("{route}"));
+        let body_of = |name: &str| {
+            let from = src.find(&format!("\nasync fn {name}(")).unwrap_or_else(|| panic!("{name}"));
             let body = &src[from..];
-            let body = &body[..body.find("\n}\n").unwrap()];
+            &body[..body.find("\n}\n").unwrap()]
+        };
+        for route in ["create_role", "save_role", "delete_role", "take_role", "set_channel_roles", "transfer_ownership", "revoke_owner"] {
+            let mut body = body_of(route);
+            if route == "set_channel_roles" {
+                assert!(body.contains("|channel| keep_channel(&s, &group, channel, &who, &body)).await"), "{route}");
+                body = body_of("keep_channel");
+            }
             assert!(["&s", "s"].iter().any(|s| body.contains(&format!("crate::voice::drop_unseeing({s}, &group, "))), "{route}");
         }
         let made = &src[src.find("\nasync fn create_role(").unwrap()..];
@@ -4680,6 +4692,90 @@ mod tests {
         }
         k.done().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_save_that_names_the_channel_by_its_uid_follows_a_rename() {
+        let k = keeps("rcu").await;
+        let helpers = k.roles["helpers"];
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let now = async || -> (String, i32, Vec<uuid::Uuid>) {
+            let (name, cooldown): (String, i32) = sqlx::query_as("SELECT name, cooldown FROM channels WHERE uid = $1").bind(uid).fetch_one(&k.db).await.unwrap();
+            let kept = k.all_kept().await.into_iter().filter(|(channel, _)| *channel == name).map(|(_, role)| role).collect();
+            (name, cooldown, kept)
+        };
+        let saves = [("/roles", json!({ "roles": [helpers], "uid": uid })), ("/cooldown", json!({ "seconds": 30, "uid": uid })), ("", json!({ "name": "last", "uid": uid }))];
+
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("UPDATE channels SET name = 'moved' WHERE uid = $1").bind(uid).execute(&mut *hold).await.unwrap();
+        let send = |i: usize| {
+            let (path, body) = saves[i].clone();
+            let k = &k;
+            async move { k.send("PUT", "owner", &format!("/channels/staff{path}"), body).await.0 }
+        };
+        let release = async {
+            k.waiting(holder, 3).await;
+            hold.commit().await.unwrap();
+        };
+        let (roles, cooldown, name, ()) = tokio::join!(send(0), send(1), send(2), release);
+        assert_eq!((roles, cooldown, name), (StatusCode::OK, StatusCode::OK, StatusCode::OK));
+        assert_eq!(now().await, ("last".to_owned(), 30, vec![helpers]), "a rename that was still running when they came");
+
+        let mut hold = k.db.begin().await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        sqlx::query("UPDATE channels SET name = 'other' WHERE uid = $1").bind(uid).execute(&mut *hold).await.unwrap();
+        let back = k.send("PUT", "owner", "/channels/last", json!({ "name": "last", "uid": uid }));
+        let release = async {
+            k.waiting(holder, 1).await;
+            hold.commit().await.unwrap();
+        };
+        let ((back, _), ()) = tokio::join!(back, release);
+        assert_eq!((back, now().await.0), (StatusCode::OK, "last".to_owned()), "back to the name it had before that rename");
+
+        let late = k.send("PUT", "owner", "/channels/staff", json!({ "name": "late" })).await.0;
+        let nobodys = k.send("PUT", "owner", "/channels/staff/cooldown", json!({ "seconds": 60, "uid": uuid::Uuid::nil() })).await.0;
+        let gone = k.send("PUT", "owner", "/channels/last", json!({ "name": "wrong", "uid": uuid::Uuid::nil() })).await.0;
+        assert_eq!(gone, StatusCode::NOT_FOUND, "a channel that took the name of one that is gone");
+        assert_eq!((late, nobodys, now().await), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND, ("last".to_owned(), 30, vec![helpers])), "without the uid only the name counts");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_uid_says_nothing_about_a_channel_to_those_who_do_not_see_it() {
+        let (k, other) = (keeps("rcn").await, keeps("rco").await);
+        let uid_of = async |k: &Keeps, name: &str| -> uuid::Uuid { sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(&k.group).bind(name).fetch_one(&k.db).await.unwrap() };
+        sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2) ON CONFLICT DO NOTHING").bind(&k.group).bind(k.roles["staff"]).execute(&k.db).await.unwrap();
+        sqlx::query("UPDATE groups SET public = false WHERE name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+        let (kept, home, open, foreign) = (uid_of(&k, "staff").await, uid_of(&k, "general").await, uid_of(&k, "both").await, uid_of(&other, "both").await);
+        let rows = async |k: &Keeps| -> Vec<(String, String, i32, bool)> { sqlx::query_as("SELECT name, about, cooldown, hidden FROM channels WHERE server = $1 ORDER BY name").bind(&k.group).fetch_all(&k.db).await.unwrap() };
+        let before = (rows(&k).await, k.all_kept().await, rows(&other).await, other.all_kept().await);
+        let mut wrong = Vec::new();
+        for (who, unseen) in [("member", vec![kept, foreign]), ("shaper", vec![kept, foreign]), ("stranger", vec![kept, home, open, foreign]), ("nobody", vec![kept, home, open, foreign]), ("owner", vec![foreign])] {
+            for at in ["nowhere", "both", "general"] {
+                for (path, body) in [("", json!({ "name": "taken" })), ("", json!({ "about": "read" })), ("/cooldown", json!({ "seconds": 45 })), ("/roles", json!({ "roles": [k.roles["helpers"]] }))] {
+                    let answer = async |uid: uuid::Uuid| {
+                        let mut body = body.clone();
+                        body["uid"] = json!(uid);
+                        k.send("PUT", who, &format!("/channels/{at}{path}"), body).await
+                    };
+                    let unknown = answer(uuid::Uuid::from_u128(7)).await;
+                    for uid in &unseen {
+                        let got = answer(*uid).await;
+                        if got != unknown || got.0.is_success() {
+                            wrong.push(format!("{who} {at}{path} {body}: {got:?}, a uid of nothing {unknown:?}"));
+                        }
+                    }
+                }
+            }
+        }
+        let after = (rows(&k).await, k.all_kept().await, rows(&other).await, other.all_kept().await);
+        k.done().await;
+        other.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(after, before);
     }
 
     #[tokio::test]

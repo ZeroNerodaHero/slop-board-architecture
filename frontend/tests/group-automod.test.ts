@@ -23,7 +23,7 @@ test('the api speaks the automod routes', () => {
     assert.match(api, new RegExp(`\\b${name}: `), name);
   }
   assert.match(api, /\/automod\/words\/\$\{encodeURIComponent\(normalized\)\}/);
-  assert.match(api, /addBannedWord: \(group: string, word: string\) =>/);
+  assert.match(api, /addBannedWord: \(group: string, word: string, turn\?: SaveTurn\) =>/);
   assert.match(
     api,
     /bannedWords: \(group: string, ask: PageAsk = \{\}\) =>\s*request<WordsPage>\('GET', `\/api\/groups\/\$\{encodeURIComponent\(group\)\}\/automod\/words\$\{pageQuery\(ask\)\}`/

@@ -1535,6 +1535,8 @@ async fn add_channel(db: &PgPool, redis: &Redis, server: &str, channel: &str, ab
 #[derive(Deserialize)]
 struct ChannelCooldown {
     seconds: i32,
+    #[serde(default)]
+    uid: Option<String>,
 }
 
 async fn set_channel_cooldown(
@@ -1545,6 +1547,7 @@ async fn set_channel_cooldown(
 ) -> ApiResult {
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    let uid = meant(body.uid.as_deref());
     let (server, channel) = channel_names(&group, &channel)?;
     if !(0..=MAX_CHANNEL_COOLDOWN_SECS).contains(&body.seconds) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, format!("cooldown: 0 to {MAX_CHANNEL_COOLDOWN_SECS} seconds")));
@@ -1556,10 +1559,14 @@ async fn set_channel_cooldown(
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't set a channel's cooldown"));
     }
-    let done = sqlx::query("UPDATE channels SET cooldown = $3 WHERE server = $1 AND name = $2").bind(&server).bind(&channel).bind(body.seconds).execute(&s.db).await?;
-    if done.rows_affected() == 0 {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    }
+    let done: Option<String> = sqlx::query_scalar("UPDATE channels SET cooldown = $3 WHERE server = $1 AND CASE WHEN $4::uuid IS NULL THEN name = $2 ELSE uid = $4 END RETURNING name")
+        .bind(&server)
+        .bind(&channel)
+        .bind(body.seconds)
+        .bind(uid)
+        .fetch_optional(&s.db)
+        .await?;
+    let channel = done.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such channel"))?;
     log::info!("{}: the cooldown of #{channel} in {server} is {}s", who.name, body.seconds);
     tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds })).await;
     Ok(Json(json!({ "cooldown": body.seconds })))
@@ -1625,6 +1632,8 @@ async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, 
 #[derive(Deserialize)]
 struct ChannelEdit {
     #[serde(default)]
+    uid: Option<String>,
+    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     about: Option<String>,
@@ -1642,12 +1651,59 @@ async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, ad
 }
 
 async fn edit_channel(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me, body: Result<Json<ChannelEdit>, JsonRejection>) -> ApiResult {
-    even_if_hung_up(change_channel(s, group, channel, me, body)).await
-}
-
-async fn change_channel(s: AppState, group: String, channel: String, me: Option<Account>, body: Result<Json<ChannelEdit>, JsonRejection>) -> ApiResult {
     let who = me.ok_or_else(not_logged_in)?;
     let Json(body) = body?;
+    even_if_hung_up(async move {
+        let uid = meant(body.uid.as_deref());
+        let channel = channel_named(&s, who.id, &group, uid).await?.unwrap_or(channel);
+        by_uid(&s, who.id, &group, channel, uid, |channel| change_channel(&s, &group, channel, &who, &body)).await
+    })
+    .await
+}
+
+async fn channel_named(s: &AppState, who: Uuid, server: &str, uid: Option<Uuid>) -> Result<Option<String>, ApiError> {
+    let Some(uid) = uid else { return Ok(None) };
+    let server = crate::group_mod::server(&s.db, &group_name(server)?).await?;
+    let admin = s.admins.iter().any(|a| a.id == who);
+    if name_seen(&s.db, who, admin, &server, uid).await?.is_none() {
+        return Ok(None);
+    }
+    if let Err(e) = rename_over(&s.db, &server, uid).await {
+        log::warn!("{server}: a rename still runs: {e}");
+    }
+    Ok(name_seen(&s.db, who, admin, &server, uid).await?)
+}
+
+async fn name_seen(db: &PgPool, who: Uuid, admin: bool, server: &str, uid: Uuid) -> Result<Option<String>, sqlx::Error> {
+    let sql = format!(
+        "SELECT c.name FROM channels c WHERE c.server = $1 AND c.uid = $4
+         AND ($3 OR EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = c.server AND m.user_id = $2)) AND {}",
+        sees_sql("$2", "$3")
+    );
+    sqlx::query_scalar(&sql).bind(server).bind(who).bind(admin).bind(uid).fetch_optional(db).await
+}
+
+async fn rename_over(db: &PgPool, server: &str, uid: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND uid = $2 FOR SHARE").bind(server).bind(uid).execute(db).await?;
+    Ok(())
+}
+
+const RENAMES_FOLLOWED: usize = 3;
+
+pub(crate) async fn by_uid<F: std::future::Future<Output = ApiResult>>(s: &AppState, who: Uuid, server: &str, mut channel: String, uid: Option<Uuid>, work: impl Fn(String) -> F) -> ApiResult {
+    for _ in 0..RENAMES_FOLLOWED {
+        match work(channel.clone()).await {
+            Err(e) if e.status() == StatusCode::NOT_FOUND => match channel_named(s, who, server, uid).await? {
+                Some(now) if now != channel => channel = now,
+                _ => return Err(e),
+            },
+            done => return done,
+        }
+    }
+    work(channel).await
+}
+
+async fn change_channel(s: &AppState, group: &str, channel: String, who: &Account, body: &ChannelEdit) -> ApiResult {
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     if body.name.is_none() && body.about.is_none() {
@@ -1669,6 +1725,9 @@ async fn change_channel(s: AppState, group: String, channel: String, me: Option<
     let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden)) = row else {
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
     };
+    if meant(body.uid.as_deref()).is_some_and(|meant| meant != uid) {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    }
     if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
@@ -2396,7 +2455,7 @@ mod tests {
         }
 
         async fn renames(&self, from: &str, to: &str) {
-            let edit = ChannelEdit { name: Some(to.into()), about: None };
+            let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None };
             let _ = edit_channel(State(self.s.clone()), Path((self.group.clone(), from.into())), self.me(), Ok(Json(edit))).await.ok().unwrap();
         }
 
@@ -3357,7 +3416,7 @@ mod tests {
                             let at = Path((it.group.clone(), "memes".to_owned()));
                             match way {
                                 "delete" => delete_channel(State(it.s.clone()), at, Query(Meant::default()), it.me()).await.map(|_| ()),
-                                _ => edit_channel(State(it.s.clone()), at, it.me(), Ok(Json(ChannelEdit { name: Some(format!("jokes{}", low)), about: None }))).await.map(|_| ()),
+                                _ => edit_channel(State(it.s.clone()), at, it.me(), Ok(Json(ChannelEdit { uid: None, name: Some(format!("jokes{}", low)), about: None }))).await.map(|_| ()),
                             }
                             .map_err(|e| e.message().to_owned())
                         })
@@ -3403,7 +3462,7 @@ mod tests {
             let renames = || {
                 let it = it.clone();
                 tokio::spawn(async move {
-                    let edit = ChannelEdit { name: Some(to.into()), about: None };
+                    let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None };
                     let done = edit_channel(State(it.s.clone()), Path((it.group.clone(), "memes".into())), it.me(), Ok(Json(edit))).await;
                     done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
@@ -3562,7 +3621,7 @@ mod tests {
         let me = || Me(Some(crate::auth::Account { id: who, name: format!("miss{run}") }));
         let err = reaches_channel(&pool, who, &gone, "general", false).await.unwrap_err();
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
-        let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5 }))).await.unwrap_err();
+        let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5, uid: None }))).await.unwrap_err();
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
         let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), Query(Meant::default()), me()).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::NOT_FOUND);

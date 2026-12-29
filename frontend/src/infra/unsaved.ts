@@ -1,6 +1,6 @@
 import { messageOf, refusedForSure } from '@/infra/api';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
-import { inTurn } from '@/infra/in-turn';
+import { inTurn, type Turn } from '@/infra/in-turn';
 
 export interface Unsaved {
   whats: string[];
@@ -35,6 +35,7 @@ interface Book {
   owed: Map<string, Owed>;
   known: Map<string, string>;
   presses: number;
+  again?: boolean;
   tell: Tell;
   same: () => boolean;
 }
@@ -141,7 +142,14 @@ function close(key: string, book: Book) {
   });
 }
 
-export async function saveInTurn(key: string, tell: Tell, parts: Part[], by: number, go: (press: Press, waited: boolean) => Promise<void>): Promise<void> {
+export async function saveInTurn<P>(
+  key: string,
+  tell: Tell,
+  parts: Part[],
+  by: number,
+  go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
+  holds?: () => P
+): Promise<void> {
   const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount() };
   books.set(key, book);
   if (!book.same()) {
@@ -156,14 +164,22 @@ export async function saveInTurn(key: string, tell: Tell, parts: Part[], by: num
   tell(null);
   let first = false;
   try {
-    await inTurn(
+    await inTurn<P>(
       key,
-      (waited) => {
+      async (waited, turn) => {
         first ||= !waited;
-        return go(pressOf(book, press, by), waited);
+        if (turn.leaving && !books.has(key)) {
+          books.set(key, book);
+          book.again = true;
+          tell(null);
+        }
+        await go(pressOf(book, press, by), waited, turn);
+        if (!book.again || press < book.presses) return;
+        book.again = false;
+        close(key, book);
       },
       false,
-      { by }
+      { by, holds }
     );
   } finally {
     if (first) close(key, book);

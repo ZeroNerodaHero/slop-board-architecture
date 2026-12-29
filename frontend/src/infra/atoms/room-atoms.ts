@@ -13,6 +13,8 @@ import {
   type GroupRoom,
   isVoice,
   messageOf,
+  type ChannelEdit,
+  type SaveTurn,
   type SeersChange,
   type Server,
   statusOf,
@@ -405,10 +407,10 @@ export async function savedInRoom<T>(
   return done;
 }
 
-export async function editChannel(server: string, from: string, edit: { name?: string; about?: string }, givesUp = false): Promise<void> {
+export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn): Promise<void> {
   const heard: GroupChange[] = [];
   edits.add(heard);
-  const done = await api.editChannel(server, from, edit, givesUp).finally(() => edits.delete(heard));
+  const done = await api.editChannel(server, from, edit, givesUp, turn).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
@@ -435,8 +437,8 @@ export async function deleteChannel(server: string, channel: string, uid?: strin
   await inTheMeant(server, api.deleteChannel(server, channel, uid));
 }
 
-export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string, change?: SeersChange): Promise<ChannelSeers> {
-  return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid, change));
+export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string, change?: SeersChange, turn?: SaveTurn): Promise<ChannelSeers> {
+  return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid, change, turn));
 }
 
 async function channelsAgain(server: string): Promise<Channel[]> {

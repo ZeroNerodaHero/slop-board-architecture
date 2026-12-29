@@ -361,6 +361,12 @@ export interface RoleBody {
 
 export type RolePart = Partial<Omit<RoleBody, 'perms' | 'channels'>> & { perms?: Partial<RolePerms> };
 
+export interface ChannelEdit {
+  name?: string;
+  about?: string;
+  uid?: string;
+}
+
 export interface SeersChange {
   add: string[];
   remove: string[];
@@ -724,6 +730,41 @@ export function inTime<T>(ask: () => Promise<T>, timeoutMs = SAVE_WAIT_MS): Prom
 
 const savedInTime = <T>(method: string, path: string, body: unknown, timeoutMs = SAVE_WAIT_MS): Promise<T> => orNoAnswer(request<T>(method, path, body, { timeoutMs }));
 
+function eitherOf(limit: AbortSignal, cut?: AbortSignal): AbortSignal {
+  if (!cut) return limit;
+  const both = new AbortController();
+  for (const one of [cut, limit]) {
+    if (one.aborted) both.abort(one.reason);
+    else one.addEventListener('abort', () => both.abort(one.reason), { once: true });
+  }
+  return both.signal;
+}
+
+export interface SaveTurn {
+  cut: AbortSignal;
+  ended: (lost: boolean) => void;
+  leaving?: unknown;
+}
+
+const inItsTurn = (turn?: SaveTurn): RequestOptions => ({
+  signal: eitherOf(AbortSignal.timeout(SAVE_WAIT_MS), turn?.cut),
+  ...(turn?.leaving ? { keepalive: true, cache: 'no-store' } : {})
+});
+
+async function heardInTurn<T>(sent: Promise<T>, turn?: SaveTurn): Promise<T> {
+  try {
+    const answer = await sent;
+    turn?.ended(false);
+    return answer;
+  } catch (err) {
+    if (err instanceof ApiError || err instanceof TypeError) turn?.ended(err instanceof TypeError || statusOf(err) === 404);
+    throw err;
+  }
+}
+
+const savedInTurn = <T>(method: string, path: string, body: unknown, turn?: SaveTurn): Promise<T> =>
+  heardInTurn(orNoAnswer(request<T>(method, path, body, inItsTurn(turn))), turn);
+
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
@@ -1015,14 +1056,16 @@ export const api = {
   joinVoice: (server: string, channel: string, tab: string, rejoin = false) =>
     request<VoiceGrant>('POST', `/api/groups/${encodeURIComponent(server)}/voice/${encodeURIComponent(channel)}/join`, { tab, rejoin }, { report: false }),
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
-  editChannel: (server: string, channel: string, edit: { name?: string; about?: string }, givesUp = false) =>
-    (givesUp ? savedInTime : request)<Channel>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`, edit),
+  editChannel: (server: string, channel: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn) => {
+    const path = `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`;
+    return givesUp ? savedInTurn<Channel>('PUT', path, edit, turn) : request<Channel>('PUT', path, edit);
+  },
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
-  setChannelCooldown: (server: string, channel: string, seconds: number) =>
-    savedInTime<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds }),
-  setChannelRoles: (server: string, channel: string, roles: string[], uid?: string, change?: SeersChange) =>
-    savedInTime<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }),
+  setChannelCooldown: (server: string, channel: string, seconds: number, uid?: string, turn?: SaveTurn) =>
+    savedInTurn<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds, uid }, turn),
+  setChannelRoles: (server: string, channel: string, roles: string[], uid?: string, change?: SeersChange, turn?: SaveTurn) =>
+    savedInTurn<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }, turn),
   muteChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   channelPins: (server: string, channel: string) =>
     request<{ pins: PinnedLine[] }>('GET', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins`),
@@ -1033,15 +1076,15 @@ export const api = {
   unmuteChannel: (server: string, channel: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   readChannel: (server: string, channel: string, id: number, uid?: string) =>
     request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id, uid }, { keepalive: true, untilSilent: true }),
-  saveGroupName: (name: string, title: string) =>
-    savedInTime<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }),
-  setGroupBadge: (name: string, badge: string) =>
-    savedInTime<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }),
-  saveGroupAbout: (name: string, about: string) => savedInTime<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }),
-  saveGroupTabTitle: (name: string, tabTitle: string) =>
-    savedInTime<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }),
-  saveGroupColor: (name: string, color: string, textColor: string | null) =>
-    savedInTime<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }),
+  saveGroupName: (name: string, title: string, turn?: SaveTurn) =>
+    savedInTurn<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }, turn),
+  setGroupBadge: (name: string, badge: string, turn?: SaveTurn) =>
+    savedInTurn<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }, turn),
+  saveGroupAbout: (name: string, about: string, turn?: SaveTurn) => savedInTurn<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }, turn),
+  saveGroupTabTitle: (name: string, tabTitle: string, turn?: SaveTurn) =>
+    savedInTurn<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }, turn),
+  saveGroupColor: (name: string, color: string, textColor: string | null, turn?: SaveTurn) =>
+    savedInTurn<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }, turn),
   setGroupPublic: (name: string, isPublic: boolean) => request<{ public: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/access`, { public: isPublic }),
   setGroupAdult: (name: string, adult: boolean) => request<{ adult: boolean; locked: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/adult`, { adult }),
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),
@@ -1072,8 +1115,8 @@ export const api = {
   groupBans: (name: string, ask: PageAsk = {}) =>
     request<Page<GroupBan>>('GET', `/api/groups/${encodeURIComponent(name)}/bans${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   createRole: (group: string, role: RoleBody) => request<GroupRole>('POST', `/api/groups/${encodeURIComponent(group)}/roles`, role),
-  saveRole: (group: string, id: string, part: RolePart, whole: RoleBody) =>
-    orNoAnswer(savePart<GroupRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, part, whole, { timeoutMs: SAVE_WAIT_MS })),
+  saveRole: (group: string, id: string, part: RolePart, whole: RoleBody, turn?: SaveTurn) =>
+    heardInTurn(orNoAnswer(savePart<GroupRole>(`/api/groups/${encodeURIComponent(group)}/roles/${id}`, part, whole, inItsTurn(turn))), turn),
   deleteRole: (group: string, id: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/roles/${id}`),
   giveRole: (group: string, id: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/roles/${id}/members`, { name }),
   takeRole: (group: string, id: string, name: string) =>
@@ -1084,7 +1127,7 @@ export const api = {
   groupTimeouts: (group: string, ask: PageAsk = {}) =>
     request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   transferOwnership: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/transfer`, { name }),
-  renameOwnerRole: (group: string, name: string) => savedInTime<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }),
+  renameOwnerRole: (group: string, name: string, turn?: SaveTurn) => savedInTurn<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }, turn),
   revokeOwner: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/owners/${encodeURIComponent(name)}`),
   kickMember: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/kick`, { name }),
   groupMember: (group: string, name: string) => request<GroupMember>('GET', `/api/groups/${encodeURIComponent(group)}/members/${encodeURIComponent(name)}`),
@@ -1097,15 +1140,15 @@ export const api = {
   voiceMute: (group: string, name: string, muted: boolean) =>
     request<{ muted: boolean }>('POST', `/api/groups/${encodeURIComponent(group)}/voice-mute`, { name, muted }),
   voiceDisconnect: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/voice-disconnect`, { name }),
-  banMember: (group: string, name: string, reason: string) =>
-    request<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }),
+  banMember: (group: string, name: string, reason: string, turn?: SaveTurn) =>
+    (turn ? savedInTurn : request)<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }, turn),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
   saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>
     savePart<GroupAutomodSettings>(`/api/groups/${encodeURIComponent(group)}/automod`, part, whole, { timeoutMs }),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
-  addBannedWord: (group: string, word: string) => savedInTime<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }),
+  addBannedWord: (group: string, word: string, turn?: SaveTurn) => savedInTurn<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }, turn),
   removeBannedWord: (group: string, normalized: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/automod/words/${encodeURIComponent(normalized)}`),
   hideGroupEmbed: (group: string, channel: string, id: string) =>
