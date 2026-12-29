@@ -3,10 +3,9 @@ import { useRef, useState } from 'react';
 import { type GroupRoom, refusedForSure } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
-import { inTurn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
-import type { Run } from '@/shared-components/late-error';
+import { saveInTurn, type Tell } from '@/infra/unsaved';
 
 type Edit<T> = T | ((now: T) => T);
 
@@ -39,18 +38,20 @@ interface KeptField<T> {
 
 export function useKeptField<T>({
   what,
+  named = what,
   room,
   read,
   alike,
-  run,
+  tell,
   send,
   fits = () => true
 }: {
   what: string;
+  named?: string;
   room: GroupRoom;
   read: (room: GroupRoom) => T;
   alike: Alike<T>;
-  run: Run;
+  tell: Tell;
   send: (value: T) => Promise<unknown>;
   fits?: (value: T) => boolean;
 }): KeptField<T> {
@@ -62,7 +63,11 @@ export function useKeptField<T>({
     const same = sameAccount();
     const asked = box.current;
     if (outdated(asked, stored, alike)) return put(untouched(stored));
-    void inTurn(turnKey(room.name, what), async (waited) => {
+    const live = () => read(roomNow(room));
+    const pressed = shownOf(asked, live());
+    const value = typeof pressed === 'string' ? pressed.trim() : JSON.stringify(pressed).toLowerCase();
+    const part = { field: what, what: named, value, stored: () => alike(shownOf(asked, live()), live()) };
+    void saveInTurn(turnKey(room.name, what), tell, [part], 0, async (press, waited) => {
       if (!same()) return;
       const now = read(roomNow(room));
       const value = shownOf(asked, now);
@@ -70,23 +75,30 @@ export function useKeptField<T>({
         if (box.current.now === null || alike(box.current.now, value)) whenDone?.();
       };
       const before = last.current;
-      if (waited && before && alike(value, before.value)) return before.saved ? done() : undefined;
-      if (waited && !asked.unsure && !box.current.unsure && alike(value, now)) return done();
+      if (waited && before && alike(value, before.value)) {
+        if (!before.saved) return;
+        press.owes([]);
+        return done();
+      }
+      if (waited && !asked.unsure && !box.current.unsure && alike(value, now)) {
+        press.owes([]);
+        return done();
+      }
       if (waited && !fits(value)) return;
       put((is) => sending(is, value));
-      await run(async () => {
-        last.current = { value, saved: false };
-        try {
-          await send(value);
-        } catch (err) {
-          put((is) => missed(is, refusedForSure(err), alike));
-          throw err;
-        }
-        last.current = { value, saved: true };
-        if (!same()) return;
-        put((is) => landed(is, value, alike));
-        done();
-      });
+      press.owes([part]);
+      last.current = { value, saved: false };
+      try {
+        await send(value);
+      } catch (err) {
+        put((is) => missed(is, refusedForSure(err), alike));
+        return press.failed(err);
+      }
+      last.current = { value, saved: true };
+      press.done(what);
+      if (!same()) return;
+      put((is) => landed(is, value, alike));
+      done();
     });
   }
 

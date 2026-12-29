@@ -114,6 +114,7 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
+import { namesOf, type Tell, type Unsaved, unsavedText, withMore } from '@/infra/unsaved';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -674,6 +675,10 @@ export function ServerPage({ server }: { server: string }) {
   const tellError = (text: string) => {
     if (store.get(accountAtom) === account) setActionError(text);
   };
+  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
+  const tellUnsaved = (next: Unsaved) => {
+    if (store.get(accountAtom) === account) setUnsaved((now) => withMore(now, next));
+  };
   const iconUp = useUpload();
   const bannerUp = useUpload();
   const clearIcon = iconUp.clear;
@@ -735,6 +740,7 @@ export function ServerPage({ server }: { server: string }) {
     () =>
       onAccountLeft(() => {
         setActionError('');
+        setUnsaved(null);
         clearIcon();
         clearBanner();
       }),
@@ -1233,6 +1239,9 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
+      {unsaved && !actionError && (
+        <TextNotice id="group-action-error" text={unsavedText(unsaved)} what={namesOf(unsaved.whats)} onClose={() => setUnsaved(null)} />
+      )}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
@@ -1256,6 +1265,7 @@ export function ServerPage({ server }: { server: string }) {
           me={me ?? null}
           onClose={() => setManaging(false)}
           onLateError={tellError}
+          onUnsaved={tellUnsaved}
           onDeleted={() => here.current && store.get(accountAtom) === account && navigate('/groups')}
         />
       )}
@@ -2031,6 +2041,7 @@ function ManageDialog({
   me,
   onClose,
   onLateError,
+  onUnsaved,
   onDeleted
 }: {
   server: string;
@@ -2039,12 +2050,14 @@ function ManageDialog({
   me: string | null;
   onClose: () => void;
   onLateError: (text: string) => void;
+  onUnsaved: (unsaved: Unsaved) => void;
   onDeleted: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBackdrop = useRef(false);
   const here = useWindowUp();
   const [error, setError] = useState('');
+  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
@@ -2065,10 +2078,14 @@ function ManageDialog({
     [room]
   );
   const danger = room.owner ? { id: 'room-delete-ask', label: 'delete group', onClick: () => setDeleting(true) } : undefined;
+  const shownTab = useRef(tab);
+  useLayoutEffect(() => {
+    shownTab.current = tab;
+  }, [tab]);
   const [errorTab, setErrorTab] = useState(tab);
   if (errorTab !== tab) {
     setErrorTab(tab);
-    setError('');
+    hush();
   }
 
   const onCloseRef = useRef(onClose);
@@ -2099,8 +2116,23 @@ function ManageDialog({
   useSheetBack(close);
   useSheetBack(openList, place === 'tab');
 
-  const run: Run = async (work, doing = 'saved') => {
+  function hush() {
     setError('');
+    setUnsaved(null);
+  }
+
+  const tell: Tell = (next) => {
+    if (next === null) return hush();
+    if (!here.current) return onUnsaved(next);
+    setUnsaved((now) => withMore(now, { ...next, alone: next.alone && shownTab.current === tab }));
+  };
+
+  const atField = unsaved !== null && unsaved.alone && unsaved.whys.length > 0 && !error;
+  const unsavedOf = unsaved === null || atField ? undefined : namesOf(unsaved.whats);
+  const unsavedWords = unsaved === null ? '' : atField ? unsaved.whys.join(', ') : unsavedText(unsaved);
+
+  const run: Run = async (work, doing = 'saved') => {
+    hush();
     try {
       await work();
     } catch (err) {
@@ -2111,7 +2143,7 @@ function ManageDialog({
 
   function pick(next: ManageTab) {
     setPicked(next);
-    setError('');
+    hush();
     if (place === 'list') setPlace('tab');
   }
 
@@ -2249,7 +2281,7 @@ function ManageDialog({
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
                   <p id="group-manage-error" aria-live="polite" className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {error}
+                    {[error, unsavedOf ? `${unsavedOf} ${unsavedWords}` : unsavedWords].filter(Boolean).join(', ')}
                   </p>
                 </>
               )}
@@ -2258,7 +2290,7 @@ function ManageDialog({
                   <p className="text-textSecondary">you have no powers here now.</p>
                 ) : (
                   <Suspense fallback={<ManageBodySkeleton />}>
-                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} head={roleHead} asks={asks} />
+                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} tell={tell} head={roleHead} asks={asks} />
                   </Suspense>
                 )}
               </div>
@@ -2267,6 +2299,7 @@ function ManageDialog({
         )}
       </div>
       {phone && <TextNotice id="group-manage-error" text={error} onClose={() => setError('')} />}
+      {phone && !error && <TextNotice id="group-manage-error" text={unsavedWords} what={unsavedOf} onClose={() => setUnsaved(null)} />}
       {room.owner && deleting && (
         <TypeToConfirm
           id="room-delete"

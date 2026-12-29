@@ -4,6 +4,7 @@ const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
 const NEXT_TAP_MS = 550;
+const NO_ANSWER_MS = 20500;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
@@ -11,9 +12,15 @@ const same = (now, want, what) => {
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const YEARS_AGO = 1000000000;
 
+const ENDS = {
+  refused: { answer: [403, { error: 'not allowed' }], says: / not allowed$/ },
+  broken: { answer: [500, { error: 'server trouble' }], says: / server trouble$/ },
+  cut: { answer: null, says: / \S+/ }
+};
+
 function site() {
   const sockets = new Set();
-  const at = { held: [], sent: [], refuse: 0, newsFirst: false, title: null };
+  const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null };
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, renamed_at: YEARS_AGO, badge_changed_at: YEARS_AGO };
   group.channels = [
     { name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: true, about: '', cooldown: 0, hidden: false },
@@ -43,6 +50,10 @@ function site() {
       room.channels[1] = { ...room.channels[1], name };
       return ['channel_renamed', { channel, name, uid: 'u2' }, room.channels[1]];
     }],
+    [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds }) => {
+      room.channels[1] = { ...room.channels[1], cooldown: seconds };
+      return [null, null, { cooldown: seconds }];
+    }],
     [/^PATCH .*\/garden\/roles\/r1$/, (part) => ((room.roles[0] = { ...room.roles[0], ...part }), ['role', { role: room.roles[0] }, room.roles[0]])],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
@@ -67,11 +78,17 @@ function site() {
     '/api/dms': []
   };
   at.sockets = sockets;
+  at.room = room;
   at.respond = async (method, path, body) => {
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return path in answers ? [200, answers[path]] : [404, null];
     at.sent.push(Object.values(body)[0]);
     const hold = new Promise((go) => at.held.push(go));
+    const end = at.ends.shift();
+    if (end) {
+      await hold;
+      return ENDS[end].answer;
+    }
     if (at.refuse > 0) {
       at.refuse -= 1;
       await hold;
@@ -104,7 +121,9 @@ async function open(browser, phone) {
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
-    const [status, body] = await at.respond(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON?.());
+    const answer = await at.respond(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON?.());
+    if (!answer) return route.abort('connectionreset').catch(() => undefined);
+    const [status, body] = answer;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -158,6 +177,7 @@ async function open(browser, phone) {
       at.held.shift()();
       await wait(250);
     },
+    said: () => page.evaluate(() => [...document.querySelectorAll('#group-manage-error, #group-action-error')].flatMap((box) => box.innerText.split('\n')).map((line) => line.trim()).filter((line) => line && line !== 'ok').join(' ')),
     told: (words) => until(() => page.evaluate(() => document.getElementById('group-manage-error')?.innerText.split('\n').map((line) => line.trim()).filter((line) => line && line !== 'ok').join(' ') ?? ''), words, 'the notice')
   };
 }
@@ -278,6 +298,115 @@ for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
     same(it.at.sent, [`${before}${first}`, `${before}${first}${then}`], 'what was sent');
     await it.told('');
   };
+const STORED = {
+  about: (room) => room.about,
+  'tab title': (room) => room.tab_title ?? '',
+  'owner role': (room) => room.owner_role,
+  'channel name': (room) => room.channels[1].name,
+  'role name': (room) => room.roles[0].name
+};
+const COOLDOWN = {
+  'channel name': ['channel', (room) => room.channels[1].cooldown],
+  'role name': ['role', (room) => room.roles[0].cooldown]
+};
+const heard = async (it, want) => {
+  const end = Date.now() + 2500;
+  let now = await it.said();
+  while (want && !want.test(now) && Date.now() < end) {
+    await wait(30);
+    now = await it.said();
+  }
+  if (want ? !want.test(now) : now !== '') throw new Error(`the notice: ${JSON.stringify(now)}, not ${want ?? 'silence'}`);
+};
+const starts = async (it, what, ends) => {
+  const [tab, id, , row] = FIELDS[what];
+  it.at.ends = ends;
+  await it.into(tab, id, row);
+  await it.type(id, 'two');
+  await it.keys('Enter');
+  await it.out(1);
+};
+const settles = async (it, closes, answers, late) => {
+  if (closes) {
+    await it.press('#group-manage-close');
+    await it.gone('group-manage');
+  }
+  if (late) await wait(NO_ANSWER_MS);
+  for (let i = 0; i < answers; i += 1) {
+    await it.answer();
+    if (i + 1 < answers) await it.out(1);
+  }
+};
+const named = (what, end) => new RegExp(`^${what} not saved:?${ENDS[end].says.source}`);
+for (const closes of [false, true]) {
+  const how = closes ? ', settings closed' : '';
+  for (const [what, [, id, before]] of Object.entries(FIELDS)) {
+    for (const end of what === 'about' ? ['refused', 'broken', 'cut'] : ['refused', 'cut']) {
+      CASES[`${what}: the first save is ${end} and the second is stored: nothing is told${how}`] = async (it) => {
+        await starts(it, what, [end]);
+        await it.type(id, 'more');
+        await it.keys('Enter');
+        await settles(it, closes, 2);
+        same(STORED[what](it.at.room), `${before}twomore`, 'what is stored');
+        await heard(it, null);
+      };
+    }
+    CASES[`${what}: both saves are refused: told once, by name${how}`] = async (it) => {
+      await starts(it, what, ['refused', 'refused']);
+      await it.type(id, 'more');
+      await it.keys('Enter');
+      await settles(it, closes, 2);
+      same(STORED[what](it.at.room), before, 'what is stored');
+      await heard(it, new RegExp(`${named(what, 'refused').source}$`));
+    };
+    if (closes)
+      CASES[`${what}: a refused save is told by name, settings closed`] = async (it) => {
+        await starts(it, what, ['refused']);
+        await settles(it, true, 1);
+        await heard(it, named(what, 'refused'));
+      };
+    if (!COOLDOWN[what]) continue;
+    const [form, cooldown] = COOLDOWN[what];
+    for (const end of ['refused', 'cut']) {
+      CASES[`${what}: the first save is ${end}, the same one opened again stores its cooldown: the name is told${how}`] = async (it) => {
+        await starts(it, what, [end]);
+        await it.press(`#${form}-cancel`);
+        await it.press(`#${FIELDS[what][3]}`);
+        await it.press(`#${form}-cooldown-30`);
+        await it.press(`#${form}-save`);
+        await settles(it, closes, 2);
+        same([STORED[what](it.at.room), cooldown(it.at.room)], [before, 30], 'what is stored');
+        await heard(it, named(what, end));
+      };
+    }
+    CASES[`${what}: the first save is refused, the second brings the name and the cooldown: nothing is told${how}`] = async (it) => {
+      await starts(it, what, ['refused']);
+      await it.press(`#${form}-cooldown-30`);
+      await it.press(`#${form}-save`);
+      await settles(it, closes, form === 'channel' ? 3 : 2);
+      same([STORED[what](it.at.room), cooldown(it.at.room)], [`${before}two`, 30], 'what is stored');
+      await heard(it, null);
+    };
+  }
+  CASES[`about: the first save gets no answer and the second is stored: nothing is told${how}`] = async (it) => {
+    await starts(it, 'about', ['cut']);
+    await it.type('group-about', 'more');
+    await it.keys('Enter');
+    await settles(it, closes, 2, true);
+    same(it.at.room.about, 'a place to talktwomore', 'what is stored');
+    await heard(it, null);
+  };
+}
+CASES['about and tab title: both refused after settings is closed: both are told'] = async (it) => {
+  await starts(it, 'about', ['refused', 'refused']);
+  await it.into('about', 'group-tab-title');
+  await it.type('group-tab-title', 'two');
+  await it.keys('Enter');
+  await it.out(2);
+  await settles(it, true, 1);
+  await it.answer();
+  await heard(it, /^about and tab title not saved not allowed$/);
+};
 CASES['name: typing on while a save that changes nothing is answered'] = async (it) => {
   it.at.title = 'garden';
   await it.into('about', 'group-name');
