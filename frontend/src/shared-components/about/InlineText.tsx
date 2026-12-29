@@ -100,7 +100,7 @@ export function InlineText({
   const emit = (el: HTMLElement) => {
     const words = wordsOf(el);
     if (words === value) return;
-    teller.room();
+    teller.room(words);
     onChange(words);
   };
   const settle = (el: HTMLElement, change: () => void) => {
@@ -178,8 +178,9 @@ export function InlineText({
         pick(el, ...offsetsIn(el, spot));
         document.execCommand('insertText', false, put);
       }
-      if (typed) teller.typed(wordsOf(el), put);
-      else teller.put(wordsOf(el), cap(data, Infinity), put);
+      const all = cap(data, Infinity);
+      if (!typed) teller.put(wordsOf(el), all, put);
+      else if (put !== all) teller.typed(wordsOf(el), put);
     };
     el.addEventListener('beforeinput', guard);
     return () => el.removeEventListener('beforeinput', guard);
@@ -226,7 +227,7 @@ export function InlineText({
           const cut = !composing.current && cap(raw, max) !== raw ? rewrite(el, value, null) : '';
           const words = wordsOf(el);
           if (history) teller.stepped(words);
-          else if (!refused || words !== value) teller.room();
+          else if (words !== value || !(refused || composing.current)) teller.room(words);
           if (refused) teller.typed(words, cut);
           onChange(words);
         }}

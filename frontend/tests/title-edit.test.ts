@@ -136,3 +136,13 @@ test('a redo to a full title that lost nothing says nothing', () => {
   stepped('full');
   assert.deepEqual(said, ['words', null]);
 });
+
+test('a redo of a typed letter that fits says nothing, though a cut gave the same words before', () => {
+  const { said, put, room, stepped } = teller();
+  put('full', 'll more', 'll');
+  room('ful');
+  room('full');
+  stepped('ful');
+  stepped('full');
+  assert.deepEqual(said, ['words', null]);
+});

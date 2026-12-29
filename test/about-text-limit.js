@@ -652,8 +652,16 @@ const full = (field) => {
     }],
     [`notice: a word composed as in safari in a full ${field} is told`]: [start(0), async (at) => {
       await begin(at);
-      await composeEvents(at, ink(field), 'safari', ['n', 'ni'], '你');
-      await fieldSays(at, field, FULL, 1);
+      for (let i = 0; i < 3; i += 1) {
+        await composeEvents(at, ink(field), 'safari', ['n', 'ni'], '你');
+        await fieldSays(at, field, FULL, 1);
+      }
+    }],
+    [`notice: a line break in a short ${field} says nothing`]: [{ ...start(0), [field]: 'the wolves' }, async (at) => {
+      await begin(at, 3);
+      await at.page.locator(ink(field)).evaluate((el) => el.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertLineBreak', bubbles: true, cancelable: true })));
+      await fieldIs(at, field, 'the  wolves', 4);
+      await fieldSays(at, field, '', 0);
     }]
   };
 };

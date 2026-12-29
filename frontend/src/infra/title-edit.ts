@@ -39,7 +39,8 @@ export function fullTeller(tell: (what: Full | null) => void) {
     told = what !== null;
     tell(what);
   };
-  const room = () => {
+  const room = (now?: string) => {
+    if (now !== undefined) cuts.delete(now);
     if (told) say(null);
   };
   return {
