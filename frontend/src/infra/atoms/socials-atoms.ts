@@ -3,7 +3,7 @@ import { atom } from 'jotai';
 import { api } from '@/infra/api';
 import { meAtom, onAccountLeft, onOwnRename, sameAccount } from '@/infra/atoms/auth-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
-import { loadMyProfile } from '@/infra/atoms/profile-atoms';
+import { readAgain } from '@/infra/atoms/profile-atoms';
 import { type Newest, newestOf } from '@/infra/newest';
 import { onOwnReads } from '@/infra/own-reads';
 import { cleanSocials, type Socials, socialsKey } from '@/infra/socials';
@@ -26,7 +26,7 @@ let newest = 0;
 const heard = new Map<string, Newest<Socials>>();
 
 function linksOf(name: string): Newest<Socials> {
-  const links = heard.get(name) ?? newestOf(socialsKey, () => void loadMyProfile());
+  const links: Newest<Socials> = heard.get(name) ?? newestOf(socialsKey, () => heard.get(store.get(meAtom) ?? '') === links && readAgain());
   heard.set(name, links);
   return links;
 }
@@ -96,10 +96,10 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
   }
 }
 
-onOwnReads((name, what) => {
+onOwnReads((name, what, early) => {
   if (store.get(meAtom) !== name && !(what === 'page' && heard.has(name))) return null;
   const links = linksOf(name);
-  const hear = links.ask();
+  const hear = links.ask(early);
   return ({ socials }) => {
     if (!socials) return;
     hear(cleanSocials(socials));

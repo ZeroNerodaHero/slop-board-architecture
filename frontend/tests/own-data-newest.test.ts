@@ -60,7 +60,7 @@ Object.assign(globalThis, { location: new URL('http://local/'), localStorage: { 
 const { store } = await import('../src/infra/store.ts');
 const { meAtom, nameChanged, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts');
 const { identifiedAs, myPresenceAtom, presenceChoiceAtom, presenceLost, setPresenceChoice } = await import('../src/infra/atoms/presence-atoms.ts');
-const { loadMyProfile, myAvatarVersionAtom, pickMyAvatar, profileBioAtom, saveMyAvatar, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
+const { holdMyBio, letGoOfMyBio, loadMyProfile, myAvatarVersionAtom, pickMyAvatar, profileBioAtom, saveMyAvatar, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
 const { savedSocialsAtom, saveMySocials } = await import('../src/infra/atoms/socials-atoms.ts');
 const { rowsOf } = await import('../src/infra/socials-merge.ts');
 const { askPeek, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
@@ -429,6 +429,214 @@ test('a picture changed elsewhere and read while an upload is out: the answer is
   await go('put avatar');
   await saving;
   assert.deepEqual([card().avatar, store.get(myAvatarVersionAtom)], [7, 7]);
+});
+
+const ORDERS = ['first', 'second'].flatMap((read) => ['first', 'second'].map((answered) => [read, answered] as const));
+const CROSSING: Record<string, [string, () => unknown][]> = {
+  'the profile and the card': [
+    ['get ann', () => loadMyProfile()],
+    ['get ann', () => askPeek('ann')]
+  ],
+  'the own page and the profile': [
+    ['get about-blocks', () => readPage('ann')],
+    ['get ann', () => loadMyProfile()]
+  ],
+  'the own page and the card': [
+    ['get about-blocks', () => readPage('ann')],
+    ['get ann', () => askPeek('ann')]
+  ],
+  'the profile and the draft': [
+    ['get ann', () => loadMyProfile()],
+    ['get draft', () => askDraft('ann')]
+  ]
+};
+const shownNow = () => [links(), label(card()?.socials), store.get(profileBioAtom), card()?.bio, store.get(myAvatarVersionAtom), card()?.avatar];
+for (const [name, reads] of Object.entries(CROSSING)) {
+  for (const [read, answered] of ORDERS) {
+    test(`${name} are out together, changed elsewhere, the ${read} is read first, the ${answered} answered first: the changed ones stay`, async () => {
+      await open();
+      store.set(peeksAtom, {});
+      await askPeek('ann');
+      const kept = card();
+      asked.length = 0;
+      holds = /^get (ann|about-blocks|draft)$/;
+      store.set(peeksAtom, { ann: { card: kept, at: 0 } });
+      for (const [, ask] of reads) void ask();
+      await wait(20);
+      assert.deepEqual(out.map((one) => one.what), reads.map(([what]) => what));
+      const both = out.splice(0);
+      const [before, after] = read === 'first' ? both : [both[1]!, both[0]!];
+      before!.store();
+      Object.assign(server, { links: 'elsewhere', bio: 'elsewhere', avatar: 7 });
+      after!.store();
+      const seen: unknown[][] = [];
+      for (const one of answered === 'first' ? both : [both[1]!, both[0]!]) {
+        one.answer();
+        await wait(30);
+        seen.push(shownNow());
+      }
+      holds = null;
+      for (const { answer } of out.splice(0)) answer();
+      await wait(50);
+      const carriesBio = reads.every(([what]) => what === 'get ann');
+      const [socials, onCard, bio, cardBio, avatar, cardAvatar] = shownNow();
+      assert.deepEqual([socials, onCard, avatar, cardAvatar], ['elsewhere', 'elsewhere', 7, 7]);
+      if (carriesBio) assert.deepEqual([bio, cardBio], ['elsewhere', 'elsewhere']);
+      seen[0]!.forEach((value, i) => {
+        if (value === 'elsewhere' || value === 7) assert.equal(seen[1]![i], value);
+      });
+      assert.ok(asked.filter((what) => what === 'get ann').length <= reads.filter(([what]) => what === 'get ann').length + 1);
+    });
+  }
+}
+
+test('two reads out together that bring the same: nothing is asked again', async () => {
+  await open();
+  Object.assign(server, { links: 'elsewhere', bio: 'elsewhere', avatar: 7 });
+  await Promise.all([loadMyProfile(), readPage('ann')]);
+  await wait(50);
+  assert.deepEqual([links(), asked], ['elsewhere', ['get ann', 'get about-blocks', 'get use']]);
+});
+
+const EARLY = { 'the card': [() => askPeek('ann'), 'get ann'], 'the own page': [() => readPage('ann'), 'get about-blocks'] } as const;
+for (const [name, [read, what]] of Object.entries(EARLY)) {
+  test(`${name} asked before it is known who is logged in, answered after a newer read: the changed ones stay`, async () => {
+    server = { links: 'old', bio: 'old', avatar: 1, presence: 'online' };
+    me = WHO;
+    store.set(peeksAtom, {});
+    store.set(meAtom, undefined);
+    holds = new RegExp(`^${what}$`);
+    const early = read();
+    await wait(5);
+    stored(what);
+    holds = null;
+    server = { ...server, links: 'new', bio: 'new', avatar: 2 };
+    await reloadMe();
+    await loadMyProfile();
+    await wait(20);
+    const shown = () => [links(), store.get(profileBioAtom), store.get(myAvatarVersionAtom)];
+    assert.deepEqual(shown(), ['new', 'new', 2]);
+    asked.length = 0;
+    await go(what);
+    await early;
+    await wait(30);
+    assert.deepEqual(shown(), ['new', 'new', 2]);
+    await askPeek('ann');
+    assert.deepEqual([card().bio, card().avatar, label(card().socials)], ['new', 2, 'new']);
+    assert.ok(asked.filter((one) => one === 'get ann').length <= 2, asked.join());
+  });
+}
+
+test('two reads cross while a bio is typed: the letters stay', async () => {
+  await open();
+  holdMyBio();
+  typeMyBio('old and mine');
+  store.set(peeksAtom, {});
+  holds = /get ann/;
+  void loadMyProfile();
+  void askPeek('ann');
+  await wait(20);
+  const [late, early] = out.splice(0);
+  early!.store();
+  server.bio = 'elsewhere';
+  holds = null;
+  late!.answer();
+  await wait(30);
+  early!.answer();
+  await wait(50);
+  assert.deepEqual([store.get(profileBioAtom), card().bio, server.bio], ['old and mine', 'elsewhere', 'elsewhere']);
+  letGoOfMyBio();
+  typeMyBio('');
+});
+
+test('bob is logged in, two reads of the page of ann cross: his profile is not asked for, the one asked last counts', async () => {
+  await open();
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  asked.length = 0;
+  holds = /get about-blocks/;
+  void readPage('ann');
+  void readPage('ann');
+  await wait(20);
+  out[0]!.store();
+  server.links = 'elsewhere';
+  holds = null;
+  for (const { answer } of out.splice(0)) {
+    answer();
+    await wait(20);
+  }
+  assert.deepEqual([label(store.get(savedSocialsAtom).ann), asked], ['elsewhere', ['get about-blocks', 'get about-blocks']]);
+});
+
+test('newest: every order of two and three reads and answers ends on what was read last, with one more read at a time', () => {
+  const orders = (all: number[]): number[][] => (all.length < 2 ? [all] : all.flatMap((one, i) => orders(all.toSpliced(i, 1)).map((rest) => [one, ...rest])));
+  let rows = 0;
+  for (const count of [2, 3]) {
+    const all = [...Array(count).keys()];
+    for (const read of orders(all)) {
+      for (const answered of orders(all)) {
+        for (let changed = 0; changed <= count; changed += 1) {
+          for (const early of [false, true]) {
+            const waits: ((value: string) => boolean)[] = [];
+            let asks = 0;
+            const one = newestOf<string>(String, () => {
+              asks += 1;
+              waits.push(one.ask());
+            });
+            one.ask()('old');
+            const hears = all.map(() => one.ask());
+            const brings = (i: number) => (read.indexOf(i) < changed ? 'old' : 'new');
+            const ends = changed < count ? 'new' : 'old';
+            let newer = false;
+            for (const i of answered) {
+              hears[i]!(brings(i));
+              if (newer) assert.equal(one.now(), 'new');
+              newer ||= one.now() === 'new';
+              if (early) for (let hear = waits.shift(); hear; hear = waits.shift()) hear(ends);
+              assert.ok(waits.length <= 1);
+            }
+            for (let hear = waits.shift(); hear; hear = waits.shift()) hear(ends);
+            assert.equal(one.now(), ends, `${count} reads, read ${read}, answered ${answered}, ${changed} before the change`);
+            assert.ok(asks < count);
+            if (changed === 0 || changed === count) assert.equal(asks, 0);
+            rows += 1;
+          }
+        }
+      }
+    }
+  }
+  assert.equal(rows, 2 * (2 * 2 * 3 + 6 * 6 * 4));
+});
+
+const doubting = () => {
+  const extra: ((value: string) => boolean)[] = [];
+  const one = newestOf<string>(String, () => extra.push(one.ask()));
+  one.ask()('old');
+  return { one, extra };
+};
+
+test('newest: two reads crossed right before a save, the extra read answers while it is out: the saved value shows at once', () => {
+  const { one, extra } = doubting();
+  const [card, before] = [one.ask(), one.ask()];
+  card('old');
+  before('elsewhere');
+  assert.equal(extra.length, 1);
+  const save = one.send();
+  extra[0]!('elsewhere');
+  assert.deepEqual([save.landed('merged'), one.now(), extra.length], [true, 'merged', 1]);
+});
+
+test('newest: a newer value held back while the extra read is out is asked for when that one brings only what was saved', () => {
+  const { one, extra } = doubting();
+  const [early, late, slow] = [one.ask(), one.ask(), one.ask()];
+  early('old');
+  late('elsewhere');
+  one.send().landed('saved');
+  slow('newer');
+  assert.deepEqual([one.now(), extra.length], ['saved', 1]);
+  extra[0]!('saved');
+  assert.deepEqual([one.now(), extra.length], ['saved', 2]);
+  extra[1]!('newer');
+  assert.deepEqual([one.now(), extra.length], ['newer', 2]);
 });
 
 test('newest: the first value heard while a save is out does not hold the answer back, and is asked for again', () => {
