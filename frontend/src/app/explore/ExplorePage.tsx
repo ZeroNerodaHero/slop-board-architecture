@@ -9,7 +9,7 @@ import { EmptyBand } from '@/app/explore/EmptyBand';
 import { featuredGroup, GROUP_SORTS, type GroupSort, sortGroups } from '@/app/home/arrange';
 import { api, groupBanner, groupMatches, groupWords, mayDiscover, mayMakeGroup, messageOf, type SearchHit, type Server } from '@/infra/api';
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount, viewerSure } from '@/infra/atoms/auth-atoms';
-import { isOwnExplore, isVisitorExplore, joinErrorAtom, joinGroup, loadExplore } from '@/infra/atoms/groups-atoms';
+import { exploreQuery, isOwnExplore, isVisitorExplore, joinErrorAtom, joinGroup } from '@/infra/atoms/groups-atoms';
 import { Button, buttonClassName } from '@/shared-components/Button';
 import { Carousel } from '@/shared-components/Carousel';
 import { GroupMark } from '@/shared-components/GroupMark';
@@ -27,6 +27,7 @@ import { useWindowUp } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 import { useTabTitle } from '@/infra/use-tab-title';
+import { useFirstLoad } from '@/infra/first-load';
 import { groupPath } from '@/infra/group-slugs';
 import { useKeptWords } from '@/infra/kept-words';
 import { useIsMobile } from '@/infra/mobile';
@@ -47,7 +48,9 @@ const FEATURED_CHANNELS_PHONE = 2;
 
 export function ExplorePage() {
   useTabTitle('groups');
-  const query = useQuery({ queryKey: ['explore'], queryFn: loadExplore, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
+  const query = useQuery({ ...exploreQuery, enabled: viewerSure, refetchOnWindowFocus: olderThanOrRegrouped(10_000) });
+  const { failure } = useFirstLoad(exploreQuery.queryKey, query.refetch);
+  const error = failure ?? query.error;
   const data = query.data && (isOwnExplore(query.data) || isVisitorExplore(query.data)) ? query.data : undefined;
   const me = useAtomValue(meAtom);
   const [text, setText] = useKeptWords('groups', useIsMobile());
@@ -160,7 +163,7 @@ export function ExplorePage() {
 
   const page = (
     <PageFrame wide section="offline" titleId="groups-title" title="groups">
-      {!data && !query.error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
+      {!data && !error && <Bone className="mb-4 h-[300px] w-full rounded-card max-md:h-[280px]" />}
       {featured && !q && <FeaturedGroup group={featured} />}
       <TextNotice id="groups-join-error" text={joinError} onClose={() => setJoinError('')} />
       <div className="mb-8 flex flex-wrap items-center gap-2">
@@ -193,12 +196,12 @@ export function ExplorePage() {
           })}
         </div>
       </div>
-      {query.error && (
+      {error && (
         <p className="rounded-card border border-decrease/40 bg-decrease/10 px-5 py-4 text-textSecondary" aria-live="polite">
-          {messageOf(query.error)}
+          {messageOf(error)}
         </p>
       )}
-      {!data && !query.error && (
+      {!data && !error && (
         <Skeleton id="groups-loading" className="flex flex-col gap-10">
           {['your groups', 'discover'].map((title) => (
             <section key={title}>
