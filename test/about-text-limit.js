@@ -337,7 +337,63 @@ const ordered = (order) => ({
   }]
 });
 
+const LINK = '#about-set-href';
+const TOO_LONG = 'too long: 500 characters at most';
+const NO_START = 'needs http or https';
+const address = (n, start = 'https://shop.example/item?track=') => `${start}${'k'.repeat(n - start.length - 7)}THE-END`;
+const href = ({ api }) => api.draft.blocks.find((b) => b.id === FIRST).href;
+
+const link = async (at, value, words, saved) => {
+  const field = at.page.locator(LINK);
+  const now = () => field.evaluate((el) => [el.value, el.getAttribute('aria-invalid') === 'true', document.getElementById(el.getAttribute('aria-describedby'))?.textContent ?? '']);
+  await until(async () => (await now())[2] === words, `the mark says ${JSON.stringify(words)}`);
+  const [text, marked] = await now();
+  expect(text === value, `the field has ${text.length} signs, not ${value.length}`);
+  expect(marked === (words !== ''), `the field is ${marked ? '' : 'not '}marked`);
+  await wait(900);
+  await until(() => href(at) === saved, `the draft has ${saved.length} signs, it has ${href(at).length}`);
+};
+
+const enterLink = async (at, text) => {
+  await at.page.locator(LINK).fill('');
+  await at.page.locator(LINK).focus();
+  await at.page.keyboard.insertText(text);
+};
+
 const tests = {
+  'link: an address over the limit stays whole, is marked and is not saved': ['odd', async (at) => {
+    await edit(at, FIRST);
+    await enterLink(at, address(500));
+    await link(at, address(500), '', address(500));
+    await at.page.keyboard.press('End');
+    await at.page.keyboard.type('S');
+    await link(at, `${address(500)}S`, TOO_LONG, '');
+    await at.page.keyboard.press('Backspace');
+    await link(at, address(500), '', address(500));
+    await enterLink(at, address(5000));
+    await link(at, address(5000), TOO_LONG, '');
+  }],
+  'link: a long address typed key by key is not cut': ['odd', async (at) => {
+    await edit(at, FIRST);
+    await at.page.locator(LINK).focus();
+    await at.page.keyboard.type(address(521));
+    await link(at, address(521), TOO_LONG, '');
+  }],
+  'link: the mark names the real reason': ['odd', async (at) => {
+    await edit(at, FIRST);
+    const japanese = `https://ja.example/wiki/${'あ'.repeat(60)}`;
+    await enterLink(at, japanese);
+    await link(at, japanese, TOO_LONG, '');
+    const bare = address(496, 'shop.example/item?id=');
+    await enterLink(at, bare);
+    await link(at, bare, TOO_LONG, '');
+    for (const text of ['ftp://shop.example/a', 'my shop.example']) {
+      await enterLink(at, text);
+      await link(at, text, NO_START, '');
+    }
+    await enterLink(at, 'shop.example/a');
+    await link(at, 'shop.example/a', '', 'https://shop.example/a');
+  }],
   'notice: a paste over the limit is told, and undo takes it back': ['odd', async (at) => {
     await edit(at, FIRST);
     await listen(at);

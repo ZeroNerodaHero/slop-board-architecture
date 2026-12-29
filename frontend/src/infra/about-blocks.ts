@@ -1,7 +1,7 @@
 import { longestTitleWord } from './about-letters.ts';
 import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
 import { fitInsert } from './composer-state.ts';
-import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize } from './markdown.ts';
+import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import type { Socials } from './socials.ts';
 
 export {
@@ -771,10 +771,21 @@ export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
   return blankBlock(kind, { w: cols, ...starterParts(kind) });
 }
 
-export function cleanLink(raw: string): string | null {
+function linkAddress(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) return '';
-  return httpUrl(/^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`);
+  return !trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+export function linkFault(raw: string): UrlFault | null {
+  const address = linkAddress(raw);
+  return address ? urlFault(address) : null;
+}
+
+export function cleanLink(raw: string): string | null {
+  const address = linkAddress(raw);
+  if (!address) return '';
+  const href = httpUrl(address);
+  return href && !urlFault(address) ? href : null;
 }
 
 export function wireBlock(b: AboutBlock): AboutBlock {
