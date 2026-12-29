@@ -270,9 +270,11 @@ const CASES = {
     await page.locator('#home-groups-yours-failed').waitFor();
     same(await discover(page), ['tea', 'paper_boats'], 'discover without yours');
     await shoot(page, `failed-${browser.engine}`);
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true }));
     given.down = null;
     await page.locator('#home-groups-yours-failed button').tap();
     await page.locator('#home-group-row-night_radio').waitFor();
+    await page.evaluate(() => delete document.visibilityState);
     await ready(page);
     same((await yours(page)).length, 3, 'yours after a second try');
     given.down = /trending/;

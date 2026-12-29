@@ -198,15 +198,18 @@ const readBack = async (page, where, n) => {
       },
       [where.scroller, where.id(n)]
     );
+  let at = null;
   for (let i = 0; i < 60; i += 1) {
-    const at = await top();
-    if (at !== null && at > 5 && at < 70) break;
+    at = await top();
+    if (at !== null && at > 5 && at < 70) {
+      await wait(500);
+      at = await top();
+      if (at !== null && at >= 0 && at <= 90) return;
+    }
     await page.mouse.wheel(0, at === null ? -300 : Math.max(-300, Math.min(300, at - 40)));
     await wait(80);
   }
-  await wait(500);
-  const at = await top();
-  if (at === null || at < 0 || at > 90) throw new Error(`line ${n} was not reached, it is at ${at}`);
+  throw new Error(`line ${n} was not reached, it is at ${at}`);
 };
 const press = async (page, where, n, nth = 0) => {
   const button = page.locator(`${where.log} [data-id="${where.id(n)}"]`).locator('button[aria-label^="open image"], button[aria-label^="play video"]').nth(nth);
