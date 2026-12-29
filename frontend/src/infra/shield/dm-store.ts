@@ -1,5 +1,5 @@
 import { b64u, fromUtf8, random, utf8 } from './codec.ts';
-import { del, get, noWipeSince, put, putIf, within } from './db.ts';
+import { del, get, keysWithin, noWipeSince, put, putIf, within } from './db.ts';
 import { newSeenBook, seenAdd, type SeenBook, seenPairs } from './dm-logic.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
@@ -38,6 +38,8 @@ export async function cacheGet(cache: CryptoKey, place: string, id: number): Pro
 }
 
 export const cacheDel = (place: string, id: number) => del('cache', keyOf(place, id));
+
+export const cacheIds = async (place: string, from: number, to: number) => (await keysWithin('cache', keyOf(place, from), keyOf(place, to))).map((key) => Number(String(key).slice(place.length + 1)));
 
 export async function cacheAll(cache: CryptoKey, place: string): Promise<Cached[]> {
   const rows = await within<Sealed>('cache', `${place}:`, `${place}:￿`);

@@ -919,7 +919,7 @@ async function fetchThread(name: string, quiet = false, latest = false, again = 
       const [newest] = late.redo(sinceRenamed([lines.at(-1)!], me));
       if (newest) noteNewest(name, newest);
     }
-    openThread(name);
+    openPage(name);
     if (drawn(name)) markRead(name);
     else if (early && onScreen(name) && !covered(name)) readUpTo(name, lines.at(-1)?.id);
   } catch (err) {
@@ -979,7 +979,7 @@ export async function loadOlderDm(name: string): Promise<boolean | null> {
       if (!landed()) return false;
       if (load.cut) return null;
       holdThread(name, (prev) => withoutNewest(name, { ...prev, lines: merge(late.redo(sinceRenamed(lines, me)), prev?.lines ?? []), loaded: prev?.loaded ?? false, start: lines.length < PAGE }));
-      openThread(name);
+      openPage(name);
       return lines.length > 0;
     },
     () => false
@@ -1008,7 +1008,7 @@ export async function loadNewerDm(name: string): Promise<boolean> {
         const missed = prev?.missed?.filter((l) => l.id > (lines.at(-1)?.id ?? 0));
         return withoutOldest(name, { ...prev, lines: merge(prev?.lines ?? [], more), missed: joined ? undefined : missed, loaded: prev?.loaded ?? false, start: prev?.start ?? false });
       });
-      openThread(name);
+      openPage(name);
       return true;
     },
     () => {
@@ -1071,7 +1071,7 @@ async function askHeld(name: string) {
         const fresh = late.redo(sinceRenamed(page, me)).filter((l) => l.id >= top && !gone.has(l.id));
         holdThread(name, (prev) => ({ ...prev!, lines: merge(prev!.lines, fresh), doubt: low <= top ? undefined : low }));
         for (const { id } of held) if (id >= low && id < before && !there.has(id)) hearGone(name, id);
-        openThread(name);
+        openPage(name);
       }
       return true;
     },
@@ -1484,9 +1484,22 @@ function openThread(name: string) {
     .catch(() => undefined);
 }
 
+function dropGone(name: string, only?: number) {
+  if (store.get(shieldStateAtom) !== 'ready' || !store.get(shieldDmsAtom)) return;
+  void sealer()
+    .then((s) => s.goneLines(name, only))
+    .then((ids) => ids.forEach((id) => hearGone(name, id)))
+    .catch(() => undefined);
+}
+
+function openPage(name: string) {
+  openThread(name);
+  dropGone(name);
+}
+
 store.sub(shieldStateAtom, () => {
   if (store.get(shieldStateAtom) !== 'ready') return;
-  for (const name of Object.keys(store.get(dmThreadsAtom))) openThread(name);
+  for (const name of Object.keys(store.get(dmThreadsAtom))) openPage(name);
   for (const d of store.get(dmsAtom)) if (d.last?.sealed && d.last.lock !== 'ok') openLast(d.name, d.last);
   openHits();
 });
@@ -1649,7 +1662,10 @@ function openAround(name: string, id: number): Promise<boolean | null> {
     async (landed, me, late, load) => {
       const older = (await api.dmThread(name, id + 1)).lines.map(lineOf);
       if (!landed()) return null;
-      if (older.at(-1)?.id !== id) return false;
+      if (older.at(-1)?.id !== id) {
+        dropGone(name, id);
+        return false;
+      }
       const newer = (await api.dmThreadAfter(name, id)).lines.map(lineOf);
       if (!landed()) return null;
       const prev = store.get(dmThreadsAtom)[name];
@@ -1663,7 +1679,7 @@ function openAround(name: string, id: number): Promise<boolean | null> {
       if (!joined && last) noteLast(name, last);
       const missed = heldIn(prev).filter((l) => l.id > end && l.id > read);
       setThread(name, () => ({ ...prev, lines, start: older.length < PAGE, doubt: undefined, missed: joined ? undefined : missed.map((l) => ({ id: l.id, from: l.from })) }));
-      openThread(name);
+      openPage(name);
       return true;
     },
     () => null

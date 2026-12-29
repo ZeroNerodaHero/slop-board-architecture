@@ -12,7 +12,7 @@ import { nextTurn } from '@/infra/failed-lines';
 import { b64u } from '@/infra/shield/codec';
 import { noWipeSince } from '@/infra/shield/db';
 import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
-import { addSeen, cacheAll, cacheDel, cacheGet, cachePut, dmPlace, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
+import { addSeen, cacheAll, cacheDel, cacheGet, cacheIds, cachePut, dmPlace, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
@@ -449,10 +449,16 @@ async function quoteIn(name: string, line: DmLine, keep: boolean): Promise<DmRep
   return read && 'inner' in read && read.inner ? quoteFrom(id, from, read.inner) : { id, from };
 }
 
-function isWhole(name: string, id: number): boolean {
+function stretchOf(name: string): [number, number] | null {
   const thread = store.get(dmThreadsAtom)[name];
-  if (!thread?.loaded || thread.seam !== undefined || (thread.missed && id > (thread.lines.at(-1)?.id ?? 0))) return false;
-  return thread.start || id >= (thread.lines[0]?.id ?? Infinity);
+  if (!thread?.loaded || thread.seam !== undefined) return null;
+  const from = thread.start ? 0 : thread.lines[0]?.id;
+  return from === undefined ? null : [from, thread.missed ? (thread.lines.at(-1)?.id ?? 0) : Number.MAX_SAFE_INTEGER];
+}
+
+function missingIn(name: string, id: number): boolean {
+  const [from, to] = stretchOf(name) ?? [1, 0];
+  return id >= from && id <= to && !lineIn(name, id);
 }
 
 async function quoteOf(name: string, id: number): Promise<DmReply> {
@@ -464,8 +470,9 @@ async function quoteOf(name: string, id: number): Promise<DmReply> {
   const place = placeOf(name);
   const cache = shieldCacheKey();
   const hit = place && cache ? await cacheGet(cache, place, id).catch(() => null) : null;
-  if (hit) return quoteFrom(id, hit.from === store.get(myIdAtom) ? (store.get(meAtom) ?? '') : name, hit.inner);
-  return isWhole(name, id) ? { id, gone: true } : { id, waiting: true };
+  const missing = missingIn(name, id);
+  if (hit && !missing) return quoteFrom(id, hit.from === store.get(myIdAtom) ? (store.get(meAtom) ?? '') : name, hit.inner);
+  return missing && !hit ? { id, gone: true } : { id, waiting: true };
 }
 
 const orLater = (quote: Promise<DmReply>) =>
@@ -667,4 +674,31 @@ export async function searchHere(name: string, q: string): Promise<DmLine[]> {
 export function forgetLine(name: string, id: number) {
   const place = placeOf(name);
   if (place) void cacheDel(place, id).catch(() => undefined);
+}
+
+export async function goneLines(name: string, only?: number): Promise<number[]> {
+  const still = noWipeSince();
+  const signer = shieldSigner();
+  const place = placeOf(name);
+  const peerId = peerIdOf(name);
+  const stretch = only === undefined ? stretchOf(name) : ([only, Number.MAX_SAFE_INTEGER] as const);
+  if (!signer || !place || !stretch) return [];
+  const kept = await cacheIds(place, ...stretch);
+  const mine = b64u.encode(signer.kid);
+  const shared = kept.some((id) => lineIn(name, id));
+  const gone: number[] = [];
+  let there = new Set<number>();
+  let low = Infinity;
+  for (const id of kept.filter((one) => (only === undefined ? missingIn(name, one) : one === only && !lineIn(name, one))).reverse()) {
+    if (id < low) {
+      const page = await api.dmThread(name, id + 1, true).catch(() => null);
+      if (!still() || placeOf(name) !== place) return [];
+      const them = page?.keys?.them;
+      if (page?.keys?.me !== mine || (them ? them.user_id !== peerId : !shared)) break;
+      there = new Set(page.lines.map((l) => l.id));
+      low = page.lines[0]?.id ?? 0;
+    }
+    if (!there.has(id)) gone.push(id);
+  }
+  return gone;
 }
