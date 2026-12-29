@@ -2769,7 +2769,7 @@
         "Up to 20 roles.",
         "Powers: about, roles, channels, kick, ban, emotes and bypass filter.",
         "You cannot hand out a power you do not have.",
-        "Saving one sends only what you changed, and an open role shows what others change. You can also give a role from a person's popup. Opening a role shows it without starting to edit its name; only a new role starts there."
+        "Saving one sends only what you changed, and an open role shows what others change. That also holds for a change made while your save is on its way. You can also give a role from a person's popup. Opening a role shows it without starting to edit its name; only a new role starts there."
       ],
       "also": [
         "permissions",

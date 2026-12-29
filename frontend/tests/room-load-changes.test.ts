@@ -2097,3 +2097,17 @@ test('a call follows its own channel through a missed swap', async () => {
   assert.equal(nameNow('talk'), 'den')
   store.set(voiceCallAtom, IDLE)
 })
+
+for (const [edit, own] of [[{ name: 'calm' }, 'told'], [{ name: 'calm', about: 'mine' }, 'told'], [{ about: 'mine' }, 'told'], [{ about: 'mine' }, 'not told yet']] as const)
+  test(`my answer to ${Object.keys(edit).join(' and ')} of a channel, ${own}, and somebody else's words in between`, async () => {
+    await arrive(false)
+    void editChannel(server, 'side', edit)
+    await settle()
+    const uid = spots().side
+    const name = 'name' in edit ? edit.name : 'side'
+    if ('name' in edit) await tell(moves('side', name))
+    if ('about' in edit && own === 'told') await tell({ what: 'channel_about', channel: name, about: 'mine' })
+    await tell({ what: 'channel_about', channel: name, about: 'theirs' })
+    await edits[0]!(channel(name, { uid, about: 'about' in edit ? 'mine' : 'older' }))
+    assert.equal(shown()?.channels.find((c) => c.name === name)?.about, own === 'told' ? 'theirs' : 'mine')
+  })

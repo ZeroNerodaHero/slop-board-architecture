@@ -358,6 +358,24 @@ export async function setChannelOrder(server: string, order: string[]): Promise<
 
 const edits = new Set<GroupChange[]>();
 
+export async function savedInRoom<T>(
+  server: string,
+  saving: Promise<T>,
+  isOwn: (change: GroupChange, done: T) => boolean,
+  write: (room: GroupRoom, done: T) => GroupRoom
+): Promise<T> {
+  const heard: GroupChange[] = [];
+  const landed = roomLanded;
+  const same = sameAccount();
+  edits.add(heard);
+  const done = await saving.finally(() => edits.delete(heard));
+  const room = store.get(roomAtom);
+  if (!same() || room?.name !== server || heard.some((change) => isOwn(change, done))) return done;
+  store.set(roomAtom, write(room, done));
+  if (landed !== roomLanded) void loadRoom();
+  return done;
+}
+
 export async function editChannel(server: string, from: string, edit: { name?: string; about?: string }, givesUp = false): Promise<void> {
   const heard: GroupChange[] = [];
   edits.add(heard);
@@ -366,6 +384,7 @@ export async function editChannel(server: string, from: string, edit: { name?: s
   if (!room || room.name !== server) return;
   if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
   const now = store.get(roomAtom) ?? room;
+  if (edit.about === undefined || heard.some((change) => change.what === 'channel_about' && change.channel === done.name && change.about === done.about)) return;
   if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withAbout(now, done.name, done.about));
 }
 

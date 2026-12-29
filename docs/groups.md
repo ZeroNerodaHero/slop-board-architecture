@@ -269,6 +269,8 @@ In the manage window the answer of a save never writes over what was typed since
 
 The manage window has a requests tab only in a group that is not public (`asksWithBans` in `group-privacy.ts`, the same answer as the privacy switch shows). With nothing waiting it says `no requests` in the middle of the pane (`#manage-requests-empty`); a list that could not load says so with `try again`. A public group has no requests tab: an ask past an ip ban stands at the top of the bans tab, and a group that turns public with the requests tab open shows the bans tab (`openTab`).
 
+In the manage window the answer of a save writes only what that save sent, and only when nothing newer is known (`savedInRoom` in `room-atoms.ts`): once its own fact was heard, the live facts are ahead of the answer and it writes nothing; when the group was read again meanwhile, it writes its part and the group is read once more. So what another manager changed while the save was out stays. An open channel form holds what the channel was when it was opened; after a save that leaves it open, the parts you did not change since follow the channel.
+
 ## not here
 
 - invites and approvals for groups that are not private (shield), other than an ip ban appeal. an unlisted group is still joined by anyone with the name.

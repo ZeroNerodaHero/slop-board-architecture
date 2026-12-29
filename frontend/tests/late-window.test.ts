@@ -1102,7 +1102,8 @@ test('every save of a channel that stays open sends only what changed since the 
   await elsewhere({ roles: [] })
   await press('channel-cooldown-30')
   await submit('channel-name')
-  assert.deepEqual(puts, ['one/cooldown 15', 'one/roles ["blue"]', 'one/cooldown 30'])
+  assert.deepEqual(puts, ['one/cooldown 15', 'one/roles ["red","blue"]', 'one/cooldown 30'])
+  assert.deepEqual(parts, [{ add: ['blue'], remove: [] }])
 })
 
 test('a channel save that failed half way sends the rest the next time, and nothing twice', async () => {
@@ -2673,4 +2674,230 @@ test('channel: deleted while the group is left: the waiting save is told in plai
   room = { ...room, channels: room.channels.filter((one) => one.uid !== 'one') }
   await ends()
   assert.deepEqual(heardOf(), refusedAt('slop', 'channel cooldown', 'the channel is gone'))
+})
+
+const { roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const roomSeen = () => store.get(roomAtom) as unknown as Record<string, unknown> & typeof room
+const roleSeen = () => roomSeen().roles.find((one) => one.id === 'red')!
+let kept: RegExp | null = null
+let letGo: (() => void)[] = []
+const unkept = globalThis.fetch
+globalThis.fetch = (async (path: string, init?: RequestInit) => {
+  const done = await unkept(path, init)
+  if (kept?.test(`${init?.method ?? 'GET'} ${path}`)) await new Promise<void>((next) => letGo.push(next))
+  return done
+}) as typeof fetch
+afterEach(() => {
+  kept = null
+  for (const go of letGo.splice(0)) go()
+})
+const answered = async () => {
+  kept = null
+  assert.equal(letGo.length, 1)
+  letGo.splice(0)[0]!()
+  await pass(500)
+}
+const theySay = async (what: string, change: object) => {
+  room = { ...room, ...change } as never
+  heard({ what, ...(what === 'owner_role' ? { name: (change as { owner_role: string }).owner_role } : change) })
+  await settle()
+}
+const readAgain = async () => {
+  heard({ what: 'seers' })
+  await pass(500)
+}
+
+const PLAIN: [string, () => Promise<unknown>, string, string, object, object, object][] = [
+  ['about', () => openField('group-about'), 'group-about', 'mine', { about: 'mine' }, { about: 'theirs' }, { about: '' }],
+  ['tab_title', () => openField('group-tab-title'), 'group-tab-title', 'mine', { tab_title: 'mine' }, { tab_title: 'theirs' }, { tab_title: null }],
+  ['color', inAbout, 'group-color', '#abcdef', { color: '#abcdef', text_color: null }, { color: '#abcdef', text_color: '#ffffff' }, { color: '#112233', text_color: null }],
+  ['owner_role', () => openField('owner-role-name'), 'owner-role-name', 'mine', { owner_role: 'mine' }, { owner_role: 'theirs' }, { owner_role: 'owner' }]
+]
+for (const [what, open, id, words, mine, theirs, before] of PLAIN) {
+  const seen = () => Object.fromEntries(Object.keys(mine).map((part) => [part, roomSeen()[part]]))
+  const out = async () => {
+    await open()
+    room = { ...room, ...before } as never
+    await theySay(what, before)
+    type(id, words)
+    kept = /^PUT /
+    await submit(id)
+  }
+  for (const [how, last] of [['something new', theirs], ['the old value again', before]] as const)
+    test(`${what}: another manager saves ${how} before my answer arrives: theirs stays`, async () => {
+      await out()
+      await theySay(what, mine)
+      await theySay(what, last)
+      await answered()
+      assert.deepEqual(seen(), last)
+    })
+  test(`${what}: my save that came after theirs is shown, also when mine is not heard yet`, async () => {
+    await out()
+    await theySay(what, theirs)
+    room = { ...room, ...mine } as never
+    await answered()
+    assert.deepEqual(seen(), mine)
+  })
+  test(`${what}: a save nobody told about is shown by its answer`, async () => {
+    await out()
+    room = { ...room, ...mine } as never
+    await answered()
+    assert.deepEqual(seen(), mine)
+  })
+  test(`${what}: the group read again while the save is out is newer than its answer`, async () => {
+    await out()
+    room = { ...room, ...theirs } as never
+    await readAgain()
+    await answered()
+    assert.deepEqual(seen(), theirs)
+  })
+}
+
+const ROLE_FIELDS: [string, () => unknown, RoleBy, RoleBy, RoleBy][] = [
+  ['name', () => type('role-name', 'mine'), { name: 'mine' }, { name: 'theirs' }, { name: 'red' }],
+  ['color', () => type('role-color', '#123456'), { color: '#123456' }, { color: '#abcdef' }, { color: '#5865f2' }],
+  ['cooldown', () => press('role-cooldown-15'), { cooldown: 15 }, { cooldown: 60 }, { cooldown: 0 }],
+  ['kick', () => press('role-perm-kick'), { perms: { kick: false } }, { perms: { ban: false } }, { perms: { kick: true } }]
+]
+const partsOf = ({ name, color, cooldown, perms }: typeof room.roles[number]) => ({ name, color, cooldown, kick: perms.kick, ban: perms.ban })
+const formOf = () => ({ name: shows('role-name'), color: shows('role-color'), cooldown: [0, 15, 60].find((one) => litRole(`cooldown-${one}`)[0]), kick: litRole('perm-kick')[0], ban: litRole('perm-ban')[0] })
+for (const [stays, save] of [[false, () => submit('role-name')], [true, saveKey]] as const)
+  for (const [mine, change, own] of ROLE_FIELDS) {
+    for (const [other, , theirs, back] of ROLE_FIELDS)
+      for (const by of mine === other ? [theirs, back] : [theirs])
+        test(`a role: I save the ${mine}${stays ? ' with the keys' : ''}, another manager ${by === back ? 'puts back' : 'changes'} the ${other} before my answer: both are shown`, async () => {
+          await openRole()
+          await change()
+          kept = /^PATCH /
+          await save()
+          await roleBy(own)
+          await roleBy(by)
+          await answered()
+          const truth = partsOf(room.roles[0]!)
+          assert.deepEqual(partsOf(roleSeen()), truth)
+          assert.equal(has('role-name'), stays)
+          if (!stays) await press('role-row-red')
+          assert.deepEqual(formOf(), truth)
+          assert.equal(keys.save!.dirty, false)
+        })
+    test(`a role: the answer to the ${mine}${stays ? ' saved with the keys' : ''} changes nothing else`, async () => {
+      await openRole()
+      await change()
+      const others = Object.assign({}, ...ROLE_FIELDS.filter(([field]) => field !== mine).map(([, , , by]) => by)) as RoleBy
+      kept = /^PATCH /
+      await save()
+      await roleBy(others)
+      await answered()
+      assert.deepEqual(partsOf(roleSeen()), partsOf({ ...room.roles[0]!, ...own, perms: { ...room.roles[0]!.perms, ...own.perms } }))
+    })
+  }
+
+const seersSeen = () => roomSeen().roles.filter((one) => (one.channels as string[]).includes('one')).map((one) => one.id)
+for (const [stays, save] of [[false, () => submit('channel-name')], [true, saveKey]] as const) {
+  for (const last of [['blue'], []])
+    test(`who sees a channel${stays ? ', saved with the keys' : ''}: another manager picks ${last[0] ?? 'everyone'} before my answer arrives: theirs stays`, async () => {
+      await openOne()
+      await press('channel-role-red')
+      kept = /\/roles$/
+      await save()
+      await elsewhere({ roles: ['red'] })
+      await elsewhere({ roles: last })
+      await answered()
+      assert.deepEqual(seersSeen(), last)
+      assert.equal(has('channel-name'), stays)
+      if (!stays) await press('channel-open-one')
+      assert.deepEqual(lit('role-red', 'role-blue'), [false, last.length > 0])
+      assert.equal(keys.save!.dirty, false)
+    })
+  test(`a channel's cooldown${stays ? ', saved with the keys' : ''}: another manager changes it before my answer arrives: theirs stays`, async () => {
+    await openOne()
+    await press('channel-cooldown-15')
+    kept = /\/cooldown$/
+    await save()
+    for (const cooldown of [15, 60]) {
+      byOther({ cooldown })
+      heard({ what: 'channel_cooldown', channel: 'one', cooldown })
+      await settle()
+    }
+    await answered()
+    assert.equal(roomSeen().channels.find((one) => one.name === 'one')!.cooldown, 60)
+    if (!stays) await press('channel-open-one')
+    assert.deepEqual([lit('cooldown-60', 'cooldown-15'), keys.save!.dirty], [[true, false], false])
+  })
+  test(`a channel's name${stays ? ', saved with the keys' : ''}: what another manager changed before my answer arrives is shown`, async () => {
+    await openOne()
+    type('channel-name', 'solo')
+    kept = /\/channels\/one$/
+    await save()
+    room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'solo' } : one)) }
+    heard({ what: 'channel_renamed', channel: 'one', name: 'solo', uid: 'one' })
+    room = { ...room, channels: room.channels.map((one) => (one.name === 'solo' ? { ...one, cooldown: 60 } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.id === 'blue' ? ['solo'] : [] })) as never }
+    heard({ what: 'channel_cooldown', channel: 'solo', cooldown: 60 })
+    heard({ what: 'seers' })
+    await pass(300)
+    await answered()
+    if (!stays) await press('channel-open-solo')
+    assert.deepEqual([shows('channel-name'), lit('cooldown-60', 'role-red', 'role-blue'), keys.save!.dirty], ['solo', [true, false, true], false])
+  })
+}
+
+for (const [what, open, id, words, mine, , before] of PLAIN.filter(([name]) => name !== 'color'))
+  test(`${what}: a waiting press for the old words is sent when the group was read again before the first save arrived`, async () => {
+    await open()
+    room = { ...room, ...before } as never
+    await theySay(what, before)
+    const old = shows(id)
+    fieldSaves.length = 0
+    type(id, words)
+    kept = /^PUT /
+    await submit(id)
+    await readAgain()
+    type(id, old)
+    await submit(id)
+    room = { ...room, ...mine } as never
+    await answered()
+    assert.deepEqual(fieldSaves.map((one) => one.split(': ')[1]), [words, old])
+  })
+
+test('who sees a channel, saved with the keys: what another manager picked is read after my answer: the open form shows it', async () => {
+  await openOne()
+  await press('channel-role-red')
+  kept = /\/roles$/
+  await saveKey()
+  await elsewhere({ roles: ['red'] })
+  await answered()
+  await elsewhere({ roles: ['blue'], cooldown: 60 })
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-60'), keys.save!.dirty], [[false, true, true], false])
+  await press('channel-role-red')
+  await elsewhere({ roles: [], cooldown: 15 })
+  assert.deepEqual([lit('role-red', 'role-blue', 'cooldown-15'), keys.save!.dirty], [[true, true, true], true])
+})
+
+test('what I choose in a channel while its save is out stays over what another manager changed', async () => {
+  await openOne()
+  await press('channel-cooldown-15')
+  kept = /\/cooldown$/
+  await saveKey()
+  await press('channel-cooldown-30')
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'], cooldown: 60 })
+  await answered()
+  assert.deepEqual([lit('cooldown-30', 'role-red'), keys.save!.dirty], [[true, true], true])
+  await saveKey()
+  assert.deepEqual([puts.slice(1), parts], [['one/roles ["red"]', 'one/cooldown 30'], [{ add: ['red'], remove: [] }]])
+})
+
+test('an answer that comes to another account or another group writes nothing', async () => {
+  for (const goes of [() => become('bob'), () => move('/elsewhere')]) {
+    await arrive('/groups/slop')
+    let answer: (about: string) => void = () => undefined
+    let wrote = 0
+    const saving = savedInRoom('slop', new Promise<string>((done) => (answer = done)), () => false, (now) => ((wrote += 1), now))
+    await goes()
+    answer('mine')
+    await saving
+    assert.equal(wrote, 0)
+    leave()
+    store.set(auth.meAtom, 'ann')
+  }
 })
