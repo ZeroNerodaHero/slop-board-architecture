@@ -344,6 +344,8 @@ const PROMISES: [string, 'save' | 'answer', (() => Promise<unknown>)[], string, 
   ['a link and the size, stored; another size set there, the link removed here', 'answer', [H, sets('size-large')], 'row small a H', [() => click('socials-remove-1')], 'row large a', 1],
   ['a link and the size, stored; another size set there, the link corrected here', 'answer', [H, sets('size-large')], 'row small a H', [() => types(1, 'I')], 'row large a I', 1],
   ['a link and the size, stored; the link removed there, the size put back here', 'answer', [H, sets('size-large')], 'row large a', [sets('size-medium')], 'row medium a H', 1],
+  ['a link and the size, stored; another size set there, the first size picked here', 'answer', [H, sets('size-large')], 'row small a H', [sets('size-medium')], 'row medium a H', 1],
+  ['a link and the size, not stored; another size set there, the first size picked here', 'save', [H, sets('size-large')], 'row small a', [sets('size-medium')], 'row medium a H', 1],
   ['a link corrected and the size, not stored; the corrected one added there', 'save', [() => types(0, 'H'), sets('size-large')], 'row medium a H', [], 'row large H', 1]
 ];
 for (const [name, lost, first, there, then, want, sends] of PROMISES)
@@ -361,6 +363,23 @@ for (const [name, lost, first, there, then, want, sends] of PROMISES)
     await click('socials-save');
     assert.deepEqual([look(kept), puts.length, listed(), editing(), told()], [want, sends, want.split(' ').slice(2).join(' '), false, 0]);
   });
+
+test('a save without an answer: two alike, one corrected and moved up, the corrected one removed there, saved again: the other one stays', async () => {
+  const base = rowsOf(doc('v', 'v') as Socials);
+  const [one, two] = base.links;
+  const mine = { ...base, links: [{ ...two!, ...(link('X') as object) }, one!] } as SocialsRows;
+  const ground = { now: base };
+  me = WHO;
+  store.set(meAtom, undefined);
+  await reloadMe();
+  kept = doc('v', 'v');
+  refuses = 'answer';
+  await assert.rejects(saveMySocials('ann', mine, ground));
+  refuses = null;
+  kept = doc('v');
+  await saveMySocials('ann', mine, ground);
+  assert.equal(words(kept), 'X v');
+});
 
 test('a save without an answer, only some of it shown, and the next one refused too: it is told again, and the third press sends it all', async () => {
   await open('a');
@@ -414,8 +433,8 @@ test('a save without an answer, random changes here and there around it: no pres
     const said = JSON.stringify([run, lost, sent, base, first, left, there, last, got].map((it) => (typeof it === 'object' ? `${it.layout} ${it.size} ${labels(it)}` : it)));
     const stood = sent && there.layout === first.layout && there.size === first.size;
     for (const part of ['layout', 'size'] as const) {
-      if (last[part] === base[part] ? there[part] === first[part] : last[part] !== first[part] || !stood) assert.equal(got[part], last[part], said);
-      if (last[part] === base[part] && there[part] !== first[part]) assert.equal(got[part], there[part], said);
+      if (last[part] !== first[part] || (first[part] !== base[part] && !stood)) assert.equal(got[part], last[part], said);
+      if (last[part] === first[part] && first[part] === base[part]) assert.equal(got[part], there[part], said);
     }
     const shown = [...labels(base), ...labels(first), ...labels(left)];
     for (const label of labels(there)) if (!shown.includes(label) && !labels(first).some((mine) => mine.startsWith(label))) assert.ok(labels(got).includes(label), `lost ${label} ${said}`);

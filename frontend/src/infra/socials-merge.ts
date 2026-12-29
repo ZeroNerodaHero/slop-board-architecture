@@ -63,8 +63,9 @@ export interface Unsure {
   before: Socials;
 }
 
-export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure, now: Socials): SocialsRows {
-  const look = { layout: now.layout === words.layout ? words.layout : ground.layout, size: now.size === words.size ? words.size : ground.size };
+export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure, mine: Socials, now: Socials): SocialsRows {
+  const lost = (part: 'layout' | 'size') => mine[part] === words[part] && now[part] !== words[part];
+  const look = { layout: (lost('layout') ? ground : words).layout, size: (lost('size') ? ground : words).size };
   if (linksLanded(sent, before, now)) return { ...look, links: words.links };
   const left = now.links.map(plain);
   const claim = (link: SocialLink) => {
@@ -83,9 +84,9 @@ export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure
     const had = was.get(link.row);
     if (!(had && claim(had)) && claim(link)) was.set(link.row, link);
   }
-  const mine = words.links.map((link) => link.row).filter((row) => was.has(row));
+  const sentRows = words.links.map((link) => link.row).filter((row) => was.has(row));
   const old = ground.links.map((link) => link.row);
-  const order = sameOrder(words, now) ? weave(mine, old) : weave(old, mine);
+  const order = sameOrder(words, now) && !sameOrder(ground, now) ? weave(sentRows, old) : weave(old, sentRows);
   return { ...look, links: order.map((row) => was.get(row)!) };
 }
 

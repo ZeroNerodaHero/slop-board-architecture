@@ -378,7 +378,8 @@ A save that failed may have been stored all the same, and the next read tells (`
 shows all the press sent: the layout, the size, each link it changed in exactly the count sent, and the order when it moved
 links. Then its words are the ground. In every other case the next press sends, and a refusal is told. So a link another device
 added too never hides a size that did not arrive. What the read does show of that save joins the ground (`groundAfter`), so a link that arrived
-and is then removed here goes, even when the other device has changed the size since.
+and is then removed here goes, even when the other device has changed the size since. A layout or size picked
+after the lost press always counts, also when it is the one the editor opened on.
 
 ## `socials-merge.ts`
 

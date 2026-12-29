@@ -69,7 +69,7 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
     if (!same()) throw new Error('logged out');
     const { unsure } = ground;
     const landed = !unsure || hasLanded(unsure.sent, unsure.before, now);
-    if (unsure) ground.now = landed ? unsure.words : groundAfter(ground.now, unsure, now);
+    if (unsure) ground.now = landed ? unsure.words : groundAfter(ground.now, unsure, doc, now);
     const merged = mergeSocials(ground.now, doc, now);
     let kept = now;
     if (!landed || socialsKey(merged) !== socialsKey(now)) {
