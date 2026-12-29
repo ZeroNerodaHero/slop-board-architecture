@@ -617,7 +617,7 @@ CASES['about and tab title: both refused after settings is closed: both are told
   await it.answer();
   await heard(it, /^about and tab title not saved not allowed$/);
 };
-const PLACES = ['home', 'another group', 'own profile'];
+const LEFT_FOR = ['home', 'another group', 'own profile'];
 const leftWith = async (it, what, ends, to) => {
   const [tab, id, , row] = FIELDS[what];
   it.at.ends = ends;
@@ -630,7 +630,7 @@ const leftWith = async (it, what, ends, to) => {
   await it.goes(to);
 };
 for (const what of ['about', 'channel name'])
-  for (const to of PLACES) {
+  for (const to of LEFT_FOR) {
     for (const [i, end] of ['refused', 'banned', 'deleted', 'turned down'].entries())
       CASES[`${what}: ${end} after the group was left for ${to}: told once, with the name of the group`] = async (it) => {
         await leftWith(it, what, [end], to);
@@ -638,7 +638,7 @@ for (const what of ['about', 'channel name'])
         await it.answer();
         await heard(it, new RegExp(`^garden · ${what} not saved${ENDS[end].says.source}`));
         same(await it.notices(), 1, 'how many notices');
-        await closes(it, (i + PLACES.indexOf(to)) % 2 ? 'escape' : 'ok', path);
+        await closes(it, (i + LEFT_FOR.indexOf(to)) % 2 ? 'escape' : 'ok', path);
       };
     CASES[`${what}: stored after the group was left for ${to}: nothing is told`] = async (it) => {
       await leftWith(it, what, [null], to);
@@ -647,7 +647,7 @@ for (const what of ['about', 'channel name'])
       same([await it.said(), await it.notices(), STORED[what](it.at.room)], ['', 0, `${FIELDS[what][2]}two`], 'what is told and stored');
     };
   }
-for (const to of PLACES)
+for (const to of LEFT_FOR)
   CASES[`channel deleted while its save waits and the group was left for ${to}: told once, in plain words`] = async (it) => {
     await it.fromList();
     await it.into('channels', 'channel-name', 'channel-open-music');
