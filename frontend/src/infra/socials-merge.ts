@@ -15,6 +15,7 @@ export const rowsOf = (doc: Socials): SocialsRows => ({ ...doc, links: doc.links
 
 const plain = ({ kind, url, label }: SocialLink): SocialLink => ({ kind, url, label });
 const same = (a: SocialLink, b: SocialLink) => a.kind === b.kind && a.url === b.url && a.label === b.label;
+const sameUrl = (a: SocialLink, b: SocialLink) => a.url === b.url;
 const alike = (a: SocialLink, b: SocialLink) => a.kind === b.kind && a.label === b.label && (a.kind !== 'web' || a.label !== '' || hostOf(a.url) === hostOf(b.url));
 
 function weave<T>(main: T[], other: T[]): T[] {
@@ -68,10 +69,13 @@ export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure
   const look = { layout: (lost('layout') ? ground : words).layout, size: (lost('size') ? ground : words).size };
   if (linksLanded(sent, before, now)) return { ...look, links: words.links };
   const left = now.links.map(plain);
-  const claim = (link: SocialLink) => {
-    const at = left.findIndex((one) => same(one, link));
-    if (at >= 0) left.splice(at, 1);
-    return at >= 0;
+  const found = new Set<number>();
+  const claim = (link: LinkRow, fits = same) => {
+    const at = found.has(link.row) ? -1 : left.findIndex((one) => fits(link, one));
+    if (at < 0) return false;
+    left.splice(at, 1);
+    found.add(link.row);
+    return true;
   };
   const was = new Map(ground.links.map((link) => [link.row, link]));
   const typed = words.links.filter((link) => {
@@ -80,10 +84,15 @@ export function groundAfter(ground: SocialsRows, { words, sent, before }: Unsure
     claim(link);
     return false;
   });
+  let refused = false;
   for (const link of typed) {
     const had = was.get(link.row);
-    if (!(had && claim(had)) && claim(link)) was.set(link.row, link);
+    if (had && claim(had)) refused = true;
+    else if (claim(link)) was.set(link.row, link);
   }
+  for (const link of ground.links) if (claim(link)) refused = true;
+  for (const fits of [sameUrl, alike]) for (const link of ground.links) claim(link, fits);
+  for (const link of typed) if (!refused && claim(link, sameUrl)) was.set(link.row, link);
   const sentRows = words.links.map((link) => link.row).filter((row) => was.has(row));
   const old = ground.links.map((link) => link.row);
   const order = sameOrder(words, now) && !sameOrder(ground, now) ? weave(sentRows, old) : weave(old, sentRows);
@@ -130,7 +139,7 @@ export function mergeSocials(base: SocialsRows, mine: SocialsRows, newest: Socia
     if (places.has(i)) gone.add(places.get(i)!);
     places.set(i, at);
   }
-  place((link, now) => link.url === now.url);
+  place(sameUrl);
   base.links.forEach((link, i) => {
     if (!here.has(link.row) && places.has(i)) gone.add(places.get(i)!);
   });

@@ -364,6 +364,37 @@ for (const [name, lost, first, there, then, want, sends] of PROMISES)
     assert.deepEqual([look(kept), puts.length, listed(), editing(), told()], [want, sends, want.split(' ').slice(2).join(' '), false, 0]);
   });
 
+const RENAMED: [string, 'save' | 'answer', string, string, string, string][] = [
+  ['its address changed here, stored; its name changed there', 'answer', 'a b c', 'a b>b@new c', 'a B@new c', 'a B@new c'],
+  ['added here, stored; its name changed there', 'answer', 'a b', 'a b n', 'a b N@n', 'a b N@n'],
+  ['added here, stored; its name changed there and moved to the top', 'answer', 'a b', 'a b n', 'N@n a b', 'N@n a b'],
+  ['added here, stored; its name changed there, one added there', 'answer', 'a', 'a n', 'a N@n P', 'a N@n P'],
+  ['two addresses changed here, stored; both names changed there', 'answer', 'a b', 'a>a@x b>b@y', 'A@x B@y', 'A@x B@y'],
+  ['the same address added twice here, stored; one name changed there', 'answer', 'a', 'a n m@n', 'a N@n m@n', 'a N@n m@n'],
+  ['a second one with the same address added here, not stored; the first renamed there', 'save', 'a', 'a b@a', 'A@a', 'A@a b@a'],
+  ['one renamed, a second one with its address added here, not stored; the first renamed there', 'save', 'a', 'a>a!@a b@a', 'A@a', 'a! b@a'],
+  ['one removed, one with its address added here, not stored', 'save', 'a b', 'b n@a', 'a b', 'b n@a'],
+  ['one renamed and one added here, not stored; the same address added there with another name', 'save', 'a', 'a>a!@a n', 'a N@n', 'a! N@n n'],
+  ['added here, not stored; the address of another one changed to it there', 'save', 'a b', 'a b n', 'a b@n', 'a b@n n'],
+  ['renamed here, stored; its address changed there: both stay', 'answer', 'a b c', 'a b>B@b c', 'a B@x c', 'a B@b B@x c']
+];
+for (const [name, lost, base, mine, there, want] of RENAMED)
+  test(`a save without an answer, a link ${name}: saved again`, async () => {
+    const rows = rowsOf(doc(...list(base)) as Socials);
+    const typed = from(rows, list(mine));
+    const ground = { now: rows };
+    me = WHO;
+    store.set(meAtom, undefined);
+    await reloadMe();
+    kept = doc(...list(base));
+    refuses = lost;
+    await assert.rejects(saveMySocials('ann', typed, ground));
+    refuses = null;
+    kept = doc(...list(there));
+    await saveMySocials('ann', typed, ground);
+    assert.equal(words(kept), want);
+  });
+
 test('a save without an answer: two alike, one corrected and moved up, the corrected one removed there, saved again: the other one stays', async () => {
   const base = rowsOf(doc('v', 'v') as Socials);
   const [one, two] = base.links;
@@ -440,6 +471,53 @@ test('a save without an answer, random changes here and there around it: no pres
     for (const label of labels(there)) if (!shown.includes(label) && !labels(first).some((mine) => mine.startsWith(label))) assert.ok(labels(got).includes(label), `lost ${label} ${said}`);
     for (const label of [...labels(base), ...labels(first)]) if (!labels(last).includes(label) && !labels(there).some((it) => it !== label && (it.startsWith(label) || label === `${it}x`))) assert.ok(!labels(got).includes(label), `came back ${label} ${said}`);
     for (const label of labels(last)) if (!labels(base).includes(label) && !(labels(left).includes(label) && !labels(there).includes(label))) assert.ok(labels(got).includes(label), `dropped ${label} ${said}`);
+  }
+});
+
+test('a save without an answer, names and addresses that are there twice, renamed, moved, added and removed there: no address is lost, none removed nowhere stands once too often', async () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  let fresh = 10;
+  const some = (at: number | string = random(6), names = 'ABCDEFGH') => link(`${names[random(8)]}@${at}`);
+  const change = (rows: SocialsRows, here: boolean): SocialsRows => {
+    const links = [...rows.links];
+    for (let i = random(4); i > 0; i--) {
+      const at = random(links.length + 1);
+      const had = links[at];
+      const what = random(here ? 5 : 4);
+      if (!had || what === 0) links.splice(at, 0, newRow(here ? some() : some(links[random(links.length * 2)]?.url.split('/').at(-1) ?? fresh++, 'STUVWXYZ') as never));
+      else if (what === 1) links.splice(at, 1);
+      else if (what === 2) links.push(...links.splice(at, 1));
+      else links[at] = { ...had, ...(what === 3 ? { label: some(0, here ? undefined : 'STUVWXYZ').label } : { url: some().url }) };
+    }
+    return { ...rows, links };
+  };
+  const urls = (socials: Socials) => socials.links.map(({ url }) => url).sort();
+  me = WHO;
+  store.set(meAtom, undefined);
+  await reloadMe();
+  for (let run = 0; run < 4000; run++) {
+    const base = rowsOf({ ...doc(), links: Array.from({ length: random(4) }, () => some()) } as Socials);
+    const mine = change(base, true);
+    const ground = { now: base };
+    kept = { ...doc(), links: base.links as never };
+    refuses = random(2) ? 'answer' : 'save';
+    puts = [];
+    await saveMySocials('ann', mine, ground).catch(() => undefined);
+    const truth = refuses === 'answer' && puts.length ? mine : base;
+    const said = [words(base as never), words(mine as never), `${refuses} ${words(kept)}`];
+    const was = rowsOf(kept as unknown as Socials);
+    const there = change(was, false);
+    const gone = was.links.some(({ row }) => !there.links.some((one) => one.row === row));
+    kept = { ...kept, links: there.links as never };
+    said.push(`there ${words(kept)}`);
+    refuses = null;
+    const want = mergeSocials(truth, mine, there);
+    await saveMySocials('ann', mine, ground);
+    const got = urls(kept as unknown as Socials);
+    const line = `${run}: ${said.join(' | ')} | got ${words(kept)} | want ${words(want as never)}`;
+    for (const url of urls(want)) assert.ok(got.includes(url), `lost ${line}`);
+    if (truth === mine && !gone) for (const url of got) assert.ok(got.filter((one) => one === url).length <= Math.max(1, urls(want).filter((one) => one === url).length), `twice ${line}`);
   }
 });
 
