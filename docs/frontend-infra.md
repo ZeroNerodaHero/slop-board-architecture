@@ -359,8 +359,9 @@ may work that long on one. An uploaded picture keeps the limits of `upload-limit
 
 My links, saved and on their way, outside the settings window, so closing and opening it loses neither. `saveMySocials` sends one
 save at a time for each account: a second one waits for the first answer, so the newest links win on the server too, also when
-the account was left and is back. The links of another account do not wait for it. Until the answer
-`sendingSocialsAtom` holds the newest links that were sent, and settings shows them, as it does with the bio and the presence.
+the account was left and is back. The links of another account do not wait for it. A save leaves
+the line once it has ended. Until the answer `sendingSocialsAtom` holds the newest links that were sent, and settings shows them,
+as it does with the bio and the presence.
 `savedSocialsAtom` holds the newest links I was given, by name: settings, the profile page and the card show what a save kept at
 once, until a later read brings other ones (`newest.ts` below). A rename moves it to the new name. A refusal of older links is not told while
 newer ones wait, since those are told by their own answer. Leaving the account drops a save that has not gone out yet.

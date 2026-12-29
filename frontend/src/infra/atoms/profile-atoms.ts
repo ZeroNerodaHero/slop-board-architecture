@@ -93,6 +93,7 @@ onAccountLeft(() => {
   ownAvatar = newAvatar();
   bioTurn = null;
   bioTyped = false;
+  bioShown = '';
   store.set(profileBioAtom, '');
   showProfileOf('');
 });

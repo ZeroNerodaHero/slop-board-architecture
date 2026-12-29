@@ -51,6 +51,7 @@ export async function saveMySocials(name: string, doc: Socials): Promise<Socials
     showSocials(nameNow());
     return kept;
   } finally {
+    for (const [key, last] of turns) if (last === sent) turns.delete(key);
     if (mine === newest) store.set(sendingSocialsAtom, null);
   }
 }

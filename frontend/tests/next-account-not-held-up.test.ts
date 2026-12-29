@@ -3,6 +3,14 @@ import { beforeEach, test } from 'node:test';
 
 import { says, setStage, settle, stage } from './fake-page.ts';
 
+const maps: Map<unknown, unknown>[] = [];
+globalThis.Map = class<K, V> extends Map<K, V> {
+  constructor(entries?: Iterable<readonly [K, V]> | null) {
+    super(entries);
+    maps.push(this);
+  }
+} as MapConstructor;
+
 await setStage([], '/', /nothing\.tsx$/);
 
 const auth = await import('../src/infra/atoms/auth-atoms.ts');
@@ -204,4 +212,41 @@ test('ann is back while her older links are still out: the newer wait, so they a
   await out[1]!.answer(200, { name: 'ann', socials: doc('newer') });
   await newer;
   assert.deepEqual([out.length, store.get(savedSocialsAtom).ann?.links[0]?.label], [2, 'newer']);
+});
+
+const inLine = () => maps.flatMap((map) => [...map].filter(([name, save]) => ['ann', 'anna', 'pal1'].includes(String(name)) && save instanceof Promise)).length;
+const MEANWHILE: Record<string, () => Promise<unknown>> = {
+  'nothing else': settle,
+  'a new name': () => auth.nameChanged('anna'),
+  'another account': () => become(PAL),
+  'a new name and another account': () => auth.nameChanged('anna').then(() => become(PAL))
+};
+for (const [what, happens] of Object.entries(MEANWHILE))
+  for (const status of [200, 503])
+    test(`links: a save answered with ${status}, with ${what} meanwhile, leaves the line once it has ended`, async () => {
+      const save = saveMySocials('ann', doc('one')).catch(() => undefined);
+      await settle();
+      const before = inLine();
+      await happens();
+      await settle();
+      const meanwhile = inLine();
+      await out[0]!.answer(status, status === 200 ? { name: 'ann', socials: doc('one') } : DOWN);
+      await save;
+      assert.deepEqual([before, meanwhile, inLine()], [1, 1, 0]);
+    });
+
+test('links: an older save that ends leaves the newer one in line', async () => {
+  const saves = [saveMySocials('ann', doc('one')), saveMySocials('ann', doc('two'))];
+  const ends = Promise.allSettled(saves);
+  await settle();
+  await out[0]!.answer(503, DOWN);
+  assert.deepEqual([out.length, inLine()], [2, 1]);
+  const third = saveMySocials('ann', doc('three'));
+  await settle();
+  assert.equal(out.length, 2);
+  await out[1]!.answer(200, { name: 'ann', socials: doc('two') });
+  await out[2]!.answer(200, { name: 'ann', socials: doc('three') });
+  await third;
+  assert.deepEqual((await ends).map((one) => one.status), ['rejected', 'fulfilled']);
+  assert.deepEqual([inLine(), store.get(savedSocialsAtom).ann?.links[0]?.label], [0, 'three']);
 });
