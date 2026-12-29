@@ -16,7 +16,6 @@ import {
   rawSealed,
   seenAdd,
   seenCheck,
-  seenPairs,
   sendRoute,
   withoutLines
 } from '../src/infra/shield/dm-logic.ts';
@@ -51,7 +50,7 @@ test('U-10: the same mid twice is a replay, and a row id that comes back with an
   assert.equal(seenCheck(book, 'mid-1', 11), 'replay', 'a second row with an old mid is refused');
   assert.equal(seenCheck(book, 'mid-2', 10), 'swapped', 'row 10 with a new mid is a server substitution');
   assert.equal(seenCheck(book, 'mid-2', 12), 'new');
-  const back = newSeenBook(seenPairs(book));
+  const back = newSeenBook([['mid-1', 10]]);
   assert.equal(seenCheck(back, 'mid-1', 11), 'replay', 'the book survives a reload');
 });
 

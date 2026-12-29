@@ -12,7 +12,7 @@ import { nextTurn } from '@/infra/failed-lines';
 import { b64u } from '@/infra/shield/codec';
 import { noWipeSince } from '@/infra/shield/db';
 import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
-import { addSeen, cacheAll, cacheDel, cacheGet, cacheIds, cachePut, dmPlace, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
+import { addSeen, cacheAll, cacheDel, cacheGet, cacheIds, cachePut, dmPlace, markTold, markVerified, pinPeer, sawKept, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
@@ -521,7 +521,10 @@ async function readInner(name: string, line: DmLine, keep = true): Promise<Read 
   const mid = (line.sealed as { mid?: unknown }).mid;
   if (!line.notice) {
     const hit = await cacheGet(cache, place, line.id).catch(() => null);
-    if (hit && hit.mid === mid && hit.from === from) return { inner: hit.inner, from, skew: false };
+    if (hit && hit.mid === mid && hit.from === from) {
+      sawKept(from, hit.mid, line.id, still);
+      return { inner: hit.inner, from, skew: false };
+    }
   }
   const opened = await openEnvelope(line.sealed, { me: signer, thread: [myId, peerId], rowFrom: from, senderKey: senderKeyFor(name) });
   if (opened.state !== 'ok') return { lock: opened.state };
