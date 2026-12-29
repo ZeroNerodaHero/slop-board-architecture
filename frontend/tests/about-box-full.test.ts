@@ -210,8 +210,8 @@ splitting('a cut paste that splits a heading and shortens the saved text keeps t
   open(headed(20));
   pick([0, 7]);
   paste('alpha one\nomega two');
-  assert.equal(above(), '## head **woalpha one**\n\n**omlf end**');
-  assert.ok(text().length < MD_MAX);
+  assert.equal(above(), '## head **woalpha one**\n\n**omegalf end**');
+  assert.equal(text().length, MD_MAX);
   assert.deepEqual(told, ['words']);
   undo([0, 7]);
   assert.ok(text() === headed(20), above());

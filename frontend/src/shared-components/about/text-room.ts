@@ -1,5 +1,6 @@
 import { rowsOf as seenRows } from '@/infra/about-lines';
 
+import { SIZED } from './format.ts';
 import { shotOf } from './undo-steps.ts';
 
 export const GAP = 'gap';
@@ -115,10 +116,10 @@ export function caretPastRedo(root: HTMLElement, before: string) {
   if (line && lineSpot(line, at) > 0 && root.querySelectorAll('br').length >= before.split('<br').length) caretPastBreak(root);
 }
 
-function turnSpace(text: Text, sign: string) {
+function turnSpace(text: Text, sign: string, spot = text.length - 1) {
   const s = window.getSelection();
   const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = s ?? {};
-  text.replaceData(text.length - 1, 1, sign);
+  text.replaceData(spot, 1, sign);
   if (s && anchorNode && focusNode && (anchorNode === text || focusNode === text)) s.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
 }
 
@@ -133,26 +134,65 @@ export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>) {
   firm.add(text);
 }
 
+function signAfter(line: Node, node: Node, offset: number): [Text, number] | null {
+  if (node instanceof Text && offset < node.length) return [node, offset];
+  const from = document.createRange();
+  from.setStart(node, offset);
+  const walk = document.createTreeWalker(line, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const next = walk.currentNode;
+    if (next === node || from.comparePoint(next, 0) < 0) continue;
+    if (next.nodeName === 'BR') return null;
+    if (next instanceof Text && next.length) return [next, 0];
+  }
+  return null;
+}
+
+export function holdSpace(root: HTMLElement, spot: Spot, words: string, firm: Set<Text>): boolean {
+  const { endContainer, endOffset } = spot;
+  const line = lineAt(root, endContainer);
+  const [text, at] = (line && signAfter(line, endContainer, endOffset)) ?? [];
+  if (!line || !text || at === undefined || text.data[at] !== ' ') return false;
+  const last = text === endContainer && at === text.length - 1;
+  if (!last && (words.endsWith('\n') || (text === endContainer && at > 0))) return false;
+  const past = document.createRange();
+  past.setStart(text, at + 1);
+  if (!/^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)))) return false;
+  turnSpace(text, '\u00a0', at);
+  firm.add(text);
+  return true;
+}
+
+export function freeSpace(root: HTMLElement) {
+  const at = spotIn(root);
+  const line = at && lineAt(root, at.endContainer);
+  const [text, spot] = (line && signAfter(line, at.endContainer, at.endOffset)) ?? [];
+  if (!line || !text || spot === undefined || text.data[spot] !== '\u00a0') return;
+  if (/[^ \n\u200b]\u200b*$/.test(plainRows(partOf(line, at, true)))) turnSpace(text, ' ', spot);
+}
+
 export function mendSpaces(root: HTMLElement, firm: Set<Text>, known: () => boolean) {
   if (!firm.size || known()) return;
   const wrong = [...firm].reverse().flatMap((text) => {
-    const line = root.contains(text) && /[ \u00a0]$/.test(text.data) ? lineAt(root, text) : null;
-    const was = text.data.slice(-1);
-    const sign = line && startsRow(line, text) ? '\u00a0' : ' ';
-    return line && was !== sign ? [{ text, was, sign }] : [];
+    const line = root.contains(text) ? lineAt(root, text) : null;
+    return [...new Set([text.length - 1, 0])].flatMap((spot) => {
+      const was = text.data[spot] ?? '';
+      const sign = line && startsRow(line, text, spot) ? '\u00a0' : ' ';
+      return line && /[ \u00a0]/.test(was) && was !== sign ? [{ text, spot, was, sign }] : [];
+    });
   });
-  for (const { text, was, sign } of wrong) {
-    turnSpace(text, sign);
+  for (const { text, spot, was, sign } of wrong) {
+    turnSpace(text, sign, spot);
     if (known()) return;
-    turnSpace(text, was);
+    turnSpace(text, was, spot);
   }
-  for (const { text, sign } of wrong) turnSpace(text, sign);
-  if (!known()) for (const { text, was } of wrong) turnSpace(text, was);
+  for (const { text, spot, sign } of wrong) turnSpace(text, sign, spot);
+  if (!known()) for (const { text, spot, was } of wrong) turnSpace(text, was, spot);
 }
 
-function startsRow(line: HTMLElement, text: Text): boolean {
+function startsRow(line: HTMLElement, text: Text, spot: number): boolean {
   const at = document.createRange();
-  at.setStart(text, text.length - 1);
+  at.setStart(text, spot);
   return /(?:^|\n)\u200b*$/.test(plainRows(partOf(line, at, true)));
 }
 
@@ -508,12 +548,52 @@ function toText(at: Range) {
   if (node instanceof Text) at.setStart(node, offset);
 }
 
-export function gapAt(root: HTMLElement, spot: Spot): { copy: HTMLElement; line: HTMLElement } {
+const LINK = 'a';
+
+function outOfLink(from: Node, line: Node, inner: Node, marked: boolean): Node {
+  let put = inner;
+  for (let el = from.parentElement; el && el !== line; el = el.parentElement) {
+    if (!el.matches(LINK)) put = inside(el.cloneNode(false), put);
+    else if (!marked) put = inner;
+  }
+  return put;
+}
+
+function chainOf(gap: Node, line: Node | null, root: Node): Node {
+  let chain: Node = document.createComment(GAP);
+  for (let el = gap.parentElement; el && el !== root; el = el.parentElement) {
+    chain = inside(el.cloneNode(false), chain);
+    if (el === line) break;
+  }
+  return chain;
+}
+
+function lastRow(line: HTMLElement, gap: Node, marked: boolean): { row: HTMLElement; next: Node; words: boolean } {
+  const rest = document.createRange();
+  rest.setStartAfter(gap);
+  rest.setEnd(line, line.childNodes.length);
+  const row = inside(line.cloneNode(false), rest.cloneContents()) as HTMLElement;
+  dropEmpty(row);
+  const next = document.createComment(GAP);
+  const [text] = signAfter(row, row, 0) ?? [];
+  const link = text && closest(text, LINK, row);
+  if (link) link.parentNode?.insertBefore(marked ? outOfLink(text, link, next, true) : next, link);
+  else if (text) text.parentNode?.insertBefore(next, text);
+  else row.insertBefore(outOfLink(gap, line, next, marked), row.firstChild);
+  return { row, next, words: text !== undefined };
+}
+
+type GapAt = { copy: HTMLElement; line: HTMLElement; rows: { from: HTMLElement; row: HTMLElement; line: HTMLElement; words: boolean; named: boolean } | null };
+
+export const dropsLink = (text: string) => /^[^\n]*[ \t]/.test(text);
+
+export function gapAt(root: HTMLElement, spot: Spot, text = '', marked = true): GapAt {
   const copy = root.cloneNode(true) as HTMLElement;
   const at = document.createRange();
   at.setStart(twinOf(root, copy, spot.startContainer), spot.startOffset);
   at.setEnd(twinOf(root, copy, spot.endContainer), spot.endOffset);
-  if (!at.collapsed) toText(at);
+  const picked = !at.collapsed;
+  if (picked) toText(at);
   const { startContainer, startOffset } = at;
   const from = closest(startContainer, LINES, copy);
   const to = closest(at.endContainer, LINES, copy);
@@ -528,15 +608,24 @@ export function gapAt(root: HTMLElement, spot: Spot): { copy: HTMLElement; line:
   let put: Node = gap;
   for (const [command, tag, tags] of ARMED)
     if (document.queryCommandState(command) && !closest(spot.startContainer, tags, root)) put = inside(document.createElement(tag), put);
-  at.insertNode(put);
-  let chain: Node = document.createComment(GAP);
-  for (let el = gap.parentElement; el && el !== copy; el = el.parentElement) {
-    chain = inside(el.cloneNode(false), chain);
-    if (el === from) break;
-  }
-  const line = document.createElement('div');
-  line.append(from ? chain : inside(document.createElement('p'), chain));
-  return { copy, line };
+  const link = startContainer instanceof Text && text.length > 1 && (!picked || dropsLink(text)) ? closest(startContainer, LINK, copy) : null;
+  if (link && !partOf(link, at, true).textContent) {
+    const empty = !link.textContent;
+    link.parentNode?.insertBefore(empty || marked ? outOfLink(startContainer, link, put, true) : put, link);
+    if (empty) link.remove();
+  } else at.insertNode(put);
+  const boxOf = (chain: Node) => inside(document.createElement('div'), chain) as HTMLElement;
+  const line = boxOf(from ? chainOf(gap, from, copy) : inside(document.createElement('p'), chainOf(gap, from, copy)));
+  if (!from || !text.includes('\n')) return { copy, line, rows: null };
+  const { row, next, words } = lastRow(from, gap, marked);
+  const sized = closest(gap, SIZED, copy);
+  const other = closest(spot.endContainer, SIZED, root);
+  const oneSize = !other || other === closest(spot.startContainer, SIZED, root);
+  const before = document.createRange();
+  before.selectNodeContents(from);
+  before.setStartAfter(gap);
+  const wholeHead = from.querySelector('[data-head]') !== null && !partOf(from, before, true).textContent;
+  return { copy, line, rows: { from, row: boxOf(row), line: boxOf(chainOf(next, row, copy)), words, named: picked && oneSize && !wholeHead && sized !== null && !sized.textContent } };
 }
 
 export function spotIn(root: HTMLElement): Range | null {

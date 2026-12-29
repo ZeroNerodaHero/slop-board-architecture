@@ -696,14 +696,31 @@ function breakLine(marked = false) {
   selection.collapse(second.textContent || marked ? second.all.find((node) => node instanceof FakeText)! : second, 0);
 }
 
+function landRow() {
+  const line = linesOf().find((one) => one.contains(selection.range!.from[0]))!;
+  const own = line.all.find((one) => one instanceof FakeText)!;
+  for (const text of line.all.filter((one) => one instanceof FakeText && !one.length)) if (line.textContent) text.remove();
+  for (const el of line.querySelectorAll('*').toReversed()) if (el.nodeName !== 'BR' && !el.childNodes.length) el.remove();
+  const next = line.all.find((one) => one instanceof FakeText) as FakeText | undefined;
+  if (next?.data.startsWith(' ')) next.replaceData(0, 1, '');
+  const link = (next ?? own).parentElement?.closest('a');
+  if (link) {
+    const spot = new FakeText('');
+    if (next) link.before(spot);
+    else link.replaceWith(spot);
+    selection.collapse(spot, 0);
+  } else selection.collapse(next ?? own, 0);
+}
+
 function putSplit(words: string) {
   for (const [i, line] of words.split('\n').entries()) {
     if (i) breakLine(true);
-    put(line);
+    if (i && line) landRow();
+    if (line || !i) put(line);
   }
 }
 
-export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false, shows: false };
+export const engine = { chrome: false, past: [0, 0], styles: false, lateAtDelete: false, splits: false, shows: false, tells: false };
 let held: (() => void)[] | null = null;
 
 function breakInside() {
@@ -736,6 +753,7 @@ function step(back: boolean) {
 }
 
 function command(name: string, value: string) {
+  if (engine.tells && name === 'insertText' && !fire('beforeinput', { inputType: name, data: value, getTargetRanges: () => [selection.range!.cloneRange()] })) return true;
   if (name === 'undo' || name === 'redo') step(name === 'undo');
   else if (name === 'insertHTML') edit(() => put(value));
   else if (name === 'insertText') edit(() => (engine.splits ? putSplit : put)(escaped(value, /[&<>]/g)));

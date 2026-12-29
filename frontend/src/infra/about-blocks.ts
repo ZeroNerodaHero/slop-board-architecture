@@ -1799,17 +1799,34 @@ export interface Gap {
   before: string;
   line: string;
   after: string;
+  rows?: { first: string; line: string; last: string; words: boolean; sized: number };
 }
 
-export function fitGap(text: string, gap: Gap): string {
-  const sizeWith = (cut: string) => htmlToMarkdown(gap.before + escapeAll(cut).split('\n').join(gap.line) + gap.after).length;
-  const whole = fitInsert('', 0, 0, text, Math.max(0, MD_MAX - sizeWith('')));
-  if (!whole || sizeWith(whole) <= MD_MAX) return whole;
+const HEAD = / data-head="[1-9]"/;
+const LAST_HEAD = / data-head="[1-9]"(?![^]* data-head=)/;
+const NO_HEAD = ' data-head="0"';
+const SIZES = / data-size="[^"]*"/g;
+
+export function fitGap(text: string, gap: Gap, max = MD_MAX): string {
+  const { before, after } = gap;
+  const { first, line, last, words, sized } = gap.rows ?? { first: gap.line, line: gap.line, last: after, words: true, sized: Infinity };
+  const bare = line.replace(SIZES, '');
+  const sizeWith = (cut: string) => {
+    const [top = '', ...rows] = escapeAll(cut).split('\n');
+    const size = (start: string, joins: string[]) => htmlToMarkdown(start + top + rows.map((row, i) => joins[i] + row).join('') + (rows.length ? last : after)).length;
+    const joins = rows.map((_, i) => (i === 0 ? first : i < sized ? line : bare));
+    const whole = size(before, joins);
+    if (!gap.rows || !rows.length || !HEAD.test(first)) return whole;
+    const plain = joins.map((join, i) => (words && i === rows.length - 1 ? join : join.replace(HEAD, NO_HEAD)));
+    return Math.min(whole, size(words && HEAD.test(gap.line) ? before.replace(LAST_HEAD, NO_HEAD) : before, plain));
+  };
+  const whole = fitInsert('', 0, 0, text, MD_MAX);
+  if (!whole || sizeWith(whole) <= max) return whole;
   let low = 0;
   let high = whole.length - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    if (sizeWith(whole.slice(0, mid)) <= MD_MAX) low = mid;
+    if (sizeWith(whole.slice(0, mid)) <= max) low = mid;
     else high = mid - 1;
   }
   return fitInsert('', 0, 0, whole, low);
