@@ -572,6 +572,16 @@ for (const [name, [read, what]] of Object.entries(EARLY)) {
   });
 }
 
+test('a part of the page that loads while a read is out hears its answer as one asked before', async () => {
+  const { askOwn, onOwnReads } = await import('../src/infra/own-reads.ts');
+  const told: unknown[] = [];
+  const hear = askOwn('fo3');
+  onOwnReads((name, _what, early) => (name === 'fo3' ? ({ bio }) => void told.push([early, bio]) : null));
+  hear({ bio: 'new' });
+  askOwn('fo3')({ bio: 'newer' });
+  assert.deepEqual(told, [[true, 'new'], [false, 'newer']]);
+});
+
 test('two reads cross while a bio is typed: the letters stay', async () => {
   await open();
   holdMyBio();

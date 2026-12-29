@@ -18,9 +18,9 @@ export function onOwnReads(asks: Asks) {
 }
 
 export function askOwn(name: string, what: OwnAsk = 'card'): Hear {
-  const hears = [...listeners].map((asks) => asks(name, what, false) ?? ((read: OwnRead) => asks(name, what, true)?.(read)));
+  const then = new Map([...listeners].map((asks) => [asks, asks(name, what, false)]));
   return (read) => {
-    for (const hear of hears) hear(read);
+    for (const asks of listeners) (then.get(asks) ?? asks(name, what, true))?.(read);
   };
 }
 

@@ -419,7 +419,8 @@ is which requests were out together:
 - two reads out together that bring the same settle it: nothing is asked.
 - when that extra read ends without an answer, the next answer is judged as if there had been no doubt. when it brings an older `rev` while another answer was held
   back meanwhile, the profile is asked once more.
-- a read asked before this tab knew who is logged in counts as asked before all others.
+- a read asked before this tab knew who is logged in counts as asked before all others. So does one asked before the file that
+  listens was loaded (`socials-atoms.ts` comes later than the first read of the profile).
 - links of an account this tab had before can not be asked for again, so there the read asked last counts.
 - one that ran beside a save and brings neither the former value nor the saved one settles nothing: the profile is asked again.
 - a save whose answer comes after such a read is not put over it, and the profile is asked again. a read of the former value
