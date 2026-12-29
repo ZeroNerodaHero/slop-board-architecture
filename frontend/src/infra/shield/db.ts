@@ -1,4 +1,6 @@
+import { allLogoutsHeard } from '../login-mark.ts';
 import { SHIELD_REMEMBER } from './flags.ts';
+import { noLockSince } from './lock-mark.ts';
 
 const DB = 'shield';
 export const BASE_STORES = ['self', 'peers', 'groupKeys', 'cache', 'seen', 'media'] as const;
@@ -50,6 +52,14 @@ function open(): Promise<IDBDatabase> {
   return opened;
 }
 
+let wipes = 0;
+
+export const noWipeSince = (): (() => boolean) => {
+  const from = wipes;
+  const unlocked = noLockSince();
+  return () => unlocked() && allLogoutsHeard() && wipes === from;
+};
+
 const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObjectStore) => IDBRequest<T>, still = () => true): Promise<T> => {
   const db = await open();
   if (!still()) throw new Error('no longer wanted');
@@ -64,14 +74,19 @@ const run = async <T>(store: Store, mode: IDBTransactionMode, act: (s: IDBObject
 
 export const get = <T>(store: Store, key: IDBValidKey) => run<T | undefined>(store, 'readonly', (s) => s.get(key) as IDBRequest<T | undefined>);
 export const put = (store: Store, key: IDBValidKey, value: unknown, still?: () => boolean) => run(store, 'readwrite', (s) => s.put(value, key), still);
-export const putIf = <T>(store: Store, key: IDBValidKey, value: unknown, fits: (there: T | undefined) => boolean) =>
-  run<T | undefined>(store, 'readwrite', (s) => {
-    const there = s.get(key) as IDBRequest<T | undefined>;
-    there.onsuccess = () => {
-      if (fits(there.result)) s.put(value, key);
-    };
-    return there;
-  });
+export const putIf = <T>(store: Store, key: IDBValidKey, value: unknown, fits: (there: T | undefined) => boolean, still: () => boolean) =>
+  run<T | undefined>(
+    store,
+    'readwrite',
+    (s) => {
+      const there = s.get(key) as IDBRequest<T | undefined>;
+      there.onsuccess = () => {
+        if (fits(there.result)) s.put(value, key);
+      };
+      return there;
+    },
+    still
+  );
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
@@ -102,15 +117,19 @@ export const putBeside = <T>(store: Store, key: IDBValidKey, value: unknown, fit
     return true;
   });
 
-export const dropKeys = (still: () => boolean): Promise<boolean> =>
-  withSelf(SHIELD_REMEMBER ? ['self', 'device'] : ['self'], (tx) => {
+const OPENED = ['groupKeys', 'cache', 'seen'] as const;
+
+export const dropOpened = (still: () => boolean): Promise<boolean> =>
+  withSelf(SHIELD_REMEMBER ? ['self', 'device', ...OPENED] : ['self', ...OPENED], (tx) => {
     if (!still()) return false;
     tx.objectStore('self').delete('self');
     if (SHIELD_REMEMBER) tx.objectStore('device').delete('seed');
+    for (const name of OPENED) tx.objectStore(name).clear();
     return true;
   });
 
 export const wipe = async (owner?: string, still?: () => boolean): Promise<boolean> => {
+  wipes++;
   try {
     if (typeof indexedDB === 'undefined') return true;
     if (!opened && typeof indexedDB.databases === 'function') {

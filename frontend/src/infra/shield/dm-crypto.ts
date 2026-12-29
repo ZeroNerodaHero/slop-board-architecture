@@ -10,8 +10,9 @@ import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { nextTurn } from '@/infra/failed-lines';
 import { b64u } from '@/infra/shield/codec';
-import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenAdd, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
-import { cacheAll, cacheDel, cacheGet, cachePut, dmPlace, keepSeen, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
+import { noWipeSince } from '@/infra/shield/db';
+import { fitBlobs, KEYS_CHANGED, keysChangedOf, mentionsOf, midOf, type SealedState, seenCheck, SKEW_MS, UNLOCK_FIRST } from '@/infra/shield/dm-logic';
+import { addSeen, cacheAll, cacheDel, cacheGet, cachePut, dmPlace, markTold, markVerified, pinPeer, seenBook } from '@/infra/shield/dm-store';
 import { openDm as openEnvelope, sealDm } from '@/infra/shield/envelope';
 import { controlInner, type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
@@ -128,16 +129,13 @@ async function takeKeys(name: string, keys: { me: unknown; them: unknown }) {
 }
 
 async function remember(name: string, id: number, at: number, mid: string, inner: Inner | null) {
-  const same = accountStays();
+  const still = noWipeSince();
   const signer = shieldSigner();
   if (!signer) return;
-  const book = await seenBook(signer.userId);
-  if (!same()) return;
-  seenAdd(book, mid, id);
-  void keepSeen(signer.userId, book);
+  addSeen(signer.userId, await seenBook(signer.userId), mid, id, still);
   const place = placeOf(name);
   const cache = shieldCacheKey();
-  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }, same).catch(() => undefined);
+  if (inner && place && cache) await cachePut(cache, place, { id, from: signer.userId, at, mid, inner }, still).catch(() => undefined);
 }
 
 async function cardFor(name: string, words: string): Promise<EmbedCard | null> {
@@ -503,6 +501,7 @@ type Read = { lock: SealedState } | { inner: Inner | null; from: string; skew: b
 
 async function readInner(name: string, line: DmLine, keep = true): Promise<Read | null> {
   if (!line.sealed) return null;
+  const still = noWipeSince();
   const me = store.get(meAtom);
   const myId = store.get(myIdAtom);
   const signer = shieldSigner();
@@ -523,17 +522,14 @@ async function readInner(name: string, line: DmLine, keep = true): Promise<Read 
   const seen = seenCheck(book, opened.mid, line.id);
   if (seen === 'swapped') patchThread(name, { flagged: true });
   if (seen === 'swapped' || seen === 'replay') return { lock: 'bad' };
-  if (seen === 'new') {
-    seenAdd(book, opened.mid, line.id);
-    void keepSeen(opened.from, book);
-  }
+  if (seen === 'new') addSeen(opened.from, book, opened.mid, line.id, still);
   const skew = Math.abs(opened.ts - line.at) > SKEW_MS;
   if (line.notice) {
     const want = line.notice === 'shield_on' ? 'on' : 'off';
     return opened.inner.kind === 'control' && opened.inner.control?.shield === want ? { inner: null, from, skew } : { lock: 'bad' };
   }
   if (opened.inner.kind !== 'text') return { lock: 'bad' };
-  if (keep) await cachePut(cache, place, { id: line.id, from, at: line.at, mid: opened.mid, inner: opened.inner }).catch(() => undefined);
+  if (keep) await cachePut(cache, place, { id: line.id, from, at: line.at, mid: opened.mid, inner: opened.inner }, still).catch(() => undefined);
   return { inner: opened.inner, from, skew };
 }
 

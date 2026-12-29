@@ -1,6 +1,6 @@
 import { b64u, fromUtf8, random, utf8 } from './codec.ts';
-import { del, get, put, putIf, within } from './db.ts';
-import { newSeenBook, type SeenBook, seenPairs } from './dm-logic.ts';
+import { del, get, noWipeSince, put, putIf, within } from './db.ts';
+import { newSeenBook, seenAdd, type SeenBook, seenPairs } from './dm-logic.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
 import { gcmOpen, gcmSeal } from './primitives.ts';
@@ -25,12 +25,11 @@ async function openCached(cache: CryptoKey, row: Sealed): Promise<Cached | null>
   }
 }
 
-export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still = () => true): Promise<void> {
+export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still: () => boolean): Promise<void> {
   const k = keyOf(place, entry.id);
   const iv = random(12);
   const ct = await gcmSeal(cache, iv, utf8(JSON.stringify(entry)), aad(k));
-  if (!still()) return;
-  await put('cache', k, { k, iv, ct } satisfies Sealed);
+  await put('cache', k, { k, iv, ct } satisfies Sealed, still);
 }
 
 export async function cacheGet(cache: CryptoKey, place: string, id: number): Promise<Cached | null> {
@@ -63,7 +62,11 @@ export function seenBook(sender: string): Promise<SeenBook> {
   return book;
 }
 
-export const keepSeen = (sender: string, book: SeenBook) => put('seen', sender, { pairs: seenPairs(book) }).catch(() => undefined);
+export function addSeen(sender: string, book: SeenBook, mid: string, row: number, still: () => boolean): void {
+  if (!still()) return;
+  seenAdd(book, mid, row);
+  void put('seen', sender, { pairs: seenPairs(book) }, still).catch(() => undefined);
+}
 
 export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };
 
@@ -79,6 +82,7 @@ export const forgetBooks = () => {
 export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' | 'changed'; verified: boolean; untold: boolean }> {
   const { userId } = key;
   const kid = b64u.encode(key.kid);
+  const still = noWipeSince();
   const pins = unstored;
   let stored: Pinned | undefined;
   try {
@@ -98,7 +102,7 @@ export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' |
     let kept = note;
     if (!same || waiting) {
       try {
-        const there = await putIf<Pinned>('peers', userId, note, fits);
+        const there = await putIf<Pinned>('peers', userId, note, fits, still);
         if (there && !fits(there)) {
           stored = there;
           if (there.kid !== kid) continue;
@@ -116,15 +120,17 @@ export async function pinPeer(key: PublicKey): Promise<{ pin: 'first' | 'same' |
 }
 
 export async function markVerified(userId: string, kid: string | null, still = () => true): Promise<boolean> {
+  const kept = noWipeSince();
   const had = await get<Pinned>('peers', userId);
   if (!had || !still() || (kid && had.kid !== kid)) return false;
-  await put('peers', userId, { ...had, verified_kid: kid, untold: !kid && had.untold === true } satisfies Pinned);
+  await put('peers', userId, { ...had, verified_kid: kid, untold: !kid && had.untold === true } satisfies Pinned, kept);
   return true;
 }
 
 export async function markTold(userId: string, kid: string): Promise<void> {
+  const still = noWipeSince();
   const waiting = unstored.get(userId);
   if (waiting?.pin.kid === kid) unstored.set(userId, { ...waiting, pin: { ...waiting.pin, untold: false } });
   const had = await get<Pinned>('peers', userId);
-  if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned);
+  if (had?.untold && had.kid === kid) await put('peers', userId, { ...had, untold: false } satisfies Pinned, still);
 }
