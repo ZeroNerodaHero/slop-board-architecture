@@ -86,6 +86,7 @@ export function InlineText({
   const [teller] = useState(() => fullTeller(onFull));
   const cutting = useRef(0);
   const settling = useRef(false);
+  const tellCut = useRef<(() => void) | null>(null);
   const source = useDragSource(editable);
   const cap = lines ? capLines : capText;
   const over = (el: HTMLElement) => countPoints(wordsOf(el)) > max;
@@ -167,13 +168,18 @@ export function InlineText({
       const put = replacesWord(e, el, spot) ? '' : cut;
       const typed = breaks || e.inputType === 'insertText' || e.inputType === 'insertReplacementText';
       e.preventDefault();
+      const all = cap(data, Infinity);
+      const tell = () => {
+        if (!typed) teller.put(wordsOf(el), all, put);
+        else if (put !== all) teller.typed(wordsOf(el), put);
+      };
       if (put) {
         pick(el, ...offsetsIn(el, spot));
-        document.execCommand('insertText', false, put);
+        tellCut.current = tell;
+        if (document.execCommand('insertText', false, put)) return;
+        tellCut.current = null;
       }
-      const all = cap(data, Infinity);
-      if (!typed) teller.put(wordsOf(el), all, put);
-      else if (put !== all) teller.typed(wordsOf(el), put);
+      tell();
     };
     el.addEventListener('beforeinput', guard);
     return () => el.removeEventListener('beforeinput', guard);
@@ -223,6 +229,8 @@ export function InlineText({
           if (history) teller.stepped(words);
           else if (words !== value || !(refused || composing.current)) teller.room(words);
           if (refused) teller.typed(words, cut);
+          tellCut.current?.();
+          tellCut.current = null;
           onChange(words);
         }}
         onBlur={(e) => {
