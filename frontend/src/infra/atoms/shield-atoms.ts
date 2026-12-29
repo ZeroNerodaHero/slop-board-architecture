@@ -8,7 +8,7 @@ import { b64u } from '@/infra/shield/codec';
 import { dropOpened } from '@/infra/shield/db';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
-import { countLock, lastLockStands, noLockSince, onLockElsewhere, tellLock } from '@/infra/shield/lock-mark';
+import { countLock, lastLockStands, noLockSince, onLockElsewhere, tellLock, unlockBegins } from '@/infra/shield/lock-mark';
 import { deriveFromSeed, seedOf } from '@/infra/shield/keys';
 import { leftCleared } from '@/infra/shield/leave-mark';
 import { canLinkPhones, forgetUnstored, keepSelf, loadSelf, type SelfRecord, seedFromLink, setCanLinkPhones, signerOf, storageKind, storeLink, wipe } from '@/infra/shield/keystore';
@@ -224,6 +224,7 @@ const seedDeps = (same: () => boolean, still: () => boolean): SeedDeps => {
     },
     keep: async (k, id, at, s) => {
       stillHere();
+      unlockBegins();
       const record = await keepSelf(k, id, at, s, undefined, wanted);
       if (!same() && store.get(myIdAtom) !== id) await wipe(id);
       stillHere();
@@ -465,9 +466,10 @@ const lockHere = () => {
 export const lockShield = () =>
   busy(async () => {
     countLock();
-    lockHere();
-    await wipe();
+    const wiped = wipe();
     tellLock('locked');
+    lockHere();
+    await wiped;
   });
 
 const openAgain = async () => {

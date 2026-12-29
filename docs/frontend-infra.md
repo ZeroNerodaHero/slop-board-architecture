@@ -570,10 +570,16 @@ Tells this browser's other tabs that private messages were locked or opened agai
 localstorage (`shield-lock`) is the word `locked` or `open`, a time and a random number: no key, no
 name and no text. A tab hears a change from the `storage` event, or when it is shown again or
 restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
-lock opens again, from the keys the browser keeps for the same account. `noLockSince()` tells work that takes a
+lock opens again, from the keys the browser keeps for the same account. In between the word is `opening`: an unlock
+writes it before it saves the keys, and other tabs do nothing on it. `noLockSince()` tells work that takes a
 while whether a lock came since it began, here or in another tab, also before the `storage` event arrives. An unlock
 that began after a lock is not stopped when that lock is heard late. What is saved for private messages also asks
 `allLogoutsHeard()` of `login-mark.ts`: a tab that has not heard of a sign-out yet saves nothing.
+
+## `shield/wipe-mark.ts`
+
+Remembers a clearing of this browser's private messages that is not done yet, so the next page load can finish it
+(`shield-wiping`): a time, a random number, and `*` or the id of the account it is for. See [shield.md](shield.md).
 
 ## `shield/leave-mark.ts`
 

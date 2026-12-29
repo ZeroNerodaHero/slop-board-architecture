@@ -50,6 +50,7 @@ const database = {
           put: (value: unknown, key: string) => answer(void rows.set(key, value), tx),
           delete: (key: string) => answer(void rows.delete(key), tx),
           clear: () => answer(rows.clear(), tx),
+          count: () => answer(rows.size, tx),
           getAll: ({ lo, hi }: { lo: string; hi: string }) => answer([...rows].filter(([key]) => key >= lo && key <= hi).map(([, row]) => row), tx)
         }
       }

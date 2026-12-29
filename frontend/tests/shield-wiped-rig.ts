@@ -42,12 +42,27 @@ const step = (name: string) => {
   return ++steps.all === steps.at ? steps.gate.pass() : null
 }
 
+Error.stackTraceLimit = 30
+const gone = new Set<string>()
+const whose = () => /\?tab=(w\d+)/.exec(new Error().stack ?? '')?.[1] ?? ''
+let cut: { tab: string; at: number; names: string[] } | null = null
+const cutHere = (tab: string, name: string) => {
+  if (cut?.tab === tab && !gone.has(tab) && cut.names.push(name) === cut.at) gone.add(tab)
+  return gone.has(tab)
+}
+let held: { tab: string; gate: Gate } | null = null
+const heldHere = (tab: string) => {
+  if (held?.tab !== tab || held.gate.reached) return null
+  return held.gate.pass()
+}
+
 const later = () => new Promise<void>((done) => setImmediate(done))
 type Req = { result?: unknown; onsuccess?: () => void; onerror?: () => void; onupgradeneeded?: () => void }
 const disk = new Map<string, Map<string, unknown>>()
 let line: Promise<unknown> = Promise.resolve()
 
-function transaction(names: string | string[]) {
+function transaction(names: string | string[], mode = 'readonly') {
+  const tab = whose()
   const waiting: { req: Req; act: () => unknown }[] = []
   const tx: Record<string, unknown> = { error: null }
   const add = (act: () => unknown): Req => {
@@ -71,11 +86,15 @@ function transaction(names: string | string[]) {
   const what = `store ${[names].flat().join('+')}`
   line = line.then(async () => {
     await later()
+    await heldHere(tab)
+    if (cutHere(tab, `before ${what}`) || gone.has(tab)) return
+    if (broken === 'all' || (broken === 'writes' && mode === 'readwrite')) return (tx.onabort as (() => void) | undefined)?.()
     for (let next = waiting.shift(); next; next = waiting.shift()) {
       next.req.result = next.act()
       next.req.onsuccess?.()
       await later()
     }
+    if (cutHere(tab, `after ${what}`)) return
     const held = step(what)
     const say = () => (tx.oncomplete as (() => void) | undefined)?.()
     if (held) void held.then(say)
@@ -87,9 +106,36 @@ function transaction(names: string | string[]) {
 const heard = new EventTarget()
 const kept = new Map<string, string>()
 let deaf = false
+let room = Infinity
+let shut = false
+const refused = () => {
+  if (shut) throw new DOMException('refused', 'SecurityError')
+}
+let broken: 'nothing' | 'writes' | 'all' = 'nothing'
 const setMark = (key: string, value: string) => {
+  refused()
+  const tab = whose()
+  if (gone.has(tab)) return
+  if ((kept.get(key)?.length ?? 0) + room < value.length) throw new DOMException('no room', 'QuotaExceededError')
   kept.set(key, value)
+  cutHere(tab, `after ${key} is written`)
   if (!deaf) setImmediate(() => heard.dispatchEvent(new Event('storage')))
+}
+const dropMark = (key: string) => {
+  refused()
+  const tab = whose()
+  if (gone.has(tab)) return
+  if (kept.delete(key)) cutHere(tab, `after ${key} is dropped`)
+}
+const listening = (type: string, run: (event: Event) => void) => {
+  const tab = whose()
+  heard.addEventListener(type, (event) => gone.has(tab) || run(event))
+}
+const boxes = new Map<string, Map<string, string>>()
+const own = () => {
+  refused()
+  const box = boxes.get(whose()) ?? new Map<string, string>()
+  return boxes.set(whose(), box) && box
 }
 class Port {
   onmessage: ((e: { data: object }) => void) | null = null
@@ -109,15 +155,19 @@ Object.assign(globalThis, {
   document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   innerHeight: 800,
   location: new URL('http://local/groups/club'),
-  addEventListener: heard.addEventListener.bind(heard),
+  addEventListener: listening,
   removeEventListener: heard.removeEventListener.bind(heard),
-  localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: setMark, removeItem: (key: string) => void kept.delete(key) },
+  localStorage: { getItem: (key: string) => refused() ?? kept.get(key) ?? null, setItem: setMark, removeItem: dropMark },
+  sessionStorage: { getItem: (key: string) => own().get(key) ?? null, setItem: (key: string, value: string) => void (gone.has(whose()) || own().set(key, value)), removeItem: (key: string) => void (gone.has(whose()) || own().delete(key)) },
   SharedWorker: class {
     port = new Port()
   },
   IDBKeyRange: { bound: (lo: string, hi: string) => ({ lo, hi }) },
   indexedDB: {
-    databases: async () => [{ name: 'shield' }],
+    databases: async () => {
+      await heldHere(whose())
+      return [{ name: 'shield' }]
+    },
     open: () => {
       const request: Req = {
         result: {
@@ -180,7 +230,11 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   const path = decodeURIComponent(new URL(String(input), 'http://local').pathname)
   const who = cookie
   const method = init.method ?? 'GET'
+  const tab = whose()
+  const never = new Promise<Response>(() => undefined)
+  if (cutHere(tab, `before ${method} ${path}`)) return never
   const said = await answerOf(path, method, init, who)
+  if (cutHere(tab, `after ${method} ${path}`)) return never
   await step(`${method} ${path}`)
   return said
 }) as typeof fetch
@@ -229,8 +283,10 @@ async function answerOf(path: string, method: string, init: RequestInit, who: Pe
 }
 
 let tabs = 0
-async function visit() {
-  const tag = `?tab=w${++tabs}`
+async function visit(reloaded?: string) {
+  const name = `w${++tabs}`
+  boxes.set(name, new Map(boxes.get(reloaded ?? '')))
+  const tag = `?tab=${name}`
   const src = <T>(file: string) => import(new URL(`../src/infra/${file}${tag}`, import.meta.url).href) as Promise<T>
   const { store } = await src<typeof import('../src/infra/store.ts')>('store.ts')
   const auth = await src<typeof import('../src/infra/atoms/auth-atoms.ts')>('atoms/auth-atoms.ts')
@@ -271,9 +327,9 @@ async function visit() {
     rooms.enterRoom('club')
     chats.serverChat('club').showChannel('general')
   }
-  return { store, auth, dms, shield, group, dm, mark, shown, ready, signIn, leaveChats, openChat, openGroup }
+  return { name, store, auth, dms, shield, group, dm, mark, shown, ready, signIn, leaveChats, openChat, openGroup }
 }
-type Tab = Awaited<ReturnType<typeof visit>>
+export type Tab = Awaited<ReturnType<typeof visit>>
 type Act = (tab: Tab, other: Tab) => unknown
 
 const tab = await visit()
@@ -301,7 +357,8 @@ async function begin() {
   }
   assert.deepEqual([tab.shown(), other.shown()], ['ready', 'ready'])
 }
-beforeEach(begin)
+let alone = false
+beforeEach(() => (alone ? undefined : begin()))
 after(() => setTimeout(() => process.exit(), 50).unref())
 
 groupLines = [await groupFrom(BEN, 'one')]
@@ -462,4 +519,44 @@ export function nextAccount() {
       })
       assert.deepEqual(late, [])
     })
+}
+
+export const people = { ANN, CAT }
+export const world = {
+  visit,
+  hear,
+  disk,
+  marks: kept,
+  close: (tab: Tab) => void gone.add(tab.name),
+  cutOff: (tab: Tab, at: number) => (cut = { tab: tab.name, at, names: [] }),
+  hold: (tab?: Tab) => {
+    held = { tab: tab?.name ?? `w${tabs + 1}`, gate: new Gate() }
+    return held.gate
+  },
+  pauseAt: (at: number) => (steps = { at, gate: new Gate(), all: 0, names: [] }).gate,
+  hearLate: () => void (deaf = true),
+  noRoom: () => void (room = 0),
+  noStorage: () => void (shut = true),
+  breakStorage: (what: typeof broken) => void (broken = what),
+  begin: () => {
+    alone = true
+    for (let n = 1; n <= tabs; n++) gone.add(`w${n}`)
+    for (const rows of disk.values()) rows.clear()
+    kept.clear()
+    cut = null
+    held?.gate.open()
+    held = null
+    steps?.gate.open()
+    steps = null
+    shut = false
+    room = Infinity
+    broken = 'nothing'
+    deaf = false
+    cookie = ANN
+    annsWire = ANN.wire
+    dmLines = new Map()
+  },
+  signedInAs: (who: Person | null) => void (cookie = who),
+  signedIn: () => cookie,
+  chatWith: async () => void dmLines.set(ANN, [await dmFrom(BEN, ANN, 'one'), await dmFrom(ANN, BEN, 'two')])
 }

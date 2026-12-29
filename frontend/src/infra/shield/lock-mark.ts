@@ -1,4 +1,5 @@
 const KEY = 'shield-lock';
+const OPENING = 'opening';
 
 export type LockChange = 'locked' | 'open';
 
@@ -22,8 +23,9 @@ let onChange: ((change: LockChange) => void) | null = null;
 const look = () => {
   const now = read();
   const change = changeOf(now);
-  if (now === seen || !change) return;
+  if (now === seen) return;
   seen = now;
+  if (!change) return;
   if (change === 'locked') locks++;
   onChange?.(change);
 };
@@ -46,12 +48,25 @@ export const lastLockStands = (): (() => boolean) => {
   return () => read() === mark;
 };
 
-export function tellLock(change: LockChange): void {
-  if (change === 'open' && changeOf(read()) !== 'locked') return;
-  seen = `${change} ${Date.now()}.${Math.random().toString(36).slice(2)}`;
+const write = (what: LockChange | typeof OPENING): void => {
+  seen = `${what} ${Date.now()}.${Math.random().toString(36).slice(2)}`;
   try {
     localStorage.setItem(KEY, seen);
   } catch {}
+};
+
+const lastHeard = (): string | null => {
+  const heard = seen;
+  return read() === heard ? heard : null;
+};
+
+export function unlockBegins(): void {
+  if (changeOf(lastHeard()) === 'locked') write(OPENING);
+}
+
+export function tellLock(change: LockChange): void {
+  const last = change === 'open' ? lastHeard() : null;
+  if (change === 'locked' || changeOf(last) === 'locked' || last?.startsWith(OPENING)) write(change);
 }
 
 export function onLockElsewhere(run: (change: LockChange) => void): void {
