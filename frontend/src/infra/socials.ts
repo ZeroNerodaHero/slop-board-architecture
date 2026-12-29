@@ -99,7 +99,7 @@ export function socialHref(typed: string): string | null {
 
 export function savedLink(link: SocialLink): SocialLink | null {
   const url = socialHref(link.url);
-  return url ? { kind: link.kind, url, label: (link.label ?? '').trim() } : null;
+  return url ? { kind: link.kind, url, label: (link.label ?? '').trim().replace(/\s+/g, ' ') } : null;
 }
 
 export function cleanSocials(raw: unknown): Socials {

@@ -62,6 +62,7 @@ const { meAtom, nameChanged, reloadMe } = await import('../src/infra/atoms/auth-
 const { identifiedAs, myPresenceAtom, presenceChoiceAtom, presenceLost, setPresenceChoice } = await import('../src/infra/atoms/presence-atoms.ts');
 const { loadMyProfile, myAvatarVersionAtom, pickMyAvatar, profileBioAtom, saveMyAvatar, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
 const { savedSocialsAtom, saveMySocials } = await import('../src/infra/atoms/socials-atoms.ts');
+const { rowsOf } = await import('../src/infra/socials-merge.ts');
 const { askPeek, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
 const { askDraft, readPage } = await import('../src/infra/about-held.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
@@ -94,7 +95,7 @@ const stored = (what: string) => out.find((one) => one.what === what)!.store();
 const label = (socials: unknown) => (socials as ReturnType<typeof doc> | undefined)?.links.map((link) => link.label).join();
 const links = () => label(store.get(savedSocialsAtom)[me.name]);
 const card = () => store.get(peeksAtom).ann!.card;
-const save = (words: string) => saveMySocials('ann', doc(words));
+const save = (words: string) => saveMySocials('ann', rowsOf(doc(words)), { now: rowsOf(doc('old')) });
 afterEach(async () => {
   holds = null;
   fails = false;

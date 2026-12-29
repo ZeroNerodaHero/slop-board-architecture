@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { messageOf } from '@/infra/api';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { startSave, tellLate } from '@/infra/atoms/profile-refusals';
-import { saveMySocials } from '@/infra/atoms/socials-atoms';
+import { groundOf, saveMySocials } from '@/infra/atoms/socials-atoms';
 import {
   kindOfUrl,
   MAX_SOCIAL_LABEL_CHARS,
@@ -21,6 +21,7 @@ import {
   socialsKey,
   type SocialsLayout
 } from '@/infra/socials';
+import { type LinkRow as LinkInRow, newRow, rowsOf, type SocialsRows } from '@/infra/socials-merge';
 import { Button } from '@/shared-components/Button';
 import { ICON_BUTTON } from '@/shared-components/Collapsible';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
@@ -142,7 +143,7 @@ function LinkRow({ link, i, focus, handle, item, onChange, onRemove }: LinkRowPr
 interface SocialsEditorProps {
   name: string;
   doc: SocialsDoc;
-  sending: SocialsDoc | null;
+  sending: SocialsRows | null;
   styled: boolean;
   onDraft: (doc: SocialsDoc) => void;
   onDone: () => void;
@@ -150,16 +151,17 @@ interface SocialsEditorProps {
 }
 
 export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bare = false }: SocialsEditorProps) {
-  const [draft, setDraftState] = useState(sending ?? doc);
-  const [saved, setSaved] = useState(draft);
+  const [draft, setDraftState] = useState(() => sending ?? rowsOf(doc));
+  const [saved, setSaved] = useState<SocialsDoc>(sending ?? doc);
   const [notice, setNotice] = useState('');
   const [asking, setAsking] = useState(false);
   const [focusRow, setFocusRow] = useState(-1);
   const latest = useRef(draft);
-  const given = useRef<SocialsDoc | null>(draft);
+  const ground = useRef(groundOf(draft));
+  const given = useRef<SocialsRows | null>(draft);
   const known = useRef(doc);
   const own = useRef<SocialsDoc | null>(null);
-  const saving = useRef<{ draft: SocialsDoc; words: SocialsDoc } | null>(null);
+  const saving = useRef<{ draft: SocialsRows; words: SocialsRows } | null>(null);
   const here = useWindowUp();
   const [busy, setBusy] = useState(false);
   const dirty = socialsKey(draft) !== socialsKey(saved);
@@ -167,12 +169,12 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
   const keys = useMemo(() => draft.links.map((_, i) => String(i)), [draft]);
   const full = draft.links.length >= MAX_SOCIALS;
 
-  const setDraft = (next: SocialsDoc) => {
+  const setDraft = (next: SocialsRows) => {
     latest.current = next;
     setDraftState(next);
     onDraft(next);
   };
-  const setLinks = (links: SocialLink[]) => setDraft({ ...latest.current, links });
+  const setLinks = (links: LinkInRow[]) => setDraft({ ...latest.current, links });
 
   const reorder = useReorder({
     keys,
@@ -183,14 +185,14 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
 
   const save = async () => {
     const sent = latest.current;
-    const links: SocialLink[] = [];
+    const links: LinkInRow[] = [];
     for (const [i, link] of sent.links.entries()) {
       const saved = savedLink(link);
       if (!saved) {
         setNotice(`link ${i + 1} is not a url`);
         return;
       }
-      links.push(saved);
+      links.push({ ...saved, row: link.row });
     }
     const words = { layout: sent.layout, size: sent.size, links };
     if (saving.current && socialsKey(saving.current.words) === socialsKey(words)) {
@@ -203,7 +205,7 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
     const turn = startSave('links');
     setBusy(true);
     try {
-      own.current = await saveMySocials(name, words);
+      own.current = await saveMySocials(name, words, ground.current);
       if (same()) turn.saved();
       setNotice((up) => (up.startsWith(NOT_SAVED) ? '' : up));
       if (latest.current === mine.draft) onDone();
@@ -226,9 +228,11 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
     if (sending || saving.current || doc === own.current) return;
     if (landed && latest.current === given.current) {
       if (document.activeElement instanceof HTMLInputElement && root.current?.contains(document.activeElement)) return;
-      given.current = doc;
-      latest.current = doc;
-      setDraftState(doc);
+      const rows = rowsOf(doc);
+      ground.current = groundOf(rows);
+      given.current = rows;
+      latest.current = rows;
+      setDraftState(rows);
     } else if (!landed && saved !== doc) given.current = null;
     setSaved(doc);
   }, [doc, sending]);
@@ -257,7 +261,7 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
                     focus={i === focusRow}
                     handle={reorder.handle(key)}
                     item={reorder.item(key)}
-                    onChange={(next) => setLinks(latest.current.links.map((l, n) => (n === i ? next : l)))}
+                    onChange={(next) => setLinks(latest.current.links.map((l, n) => (n === i ? { ...next, row: l.row } : l)))}
                     onRemove={() => setLinks(latest.current.links.filter((_, n) => n !== i))}
                   />
                 )
@@ -284,7 +288,7 @@ export function SocialsEditor({ name, doc, sending, styled, onDraft, onDone, bar
                   disabled={full}
                   onClick={() => {
                     setFocusRow(latest.current.links.length);
-                    setLinks([...latest.current.links, { kind, url: '', label: '' }]);
+                    setLinks([...latest.current.links, newRow({ kind, url: '', label: '' })]);
                   }}
                   className="flex h-10 w-10 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary hover:border-primaryBlue hover:text-primaryBlue focus-visible:border-primaryBlue focus-visible:outline-none disabled:cursor-default disabled:opacity-40 disabled:hover:border-primaryStroke disabled:hover:text-textSecondary"
                 >

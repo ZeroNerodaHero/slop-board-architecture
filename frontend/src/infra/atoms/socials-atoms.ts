@@ -4,13 +4,21 @@ import { api } from '@/infra/api';
 import { meAtom, onAccountLeft, onOwnRename, sameAccount } from '@/infra/atoms/auth-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { loadMyProfile } from '@/infra/atoms/profile-atoms';
-import { type Newest, newestOf, type Sent } from '@/infra/newest';
+import { type Newest, newestOf } from '@/infra/newest';
 import { onOwnReads } from '@/infra/own-reads';
 import { cleanSocials, type Socials, socialsKey } from '@/infra/socials';
+import { hasLanded, mergeSocials, type SocialsRows } from '@/infra/socials-merge';
 import { store } from '@/infra/store';
 
 export const savedSocialsAtom = atom<Record<string, Socials>>({});
-export const sendingSocialsAtom = atom<Socials | null>(null);
+export const sendingSocialsAtom = atom<SocialsRows | null>(null);
+
+export interface Ground {
+  now: SocialsRows;
+  unsure?: { words: SocialsRows; sent: Socials; before: Socials } | null;
+}
+const grounds = new WeakMap<SocialsRows, Ground>();
+export const groundOf = (rows: SocialsRows): Ground => grounds.get(rows) ?? { now: rows };
 
 const turns = new Map<string, Promise<unknown>>();
 let newest = 0;
@@ -32,22 +40,54 @@ function showSocials(name: string) {
   if (had?.card && had.card.socials !== socials) store.set(peeksAtom, { ...peeks, [name]: { ...had, card: { ...had.card, socials } } });
 }
 
-export async function saveMySocials(name: string, doc: Socials): Promise<Socials> {
+async function newestSocials(nameNow: () => string, same: () => boolean): Promise<Socials> {
+  const name = nameNow();
+  const hear = linksOf(name).ask();
+  try {
+    const { socials } = await api.newestUser(name);
+    if (!socials) throw new Error('could not load your links');
+    const links = cleanSocials(socials);
+    if (same()) {
+      hear(links);
+      showSocials(name);
+    }
+    return links;
+  } catch (err) {
+    if (same() && nameNow() !== name) return newestSocials(nameNow, same);
+    throw err;
+  }
+}
+
+export async function saveMySocials(name: string, doc: SocialsRows, ground: Ground): Promise<Socials> {
+  if (store.get(meAtom) !== name) throw new Error('logged out');
   const same = sameAccount();
   const mine = ++newest;
   const nameNow = () => (same() && store.get(meAtom)) || name;
-  let out: Sent<Socials> | null = null;
-  const send = () => {
+  const send = async () => {
     if (!same()) throw new Error('logged out');
-    out = linksOf(nameNow()).send();
-    return api.saveSocials(nameNow(), doc);
+    const now = await newestSocials(nameNow, same);
+    if (!same()) throw new Error('logged out');
+    const { unsure } = ground;
+    const landed = !unsure || hasLanded(unsure.sent, unsure.before, now);
+    if (unsure && landed) ground.now = unsure.words;
+    const merged = mergeSocials(ground.now, doc, now);
+    let kept = now;
+    if (!landed || socialsKey(merged) !== socialsKey(now)) {
+      ground.unsure = { words: doc, sent: merged, before: now };
+      const out = linksOf(nameNow()).send();
+      kept = cleanSocials((await api.saveSocials(nameNow(), merged)).socials);
+      out.landed(kept);
+    }
+    ground.now = doc;
+    ground.unsure = null;
+    return kept;
   };
+  grounds.set(doc, ground);
   store.set(sendingSocialsAtom, doc);
   const sent = (turns.get(nameNow()) ?? Promise.resolve()).then(send, send);
   turns.set(nameNow(), sent);
   try {
-    const kept = cleanSocials((await sent).socials);
-    out!.landed(kept);
+    const kept = await sent;
     showSocials(nameNow());
     return kept;
   } finally {
