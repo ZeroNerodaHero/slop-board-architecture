@@ -67,7 +67,7 @@ const takeKept = (book: Book, kept: Kept | undefined) => {
   book.read = true;
   const pairs = kept?.pairs ?? [];
   const from = book.order.length - pairs.length;
-  if (pairs.every(([mid], i) => book.order[from + i] === mid)) return;
+  if (pairs.every(([mid, row], i) => book.order[from + i] === mid && book.byMid.get(mid) === row)) return;
   const waiting = new Set(book.unsaved.map(({ mid }) => mid));
   const stored = new Map(pairs.filter(([mid]) => !waiting.has(mid)));
   const own = book.order.filter((mid) => !stored.has(mid)).map((mid): [string, number] => [mid, book.byMid.get(mid)!]);
@@ -116,7 +116,10 @@ export function addSeen(sender: string, book: Book, mid: string, row: number, st
 
 export function sawKept(sender: string, mid: string, row: number, still: () => boolean): void {
   const book = books.get(sender);
-  if (book && still()) addNew(book, mid, row);
+  if (!book || !still()) return;
+  const full = book.order.length >= SEEN_KEEP;
+  if (full && row < book.byMid.get(book.order[0]!)!) return;
+  addNew(book, mid, row);
 }
 
 export type Pinned = { kid: string; ed: string; x: string; first_seen: number; verified_kid: string | null; untold?: boolean };

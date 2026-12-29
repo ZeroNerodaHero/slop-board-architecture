@@ -195,6 +195,38 @@ test('a full list in a tab that saved nothing for a while loses its oldest lines
   assert.deepEqual(known, pairs(BEN.id).map(([mid]) => mid))
 })
 
+for (const count of [0, SEEN_KEEP]) test(`two tabs that note one line in two rows agree on the stored row, with ${count} notes before it`, async () => {
+  const [one, two] = [await opened(), await opened()]
+  fill(BEN.id, count)
+  for (const tab of [one, two]) await check(tab, 'old1', 1)
+  assert.equal(await add(one, 'm', 9001), 'new')
+  await settle()
+  assert.equal(await add(two, 'm', 9500), 'new')
+  await settle()
+  assert.deepEqual(pairs(BEN.id).filter(([mid]) => mid === 'm'), [['m', 9001]])
+  for (const tab of [one, two]) assert.deepEqual([await check(tab, 'm', 9001), await check(tab, 'm', 9500)], ['same', 'replay'])
+})
+
+test('an old line read from the kept copy takes no place in a full list', async () => {
+  const tab = await opened()
+  const { sawKept } = await lists(tab)
+  fill(BEN.id, SEEN_KEEP)
+  await check(tab, 'old1', 1)
+  for (let i = 0; i < 50; i++) sawKept(BEN.id, `kept${i}`, -i, always)
+  const found = []
+  for (let i = 1; i <= SEEN_KEEP; i++) found.push(await check(tab, `old${i}`, 9000 + i))
+  assert.equal(found.filter((verdict) => verdict !== 'replay').length, 0)
+})
+
+test('a newer line read from the kept copy is noted in a full list too', async () => {
+  const tab = await opened()
+  const { sawKept } = await lists(tab)
+  fill(BEN.id, SEEN_KEEP)
+  await check(tab, 'old1', 1)
+  for (let i = 0; i < 20; i++) sawKept(BEN.id, `kept${i}`, 9000 + i, always)
+  for (let i = 0; i < 20; i++) assert.deepEqual([await check(tab, `kept${i}`, 9000 + i), await check(tab, `kept${i}`, 9500 + i)], ['same', 'replay'])
+})
+
 const chat = {
   private: { from: BEN.id, open: async (tab: Tab) => {
     await tab.dms.loadDms()
