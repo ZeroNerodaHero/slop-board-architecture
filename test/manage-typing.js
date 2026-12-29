@@ -53,7 +53,7 @@ function site() {
       Object.assign(room, { badge, badge_changed_at: now() });
       return ['badge', { badge, badge_changed_at: room.badge_changed_at }, { badge, badge_changed_at: room.badge_changed_at }];
     }],
-    [/^PUT .*\/garden\/owner-role$/, ({ name }) => ((room.owner_role = name), [null, null, { name }])],
+    [/^PUT .*\/garden\/owner-role$/, ({ name }) => ((room.owner_role = name), ['owner_role', { name }, { name }])],
     [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name }) => {
       const channel = room.channels[1].name;
       room.channels[1] = { ...room.channels[1], name };
@@ -65,15 +65,19 @@ function site() {
       room.channels[1] = { ...room.channels[1], cooldown: seconds };
       return ['channel_cooldown', { channel: room.channels[1].name, cooldown: seconds }, { cooldown: seconds }];
     }],
-    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ add }) => {
+    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ add, remove = [] }) => {
       const { name } = room.channels[1];
-      room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : role));
-      return [null, null, { channel: name, roles: add, hidden: false }];
+      room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : remove.includes(role.id) ? { ...role, channels: [] } : role));
+      return ['seers', {}, { channel: name, roles: add, hidden: false }];
     }],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
   ];
   const me = { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+  at.theirs = (path, body) => {
+    const [what, news] = SAVES.find(([ask]) => ask.test(path))[1](body);
+    at.news(what, news);
+  };
   const answers = {
     '/api/me': me,
     '/api/config/turnstile': { enabled: false, siteKey: null },
@@ -293,6 +297,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     },
     pick: (id, color) => page.locator(`#${id}`).fill(color),
     color: () => page.evaluate(() => document.getElementById('group-color').value),
+    says: (selector, read) => page.locator(selector).first().evaluate(read),
     gone: async (id) => until(() => page.evaluate((id) => !document.getElementById(id), id), true, `#${id} gone`),
     out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
     room: () => page.locator('#group-room').waitFor(),
@@ -1084,6 +1089,41 @@ const WIDE = [
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
   ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone]))
 ];
+
+const rowInk = (row) => row.querySelector('[style*="background-color"]').style.backgroundColor;
+const words = (row) => row.textContent.trim();
+const TWO = {
+  'role name': ['roles', 'role-name', 'role-row-r1', '#role-save', ['PATCH /garden/roles/r1', { color: '#3fb950' }], '#role-row-r1', rowInk, 'rgb(63, 185, 80)', '#role-cancel', '#role-color', (field) => field.value, '#3fb950'],
+  about: ['about', 'group-about', null, '#group-about ~ * button, #group-about ~ button', ['PUT /garden/about', { about: 'a place to talk' }], '#group-about', (field) => field.value, 'a place to talk'],
+  'owner role': ['roles', 'owner-role-name', 'role-row-owner', '#owner-role-save', ['PUT /garden/owner-role', { name: 'boss' }], '#group-roles [data-owner]', words, 'boss', '#owner-role-cancel'],
+  color: ['about', null, null, '#group-color-save', ['PUT /garden/color', { color: '#3fb950' }], '#group-color', (field) => field.value, '#3fb950'],
+  'who sees a channel': ['channels', null, 'channel-open-music', '#channel-save', ['PUT /garden/channels/music/roles', { add: [], remove: ['r1'] }], '#group-manage li[data-channel="music"]', (row) => /everyone/.test(row.textContent), true, '#channel-cancel', '#channel-seers-everyone', (button) => button.ariaPressed, 'true']
+};
+const PICKS = { color: '[data-swatch="#f85149"]', 'who sees a channel': '#channel-role-r1' };
+for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel, part, readPart, theirPart]] of Object.entries(TWO))
+  for (const how of ['enter', 'the button', 'the keys'])
+    CASES[`${what}: saved with ${how}, another manager changes it before the answer`] = async (it) => {
+      it.at.newsFirst = true;
+      if (id) {
+        await it.into(tab, id, row);
+        await it.type(id, 'two');
+      } else {
+        await it.into(tab, row ? 'channel-name' : 'group-tab-title', row);
+        await it.press(PICKS[what]);
+      }
+      if (how === 'the keys') await it.keys('ControlOrMeta+s');
+      else if (how === 'enter' && id) await it.keys('Enter');
+      else await it.press(save);
+      await it.out(1);
+      await wait(100);
+      it.at.theirs(path, body);
+      await wait(250);
+      await it.answer();
+      if (part && how === 'the keys') same(await it.says(part, readPart), theirPart, 'the open form');
+      if (cancel && how === 'the keys') await it.press(cancel);
+      if (!cancel) await it.press('#group-name');
+      same(await it.says(place, read), theirs, 'the window');
+    };
 
 (async () => {
   let failed = 0;
