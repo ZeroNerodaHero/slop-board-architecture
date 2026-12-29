@@ -18,6 +18,8 @@ const { createEpoch, openWrap, wrapTo } = await import('../src/infra/shield/grou
 const { derive, publicOf, toWire } = await import('../src/infra/shield/keys.ts')
 const { newPhrase } = await import('../src/infra/shield/phrase.ts')
 const { rawSigner, wrapKey } = await import('../src/infra/shield/primitives.ts')
+const { sealGroup } = await import('../src/infra/shield/envelope.ts')
+const { textInner } = await import('../src/infra/shield/inner.ts')
 
 type Row = Record<string, unknown>
 class Gate {
@@ -128,7 +130,19 @@ const strangers = await Promise.all(
     return { ...one, wrap: wrapWire(await wrapTo(one.signer, ANN.pub, club.sid, 1, club.K)) }
   })
 )
-const everyone: Person[] = [...everybody, DAN, ...strangers]
+const again = (one: Person): Person => {
+  const phrase = newPhrase()
+  const keys = derive(phrase, one.id)
+  const pub = publicOf(keys, one.id, 1)
+  return { ...one, phrase, signer: rawSigner(keys, one.id), pub, wire: toWire(pub) }
+}
+const ANN_1 = again(ANN)
+const ANN_2 = again(ANN)
+const ANN_3 = again(ANN)
+const everyone: Person[] = [...everybody, DAN, ...strangers, ANN_1, ANN_2]
+
+type Shown = { epochs: Row[]; my_wraps: Row[]; lines: Row[] }
+let shown: Shown | null = null
 
 let cookie: Person | null = ANN
 let pending: Person[] = []
@@ -187,6 +201,11 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     const none = nothing
     nothing = false
     await showing?.pass()
+    if (shown && group === club)
+      return Response.json({
+        shield_id: group.sid, epoch: shown.epochs.length, rotate_since: null, epochs: shown.epochs, my_wraps: shown.my_wraps,
+        keepers: [], owners: ['ben'], keeper: false, members: everybody.map(member), pending: [], awaiting_keys: []
+      })
     return Response.json({
       shield_id: group.sid, epoch: 1, rotate_since: none ? null : shieldOf(group.sid).rotate_since, epochs: [epochWire(group.epoch)], my_wraps: [(group === club && theirs?.wrap) || group.wrap],
       keepers: [], owners: ['ben'], keeper: true, members: everybody.map(member), pending: group === club ? pending.map(member) : [], awaiting_keys: []
@@ -219,7 +238,7 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     }
     return Response.json({ error: 'kept' }, { status: 400 })
   }
-  if (rest?.endsWith('/sealed')) return Response.json({ lines: [], next: null })
+  if (rest?.endsWith('/sealed')) return Response.json({ lines: (group === club && shown?.lines) || [], next: null })
   if (rest === '/messages') return Response.json({ general: [] })
   return Response.json({})
 }) as typeof fetch
@@ -314,6 +333,7 @@ afterEach(async () => {
   await settle()
   answering = keying = claiming = flipping = taking = showing = theirs = copies = null
   historyFails = moved = nothing = refused = false
+  shown = null
   flipSays = null
   pending = []
   skip = 0
@@ -669,3 +689,91 @@ test('wrapping', async () => {
   await assert.rejects(wrapKey(club.K, new Uint8Array(32)))
   await assert.doesNotReject(wrapKey(club.K, den.K))
 })
+
+const keysOf = async (count: number, sid = club.sid, first?: Uint8Array) => {
+  const out: { K: Uint8Array; wire: Row }[] = []
+  for (let n = 1; n <= count; n++) {
+    const { K, epoch } = await createEpoch(BEN.signer, sid, n, n === 1 ? 'create' : 'remove', everybody.map((one) => one.id), out.at(-1)?.K ?? null, n === 1 ? first : undefined)
+    out.push({ K: Uint8Array.from(K), wire: epochWire(epoch) as Row })
+  }
+  return out
+}
+const three = await keysOf(3, club.sid, club.K)
+const others = await keysOf(3)
+const copy = async (n: number, to: Person, K = three[n - 1]!.K) => wrapWire(await wrapTo(BEN.signer, to.pub, club.sid, n, K)) as Row
+const written = await Promise.all(
+  three.flatMap(({ K }, i) =>
+    [BEN, ANN_1].map(async (one, j) => {
+      const { wire } = await sealGroup(one.signer, { sid: club.sid, cid: GENERAL, epoch: i + 1, K }, textInner(`line ${i * 2 + j + 1}`))
+      return { id: `s${i * 2 + j + 1}`, from: one.name, from_id: one.id, verified: false, groups: [], avatar: null, at: 1767225600000 + i * 2 + j, sealed: wire, reactions: [], channel: 'general' }
+    })
+  )
+)
+const opens = async (count: number, my_wraps: Row[], over: Partial<Shown> = {}) => {
+  leaveRoom()
+  await settle()
+  disk.get('groupKeys')?.clear()
+  disk.get('cache')?.clear()
+  for (const { id } of written) serverChat('club').removeLine(id, 'general')
+  shown = { epochs: three.slice(0, count).map(({ wire }) => wire), my_wraps, lines: written.slice(0, count * 2), ...over }
+  show('club')
+  return seen()
+}
+const seen = async () => {
+  await until(() => !['loading', undefined].includes(store.get(groupKeysAtom)?.state), 'never opened')
+  await rest()
+  const lines = store.get(serverChat('club').linesAtom)
+  return [store.get(groupKeysAtom)?.state, lines.filter((line, i) => line.lock === 'ok' && line.text === `line ${i + 1}`).length, lines.length]
+}
+const flipped = (text: unknown) => (String(text)[0] === 'A' ? 'B' : 'A') + String(text).slice(1)
+
+test('new phrase, opens', async () => {
+  assert.deepEqual(await opens(2, [await copy(1, ANN_1), await copy(2, ANN)]), ['ready', 4, 4])
+})
+
+test('new phrase, twice, opens', async () => {
+  assert.deepEqual(await opens(3, [await copy(1, ANN_1), await copy(2, ANN_2), await copy(3, ANN)]), ['ready', 6, 6])
+})
+
+test('new phrase, waits, then opens', async () => {
+  const before = [await copy(1, ANN_1), await copy(2, ANN_1)]
+  assert.deepEqual(await opens(2, before), ['awaiting', 0, 4])
+  assert.equal(await say('club'), 'awaiting keys')
+  shown!.my_wraps = [before[0]!, await copy(2, ANN)]
+  await load('club')
+  assert.deepEqual(await seen(), ['ready', 4, 4])
+})
+
+test('new phrase, the last ones wait', async () => {
+  assert.deepEqual(await opens(3, [await copy(1, ANN_1), await copy(2, ANN), await copy(3, ANN_1)]), ['awaiting', 4, 6])
+  assert.equal(await say('club'), 'awaiting keys')
+})
+
+const refusals: [string, () => Promise<[number, Row[], Partial<Shown>?]>][] = [
+  ['1', async () => [2, [await copy(1, ANN_1), { ...(await copy(2, ANN)), w: (await copy(2, ANN_1)).w }]]],
+  ['2', async () => [2, [await copy(1, ANN_1), { ...(await copy(2, ANN_1)), recipient_kid: ANN.wire.kid }]]],
+  ['3', async () => [2, [await copy(1, ANN_1), { ...(await copy(2, ANN)), recipient_kid: ANN_1.wire.kid }]]],
+  ['4', async () => [2, [await copy(1, ANN_1), await copy(2, ANN, others[1]!.K)]]],
+  ['5', async () => [2, [await copy(1, ANN_1), await copy(2, ANN, three[0]!.K)]]],
+  ['6', async () => [2, [{ ...(await copy(1, ANN_1)), sig: flipped((await copy(1, ANN_1)).sig) }, await copy(2, ANN)]]],
+  ['7', async () => [2, [{ ...(await copy(1, ANN_1)), epoch: 2 }, await copy(2, ANN)]]],
+  ['8', async () => [2, [await copy(1, ANN_1), await copy(2, ANN), await copy(3, ANN_1)]]],
+  ['9', async () => [2, [await copy(1, BEN), await copy(2, ANN)]]],
+  ['10', async () => [2, [await copy(1, ANN_3), await copy(2, ANN)]]],
+  ['11', async () => [2, [{ ...(await copy(1, ANN_1)), wrapper: CAT.id, wrapper_kid: CAT.wire.kid }, await copy(2, ANN)]]],
+  ['12', async () => [2, [await copy(1, ANN_1), await copy(2, ANN)], { epochs: [others[0]!.wire, three[1]!.wire] }]],
+  ['13', async () => [3, [await copy(1, ANN_1), await copy(2, ANN_1), await copy(3, ANN)], { epochs: [three[0]!.wire, others[1]!.wire, three[2]!.wire] }]],
+  ['14', async () => [2, [await copy(1, ANN_1), await copy(2, ANN)], { epochs: [three[0]!.wire, { ...three[1]!.wire, prev: others[1]!.wire.prev }] }]],
+  ['15', async () => [2, [await copy(1, ANN_1), await copy(2, ANN)], { epochs: [three[1]!.wire, three[0]!.wire].map((wire, i) => ({ ...wire, epoch: i + 1 })) }]],
+  ['16', async () => [2, [await copy(1, ANN_1), await copy(2, ANN)], { epochs: [three[1]!.wire] }]],
+  ['17', async () => [2, [await copy(1, ANN_1), await copy(2, ANN_1)], { epochs: [three[0]!.wire, { ...three[1]!.wire, sig: flipped(three[1]!.wire.sig) }] }]],
+  ['18', async () => [3, [await copy(1, ANN, others[0]!.K), await copy(2, ANN_1), await copy(3, ANN)]]],
+  ['19', async () => [2, [await copy(1, { ...ANN, pub: { ...BEN.pub, userId: ANN.id } }), await copy(2, ANN)]]],
+  ['20', async () => [2, [await copy(1, { ...BEN, pub: { ...ANN_1.pub, userId: BEN.id } }), await copy(2, ANN)]]]
+]
+for (const [n, made] of refusals)
+  test(`new phrase, refused, ${n}`, async () => {
+    const [count, wraps, over] = await made()
+    const [state, open] = await opens(count, wraps, over)
+    assert.deepEqual([state, open, await say('club')], ['bad', 0, 'group keys look wrong'])
+  })

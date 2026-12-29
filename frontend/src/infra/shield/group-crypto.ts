@@ -11,14 +11,14 @@ import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { isWriterChanged } from '@/infra/page-account';
-import { type Bytes, b64u, random, utf8 } from '@/infra/shield/codec';
+import { type Bytes, b64u, random, sameBytes, utf8 } from '@/infra/shield/codec';
 import { get, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenAdd, seenCheck } from '@/infra/shield/dm-logic';
 import { cacheGet, cachePut, keepSeen, seenBook } from '@/infra/shield/dm-store';
 import { openGroup, sealGroup } from '@/infra/shield/envelope';
 import { groupApi, type GroupShieldLoad } from '@/infra/shield/group-api';
 import { checkGroup, epochOf, epochWire, wrapOf, wrapWire } from '@/infra/shield/group-check';
-import { createEpoch, type Epoch, openWrap, type Reason, REASONS, wrapTo } from '@/infra/shield/group-keys';
+import { createEpoch, type Epoch, isForOtherKey, openWrap, type Reason, REASONS, wrapTo } from '@/infra/shield/group-keys';
 import { type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
 import { noLockSince } from '@/infra/shield/lock-mark';
@@ -200,9 +200,14 @@ export async function load(group: string, fresh = false, trying = false): Promis
   for (const wire of info.my_wraps) {
     const wrap = wrapOf(sid, wire);
     const wrapper = wrap ? await keyFor(book, wire.wrapper_kid) : null;
-    const K = wrap && wrapper ? await openWrap(signer, wrap, wrapper) : null;
+    if (!wrap || !wrapper) return bad(valid);
+    if (!sameBytes(wrap.memberKid, signer.kid)) {
+      if (!isForOtherKey(signer, wrap, wrapper, await keyFor(book, wire.recipient_kid), valid)) return bad(valid);
+      continue;
+    }
+    const K = await openWrap(signer, wrap, wrapper);
     if (!K) return bad(valid);
-    opened.set(wrap!.epoch, K);
+    opened.set(wrap.epoch, K);
   }
   for (const [n, K] of await cachedKeys(cache, sid)) if (!opened.has(n)) opened.set(n, K);
   const settled = info.rotate_since == null;
