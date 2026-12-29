@@ -1132,7 +1132,7 @@ export function RichText({
           const words = e.dataTransfer.getData('text/plain');
           if (!taken || !words) return;
           e.preventDefault();
-          const copy = copies(e.nativeEvent);
+          const copy = copies(e.nativeEvent) || taken.field.dataset.keepsWords !== undefined;
           const at = spotUnder(el, e.clientX, e.clientY);
           if (!at) return;
           el.focus({ preventScroll: true });
