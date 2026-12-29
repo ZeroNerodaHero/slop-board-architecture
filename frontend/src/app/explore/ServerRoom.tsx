@@ -114,8 +114,20 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { lineInSight, noticeClosed, noticeOf, NOTHING_TOLD, type Refusal, withError, withUnsaved } from '@/infra/refusal-told';
-import { namesOf, type Tell, type Unsaved, unsavedText, withMore } from '@/infra/unsaved';
+import {
+  groupPageUp,
+  leftRefusalsAtom,
+  lineInSight,
+  nameGroup,
+  noticeClosed,
+  noticeOf,
+  NOTHING_TOLD,
+  type Refusal,
+  tellAfterLeaving,
+  withError,
+  withUnsaved
+} from '@/infra/refusal-told';
+import { namesOf, type Tell, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -143,6 +155,7 @@ import { ChatImages, ChatMedia, ChatPanel } from '@/shared-components/ChatPanel'
 import { ChatAudioPlayer } from '@/shared-components/ChatAudioPlayer';
 import { LinkEmbed } from '@/shared-components/LinkEmbed';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { RefusalNotice } from '@/shared-components/RefusalNotice';
 import { useJoinAsks } from '@/shared-components/shield/join-asks';
 import { PHONE_PANE, PhoneHead, PhoneRail, PhoneTabList } from '@/shared-components/PhoneTabs';
 import { PrefixField } from '@/shared-components/PrefixField';
@@ -676,10 +689,10 @@ export function ServerPage({ server }: { server: string }) {
   const tellError = (text: string) => {
     if (store.get(accountAtom) === account) setActionError(text);
   };
-  const [unsaved, setUnsaved] = useState<Unsaved | null>(null);
   const tellUnsaved = (next: Unsaved) => {
-    if (store.get(accountAtom) === account) setUnsaved((now) => withMore(now, next));
+    if (store.get(accountAtom) === account) tellAfterLeaving(server, next);
   };
+  const refusal = useAtomValue(leftRefusalsAtom).find((one) => one.group === server && one.title === null);
   const iconUp = useUpload();
   const bannerUp = useUpload();
   const clearIcon = iconUp.clear;
@@ -741,12 +754,18 @@ export function ServerPage({ server }: { server: string }) {
     () =>
       onAccountLeft(() => {
         setActionError('');
-        setUnsaved(null);
         clearIcon();
         clearBanner();
       }),
     [clearIcon, clearBanner]
   );
+
+  const shown = ok && !gone && room !== null;
+  const title = roomHere && groupTitle(roomHere);
+  useLayoutEffect(() => (shown ? groupPageUp(server) : undefined), [shown, server]);
+  useLayoutEffect(() => {
+    if (title) nameGroup(server, title);
+  }, [server, title]);
 
   useEffect(() => {
     if (!ok || me === undefined) return;
@@ -1240,9 +1259,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
-      {unsaved && !actionError && (
-        <TextNotice id="group-action-error" text={unsavedText(unsaved)} what={namesOf(unsaved.whats)} onClose={() => setUnsaved(null)} />
-      )}
+      {refusal && !actionError && <RefusalNotice refusal={refusal} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (

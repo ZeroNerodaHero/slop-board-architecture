@@ -15,7 +15,10 @@ const YEARS_AGO = 1000000000;
 const ENDS = {
   refused: { answer: [403, { error: 'not allowed' }], says: / not allowed$/ },
   broken: { answer: [500, { error: 'server trouble' }], says: / server trouble$/ },
-  cut: { answer: null, says: / \S+/ }
+  cut: { answer: null, says: / \S+/ },
+  banned: { answer: [403, { error: 'you are banned' }], says: / you are banned$/ },
+  deleted: { answer: [404, { error: 'no such group' }], says: / no such group$/ },
+  'turned down': { answer: [400, { error: 'too long' }], says: / too long$/ }
 };
 
 function site() {
@@ -27,6 +30,7 @@ function site() {
     { name: 'music', uid: 'u2', can_delete: true, can_edit: true, about: '', cooldown: 0, hidden: false }
   ];
   const room = { ...group, owner: true, owner_role: 'owner', perms: PERMS, roles: [{ id: 'r1', name: 'helpers', color: '#f85149', perms: PERMS, channels: [], cooldown: 0, position: 1 }, { id: 'r2', name: 'keepers', color: '#58a6ff', perms: PERMS, channels: [], cooldown: 0, position: 2 }], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+  const moss = { ...room, name: 'moss', slug: 'moss', title: 'moss', badge: 'MO', color: '#58a6ff' };
   const now = () => Math.floor(Date.now() / 1000);
   at.news = (what, more) => {
     for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what, ...more }));
@@ -64,12 +68,16 @@ function site() {
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
   ];
+  const me = { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   const answers = {
-    '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
+    '/api/me': me,
     '/api/config/turnstile': { enabled: false, siteKey: null },
-    '/api/groups': [group],
-    '/api/explore': { yours: [group], discover: [] },
+    '/api/groups': [group, moss],
+    '/api/explore': { yours: [group, moss], discover: [] },
     '/api/groups/garden': room,
+    '/api/groups/moss': moss,
+    '/api/groups/moss/messages': { general: [] },
+    '/api/groups/moss/join-requests': [],
     '/api/groups/garden/messages': { general: [] },
     '/api/groups/garden/join-requests': [],
     '/api/groups/garden/automod': { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 },
@@ -86,6 +94,10 @@ function site() {
   at.sockets = sockets;
   at.room = room;
   at.respond = async (method, path, body) => {
+    if (path === '/api/logout') answers['/api/me'] = { name: null };
+    if (path === '/api/login') answers['/api/me'] = { ...me, id: '00000000-0000-0000-0000-000000000002', name: body.name };
+    if (path === '/api/logout' || path === '/api/login') return [200, { name: answers['/api/me'].name }];
+    if (path.endsWith('/free')) return [200, { free: false }];
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return path in answers ? [200, answers[path]] : [404, null];
     at.sent.push(Object.values(body)[0]);
@@ -104,6 +116,7 @@ function site() {
     const channel = /\/channels\/([\w-]+)/.exec(path)?.[1];
     if (channel && !room.channels.some(({ name }) => name === channel)) return [404, { error: `no such channel: ${channel}` }];
     const [what, news, done] = save[1](body);
+    at.before?.();
     if (what) at.news(what, news);
     if (at.newsFirst) await hold;
     return [200, done];
@@ -172,8 +185,8 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
       await page.goto(`${BASE}/groups`);
       await manage();
     },
-    leaves: async () => {
-      await press('#group-manage-close');
+    leaves: async (shut) => {
+      if (!shut) await press('#group-manage-close');
       await page.locator('#group-manage-title').waitFor({ state: 'detached' });
       if (!phone) await press('a[href="/"]:visible');
       for (let i = 0; phone && i < 4 && (await page.locator('#group-room').count()); i += 1) {
@@ -182,6 +195,42 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
       }
       await page.locator('#group-room').waitFor({ state: 'detached' });
     },
+    goes: async (to) => {
+      const link = to === 'home' ? 'a[href="/"]' : to === 'another group' ? 'a[href^="/groups/moss"]' : 'a[href="/profile/ann"]';
+      if (to === 'another group' && !phone) await press('a[href="/groups"]:visible');
+      if (to === 'another group' && phone && !(await page.locator(`${link}:visible`).count())) await page.goBack();
+      if (to === 'own profile' && phone) await press('#user-drawer-open:visible');
+      if (to !== 'home' || phone) await press(`${link}:visible >> nth=0`);
+      if (to === 'another group') await page.locator('#group-room').waitFor();
+      await page.waitForURL((url) => (to === 'home' ? url.pathname === '/' : url.pathname.startsWith(to === 'own profile' ? '/profile/ann' : '/groups/moss')));
+      await wait(phone ? 600 : 200);
+    },
+    becomes: async (name) => {
+      const panel = async () => {
+        if (phone && !(await page.locator('#user-drawer-open[aria-expanded=true]').count())) await press('#user-drawer-open:visible');
+        if (!phone) await page.mouse.move(30, 300);
+      };
+      await panel();
+      await press('#logout');
+      await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+      await panel();
+      await press('#login-link:visible, #account-login:visible');
+      await page.locator('#auth-name').fill(name);
+      await page.locator('#auth-password').fill('a-password-1!');
+      await press('#auth-submit');
+      await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+      if (!phone) return page.mouse.move(900, 6);
+      if (await page.locator('#user-drawer-open[aria-expanded=true]').count()) await page.keyboard.press('Escape');
+      await wait(600);
+    },
+    large: () => page.evaluate(() => localStorage.setItem('settings.textSize', '125')),
+    fits: () => page.evaluate(() => {
+      const notice = document.getElementById('group-action-error');
+      const title = notice.querySelector('h2');
+      return notice.scrollWidth <= notice.clientWidth && title.scrollWidth <= title.clientWidth;
+    }),
+    notices: () => page.locator('dialog[open]').count(),
+    path: () => new URL(page.url()).pathname,
     comesBack: async () => {
       if (!phone) await press('a[href="/groups"]:visible');
       await manage();
@@ -215,7 +264,9 @@ async function open(browser, phone, { width = 1280, text = 100 } = {}) {
     color: () => page.evaluate(() => document.getElementById('group-color').value),
     gone: async (id) => until(() => page.evaluate((id) => !document.getElementById(id), id), true, `#${id} gone`),
     out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
-    answer: async () => {
+    room: () => page.locator('#group-room').waitFor(),
+    answer: async (first) => {
+      if (first) at.before = first;
       at.held.shift()();
       await wait(250);
     },
@@ -459,6 +510,13 @@ const starts = async (it, what, ends) => {
   await it.keys('Enter');
   await it.out(1);
 };
+const TOLD = '#group-action-error';
+const closes = async (it, how, path) => {
+  await (how === 'ok' ? it.press(`${TOLD}-ok`) : it.keys('Escape'));
+  await it.gone(TOLD.slice(1));
+  await wait(300);
+  same([await it.said(), await it.notices(), it.path()], ['', 0, path], `after ${how}`);
+};
 const settles = async (it, closes, answers, late) => {
   if (closes) {
     await it.press('#group-manage-close');
@@ -559,6 +617,95 @@ CASES['about and tab title: both refused after settings is closed: both are told
   await it.answer();
   await heard(it, /^about and tab title not saved not allowed$/);
 };
+const LEFT_FOR = ['home', 'another group', 'own profile'];
+const leftWith = async (it, what, ends, to) => {
+  const [tab, id, , row] = FIELDS[what];
+  it.at.ends = ends;
+  await it.fromList();
+  await it.into(tab, id, row);
+  await it.type(id, 'two');
+  await it.keys('Enter');
+  await it.out(1);
+  await it.leaves();
+  await it.goes(to);
+};
+for (const what of ['about', 'channel name'])
+  for (const to of LEFT_FOR) {
+    for (const [i, end] of ['refused', 'banned', 'deleted', 'turned down'].entries())
+      CASES[`${what}: ${end} after the group was left for ${to}: told once, with the name of the group`] = async (it) => {
+        await leftWith(it, what, [end], to);
+        const path = it.path();
+        await it.answer();
+        await heard(it, new RegExp(`^garden · ${what} not saved${ENDS[end].says.source}`));
+        same(await it.notices(), 1, 'how many notices');
+        await closes(it, (i + LEFT_FOR.indexOf(to)) % 2 ? 'escape' : 'ok', path);
+      };
+    CASES[`${what}: stored after the group was left for ${to}: nothing is told`] = async (it) => {
+      await leftWith(it, what, [null], to);
+      await it.answer();
+      await wait(300);
+      same([await it.said(), await it.notices(), STORED[what](it.at.room)], ['', 0, `${FIELDS[what][2]}two`], 'what is told and stored');
+    };
+  }
+for (const to of LEFT_FOR)
+  CASES[`channel deleted while its save waits and the group was left for ${to}: told once, in plain words`] = async (it) => {
+    await it.fromList();
+    await it.into('channels', 'channel-name', 'channel-open-music');
+    await it.type('channel-name', 'two');
+    await it.keys('Enter');
+    await it.out(1);
+    await it.press('#channel-cooldown-30');
+    await it.press('#channel-save');
+    await it.leaves();
+    await it.goes(to);
+    const path = it.path();
+    it.at.ends = [];
+    await it.answer(() => it.at.room.channels.pop());
+    await heard(it, /^garden · channel cooldown not saved the channel is gone$/);
+    await closes(it, 'ok', path);
+  };
+CASES['the longest name of a group and two fields fit in the notice after the group was left for home'] = async (it) => {
+  const name = 'mossgardenmossgardenmossgardenmo';
+  it.at.room.title = name;
+  it.at.ends = ['refused', 'refused'];
+  await it.large();
+  await it.fromList();
+  for (const id of ['group-about', 'group-tab-title']) {
+    await it.into('about', id);
+    await it.type(id, 'two');
+    await it.keys('Enter');
+  }
+  await it.out(2);
+  await it.leaves();
+  await it.goes('home');
+  await it.answer();
+  await it.answer();
+  await heard(it, new RegExp(`^${name} · about and tab title not saved not allowed$`));
+  same(await it.fits(), true, 'the notice fits');
+};
+for (const what of ['about', 'channel name']) {
+  CASES[`${what}: refused after the group was left and opened again: told once, without its name`] = async (it) => {
+    await leftWith(it, what, ['refused'], 'home');
+    await it.press('a[href^="/groups/garden"]:visible >> nth=0');
+    await it.room();
+    const path = it.path();
+    await it.answer();
+    await heard(it, new RegExp(`^${what} not saved not allowed$`));
+    await closes(it, 'ok', path);
+    await it.leaves(true);
+    await wait(300);
+    same([await it.said(), await it.notices()], ['', 0], 'after the page was left');
+  };
+  CASES[`${what}: refused while somebody else is logged in: nothing is told`] = async (it) => {
+    await leftWith(it, what, ['refused'], 'home');
+    await it.becomes('pal1');
+    await it.answer();
+    await wait(300);
+    same([await it.said(), await it.notices()], ['', 0], 'at home');
+    await it.goes('another group');
+    same([await it.said(), await it.notices()], ['', 0], 'on another group');
+  };
+}
 CASES['name: typing on while a save that changes nothing is answered'] = async (it) => {
   it.at.title = 'garden';
   await it.into('about', 'group-name');

@@ -1,3 +1,7 @@
+import { atom } from 'jotai';
+
+import { onAccountLeft } from '@/infra/atoms/auth-atoms';
+import { store } from '@/infra/store';
 import { type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface Refusal {
@@ -54,3 +58,48 @@ export function noticeOf({ line, where }: Told, phone: boolean): Refusal {
   const up = (kind: Kind) => where[kind] === 'notice' || (phone && where[kind] === 'line');
   return { error: up('error') ? line.error : '', unsaved: up('unsaved') ? line.unsaved : null };
 }
+
+export interface LeftRefusal {
+  group: string;
+  title: string | null;
+  unsaved: Unsaved;
+}
+
+export const leftRefusalsAtom = atom<readonly LeftRefusal[]>([]);
+
+const titles = new Map<string, string>();
+let pageUp: string | null = null;
+
+const titleOf = (group: string): string => titles.get(group) ?? group;
+
+export const nameGroup = (group: string, title: string): void => void titles.set(group, title);
+
+export function groupPageUp(group: string): () => void {
+  pageUp = group;
+  return () => {
+    if (pageUp === group) pageUp = null;
+    store.set(
+      leftRefusalsAtom,
+      store.get(leftRefusalsAtom).map((one) => (one.group === group && one.title === null ? { ...one, title: titleOf(group) } : one))
+    );
+  };
+}
+
+export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
+  const now = store.get(leftRefusalsAtom);
+  const was = now.find((one) => one.group === group);
+  store.set(
+    leftRefusalsAtom,
+    was
+      ? now.map((one) => (one === was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : one))
+      : [...now, { group, title: pageUp === group ? null : titleOf(group), unsaved }]
+  );
+}
+
+export const closeLeft = (group: string): void =>
+  store.set(
+    leftRefusalsAtom,
+    store.get(leftRefusalsAtom).filter((one) => one.group !== group)
+  );
+
+onAccountLeft(() => store.set(leftRefusalsAtom, []));
