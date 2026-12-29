@@ -139,6 +139,8 @@ const person = (name: string, id: string) => {
 const ANN = person('ann', '11111111-1111-4111-8111-111111111111')
 const BEN = person('ben', '22222222-2222-4222-8222-222222222222')
 const CAT = person('cat', '33333333-3333-4333-8333-333333333333')
+const OLD_BEN = person('ben', BEN.id)
+const LOST_BEN = person('ben', BEN.id)
 const all = [ANN, BEN, CAT]
 
 let cookie = ANN
@@ -146,6 +148,8 @@ let mail: Row[] = []
 let hold: ((url: string, method: string) => Promise<unknown> | null) | null = null
 let failing: ((url: string, method: string) => boolean) | null = null
 let posted: Row[] = []
+let lookup: ((kid: string) => Response | Promise<Response>) | null = null
+let looked: string[] = []
 
 const inList = (row: Row): Row => (row.sealed ? { ...row, sealed: true } : row)
 
@@ -173,6 +177,8 @@ globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}
     return Response.json({ enabled: { keys: true, dms: true, media: true, groups: true, unfurl: false, passkeys: false, link: false, optin: false }, allowed: true, moderation_keys: [], rp_id: 'localhost' })
   if (path === '/api/shield/me') return Response.json({ key: who.wire, history: [], logins: 1 })
   const kid = path.match(/^\/api\/shield\/keys\/history\/(.+)$/)?.[1]
+  if (kid) looked.push(decodeURIComponent(kid))
+  if (kid && lookup) return lookup(decodeURIComponent(kid))
   if (kid) return Response.json(all.find((p) => p.wire.kid === decodeURIComponent(kid))!.wire)
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0, last: inList(rows.at(-1)!), shield_on: true }])
   if (path === '/api/dm/ben/search') return Response.json({ lines: [] })
@@ -294,6 +300,8 @@ beforeEach(async () => {
   cookie = ANN
   mail = []
   posted = []
+  lookup = null
+  looked = []
   await say(1, BEN, ANN, textInner('hello from ben'))
   await say(2, ANN, BEN, textInner('hi ben', { reply: { id: 1 }, mentions: ['ben'] }))
   await say(3, BEN, ANN, textInner('look at this', { images: [PICTURE], embed: { url: 'https://example.com/', title: 'look at this' } }))
@@ -1049,4 +1057,249 @@ test('the box keeps the words not sent yet', async () => {
   await one.shield.lockShield()
   assert.equal(one.store.get(room.draftAtom), 'not sent yet')
   assert.equal(one.dms.dmAttach('ben').pictures().length, kept)
+})
+
+const OLD_WORDS = ['old one', 'old two', 'old three']
+const oldKeyChat = async () => {
+  mail = []
+  for (const [i, words] of OLD_WORDS.entries()) await say(i + 1, OLD_BEN, ANN, textInner(words))
+}
+const answers = () => Response.json(OLD_BEN.wire)
+const refuses = (status: number) => () => Response.json({ error: 'no' }, { status })
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+const lostOnce = (lost: () => Response | Promise<Response>) => () => (looked.length === 1 ? lost() : answers())
+const oldOpen = (tab: Tab) => until(() => tab.texts().join() === OLD_WORDS.map((words) => `ok:${words}`).join(), () => `not all open: ${tab.texts().join()}`)
+const waitsForKey = async (tab: Tab) => {
+  await until(() => looked.length > 0, 'the key was never asked for')
+  await settle()
+  assert.deepEqual(tab.texts(), OLD_WORDS.map(() => 'pending:'))
+}
+const unlockedOld = async () => {
+  const tab = await open()
+  assert.equal(await tab.shield.unlockShield(ANN.phrase), 'ok')
+  return tab
+}
+
+for (const [name, lost] of [
+  ['500', refuses(500)],
+  ['429', refuses(429)],
+  ['a cut line', () => Promise.reject(new TypeError('offline'))]
+] as const)
+  test(`a key lookup that got no answer is asked again and every line opens: ${name}`, async () => {
+    await oldKeyChat()
+    lookup = lostOnce(lost)
+    const tab = await unlockedOld()
+    const locks = new Set<string | undefined>()
+    tab.store.sub(tab.dms.dmThreadsAtom, () => tab.lines().forEach((l) => locks.add(l.lock)))
+    await oldOpen(tab)
+    assert.equal(looked.length, 2)
+    assert.equal(locks.has('bad'), false)
+    await wait(700)
+    assert.equal(looked.length, 2)
+  })
+
+test('many lines of one key make one lookup per try, further and further apart', async () => {
+  await oldKeyChat()
+  const at: number[] = []
+  lookup = () => {
+    at.push(Date.now())
+    return at.length < 4 ? refuses(503)() : answers()
+  }
+  const tab = await unlockedOld()
+  await waitsForKey(tab)
+  tab.dms.append('ben', tab.dms.lineOf((await say(4, OLD_BEN, ANN, textInner('old four'))) as never))
+  await tab.crypto.openThread('ben')
+  await until(() => tab.lines().length === 4 && tab.lines().every((l) => l.lock === 'ok'), 'not open')
+  assert.equal(looked.length, 4)
+  const gaps = at.slice(1).map((ms, i) => ms - at[i]!)
+  assert.ok(gaps[0]! >= 240 && gaps[1]! >= 490 && gaps[2]! >= 990, gaps.join())
+})
+
+test('two keys without an answer are each asked again', async () => {
+  mail = []
+  await say(1, OLD_BEN, ANN, textInner('old one'))
+  await say(2, LOST_BEN, ANN, textInner('lost one'))
+  const tries = new Map<string, number>()
+  lookup = (kid) => {
+    tries.set(kid, (tries.get(kid) ?? 0) + 1)
+    if (tries.get(kid)! < (kid === OLD_BEN.wire.kid ? 2 : 3)) return refuses(500)()
+    return Response.json(kid === OLD_BEN.wire.kid ? OLD_BEN.wire : LOST_BEN.wire)
+  }
+  const tab = await unlockedOld()
+  await until(() => tab.texts().join() === 'ok:old one,ok:lost one', () => tab.texts().join())
+  assert.deepEqual([...tries.values()].sort(), [2, 3])
+})
+
+test('the last line in the list opens after a lost key lookup', async () => {
+  const tab = await unlocked()
+  tab.store.set(tab.dms.dmThreadsAtom, {})
+  await say(5, OLD_BEN, ANN, textInner('old last'))
+  const line = tab.dms.lineOf(mail.at(-1) as never)
+  tab.store.set(tab.dms.dmsAtom, tab.store.get(tab.dms.dmsAtom).map((d) => ({ ...d, last: line })))
+  lookup = lostOnce(refuses(500))
+  await tab.crypto.openLast('ben', line)
+  assert.equal(tab.last()?.lock, 'pending')
+  await until(() => tab.last()?.text === 'old last', () => `not open: ${tab.last()?.lock}`)
+  assert.equal(looked.length, 2)
+})
+
+for (const [name, loaded] of [
+  ['loaded', true],
+  ['not loaded', false]
+] as const)
+  test(`the quote of a ${name} line comes after a lost key lookup`, async () => {
+    const answerId = loaded ? 2 : LAST
+    if (loaded) {
+      mail = []
+      await say(1, OLD_BEN, ANN, textInner('the first word'))
+      await say(2, ANN, BEN, textInner('the answer', { reply: { id: 1 } }))
+    } else await longThread(1, () => say(1, OLD_BEN, ANN, textInner('the first word')))
+    lookup = lostOnce(refuses(500))
+    const tab = await unlockedOld()
+    const said = told(tab, answerId)
+    await until(() => tab.line(answerId)?.reply?.text === 'the first word', () => `no quote: ${JSON.stringify(tab.line(answerId)?.reply)}`)
+    assert.deepEqual(said, ['nothing yet', 'the first word'])
+    assert.deepEqual(tab.line(answerId)?.reply?.waiting, undefined)
+    assert.equal(looked.length, 2)
+  })
+
+test('a search hit from an older page opens after a lost key lookup', async () => {
+  await oldKeyChat()
+  lookup = answers
+  const tab = await unlockedOld()
+  await oldOpen(tab)
+  tab.store.set(tab.dms.dmActiveAtom, 'ben')
+  tab.store.set(tab.dms.dmOpenAtom, true)
+  await tab.dms.searchDm('ben', 'old')
+  assert.equal(tab.hits().length, 3)
+  tab.dms.patchThread('ben', { lines: [] })
+  await tab.shield.lockShield()
+  await settle()
+  const kid = OLD_BEN.wire.kid
+  tab.crypto.forgetKeys()
+  looked = []
+  lookup = (asked) => (asked === kid && looked.length === 1 ? refuses(500)() : answers())
+  await tab.shield.unlockShield(ANN.phrase)
+  await until(() => looked.length === 1, 'never asked')
+  await settle()
+  assert.equal(tab.hits().some((l) => l.lock === 'bad'), false)
+  await until(() => tab.hits().every((l) => l.lock === 'ok'), () => tab.hits().map((l) => l.lock).join())
+  assert.equal(looked.length, 2)
+})
+
+test('a line waiting for a key opens at once when the chat brings that key', async () => {
+  await oldKeyChat()
+  lookup = refuses(500)
+  const tab = await unlockedOld()
+  await waitsForKey(tab)
+  lookup = () => new Promise(() => undefined)
+  tab.dms.patchThread('ben', { keys: { me: ANN.wire.kid, them: OLD_BEN.wire } })
+  await tab.crypto.openThread('ben')
+  assert.deepEqual(tab.texts(), OLD_WORDS.map((words) => `ok:${words}`))
+})
+
+for (const [name, final] of [
+  ['no such key', refuses(404)],
+  ['a key that does not check out', () => Response.json({ ...OLD_BEN.wire, ed25519: BEN.wire.ed25519 })],
+  ['the key of another person', () => Response.json(CAT.wire)]
+] as const)
+  test(`an answered lookup is final and not asked in a loop: ${name}`, async () => {
+    await oldKeyChat()
+    lookup = final
+    const tab = await unlockedOld()
+    await until(() => tab.texts().every((words) => words === 'bad:'), () => tab.texts().join())
+    await settle()
+    const asked = looked.length
+    assert.ok(asked <= OLD_WORDS.length)
+    heard.dispatchEvent(new Event('online'))
+    await wait(700)
+    assert.equal(looked.length, asked)
+    assert.deepEqual(tab.texts(), OLD_WORDS.map(() => 'bad:'))
+  })
+
+test('a lookup asked again and then answered with no such key ends as not verified', async () => {
+  await oldKeyChat()
+  lookup = () => (looked.length === 1 ? refuses(500)() : refuses(404)())
+  const tab = await unlockedOld()
+  await until(() => tab.texts().every((words) => words === 'bad:'), () => tab.texts().join())
+  const asked = looked.length
+  await wait(700)
+  assert.equal(looked.length, asked)
+})
+
+for (const [name, leave] of [
+  ['a lock', (tab: Tab) => tab.shield.lockShield()],
+  ['a log out', async (tab: Tab) => {
+    await tab.auth.logout()
+    tab.dms.closeAllDms()
+  }],
+  ['another account', async (tab: Tab) => {
+    await tab.auth.logout()
+    tab.dms.closeAllDms()
+    cookie = CAT
+    await tab.auth.login('cat', 'password')
+    await until(() => tab.store.get(tab.auth.myIdAtom) === CAT.id && tab.state() === 'locked', 'cat never came in')
+    assert.equal(await tab.shield.unlockShield(CAT.phrase), 'ok')
+  }],
+  ['the chat going away', async (tab: Tab) => {
+    tab.dms.removeDm('ben')
+    tab.store.set(tab.dms.dmThreadsAtom, {})
+  }]
+] as const)
+  test(`the next try is dropped by ${name}`, async () => {
+    await oldKeyChat()
+    lookup = refuses(500)
+    const tab = await unlockedOld()
+    await until(() => looked.length === 2, 'never asked again')
+    await settle()
+    const asked = looked.length
+    await leave(tab)
+    heard.dispatchEvent(new Event('online'))
+    await wait(1200)
+    assert.equal(looked.length, asked)
+  })
+
+test('a lookup lost before a lock is asked again with the next unlock', async () => {
+  await oldKeyChat()
+  lookup = refuses(500)
+  const tab = await unlockedOld()
+  await waitsForKey(tab)
+  await tab.shield.lockShield()
+  await settle()
+  assert.deepEqual(tab.texts(), OLD_WORDS.map(() => 'locked:'))
+  lookup = answers
+  await tab.shield.unlockShield(ANN.phrase)
+  await oldOpen(tab)
+})
+
+test('a lookup that fails after a lock starts no new try', async () => {
+  await oldKeyChat()
+  let fail = () => undefined as void
+  lookup = () => new Promise((done) => (fail = () => done(refuses(500)())))
+  const tab = await unlockedOld()
+  await until(() => looked.length === 1, 'never asked')
+  await tab.shield.lockShield()
+  fail()
+  await wait(700)
+  assert.equal(looked.length, 1)
+  assert.deepEqual(tab.texts(), OLD_WORDS.map(() => 'locked:'))
+})
+
+test('a hidden page asks for the key when it is shown again', async () => {
+  await oldKeyChat()
+  lookup = refuses(500)
+  const tab = await unlockedOld()
+  await waitsForKey(tab)
+  page.visibilityState = 'hidden'
+  try {
+    await wait(700)
+    const asked = looked.length
+    await wait(700)
+    assert.equal(looked.length, asked)
+    lookup = answers
+  } finally {
+    page.visibilityState = 'visible'
+  }
+  page.dispatchEvent(new Event('visibilitychange'))
+  await oldOpen(tab)
 })
