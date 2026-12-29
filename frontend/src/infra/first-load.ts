@@ -20,6 +20,8 @@ let version = 0;
 
 export const comesBack = (together?: string) => ({ comesBack: true, together });
 
+export const refreshComesBack = () => ({ ...comesBack(), refresh: true });
+
 export const worthAsking = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
 export function stillRead(queryKey: QueryKey): boolean {
@@ -63,6 +65,8 @@ function nameOf(query: Query): string | null {
   if (!query.meta?.comesBack) return null;
   return typeof query.meta.together === 'string' ? query.meta.together : query.queryHash;
 }
+
+const loaded = (query: Query): boolean => query.state.data !== undefined && !query.meta?.refresh;
 
 function hold(hash: string, err: unknown) {
   if (err === null ? !held.delete(hash) : held.get(hash) === err) return;
@@ -139,9 +143,8 @@ cache.subscribe((event) => {
   }
   const name = nameOf(query);
   if (name === null) return;
-  const { state } = query;
   if (event.type === 'updated') {
-    if (state.data !== undefined) forget(name, query);
+    if (loaded(query) || (event.action.type === 'success' && !event.action.manual)) forget(name, query);
     else if (event.action.type === 'fetch') started(name, query);
     else if (event.action.type === 'error') failed(name, query);
   } else if (event.type === 'removed') forget(name, query);

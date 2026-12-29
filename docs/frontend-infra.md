@@ -81,13 +81,16 @@ failure is held here: `useFirstLoad(key, refetch)` gives it to the page, whose w
 until an answer is in, and gives the button its `retry`, which drops the quiet ask that is running
 and shows the loading look. A quiet ask is one request, not reported and given up after 30 s without a byte; the
 query's function passes `loadOptions(key)` on for that, which also puts a second ask beside a first one
-that stays silent (`ask-beside.ts`). A query with data never gets here.
+that stays silent (`ask-beside.ts`). A query with data never gets here, unless its meta is
+`refreshComesBack()`: then a failed refetch is asked again the same way while the old data stays on
+screen, and only an answer ends it, not a `setQueryData` in between. Only `exploreQuery` uses that.
 Used by `/news`, the news on home, a news post, and everything `app/board/data.ts` loads for a page:
 the boards, thread lists, archives, threads and the new posts on home, which wait together. A round
 for the lists of all boards is one ask to `/api/board-threads` and, if that fails, one board's own
 list to tell an outage from a broken shared answer, so it costs two asks and not one per board.
 The groups come back the same way, signed in or not: the groups page and the phone home read one
-`exploreQuery` (`groups-atoms.ts`), the trending groups on home `trendingQuery` (`home-atoms.ts`).
+`exploreQuery` (`groups-atoms.ts`), also after a failed refresh, the trending groups on home
+`trendingQuery` (`home-atoms.ts`).
 Your friend requests (`use-asks.ts`), favorites (`favorites.ts`) and the posts of a thread that are yours
 (`useMine`) come back the same way while you are signed in, and your hidden words and boards
 (`useFilters`) and your own threads (`my-threads.ts`) in the round of the boards. React-query keeps the
