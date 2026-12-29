@@ -677,7 +677,7 @@ mod tests {
         let ends = |text: &str| text.split('"').next().unwrap().split(" where ").next().unwrap().to_owned();
         let updates = words.split("update users ").skip(1).map(ends);
         let upserts = words.split("insert into users ").skip(1).filter_map(|text| text.split('"').next().unwrap().split_once("do update set ").map(|(_, set)| ends(set)));
-        updates.chain(upserts).filter(|set| [" bio = ", " avatar_at = ", " socials = "].iter().any(|column| format!(" {set}").contains(column))).collect()
+        updates.chain(upserts).filter(|set| [" bio = ", " avatar_at = ", " custom_avatar_at = ", " socials = "].iter().any(|column| format!(" {set}").contains(column))).collect()
     }
 
     #[test]
@@ -686,6 +686,7 @@ mod tests {
             ("\"UPDATE users SET bio = $2 WHERE id = $1\"", 1),
             ("\"update public.users u\n   set socials=$2\"", 1),
             ("\"INSERT INTO users (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET bio = ''\"", 1),
+            ("\"UPDATE users SET custom_avatar_at = NULL WHERE id = $1\"", 1),
             ("\"UPDATE users SET notify = $2 WHERE bio = ''\"", 0),
         ] {
             assert_eq!(profile_changes(sql).len(), seen, "{sql}");

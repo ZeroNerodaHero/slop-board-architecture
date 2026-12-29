@@ -959,6 +959,54 @@ test('links are saved after a read from a copy that lags: what was changed elsew
   assert.deepEqual([server.links, links()], ['elsewhere,mine', 'elsewhere,mine']);
 });
 
+test('links are saved, ann logs out and in again before the answer: the saved ones show', async () => {
+  rev = 1;
+  await open();
+  holds = /^put socials$/;
+  const saving = save('mine');
+  await wait(20);
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  await sign(WHO);
+  await loadMyProfile();
+  await go('put socials');
+  await saving;
+  await wait(30);
+  assert.deepEqual([server.links, links()], ['mine', 'mine']);
+});
+
+test('bob is logged in, the name ann goes to another account with fewer changes: her page shows its links', async () => {
+  rev = 50;
+  await open();
+  await sign({ ...WHO, id: 'id-2', name: 'bob' });
+  server.links = 'theirs';
+  rev = 2;
+  await readPage('ann');
+  assert.equal(label(store.get(savedSocialsAtom).ann), 'theirs');
+});
+
+test('renamed while the links are read for a save, from a copy that lags: what was shown before is not written away', async () => {
+  rev = 2;
+  await open();
+  const opened = rowsOf(doc('elsewhere'));
+  server.links = 'elsewhere';
+  rev = 3;
+  await loadMyProfile();
+  holds = /^get ann$/;
+  const saving = saveMySocials('ann', { ...opened, links: [...opened.links, newRow({ kind: 'web', url: 'https://shop.example/', label: 'mine' })] }, { now: opened });
+  await wait(20);
+  server.links = 'old';
+  rev = 2;
+  stored('get ann');
+  server.links = 'elsewhere';
+  rev = 3;
+  holds = null;
+  me = { ...WHO, name: 'annie' };
+  nameChanged('annie');
+  await go('get ann');
+  await saving;
+  assert.equal(server.links, 'elsewhere,mine');
+});
+
 test('links changed elsewhere come with the answer of a publish', async () => {
   await open();
   const live = await askDraft('ann');

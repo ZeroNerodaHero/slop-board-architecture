@@ -79,10 +79,12 @@ export async function saveMySocials(name: string, doc: SocialsRows, ground: Grou
     let kept = now;
     if (!landed || socialsKey(merged) !== socialsKey(now)) {
       ground.unsure = { words: doc, sent: merged, before: now };
-      const out = linksOf(nameNow()).send();
+      const links = linksOf(nameNow());
+      const out = links.send();
       const saved = await api.saveSocials(nameNow(), merged);
       kept = cleanSocials(saved.socials);
       out.landed(kept, saved.rev);
+      if (store.get(meAtom) === nameNow() && heard.get(nameNow()) !== links) void readAgain();
     }
     ground.now = doc;
     ground.unsure = null;
