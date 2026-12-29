@@ -1088,6 +1088,8 @@ export function FriendChat() {
       const box = input.current;
       cursor.current = box && box === document.activeElement ? { start: box.selectionStart ?? 0, end: box.selectionEnd ?? 0, backward: pickedBackward() } : null;
       letGoOfBox();
+      const at = document.activeElement;
+      if (store.get(dmOpenAtom) && at instanceof HTMLElement && at.id === 'chat-text') at.blur();
     };
     const stops = [store.sub(dmOpenAtom, left), store.sub(dmActiveAtom, left), beforeTurn(turning)];
     return () => {

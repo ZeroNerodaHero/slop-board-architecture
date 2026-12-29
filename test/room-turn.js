@@ -293,6 +293,19 @@ const CASES = {
     await openPrivate(page);
     await staysOut(page, 'friend-chat-text', sizes);
   },
+  'a private chat that covers the group takes the cursor': async ({ page }, sizes) => {
+    const [wide, narrow] = [...sizes].sort((a, b) => b.width - a.width);
+    if (page.viewportSize().width !== wide.width) await turn(page, wide);
+    await openPrivate(page);
+    await page.locator('#friend-chat-text').waitFor();
+    await page.evaluate(() => document.querySelector('#chat-text').focus());
+    await page.keyboard.type(WORDS);
+    await turn(page, narrow);
+    same(await page.evaluate(() => document.activeElement.id), 'friend-chat', 'the cursor under a private chat');
+    await turn(page, wide);
+    const now = await cursor(page, 'chat-text');
+    same([now.inBox, now.words], [false, WORDS], 'the group box after the private chat covered it');
+  },
   'a voice message stays': async ({ page }, sizes) => {
     await click(page, '#chat-picture');
     await click(page, '#chat-picture-voice');
