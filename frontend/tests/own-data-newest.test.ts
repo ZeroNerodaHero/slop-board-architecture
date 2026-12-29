@@ -578,6 +578,38 @@ test('newest: every order of two and three reads and answers ends on what was re
   assert.equal(rows, 2 * (2 * 2 * 3 + 6 * 6 * 4));
 });
 
+const doubting = () => {
+  const extra: ((value: string) => boolean)[] = [];
+  const one = newestOf<string>(String, () => extra.push(one.ask()));
+  one.ask()('old');
+  return { one, extra };
+};
+
+test('newest: two reads crossed right before a save, the extra read answers while it is out: the saved value shows at once', () => {
+  const { one, extra } = doubting();
+  const [card, before] = [one.ask(), one.ask()];
+  card('old');
+  before('elsewhere');
+  assert.equal(extra.length, 1);
+  const save = one.send();
+  extra[0]!('elsewhere');
+  assert.deepEqual([save.landed('merged'), one.now(), extra.length], [true, 'merged', 1]);
+});
+
+test('newest: a newer value held back while the extra read is out is asked for when that one brings only what was saved', () => {
+  const { one, extra } = doubting();
+  const [early, late, slow] = [one.ask(), one.ask(), one.ask()];
+  early('old');
+  late('elsewhere');
+  one.send().landed('saved');
+  slow('newer');
+  assert.deepEqual([one.now(), extra.length], ['saved', 1]);
+  extra[0]!('saved');
+  assert.deepEqual([one.now(), extra.length], ['saved', 2]);
+  extra[1]!('newer');
+  assert.deepEqual([one.now(), extra.length], ['newer', 2]);
+});
+
 test('newest: the first value heard while a save is out does not hold the answer back, and is asked for again', () => {
   let again = 0;
   const one = newestOf<string>(String, () => (again += 1));
