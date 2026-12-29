@@ -878,6 +878,7 @@ const twoFail = async (it) => {
   await it.keys('Enter');
   await it.out(2);
 };
+const switches = (it) => it.page.evaluate(() => document.getElementById('group-adult').click());
 const BOTH = 'about and tab title not saved: not allowed, server trouble';
 const PLACES = {
   'the end: a notice and the line, told once, the next press clears both': async (it) => {
@@ -988,6 +989,25 @@ const ONCE = {
     await wait(1100);
     await it.keys('Escape');
     await sees(it, BOTH, [], 'after escape');
+  },
+  'a switch refused in sight, then a field out of sight: the notice names the field as the line does': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'top');
+    await switches(it);
+    await sees(it, 'http 404', [], 'after the switch');
+    await pane(it, 'end');
+    await it.answer();
+    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after the field');
+  },
+  'the end, a switch and a field refused: one notice after the other, the field by name': async (it) => {
+    await typesAbout(it, ['refused']);
+    await pane(it, 'end');
+    await switches(it);
+    await sees(it, 'http 404', ['http 404'], 'after the switch');
+    await it.answer();
+    await sees(it, `http 404, ${NAMED}`, ['http 404'], 'after the field');
+    await it.press('#group-manage-notice-ok');
+    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after ok');
   },
   'two fields refused, the first in sight, the second not: one notice': async (it) => {
     await twoFail(it);
