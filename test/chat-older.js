@@ -2021,8 +2021,62 @@ const DRAG = {
     const pull = await watch;
     await touch('touchEnd');
     expect(pull <= PULL_LINES, `pulled back ${pull} lines`);
+  },
+  'a finger that pulls back as the chat glides to its newest line stops it there': async ({ context, page }) => {
+    const rests = [];
+    for (const [turn, wait] of [60, 60, 180].entries()) {
+      const { lifted, now } = await meetsGlide(() => fingerInGlide(context, page, wait, 220, turn));
+      expect(now.paused && now.bar && now.gap >= lifted.gap - 1 && now.gap > 150, `a pull ${wait} ms after the press: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
+      rests.push(now.gap);
+    }
+    return `${rests.join(', ')}px from the end`;
+  },
+  'a tap or a swipe down as the chat glides to its newest line lets it arrive': async ({ context, page }) => {
+    for (const [turn, by] of [0, 6, -200].entries()) {
+      const { now } = await meetsGlide(() => fingerInGlide(context, page, 60, by, turn));
+      expect(now.gap <= 48 && !now.paused && !now.bar && now.count === 0, `a finger that moves ${by}px: ${JSON.stringify(now)}`);
+    }
   }
 };
+
+async function meetsGlide(act) {
+  for (let turn = 0; turn < 5; turn++) {
+    const done = await act();
+    if (done.met > 150) return done;
+  }
+  throw new Error('the glide was over before the finger came, 5 times');
+}
+
+async function fingerInGlide(context, page, wait, by, turn) {
+  await tell(page, [{ jump: lineOf(200 + turn).id }]);
+  await page.waitForTimeout(1600);
+  const box = await page.locator('#chat-lines').boundingBox();
+  const at = { x: box.x + box.width / 2, y: box.y + box.height * 0.4 };
+  const cdp = await context.newCDPSession(page);
+  const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [at] });
+  const far = await state(page, 261);
+  expect(far.paused && far.bar && far.gap > 700, `not far up before the press: ${JSON.stringify(far)}`);
+  await page.evaluate(() => {
+    const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+    const note = () => (window.metAt = list.scrollHeight - list.scrollTop - list.clientHeight);
+    for (const type of ['touchstart', 'touchmove']) list.addEventListener(type, note, { once: true, passive: true, capture: true });
+    list.addEventListener('touchend', () => list.removeEventListener('touchmove', note, { capture: true }), { once: true, passive: true });
+    document.querySelector('#chat-latest').click();
+  });
+  await page.waitForTimeout(wait);
+  await touch('touchStart');
+  for (let step = 0; by && step < 10; step++) {
+    at.y += by / 10;
+    await touch('touchMove');
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(90);
+  await touch('touchEnd');
+  const lifted = await state(page, 261);
+  const met = await page.evaluate(() => window.metAt);
+  await page.waitForTimeout(2000);
+  return { met, lifted, now: await state(page, 261) };
+}
 
 const SLOW_DRAG = {
   'a finger dragged while a slow jump lands is not pulled to the end': async ({ context, page }) => {

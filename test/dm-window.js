@@ -105,7 +105,7 @@ async function open(browser, { count = 1200, phone = false, media = false, unrea
   });
   const page = await context.newPage();
   page.setDefaultTimeout(60000);
-  const at = { page, context, net, phone, media };
+  const at = { page, context, net, phone, media, engine: browser.browserType().name() };
   at.arrives = (peer, n = 1) => {
     const lines = Array.from({ length: n }, () => {
       mail[peer].push(mail[peer].at(-1) + 1);
@@ -268,6 +268,63 @@ const wheelsFarUp = async (at) => {
   };
 };
 
+const touchesOf = async (at) => {
+  if (at.engine === 'chromium') {
+    const cdp = await at.context.newCDPSession(at.page);
+    return (type, point) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [point] });
+  }
+  return (type, { x, y }) =>
+    at.page.evaluate(
+      ([type, x, y]) => {
+        const touches = type === 'touchEnd' ? [] : [{ clientX: x, clientY: y }];
+        const el = document.querySelector('#friend-chat-log');
+        el.dispatchEvent(Object.assign(new Event(type.toLowerCase(), { bubbles: true, cancelable: true }), { touches, changedTouches: [{ clientX: x, clientY: y }] }));
+        if (type === 'touchMove') el.dispatchEvent(new Event('scroll'));
+      },
+      [type, x, y]
+    );
+};
+
+const meetsGlide = async (at, ms, by) => {
+  for (let turn = 0; turn < 5; turn++) {
+    const done = await fingerInGlide(at, ms, by);
+    if (done.met > 150) return done;
+  }
+  throw new Error('the glide was over before the finger came, 5 times');
+};
+
+const fingerInGlide = async (at, ms, by) => {
+  await at.scroll('end');
+  await wait(300);
+  await at.scroll(await at.page.evaluate(() => document.querySelector('#friend-chat-log').scrollHeight - 3000));
+  await wait(1200);
+  const far = await at.look();
+  expect(far.paused && far.gap > 700, `not far up before the press: ${Math.round(far.gap)}px, paused ${far.paused}`);
+  const box = await at.page.locator('#friend-chat-log').boundingBox();
+  const point = { x: box.x + box.width / 2, y: box.y + box.height * 0.4 };
+  const touch = await touchesOf(at);
+  await at.page.evaluate(() => {
+    const el = document.querySelector('#friend-chat-log');
+    const note = () => (window.metAt = el.scrollHeight - el.scrollTop - el.clientHeight);
+    for (const type of ['touchstart', 'touchmove']) el.addEventListener(type, note, { once: true, passive: true, capture: true });
+    el.addEventListener('touchend', () => el.removeEventListener('touchmove', note, { capture: true }), { once: true, passive: true });
+  });
+  await at.press();
+  await wait(ms);
+  await touch('touchStart', point);
+  for (let step = 0; by && step < 10; step++) {
+    point.y += by / 10;
+    await touch('touchMove', point);
+    await wait(16);
+  }
+  await wait(90);
+  await touch('touchEnd', point);
+  const lifted = await at.look();
+  const met = await at.page.evaluate(() => window.metAt);
+  await wait(2000);
+  return { met, lifted, now: await at.look() };
+};
+
 const TALL = { view: { width: 1440, height: 2300 }, box: { x: 20, y: 8, w: 700, h: 2284 } };
 const grow = async (at) => {
   const { x, y, width, height } = await at.page.locator('#friend-chat').boundingBox();
@@ -325,6 +382,26 @@ const CASES = {
       await wait(1200);
       const { gap, paused } = await at.look();
       expect(gap > 48 && paused, `a wheel ${ms} ms after the click: ${Math.round(gap)}px from the end, paused ${paused}`);
+    }
+    return at;
+  },
+  'a finger that pulls back as the chat glides to its newest line stops it there': async (browser) => {
+    const at = await open(browser, { phone: true });
+    await at.open();
+    const rests = [];
+    for (const ms of at.engine === 'chromium' ? [60, 60, 180] : [30, 30, 60]) {
+      const { lifted, now } = await meetsGlide(at, ms, 220);
+      expect(now.paused && now.gap >= lifted.gap - 1 && now.gap > 150, `a pull ${ms} ms after the press: ${Math.round(lifted.gap)}px from the end at the lift, then ${Math.round(now.gap)}px, paused ${now.paused}`);
+      rests.push(Math.round(now.gap));
+    }
+    return Object.assign(at, { info: `${rests.join(', ')}px from the end` });
+  },
+  'a tap or a swipe down as the chat glides to its newest line lets it arrive': async (browser) => {
+    const at = await open(browser, { phone: true });
+    await at.open();
+    for (const by of [0, 6, -200]) {
+      const { now } = await meetsGlide(at, at.engine === 'chromium' ? 60 : 30, by);
+      expect(now.gap <= 1 && !now.paused, `a finger that moves ${by}px: ${Math.round(now.gap)}px from the end, paused ${now.paused}`);
     }
     return at;
   },
