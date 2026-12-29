@@ -1557,6 +1557,14 @@ Append only. A name is applied once, ever (`schema_migrations`).
 
 `const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait one second at most for their table, then roll back to be tried again (api/migrations/README.md).
 
+`const BUSY_TABLE_WAIT`, `const BUSY_TABLE_LIMIT`: `api migrate-additive` starts the next try 3 seconds after one that gave up on a busy table, and starts none once 40 seconds are over. `slot-up.sh` stops it after 300.
+
+`const SHORT_TRY`: Only a try that ended within 2 seconds is repeated. A longer one did work under its locks first, and visitors would wait for that again each time.
+
+`struct BusyTable`: The error of a listed migration whose table was busy (Postgres code 55P03) and whose try was short. No other error is tried again.
+
+`async fn until_free`: The tries of `migrate-additive`. Each takes the advisory lock anew and reads `schema_migrations` anew, so nothing is held in between and what another api applied meanwhile is not applied twice.
+
 `pub`: Apply the migrations the database does not have yet. The api calls it at boot, `api release` and `api passwd` before their own work. Chat and events only wait for it.
 
 ## `api/src/voice.rs`

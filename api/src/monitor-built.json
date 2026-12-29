@@ -6492,7 +6492,8 @@
       "how": [
         "Only changes that add something new go by themselves.",
         "The box says the version is held and why.",
-        "A person then puts it live from stats."
+        "A person then puts it live from stats.",
+        "If a change needs a table that is busy, it is tried again for up to 40 seconds."
       ],
       "also": [
         "migration",
