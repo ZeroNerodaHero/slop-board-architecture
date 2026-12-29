@@ -572,7 +572,8 @@ name and no text. A tab hears a change from the `storage` event, or when it is s
 restored by the back button. `open` is only written after a `locked`, and only a tab closed by a
 lock opens again, from the keys the browser keeps for the same account. `noLockSince()` tells work that takes a
 while whether a lock came since it began, here or in another tab, also before the `storage` event arrives. An unlock
-that began after a lock is not stopped when that lock is heard late.
+that began after a lock is not stopped when that lock is heard late. What is saved for private messages also asks
+`allLogoutsHeard()` of `login-mark.ts`: a tab that has not heard of a sign-out yet saves nothing.
 
 ## `shield/leave-mark.ts`
 

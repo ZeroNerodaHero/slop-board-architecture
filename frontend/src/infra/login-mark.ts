@@ -21,6 +21,8 @@ export const lastLogin = (): string => {
   return `${now.in} ${now.out}`;
 };
 
+export const allLogoutsHeard = (): boolean => (read() ?? seen).out === seen.out;
+
 export function tellLogin(change: LoginChange): void {
   seen = { ...(read() ?? seen), [change]: `${Date.now()}.${Math.random().toString(36).slice(2)}` };
   try {

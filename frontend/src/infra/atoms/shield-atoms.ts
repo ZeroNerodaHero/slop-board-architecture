@@ -5,7 +5,7 @@ import { meAtom, myIdAtom, onAccountLeft, sameAccount, signOutIfGone } from '@/i
 import { isWriterChanged } from '@/infra/page-account';
 import { rtIdentify } from '@/infra/rt/client';
 import { b64u } from '@/infra/shield/codec';
-import { dropKeys } from '@/infra/shield/db';
+import { dropOpened } from '@/infra/shield/db';
 import { forgetBooks } from '@/infra/shield/dm-store';
 import { SHIELD_REMEMBER } from '@/infra/shield/flags';
 import { countLock, lastLockStands, noLockSince, onLockElsewhere, tellLock } from '@/infra/shield/lock-mark';
@@ -488,7 +488,7 @@ onLockElsewhere((change) => {
   forgetUnstored();
   if (store.get(shieldStateAtom) === 'ready') lockHere();
   else if (loading) pressed = true;
-  void dropKeys(lastLockStands()).catch(() => undefined);
+  void dropOpened(lastLockStands()).catch(() => undefined);
 });
 
 let lastId = store.get(myIdAtom);
