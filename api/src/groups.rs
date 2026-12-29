@@ -2334,9 +2334,13 @@ mod tests {
 
     impl Inbox {
         async fn new(tag: &str) -> Self {
-            use crate::auth::tests::{row, test_db};
-            test_db().await;
-            let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+            crate::auth::tests::test_db().await;
+            Self::new_in(tag, std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap()).await
+        }
+
+        async fn new_in(tag: &str, at: sqlx::postgres::PgConnectOptions) -> Self {
+            use crate::auth::tests::row;
+            let wide = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(at).await.unwrap();
             let s = crate::test_state(wide, crate::shield::Config::from_vars(|_| None)).await;
             let group = format!("{tag}{}", std::process::id());
             let mut people = Vec::new();
@@ -2900,9 +2904,8 @@ mod tests {
         }
 
         async fn deletes_while(&self, id: &str, table: &str, what: Meanwhile) -> Result<StatusCode, (StatusCode, String)> {
-            use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-            let asker: PgConnectOptions = std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap();
-            let db = PgPoolOptions::new().max_connections(2).connect_with(asker.application_name(&self.group)).await.unwrap();
+            let asker = self.s.db.connect_options().as_ref().clone().application_name(&self.group);
+            let db = sqlx::postgres::PgPoolOptions::new().max_connections(2).connect_with(asker).await.unwrap();
             let s = AppState { db, ..self.s.clone() };
             let mut held = self.s.db.begin().await.unwrap();
             sqlx::query(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")).execute(&mut *held).await.unwrap();
@@ -2939,6 +2942,29 @@ mod tests {
         }
     }
 
+    struct OwnDatabase {
+        shared: PgPool,
+        name: String,
+        at: sqlx::postgres::PgConnectOptions,
+    }
+
+    impl OwnDatabase {
+        async fn new(tag: &str) -> Self {
+            let shared = crate::auth::tests::test_db().await;
+            let name = format!("{tag}{}", std::process::id());
+            sqlx::query(&format!("CREATE DATABASE {name}")).execute(&shared).await.unwrap();
+            let at = std::env::var("TEST_DATABASE_URL").unwrap().parse::<sqlx::postgres::PgConnectOptions>().unwrap().database(&name);
+            let fresh = PgPool::connect_with(at.clone()).await.unwrap();
+            crate::schema::ensure(&fresh).await.unwrap();
+            fresh.close().await;
+            OwnDatabase { shared, name, at }
+        }
+
+        async fn end(self) {
+            sqlx::query(&format!("DROP DATABASE {} WITH (FORCE)", self.name)).execute(&self.shared).await.unwrap();
+        }
+    }
+
     fn gone_as(what: &str) -> Result<StatusCode, (StatusCode, String)> {
         Err((StatusCode::NOT_FOUND, what.to_owned()))
     }
@@ -2946,10 +2972,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     #[ignore]
     async fn a_delete_finds_its_line_when_the_channel_is_renamed_or_deleted_meanwhile() {
+        let own = OwnDatabase::new("idr").await;
         let mut wrong = Vec::new();
         for (n, what) in [Meanwhile::Renamed, Meanwhile::NameTaken, Meanwhile::Deleted].into_iter().enumerate() {
             for sealed in [false, true] {
-                let it = Inbox::new(&format!("idr{n}{}", u8::from(sealed))).await;
+                let it = Inbox::new_in(&format!("idr{n}{}", u8::from(sealed)), own.at.clone()).await;
                 let (id, table) = if sealed { (format!("s{}", it.sealed(&it.owner).await), "sealed_lines") } else { (it.said(&it.owner, "words", &[]).await, "chat_lines") };
                 let first = it.deletes_while(&id, table, what).await;
                 let there = it.has_line(&id).await;
@@ -2963,7 +2990,38 @@ mod tests {
                 it.end().await;
             }
         }
+        own.end().await;
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_delete_held_at_its_line_takes_no_row_from_a_channel_of_another_test() {
+        let own = OwnDatabase::new("idh").await;
+        let (it, other) = (Inbox::new("idhs").await, Inbox::new_in("idho", own.at.clone()).await);
+        it.said(&it.owner, "older", &[]).await;
+        let newest = it.said(&it.owner, "newest", &[]).await;
+        let line = format!("s{}", other.sealed(&other.owner).await);
+        let mut reading = it.s.db.begin().await.unwrap();
+        let _: i64 = sqlx::query_scalar("SELECT count(*) FROM sealed_lines WHERE server = $1").bind(&it.group).fetch_one(&mut *reading).await.unwrap();
+        let taken = async {
+            let held = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'relation' AND mode = 'AccessExclusiveLock' AND relation = 'sealed_lines'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
+            for _ in 0..200 {
+                if sqlx::query_scalar(held).fetch_one(&other.s.db).await.unwrap() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            it.takes(&newest).await;
+            reading.rollback().await.unwrap();
+        };
+        let answer = tokio::join!(other.deletes_while(&line, "sealed_lines", Meanwhile::Renamed), taken).0;
+        let left = (it.words(&it.friend).await, it.words(&it.gone).await);
+        it.end().await;
+        other.end().await;
+        own.end().await;
+        let older = rows_of(&[("chat", "older")]);
+        assert_eq!((answer, left), (Ok(StatusCode::NO_CONTENT), (older.clone(), older)));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
