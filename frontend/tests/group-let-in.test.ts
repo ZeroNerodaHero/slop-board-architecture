@@ -161,6 +161,9 @@ let flipSays: [Row, number] | null = null
 let theirs: (typeof strangers)[number] | null = null
 let answering: Gate | null = null
 let historyFails = false
+let silent = new Map<string, number>()
+let silence: () => Response = () => Response.json({ error: 'broke' }, { status: 500 })
+let asked: string[] = []
 let moved = false
 let given: Row[] = []
 let turned: Row[] = []
@@ -180,7 +183,15 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     await answering?.pass()
     if (named) return Response.json(named.wire)
     if (historyFails) return Response.json({ error: 'broke' }, { status: 500 })
-    return Response.json(everyone.find((one) => path.endsWith(one.wire.kid))?.wire)
+    const kid = path.split('/').at(-1)!
+    asked.push(kid)
+    const times = silent.get(kid) ?? 0
+    if (times > 0) {
+      silent.set(kid, times - 1)
+      return silence()
+    }
+    const found = everyone.find((one) => one.wire.kid === kid)
+    return found ? Response.json(found.wire) : Response.json({ error: 'not found' }, { status: 404 })
   }
   const [, name, rest] = /^\/api\/groups\/(\w+)(.*)$/.exec(path) ?? []
   const group = groups[name ?? '']
@@ -242,6 +253,15 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   if (rest === '/messages') return Response.json({ general: [] })
   return Response.json({})
 }) as typeof fetch
+
+const RETRIES = [5_000, 10_000, 20_000, 40_000, 80_000]
+let waits: number[] | null = null
+const later = globalThis.setTimeout
+globalThis.setTimeout = ((run: () => void, ms = 0, ...args: []) => {
+  if (!waits || !RETRIES.includes(ms) || !new Error().stack?.includes('/group-crypto.ts')) return later(run, ms, ...args)
+  waits.push(ms)
+  return later(run, 80, ...args)
+}) as typeof setTimeout
 
 let keying: Gate | null = null
 let skip = 0
@@ -333,6 +353,8 @@ afterEach(async () => {
   await settle()
   answering = keying = claiming = flipping = taking = showing = theirs = copies = null
   historyFails = moved = nothing = refused = false
+  silent = new Map()
+  waits = null
   shown = null
   flipSays = null
   pending = []
@@ -709,14 +731,17 @@ const written = await Promise.all(
     })
   )
 )
-const opens = async (count: number, my_wraps: Row[], over: Partial<Shown> = {}) => {
+const begin = async (count: number, my_wraps: Row[], over: Partial<Shown> = {}) => {
   leaveRoom()
   await settle()
   disk.get('groupKeys')?.clear()
   disk.get('cache')?.clear()
-  for (const { id } of written) serverChat('club').removeLine(id, 'general')
+  for (const { id } of store.get(serverChat('club').linesAtom)) serverChat('club').removeLine(id, 'general')
   shown = { epochs: three.slice(0, count).map(({ wire }) => wire), my_wraps, lines: written.slice(0, count * 2), ...over }
   show('club')
+}
+const opens = async (...setting: Parameters<typeof begin>) => {
+  await begin(...setting)
   return seen()
 }
 const seen = async () => {
@@ -777,3 +802,134 @@ for (const [n, made] of refusals)
     const [state, open] = await opens(count, wraps, over)
     assert.deepEqual([state, open, await say('club')], ['bad', 0, 'group keys look wrong'])
   })
+
+const answers: [string, () => Response][] = [
+  ['500', () => Response.json({ error: 'broke' }, { status: 500 })],
+  ['503', () => new Response('busy', { status: 503 })],
+  ['429', () => Response.json({ error: 'slow down' }, { status: 429 })],
+  [
+    'no connection',
+    () => {
+      throw new TypeError('Failed to fetch')
+    }
+  ]
+]
+let row = 100
+const lineBy = async (one: Person, epoch: number, n: number) => {
+  const { wire } = await sealGroup(one.signer, { sid: club.sid, cid: GENERAL, epoch, K: three[epoch - 1]!.K }, textInner(`line ${n}`))
+  return { ...written[n - 1]!, id: `s${row++}`, from: one.name, from_id: one.id, sealed: wire }
+}
+const earlier = (times: number) => {
+  const one = again(ANN)
+  everyone.push(one)
+  silent.set(one.wire.kid, times)
+  asked = []
+  waits = []
+  return one
+}
+const timesAsked = (one: Person) => asked.filter((kid) => kid === one.wire.kid).length
+const locks = () => store.get(serverChat('club').linesAtom).map((line) => line.lock)
+const signedInAs = (who: Person | null) => async () => {
+  cookie = who
+  await askWhoAfresh()
+}
+const halts: [string, () => unknown][] = [goes[1]!, stops[0]!, leaves, ['stop 6', signedInAs(null)], ['stop 7', signedInAs(BEN)]]
+const pause = () => new Promise((done) => later(done, 250))
+
+type Setting = [number, Row[], Partial<Shown>?]
+const lookups: [string, (one: Person) => Promise<Setting>][] = [
+  ['a copy, to', async (one) => [2, [await copy(1, one), await copy(2, ANN)]]],
+  ['a copy, by', async (one) => [2, [wrapWire(await wrapTo(one.signer, ANN.pub, club.sid, 1, three[0]!.K)) as Row, await copy(2, ANN)]]],
+  [
+    'an epoch',
+    async (one) => {
+      const { epoch } = await createEpoch(one.signer, club.sid, 1, 'create', everybody.map((each) => each.id), null, three[0]!.K)
+      return [1, [await copy(1, ANN)], { epochs: [epochWire(epoch) as Row] }]
+    }
+  ]
+]
+for (const [what, made] of lookups) {
+  for (const [how, says] of answers)
+    test(`lost answer, ${what}, ${how}`, async () => {
+      const one = earlier(1)
+      silence = says
+      const states: unknown[] = []
+      const off = store.sub(groupKeysAtom, () => states.push(store.get(groupKeysAtom)?.state))
+      const [count, wraps, over] = await made(one)
+      const got = await opens(count, wraps, over)
+      off()
+      assert.deepEqual([got, states.includes('bad'), timesAsked(one), waits], [['ready', count * 2, count * 2], false, 2, [5_000]])
+    })
+
+  for (const [stop, act] of halts)
+    test(`lost answer, ${what}, ${stop}`, async () => {
+      const one = earlier(9)
+      silence = answers[0]![1]
+      await begin(...(await made(one)))
+      await until(() => timesAsked(one) === 1, 'never asked')
+      await settle()
+      await act()
+      await pause()
+      assert.deepEqual([timesAsked(one), waits], [1, [5_000]])
+    })
+}
+
+const linesBy = async (one: Person): Promise<Setting> => [
+  2,
+  [await copy(1, ANN), await copy(2, ANN)],
+  { lines: [await lineBy(BEN, 1, 1), await lineBy(one, 1, 2), await lineBy(one, 2, 3), await lineBy(one, 2, 4)] }
+]
+const lineWaits = async (one: Person) => {
+  await begin(...(await linesBy(one)))
+  await until(() => timesAsked(one) === 1 && waits!.length === 1, 'never waited')
+  await settle()
+  assert.deepEqual([store.get(groupKeysAtom)?.state, locks(), timesAsked(one)], ['ready', ['ok', 'pending', 'pending', 'pending'], 1])
+}
+
+for (const [how, says] of answers)
+  test(`lost answer, lines, ${how}`, async () => {
+    const one = earlier(1)
+    silence = says
+    await lineWaits(one)
+    await until(() => locks().every((lock) => lock === 'ok'), 'never opened')
+    assert.deepEqual([await seen(), timesAsked(one), waits], [['ready', 4, 4], 2, [5_000]])
+  })
+
+test('lost answer, lines, more than once', async () => {
+  const one = earlier(3)
+  silence = answers[0]![1]
+  await lineWaits(one)
+  await until(() => locks().every((lock) => lock === 'ok'), 'never opened')
+  assert.deepEqual([timesAsked(one), waits], [4, [5_000, 10_000, 20_000]])
+})
+
+for (const [stop, act] of halts)
+  test(`lost answer, lines, ${stop}`, async () => {
+    const one = earlier(9)
+    silence = answers[0]![1]
+    await lineWaits(one)
+    await act()
+    await pause()
+    assert.deepEqual([timesAsked(one), waits], [1, [5_000]])
+  })
+
+test('no such key, a copy', async () => {
+  const one = again(ANN)
+  asked = []
+  waits = []
+  assert.deepEqual((await opens(2, [await copy(1, one), await copy(2, ANN)])).slice(0, 2), ['bad', 0])
+  await pause()
+  assert.deepEqual([timesAsked(one), waits, store.get(groupKeysAtom)?.state], [1, [], 'bad'])
+})
+
+test('no such key, lines', async () => {
+  const one = again(ANN)
+  asked = []
+  waits = []
+  await opens(...(await linesBy(one)))
+  const before = timesAsked(one)
+  await pause()
+  await load('club')
+  await settle()
+  assert.deepEqual([locks(), timesAsked(one), waits], [['ok', 'bad', 'bad', 'bad'], before, []])
+})
