@@ -199,14 +199,14 @@ export function forgetFollowing() {
   store.set(peeksForgottenAtom, (n) => n + 1);
 }
 
-export function loadPeek(name: string): Promise<void> {
-  return askPeek(name, { beside: new Stay() }).catch(() => undefined);
+export function loadPeek(name: string, visit = false): Promise<void> {
+  return askPeek(name, { beside: new Stay() }, visit && store.get(meAtom) === name).catch(() => undefined);
 }
 
-export function askPeek(name: string, options?: RequestOptions): Promise<void> {
+export function askPeek(name: string, options?: RequestOptions, anew = false): Promise<void> {
   const had = store.get(peeksAtom)[name];
-  if (had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
-  let peek = peeking.get(name);
+  if (!anew && had && Date.now() - had.at < PEEK_FRESH_MS) return Promise.resolve();
+  let peek = anew ? undefined : peeking.get(name);
   if (!peek) {
     const from = viewer;
     const hear = askOwn(name);

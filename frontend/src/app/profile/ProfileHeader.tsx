@@ -170,7 +170,7 @@ interface ProfileHeaderProps {
 }
 
 function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHeaderProps) {
-  const peek = useProfileCard(name);
+  const peek = useProfileCard(name, true, false, true);
   const ready = mine !== undefined && Boolean(peek.card || peek.failed);
   const avatar = peek.card ? peek.card.avatar : pageAvatar;
   useEffect(() => {

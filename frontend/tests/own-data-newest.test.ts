@@ -63,7 +63,7 @@ const { identifiedAs, myPresenceAtom, presenceChoiceAtom, presenceLost, setPrese
 const { holdMyBio, letGoOfMyBio, loadMyProfile, myAvatarVersionAtom, pickMyAvatar, profileBioAtom, saveMyAvatar, saveMyBio, typeMyBio } = await import('../src/infra/atoms/profile-atoms.ts');
 const { savedSocialsAtom, saveMySocials } = await import('../src/infra/atoms/socials-atoms.ts');
 const { rowsOf } = await import('../src/infra/socials-merge.ts');
-const { askPeek, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
+const { askPeek, loadPeek, peeksAtom } = await import('../src/infra/atoms/follow-atoms.ts');
 const { askDraft, readPage } = await import('../src/infra/about-held.ts');
 const { AboutDesk } = await import('../src/infra/about-desk.ts');
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts');
@@ -220,6 +220,44 @@ test('a bio and a picture changed elsewhere and read by the card are in the sett
   store.set(peeksAtom, {});
   await askPeek('ann');
   assert.deepEqual([store.get(profileBioAtom), store.get(myAvatarVersionAtom)], ['elsewhere', 7]);
+});
+
+test('the own page visited again at once, a bio changed elsewhere: the card and the settings field have the new one', async () => {
+  await open();
+  await loadPeek('ann', true);
+  server.bio = 'elsewhere';
+  asked.length = 0;
+  await loadPeek('ann', true);
+  assert.deepEqual([card().bio, store.get(profileBioAtom), asked], ['elsewhere', 'elsewhere', ['get ann']]);
+});
+
+test('the own page visited again while the card of the last visit is still out: the new bio stays', async () => {
+  await open();
+  holds = /get ann/;
+  const former = loadPeek('ann', true);
+  stored('get ann');
+  server.bio = 'elsewhere';
+  holds = null;
+  await loadPeek('ann', true);
+  assert.equal(card().bio, 'elsewhere');
+  await go('get ann');
+  await former;
+  assert.equal(card().bio, 'elsewhere');
+});
+
+test('the page of somebody else visited again, and my card opened elsewhere: the card kept for half a minute is not asked for again', async () => {
+  await open();
+  await loadPeek('pal1', true);
+  asked.length = 0;
+  await loadPeek('pal1', true);
+  await loadPeek('ann');
+  assert.deepEqual(asked, []);
+  store.set(meAtom, null);
+  await wait(20);
+  await loadPeek('ann', true);
+  asked.length = 0;
+  await loadPeek('ann', true);
+  assert.deepEqual(asked, []);
 });
 
 test('a picture changed elsewhere and read with the own page is on the card and in the corner', async () => {

@@ -72,7 +72,7 @@ function PersonLoading({ name, mine }: { name: string; mine: boolean }) {
 function Person({ name, mine, avatar, state }: { name: string; mine: boolean; avatar: number | null; state: PhoneProfileBarProps['state'] }) {
   const loading = state === 'loading';
   const tight = useTight();
-  const peek = useProfileCard(name);
+  const peek = useProfileCard(name, true, false, true);
   const { card, presence, failed, gone, retry } = peek;
   const bio = card?.bio;
   const [line, setLine] = useState<HTMLElement | null>(null);
