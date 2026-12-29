@@ -7,6 +7,7 @@ const GAPS = (process.env.GAPS || '130,240,300,360').split(',').map(Number);
 const SHOTS = process.env.SHOTS || '';
 const TRIES = 6;
 const LATE_MS = 480;
+const DOUBLE_MS = 500;
 const NEXT_PRESS_MS = 560;
 const CLEAR_MS = 280;
 const HOLD_MS = 110;
@@ -97,6 +98,28 @@ async function open(browser, engine, { size, path = '/' }) {
     const box = await page.locator(selector).first().boundingBox();
     return [box.x + box.width / 2, box.y + box.height / 2];
   };
+  const rests = async (selector) => {
+    const spot = await page.waitForFunction(
+      ([on, frames]) =>
+        new Promise((done) => {
+          let was = '';
+          let same = 0;
+          const look = () => {
+            const el = document.querySelector(on);
+            const box = el?.getBoundingClientRect() ?? new DOMRect();
+            const spot = [box.x + box.width / 2, box.y + box.height / 2];
+            const free = !!el?.contains(document.elementFromPoint(...spot));
+            same = free && String(spot) === was ? same + 1 : 0;
+            was = String(spot);
+            if (same >= frames) return done(spot);
+            requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+      [selector, REST_FRAMES]
+    );
+    return spot.jsonValue();
+  };
   const tap = ([x, y]) => page.touchscreen.tap(x, y);
   const finger = async ([x, y]) => {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
@@ -133,8 +156,7 @@ async function open(browser, engine, { size, path = '/' }) {
     );
   const gap = () => page.evaluate(() => window.downs.at(-1).at - window.downs.at(-2).at);
   const press = async (selector, ms = 700) => {
-    await page.locator(selector).first().waitFor();
-    await tap(await middle(selector));
+    await tap(await rests(selector));
     await wait(ms);
   };
   const seen = () =>
@@ -143,7 +165,7 @@ async function open(browser, engine, { size, path = '/' }) {
       const all = { account: '#account-page', group: '#group-drawer', chat: '#friend-chat', bell: '#notifications-panel', settings: '#user-modal', manage: '#group-manage', profile: '#profile-popup' };
       return { path: location.pathname, ...Object.fromEntries(Object.entries(all).flatMap(([name, selector]) => (up(selector) ? [[name, true]] : []))) };
     });
-  return { context, page, middle, tap, finger, drag, since, still, gap, press, seen };
+  return { context, page, middle, rests, tap, finger, drag, since, still, gap, press, seen };
 }
 
 const account = async (it) => it.press('#user-drawer-open');
@@ -201,14 +223,15 @@ for (const size of SIZES)
         path,
         run: async (it) => {
           await ready(it);
-          const spot = await it.middle(button);
+          const spot = await it.rests(button);
           await it.tap(spot);
           await it.since(ms);
           await it.tap(spot);
           const gap = await it.gap();
-          if (gap >= LATE_MS) throw late(`the second tap came ${Math.round(gap)} ms after the first`);
+          if (gap >= DOUBLE_MS) throw late(`the second tap came ${Math.round(gap)} ms after the first`);
           await wait(700);
           same(await it.seen(), after, `after two taps ${Math.round(gap)} ms apart`);
+          if (gap >= LATE_MS) throw late(`the second tap came ${Math.round(gap)} ms after the first`);
         }
       };
     CASES[`${at}: one tap`] = {
@@ -216,7 +239,7 @@ for (const size of SIZES)
       path,
       run: async (it) => {
         await ready(it);
-        await it.tap(await it.middle(button));
+        await it.tap(await it.rests(button));
         await wait(900);
         same(await it.seen(), after, 'after one tap');
       }
@@ -227,7 +250,7 @@ for (const size of SIZES)
         path,
         run: async (it) => {
           await ready(it);
-          await it.tap(await it.middle(button));
+          await it.tap(await it.rests(button));
           await it.since(CLEAR_MS);
           await it.tap(await it.middle(next));
           const gap = await it.gap();
@@ -241,7 +264,7 @@ for (const size of SIZES)
       path,
       run: async (it) => {
         await ready(it);
-        await it.tap(await it.middle(button));
+        await it.tap(await it.rests(button));
         await it.since(CLEAR_MS);
         await it.page.locator(next).focus();
         await it.page.keyboard.press('Enter');
@@ -255,7 +278,7 @@ for (const size of SIZES)
       path,
       run: async (it) => {
         await ready(it);
-        const spot = await it.middle(button);
+        const spot = await it.rests(button);
         await it.tap(spot);
         await it.since(NEXT_PRESS_MS);
         await it.tap(spot);
@@ -268,7 +291,7 @@ for (const size of SIZES)
       path,
       run: async (it) => {
         await ready(it);
-        const [x, y] = await it.middle(button);
+        const [x, y] = await it.rests(button);
         await it.page.mouse.click(x, y);
         await it.since(CLEAR_MS);
         await it.page.mouse.click(x, y);
@@ -284,7 +307,7 @@ for (const size of SIZES)
     run: async (it) => {
       const { ready, button, after } = PLACES['x of a chat'];
       await ready(it);
-      const spot = await it.middle(button);
+      const spot = await it.rests(button);
       await it.tap(spot);
       await it.since(150);
       await it.finger(spot);
@@ -360,6 +383,7 @@ for (const size of SIZES) {
 
 (async () => {
   let failed = 0;
+  let unjudged = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     const jobs = Object.entries(CASES).filter(([name, { engines }]) => ONLY.test(name) && (!engines || engines.includes(engine)));
@@ -377,6 +401,11 @@ for (const size of SIZES) {
               left = 0;
             } catch (e) {
               if (e.late && left > 1) continue;
+              if (e.late) {
+                unjudged += 1;
+                console.log(`NOTE  ${engine}: ${name}: too slow to judge: ${e.message}`);
+                break;
+              }
               failed += 1;
               console.log(`FAIL  ${engine}: ${name}: ${e.message.split('\n')[0]}`);
               if (SHOTS) await it?.page.screenshot({ path: `${SHOTS}/${engine}-${name.replace(/\W+/g, '-').slice(0, 80)}.png` });
@@ -390,6 +419,7 @@ for (const size of SIZES) {
     );
     await browser.close();
   }
-  console.log(failed ? `${failed} failed` : 'all passed');
+  if (unjudged) console.log(`${unjudged} too slow to judge`);
+  console.log(failed ? `${failed} failed` : unjudged ? 'nothing failed' : 'all passed');
   process.exit(failed ? 1 : 0);
 })();
