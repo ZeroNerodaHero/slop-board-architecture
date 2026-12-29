@@ -1159,7 +1159,7 @@ const pressed = ([what, tab, presses, end]) => async (it, phone) => {
       if (!phone) await pane(it, 'end');
       await listens(it);
     }
-    if (phone && selector !== '[role=menuitem]') await it.press(`${selector} >> nth=0`);
+    if (phone) await it.press(`${selector} >> nth=0`);
     else await it.page.evaluate((selector) => document.querySelector(selector).click(), selector);
   }
   if (end) {
@@ -1365,10 +1365,139 @@ ENDLESS.push(
     same([await it.said(), await it.notices()], ['', 0], 'what is told');
   }]
 );
+const MENU = '[role=menu]';
+const entry = (key) => `${MENU} [data-pick="${key}"]`;
+const HELD = { r1: 'helpers', r2: 'keepers' };
+const HOUR = 3600;
+const secsLeft = (it) => it.page.evaluate(() => /([\d:]+) left/.exec(document.getElementById('timeout-pal2')?.innerText)?.[1].split(':').reduce((sum, part) => sum * 60 + Number(part), 0) ?? 0);
+const MENUS = {
+  'time out': {
+    tab: 'members',
+    icons: ['fo3', 'pal3', 'pal4', 'pal5'].map((name) => `[aria-haspopup=menu][aria-label="time ${name} out"]`),
+    keys: ['60', '600', '3600', '86400'],
+    asks: (key, i) => ['POST /timeout', ['fo3', 'pal3', 'pal4', 'pal5'][i], Number(key)],
+    shows: (it, key, i) => it.page.locator(`#timeout-lift-${['fo3', 'pal3', 'pal4', 'pal5'][i]}`).waitFor()
+  },
+  'give a role': {
+    tab: 'members',
+    icons: ['fo3', 'pal3'].map((name) => `[aria-haspopup=menu][aria-label="give ${name} a role"]`),
+    keys: ['r1', 'r2'],
+    asks: (key, i) => [`POST /roles/${key}/members`, ['fo3', 'pal3'][i], undefined],
+    shows: (it, key, i) => it.page.locator(`[data-member="${['fo3', 'pal3'][i]}"] [data-held="${HELD[key]}"]`).waitFor()
+  },
+  extend: {
+    tab: 'timeouts',
+    icons: Array(3).fill('[aria-haspopup=menu][aria-label="extend pal2"]'),
+    keys: ['600', '3600', '86400'],
+    asks: (key, i) => ['POST /timeout', 'pal2', HOUR + [600, 4200, 90600][i]],
+    shows: async (it, key, i) => {
+      const left = await secsLeft(it);
+      const want = HOUR + [600, 4200, 90600][i];
+      if (left > want + 2 || left < want - 60) throw new Error(`the row says ${left} seconds left, not ${want}`);
+    }
+  }
+};
+const menuOpens = async (it, { tab }) => {
+  const asked = [];
+  const now = () => Math.floor(Date.now() / 1000);
+  let until = now() + HOUR;
+  const reply = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  await it.context.route(/\/garden\/timeouts(\?|$)/, (route) => reply(route, { items: [{ name: 'pal2', avatar: null, until, reason: '', by: 'ann', member: true, created_at: 1 }], next_cursor: null, total: 1 }));
+  await it.context.route(/\/garden\/(timeout|roles\/r\d\/members)$/, async (route) => {
+    const { name, seconds } = route.request().postDataJSON();
+    const path = new URL(route.request().url()).pathname.replace('/api/groups/garden', '');
+    asked.push([`${route.request().method()} ${path}`, name, seconds]);
+    const id = path.split('/')[2];
+    if (id) it.at.news('held', { who: name, role: { id, name: HELD[id], color: '#f85149' } });
+    else {
+      until = now() + seconds;
+      it.at.news('timeout', { who: name, until });
+    }
+    await reply(route, null);
+  });
+  await it.press(`#manage-tab-${tab}`);
+  return asked;
+};
+const near = (now, want, what) => {
+  if (now.length !== want.length) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+  for (const [i, [way, name, seconds]] of want.entries()) {
+    const [w, n, s] = now[i];
+    if (w !== way || n !== name || (seconds !== undefined && (s > seconds || s < seconds - 60))) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+  }
+};
+const inTime = async (check) => {
+  for (const end = Date.now() + 4000; ; await wait(50)) {
+    try {
+      return await check();
+    } catch (e) {
+      if (Date.now() > end) throw e;
+    }
+  }
+};
+const menuShut = (it, what) => inTime(async () => same(await it.page.locator(MENU).count(), 0, `menus open ${what}`));
+const byKeys = async (it, icon) => {
+  await it.page.locator(icon).focus();
+  await it.keys('Enter');
+  await it.page.locator(MENU).waitFor();
+  await inTime(async () => same(await it.page.evaluate((menu) => !!document.activeElement.closest(menu), MENU), true, 'the focus is in the menu'));
+};
+const picks = (menu, before = async () => undefined, opens = (it, icon) => it.press(icon)) => async (it) => {
+  const asked = await menuOpens(it, menu);
+  for (const [i, key] of menu.keys.entries()) {
+    await opens(it, menu.icons[i]);
+    await it.page.locator(entry(key)).waitFor();
+    await before(it, key);
+    await it.press(entry(key));
+    const sent = () => near(asked, menu.keys.slice(0, i + 1).map(menu.asks), `what was sent after ${key}`);
+    await inTime(sent);
+    await inTime(() => menu.shows(it, key, i));
+    await menuShut(it, `after ${key}`);
+    await wait(400);
+    sent();
+  }
+};
+const leaves = (menu) => async (it, phone) => {
+  const asked = await menuOpens(it, menu);
+  const [icon] = menu.icons;
+  const opens = async () => {
+    await it.press(icon);
+    await it.page.locator(MENU).waitFor();
+    await wait(NEXT_TAP_MS);
+  };
+  await opens();
+  await it.press(icon);
+  await wait(400);
+  await menuShut(it, 'after a second press on the icon');
+  if (!phone) await it.page.mouse.move(800, 640);
+  await opens();
+  if (phone) await it.page.touchscreen.tap(195, 830);
+  else await it.page.mouse.click(800, 640);
+  await wait(400);
+  await menuShut(it, 'after a press beside it');
+  for (const key of ['Escape', 'Tab']) {
+    await byKeys(it, icon);
+    await it.keys('ArrowUp', key);
+    await wait(400);
+    await menuShut(it, `after ${key}`);
+    if (key === 'Escape') same(await it.page.evaluate((icon) => document.activeElement === document.querySelector(icon), icon), true, 'the focus is back on the icon');
+  }
+  same(asked, [], 'what was sent');
+};
+const slowly = (it) => it.page.evaluate((menu) => document.querySelector(menu).addEventListener('pointerleave', () => {
+  const end = performance.now() + 400;
+  while (performance.now() < end);
+}, { once: true }), MENU);
+const MENU_ROWS = Object.entries(MENUS).flatMap(([name, menu]) => [false, true].flatMap((phone) => [
+  [`the menu ${name}: a press on each entry is sent once and seen in the row`, { members: MEMBERS }, picks(menu), phone],
+  [`the menu ${name}: an arrow key first, then a press on an entry`, { members: MEMBERS }, picks(menu, (it) => it.keys('ArrowDown'), byKeys), phone],
+  [`the menu ${name}: a press on its icon or beside it, escape and tab close it and send nothing`, { members: MEMBERS }, leaves(menu), phone],
+  ...(phone ? [[`the menu ${name}: a press the page is slow to take is sent once`, { members: MEMBERS }, picks(menu, slowly), phone]] : [])
+]));
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
-  ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone]))
+  ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone])),
+  ...MENU_ROWS
 ];
 
 const rowInk = (row) => row.querySelector('[style*="background-color"]').style.backgroundColor;

@@ -276,6 +276,8 @@ The manage window has a requests tab only in a group that is not public (`asksWi
 
 In the manage window the answer of a save writes only what that save sent, and only when nothing newer is known (`savedInRoom` in `room-atoms.ts`): once its own fact was heard, the live facts are ahead of the answer and it writes nothing; when the group was read again meanwhile, it writes its part and the group is read once more. So what another manager changed while the save was out stays. An open channel form holds what the channel was when it was opened; after a save that leaves it open, the parts you did not change since follow the channel.
 
+The small menus of the manage window (`HoverMenu`: time out, give a role, extend) close when the focus leaves them. A browser on an iPhone gives a tapped button no focus, so a press inside the menu keeps the focus where it is (`mousedown` is prevented), and so does one on its icon while the focus is in the menu; the menu closes after the entry has been taken. Only a mouse or a pen closes it by leaving, a lifted finger does not.
+
 ## not here
 
 - invites and approvals for groups that are not private (shield), other than an ip ban appeal. an unlisted group is still joined by anyone with the name.
