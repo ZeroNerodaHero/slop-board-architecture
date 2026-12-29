@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { MD_MAX } from '../src/infra/about-blocks.ts';
 import { BOX_FULL, END_LEFT_OUT } from '../src/infra/about-finish.ts';
-import { composeHere, engine, open, paste, pick, press, redo, resize, takeOut, text, told, undo } from './fake-editor.ts';
+import { composeHere, engine, html, open, paste, pick, press, redo, resize, takeOut, text, told, undo } from './fake-editor.ts';
 
 const words = (n: number) => 'a'.repeat(n);
 const later = () => new Promise((done) => setTimeout(done, 5));
@@ -60,6 +60,32 @@ test('only empty lines left out of a paste are not told', () => {
   assert.deepEqual(told, []);
 });
 
+test('empty lines behind the last letter that has room do not go in', () => {
+  open(words(MD_MAX - 1));
+  at(MD_MAX - 1);
+  paste('b');
+  const full = html();
+  open(words(MD_MAX - 1));
+  at(MD_MAX - 1);
+  paste('b\n\n');
+  assert.equal(html(), full);
+  assert.deepEqual(told, []);
+});
+
+test('a paste of more empty lines than there is room for keeps the ones that fit', () => {
+  for (const [letters, kept] of [['', 5], ['b', 4]] as const) {
+    open(words(MD_MAX - 5));
+    at(MD_MAX - 5);
+    paste(letters + '\n'.repeat(kept));
+    const some = html();
+    open(words(MD_MAX - 5));
+    at(MD_MAX - 5);
+    paste(letters + '\n'.repeat(8));
+    assert.equal(html(), some, letters);
+    assert.deepEqual(told, [], letters);
+  }
+});
+
 test('typing on at the limit is told once, and again after there was room', () => {
   open(words(MD_MAX));
   at(MD_MAX);
@@ -74,6 +100,20 @@ test('typing on at the limit is told once, and again after there was room', () =
   press('insertText', 'c');
   assert.equal(text(), `${words(MD_MAX - 1)}b`);
   assert.deepEqual(told, ['words', null, 'words']);
+});
+
+test('a break or a space in a full box leaves nothing behind, and one deletion ends the notice', () => {
+  for (const [type, letter] of [['insertParagraph', null], ['insertText', ' ']] as const) {
+    open(words(MD_MAX));
+    at(MD_MAX);
+    const full = html();
+    press(type, letter);
+    press(type, letter);
+    assert.equal(html(), full, type);
+    assert.deepEqual(told, ['words'], type);
+    takeOut('deleteContentBackward', [0, MD_MAX - 1], [0, MD_MAX]);
+    assert.deepEqual(told, ['words', null], type);
+  }
 });
 
 test('a drop over the limit is told', () => {

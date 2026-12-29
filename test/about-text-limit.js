@@ -739,6 +739,24 @@ const tests = {
     await says(at, CUT, 2);
     await saves(at, `${words(MAX - 2)}gx`);
   }],
+  ...Object.fromEntries([['Enter', 'an enter'], ['Space', 'a space']].map(([key, name]) => [
+    `notice: ${name} in a full box is left out and told once`,
+    [words(MAX), async (at) => {
+      await edit(at, FIRST);
+      await listen(at);
+      const full = await letters(at);
+      const lines = () => at.page.locator(box(FIRST)).evaluate((el) => el.children.length);
+      const rows = await lines();
+      await at.page.keyboard.press(key);
+      await at.page.keyboard.press(key);
+      await wait(300);
+      await says(at, CUT);
+      expect((await letters(at)) === full && (await lines()) === rows, `${name} went in`);
+      await at.page.keyboard.press('Backspace');
+      await says(at, '');
+      await saves(at, words(MAX).slice(0, -1));
+    }]
+  ])),
   'notice: a typed star that needs protecting is told': [words(MAX - 2), async (at) => {
     await edit(at, FIRST);
     await listen(at);

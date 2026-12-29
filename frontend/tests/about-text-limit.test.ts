@@ -41,6 +41,22 @@ test('a space that was not counted yet is counted with the next letter', () => {
   assert.equal(fitGap('b', gap), '');
 });
 
+test('a break or a space alone goes in only while there is room', () => {
+  const free = (room: number) => ({ ...plain, before: `<p>${'a'.repeat(MD_MAX - room)}` });
+  for (const blank of ['\n', ' ', '\n\n', '\u00a0']) assert.equal(fitGap(blank, free(0)), '', JSON.stringify(blank));
+  for (const blank of ['\n', ' ']) assert.equal(fitGap(blank, free(1)), blank, JSON.stringify(blank));
+});
+
+test('empty lines behind pasted letters take the room that is left', () => {
+  const gap = (room: number, after = '</p>') => ({ ...plain, before: `<p>${'a'.repeat(MD_MAX - room)}`, after });
+  assert.equal(fitGap('b\n\n', gap(1)), 'b');
+  assert.equal(fitGap('b\n\n', gap(2)), 'b\n');
+  assert.equal(fitGap('b\n\n', gap(3)), 'b\n\n');
+  assert.equal(fitGap('b\n', gap(6, 'cde</p>')), 'b\n');
+  assert.equal(fitGap('b ', gap(5, 'cde</p>')), 'b ');
+  assert.equal(fitGap('\\ ', gap(15, '<b>two</b> three</p>')), '\\ ');
+});
+
 test('nothing goes into a text that is over the limit already', () => {
   assert.equal(fitGap('words', { ...plain, before: `<p>${'a'.repeat(MD_MAX + 50)}` }), '');
 });
