@@ -513,7 +513,7 @@ const titles = (field) => {
     }],
     [`events: a word taken up again is cut in its place in a ${field}`]: [start(1), async (at) => {
       await enterField(at, field, 10);
-      await composeEvents(at, ink(field), 'firefox', ['wolfho'], 'wolfhounds', 'wolves');
+      await composeEvents(at, ink(field), 'firefox', ['wolfho'], 'wolfhound', 'wolves');
       await fieldIs(at, field, put(1, 4, 'wolfhou', 6), 11);
       await titleSaves(at, field, put(1, 4, 'wolfhou', 6));
     }],
