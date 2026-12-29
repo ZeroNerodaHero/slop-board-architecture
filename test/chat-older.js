@@ -16,6 +16,8 @@ const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
 const HASTY_MS = [150, 5];
 const OPEN_MS = 120000;
+const ABOVE_MS = 20000;
+const OLDER_PX = 900;
 const LAND_MS = 3000;
 const STAY_MS = 700;
 const SETTLES_PX = 12;
@@ -654,6 +656,23 @@ async function atRest(page) {
   return lineInView(page);
 }
 
+async function undrawnAbove(page) {
+  const lines = async () => ({ first: numberOf((await heldBy(page)).first), drawn: numberOf((await look(page)).rows[0].id) });
+  const enough = async () => {
+    const { first, drawn } = await lines();
+    return drawn > first + 1;
+  };
+  for (const end = Date.now() + ABOVE_MS; Date.now() < end; await page.waitForTimeout(250)) {
+    if (await enough()) {
+      await settled(page);
+      if (await enough()) return lineInView(page);
+    }
+    if ((await look(page)).top < OLDER_PX) await wheel(page, -90);
+  }
+  const { first, drawn } = await lines();
+  throw new Error(`no older lines came in ${ABOVE_MS} ms: line ${first} is the first, line ${drawn} the first drawn`);
+}
+
 async function linesGo(page, read, steps, rest = 30) {
   const at = await paintedTop(page, read);
   const ids = steps.flat().flatMap(({ type, id }) => (type === 'delete' ? [id] : []));
@@ -1097,7 +1116,8 @@ const CASES = {
     return stood(most);
   },
   'a line deleted far above the drawn ones does not move the line being read': async ({ page }) => {
-    const { read } = await atRest(page);
+    await atRest(page);
+    const { read } = await undrawnAbove(page);
     const { first } = await heldBy(page);
     const drawn = numberOf((await look(page)).rows[0].id);
     expect(drawn > numberOf(first) + 1, `line ${numberOf(first)} is the first, line ${drawn} the first drawn`);
