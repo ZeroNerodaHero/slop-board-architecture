@@ -49,9 +49,10 @@ export const lastLockStands = (): (() => boolean) => {
 };
 
 const write = (what: LockChange | typeof OPENING): void => {
-  seen = `${what} ${Date.now()}.${Math.random().toString(36).slice(2)}`;
+  const mark = `${what} ${Date.now()}.${Math.random().toString(36).slice(2)}`;
   try {
-    localStorage.setItem(KEY, seen);
+    localStorage.setItem(KEY, mark);
+    seen = mark;
   } catch {}
 };
 
