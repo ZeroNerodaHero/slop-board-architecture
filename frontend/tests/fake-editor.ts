@@ -720,7 +720,8 @@ function landRow() {
   for (const text of line.all.filter((one) => one instanceof FakeText && !one.length)) if (line.textContent) text.remove();
   for (const el of line.querySelectorAll('*').toReversed()) if (el.nodeName !== 'BR' && !el.childNodes.length) el.remove();
   const next = line.all.find((one) => one instanceof FakeText) as FakeText | undefined;
-  if (next?.data.startsWith(' ')) next.replaceData(0, 1, '');
+  const spaces = /^ +/.exec(next?.data ?? '')?.[0].length ?? 0;
+  if (spaces) next!.replaceData(0, spaces, '');
   const link = (next ?? own).parentElement?.closest('a');
   if (link) {
     const spot = new FakeText('');
@@ -732,12 +733,15 @@ function landRow() {
 
 function loosen(words: string) {
   const { startContainer: text, startOffset, endContainer, endOffset } = selection.range!;
-  if (!(text instanceof FakeText) || text !== endContainer || startOffset === endOffset || endOffset < text.length || text.parentElement?.closest('a')) return;
+  if (!(text instanceof FakeText) || text !== endContainer || startOffset === endOffset || endOffset < text.length) return;
+  const link = text.parentElement?.closest('a');
   const texts = linesOf()
     .find((one) => one.contains(text))!
     .all.filter((one) => one instanceof FakeText) as FakeText[];
   const next = texts[texts.indexOf(text) + 1];
-  const loses = /^\n+[^\n]+\n/.test(words) || (texts[0] === text && startOffset === 0 && /^[^\n]*[ \t][^\n]*\n/.test(words));
+  const marked = link && (text.parentElement !== link || !link.parentElement?.matches('p,li'));
+  if (link && !(marked && /Chrom/.test(navigator.userAgent) && texts[0] === text && startOffset === 0 && /^.\n/.test(words))) return;
+  const loses = link || /^\n+[^\n]+\n/.test(words) || (texts[0] === text && startOffset === 0 && /^[^\n]*[ \t][^\n]*\n/.test(words));
   if (loses && next?.data.startsWith('\u00a0')) next.replaceData(0, 1, ' ');
 }
 

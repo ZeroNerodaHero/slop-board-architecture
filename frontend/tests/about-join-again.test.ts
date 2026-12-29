@@ -1633,6 +1633,99 @@ for (const [open_, close] of NEXT_TO)
       });
     }
 
+const oneSpace = (words: string) => words.replace(/ +/g, ' ');
+const oneSpaced = () => shownRows().map(oneSpace);
+
+for (const [open_, close] of NEXT_TO)
+  for (const gap of ['  ', '   '])
+    for (const [where, over_, below] of [
+      ['', '', ''],
+      ['in a middle line ', 'first\n\n', '\n\nlast'],
+      ['in a list ', '- first\n- ', '\n- last']
+    ] as const)
+      for (const [what, from, words, rows] of [
+        ['a word', 0, 'x\ny', ['x', 'y tiny day']],
+        ['a word, three', 0, 'x\ny z\nx', ['x', 'y z', 'x tiny day']],
+        ['the end of a word', 1, 'x\ny', ['nx', 'y tiny day']]
+      ] as const) {
+        const md = `${over_}${open_}new${close}${gap}tiny day${below}`;
+        test(`lines pasted ${where}over ${what} keep off the next word in ${JSON.stringify(md)}`, () => {
+          open(md);
+          const line = over_ ? 1 : 0;
+          const around = (...middle: string[]) => (over_ ? ['first', ...middle, 'last'] : middle);
+          const last = line + rows.length - 1;
+          pick([line, from], [line, 3]);
+          pasteLines(words);
+          assert.deepEqual(oneSpaced(), around(...rows));
+          assert.deepEqual(picked(), [
+            [last, 1],
+            [last, 1]
+          ]);
+          assert.ok(!html().includes('&nbsp;'), html());
+          undo([line, from], [line, 3]);
+          assert.deepEqual(shownRows(), around(`new${gap}tiny day`));
+          assert.equal(text(), oneSpace(md));
+          redo([last, 1]);
+          assert.deepEqual(oneSpaced(), around(...rows));
+        });
+      }
+
+test('lines that end in a space leave two spaces behind a marked word as they are', () => {
+  open('{lg|new}  tiny day');
+  pick([0, 0], [0, 3]);
+  const runs: string[] = [];
+  const run = document.execCommand;
+  document.execCommand = (name: string, ui?: boolean, value?: string) => {
+    runs.push(html());
+    return run.call(document, name, ui, value);
+  };
+  try {
+    pasteLines('x\ny ');
+  } finally {
+    document.execCommand = run;
+  }
+  assert.ok(!runs[0]!.includes('&nbsp;'), runs[0]);
+});
+
+for (const [open_, close] of [
+  ['**[', `]${A}**`],
+  ['[**', `**]${A}`],
+  ['{lg|[', `]${A}}`]
+])
+  for (const [where, over_, below] of [
+    ['', '', ''],
+    ['in a middle line ', 'one\n\n', '\n\nsix'],
+    ['in a list ', '- one\n- ', '\n- six']
+  ] as const)
+    test(`a letter and a line pasted ${where}over ${open_}new${close} keep off the next word in chrome`, () => {
+      const was = Object.getOwnPropertyDescriptor(globalThis, 'navigator')!;
+      Object.defineProperty(globalThis, 'navigator', { value: { userAgent: 'Chrome' }, configurable: true });
+      try {
+        open(`${over_}${open_}new${close} t${below}`);
+        const line = over_ ? 1 : 0;
+        pick([line, 0], [line, 3]);
+        pasteLines('h\nb c');
+        assert.match(text(), /b c t/);
+        undo([line, 0], [line, 3]);
+        assert.equal(text(), `${over_}${open_}new${close} t${below}`);
+      } finally {
+        Object.defineProperty(globalThis, 'navigator', was);
+      }
+    });
+
+for (const [what, md, from, words, chromium, spaces] of [
+  ['one letter first in chrome', `**[new]${A}** t`, 0, 'h\nb', true, ' '],
+  ['one letter first in safari', `**[new]${A}** t`, 0, 'h\nb', false, undefined],
+  ['two letters first', `**[new]${A}** t`, 0, 'hi\nb', true, undefined],
+  ['a plain link', `[new]${A} t`, 0, 'h\nb', true, undefined],
+  ['the end of the link', `**[new]${A}** t`, 1, 'h\nb', true, undefined]
+] as const)
+  test(`the space behind a marked link is ${spaces ? '' : 'not '}taken along by pasted lines: ${what}`, () => {
+    open(md);
+    pick([0, from], [0, 3]);
+    assert.equal(overSpaces(box() as unknown as HTMLElement, getSelection()!.getRangeAt(0), words, chromium)?.spaces, spaces);
+  });
+
 for (const [what, words, spaces] of [
   ['two lines', 'x\ny', 1],
   ['an empty line between them', 'x\n\ny', 1],
