@@ -63,6 +63,7 @@ import {
   type Times
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
+import { useUndoElsewhere } from './undo-elsewhere.ts';
 import { knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
@@ -970,6 +971,11 @@ export function RichText({
     };
     el.addEventListener('beforeinput', cap);
     return () => el.removeEventListener('beforeinput', cap);
+  });
+
+  useUndoElsewhere(ref, editable, (el) => {
+    const busy = composing.current || inserting.current || undoing.current || half.current !== null;
+    return !busy && el.innerHTML !== good.current && htmlToMarkdown(el.innerHTML) !== htmlToMarkdown(good.current);
   });
 
   useEffect(() => {

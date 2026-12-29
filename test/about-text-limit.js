@@ -882,6 +882,60 @@ const betweenLetters = (before, word, n, { mark = '', picked, twice = false }) =
 
 const linkRest = (total) => 'larkelk'.repeat(200).slice(0, total - SITE.length);
 
+const FIELDS = { md: box(FIRST), title: ink('title'), sub: ink('sub'), href: LINK };
+
+const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark **bold elk** fern', href: SITE } : { ...headed('sub', 60), title: 'wolves and moons', href: SITE }, async (at) => {
+  const { page } = at;
+  const keys = ['title', 'sub', 'md', 'href'].filter((key) => (from === 'md') === (key === 'md') || key === 'href');
+  const seen = async () => {
+    const all = await Promise.all(keys.map((key) => page.locator(FIELDS[key]).evaluate((el) => el.value ?? el.textContent)));
+    return JSON.stringify(all.map((text) => decodeURI(text).replace(/\s+/g, ' ').trim()));
+  };
+  const enterBlock = () => (from === 'md' ? edit(at, FIRST) : enterField(at, 'title', 0));
+  await enterBlock();
+  const was = await seen();
+  const start = await page.evaluate(([what, text]) => {
+    const root = document.querySelector(what);
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node = walk.nextNode();
+    while (node && !node.data.includes(text)) node = walk.nextNode();
+    const i = node.data.indexOf(text);
+    root.focus();
+    getSelection().setBaseAndExtent(node, i, node, i + text.length);
+    const range = document.createRange();
+    range.setStart(node, i + 1);
+    range.setEnd(node, i + 2);
+    const { left, top, height } = range.getBoundingClientRect();
+    return { x: left + 1, y: top + height / 2 };
+  }, [FIELDS[from], word]);
+  const { x, y, width, height } = await page.locator(LINK).boundingBox();
+  await mouseDrag(at, start, to === 'href' ? { x: x + width - 12, y: y + height / 2 } : await pointAt(at, to, 6));
+  const moved = await seen();
+  expect(moved !== was, 'the word moved');
+  const saved = async () => {
+    const { md: text, title, sub, href: link } = at.api.draft.blocks.find((b) => b.id === FIRST);
+    const all = { md: text.replace(/\*\*/g, ''), title, sub, href: decodeURI(link) };
+    return JSON.stringify(keys.map((key) => all[key].replace(/\s+/g, ' ').trim()));
+  };
+  await until(async () => (await saved()) === moved, 'the drag is saved');
+  if (more.includes('text')) await page.locator(FIELDS[from]).focus();
+  await page.keyboard.press(`${mod}+z`);
+  await wait(300);
+  const back = await seen();
+  expect(JSON.parse(back)[keys.indexOf(from)] === JSON.parse(was)[keys.indexOf(from)], `the undo shows ${back}`);
+  await until(async () => (await saved()) === back, `the undo is saved as shown, ${back}`);
+  if (more.includes('redo')) {
+    await page.keyboard.press(`${mod}+Shift+z`);
+    await until(async () => (await seen()) === moved, 'the redo moves the word again');
+    await until(async () => (await saved()) === moved, 'the redo is saved');
+    await page.keyboard.press(`${mod}+z`);
+    await until(async () => (await saved()) === back, 'the second undo is saved');
+  }
+  await enter(at);
+  await enterBlock();
+  expect((await seen()) === back, `a reload shows ${await seen()}, not ${back}`);
+}];
+
 const draggedIn = {
   'a word picked with a double click and dragged into the site name of the link moves whole': betweenLetters(SITE, 'lark', 10, { twice: true }),
   'a word picked with a double click and dragged into the link that makes it just as long as it may be moves': betweenLetters(`${SITE}wolves`, linkRest(494), -1, { twice: true }),
@@ -890,6 +944,13 @@ const draggedIn = {
   'a word dragged into the link when all of it is picked replaces nothing': betweenLetters(`${SITE}wolves`, 'lark', 10, { picked: [0, 27] }),
   'a word dragged into the picked scheme of the link stays in the box too': betweenLetters(`${SITE}wolves`, 'lark', 4, { picked: [0, 8], mark: NO_START }),
   'a text dragged into picked letters of the link that makes it too long stays in the box too': betweenLetters(`${SITE}wwwww`, linkRest(500), 23, { picked: [21, 26], mark: TOO_LONG }),
+  'a word dragged from the text box into the link and undone is saved as shown': undone('md', 'href', 'lark'),
+  'a word dragged from the text box into the link, undone with the caret in the box, is saved as shown': undone('md', 'href', 'lark', 'text'),
+  'a bold word dragged from the text box into the link, undone, redone and undone, is saved as shown': undone('md', 'href', 'bold elk', 'redo'),
+  'a word dragged from the title into the tagline, undone, redone and undone, is saved as shown': undone('title', 'sub', 'wolves', 'redo'),
+  'a word dragged from the tagline into the title and undone is saved as shown': undone('sub', 'title', 'wolves'),
+  'a word dragged from the title into the link and undone is saved as shown': undone('title', 'href', 'wolves'),
+  'a word dragged from the tagline into the link and undone is saved as shown': undone('sub', 'href', 'wolves'),
   'a text dragged into the link that makes it just as long as it may be moves': intoLink(SITE, linkRest(500), ''),
   'a text dragged into the link that makes it one letter too long stays in the box too': intoLink(SITE, linkRest(501), TOO_LONG),
   'a text dragged into the link that makes it far too long stays in the box too': intoLink(SITE, linkRest(1200), TOO_LONG),

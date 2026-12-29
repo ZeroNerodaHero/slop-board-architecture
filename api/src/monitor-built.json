@@ -3482,7 +3482,8 @@
       "how": [
         "It remembers the last 50 steps.",
         "The steps are gone once you leave the page.",
-        "\"remove all blocks\" can be undone the same way."
+        "\"remove all blocks\" can be undone the same way.",
+        "The page saves what you see after an undo."
       ],
       "also": [
         "undo",

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { MD_MAX } from '../src/infra/about-blocks.ts';
-import { dropHere, engine, happen, html, open, pick, picked, redo, takeOut, text, told, undo } from './fake-editor.ts';
+import { dropHere, elsewhere, engine, happen, html, open, pick, picked, redo, takeOut, text, told, undo } from './fake-editor.ts';
 
 const drop = (words: string) =>
   happen('beforeinput', {
@@ -81,6 +81,38 @@ test('a word dragged out of the box into another field leaves the box', async ()
   assert.equal(text(), 'moss elk fern');
   await new Promise((done) => setTimeout(done, 5));
   assert.match(text(), /^moss +fern$/);
+});
+
+test('an undo and a redo that only the other field hears of are saved as the box shows them', async () => {
+  for (const [md, from, to, left] of [
+    ['moss elk fern', 5, 8, /^moss +fern$/],
+    ['moss **elk** fern', 5, 8, /^moss +fern$/]
+  ] as const) {
+    open(md);
+    pick([0, from], [0, to]);
+    happen('dragstart');
+    takeOut('deleteByDrag', [0, from], [0, to]);
+    await new Promise((done) => setTimeout(done, 5));
+    assert.match(text(), left);
+    engine.elsewhere = true;
+    undo([0, from], [0, to]);
+    assert.equal(text(), md);
+    redo([0, from]);
+    assert.match(text(), left);
+    undo([0, from], [0, to]);
+    assert.equal(text(), md);
+    engine.elsewhere = false;
+    assert.deepEqual(told, []);
+  }
+});
+
+test('an undo in another field that leaves the box alone changes nothing here', () => {
+  open('*moss* fern');
+  const was = html();
+  elsewhere('historyUndo');
+  elsewhere('historyRedo');
+  assert.equal(text(), '*moss* fern');
+  assert.equal(html(), was);
 });
 
 test('a drag that began in the box and ended without a drop is forgotten', () => {
