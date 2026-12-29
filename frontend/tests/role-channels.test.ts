@@ -4,7 +4,7 @@ import { after, beforeEach, mock, test } from 'node:test'
 await import('./alias.ts')
 
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
-Object.assign(globalThis, { window: globalThis, document: page, innerHeight: 800, __BUILD__: 'b1', location: new URL('http://local/groups/club') })
+Object.assign(globalThis, { window: globalThis, document: page, innerHeight: 800, location: new URL('http://local/groups/club') })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })
 
 const port = { onmessage: null as ((e: { data: object }) => void) | null, start() {}, close() {}, postMessage() {} }

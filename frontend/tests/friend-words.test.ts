@@ -24,7 +24,6 @@ const kept = new Map<string, string>()
 Object.assign(globalThis, {
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', activeElement: null, documentElement: node, body: node, head: node, createElement: () => ({ ...node }), querySelector: () => null, querySelectorAll: () => [], getElementById: () => null }),
-  __BUILD__: 'b1',
   location: new URL('http://local/groups/tea'),
   localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),

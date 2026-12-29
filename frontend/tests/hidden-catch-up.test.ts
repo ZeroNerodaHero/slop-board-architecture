@@ -11,7 +11,6 @@ Object.assign(globalThis, {
   document: page,
   innerHeight: 800,
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  __BUILD__: 'b1',
   location: new URL('http://local/'),
   localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) },
   addEventListener: heard.addEventListener.bind(heard),

@@ -32,7 +32,7 @@ const window = { addEventListener: (type: string, run: () => void) => heard.addE
 const document = { visibilityState: 'visible', addEventListener: (type: string, run: () => void) => page.addEventListener(type, run) }
 const reports: string[] = []
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: (_: string, body: string) => reports.push(body) > 0 } })
-Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' })
+Object.assign(globalThis, { window, document, localStorage, location: new URL('http://localhost/') })
 
 const says = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const cut = (): Response => {

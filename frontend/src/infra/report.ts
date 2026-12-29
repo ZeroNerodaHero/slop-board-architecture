@@ -1,3 +1,5 @@
+import { BUILD } from './build.ts';
+
 export type ReportKind = 'crash' | 'error' | 'rejection' | 'soft' | 'api';
 
 export type Extra = Record<string, string | number | boolean | null | undefined>;
@@ -96,7 +98,7 @@ export function report(kind: ReportKind, err: unknown, options: ReportOptions = 
         stack: stack ? stack.slice(0, MAX_STACK) : undefined,
         page: location.pathname,
         phase,
-        build: __BUILD__,
+        build: BUILD,
         ua: navigator.userAgent,
         extra: Object.keys(extra).length ? extra : undefined
       })

@@ -115,7 +115,6 @@ Object.assign(page, {
 })
 Object.defineProperty(page, 'images', { get: () => body.all().filter((node) => node.nodeName === 'IMG') })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   document: page,
   location: new URL('http://localhost/board/tech'),

@@ -18,6 +18,7 @@ import {
   userPlaceAtom,
   userTabAtom
 } from '@/infra/atoms/user-modal-atoms';
+import { BUILD } from '@/infra/build';
 import { useIsMobile } from '@/infra/mobile';
 import { Badge } from '@/shared-components/Badge';
 import { Face } from '@/shared-components/Face';
@@ -261,7 +262,7 @@ function Rail({ tab, tabs }: { tab: UserTab; tabs: readonly UserTab[] }) {
       </div>
 
       <p className="mt-auto px-3 py-2 text-[10px] text-textTertiary">
-        <span className="select-all tabular-nums">build {__BUILD__.slice(0, 7)}</span>
+        <span className="select-all tabular-nums">build {BUILD.slice(0, 7)}</span>
       </p>
     </div>
   );

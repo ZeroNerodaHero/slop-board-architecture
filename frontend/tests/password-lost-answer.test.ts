@@ -31,7 +31,7 @@ function saves(body: Sent): Response {
 const window = { addEventListener: () => undefined, location: { href: 'http://localhost/' } };
 const document = { visibilityState: 'visible', addEventListener: () => undefined };
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', sendBeacon: () => true } });
-Object.assign(globalThis, { window, document, location: new URL('http://localhost/'), __BUILD__: 'test' });
+Object.assign(globalThis, { window, document, location: new URL('http://localhost/') });
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   assert.equal(String(input), '/api/password');

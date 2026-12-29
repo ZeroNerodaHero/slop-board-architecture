@@ -103,7 +103,6 @@ Object.assign(globalThis, {
 
 const port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: () => void; start: () => void; close: () => void } = { onmessage: null, postMessage: nothing, start: nothing, close: nothing }
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   SharedWorker: class {
     port = port
     addEventListener = nothing

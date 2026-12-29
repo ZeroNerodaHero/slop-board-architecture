@@ -113,7 +113,6 @@ class Upload {
 
 const target = new EventTarget()
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   XMLHttpRequest: Upload,
   innerHeight: 800,

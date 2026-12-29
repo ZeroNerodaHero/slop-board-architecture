@@ -273,6 +273,11 @@ const partDoors = (): Plugin => ({
   }
 });
 
+const buildMeta = (build: string): Plugin => ({
+  name: 'build-meta',
+  transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'build', content: build }, injectTo: 'head-prepend' }]
+});
+
 const versionFile = (build: string, version: string): Plugin => ({
   name: 'version-file',
   apply: 'build',
@@ -334,13 +339,11 @@ export default defineConfig(({ mode }) => {
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
       bootScript(join(here, 'src', 'boot'), boot),
       partDoors(),
+      buildMeta(build),
       versionFile(build, version),
       shareShellFile(),
       showDocs && techDocs(docsDir)
     ],
-    define: {
-      __BUILD__: JSON.stringify(build)
-    },
     resolve: {
       alias: [
         { find: '@', replacement: fileURLToPath(new URL('./src', import.meta.url)) }

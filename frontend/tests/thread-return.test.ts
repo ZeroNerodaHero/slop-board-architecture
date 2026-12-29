@@ -14,7 +14,7 @@ Object.assign(globalThis, { window: globalThis, document: page, HTMLIFrameElemen
 const { createRoot } = await import('react-dom/client')
 
 const port = { onmessage: null as ((event: { data: unknown }) => void) | null, start() {}, postMessage() {}, close() {} }
-Object.assign(globalThis, { __BUILD__: 'test', addEventListener() {}, removeEventListener() {}, SharedWorker: class { port = port } })
+Object.assign(globalThis, { addEventListener() {}, removeEventListener() {}, SharedWorker: class { port = port } })
 const { startEvents } = await import('../src/infra/events.ts')
 mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
 startEvents()

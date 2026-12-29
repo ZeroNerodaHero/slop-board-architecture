@@ -77,7 +77,7 @@ class Xhr {
 }
 
 const reports: string[] = []
-Object.assign(globalThis, { XMLHttpRequest: Xhr, __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
+Object.assign(globalThis, { XMLHttpRequest: Xhr, location: { origin: 'http://localhost', pathname: '/board/tech' } })
 globalThis.fetch = ((path: string, init?: RequestInit) =>
   new Promise((done, lost) => {
     if (path === '/api/errors') {

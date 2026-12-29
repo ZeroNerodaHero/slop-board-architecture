@@ -21,7 +21,7 @@ const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
 const kept = new Map<string, string>()
 const localStorage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) }
 const win = new EventTarget()
-Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerHeight: 800, __BUILD__: 'b1', location: new URL('http://local/') })
+Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerHeight: 800, location: new URL('http://local/') })
 Object.assign(globalThis, { addEventListener: win.addEventListener.bind(win), removeEventListener: win.removeEventListener.bind(win) })
 AbortSignal.timeout = (ms: number) => {
   const cut = new AbortController()

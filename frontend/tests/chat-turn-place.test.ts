@@ -177,7 +177,6 @@ page.createElement = (name: string) => new FakeElement(name)
 page.createElementNS = (_: string, name: string) => new FakeElement(name)
 page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   row: 20,
   short: 0,
   jumps: 0,

@@ -59,7 +59,6 @@ function browser() {
   const target = new EventTarget()
   const location = Object.assign(new URL('http://localhost/'), { reload: () => void (reloads += 1) })
   const globals: Record<string, unknown> = {
-    __BUILD__: 'test',
     innerHeight: 800,
     WebSocket: Socket,
     sessionStorage: tab,

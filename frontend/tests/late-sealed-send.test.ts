@@ -78,7 +78,6 @@ const port = {
   }
 }
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
   innerHeight: 800,

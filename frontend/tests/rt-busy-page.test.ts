@@ -28,7 +28,6 @@ const ports: Port[] = [];
 Object.assign(globalThis, {
   window: globalThis,
   document: Object.assign(new EventTarget(), { visibilityState: 'visible' }),
-  __BUILD__: 'b1',
   location: new URL('http://local/board'),
   addEventListener: (type: string, fn: (e: object) => void) => heardByWindow.set(type, fn),
   removeEventListener: nothing,

@@ -114,7 +114,6 @@ Object.assign(globalThis, {
   document: page,
   localStorage,
   location: new URL('http://localhost/'),
-  __BUILD__: 'test',
   addEventListener: heard.addEventListener.bind(heard),
   removeEventListener: heard.removeEventListener.bind(heard),
   SharedWorker: class {

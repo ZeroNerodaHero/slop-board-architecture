@@ -12,7 +12,7 @@ const win = Object.assign(new EventTarget(), {
   location: new URL('http://localhost/'),
   matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })
 })
-Object.assign(globalThis, { __BUILD__: 'test', window: win, location: new URL('http://localhost/'), document: page })
+Object.assign(globalThis, { window: win, location: new URL('http://localhost/'), document: page })
 
 type Fails = 'cut' | { status: number; body?: object }
 let asks: { name: string; at: number }[] = []

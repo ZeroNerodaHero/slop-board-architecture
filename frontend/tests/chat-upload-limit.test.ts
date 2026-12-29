@@ -76,7 +76,7 @@ class Xhr {
   }
 }
 
-Object.assign(globalThis, { XMLHttpRequest: Xhr, __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/' } })
+Object.assign(globalThis, { XMLHttpRequest: Xhr, location: { origin: 'http://localhost', pathname: '/' } })
 globalThis.fetch = ((path: string, { body }: { body: Blob }) =>
   new Promise((done) => {
     if (path === '/api/errors') return done(Response.json(null))

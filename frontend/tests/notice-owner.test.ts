@@ -12,7 +12,6 @@ Object.assign(globalThis, {
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add() {}, remove() {}, toggle() {} }, style: { setProperty() {} }, dataset: {} } }),
   localStorage: { getItem: (key: string) => marks.get(key) ?? null, setItem: (key: string, value: string) => void marks.set(key, value), removeItem: (key: string) => void marks.delete(key) },
   matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-  __BUILD__: 'b1',
   location: new URL('http://local/'),
   addEventListener() {},
   removeEventListener() {}

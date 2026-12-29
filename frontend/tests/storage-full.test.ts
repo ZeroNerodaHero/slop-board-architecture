@@ -38,7 +38,6 @@ const window = Object.assign(heard, { Storage, location: new URL('http://localho
 Object.defineProperty(window, 'localStorage', reach)
 Object.defineProperty(globalThis, 'localStorage', reach)
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window,
   location: window.location,
   document: Object.assign(new EventTarget(), {

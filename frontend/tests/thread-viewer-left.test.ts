@@ -91,7 +91,6 @@ page.createElement = nodeOf
 page.createElementNS = (_: string, name: string) => nodeOf(name)
 page.createTextNode = () => ({ nodeType: 3, ownerDocument: page, children: [] })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: globalThis,
   innerWidth: 1280,
   innerHeight: 800,

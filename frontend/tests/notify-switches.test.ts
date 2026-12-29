@@ -14,7 +14,7 @@ const heard = new EventTarget()
 const window = { addEventListener: (type: string, run: () => void) => heard.addEventListener(type, run), location: { href: 'http://localhost/' } }
 const document = { visibilityState: 'visible', addEventListener: () => undefined }
 const localStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
-Object.assign(globalThis, { window, document, localStorage, __BUILD__: 'test' })
+Object.assign(globalThis, { window, document, localStorage })
 
 let cookie = 'ann'
 let holding = false

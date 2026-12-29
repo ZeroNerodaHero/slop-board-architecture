@@ -88,7 +88,6 @@ class Socket {
 
 const target = new EventTarget()
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   innerHeight: 800,
   WebSocket: Socket,
   window: Object.assign(target, { innerHeight: 800, location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),

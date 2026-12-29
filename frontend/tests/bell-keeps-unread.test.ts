@@ -6,7 +6,7 @@ mock.timers.enable({ apis: ['setTimeout'] })
 
 const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
 const localStorage = { getItem: () => null, setItem: () => undefined, removeItem: () => undefined }
-Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerHeight: 800, __BUILD__: 'b1', location: new URL('http://local/groups/club') })
+Object.assign(globalThis, { window: globalThis, document: page, localStorage, innerHeight: 800, location: new URL('http://local/groups/club') })
 Object.assign(globalThis, { addEventListener: () => undefined, removeEventListener: () => undefined })
 
 const port = {

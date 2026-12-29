@@ -40,7 +40,7 @@ the backend's udp 7883 the same way they would from its own pages.
 - stage 1: build the react pages with node. no node needed on the machine. (at `FROM node:24-alpine AS build`)
 - the build's own checks (no-box-shadow.sh, no-native-select.sh) (at `COPY scripts ./scripts`)
 - served as they are, under their own names: the about tab's sample media (docs/about.md) (at `COPY public ./public`)
-- the commit, from deploy.sh. vite bakes it in as __BUILD__; every error report carries it. (at `ARG BUILD=dev`)
+- the commit, from deploy.sh. vite writes it into `index.html` as `<meta name="build">` and into `version.json`, never into a file in `assets/`: a name there is a hash of the content, so an id in the code would give most files a new name at every release and make returning visitors load them again. the page reads it through `src/infra/build.ts`, the shared worker from its own name `rt-<build>`; every error report carries it. `tests/release-files.test.ts` builds the same code under two ids and compares the files. (at `ARG BUILD=dev`)
 - stage 2: a tiny image whose only job is to copy the built pages into the volume caddy serves from. it runs once per deploy. caddy itself never restarts, so open websockets stay up while the pages change under them. (at `FROM alpine:3.20`)
 
 ## `frontend/publish-pages.sh`

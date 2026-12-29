@@ -60,7 +60,6 @@ class Socket {
 
 const kept = new Map<string, string>()
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   sealedMedia,
   sealed: async (name: string, text: string, reply: number | null, parts: Sealed['parts']) => {

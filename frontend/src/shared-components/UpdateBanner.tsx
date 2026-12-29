@@ -1,6 +1,7 @@
 import { RiCloseLine } from '@remixicon/react';
 import { Suspense, useEffect, useState } from 'react';
 
+import { BUILD } from '@/infra/build';
 import { FIRST_STEP, type InstallStep, type NativeUpdate, stepText, watchUpdates } from '@/infra/update-check';
 import { Button } from '@/shared-components/Button';
 import { lazyPart } from '@/shared-components/lazy-part';
@@ -37,7 +38,7 @@ export function UpdateBanner() {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [install, setInstall] = useState<Install>({ at: 'idle' });
 
-  useEffect(() => watchUpdates(__BUILD__, setBuild, setNative), []);
+  useEffect(() => watchUpdates(BUILD, setBuild, setNative), []);
   useEffect(() => {
     if (native) loadUpdateDialog().catch(() => undefined);
   }, [native]);

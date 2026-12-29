@@ -119,7 +119,7 @@ const release = async (list: typeof reads) => {
 
 let tabs = 0;
 async function visit() {
-  Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
+  Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), localStorage, location: new URL('http://localhost/') });
   const tag = `held${tabs++}`;
   const src = (file: string) => import(new URL(`../src/infra/${file}?tab=${tag}`, import.meta.url).href);
   const desks = (await src('about-desk.ts')) as Desks;

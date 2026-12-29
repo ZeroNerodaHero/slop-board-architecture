@@ -81,7 +81,6 @@ const page: Record<string, unknown> = Object.assign(new EventTarget(), {
   documentElement: { classList: { add: nothing, remove: nothing, toggle: nothing }, style: { setProperty: nothing }, dataset: {} }
 })
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/'), HTMLIFrameElement: class {}, setInterval: () => 0, clearInterval: nothing, matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }) }),
   location: new URL('http://localhost/'),
   document: page

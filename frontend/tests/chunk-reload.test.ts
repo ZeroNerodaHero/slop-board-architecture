@@ -124,7 +124,6 @@ function browser({ onLine = true, answer = () => new Response(null, { status: 40
   const asked: string[] = [];
   const seen = { reloads: 0, asked, store };
   const globals: Record<string, unknown> = {
-    __BUILD__: 'b1',
     navigator: { onLine, sendBeacon: () => true },
     sessionStorage: store,
     location: { origin: 'http://site.test', reload: () => void (seen.reloads += 1) },

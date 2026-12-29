@@ -41,7 +41,6 @@ class Socket {
 }
 
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   WebSocket: Socket,
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/') }),
   location: new URL('http://localhost/'),

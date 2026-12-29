@@ -166,7 +166,7 @@ let uploadStatuses: number[] = []
 let names: { began: string[]; cut: string[]; held: Map<string, Promise<void>> } | null = null
 let meAnswer: Promise<string> | null = null
 const reports: string[] = []
-Object.assign(globalThis, { __BUILD__: 'test', location: { origin: 'http://localhost', pathname: '/board/tech' } })
+Object.assign(globalThis, { location: { origin: 'http://localhost', pathname: '/board/tech' } })
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })

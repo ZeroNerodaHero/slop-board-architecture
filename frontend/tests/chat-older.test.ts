@@ -5,7 +5,6 @@ await import('./alias.ts')
 
 const target = new EventTarget()
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: Object.assign(target, { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
   location: new URL('http://localhost/'),
   document: Object.assign(new EventTarget(), { visibilityState: 'visible', documentElement: { classList: { add: () => undefined, remove: () => undefined, toggle: () => undefined }, style: { setProperty: () => undefined }, dataset: {} } })

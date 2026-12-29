@@ -33,7 +33,7 @@ const localStorage = {
   setItem: (key: string, value: string) => void disk.set(key, value),
   removeItem: (key: string) => void disk.delete(key)
 };
-Object.assign(globalThis, { window: Object.assign(new EventTarget(), { innerWidth: 1280 }), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), localStorage, sessionStorage: localStorage, location: new URL('http://localhost/'), __BUILD__: 'test' });
+Object.assign(globalThis, { window: Object.assign(new EventTarget(), { innerWidth: 1280 }), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }), localStorage, sessionStorage: localStorage, location: new URL('http://localhost/') });
 
 const listeners = new Set<string>();
 let listenerIds = 0;

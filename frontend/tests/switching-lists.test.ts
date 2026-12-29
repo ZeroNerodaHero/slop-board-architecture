@@ -21,7 +21,6 @@ await import('./alias.ts')
 
 const nothing = () => undefined
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   CSS: { supports: (name: string) => name === '-webkit-nbsp-mode' },
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }) }),
   location: new URL('http://localhost/'),

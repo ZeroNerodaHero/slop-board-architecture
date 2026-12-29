@@ -8,7 +8,6 @@ const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
 Object.assign(globalThis, {
   window: globalThis,
   document: page,
-  __BUILD__: 'test',
   location: new URL('http://localhost/'),
   localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
   addEventListener: heard.addEventListener.bind(heard),

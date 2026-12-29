@@ -98,7 +98,6 @@ const { WATCHDOG_MS } = await import('../src/infra/rt/wire.ts')
 const realTimeout = globalThis.setTimeout
 globalThis.setTimeout = ((run: () => void, ms?: number) => realTimeout(ms === WATCHDOG_MS ? () => undefined : run, ms)) as typeof setTimeout
 Object.assign(globalThis, {
-  __BUILD__: 'test',
   window: Object.assign(new EventTarget(), { location: new URL('http://localhost/'), matchMedia: () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) }),
   location: new URL('http://localhost/'),
   document: Object.assign(new EventTarget(), {
