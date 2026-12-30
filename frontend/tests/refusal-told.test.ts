@@ -15,9 +15,13 @@ const styled = globalThis.getComputedStyle
 afterEach(() => {
   globalThis.getComputedStyle = styled
 })
+const inFront = (front: { contains: () => boolean } | null) => {
+  globalThis.document = { elementFromPoint: () => ({ closest: () => front }) } as unknown as Document
+}
 const lineAt = (top: number) => {
+  inFront(null)
   globalThis.getComputedStyle = (() => ({ paddingTop: '12px', lineHeight: '20px', fontSize: '14px' })) as unknown as typeof getComputedStyle
-  return { getBoundingClientRect: () => ({ top }), parentElement: { getBoundingClientRect: () => ({ top: 100, bottom: 600 }) } } as unknown as HTMLElement
+  return { getBoundingClientRect: () => ({ top, left: 300 }), parentElement: { getBoundingClientRect: () => ({ top: 100, bottom: 600 }) } } as unknown as HTMLElement
 }
 
 test('words are readable only when the pane shows them whole', () => {
@@ -34,6 +38,14 @@ test('the line is judged by its letters, not by the room over them', () => {
   assert.equal(lineInSight(lineAt(85)), true)
   assert.equal(lineInSight(lineAt(83)), false)
   assert.equal(lineInSight(null), false)
+})
+
+test('a line under another window is out of sight, one in the front window is not', () => {
+  const line = lineAt(140)
+  inFront({ contains: () => false })
+  assert.equal(lineInSight(line), false)
+  inFront({ contains: () => true })
+  assert.equal(lineInSight(line), true)
 })
 
 test('a refusal in sight has no notice, and the line speaks', () => {

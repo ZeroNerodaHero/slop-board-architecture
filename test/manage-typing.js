@@ -1030,6 +1030,32 @@ const ONCE = {
     }
   }
 };
+const QUESTION = '#manage-channel-delete-music';
+const QUESTION_WORDS = 'delete #music?: the channel goes.';
+const asksToDelete = async (it) => {
+  await it.press('#manage-tab-channels');
+  await it.press('#channel-open-music');
+  await it.press('#channel-delete');
+  await it.page.locator(`${QUESTION}-yes`).waitFor();
+};
+const BEHIND = [true, false].flatMap((phone) => ['yes', 'no'].map((says) => [`refused behind a question, then ${says}: told in front of it, once`, phone, async (it) => {
+  if (!phone) await listens(it);
+  await it.into('about', ABOUT);
+  it.at.ends = ['refused'];
+  await it.type(ABOUT, 'two');
+  await it.keys('Enter');
+  await it.out(1);
+  await asksToDelete(it);
+  await it.answer();
+  const line = phone ? '' : NAMED;
+  await sees(it, line, [QUESTION_WORDS, NAMED], 'the line and the windows in front');
+  if (!phone) same((await toldSince(it)).filter((words) => words.startsWith('about')), ['about not saved not allowed'], 'what a screen reader is told');
+  await it.press(phone ? '#group-manage-error-ok' : '#group-manage-notice-ok');
+  await sees(it, line, [QUESTION_WORDS], 'after ok');
+  same(await it.page.evaluate(() => document.activeElement.closest('dialog')?.id), QUESTION.slice(1), 'the window with the focus after ok');
+  await it.press(`${QUESTION}-${says}`);
+  await sees(it, says === 'no' ? line : phone ? '' : 'http 404', says === 'no' ? [] : phone ? ['not deleted: http 404'] : [], `after ${says}`);
+}]));
 const MEMBERS = ['fo3', 'pal1', 'pal2', 'pal3', 'pal4', 'pal5', 'pal6', 'pal7', 'pal8'].map((name) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: name === 'pal2' ? [{ id: 'r1', name: 'helpers', color: '#f85149' }] : [], timeout: name === 'pal1' ? 4000000000 : null }));
 const PRESSES = {
   'a kick': ['not kicked', 'members', ['[aria-label="kick fo3"]']],
@@ -2142,6 +2168,7 @@ for (const hand of ['the button', 'enter'])
 const WIDE = [
   ...KEYS_ROWS,
   ...AGAIN_ROWS,
+  ...BEHIND.map(([name, phone, run]) => [name, {}, run, phone]),
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
   ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone])),
