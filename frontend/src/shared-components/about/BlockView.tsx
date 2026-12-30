@@ -41,6 +41,7 @@ import { plainWeight, tooDear } from './drawing-cost.ts';
 import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
+import { markLines } from './link-lines';
 import { RichText } from './RichText';
 import { useRoom } from './room';
 
@@ -87,7 +88,8 @@ const HEADER =
   "flex min-h-14 flex-col overflow-hidden bg-cover bg-center px-3 pb-2.5 before:h-2.5 before:content-[''] [[data-fitting]_&]:shrink-0 [[data-fitting]_&]:overflow-visible [[data-fitting]_&]:before:h-0";
 const HEADING_WORDS = cn(BREAKS, '[@container(max-width:5.25rem)]:truncate');
 const ONE_COLUMN =
-  'flex-col gap-0.5 rounded-[min(var(--r-control),12px)] px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
+  'flex-col gap-0.5 rounded-card px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:data-[lines]:rounded-card [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
+const LINK_LINES = 'data-[lines]:rounded-card';
 const WIDER = '-mx-1.5 [[data-stack]_&]:mx-0';
 const NEVER_SMALLER = 99;
 const sideRoom = (px: number) => ({ '--side': `${px}px` }) as CSSProperties;
@@ -489,13 +491,31 @@ function tintedButton(b: AboutBlock, solid: boolean): CSSProperties | undefined 
   return solid ? { backgroundColor: b.tint, borderColor: b.tint, color: inkOn(b.tint) } : { borderColor: b.tint, color: b.tint };
 }
 
+function LinkWords({ className, children }: { className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const mark = () => markLines(el);
+    mark();
+    const sized = new ResizeObserver(mark);
+    sized.observe(el);
+    return () => sized.disconnect();
+  }, []);
+  return (
+    <span ref={ref} data-link-words="" className={className}>
+      {children}
+    </span>
+  );
+}
+
 function LinkOut({ b }: { b: AboutBlock }) {
   if (!b.href) return null;
   return (
     <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
-      <ExternalLink data-link href={b.href} from={FROM} className={buttonClassName('secondary', cn('gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
+      <ExternalLink data-link href={b.href} from={FROM} className={buttonClassName('secondary', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
         <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-        {shortLink(b.href)}
+        <LinkWords>{shortLink(b.href)}</LinkWords>
       </ExternalLink>
     </div>
   );
@@ -537,13 +557,13 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
         {label && (
           <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
             {b.link && !edit ? (
-              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
+              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
                 <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-                {label}
+                <LinkWords>{label}</LinkWords>
               </ExternalLink>
             ) : (
-              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
-                {label}
+              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
+                <LinkWords>{label}</LinkWords>
               </span>
             )}
           </div>
@@ -614,12 +634,13 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
 }
 
 const LINK_ROWS = 'grid min-h-0 flex-1 auto-rows-[minmax(min-content,min(34px,100%))] grid-cols-1 content-start gap-2';
-const LINK_BUTTON = 'min-h-[26px] w-full gap-1.5 py-0 text-xs';
+const LINK_BUTTON = cn(LINK_LINES, 'min-h-[26px] w-full gap-1.5 py-0 text-xs');
 const LINK_WORDS = cn('min-w-0 max-w-full text-center', BREAKS);
 
 function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = (b.items ?? []).filter((i) => i.label || i.href);
   if (items.length === 0) return null;
+  const words = cn(LINK_WORDS, b.w === 1 ? '[[data-stack]_[data-lines]_&]:my-1' : '[[data-lines]_&]:my-1');
   return (
     <Shell b={b} name={name} className={cn(b.w === 1 && '[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full')}>
       <div className={cn(LINK_ROWS, b.w === 1 && b.fill !== 'none' && WIDER)}>
@@ -629,11 +650,11 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
           return item.href && !edit ? (
             <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
               <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-              <span className={LINK_WORDS}>{signPieces(item.label || shortLink(item.href))}</span>
+              <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
-              <span className={LINK_WORDS}>{signPieces(item.label || shortLink(item.href))}</span>
+              <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
             </span>
           );
         })}
@@ -973,14 +994,17 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
 function Quote({ b, name }: { b: AboutBlock; name: string }) {
   const html = htmlOf(b);
   if (!html) return null;
-  const indent = b.w === 1 ? '[[data-stack]_&]:pl-3' : 'pl-3';
+  const narrow = b.w === 1;
+  const bare = b.fill === 'none';
+  const gap = narrow ? cn('pl-2 [[data-stack]_&]:pl-3', !bare && '-ml-2 [[data-stack]_&]:ml-0') : 'pl-3';
+  const under = narrow ? cn('[[data-stack]_&]:pl-3', bare && 'pl-2') : 'pl-3';
   return (
     <Shell b={b} name={name}>
-      <figure className="flex flex-col gap-1.5">
-        <blockquote className={cn('border-l-2 border-primaryBlue', indent)} style={sideRoom(NEVER_SMALLER)}>
+      <figure className={cn('flex flex-col gap-1.5', narrow && (bare ? '[font-variant-ligatures:none] [[data-stack]_&]:[font-variant-ligatures:normal]' : 'ml-[max(-0.25rem,min(0px,calc((100%-2px)*99)))] [[data-stack]_&]:ml-0'))}>
+        <blockquote className={cn('border-l-2 border-primaryBlue', gap)} style={sideRoom(NEVER_SMALLER)}>
           <HtmlView html={html} className="text-base italic text-textPrimary" />
         </blockquote>
-        {b.sub && <figcaption className={cn('text-xs text-textTertiary', indent, BREAKS)}>— {signPieces(b.sub)}</figcaption>}
+        {b.sub && <figcaption className={cn('text-xs text-textTertiary', under, BREAKS)}>— {signPieces(b.sub)}</figcaption>}
       </figure>
     </Shell>
   );
