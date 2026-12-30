@@ -294,6 +294,7 @@ export function AboutEditor({
   };
   useEffect(() => () => press.current?.end(false), []);
   const stray = useRef(Number.NEGATIVE_INFINITY);
+  const stripDown = useRef({ x: 0, y: 0 });
   const dragged = useRef(Number.NEGATIVE_INFINITY);
   const [modal, setModal] = useState<string | null>(null);
   const modalCell = useCallback(() => (modal ? (gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(modal)}"]`) ?? null) : null), [modal]);
@@ -2035,6 +2036,18 @@ export function AboutEditor({
   );
   const stripId = wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long';
   const openReason = () => (unpublished ? setShut('') : setRead(''));
+  const pressStrip = (e: MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0 && !tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
+    const { x, y } = stripDown.current;
+    if (e.detail !== 0 && y > e.currentTarget.getBoundingClientRect().bottom + 2) {
+      if (freeAt(x, y)) {
+        tapAt(x, y);
+        return;
+      }
+      if (document.elementFromPoint(x, y)?.closest('[id^="about-resize-"]')) return;
+    }
+    openReason();
+  };
   const phoneNote = (
     <div className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
       {!stripSays && (
@@ -2047,9 +2060,10 @@ export function AboutEditor({
           id={stripId}
           type="button"
           aria-label={stripSays}
-          onClick={(e) => {
-            if (e.detail === 0 || tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) openReason();
+          onPointerDown={(e) => {
+            stripDown.current = { x: e.clientX, y: e.clientY };
           }}
+          onClick={pressStrip}
           className={cn(STRIP, STRIP_OPENS)}
         >
           {stripSays}

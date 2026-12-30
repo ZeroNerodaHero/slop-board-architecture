@@ -274,6 +274,7 @@ const aroundStrip = (page, step = 2) =>
     }
     return { area, tall: area.bottom - area.y, ...seen };
   }, step);
+const inner = (spots) => spots.filter(([x, y]) => [[-8, 0], [8, 0], [0, -8], [0, 8]].every(([dx, dy]) => spots.some((other) => Math.abs(other[0] - x - dx) < 0.1 && Math.abs(other[1] - y - dy) < 0.1)));
 const outer = (spots) => [(p) => p[1], (p) => -p[1], (p) => p[0], (p) => -p[0]].map((by) => spots.reduce((a, b) => (by(b) < by(a) ? b : a)));
 const refusedBehindBlock = async ({ page, press, context }) => {
   let go;
@@ -317,20 +318,20 @@ const CASES = {
       same([strip.box, await stripPlaces(page), strip.ends < at.view.width], [plain.box, before, true], 'the words, the places and the end of the sign');
       const around = await aroundStrip(page);
       same([around.tall >= 44, around.bar.length, around.handle.length > 0, around.own.length > around.handle.length], [true, 0, true, true], 'the area, its bar buttons, its handles');
-      for (const [x, y] of outer(around.own)) {
+      for (const [x, y] of outer(inner(around.own))) {
         await page.touchscreen.tap(x, y);
         await page.locator('#about-status-notice-ok').waitFor();
         same([await page.locator('#about-status-notice-message').innerText(), await page.locator('#about-block-modal').count()], [GONE, 0], `a tap at ${x} ${y}`);
         await okSheet(page);
       }
       const [x, y] = around.handle[Math.floor(around.handle.length / 2)];
-      const width = () => page.locator(`[data-block="${WORDS.id}"]`).evaluate((el) => el.getBoundingClientRect().width);
-      const wide = await width();
+      const size = () => page.locator(`[data-block="${WORDS.id}"]`).evaluate((el) => el.getBoundingClientRect().width + el.getBoundingClientRect().height);
+      const large = await size();
       await page.mouse.move(x, y);
       await page.mouse.down();
-      await page.mouse.move(x - 60, y, { steps: 6 });
+      await page.mouse.move(x - 60, y + 40, { steps: 6 });
       await page.mouse.up();
-      same([(await width()) < wide - 20, await page.locator('#about-status-notice').count()], [true, 0], 'a drag of a handle in the area');
+      same([(await size()) < large - 15, await page.locator('#about-status-notice').count()], [true, 0], 'a drag of a handle in the area');
       await wait(600);
       const { handle } = await aroundStrip(page);
       const [handleX, handleY] = handle.length ? outer(handle)[0] : [x, y];
@@ -386,7 +387,7 @@ const CASES = {
       const now = await stripPlaces(page);
       same(now.slice(0, -1), before.slice(0, -1), 'places');
       const { own } = await aroundStrip(page);
-      await page.touchscreen.tap(...outer(own)[1]);
+      await page.touchscreen.tap(...outer(inner(own))[1]);
       await page.locator('#about-status-notice-ok').waitFor();
       same(await page.locator('#about-status-notice-message').innerText(), BAD_LINK, 'the reason after a tap');
     }
