@@ -467,9 +467,9 @@ mod tests {
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        let held: Vec<String> = sqlx::query_scalar("SELECT l.locktype || ' ' || l.mode FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.pid <> pg_backend_pid()").fetch_all(&eye).await.unwrap();
+        let held: Vec<String> = sqlx::query_scalar("SELECT l.locktype || ' ' || l.mode FROM pg_locks l JOIN pg_database d ON d.oid = l.database JOIN pg_stat_activity a ON a.pid = l.pid WHERE d.datname = current_database() AND a.backend_type = 'client backend' AND l.pid <> pg_backend_pid()").fetch_all(&eye).await.unwrap();
         assert_eq!(held, ["relation RowExclusiveLock"], "only the writer holds something");
-        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL").fetch_one(&eye).await.unwrap();
+        let open: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid() AND xact_start IS NOT NULL").fetch_one(&eye).await.unwrap();
         assert_eq!(open, 1, "only the writer has a transaction open");
         assert!(!trying.is_finished());
         writer.rollback().await.unwrap();
