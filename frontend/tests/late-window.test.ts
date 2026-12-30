@@ -21,6 +21,7 @@ await setStage(
     [/useSaveShortcut\.ts$/, 'export const useSaveShortcut = (options) => { if (options.enabled !== false) globalThis.keys.save = options; return null }'],
     [/NoticeDialog\.tsx$/, "export const TextNotice = ({ id, text, what, lead, group, onClose }) => { shows(text ? `${id}: ${text}` : ''); if (text) { globalThis.whats.push(what); globalThis.told = { group, lead, close: onClose } } return null }"],
     [/ConfirmDialog\.tsx$/, 'import { useLayoutEffect } from "react"; export const ConfirmDialog = ({ id, onYes, onNo, stayOpen, error }) => { shows(error ? `${id}: ${error}` : ""); globalThis.yes[id] = onYes; globalThis.no[id] = onNo; useLayoutEffect(() => () => { if (stayOpen) onNo() }, []); return null }'],
+    [/MenuButton\.tsx$/, 'export const MenuButton = ({ id, items }) => { globalThis.menus[id] = items; return null }'],
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
@@ -62,6 +63,7 @@ let nodes: Node[] = []
 let scrolled = false
 const yes: Record<string, () => void> = {}
 const no: Record<string, () => void> = {}
+const menus: Record<string, { key: string; onPick: () => void }[]> = {}
 const picks: Record<string, (file: File) => void> = {}
 const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
@@ -85,7 +87,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, keys, whats, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, menus, keys, whats, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -253,6 +255,7 @@ stage.answer = (path) => {
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
+  if (/\/members\/\w+$/.test(path)) return says(200, (room.roster as { name: string }[]).find((one) => path.endsWith(`/${one.name}`)) ?? {})
   if (/\/members\/\w+\/messages$/.test(path)) return says(200, { lines: [], next: null })
   return says(200, path.endsWith('/join-requests') ? [] : {})
 }
@@ -2603,6 +2606,62 @@ for (const [kind, ask, words, lead] of FROM_CHAT) {
     }
   })
 }
+
+const oneFailed = () => (store.get(waitingAtom) as { unsaved?: { undone?: unknown[] } }[]).map((one) => one.unsaved?.undone)
+
+for (const [kind, ask, inSettings, words] of [
+  ['kick', /^POST .*\/kick$/, () => pressWith('aria-label', 'kick pal1'), 'not kicked: no answer'],
+  ['ban', /^POST .*\/ban$/, () => pressWith('aria-label', 'ban pal1'), 'not banned: no answer']
+] as const)
+  for (const last of ['settings', 'chat'])
+    test(`${kind} pressed in the chat and in settings, settings open at the end: told once, where ${last} pressed last`, async () => {
+      Object.assign(room, { roster: [{ name: 'pal1', owner: false, avatar: null, joined: 1, roles: [], timeout: null }] })
+      const fromChat = async () => {
+        flushSync(() => askMod({ kind, name: 'pal1' }))
+        await settle()
+        say(`mod-${kind}`)
+        await settle()
+      }
+      const inMembers = async () => {
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-members')
+      }
+      await arrive('/groups/slop')
+      slow = ask
+      if (last === 'settings') await fromChat()
+      await inMembers()
+      await inSettings()
+      if (last === 'chat') {
+        await shut()
+        await fromChat()
+        await inMembers()
+      }
+      assert.equal(sentTo(ask), 1)
+      await givesUp(ask)
+      const inside = String(inManage())
+      if (last === 'settings') assert.deepEqual([inside, stage.shown, oneFailed()], [words, [], []])
+      else assert.deepEqual([inside.includes('no answer'), stage.shown, oneFailed()], [false, [`group-action-error: ${words}`], [[{ doing: words.split(/[ :]/)[1], what: 'pal1' }]]])
+    })
+
+test('a role given again in the window of a person outlasts the press before it', async () => {
+  const pal = { name: 'pal1', owner: false, avatar: null, joined: 1, roles: [{ id: 'red', name: 'red', color: '#5865f2' }], timeout: null }
+  Object.assign(room, { roster: [pal], holders: { red: ['pal1'] } })
+  await arrive('/groups/slop')
+  flushSync(() => openMemberInfo('pal1'))
+  await settle()
+  slow = /\/roles\/red\/members/
+  await pressWith('aria-label', 'take red from pal1')
+  const chip = () => propsWith('aria-label', 'take red from pal1').disabled
+  await pass(5_000)
+  flushSync(() => menus['member-info-add-role']!.find(({ key }) => key === 'red')!.onPick())
+  await settle()
+  assert.deepEqual([sentTo(slow), chip()], [2, true])
+  await pass(16_000)
+  assert.deepEqual([chip(), stage.shown], [true, []])
+  await pass(5_000)
+  assert.deepEqual([chip(), stage.shown], [false, []])
+})
 
 test('a kick from the chat and one from settings are one press', async () => {
   Object.assign(room, { roster: [{ name: 'pal1', owner: false, avatar: null, joined: 1, roles: [], timeout: null }] })

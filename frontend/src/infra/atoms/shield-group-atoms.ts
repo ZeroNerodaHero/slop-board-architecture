@@ -8,7 +8,7 @@ import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, sh
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
-import { press } from '@/infra/press';
+import { Overtaken, press } from '@/infra/press';
 import { tellEnd } from '@/infra/refusal-told';
 import { groupApi, type SealedLine } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
@@ -359,5 +359,8 @@ export function makePrivate(group: string, keepers: string[]): Promise<string | 
 export function approveJoin(group: string, name: string, kid: string | null): Promise<string | null> {
   return groupCrypto()
     .then((m) => m.approve(group, name, kid))
-    .catch((err: unknown) => messageOf(err));
+    .catch((err: unknown) => {
+      if (err instanceof Overtaken) throw err;
+      return messageOf(err);
+    });
 }

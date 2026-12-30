@@ -60,16 +60,25 @@ for (const [what, end, held, told, reads] of [
     assert.deepEqual([await told1, it.ends.length, it.looks()], [told, 1, reads])
   })
 
-test('the same press again while the first is out is one request with one end', async () => {
+test('the same press again while the first is out is one request, told to the last one who asked', async () => {
   const it = row()
   const both = [it.go('on', () => null), it.go('on', () => null)]
   assert.equal(it.ends.length, 1)
   it.ends[0]!(late())
-  assert.deepEqual([await Promise.all(both), it.looks()], [['not kicked: no answer', 'not kicked: no answer'], 1])
+  assert.deepEqual([await Promise.all(both), it.looks()], [['overtaken', 'not kicked: no answer'], 1])
   const again = it.go('on', () => null)
   assert.equal(it.ends.length, 2)
   it.ends[1]!()
   assert.equal(await again, 'answered')
+})
+
+test('three presses of the same are done together, and a refusal is told to the last', async () => {
+  for (const [end, told] of [[undefined, ['answered', 'answered', 'answered']], [new ApiError('not allowed', 403), ['overtaken', 'overtaken', 'not allowed']]] as const) {
+    const it = row()
+    const all = [1, 2, 3].map(() => it.go('on', () => null))
+    it.ends[0]!(end)
+    assert.deepEqual([await Promise.all(all), it.ends.length], [told, 1])
+  }
 })
 
 for (const [what, end] of [['stored', undefined], ['refused', new ApiError('not allowed', 403)]] as const)

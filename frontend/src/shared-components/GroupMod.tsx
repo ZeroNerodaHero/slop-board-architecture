@@ -282,6 +282,7 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [seenHeld, setSeenHeld] = useState('');
   const end = useRef<HTMLLIElement | null>(null);
   const here = useWindowUp();
+  const turns = useRef<Record<string, number>>({});
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -350,6 +351,8 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   }
   const toggle = async (id: string, on: boolean) => {
     const same = sameAccount();
+    const turn = (turns.current[id] ?? 0) + 1;
+    turns.current[id] = turn;
     setRoleError('');
     setInflight((was) => [...was, id]);
     setPending((was) => ({ ...was, [id]: on }));
@@ -362,15 +365,16 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
         return { ...m, roles };
       });
     } catch (err) {
-      setPending((was) => {
-        const { [id]: _, ...rest } = was;
-        return rest;
-      });
+      if (turns.current[id] === turn)
+        setPending((was) => {
+          const { [id]: _, ...rest } = was;
+          return rest;
+        });
       if (!same() || err instanceof Overtaken) return;
       if (here.current) setRoleError(messageOf(err));
       else tellAfterLeaving(server, undone('saved', `roles of ${name}`, err));
     } finally {
-      setInflight((was) => was.filter((x) => x !== id));
+      setInflight((was) => was.filter((_, i) => i !== was.indexOf(id)));
     }
   };
 
