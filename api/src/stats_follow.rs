@@ -29,7 +29,7 @@ const BAD_SETTINGS: [(i32, &str); 3] = [
 ];
 const AGENT_FILE: &str = "api/src/agent.rs";
 const COMPOSE_FILES: [&str; 2] = ["monitor/docker-compose.yml", "monitor/beside-app.yml"];
-const MONITOR_FILES: [&str; 27] = [
+const MONITOR_FILES: [&str; 28] = [
     "api/src/live_follow.rs",
     "api/src/runner_follow.rs",
     "api/src/slot_ctl.rs",
@@ -45,6 +45,7 @@ const MONITOR_FILES: [&str; 27] = [
     "api/src/fleet.rs",
     "api/src/machine.rs",
     "api/src/net_hash.rs",
+    "api/src/outside.rs",
     "api/src/ratelimit.rs",
     "api/src/release.rs",
     "api/src/sensors.rs",

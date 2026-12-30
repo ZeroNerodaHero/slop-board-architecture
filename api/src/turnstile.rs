@@ -7,6 +7,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::outside::Check;
 use crate::{ApiError, AppState};
 
 const SITEVERIFY_URL: &str = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -14,6 +15,8 @@ const MAX_TOKEN_CHARS: usize = 2048;
 const SITEVERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 const MISSING: &str = "human check missing. try again";
 const FAILED: &str = "human check failed. try again";
+const OUR_FAULTS: [&str; 3] = ["missing-input-secret", "invalid-input-secret", "internal-error"];
+const BAD_REQUEST: &str = "bad-request";
 const UNREACHABLE: &str = "human check unavailable. try again soon";
 
 #[derive(Clone, Default)]
@@ -25,6 +28,7 @@ pub(crate) struct Config {
 struct Keys {
     site_key: String,
     secret: String,
+    address: String,
 }
 
 impl Config {
@@ -45,7 +49,7 @@ impl Config {
             return Config::default();
         }
         match (val("TURNSTILE_SITE_KEY"), val("TURNSTILE_SECRET")) {
-            (Some(site_key), Some(secret)) => Config { keys: Some(Keys { site_key, secret }) },
+            (Some(site_key), Some(secret)) => Config { keys: Some(Keys { site_key, secret, address: SITEVERIFY_URL.to_owned() }) },
             _ => {
                 log::error!("turnstile: TURNSTILE_ENABLED is on but TURNSTILE_SITE_KEY or TURNSTILE_SECRET is not set, so it is off");
                 Config::default()
@@ -73,12 +77,28 @@ struct Answer {
     error_codes: Vec<String>,
 }
 
-fn passed(body: &str) -> Result<bool, String> {
-    let answer: Answer = serde_json::from_str(body).map_err(|e| e.to_string())?;
-    if !answer.success {
-        log::info!("turnstile: refused {:?}", answer.error_codes);
+impl Answer {
+    fn read(body: &str) -> Result<Answer, String> {
+        serde_json::from_str(body).map_err(|e| e.to_string())
     }
-    Ok(answer.success)
+
+    fn passed(self) -> bool {
+        if !self.success {
+            log::info!("turnstile: refused {:?}", self.error_codes);
+        }
+        self.success
+    }
+
+    fn works(&self) -> Option<bool> {
+        let says = |code: &str| self.error_codes.iter().any(|c| c == code);
+        if self.success {
+            return Some(true);
+        }
+        if OUR_FAULTS.into_iter().any(says) {
+            return Some(false);
+        }
+        (!says(BAD_REQUEST)).then_some(true)
+    }
 }
 
 fn unreachable() -> ApiError {
@@ -109,19 +129,24 @@ pub(crate) async fn verify(s: &AppState, token: Option<&str>, ip: &str) -> Resul
         }
         form.finish()
     };
-    siteverify(s.http.post(SITEVERIFY_URL).timeout(SITEVERIFY_TIMEOUT).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(form)).await
+    siteverify(&s.outside.human, s.http.post(&keys.address).timeout(SITEVERIFY_TIMEOUT).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(form)).await
 }
 
-async fn siteverify(req: reqwest::RequestBuilder) -> Result<(), ApiError> {
+async fn siteverify(check: &Check, req: reqwest::RequestBuilder) -> Result<(), ApiError> {
     let (status, body) = crate::timings::call_text("check", "POST", "human check", req).await.map_err(|e| {
+        check.heard(Some(false));
         log::warn!("turnstile: siteverify: {e}");
         unreachable()
     })?;
     if !(200..300).contains(&status) {
+        let said = Answer::read(&body).ok().filter(|_| (400..500).contains(&status));
+        check.heard(said.map_or(Some(false), |answer| answer.works()));
         log::warn!("turnstile: siteverify: http {status}");
         return Err(unreachable());
     }
-    outcome(passed(&body))
+    let answer = Answer::read(&body);
+    check.heard(answer.as_ref().map_or(Some(false), Answer::works));
+    outcome(answer.map(Answer::passed))
 }
 
 async fn public_config(State(s): State<AppState>) -> Json<Value> {
@@ -166,6 +191,10 @@ mod tests {
         assert_eq!(on, json!({ "enabled": true, "siteKey": "1x00000000000000000000AA" }));
         assert!(!on.to_string().contains(KEYS[1].1));
         assert_eq!(vars(&[]).public(), json!({ "enabled": false, "siteKey": null }));
+    }
+
+    fn passed(body: &str) -> Result<bool, String> {
+        Answer::read(body).map(Answer::passed)
     }
 
     #[test]
@@ -243,7 +272,8 @@ mod tests {
         let name = "human check";
         let quick = Duration::ZERO;
         let http = reqwest::Client::new();
-        let ask = |url: String| siteverify(http.post(url).timeout(Duration::from_millis(400)).body("secret=private-secret&response=private-token&remoteip=198.51.100.7"));
+        let check = Check::default();
+        let ask = |url: String| siteverify(&check, http.post(url).timeout(Duration::from_millis(400)).body("secret=private-secret&response=private-token&remoteip=198.51.100.7"));
 
         assert!(ask(stand_in(Duration::from_millis(100), "HTTP/1.1 200 OK\r\ncontent-length: 16\r\n\r\n{\"success\":true}").await).await.is_ok());
         let row = line("check", name);
@@ -268,5 +298,80 @@ mod tests {
         assert_eq!(codes, ["502", "timeout", "timeout"]);
         let kept = format!("{faults:?}");
         assert!(!kept.contains("private") && !kept.contains("198.51.100.7"), "{kept}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_names_a_human_check_that_fails_and_stays_ok() {
+        async fn serve(app: Router) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            format!("http://{at}")
+        }
+        let says = std::sync::Arc::new(std::sync::Mutex::new((200, "")));
+        let said = says.clone();
+        let cloudflare = serve(Router::new().fallback(move || {
+            let (status, body) = *said.lock().unwrap();
+            async move { (StatusCode::from_u16(status).unwrap(), body) }
+        }))
+        .await;
+        let closed = {
+            let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/", gone.local_addr().unwrap())
+        };
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().unwrap();
+        let ip = format!("2001:db8:{:x}:{:x}::1", rand::random::<u16>(), rand::random::<u16>());
+        let mut sites = vec![];
+        for address in [closed, cloudflare] {
+            s.turnstile = std::sync::Arc::new(Config { keys: Some(Keys { site_key: "public-key".into(), secret: "private-secret".into(), address }) });
+            sites.push(serve(crate::router(s.clone())).await);
+        }
+        let login = |site: String| {
+            let ask = http.post(format!("{site}/api/login")).header("x-forwarded-for", &ip).json(&json!({ "name": "nobody-here", "password": "wrong horse 1!", "turnstile_token": "private-token" }));
+            async move { ask.send().await.unwrap().status().as_u16() }
+        };
+        let health = |site: String| {
+            let (ask, ip) = (http.get(format!("{site}/api/health")), ip.clone());
+            async move {
+                let res = ask.send().await.unwrap();
+                assert_eq!(res.status(), 200);
+                let body = res.text().await.unwrap();
+                assert!(!body.contains("private-") && !body.contains(&ip) && !body.contains("nobody-here"), "{body}");
+                let v: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(v["ok"], json!(true), "{v}");
+                v["outside_checks"]["human"].clone()
+            }
+        };
+        let (down, up) = (sites[0].clone(), sites[1].clone());
+
+        assert_eq!(health(down.clone()).await["working"], Value::Null, "nobody asked yet");
+        assert_eq!(login(down.clone()).await, 503);
+        let one = health(down.clone()).await;
+        assert_eq!((&one["working"], &one["failed_in_a_row"]), (&json!(false), &json!(1)), "{one}");
+        assert!(one["last_failed_at"].is_string(), "{one}");
+
+        for (i, answer) in [(502, ""), (200, "<html>"), (200, r#"{"success":false,"error-codes":["invalid-input-secret"]}"#), (200, r#"{"success":false,"error-codes":["internal-error"]}"#)].into_iter().enumerate() {
+            *says.lock().unwrap() = answer;
+            assert_eq!(login(up.clone()).await, if i < 2 { 503 } else { 403 }, "the visitor hears what they heard before: {answer:?}");
+            let now = health(up.clone()).await;
+            assert_eq!(now["failed_in_a_row"], json!(i + 2), "{answer:?}: {now}");
+        }
+        let failing = health(up.clone()).await;
+        *says.lock().unwrap() = (400, r#"{"success":false,"error-codes":["bad-request"]}"#);
+        assert_eq!(login(up.clone()).await, 503);
+        assert_eq!(health(up.clone()).await, failing, "whatever status it says that with");
+        *says.lock().unwrap() = (200, r#"{"success":false,"error-codes":["bad-request"]}"#);
+        assert_eq!(login(up.clone()).await, 403);
+        assert_eq!(health(up.clone()).await, failing, "an ask it could not read says nothing about the check");
+
+        *says.lock().unwrap() = (200, r#"{"success":false,"error-codes":["invalid-input-response"]}"#);
+        assert_eq!(login(up.clone()).await, 403);
+        let clear = health(up.clone()).await;
+        assert_eq!((&clear["working"], &clear["failed_in_a_row"]), (&json!(true), &json!(0)), "a visitor who fails the check is an answer: {clear}");
+        *says.lock().unwrap() = (200, r#"{"success":true}"#);
+        assert_eq!(login(up.clone()).await, 401, "the check passed, the password did not");
+        assert_eq!(health(up).await, clear);
     }
 }

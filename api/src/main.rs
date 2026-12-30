@@ -72,6 +72,7 @@ mod set_aside;
 mod site_search;
 mod og;
 mod open_logins;
+mod outside;
 mod share;
 mod shield;
 mod shield_media;
@@ -154,6 +155,7 @@ pub(crate) struct AppState {
     pub(crate) shield: Arc<shield::Config>,
     pub(crate) replica: Option<Arc<replica::Replica>>,
     pub(crate) trending: trending::Cache,
+    pub(crate) outside: Arc<outside::Checks>,
 }
 
 impl FromRef<AppState> for PgPool {
@@ -396,6 +398,7 @@ async fn health(State(s): State<AppState>) -> Response {
         "errors_dropped": errors_dropped,
         "emotes": emotes,
         "pages": pages,
+        "outside_checks": s.outside.told(),
     });
     if draining {
         body["draining"] = json!(true);
@@ -836,6 +839,7 @@ async fn run_role() {
         shield: Arc::new(shield::Config::from_env()),
         replica: replica::Replica::from_env(),
         trending: Arc::default(),
+        outside: Arc::default(),
     };
 
     let addr = listen_on(port);
@@ -887,6 +891,7 @@ pub(crate) async fn test_state(db: PgPool, shield: shield::Config) -> AppState {
         shield: Arc::new(shield),
         replica: None,
         trending: Arc::default(),
+        outside: Arc::default(),
     }
 }
 

@@ -2358,6 +2358,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_outside_check_takes_no_api_out() {
+        let checks = crate::outside::Checks::default();
+        for _ in 0..50 {
+            checks.picture.heard(Some(false));
+            checks.human.heard(Some(false));
+        }
+        let mut answer = json!({ "ok": true, "pages": true, "s3": true, "build": "a3f8c53" });
+        let without = read_probe(200, &answer.to_string());
+        answer["outside_checks"] = json!(checks.told());
+        let with = read_probe(200, &answer.to_string());
+        assert!(with.ok && with.why.is_none());
+        assert_eq!((with.build, with.storage), (without.build, without.storage));
+    }
+
+    #[test]
     fn a_node_on_an_older_image_than_the_hub_is_flagged() {
         let mut info = NodeInfo { agent: Check { build: Some("c1223e4".into()), ..healthy() }, ..Default::default() };
         info.checks.insert("api".into(), Check { build: Some("a3f8c53".into()), ..healthy() });

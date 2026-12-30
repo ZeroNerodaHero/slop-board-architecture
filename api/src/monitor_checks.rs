@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{Container, Disk, Sample};
 use crate::monitor::human;
+use crate::outside::{Count, Told};
 
 const API: &str = "api";
 const WATCHED: [&str; 4] = [API, "chat", "events", "voice"];
@@ -18,6 +19,10 @@ const DISK_FULL: f64 = 90.0;
 const DISK_ROOM: f64 = 85.0;
 const DISK_OLD_AFTER: TimeDelta = TimeDelta::minutes(5);
 const STORAGE_WHY: &str = "pictures and uploads fail";
+const OUTSIDE: [(&str, fn(&Told) -> &Count, &str); 2] = [("picture check", |t| &t.picture, "picture uploads fail"), ("human check", |t| &t.human, "log in and sign up fail")];
+const OUTSIDE_FAILED: u32 = 3;
+const OUTSIDE_FRESH: TimeDelta = TimeDelta::hours(1);
+const OUTSIDE_GONE: TimeDelta = TimeDelta::minutes(15);
 const LOOP_WHY: &str = "it keeps restarting";
 const UNWELL_WHY: &str = "it runs but fails its health check";
 
@@ -250,6 +255,67 @@ pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: 
     watch.settle(&format!("{name} storage"), in_a_row)
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct Failing {
+    in_a_row: u32,
+    failed_at: DateTime<Utc>,
+    seen: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub(crate) struct OutsideWatch {
+    watch: Watch,
+    failing: BTreeMap<DateTime<Utc>, Failing>,
+    failed_at: Option<DateTime<Utc>>,
+    worked_since: bool,
+}
+
+fn failures<'a>(rows: impl Iterator<Item = &'a Failing>) -> u32 {
+    rows.fold(0, |all, row| all.saturating_add(row.in_a_row))
+}
+
+impl OutsideWatch {
+    fn see(&mut self, answers: &[(DateTime<Utc>, &Count)], now: DateTime<Utc>, why: &str) {
+        for (api, count) in answers {
+            if count.working != Some(false) {
+                let recovered = self.failing.remove(api).is_some();
+                let started_later = self.failed_at.is_some_and(|failed| *api > failed);
+                self.worked_since |= count.working == Some(true) && (recovered || started_later);
+                continue;
+            }
+            let failed_at = count.last_failed_at.map_or(now, |at| at.min(now));
+            self.failing.insert(*api, Failing { in_a_row: count.failed_in_a_row, failed_at, seen: now });
+            if self.failed_at.is_none_or(|last| failed_at > last) {
+                self.failed_at = Some(failed_at);
+                self.worked_since = false;
+            }
+        }
+        let fresh = |row: &Failing| now - row.failed_at < OUTSIDE_FRESH;
+        let worked = self.worked_since;
+        self.failing.retain(|_, row| now - row.seen < OUTSIDE_GONE || (fresh(row) && !worked));
+        if failures(self.failing.values().filter(|row| fresh(row))) >= OUTSIDE_FAILED {
+            self.watch.see(now, &Seen::Failed(why.into()));
+        } else if worked && failures(self.failing.values()) < OUTSIDE_FAILED {
+            self.watch.see(now, &Seen::Ok);
+        }
+    }
+}
+
+pub(crate) fn outside(watches: &mut BTreeMap<String, OutsideWatch>, name: &str, answers: &[Told], now: DateTime<Utc>, in_a_row: u32) -> Vec<String> {
+    let mut said = vec![];
+    if answers.is_empty() {
+        return said;
+    }
+    for (what, count, why) in OUTSIDE {
+        let watch = watches.entry(what.to_owned()).or_default();
+        let answers: Vec<(DateTime<Utc>, &Count)> = answers.iter().map(|told| (told.since, count(told))).collect();
+        watch.see(&answers, now, why);
+        said.extend(watch.watch.settle(&format!("{name} {what}"), in_a_row).map(|(_, text)| text));
+    }
+    said
+}
+
 pub(crate) fn disk(watch: &mut Watch, name: &str, looks: &[Look], now: DateTime<Utc>, in_a_row: u32) -> Option<Said> {
     for look in looks {
         let seen = match &look.disk {
@@ -414,6 +480,239 @@ mod tests {
         feed(&mut w, &[sample(86400, vec![container("chat", true, 86400)])]);
         let said = feed(&mut w, &(0..3).map(|i| sample(i * 15, vec![container("chat", false, i * 15)])).collect::<Vec<_>>());
         assert_eq!(said, vec!["pc1 chat DOWN: no answer in 3s"]);
+    }
+
+    struct Site {
+        apis: Vec<Told>,
+        starts: i64,
+        now: i64,
+        watches: BTreeMap<String, OutsideWatch>,
+        said: Vec<String>,
+        dice: u64,
+    }
+
+    impl Site {
+        fn new() -> Site {
+            let mut site = Site { apis: vec![], starts: 0, now: 0, watches: BTreeMap::new(), said: vec![], dice: 7 };
+            (0..3).for_each(|i| site.start(i));
+            site
+        }
+
+        fn start(&mut self, i: usize) {
+            self.starts += 1;
+            let since = at(self.now) + TimeDelta::milliseconds(self.starts);
+            let fresh = Told { since, picture: Count::default(), human: Count::default() };
+            if i < self.apis.len() {
+                self.apis[i] = fresh;
+            } else {
+                self.apis.push(fresh);
+            }
+        }
+
+        fn ask(&mut self, i: usize, works: bool) {
+            let human = &mut self.apis[i].human;
+            human.working = Some(works);
+            human.failed_in_a_row = if works { 0 } else { human.failed_in_a_row + 1 };
+            if !works {
+                human.last_failed_at = Some(at(self.now) + TimeDelta::milliseconds(900));
+            }
+        }
+
+        fn any(&mut self, rounds: usize) {
+            for _ in 0..rounds {
+                self.dice = self.dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                self.poll(Some((self.dice >> 33) as usize % 3));
+            }
+        }
+
+        fn poll(&mut self, api: Option<usize>) {
+            self.now += 15;
+            let told: Vec<Told> = api.map(|i| self.apis[i].clone()).into_iter().collect();
+            self.watches = serde_json::from_str(&serde_json::to_string(&self.watches).unwrap()).unwrap();
+            self.said.extend(outside(&mut self.watches, "prod", &told, at(self.now), 3));
+        }
+
+        fn polls(&mut self, rounds: usize) {
+            for i in 0..rounds {
+                self.poll(Some(i % 3));
+            }
+        }
+    }
+
+    const HUMAN_DOWN: &str = "prod human check DOWN: log in and sign up fail";
+
+    #[test]
+    fn three_apis_that_all_fail_are_one_alert_and_one_when_they_are_back() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, true));
+        site.polls(9);
+        for _ in 0..4 {
+            (0..3).for_each(|i| site.ask(i, false));
+            site.polls(9);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.poll(None);
+        (0..3).for_each(|i| site.ask(i, true));
+        site.polls(40);
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        assert!(site.said[1].starts_with("prod human check UP after "), "{:?}", site.said);
+    }
+
+    #[test]
+    fn one_slow_answer_on_an_api_is_no_alert_however_often_it_is_read() {
+        let mut site = Site::new();
+        site.ask(0, false);
+        site.polls(60);
+        site.ask(1, false);
+        site.polls(300);
+        site.ask(2, false);
+        site.polls(300);
+        assert!(site.said.is_empty(), "each stood alone for over an hour: {:?}", site.said);
+        for _ in 0..20 {
+            for i in 0..3 {
+                site.ask(i, false);
+                site.polls(3);
+                site.ask(i, true);
+                site.polls(3);
+            }
+        }
+        assert!(site.said.is_empty(), "a good answer after each: {:?}", site.said);
+    }
+
+    #[test]
+    fn one_api_that_cannot_reach_the_check_is_told_while_the_others_can() {
+        let mut site = Site::new();
+        for _ in 0..3 {
+            site.ask(0, false);
+            site.ask(1, true);
+            site.ask(2, true);
+            site.polls(6);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        for _ in 0..40 {
+            site.ask(0, false);
+            site.ask(1, true);
+            site.polls(30);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN], "it goes on, so it is still one alert");
+    }
+
+    #[test]
+    fn a_release_in_the_middle_neither_ends_an_outage_nor_tells_it_again() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, true));
+        site.ask(0, false);
+        site.ask(1, false);
+        site.polls(6);
+        for i in 0..3 {
+            site.start(i);
+            site.polls(4);
+        }
+        site.polls(40);
+        site.ask(2, false);
+        site.polls(9);
+        assert_eq!(site.said, [HUMAN_DOWN], "the failures before the release still count");
+        for _ in 0..12 {
+            (0..3).for_each(|i| site.start(i));
+            site.polls(60);
+            site.ask(1, false);
+            site.polls(9);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        (0..3).for_each(|i| site.start(i));
+        site.polls(1000);
+        assert_eq!(site.said, [HUMAN_DOWN], "nobody asked, so nobody knows");
+        site.ask(0, true);
+        site.polls(9);
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+    }
+
+    #[test]
+    fn an_answer_from_before_the_outage_does_not_end_it() {
+        for restart in [true, false] {
+            let mut site = Site::new();
+            (0..3).for_each(|i| site.ask(i, true));
+            site.any(40);
+            (0..4).for_each(|_| site.ask(0, false));
+            site.any(40);
+            if restart {
+                site.start(0);
+            }
+            site.any(500);
+            assert_eq!(site.said, [HUMAN_DOWN], "restart {restart}, nobody tried again");
+            for _ in 0..15 {
+                site.ask(1, false);
+                site.any(270);
+            }
+            assert_eq!(site.said, [HUMAN_DOWN], "restart {restart}, a try every 67 minutes");
+            (0..3).for_each(|i| site.ask(i, true));
+            site.any(100);
+            assert_eq!(site.said.len(), 2, "restart {restart}: {:?}", site.said);
+        }
+    }
+
+    #[test]
+    fn failures_of_long_ago_are_not_new_after_a_gap_or_a_lost_file() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, true));
+        (0..3).for_each(|_| site.ask(0, false));
+        site.any(40);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.any(1000);
+        (0..100).for_each(|_| site.poll(None));
+        site.poll(Some(1));
+        site.any(5000);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.watches.clear();
+        site.any(5000);
+        assert_eq!(site.said, [HUMAN_DOWN], "the file is new, the failures are old");
+    }
+
+    #[test]
+    fn one_api_that_goes_on_failing_for_a_month_is_one_alert_in_any_order_of_answers() {
+        for minutes in [10, 67] {
+            let mut site = Site::new();
+            for _ in 0..30 * 24 * 60 / minutes {
+                site.ask(0, false);
+                site.ask(1, true);
+                site.ask(2, true);
+                site.any(minutes * 4);
+            }
+            assert_eq!(site.said, [HUMAN_DOWN], "a try every {minutes} minutes");
+            site.ask(0, true);
+            site.any(100);
+            assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        }
+    }
+
+    #[test]
+    fn a_replaced_api_leaves_no_alert_behind_once_a_new_one_works() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, false));
+        site.any(20);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        for i in 0..3 {
+            site.start(i);
+            site.any(4);
+        }
+        site.ask(2, true);
+        site.any(100);
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        let kept = &site.watches["human check"];
+        assert!(kept.failing.is_empty(), "{kept:?}");
+    }
+
+    #[test]
+    fn an_api_that_restarts_all_day_in_an_outage_does_not_fill_the_file() {
+        let mut site = Site::new();
+        for _ in 0..3000 {
+            site.start(0);
+            site.ask(0, false);
+            site.polls(3);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        let rows = site.watches["human check"].failing.len();
+        assert!(rows <= 240, "{rows}");
     }
 
     #[test]

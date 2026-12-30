@@ -6310,7 +6310,7 @@
       "date": "2026-12-22",
       "pr": 1204,
       "how": [
-        "It covers machines, the main server, chat, live updates, voice and picture storage.",
+        "It covers machines, the main server, chat, live updates, voice, picture storage, the picture check and the human check.",
         "It also warns when a part keeps restarting or a disk is nearly full.",
         "It tells you when it is back.",
         "It only sends if an alert chat is set up on the server."

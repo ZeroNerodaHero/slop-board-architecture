@@ -849,8 +849,9 @@ non-2xx, an answer that does not parse) is refused like a bad one.
 `fn usable_token`: A token worth sending to Cloudflare: there, not blank, not longer than one can be.
 
 `struct Answer`: The part of siteverify's answer that matters: `success` true, and nothing else counts.
+`works` tells a fault of the check (our secret, Cloudflare's own error) from a visitor it refused.
 
-`fn passed`: Siteverify's body, read. Err for a body that is not its json.
+`Answer::read`: Siteverify's body, read. Err for a body that is not its json.
 
 `pub`: The human check, before anything expensive. Ok at once while off. `ip` is `client_ip`'s;
 `?` (not known) is left out of the ask.

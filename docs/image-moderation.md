@@ -89,7 +89,8 @@ page side is `ChatImages` (ChatPanel.tsx) and `ChatVideoPlayer.tsx`.
 | `GET` of a sexual picture posted in a group whose adult content is now off | 403 | `hidden` |
 | over the per-uploader count | 429 | `too many uploads, slow down` |
 
-When moderation is on, any failure of the check refuses the upload (fail closed). The pages
+When moderation is on, any failure of the check refuses the upload (fail closed). `/api/health` counts
+the failures in a row under `outside_checks.picture`, and stats sends an alert (debugging.md). The pages
 already show the api's `error` words where an upload fails: the avatar status line, the about page status, the group picture errors, the emote
 dialog, the pictures of MakeGroupDialog and the chat notice. That dialog stays open with the group already made,
 and its room offers the picture again too.
