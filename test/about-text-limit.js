@@ -948,17 +948,17 @@ const justFits = (from, free, copy = false) => {
   }];
 };
 
-const undone = (from, to, word, more = '', before = SITE) => [from === 'md' ? { md: 'moss lark **bold elk** fern', href: before } : { ...headed('sub', 60), title: 'wolves and moons', href: before }, async (at) => {
+const undone = (from, to, word, more = '', before = SITE) => [[from, to].includes('md') ? { md: 'moss lark **bold elk** fern', href: before } : { ...headed('sub', 60), title: 'wolves and moons', href: before }, async (at) => {
   const { page } = at;
-  const keys = ['title', 'sub', 'md', 'href'].filter((key) => (from === 'md') === (key === 'md') || key === 'href');
+  const keys = ['title', 'sub', 'md', 'href'].filter((key) => [from, to].includes('md') === (key === 'md') || key === 'href');
   const seen = async () => {
     const all = await Promise.all(keys.map((key) => page.locator(FIELDS[key]).evaluate((el) => el.value ?? el.textContent)));
     return JSON.stringify(all.map((text) => decodeURI(text).replace(/\s+/g, ' ').trim()));
   };
-  const enterBlock = () => (from === 'md' ? edit(at, FIRST) : enterField(at, 'title', 0));
+  const enterBlock = () => ([from, to].includes('md') ? edit(at, FIRST) : enterField(at, 'title', 0));
   await enterBlock();
   const was = await seen();
-  const start = await page.evaluate(([what, text]) => {
+  const start = from === 'href' ? await pickInLink(at, before.indexOf(word)) : await page.evaluate(([what, text]) => {
     const root = document.querySelector(what);
     const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node = walk.nextNode();
@@ -1051,6 +1051,8 @@ const draggedIn = {
   'a word dragged from the title into the link and undone is saved as shown': undone('title', 'href', 'wolves'),
   'a word dragged from the tagline into the link and undone is saved as shown': undone('sub', 'href', 'wolves'),
   'a word dragged from the title into the link, undone, redone and undone, is saved as shown': undone('title', 'href', 'wolves', 'redo', `${SITE}moss`),
+  'a word dragged from the link into the title and undone is saved as shown': undone('href', 'title', 'fox', '', `${SITE}fox`),
+  'a word dragged from the link into the tagline, undone, redone and undone, is saved as shown': undone('href', 'sub', 'fox', 'redo', `${SITE}fox`),
   ...Object.fromEntries(
     [['title', 'tagline'], ['sub', 'title']].flatMap(([from, to]) =>
       [5, 6].map((free) => [`a word of 5 letters dragged from the ${from === 'sub' ? 'tagline' : from} into a ${to} with ${free} places free is in one place only`, justFits(from, free)])

@@ -6,7 +6,7 @@ import { fitAdded, fullTeller, leavesOut } from '@/infra/title-edit';
 import { countPoints } from '@/infra/whole-signs';
 import { cn } from '@/utils/cn';
 
-import { copies, takeFrom, useDragSource } from './drag-source.ts';
+import { copies, takeFrom, undoSkips, useDragSource } from './drag-source.ts';
 import { COUNTED, FullLine, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn, spotUnder } from './text-room';
@@ -261,10 +261,11 @@ export function InlineText({
           if (!text || (own && !own.collapsed && own.toString() === text)) return;
           const room = max - countPoints(wordsOf(el));
           const cut = cap(text, room);
-          const spot = cut === text && countPoints(text) + SPACES_AROUND <= room ? null : spotUnder(el, e.clientX, e.clientY);
+          const taken = source.current;
+          const browsers = !taken || !undoSkips(taken);
+          const spot = browsers && cut === text && countPoints(text) + SPACES_AROUND <= room ? null : spotUnder(el, e.clientX, e.clientY);
           if (!spot) return;
           e.preventDefault();
-          const taken = source.current;
           const all = cap(text, Infinity);
           const was = wordsOf(el);
           if (cut) {

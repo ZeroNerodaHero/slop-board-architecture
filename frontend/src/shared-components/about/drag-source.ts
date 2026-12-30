@@ -28,6 +28,8 @@ export function takeFrom({ field, pick }: Source) {
 export const copies = (e: DragEvent, { field }: Source) =>
   field.dataset.keepsWords !== undefined || e.dataTransfer?.dropEffect === 'copy' || (/Mac/i.test(navigator.platform) ? e.altKey : e.ctrlKey);
 
+export const undoSkips = ({ field }: Source) => field instanceof HTMLInputElement && !/Chrom/i.test(navigator.userAgent);
+
 export function useDragSource(on: boolean) {
   const source = useRef<Source | null>(null);
   useEffect(() => {
