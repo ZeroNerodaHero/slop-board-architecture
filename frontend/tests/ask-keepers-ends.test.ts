@@ -60,10 +60,11 @@ afterEach(async () => {
 })
 
 for (const [what, held, told, up] of [
-  ['a private group, not filed', { join: { pending: false } }, ['window: not sent: no answer'], 'moss'],
-  ['a private group, filed', { join: { pending: true } }, [], null],
+  ['an encrypted group, not filed', { join: { pending: false } }, ['window: not sent: no answer'], 'moss'],
+  ['an encrypted group, filed', { join: { pending: true } }, [], null],
   ['let in meanwhile', { mine: true, join: null }, [], null],
-  ['a public group, which does not tell', { public: true, join: null }, ['window: no answer: you can ask again'], 'moss']
+  ['a public group, which does not tell', { public: true, join: null }, ['window: no answer: you can ask again'], 'moss'],
+  ['a private group without encryption, which does not tell', { public: false, join: null }, ['window: no answer: you can ask again'], 'moss']
 ] as const)
   test(`an ask without an answer: ${what}`, async () => {
     await start()
@@ -84,10 +85,11 @@ test('closed while it waits: told once, and gone once it is closed', async () =>
 
 for (const [what, held, how, told] of [
   ['a public group, no answer', { public: true, join: null }, late, 'ask to keepers: no answer / you can ask again'],
+  ['a private group without encryption, no answer', { public: false, join: null }, late, 'ask to keepers: no answer / you can ask again'],
   ['a public group, cut', { public: true, join: null }, () => new TypeError('Failed to fetch'), 'ask to keepers: could not reach the server / you can ask again'],
   ['a public group, a broken server', { public: true, join: null }, () => says(500, { error: 'server trouble' }), 'ask to keepers: server trouble / you can ask again'],
   ['a public group, refused', { public: true, join: null }, () => says(403, { error: 'not allowed' }), 'ask not sent: not allowed'],
-  ['a private group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'ask not sent: could not reach the server']
+  ['an encrypted group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'ask not sent: could not reach the server']
 ] as const)
   test(`closed while it waits, told with the name of the group: ${what}`, async () => {
     await start()
@@ -153,7 +155,7 @@ for (const [what, held, how, told] of [
   ['a public group, cut', { public: true, join: null }, () => new TypeError('Failed to fetch'), 'could not reach the server: you can ask again'],
   ['a public group, a broken server', { public: true, join: null }, () => says(500, { error: 'server trouble' }), 'server trouble: you can ask again'],
   ['a public group, refused', { public: true, join: null }, () => says(403, { error: 'not allowed' }), 'not sent: not allowed'],
-  ['a private group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'not sent: could not reach the server']
+  ['an encrypted group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'not sent: could not reach the server']
 ] as const)
   test(`not sent is said only when it is known: ${what}`, async () => {
     await start()
