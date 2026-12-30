@@ -14,6 +14,7 @@ registerHooks({
   load(url, context, next) {
     if (url.endsWith('/GroupSquare.tsx'))
       return { format: 'module', source: 'export const GROUP_SQUARE_BOX = ""; export const GroupSquareFace = () => null; export const GroupSquare = ({ server }) => { globalThis.squares.push(server.name); return null }', shortCircuit: true }
+    if (url.endsWith('/NewsPreviewCard.tsx')) return { format: 'module', source: 'export const NewsPreviewCard = () => null', shortCircuit: true }
     if (url.endsWith('/GeneratedAvatar.tsx')) return { format: 'module', source: 'export const GeneratedAvatar = () => null', shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }

@@ -331,6 +331,7 @@
       "pr": 1170,
       "how": [
         "It is a small table with the title, first words and age of 8 posts.",
+        "Rest the mouse on a row to see a preview on the left.",
         "Press a row to read the whole post.",
         "Press the \"site news\" heading to see all news."
       ],
@@ -338,6 +339,7 @@
         "announcements",
         "news box",
         "updates",
+        "news preview",
         "news table"
       ]
     },

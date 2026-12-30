@@ -10,10 +10,11 @@ import { useEarlyFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
+import { NewsPreviewCard } from '@/app/home/NewsPreviewCard'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsWords } from '@/app/home/news-words'
-import { getSiteNews } from '@/contracts/get-site-news'
+import { getSiteNews, type SiteNewsPost } from '@/contracts/get-site-news'
 import type { FeedPost } from '@/contracts/model'
 import { loadOptions, comesBack, useFirstLoad } from '@/infra/first-load'
 import { useLastCopy } from '@/infra/last-copy'
@@ -206,6 +207,27 @@ const PANE = 'flex min-w-0 flex-col justify-between'
 const NEWS_LINK =
   'outline-none hover:border-textPrimary focus-visible:border-textPrimary bubble:hover:bg-secondaryStroke bubble:focus-visible:bg-secondaryStroke'
 
+function HeadlineRow({ item }: { item: SiteNewsPost }) {
+  const [onAge, setOnAge] = useState(false)
+  return (
+    <NewsPreviewCard post={item} off={onAge}>
+      <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
+        <span className={cn(CUT, 'font-semibold text-textPrimary')}>{item.title}</span>
+        <span className={CUT}>
+          <NewsWords body={item.body} />
+        </span>
+        <span className={cn(CELL, AGE)}>
+          <span onPointerEnter={() => setOnAge(true)} onPointerLeave={() => setOnAge(false)}>
+            <Tooltip content={new Date(item.publishedAt).toLocaleString()} alone>
+              <Ago short at={item.publishedAt} />
+            </Tooltip>
+          </span>
+        </span>
+      </Link>
+    </NewsPreviewCard>
+  )
+}
+
 export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useHomeNews()
   const show = newsSlot({ loading, failed, count: headlines.length })
@@ -237,17 +259,7 @@ export function SiteNews() {
                 if (!item) return <li key={`slot-${slot}`} aria-hidden className={cn(EMPTY_ROW, phone)} />
                 return (
                   <li key={item.id} className={cn(ROW, phone)}>
-                    <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
-                      <span className={cn(CELL, 'font-semibold text-textPrimary')}>{item.title}</span>
-                      <span className={CELL}>
-                        <NewsWords body={item.body} />
-                      </span>
-                      <span className={cn(CELL, AGE)}>
-                        <Tooltip content={new Date(item.publishedAt).toLocaleString()}>
-                          <Ago short at={item.publishedAt} />
-                        </Tooltip>
-                      </span>
-                    </Link>
+                    <HeadlineRow item={item} />
                   </li>
                 )
               })}

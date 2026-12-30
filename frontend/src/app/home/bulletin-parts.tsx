@@ -11,6 +11,7 @@ import { compactCount, counted } from '@/utils/count'
 export const LINE = 17
 export const POST_BOX = 'flex min-h-0 min-w-0 flex-col gap-1 overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary px-2 py-2 font-code'
 export const POST_TITLE = 'line-clamp-2 min-w-0 shrink-0 break-words font-semibold text-textPrimary'
+export const HEAD_LINE = 'flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary'
 export const POST_TITLE_SMALL = 'text-[13px] leading-[18px]'
 
 export function Words({ lines, breaks, signs }: { lines: string[]; breaks?: string; signs?: Signs }) {
@@ -39,7 +40,7 @@ export interface PostHead {
 
 export function Head({ item }: { item: PostHead }) {
   return (
-    <span className="flex min-w-0 shrink-0 items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[11px] leading-4 text-textTertiary">
+    <span className={HEAD_LINE}>
       {item.opNum !== null && <span className="text-textSecondary">{'0x' + item.opNum.toString(16).padStart(8, '0')}</span>}
       <span style={{ color: item.color }}>/{item.board}/</span>
       {item.replies !== undefined && (
