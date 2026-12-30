@@ -6,7 +6,7 @@ import { event, go, leave as leavePage, link, openPage, pass, release, says, set
 const KIDS = ({ children }: { children: unknown }) => children
 await setStage(
   [
-    [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|TapReason|Tooltip|MediaGallery)\.tsx$/, ['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'TapReason', 'Tooltip', 'MediaKeeper'].map((name) => `export const ${name} = ${KIDS}`).join(';')],
+    [/\/(PageFrame|EmptyBand|SwipeDrawer|SaveTip|TapReason|Tooltip|MediaGallery)\.tsx$/, `${['PageFrame', 'EmptyBand', 'SwipeDrawer', 'SaveTip', 'TapReason', 'Tooltip', 'MediaKeeper'].map((name) => `export const ${name} = ${KIDS}`).join(';')}; export const TIP_CARD = ''`],
     [/UploadProgress\.tsx$/, "export const UploadProgress = ({ state, children }) => { shows(state?.phase === 'fail' ? state.error : null); return children }"],
     [/PicturePick\.tsx$/, 'export const PicturePick = ({ id, onPick }) => { globalThis.picks[id] = onPick; return null }'],
     [/crop-atoms\.ts$/, "export const cropPicture = async (file) => file; export const cropNamedPicture = async (file, _, { save }) => (await save(file, 'wave'), true)"],
