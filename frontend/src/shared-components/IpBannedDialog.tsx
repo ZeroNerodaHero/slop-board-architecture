@@ -2,41 +2,80 @@ import { RiForbidLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { useLayoutEffect, useState } from 'react';
 
-import { api, messageOf } from '@/infra/api';
-import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { api, messageOf, refusedForSure } from '@/infra/api';
+import { NoAnswer } from '@/infra/ask-beside';
+import { accountAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
+import { looked, press } from '@/infra/press';
 import { store } from '@/infra/store';
+import { refusalWords, undone } from '@/infra/unsaved';
 import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 
+interface Ask {
+  group: string;
+  account: unknown;
+}
+
+interface Refused {
+  group: string;
+  error: string;
+}
+
+const askKeepers = async (group: string) => {
+  let missing = false;
+  const answer = press<object | null>({
+    at: [group, 'ip appeal'],
+    doing: 'sent',
+    send: () => api.askPastIpBan(group),
+    look: async () => {
+      const room = await looked(() => api.group(group, 1));
+      if (room.mine || room.join?.pending) return room;
+      if (!room.join) throw new NoAnswer();
+      missing = true;
+      return null;
+    }
+  });
+  try {
+    await answer;
+  } catch (err) {
+    throw missing || refusedForSure(err) ? new Error(refusalWords(undone('sent', undefined, err), false).text) : err;
+  }
+};
+
 export function IpBannedDialog() {
   const group = useAtomValue(ipBannedAtom);
-  const [asking, setAsking] = useState<readonly string[]>([]);
-  const [error, setError] = useState('');
+  const account = useAtomValue(accountAtom);
+  const [asks, setAsks] = useState<readonly Ask[]>([]);
+  const [refused, setRefused] = useState<readonly Refused[]>([]);
+  const told = group === null ? refused[0] : refused.find((one) => one.group === group);
+  const error = told?.error ?? '';
+  const forget = (group: string) => setRefused((now) => now.filter((one) => one.group !== group));
   const keeps = useUnreadSheet('ip-banned-late-error', true, group === null && error !== '');
-  useLayoutEffect(() => onAccountLeft(() => setError('')), []);
+  useLayoutEffect(() => onAccountLeft(() => setRefused([])), []);
 
   async function ask(group: string) {
-    setAsking((now) => [...now, group]);
-    setError('');
+    const mine = { group, account };
+    setAsks((now) => [...now, mine]);
+    forget(group);
     const same = sameAccount();
     try {
-      await api.askPastIpBan(group);
-      if (store.get(ipBannedAtom) === group) closeIpBan();
+      await askKeepers(group);
+      if (same() && store.get(ipBannedAtom) === group) closeIpBan();
     } catch (err) {
-      if (same()) setError(`not sent: ${messageOf(err)}`);
+      if (same()) setRefused((now) => [...now.filter((one) => one.group !== group), { group, error: messageOf(err) }]);
     } finally {
-      setAsking((now) => now.filter((one) => one !== group));
+      setAsks((now) => now.filter((one) => one !== mine));
     }
   }
 
   function close() {
     closeIpBan();
-    setError('');
+    if (group !== null) forget(group);
   }
 
-  if (group === null && error) return <TextNotice id="ip-banned-late-error" text={error} keeps={keeps} onClose={() => setError('')} />;
+  if (group === null && told) return <TextNotice key={told.group} id="ip-banned-late-error" text={error} keeps={keeps} onClose={() => forget(told.group)} />;
   if (group === null) return null;
   return (
     <ConfirmDialog
@@ -46,7 +85,7 @@ export function IpBannedDialog() {
       closable
       stayOpen
       late="typing"
-      busy={asking.includes(group)}
+      busy={asks.some((one) => one.group === group && one.account === account)}
       error={error}
       yes="ask keepers"
       yesVariant="primary"

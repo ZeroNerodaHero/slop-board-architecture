@@ -56,6 +56,8 @@ HTTP 403
 
 The page opens the ip ban modal (`IpBannedDialog`, mounted once in the shell): "this network is banned here", "ask the keepers to let you in.", `ask keepers` and `ok`.
 
+An ask that gets no answer for 20 seconds is given up and the page looks once (`press` in `press.ts`). A private group says whether the ask is there (`join.pending`): filed closes the modal like an answer, not filed says `not sent`. A public group never says it, so there, and when the look fails, the modal gives only the reason (`no answer`, `could not reach the server`) and never `not sent`. Asking again is safe: there is one row per group and person, and the owners hear only of a new one. A modal closed meanwhile tells it as a notice on the page that is open, never to the next account in the tab, and never in the modal of another group: that one is closed first. Several failed asks are told one after the other.
+
 ## alts are flagged, not kicked
 
 Nobody is removed for sharing a net. A member, a requester or a banned account (not the banned account itself) whose `account_nets` row from the last 30 days matches a live, unexpired `group_ip_bans` row of the group gets `possible_alt: true`, one query per page (`ip_bans::possible_alts`), on:
