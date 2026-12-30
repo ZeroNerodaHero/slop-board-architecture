@@ -16,6 +16,8 @@ const PHONES = ['phone', 'narrow phone', 'phone at 125', 'narrow phone at 125'];
 const PART = 'visitors see part of it';
 const GONE = 'the picture in block 12 is gone, pick it again and publish once more';
 const REFUSED = `not published: ${GONE}`;
+const BAD_LINK = 'not a link. it needs to be an <b>http</b> or https address';
+const UNSAVED = `not saved: ${BAD_LINK}`;
 const NOTHING = 'nothing to publish';
 const LONGEST = Array.from({ length: 6 }, () => GONE).join(', ');
 const BROKEN = 'cannot play this sound';
@@ -69,7 +71,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const live = { cols: 16, pcols: 3, blocks };
-  const api = { draft: live, changed, cut };
+  const api = { draft: live, changed, cut, refuses: null, asked: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -81,6 +83,8 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     if (p === '/api/users/ann/about-blocks/publish') return json({ error: why }, 400);
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       const { blocks: sent, cols } = req.postDataJSON();
+      api.asked.push(sent[0].md);
+      if (api.refuses) return json(api.refuses, 400);
       Object.assign(api, { draft: { cols, pcols: 3, blocks: sent }, changed: true });
       return json(page(api.draft, true));
     }
@@ -161,7 +165,7 @@ const spot = (page, what) =>
   }, what);
 
 const TOOLS = '[aria-label="about tools"]';
-const unfolds = (line, spots, apart = 0) => async (at) => {
+const unfolds = (line, spots, apart = 0, text = REFUSED) => async (at) => {
   const { page, press } = at;
   const whole = `${line}-whole`;
   const before = await places(page, spots);
@@ -175,7 +179,7 @@ const unfolds = (line, spots, apart = 0) => async (at) => {
     const r = el.getBoundingClientRect();
     return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right - (apart && 5) && r.top <= from.top && r.bottom >= from.bottom, near: [from.left - r.left, apart ? from.top - r.top : r.bottom - from.bottom].concat(apart ? [] : r.right - from.right).map(Math.round), drawn: getComputedStyle(document.querySelector(one)).opacity, clear: !apart || tools.left - r.right >= apart - 0.05, spoken: el.getAttribute('aria-hidden') };
   }, [line, whole, TOOLS, apart]);
-  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: apart ? [5, 5] : [5, 5, 5], drawn: apart ? '0' : '1', clear: true, spoken: 'true' }, 'the whole line');
+  same(seen, { text, whole: true, inside: true, over: true, near: apart ? [5, 5] : [5, 5, 5], drawn: apart ? '0' : '1', clear: true, spoken: 'true' }, 'the whole line');
   same(await places(page, spots), before, 'places with the whole line open');
   await wait(600);
   await press(whole);
@@ -217,7 +221,115 @@ const rightInBars = async (page, where, tall = true) => {
   }
 };
 
+const STILL = ['#phone-profile-bar', '#profile-title', '#notifications', '#about-undo', '#about-remove-all', '#about-more', '#about-save-preset', '#about-preview', '#about-canvas'];
+const barPlaces = async (page) => (await places(page, [...STILL, '#about-done, #about-retry-save'])).slice(0, -1).map((place) => (place.startsWith('#about-canvas') ? place.split(' ').slice(0, -1).join(' ') : place));
+const nudge = async (page, way = 'ArrowDown') => {
+  await page.locator(`[data-block="${WORDS.id}"] > [role=button]`).focus();
+  await page.keyboard.press(`Alt+${way}`);
+};
+const barSays = (page, words) => until(async () => (await page.locator('#about-draft').textContent()) === words && !(await page.locator('#about-draft').getAttribute('class')).includes('sr-only'), `the bar says ${words}`);
+const spokenOnce = (page, words) => page.evaluate((said) => [...document.querySelectorAll('[role=status], [role=alert], [aria-live]')].filter((el) => el.textContent.includes(said)).length, words);
+const heldSheet = async (page) => {
+  await page.locator('#about-status-notice-message').waitFor();
+  same([await page.locator('#about-status-notice-message').innerText(), await page.locator('#about-status-notice-message b').count(), await page.locator('#about-not-saved').count()], [BAD_LINK, 0, 0], 'the reason in the sheet, as text');
+};
+const okSheet = async (page) => {
+  await wait(650);
+  await page.locator('#about-status-notice-ok').tap();
+  await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+};
+const landsAgain = async ({ page, api, press }) => {
+  api.refuses = null;
+  await wait(650);
+  await press('#about-retry-save');
+  await until(async () => (await page.locator('#about-draft').textContent()) === 'draft', 'the save lands');
+  await page.locator('#about-done').waitFor();
+};
+
 const CASES = {
+  'save: the first refusal says why in the bar, until a save lands': {
+    views: ['computer', 'tablet', 'tablet at 125'],
+    how: { changed: true },
+    async run(at) {
+      const { page, api, touch } = at;
+      const before = await barPlaces(page);
+      api.refuses = { error: BAD_LINK, block: WORDS.id };
+      await nudge(page);
+      await barSays(page, UNSAVED);
+      same([await barPlaces(page), await spokenOnce(page, BAD_LINK), await page.locator('#about-draft b').count(), await page.locator('#about-status-notice').count(), await page.locator('#about-retry-save').innerText()], [before, 1, 0, 0, 'retry'], 'the bar with the reason');
+      if (touch) await unfolds('#about-draft', STILL, 8, UNSAVED)(at);
+      else {
+        await page.locator('#about-draft').hover();
+        await page.locator('[role=tooltip]').waitFor();
+        same(await page.locator('[role=tooltip]').allInnerTexts(), [UNSAVED], 'the tooltip');
+        await page.mouse.move(640, 600);
+      }
+      api.refuses = {};
+      await nudge(page, 'ArrowUp');
+      await barSays(page, 'not saved');
+      same(await barPlaces(page), before, 'places without a reason');
+      api.refuses = { error: 'blocks overlap' };
+      await at.press('#about-retry-save');
+      await barSays(page, 'not saved: blocks overlap');
+      same(await barPlaces(page), before, 'places with another reason');
+      await landsAgain(at);
+      same([await barPlaces(page), await page.getByText('blocks overlap').count()], [before, 0], 'after the save');
+    }
+  },
+  'save: a refusal with no block open has its sheet': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { changed: true },
+    async run(at) {
+      const { page, api, press } = at;
+      const before = await barPlaces(page);
+      api.refuses = { error: BAD_LINK };
+      await nudge(page);
+      await heldSheet(page);
+      await okSheet(page);
+      same([await page.locator('#about-not-saved').innerText(), await barPlaces(page)], ['not saved', before], 'the strip after ok');
+      await nudge(page);
+      await until(() => api.asked.length === 2, 'the second save');
+      await wait(900);
+      same(await page.locator('#about-status-notice').count(), 0, 'the sheet for a reason that was read');
+      await press('#about-retry-save');
+      await heldSheet(page);
+      await okSheet(page);
+      await landsAgain(at);
+      same([await page.locator('#about-not-saved').count(), await barPlaces(page)], [0, before], 'after the save');
+    }
+  },
+  'save: a refusal while a block is typed in takes nothing': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { changed: true },
+    async run(at) {
+      const { page, api, press } = at;
+      const before = await barPlaces(page);
+      await press(`[data-block="${WORDS.id}"]`);
+      const box = page.locator('#about-block-modal [contenteditable]').first();
+      await box.waitFor();
+      await wait(650);
+      await box.evaluate((el) => {
+        el.focus();
+        getSelection().selectAllChildren(el);
+        getSelection().collapseToEnd();
+      });
+      api.refuses = { error: BAD_LINK };
+      await page.keyboard.type(' one');
+      await until(async () => (await page.locator('#about-not-saved').count()) === 1, 'the strip');
+      for (const letter of ' two three') {
+        await page.keyboard.type(letter);
+        await wait(90);
+      }
+      await until(() => api.asked.at(-1).endsWith('one two three'), 'every letter is sent');
+      await wait(900);
+      same([await page.locator('#about-status-notice').count(), await box.evaluate((el) => el === document.activeElement), await page.locator('#about-not-saved').innerText(), await page.locator('#about-block-modal').count()], [0, true, 'not saved', 1], 'the sheet, the caret, the strip and the block');
+      await press('#about-modal-close');
+      await heldSheet(page);
+      await okSheet(page);
+      await landsAgain(at);
+      same([await page.locator('#about-not-saved').count(), await barPlaces(page)], [0, before], 'after the save');
+    }
+  },
   'preview: publish that is off says why at a tap': {
     views: [...PHONES, 'tablet'],
     async run({ page, press }) {

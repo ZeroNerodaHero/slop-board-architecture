@@ -2343,6 +2343,8 @@ async function pressPublish(desk: import('../src/infra/about-desk.ts').AboutDesk
     NOT_PUBLISHED,
     notPublished,
     setFinishes: () => undefined,
+    setTrying: () => undefined,
+    setRead: () => undefined,
     onClose: () => assert.fail('only the desk closes the editor')
   };
   const { stop, close } = desk;

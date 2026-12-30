@@ -25,7 +25,7 @@ async function until(check, what) {
 }
 
 function server() {
-  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, refusing: null, why: 'down', broken: false, between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
+  const api = { md: 'start', version: 'start0001', at: Date.now(), up: true, heard: true, tried: 0, sent: [], published: [], first: null, shift: 0, held: null, bare: false, read: null, reads: 0, picture: false, upload: null, uploads: 0, live: 'start', refuses: false, refusing: null, why: 'down', said: 'refused', broken: false, between: null, answers: true, late: null, who: { id: ID, name: 'ann' } };
   api.now = () => Date.now() + api.shift;
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
@@ -49,7 +49,7 @@ function server() {
       if (!api.up) return route.abort();
       if (api.who.name && api.who.name !== decodeURIComponent(req.headers()['x-page-account'] ?? api.who.name)) return json({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
       if (api.broken) await api.refused;
-      if (api.broken) return json({ error: 'refused', ...api.blames }, api.broken === true ? 400 : api.broken);
+      if (api.broken) return json({ error: api.said, ...api.blames }, api.broken === true ? 400 : api.broken);
       api.first?.();
       api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
@@ -1380,7 +1380,7 @@ const placeOf = (page, id) =>
     const { top, bottom } = cell.getBoundingClientRect();
     const dock = document.querySelector('#about-block-dock');
     const floor = dock?.matches(':popover-open') ? dock.getBoundingClientRect().top : window.innerHeight;
-    const strip = document.querySelector('#about-too-long')?.parentElement;
+    const strip = document.querySelector('#about-too-long, #about-not-saved')?.parentElement;
     const heads = [...document.querySelectorAll('header')].map((el) => el.getBoundingClientRect()).filter((box) => box.top <= 0 && box.bottom > 0);
     const roof = Math.max(...heads.map((box) => box.bottom), strip?.getBoundingClientRect().bottom ?? 0, 0);
     return { clear: top >= roof && bottom <= floor, scroll: Math.round(window.scrollY) };
@@ -1391,15 +1391,23 @@ const pressInPlace = async (page, phone, at) => {
   const spot = [box.x + box.width / 2, box.y + box.height / 2];
   await (phone ? page.touchscreen.tap(...spot) : page.mouse.click(...spot));
 };
+const STUCK = 'not saved: refused';
+const heardOut = async (page) => {
+  await until(async () => (await told(page)).sheet === 'not saved refused ok', 'the reason of the save');
+  await wait(650);
+  await page.locator('#about-status-notice-ok').tap();
+  await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+};
 const refusedSave = async ({ api, open, phone }) => {
   api.full = true;
   const page = await open();
   api.broken = 400;
   await type(page, ' x');
-  await until(async () => (await told(page)).bar === 'not saved', 'not saved');
+  await until(async () => (await told(page)).bar === STUCK, 'not saved');
   await wait(400);
   await (phone ? page.locator('#about-modal-close').tap() : page.locator('#about-modal-close').click());
   await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  if (phone) await heardOut(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await wait(650);
   const broke = [];
@@ -1414,8 +1422,9 @@ const refusedSave = async ({ api, open, phone }) => {
     await meanwhile?.();
     answer();
     await refusal;
-    await until(async () => (await told(page)).bar === 'not saved', 'not saved again');
+    await until(async () => (await told(page)).bar === STUCK, 'not saved again');
     await wait(500);
+    if (phone && !meanwhile) await heardOut(page);
     same([await page.locator('#about-block-modal').count(), broke], [windows, []], 'open blocks and errors');
   };
   return { page, retry };
@@ -1428,7 +1437,7 @@ const showsBlamed = async (at) => {
   await type(page, ' y');
   await page.keyboard.press('Escape');
   await page.locator('#about-block-modal').waitFor({ state: 'detached' });
-  await until(async () => (await told(page)).bar === 'not saved', 'the save of the page itself');
+  await until(async () => (await told(page)).bar === STUCK, 'the save of the page itself');
   await page.evaluate(() => window.scrollTo(0, 0));
   await wait(1200);
   same([await picked(page), (await placeOf(page, LAST)).scroll], [first, 0], 'a save the page sent by itself');
@@ -1454,13 +1463,15 @@ const showsBlamedPublish = async (at) => {
   Object.assign(api, { broken: 400, blames: { block: LAST } });
   const press = (id) => (phone ? page.locator(id).tap() : page.locator(id).click());
   await press('#about-done');
-  await until(async () => (await told(page)).bar === 'not saved', 'the publish refused');
+  await until(async () => (await told(page)).bar === STUCK, 'the publish refused');
   await wait(500);
+  if (phone) await heardOut(page);
   same([await picked(page), (await placeOf(page, LAST)).scroll], [was, 0], 'after publish');
   await press('#about-retry-save');
   await until(async () => (await picked(page)) === LAST, 'the block after retry');
   await wait(400);
-  same([(await placeOf(page, LAST)).clear, (await told(page)).bar, api.published], [true, 'not saved', []], 'after retry');
+  if (phone) await heardOut(page);
+  same([(await placeOf(page, LAST)).clear, (await told(page)).bar, api.published], [true, STUCK, []], 'after retry');
 };
 const showsUnderStrip = async (at) => {
   at.api.cut = true;
@@ -1471,7 +1482,7 @@ const showsUnderStrip = async (at) => {
   const { clear } = await placeOf(page, FILL[0].id);
   same(clear, false, 'the block in sight before the retry');
   await retry();
-  same([await page.locator('#about-too-long').count(), await picked(page), (await placeOf(page, FILL[0].id)).clear], [1, FILL[0].id, true], 'the block under the strip');
+  same([await page.locator('#about-not-saved').count(), await picked(page), (await placeOf(page, FILL[0].id)).clear], [1, FILL[0].id, true], 'the block under the strip');
 };
 const keepsPlace = (blames, meanwhile, windows) => async (at) => {
   const { api } = at;
@@ -2091,7 +2102,8 @@ const failsInPreview = async ({ api, open, phone }) => {
   api.refuses = false;
   api.broken = true;
   await publish.click();
-  await until(async () => (await reads()) === 'not saved', 'not saved in the preview');
+  if (phone) await heardOut(page);
+  await until(async () => (await reads()) === (phone ? 'not saved' : STUCK), 'not saved in the preview');
   same([await publish.innerText(), await footer()], ['retry', before], 'the button and the footer after a failed save');
   api.published.length = 0;
   api.broken = false;

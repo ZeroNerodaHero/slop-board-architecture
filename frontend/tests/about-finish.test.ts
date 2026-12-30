@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { AboutPage } from "../src/infra/about-blocks.ts";
-import { finish, finishWord, NOT_SAVED, notPublished, refusedFor } from "../src/infra/about-finish.ts";
+import { finish, finishWord, NOT_SAVED, notPublished, notSaved, refusedFor, whyRefused } from "../src/infra/about-finish.ts";
 
 const page = (n: number) => ({ blocks: [], n }) as unknown as AboutPage;
 
@@ -242,4 +242,20 @@ for (const text of ["Failed to fetch", "Load failed", "NetworkError when attempt
 test("a reason that is no dropped connection is told as it is", () => {
   for (const err of [new Error("no answer"), new Error("Load failed"), new TypeError("x is not a function")])
     assert.equal(notPublished(err), `not published: ${err.message}`);
+});
+
+const answered = (status: number, data: unknown) => Object.assign(new Error("http"), { status, data });
+
+test("not saved says why only with the server's own sentence", () => {
+  assert.equal(notSaved("blocks overlap"), "not saved: blocks overlap");
+  assert.equal(notSaved(""), "not saved");
+});
+
+test("only a 400 with a sentence gives a reason", () => {
+  assert.equal(whyRefused(answered(400, { error: "blocks overlap", block: "b1" })), "blocks overlap");
+  assert.equal(whyRefused(answered(400, { error: "  not a link  " })), "not a link");
+  assert.equal(whyRefused(answered(400, { error: "<b>bold</b>" })), "<b>bold</b>");
+  for (const data of [null, "blocks overlap", {}, { error: "" }, { error: "  " }, { error: 7 }, { error: null }]) assert.equal(whyRefused(answered(400, data)), "");
+  for (const status of [0, 401, 403, 404, 408, 409, 413, 429, 499, 500, 502, 503, 504]) assert.equal(whyRefused(answered(status, { error: "try again" })), "");
+  for (const err of [new Error("blocks overlap"), new TypeError("Failed to fetch"), "blocks overlap", null, undefined]) assert.equal(whyRefused(err), "");
 });

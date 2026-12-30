@@ -57,7 +57,7 @@ import {
 } from '@/infra/about-blocks';
 import { type AboutDesk, CHANGED_SINCE, type DeskWatch, draftMoved, type Unfinished } from '@/infra/about-desk';
 import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameLayout, sameTaller, savedHeight, split, type Taller } from '@/infra/about-fit';
-import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, notPublished, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
+import { finish, type FinishWord, finishWord, NOT_LOADED, NOT_PUBLISHED, NOT_SAVED, notPublished, notSaved, TOO_LONG, TOO_LONG_WHY } from '@/infra/about-finish';
 import { EMPTY_PRESETS, PRESET_NOT_CLEARED, PRESET_NOT_SAVED, type PresetSlots, presetSnap } from '@/infra/about-presets';
 import { api } from '@/infra/api';
 import { carriesMedia, isFileDrag, isVideoFile, mediaFiles } from '@/infra/file-drop';
@@ -116,6 +116,8 @@ const PAGE_SIDES_REM = 2;
 const COALESCE_MS = 1000;
 const FULL = `${BLOCKS_MAX} blocks at most`;
 const FULL_MS = 3000;
+const LOOK_MS = 250;
+const OVER_PAGE = 'dialog[open]:not(#about-preview-modal), [data-drawer-open], [role="menu"], #friend-chat, #notifications-panel';
 const WHY = `pointer-events-none absolute whitespace-nowrap ${TIP_CARD} py-0`;
 const RING_ROOM = 8;
 const EDGE = 64;
@@ -189,6 +191,10 @@ export function AboutEditor({
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsaved] = useState(desk.unsaved);
   const [sending, setSending] = useState(desk.sending);
+  const [refused, setRefused] = useState(desk.why);
+  const [read, setRead] = useState('');
+  const [trying, setTrying] = useState(false);
+  const [free, setFree] = useState(false);
   const finger = usePressGuard();
   const { setFailed: failedPress, free: freePress } = finger;
   const [asking, setAsking] = useState<number | null>(null);
@@ -338,6 +344,8 @@ export function AboutEditor({
           setChanged(desk.changed);
           setCut(desk.cut);
           setUnsaved(desk.unsaved);
+          setRefused(desk.why);
+          if (!desk.unsaved) setRead('');
           if (desk.unsaved && !failed.current) setStatus(unreadFull);
           else if (latest.current.length < BLOCKS_MAX) setStatus((s) => (s === FULL ? '' : s));
           failed.current = desk.unsaved;
@@ -356,9 +364,9 @@ export function AboutEditor({
         },
         place: (id, part) => placed.current?.(id, part),
         stopped: (why) => {
-          const refused = why.startsWith(NOT_PUBLISHED);
-          setRefusal(refused ? why : '');
-          setStatus(refused ? '' : why);
+          const unsent = why.startsWith(NOT_PUBLISHED);
+          setRefusal(unsent ? why : '');
+          setStatus(unsent ? '' : why);
         },
         landed: (page) => {
           published.current = page;
@@ -671,12 +679,17 @@ export function AboutEditor({
       on = false;
     };
   }, [name]);
+  const inUse = () => busy.current() || pageIsCovered() || !!document.querySelector('dialog[open], [role="menu"]') || !!document.activeElement?.matches(TYPING);
+  const waiting = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    waiting.current = () => busy.current() || !!document.querySelector(OVER_PAGE) || !!document.activeElement?.matches(TYPING);
+  });
   const showBlamed = () => {
     const id = desk.blamed;
     const cell = id !== null && latest.current.some((b) => b.id === id) && cells().find((el) => el.parentElement?.dataset.block === id)?.parentElement;
-    if (!cell || busy.current() || pageIsCovered() || document.querySelector('dialog[open], [role="menu"]') || document.activeElement?.matches(TYPING)) return;
+    if (!cell || inUse()) return;
     flushSync(() => setSel(id));
-    const strip = document.querySelector('#about-too-long, #about-not-published')?.parentElement?.offsetHeight ?? 0;
+    const strip = document.querySelector('#about-too-long, #about-not-published, #about-not-saved')?.parentElement?.offsetHeight ?? 0;
     cell.style.scrollMarginBlock = `${RING_ROOM + strip}px ${RING_ROOM + (document.getElementById('about-block-dock')?.offsetHeight ?? 0)}px`;
     cell.scrollIntoView({ block: 'nearest' });
     cell.style.scrollMarginBlock = '';
@@ -689,7 +702,11 @@ export function AboutEditor({
     }
     if (sending) return;
     setStatus('');
-    void flush().catch(showBlamed);
+    setRead('');
+    setTrying(true);
+    void flush()
+      .catch(showBlamed)
+      .finally(() => setTrying(false));
   };
 
   const word = finishWord(changed);
@@ -702,7 +719,11 @@ export function AboutEditor({
     const { turns } = desk;
     wish.current = null;
     setRefusal('');
-    if (again) setStatus('');
+    if (again) {
+      setStatus('');
+      setRead('');
+    }
+    setTrying(true);
     desk.finish(goes);
     setFinishes(again);
     let moved = false;
@@ -731,16 +752,19 @@ export function AboutEditor({
       live: published.current
     });
     if (out.close) {
+      setTrying(false);
       desk.close(out.live, out.draft === true || desk.waits());
       return;
     }
     if (desk.turns !== turns) {
+      setTrying(false);
       desk.stop(!goes ? '' : desk.tells ? NOT_PUBLISHED : notPublished(new Error(CHANGED_SINCE)));
       return;
     }
     const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
     desk.stop(status, goes && (status === NOT_SAVED || moved) ? { login, moved } : undefined);
     if (again && status === NOT_SAVED) showBlamed();
+    setTrying(false);
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
     desk.carry(id, async (carry, dropped) => {
@@ -1821,13 +1845,29 @@ export function AboutEditor({
   const retrying = bar !== null && failing;
   const off = !unsaved && !publishing && finger.held;
   const told = (status !== NOT_SAVED && status) || refusal || status;
+  const unpublished = told !== '' && told === refusal;
+  const stuck = unsaved && !unpublished && told !== FULL;
+  const why = stuck ? refused : '';
+  const unheard = compact && why !== '' && why !== read && !sending && !trying && newer === null;
   const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
-  const sheetSays = !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
+  const sheetSays = unheard && free ? notSaved(why) : !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
+  const stripSays = wordOnly ? NOT_PUBLISHED : compact && why !== '' && sheetSays === '' ? NOT_SAVED : '';
+  useEffect(() => {
+    if (!unheard) return;
+    const look = () => {
+      if (!waiting.current()) setFree(true);
+    };
+    look();
+    const timer = window.setInterval(look, LOOK_MS);
+    return () => {
+      window.clearInterval(timer);
+      setFree(false);
+    };
+  }, [unheard]);
   const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
   const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
   const keepsPreset = useUnreadSheet('about-preset-error', true, presetError !== '');
-  const unpublished = told !== '' && told === refusal;
-  const sayNow = unsaved && !unpublished && told !== FULL ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
+  const sayNow = stuck ? notSaved(why) : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1949,9 +1989,10 @@ export function AboutEditor({
     </span>
   );
   const quiet = sayNow === 'draft' || !sayNow;
-  const saves = quiet || (unsaved && sending && !unpublished && told !== FULL);
+  const saves = quiet || (stuck && sending);
   const apart = tight || shape === 'bubble';
-  const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
+  const lead = unpublished ? NOT_PUBLISHED : NOT_SAVED;
+  const reason = apart && (unpublished || why) ? sayNow.slice(lead.length) : '';
   const barLine = (
     <span className={long ? 'relative flex shrink-0' : 'contents'}>
       {(saves || long) && sending && (
@@ -1959,11 +2000,11 @@ export function AboutEditor({
           saving…
         </span>
       )}
-      <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow} className={unpublished ? 'max-w-xs whitespace-normal [overflow-wrap:anywhere]' : undefined}>
-        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished && told !== FULL) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && tight ? 'min-[961px]:flex min-[961px]:h-[1lh] min-[961px]:flex-wrap' : undefined), !tight && sayNow === NOT_PUBLISHED && 'max-[779px]:bubble:tracking-[-0.4px]')} aria-label={long ? longLabel : undefined}>
+      <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow} className={unpublished || why ? 'max-w-xs whitespace-normal [overflow-wrap:anywhere]' : undefined}>
+        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (stuck && !why) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && tight ? 'min-[961px]:flex min-[961px]:h-[1lh] min-[961px]:flex-wrap' : undefined), !tight && sayNow === NOT_PUBLISHED && 'max-[779px]:bubble:tracking-[-0.4px]')} aria-label={long ? longLabel : undefined}>
           {reason ? (
             <>
-              <span className="shrink-0">{NOT_PUBLISHED}</span>
+              <span className="shrink-0">{lead}</span>
               <span className="min-w-0 grow basis-[2ch] truncate">{reason}</span>
             </>
           ) : (
@@ -1985,13 +2026,13 @@ export function AboutEditor({
   );
   const phoneNote = (
     <div aria-hidden className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
-      {!wordOnly && (
+      {!stripSays && (
         <span id="about-too-long-why" className={cn(WHY, 'bottom-0 right-20')}>
           {TOO_LONG_WHY}
         </span>
       )}
-      <span id={wordOnly ? 'about-not-published' : 'about-too-long'} className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
-        {wordOnly ? NOT_PUBLISHED : TOO_LONG}
+      <span id={wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long'} className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
+        {stripSays || TOO_LONG}
       </span>
     </div>
   );
@@ -2007,7 +2048,7 @@ export function AboutEditor({
   );
   const barEnd = compact ? (
     <>
-      <span id="about-draft" role="status" className="sr-only" aria-live={sheetSays ? 'off' : undefined}>
+      <span id="about-draft" role="status" className="sr-only" aria-live={sheetSays || unheard ? 'off' : undefined}>
         {long ? longLabel : sayNow}
       </span>
       {doneButton}
@@ -2026,7 +2067,7 @@ export function AboutEditor({
           {bar.start && createPortal(barStart, bar.start)}
           {bar.end && createPortal(barEnd, bar.end)}
           {inBar && bar.note && createPortal(barNote, bar.note)}
-          {(wordOnly || (compact && cut)) && bar.note && createPortal(phoneNote, bar.note)}
+          {(stripSays || (compact && cut)) && bar.note && createPortal(phoneNote, bar.note)}
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -2050,7 +2091,7 @@ export function AboutEditor({
           busy={publishing || unsaved}
           held={finger.held}
           failed={failing}
-          note={unpublished ? (compact && !wordOnly ? '' : told) : unsaved && !sending ? NOT_SAVED : ''}
+          note={unpublished ? (compact && !wordOnly ? '' : told) : unsaved && !sending ? (compact ? NOT_SAVED : notSaved(why)) : ''}
           sending={unsaved && sending && !unpublished}
           publishWord={publishWord}
           presets={presets}
@@ -2114,7 +2155,7 @@ export function AboutEditor({
           onNo={() => setWiping(null)}
         />
       )}
-      {compact && told !== NOT_SAVED && (
+      {compact && (
         <TextNotice
           id="about-status-notice"
           key={heard}
@@ -2123,6 +2164,10 @@ export function AboutEditor({
           onClose={() => {
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
             setHeard((n) => n + 1);
+            if (unheard) {
+              setRead(why);
+              return;
+            }
             setStatus('');
             if (told === refusal) setRefusal('');
           }}

@@ -48,13 +48,14 @@ test('at a text size above 100 the narrow header gives its spare width to the sa
   assert.equal(guarded.length, sized);
 });
 
-test('not published is never cut to make room for its reason', () => {
-  assert.match(editor, /<span className="shrink-0">\{NOT_PUBLISHED\}<\/span>\s*<span className="min-w-0 grow basis-\[2ch\] truncate">\{reason\}<\/span>/);
+test('not published and not saved are never cut to make room for the reason', () => {
+  assert.match(editor, /<span className="shrink-0">\{lead\}<\/span>\s*<span className="min-w-0 grow basis-\[2ch\] truncate">\{reason\}<\/span>/);
+  assert.match(editor, /const lead = unpublished \? NOT_PUBLISHED : NOT_SAVED;/);
   assert.match(editor, /cn\('grow basis-\[92\.5px\]', reason && tight \? 'min-\[961px\]:flex min-\[961px\]:h-\[1lh\] min-\[961px\]:flex-wrap' : undefined\)/);
 });
 
-test('only the tooltip of a failed publish wraps', () => {
-  assert.match(editor, /className=\{unpublished \? 'max-w-xs whitespace-normal \[overflow-wrap:anywhere\]' : undefined\}/);
+test('only the tooltip of a reason wraps', () => {
+  assert.match(editor, /className=\{unpublished \|\| why \? 'max-w-xs whitespace-normal \[overflow-wrap:anywhere\]' : undefined\}/);
   assert.match(read('shared-components/Tooltip.tsx'), /const TIP = `[^`]*whitespace-nowrap/);
 });
 

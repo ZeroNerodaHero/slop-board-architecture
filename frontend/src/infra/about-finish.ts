@@ -32,6 +32,16 @@ export function notPublished(err: unknown): string {
   return `${NOT_PUBLISHED}: ${err instanceof Error && err.message ? readable(err) : "could not publish"}`;
 }
 
+export function notSaved(why: string): string {
+  return why ? `${NOT_SAVED}: ${why}` : NOT_SAVED;
+}
+
+export function whyRefused(err: unknown): string {
+  if (!(err instanceof Error) || !("status" in err) || err.status !== 400 || !("data" in err)) return "";
+  const { data } = err;
+  return data && typeof data === "object" && "error" in data && typeof data.error === "string" ? data.error.trim() : "";
+}
+
 export function refusedFor(status: string, reason: unknown): string {
   if (status.startsWith(NOT_PUBLISHED)) return status;
   return reason instanceof Error && reason.message ? notPublished(reason) : NOT_PUBLISHED;

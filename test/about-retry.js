@@ -51,7 +51,7 @@ async function open(browser, { shape, width, touch, phone, bare }) {
       api.sent.push('save');
       const failing = api.fail;
       await (api.held ?? wait(api.saveMs));
-      return failing ? json({ error: 'refused' }, api.again ? 500 : 400) : json({ ...page, ...req.postDataJSON(), changed: true });
+      return failing ? json(api.again ? { error: 'refused' } : {}, api.again ? 500 : 400) : json({ ...page, ...req.postDataJSON(), changed: true });
     }
     if (p === '/api/users/billy/about-blocks/publish') {
       api.sent.push('publish');
