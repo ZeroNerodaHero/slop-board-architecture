@@ -1,6 +1,6 @@
 const http = require('http');
 const playwright = require('./browser');
-const { site } = require('./manage-mock');
+const { becomes, site } = require('./manage-mock');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -14,6 +14,10 @@ const same = (now, want, what) => {
 async function standIn() {
   const at = site();
   at.slow = null;
+  at.refuses = null;
+  at.came = [];
+  at.done = [];
+  at.told = 0;
   at.room.tab_title = 'a title';
   const server = http.createServer((req, res) => {
     const parts = [];
@@ -27,16 +31,27 @@ async function standIn() {
       const say = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       if (path === '/elsewhere') return res.writeHead(200, { 'content-type': 'text/html' }).end('elsewhere');
       if (path === '/slow-site') return wait(1500).then(() => res.writeHead(200, { 'content-type': 'text/html' }).end('elsewhere'));
+      if (/^\/api\/(login|logout)$/.test(path)) return say(...(await at.respond(req.method, path, JSON.parse(Buffer.concat(parts).toString() || '{}'))));
       if (/^\/(api|chat|rt)\//.test(path)) {
         if (req.method === 'GET' || !path.includes('/garden/')) return say(...at.read(path));
+        at.came.push(`${req.method} ${path}`);
+        if (at.refuses) {
+          res.on('finish', () => (at.told += 1));
+          return say(at.refuses, { error: 'not allowed' });
+        }
         const { slow } = at;
         const hold = () => new Promise((go) => at.held.push(go));
         if (slow === 'on its way') await hold();
         if (left) return undefined;
         const body = JSON.parse(Buffer.concat(parts));
         const channel = path.split('/channels/')[1]?.split('/')[0];
-        if (channel && channel !== at.room.channels[1].name && body.uid !== 'u2') return say(404, { error: 'no such channel' });
+        if (channel && channel !== at.room.channels[1].name && body.uid !== 'u2') {
+          at.came.push('404');
+          return say(404, { error: 'no such channel' });
+        }
         const done = at.store(req.method, path, body);
+        const { uid, ...saved } = body;
+        at.done.push(...Object.entries(saved).map((part) => JSON.stringify(part)));
         if (slow === 'stored') await hold();
         return say(200, done);
       }
@@ -88,6 +103,7 @@ async function open(browser, phone) {
   return {
     at,
     page,
+    phone,
     press,
     asked,
     until,
@@ -110,11 +126,12 @@ async function open(browser, phone) {
 
 const walks = async ({ at, page }, to) => {
   const url = `${at.url.replace('127.0.0.1', 'localhost')}/${to}`;
-  const go = async () => {
-    await page.evaluate((url) => void setTimeout(() => location.assign(url)), url);
-    await page.waitForURL(url, { waitUntil: 'commit', timeout: 6000 });
-  };
-  await go().catch(go);
+  for (let tries = 1; page.url() !== url; tries += 1) {
+    if (tries > 3) throw new Error(`still at ${page.url()}`);
+    if (tries > 1) console.log(`NOTE  the way to ${to} was broken off, try ${tries}`);
+    await page.evaluate((url) => void setTimeout(() => location.assign(url)), url).catch(() => undefined);
+    for (const end = Date.now() + 4000; page.url() !== url && Date.now() < end; ) await wait(20);
+  }
 };
 const LEAVES = {
   'the page is loaded again': ({ page }) => page.reload({ waitUntil: 'commit' }),
@@ -129,10 +146,16 @@ const SLOW = ['on its way', 'stored'];
 const leave = async (it, go) => {
   const held = it.at.held.splice(0);
   it.at.slow = null;
+  it.at.came.length = 0;
+  it.at.done.length = 0;
   await go(it);
   await wait(150);
   for (const answer of held) answer();
   await wait(100);
+};
+const cameOnce = ({ at }, how, comes) => {
+  same(at.done.filter((part, i) => at.done.indexOf(part) !== i), [], `what was stored twice after the page was left (${at.came})`);
+  if (how !== 'a slow site is opened') same(at.came.length, comes, 'saves that came after the page was left');
 };
 const FIELDS = {
   about: ['about', null, 'group-about', (room) => room.about],
@@ -161,12 +184,13 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS))
           await leave(it, go);
           await it.until(() => now(it.at.room), all.at(-1), 'what is stored');
           same(it.asked, [], 'questions');
+          cameOnce(it, how, 1);
         };
 const FORMS = {
-  role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown]],
-  channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown]]
+  role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
+  channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]
 };
-for (const [what, [tab, id, row, now]] of Object.entries(FORMS))
+for (const [what, [tab, id, row, now, comes]] of Object.entries(FORMS))
   for (const [how, go] of Object.entries(LEAVES))
     for (const slow of SLOW) {
       CASES[`${what}: both parts of one press are stored when ${how}, the first ${slow}`] = async (it) => {
@@ -177,6 +201,7 @@ for (const [what, [tab, id, row, now]] of Object.entries(FORMS))
         await it.until(() => it.at.held.length, 1, 'saves on their way');
         await leave(it, go);
         await it.until(() => now(it.at.room), ['one', 30], 'what is stored');
+        cameOnce(it, how, comes);
       };
       CASES[`${what}: every press is stored when its form was opened again and ${how}, the first one ${slow}`] = async (it) => {
         it.at.slow = slow;
@@ -190,8 +215,38 @@ for (const [what, [tab, id, row, now]] of Object.entries(FORMS))
         await it.write(`${id}-name`, 'three');
         await leave(it, go);
         await it.until(() => now(it.at.room), ['three', 30], 'what is stored');
+        cameOnce(it, how, comes);
       };
     }
+const REFUSALS = [400, 403, 409];
+Object.entries(FIELDS).forEach(([what, [tab, row, id, now]], i) =>
+  Object.entries(LEAVES).forEach(([how, go], j) => {
+    const refuses = REFUSALS[(i + j) % REFUSALS.length];
+    CASES[`${what}: refused with ${refuses}, it is not sent again when ${how}`] = async (it) => {
+      const was = now(it.at.room);
+      it.at.refuses = refuses;
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.until(() => it.at.told, 1, 'refusals');
+      await wait(200);
+      it.at.refuses = null;
+      await leave(it, go);
+      same([it.at.came, now(it.at.room)], [[], was], 'saves that came after the page was left, and what is stored');
+    };
+  })
+);
+CASES['about: what one account pressed is not sent as the next one when the page is loaded again'] = async (it) => {
+  const was = it.at.room.about;
+  it.at.slow = 'on its way';
+  await it.into('about');
+  await it.write('group-about', 'one');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.write('group-about', 'two');
+  await it.press('#group-manage-close');
+  await becomes(it, 'pal1');
+  await leave(it, LEAVES['the page is loaded again']);
+  same([it.at.came, it.at.room.about], [[], was], 'saves that came after the page was left, and what is stored');
+};
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {

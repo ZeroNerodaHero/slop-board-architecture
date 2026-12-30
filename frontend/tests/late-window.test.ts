@@ -159,6 +159,7 @@ const puts: string[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
+const broken: string[] = []
 let refused: RegExp | null = null
 let refusal: object = { error: 'broke' }
 let lost: [RegExp, () => Response] | null = null
@@ -178,7 +179,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   if (slow?.test(ask))
     await new Promise<void>((next, stop) => {
       waits.push({ ask, go: next })
-      init?.signal?.addEventListener('abort', () => stop(init.signal!.reason))
+      init?.signal?.addEventListener('abort', () => (broken.push(ask), stop(init.signal!.reason)))
     })
   if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
@@ -2817,6 +2818,39 @@ for (const [what, tab, id, path, sent] of [['filter word', 'automod', 'automod-w
     await pageEnds()
     assert.deepEqual(fieldSaves, ['pal1', 'fo3', 'kit'].map((name) => `${sent}: ${name}`))
   })
+
+for (const who of ['bob', null]) {
+  for (const waiting of [false, true])
+    for (const [what, open, id, path, stored] of PRESSED)
+      test(`${what}: what one account pressed is not sent as ${who ?? 'nobody'} when the page goes away, ${waiting ? 'one out and one waiting' : 'one out'}`, async () => {
+        const [first, second] = what === 'channel' ? ['one1', 'two2'] : ['one', 'two']
+        await open()
+        type(id, first)
+        slow = path
+        await submit(id)
+        if (waiting) {
+          type(id, second)
+          await submit(id)
+        }
+        await become(who)
+        await pageEnds()
+        assert.deepEqual(stored(), [])
+      })
+
+  for (const [what, tab, id, path] of [['filter word', 'automod', 'automod-word', /\/words$/], ['ban', 'bans', 'ban-name', /\/ban$/]] as const)
+    test(`${what}: what one account pressed is neither broken off nor sent as ${who ?? 'nobody'} when the page goes away`, async () => {
+      await manage('/groups/slop', tab)
+      slow = path
+      for (const name of ['pal1', 'fo3']) {
+        type(id, name)
+        await submit(id)
+      }
+      await become(who)
+      broken.length = 0
+      await pageEnds()
+      assert.deepEqual([fieldSaves, broken], [[], []])
+    })
+}
 
 for (const id of ['group-name', 'group-badge'])
   test(`${id}: the last press is sent when the page goes away while the one before is out`, async () => {

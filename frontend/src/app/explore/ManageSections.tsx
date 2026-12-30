@@ -1282,7 +1282,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
     void inTurn(
       turnKey(server, 'ban'),
       async (_, turn) => {
-        turn.leaving?.cut();
+        if (same()) turn.leaving?.cut();
         setBanning(who);
         try {
           if (!same()) return;

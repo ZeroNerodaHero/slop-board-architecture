@@ -176,7 +176,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     void inTurn(
       turnKey(server, 'word'),
       async (_, turn) => {
-        turn.leaving?.cut();
+        if (same()) turn.leaving?.cut();
         setAdding(word);
         try {
           if (!same()) return;

@@ -231,4 +231,23 @@ function site(crowd) {
   return at;
 }
 
-module.exports = { ENDS, OUTSIDE, site };
+async function becomes({ page, press, phone }, name) {
+  const panel = async () => {
+    if (phone && !(await page.locator('#user-drawer-open[aria-expanded=true]').count())) await press('#user-drawer-open:visible');
+    if (!phone) await page.mouse.move(30, 300);
+  };
+  await panel();
+  await press('#logout');
+  await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+  await panel();
+  await press('#login-link:visible, #account-login:visible');
+  await page.locator('#auth-name').fill(name);
+  await page.locator('#auth-password').fill('a-password-1!');
+  await press('#auth-submit');
+  await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+  if (!phone) return page.mouse.move(900, 6);
+  if (await page.locator('#user-drawer-open[aria-expanded=true]').count()) await page.keyboard.press('Escape');
+  await page.waitForTimeout(600);
+}
+
+module.exports = { becomes, ENDS, OUTSIDE, site };
