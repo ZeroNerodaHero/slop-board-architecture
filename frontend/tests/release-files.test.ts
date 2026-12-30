@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+
+import { steadyEntryName } from '../scripts/steady-entry-name.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const vite = join(root, 'node_modules/vite/bin/vite.js');
@@ -14,30 +16,24 @@ const PER_RELEASE = ['index.html', 'og-shell.html', 'version.json'];
 const temp = mkdtempSync(join(tmpdir(), 'release-files-'));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
-const EDITED_BUILD = `
-import { build, loadConfigFromFile } from 'vite';
-const [out, file, from, to] = process.argv.slice(1);
-const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' });
-let edits = 0;
-const edit = {
-  name: 'edit',
-  enforce: 'pre',
-  transform(code, id) {
-    if (!id.endsWith(file)) return null;
-    edits += code.split(from).length - 1;
-    return { code: code.replace(from, to), map: null };
-  }
-};
-await build({ ...config, configFile: false, logLevel: 'error', plugins: [edit, ...config.plugins], build: { ...config.build, outDir: out } });
-if (edits !== 1) throw new Error(edits + ' places to edit in ' + file);
-`;
-const PINNED = ['/src/app/explore/ServerRoom.tsx', 'pinned messages: ', 'pinned lines: '];
+const ROOM = 'src/app/explore/ServerRoom.tsx';
+const NEW_WORD = ['pinned messages: ', 'pinned lines: '] as const;
+const NEW_CLASS = ['className="flex justify-end"', 'className="flex justify-end pt-[1.2345rem]"'] as const;
 
-async function release(id: string, edit?: string[]): Promise<Map<string, Buffer>> {
+function changedCopy(id: string, [from, to]: readonly [string, string]): string {
+  const copy = join(temp, `${id}-code`);
+  cpSync(root, copy, { recursive: true, filter: (path) => !['node_modules', 'dist'].includes(relative(root, path)) });
+  symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
+  const code = readFileSync(join(copy, ROOM), 'utf8');
+  assert.equal(code.split(from).length, 2, `one place to change in ${ROOM}`);
+  writeFileSync(join(copy, ROOM), code.replace(from, to));
+  return copy;
+}
+
+async function release(id: string, change?: readonly [string, string]): Promise<Map<string, Buffer>> {
   const out = join(temp, id);
-  const command = edit ? ['--input-type=module', '-e', EDITED_BUILD, out, ...edit] : [vite, 'build', '--outDir', out, '--logLevel', 'error'];
-  await promisify(execFile)(process.execPath, command, {
-    cwd: root,
+  await promisify(execFile)(process.execPath, [vite, 'build', '--outDir', out, '--logLevel', 'error'], {
+    cwd: change ? changedCopy(id, change) : root,
     env: { ...process.env, NODE_ENV: 'production', NODE_OPTIONS: '', BUILD: id, BUILD_VERSION: '' },
     timeout: 240_000,
     killSignal: 'SIGKILL'
@@ -46,7 +42,7 @@ async function release(id: string, edit?: string[]): Promise<Map<string, Buffer>
   return new Map(files.map((file) => [join(file.parentPath, file.name).slice(out.length + 1), readFileSync(join(file.parentPath, file.name))]));
 }
 
-const builds = Promise.all([release('0ldbu1d'), release('nextbu1d'), release('ed1tbu1d', PINNED)]);
+const builds = Promise.all([release('0ldbu1d'), release('nextbu1d'), release('ed1tbu1d', NEW_WORD), release('sty1bu1d', NEW_CLASS)]);
 const sum = (file: Buffer) => createHash('sha256').update(file).digest('hex');
 const textOf = (files: Map<string, Buffer>, name: string) => files.get(name)!.toString();
 const namedIn = (text: string) => [...new Set([...text.matchAll(/assets\/[\w.~-]+\.(?:js|css)/g)].map((found) => found[0]))];
@@ -82,19 +78,39 @@ test('two releases of the same code differ only in the pages that name the relea
   }
 });
 
-test('a release that changes one page gives only that page and the boot file a new name', async () => {
-  const [old, , next] = await builds;
+const plain = (name: string) => name.replace(/-[\w-]{8,10}(?=\.)/, '');
+const stylesheetOf = (files: Map<string, Buffer>) => /var h="\/(assets\/[^"]+\.css)"/.exec(textOf(files, bootOf(files)))?.[1];
+
+function onlyThatPage(old: Map<string, Buffer>, next: Map<string, Buffer>) {
   const first = namedIn(textOf(next, 'index.html'));
   assert.ok(first.length > 50);
   const fresh = first.filter((name) => !old.has(name));
   assert.deepEqual(fresh, [bootOf(next)], `${fresh.length} of ${first.length} files of the first load have a new name`);
 
-  const added = [...next.keys()].filter((name) => /\.(js|css)$/.test(name) && !old.has(name)).map((name) => name.replace(/-[\w-]{8,10}(?=\.)/, ''));
+  const added = [...next.keys()].filter((name) => /\.(js|css)$/.test(name) && !old.has(name)).map(plain);
   assert.ok(added.includes('assets/ServerRoom.js') && added.includes('assets/ServerRoom.again.js'));
   assert.ok(added.length < 12, `${added.length} files have a new name: ${added.join(', ')}`);
 
   const twofold = [...next.keys()].filter((name) => name.startsWith('assets/') && !name.endsWith('.map') && old.has(name) && sum(old.get(name)!) !== sum(next.get(name)!));
   assert.deepEqual(twofold, [], 'one name never has two contents');
+  return added;
+}
+
+test('a release that changes one page gives only that page and the boot file a new name', async () => {
+  const [old, , next] = await builds;
+  const added = onlyThatPage(old, next);
+  assert.deepEqual(added.filter((name) => name.endsWith('.css')), []);
+});
+
+test('a release that adds a class gives only that page, the stylesheet and the boot file a new name', async () => {
+  const [old, , , next] = await builds;
+  const added = onlyThatPage(old, next);
+  assert.deepEqual(added.filter((name) => name.endsWith('.css')), ['assets/index.css']);
+  for (const [files, styled] of [[old, false], [next, true]] as const) {
+    const sheet = stylesheetOf(files)!;
+    assert.equal(textOf(files, sheet).includes('1.2345rem'), styled, `${sheet} is the stylesheet of its own release`);
+    assert.ok(partsOf(files).__partFiles('ServerRoom').includes(sheet), 'a lazy part asks for the same stylesheet as the page');
+  }
 });
 
 test('the boot file names every lazy part and the files it needs, and no other file does', async () => {
@@ -188,4 +204,21 @@ test('a page whose boot file did not come asks for its table once more, and a fi
   const broken = new TypeError('Importing a module script failed.');
   await assert.rejects(load(() => Promise.reject(broken), 'UserModal'));
   assert.deepEqual([failed[1]!.payload === broken, failed[1]!.files], [true, ['assets/UserModal.js']]);
+});
+
+test('the build stops when vite names the entry in another way', () => {
+  type Hash = (chunk: { name: string; isEntry: boolean; viteMetadata?: { importedCss: Set<string> } }) => string | undefined;
+  const named = (augmentChunkHash?: Hash) => {
+    const css = { name: 'vite:css-post', augmentChunkHash };
+    (steadyEntryName().configResolved as unknown as (config: { plugins: object[] }) => void)({ plugins: [css] });
+    return css.augmentChunkHash!;
+  };
+  const chunk = (isEntry: boolean, ...styles: string[]) => ({ name: 'index', isEntry, viteMetadata: { importedCss: new Set(styles) } });
+  const today: Hash = ({ viteMetadata }) => [...viteMetadata!.importedCss].join('') || undefined;
+
+  assert.equal(named(today)(chunk(true, 'a.css', 'b.css')), undefined);
+  assert.equal(named(today)(chunk(true)), undefined);
+  assert.equal(named(today)(chunk(false, 'a.css', 'b.css')), 'a.cssb.css');
+  assert.throws(() => named(), /^Error: vite's css-post changed shape: no augmentChunkHash$/);
+  assert.throws(() => named((one) => `${today(one)}logo.svg`)(chunk(true, 'a.css')), /^Error: vite's css-post changed shape: it adds a\.csslogo\.svg to the name of index, not a\.css$/);
 });

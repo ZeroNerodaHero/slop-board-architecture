@@ -11,6 +11,7 @@ import { defineConfig, loadEnv, type Plugin, type ResolvedConfig } from 'vite';
 
 import { repairedVirtuoso } from './scripts/repair-virtuoso.ts';
 import { shareShell } from './scripts/share-shell.ts';
+import { steadyEntryName } from './scripts/steady-entry-name.ts';
 import tailwindConfig from './tailwind.config';
 
 const techDocs = (dir: string): Plugin => ({
@@ -471,6 +472,7 @@ export default defineConfig(({ mode }) => {
         { path: '^/profile/[^/]+/?$', module: '/src/app/profile/ProfilePage.tsx' }
       ]),
       deferStylesheet(boot, join(here, 'src', 'app', 'globals.css'), '^/$'),
+      steadyEntryName(),
       partDoors(boot),
       bootScript(join(here, 'src', 'boot'), boot),
       buildMeta(build),
