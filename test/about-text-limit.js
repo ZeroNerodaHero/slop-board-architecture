@@ -52,6 +52,12 @@ async function open(browser, phone, md) {
       api.draft = { blocks: blocks.map((b) => ({ ...b, md: [...b.md].slice(0, MAX).join('').trimEnd() })), cols, pcols };
       return json(page(api.draft, true));
     }
+    if (p === '/api/users/billy/about-blocks/publish') {
+      const { blocks, cols, pcols } = req.postDataJSON();
+      Object.assign(live, { blocks, cols, pcols });
+      Object.assign(api, { draft: live, published: true });
+      return json(page(live, false));
+    }
     if (p === '/api/users/billy/about-blocks/draft') return json(page(api.draft, api.draft !== live));
     if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
     if (p === '/api/users/billy/about-blocks') return json(page(live, false));
@@ -160,6 +166,41 @@ async function kept(at, id, changed = true) {
   const after = await shown(at, id);
   expect(before === after, `the screen had ${before.length} characters, a reload shows ${after.length}`);
 }
+
+const stands = ({ page }, id) =>
+  page.evaluate((what) => {
+    const el = document.querySelector(what);
+    const s = getSelection();
+    const lines = [...el.querySelectorAll('p,li')];
+    const spot = (node, offset) => {
+      const line = lines.findIndex((one) => one.contains(node));
+      if (line < 0) return [line, offset];
+      const before = document.createRange();
+      before.selectNodeContents(lines[line]);
+      before.setEnd(node, offset);
+      return [line, before.toString().length, before.cloneContents().querySelectorAll('br').length];
+    };
+    return { html: el.innerHTML, heights: lines.map((one) => Math.round(one.getBoundingClientRect().height * 10) / 10), caret: [spot(s.anchorNode, s.anchorOffset), spot(s.focusNode, s.focusOffset)] };
+  }, box(id));
+
+const same = (now, was, when) => {
+  for (const what of ['heights', 'caret', 'html']) {
+    const [is, had] = [now, was].map((one) => JSON.stringify(one[what]).slice(0, 160));
+    expect(JSON.stringify(now[what]) === JSON.stringify(was[what]), `${when} the ${what} went from ${had} to ${is}`);
+  }
+};
+
+const publicLines = async ({ page, api }) => {
+  await page.locator('#about-modal-close').click();
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await page.locator('#about-done').click();
+  await until(() => api.published, 'the page is published');
+  await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#about-edit').waitFor();
+  const text = page.locator('.about-md').filter({ hasText: 'abcdefgh' }).locator('p');
+  await text.first().waitFor();
+  return (await text.allTextContents()).map((line) => line.trim()).filter(Boolean);
+};
 
 const words = (n) => 'abcd efgh '.repeat(Math.ceil(n / 10)).slice(0, n - 1) + 'z';
 const addresses = (n) => Array.from({ length: n }, (_, i) => `https://x.example/songs/2026/some-long-name-${1000 + i}/listen`).join('\n');
@@ -338,6 +379,49 @@ const ordered = (order) => ({
     await saves(at, `${words(MAX - 5)}你好吗`);
   }]
 });
+
+const TOP = 'abcdefgh\n\nijkl mnop\n\n';
+const topped = (free = 0) => TOP + words(MAX - TOP.length - free);
+const filled = `${topped(3)}qrs`;
+const EMPTY = 'on an empty line';
+const STANDS = { [EMPTY]: 8, 'at the start of a line': 8, 'in the middle of a word': 10, 'at the end of the text': -1 };
+const stand = async (at, where) => {
+  if (where === EMPTY) {
+    await edit(at, FIRST, 8);
+    await at.page.keyboard.press('Enter');
+  }
+  await edit(at, FIRST);
+  await at.page.keyboard.type('qrs');
+  await edit(at, FIRST, STANDS[where]);
+  if (STANDS[where] === 8) await at.page.keyboard.press('ArrowRight');
+  await wait(900);
+  const { caret, heights } = await stands(at, FIRST);
+  expect(heights.length === (where === EMPTY ? 4 : 3) && heights.every((one) => one > 5), `the lines are ${heights}`);
+  expect(STANDS[where] !== 8 || `${caret[0]}` === '1,0,0', `the caret is at ${caret[0]}`);
+  expect(md(at, FIRST) === filled, `the box is not full, saved ${md(at, FIRST).length}`);
+};
+const nothing = (refuse, where) => [topped(3), async (at) => {
+  await stand(at, where);
+  const was = await stands(at, FIRST);
+  const { saves: sent } = at.api;
+  for (const [when, act] of [['after the refusal', refuse], ['after the next letter', () => at.page.keyboard.type('x')]]) {
+    await act(at);
+    await wait(300);
+    same(await stands(at, FIRST), was, when);
+  }
+  await wait(900);
+  expect(at.api.saves === sent, 'the refusal was saved');
+  expect(md(at, FIRST) === filled, `the draft ends in ${md(at, FIRST).slice(-14)}`);
+  const lines = await publicLines(at);
+  expect(JSON.stringify(lines) === JSON.stringify(filled.split('\n\n')), `the public page has ${JSON.stringify(lines.map((line) => line.slice(-12)))}`);
+}];
+const REFUSED = {
+  'a pasted link': (at) => paste(at, FIRST, 'https://example.com/a-page-of-mine'),
+  'pasted lines': (at) => paste(at, FIRST, 'one\ntwo\nthree')
+};
+const refusals = Object.fromEntries(
+  Object.entries(REFUSED).flatMap(([what, refuse]) => Object.keys(STANDS).map((where) => [`${what} refused ${where} changes nothing`, nothing(refuse, where)]))
+);
 
 const LINK = '#about-set-href';
 const TOO_LONG = 'too long: 500 characters at most';
@@ -972,7 +1056,7 @@ const fromLink = (word, free, arrives) => [{ md: spotted(free), href: `${SITE}wo
   await says(at, whole ? '' : CUT, whole ? 0 : 1);
   const now = await boxLetters(at);
   expect(now.startsWith(`moss lark fe${arrives}rn\n`), `the box has ${now.slice(0, 30)}`);
-  await kept(at, FIRST);
+  await kept(at, FIRST, arrives !== '');
   await until(() => md(at, FIRST).startsWith(`moss lark fe${arrives}rn\n`), 'the box is saved');
   expect(md(at, FIRST).length <= MAX, `${md(at, FIRST).length} characters are saved`);
   await until(() => href(at) === new URL(`${SITE}${whole ? '' : word}`).href || href(at) === `${SITE}${whole ? '' : word}`, `the link is saved, not ${href(at)}`);
@@ -1193,7 +1277,45 @@ const besideSign = (field, sign) => {
   }];
 };
 
+const linePlace = ({ page }, line) =>
+  page.locator(box(FIRST)).evaluate((el, n) => {
+    const { left, top, height } = el.children[n].getBoundingClientRect();
+    return { x: left + 3, y: top + height / 2 };
+  }, line);
+
+const fromOutside = ({ page }) =>
+  page.evaluate(async () => {
+    const frame = Object.assign(document.createElement('iframe'), { srcdoc: '<!doctype html><body style="margin: 20px"><p id="words">elk</p>' });
+    frame.style.cssText = 'position: fixed; left: 10px; bottom: 10px; width: 200px; height: 100px; z-index: 2147483647; background: white';
+    await new Promise((done) => {
+      frame.onload = done;
+      document.body.append(frame);
+    });
+    const words = frame.contentDocument.querySelector('#words');
+    frame.contentWindow.getSelection().selectAllChildren(words);
+    const [outer, inner] = [frame, words].map((one) => one.getBoundingClientRect());
+    return { x: outer.left + inner.left + 8, y: outer.top + inner.top + inner.height / 2 };
+  });
+
+const refusedDrop = (line) => [topped(3), async (at) => {
+  await stand(at, EMPTY);
+  await edit(at, FIRST, 3);
+  const was = await stands(at, FIRST);
+  const { saves: sent } = at.api;
+  const from = await fromOutside(at);
+  await mouseDrag(at, from, await linePlace(at, line));
+  await until(async () => (await heard(at)) === CUT, 'the drop is told');
+  same(await stands(at, FIRST), was, 'after the refusal');
+  await at.page.locator(box(FIRST)).evaluate((el) => el.focus());
+  await at.page.keyboard.type('x');
+  await wait(900);
+  same(await stands(at, FIRST), was, 'after the next letter');
+  expect(at.api.saves === sent && md(at, FIRST) === filled, 'the refusal was saved');
+}];
+
 const draggedIn = {
+  'words dragged from another page onto an empty line of a full text box change nothing': refusedDrop(1),
+  'words dragged from another page onto a line of a full text box change nothing': refusedDrop(2),
   ...Object.fromEntries(Object.entries({ fox: '\u{1F98A}', flag: FLAG, family: FAMILY, 'dark thumb': '\u{1F44D}\u{1F3FF}' }).flatMap(([name, sign]) =>
     ['md', 'title', 'sub'].map((field) => [`a letter dragged behind a ${name} in the ${field} and undone leaves the ${name} whole for the next letter`, besideSign(field, sign)])
   )),
@@ -1997,6 +2119,34 @@ const tests = {
     await compose(at, LETTERS, '你好吗朋友们再见');
     const bold = words(MAX - 5011);
     await saves(at, `${words(5000)}\n\n**${bold.slice(0, 10)}你好吗朋友${bold.slice(10)}**`);
+  }],
+  ...refusals,
+  'a paste refused on a new last line leaves the line and the caret on it': [words(MAX - 1), async (at) => {
+    await edit(at, FIRST);
+    await at.page.keyboard.press('Enter');
+    await wait(100);
+    const was = await stands(at, FIRST);
+    expect(was.heights.length === 2 && was.heights[1] > 5 && was.caret[1][0] === 1, `the new line is ${JSON.stringify([was.heights, was.caret])}`);
+    await REFUSED['a pasted link'](at);
+    await wait(300);
+    same(await stands(at, FIRST), was, 'after the refusal');
+    await at.page.keyboard.type('!');
+    await wait(300);
+    same(await stands(at, FIRST), was, 'after the next letter');
+    await kept(at, FIRST, false);
+    expect(at.api.saves === 0 && md(at, FIRST) === words(MAX - 1), 'the refusal was saved');
+  }],
+  'undo after a refused paste takes back what went in before it': [topped(1), async (at) => {
+    await edit(at, FIRST, 4);
+    const was = await stands(at, FIRST);
+    await at.page.keyboard.type('q');
+    await REFUSED['a pasted link'](at);
+    await wait(100);
+    await at.page.keyboard.press(`${mod}+z`);
+    await wait(300);
+    same(await stands(at, FIRST), was, 'after the undo');
+    await at.page.keyboard.press(`${mod}+Shift+z`);
+    await saves(at, topped(1).replace('abcd', 'abcdq'));
   }],
   'cdp: a commit on a new line is cut on that line': [`${words(MAX - 7)}`, async (at) => {
     await edit(at, FIRST);
