@@ -81,7 +81,10 @@ const FONT: Record<AboutBlock['font'], string> = { geist: 'font-sans', mono: 'fo
 const ALIGN: Record<AboutBlock['align'], string> = { left: 'text-left', center: 'text-center', right: 'text-right' };
 const JUSTIFY: Record<AboutBlock['align'], string> = { left: 'justify-start', center: 'justify-center', right: 'justify-end' };
 const CARD = 'rounded-card border border-primaryStroke bg-backgroundSecondary';
-const TITLE = 'text-sm font-bold text-textPrimary';
+const BREAKS = '[overflow-wrap:anywhere]';
+const TITLE = cn('text-sm font-bold text-textPrimary', BREAKS);
+const HEADER =
+  "flex min-h-14 flex-col overflow-hidden bg-cover bg-center px-3 pb-2.5 before:h-2.5 before:content-[''] [[data-fitting]_&]:shrink-0 [[data-fitting]_&]:overflow-visible [[data-fitting]_&]:before:h-0";
 
 const NEVER_SMALLER = 99;
 const sideRoom = (px: number) => ({ '--side': `${px}px` }) as CSSProperties;
@@ -480,7 +483,7 @@ function LinkOut({ href, align }: { href: string; align: AboutBlock['align'] }) 
   if (!href) return null;
   return (
     <div className={cn('flex', JUSTIFY[align])}>
-      <ExternalLink data-link href={href} from={FROM} className={buttonClassName('secondary', 'gap-1.5 px-3 py-1 text-xs', 'sm')}>
+      <ExternalLink data-link href={href} from={FROM} className={buttonClassName('secondary', cn('gap-1.5 px-3 py-1 text-xs', BREAKS), 'sm')}>
         <RiExternalLinkLine size={12} aria-hidden />
         {shortLink(href)}
       </ExternalLink>
@@ -508,8 +511,8 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
       )}
     >
       {header ? (
-        <div style={headStyle} className={cn('flex min-h-14 items-end bg-cover bg-center px-3 py-2.5', b.file > 0 && 'min-h-28')}>
-          <h3 className={cn('w-full text-lg font-extrabold uppercase leading-tight tracking-wide text-white', ALIGN[b.align])}>{signPieces(b.title)}</h3>
+        <div style={headStyle} className={cn(HEADER, b.file > 0 && 'min-h-28')}>
+          <h3 className={cn('mt-auto w-full shrink-0 text-lg font-extrabold uppercase leading-tight tracking-wide text-white', BREAKS, ALIGN[b.align])}>{signPieces(b.title)}</h3>
         </div>
       ) : (
         b.title && (
@@ -524,12 +527,12 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
         {label && (
           <div className={cn('flex', JUSTIFY[b.align])}>
             {b.link && !edit ? (
-              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs', 'sm')}>
+              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs', BREAKS), 'sm')}>
                 <RiExternalLinkLine size={12} aria-hidden />
                 {label}
               </ExternalLink>
             ) : (
-              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', 'gap-1.5 px-3 py-1 text-xs opacity-60', 'sm')}>
+              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS), 'sm')}>
                 {label}
               </span>
             )}
@@ -854,7 +857,7 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
         <blockquote className="border-l-2 border-primaryBlue pl-3" style={sideRoom(NEVER_SMALLER)}>
           <HtmlView html={html} className="text-base italic text-textPrimary" />
         </blockquote>
-        {b.sub && <figcaption className="pl-3 text-xs text-textTertiary">— {signPieces(b.sub)}</figcaption>}
+        {b.sub && <figcaption className={cn('pl-3 text-xs text-textTertiary', BREAKS)}>— {signPieces(b.sub)}</figcaption>}
       </figure>
     </Shell>
   );
@@ -866,7 +869,7 @@ function Divider({ b }: { b: AboutBlock }) {
     <div className="flex items-center gap-3 py-1">
       <span role="separator" style={line} className="h-px flex-1 bg-primaryStroke" />
       {b.title && (
-        <span style={b.ink ? { color: b.ink } : undefined} className="text-[11px] font-semibold uppercase tracking-wider text-textTertiary">
+        <span style={b.ink ? { color: b.ink } : undefined} className={cn('text-[11px] font-semibold uppercase tracking-wider text-textTertiary', BREAKS)}>
           {signPieces(b.title)}
         </span>
       )}
