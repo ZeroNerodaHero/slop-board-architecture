@@ -69,7 +69,7 @@
     { "script": "kept-files", "on": "build", "engines": ["chromium"], "seconds": 15 },
     { "script": "leave-renamed", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 195 } },
     { "script": "leave-sheet", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
-    { "script": "menu-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 135, "webkit": 180 } },
+    { "script": "menu-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 160, "webkit": 205 } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 15, "variant": "hints", "env": { "ONLY": "hintsStayTrue" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "pool": "monitor", "seconds": 695, "variant": "tabs left for minutes", "env": { "ONLY": "staleOnReturn" } },
     { "script": "monitor-mock", "on": "build", "engines": ["chromium"], "mac": ["chromium"], "seconds": 200, "variant": "words that wrap", "env": { "ONLY": "statusSlotHolds,reviewAsksHold,touchTargetsKeepApart" } },

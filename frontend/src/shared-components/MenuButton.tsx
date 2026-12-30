@@ -66,6 +66,7 @@ export function MenuButton({
   const [armed, setArmed] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLUListElement | null>(null);
+  const pressed = useRef(false);
   const [host, setHost] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -119,10 +120,15 @@ export function MenuButton({
     rows[(i + (ahead ? 1 : -1) + rows.length) % rows.length]?.focus();
   }
 
+  const holdsFocus = () => !!menu.current?.contains(document.activeElement);
+  const giveBack = () => {
+    if (holdsFocus()) button.current?.focus({ preventScroll: true });
+  };
+
   function pickedInBody(e: MouseEvent<HTMLUListElement>) {
     if (!body || !(e.target instanceof Element) || !e.target.closest('[role="menuitem"]')) return;
     setOpen(false);
-    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+    giveBack();
   }
 
   if (items.length === 0 && !body) return null;
@@ -138,7 +144,12 @@ export function MenuButton({
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           {...buttonAttrs}
+          onMouseDown={(e) => {
+            pressed.current = e.button === 0 && holdsFocus();
+          }}
           onClick={() => {
+            pressed.current = false;
+            if (open && document.activeElement !== button.current) button.current?.focus({ preventScroll: true });
             setHost(button.current?.closest<HTMLElement>('dialog:modal') ?? document.body);
             setArmed(null);
             setOpen((was) => !was);
@@ -162,6 +173,10 @@ export function MenuButton({
             onMouseDown={(e) => e.preventDefault()}
             onClick={pickedInBody}
             onBlur={(e) => {
+              if (pressed.current) {
+                pressed.current = false;
+                return;
+              }
               const to = e.relatedTarget;
               if (!(to instanceof Node) || menu.current?.contains(to) || button.current === to) return;
               setOpen(false);
@@ -204,7 +219,7 @@ export function MenuButton({
                     }
                     setOpen(false);
                     item.onPick();
-                    if (menu.current?.contains(document.activeElement)) button.current?.focus({ preventScroll: true });
+                    giveBack();
                   }}
                 >
                   {item.icon}
