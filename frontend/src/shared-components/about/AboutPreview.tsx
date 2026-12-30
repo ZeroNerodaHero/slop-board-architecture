@@ -15,7 +15,8 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { ProfileCard, type ProfilePeek, useProfileCard } from '@/shared-components/ProfilePopup';
 import { Segmented } from '@/shared-components/Segmented';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TapReason } from '@/shared-components/TapReason';
+import { Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
 import { closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
 import { useStackedWindow } from '@/shared-components/useStackedWindow';
 import { cn } from '@/utils/cn';
@@ -206,6 +207,7 @@ export function AboutPreview({
   const root = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLElement>(null);
   const [view, setView] = useState<PreviewView>('profile');
+  const [whyAt, setWhyAt] = useState<TooltipAt | undefined>(undefined);
   const small = useIsMobile();
   const tight = useAtomValue(textSizeAtom) > 100;
   const peek = useProfileCard(name);
@@ -250,8 +252,13 @@ export function AboutPreview({
       id="about-preview-publish"
       type="button"
       aria-disabled={blocked}
+      aria-describedby={nothing ? 'about-preview-why' : undefined}
       aria-busy={blocked && changed}
       {...press}
+      onPointerDownCapture={(e) => {
+        const link = root.current?.querySelector('#about-preview-link')?.getBoundingClientRect();
+        setWhyAt(e.pointerType === 'touch' && link && e.currentTarget.getBoundingClientRect().top >= link.bottom ? 'left' : undefined);
+      }}
       onClick={(e) => {
         if (!nothing) onPublish(e);
       }}
@@ -341,7 +348,9 @@ export function AboutPreview({
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {discard}
             <SplitPublish id="about-preview-save-preset" slots={presets} onSave={onSavePreset} name={name} meta={meta}>
-              {nothing ? <Tooltip content="nothing to publish">{publish}</Tooltip> : publish}
+              <TapReason id="about-preview-why" why={nothing ? 'nothing to publish' : null} at={whyAt}>
+                {publish}
+              </TapReason>
             </SplitPublish>
           </div>
         </footer>
