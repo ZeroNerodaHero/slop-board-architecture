@@ -855,6 +855,7 @@ export function takeOut(inputType: string, from: Spot, to: Spot) {
   if (!own) return false;
   edit(() => {
     pick(from, to);
+    if (engine.splits) eatLone(' ');
     clear();
     pick(from);
   });

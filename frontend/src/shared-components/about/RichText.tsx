@@ -33,6 +33,7 @@ import {
   freeSpace,
   GAP,
   gapAt,
+  holdLast,
   holdLone,
   holdSpace,
   keepInText,
@@ -451,6 +452,21 @@ function joinSpaced(root: HTMLElement, picks: Pick[], spot: Over): boolean {
   const at = spotIn(root);
   if (!spaced || !at) return false;
   writeLine(root, picks, at, spaced.line, spaced.line, spaced.copy.innerHTML, spaced.after);
+  return true;
+}
+
+function dropWide(root: HTMLElement, picks: Pick[], over: Over, firm: Set<Text>, cut: boolean): boolean {
+  const at = spotIn(root);
+  const was = shotOf(root.innerHTML);
+  const { endContainer: text, endOffset } = over;
+  if (!at || !holdLast(root, over, firm) || !(text instanceof Text) || text.length - endOffset < 2) return false;
+  const wide = { startContainer: over.startContainer, startOffset: over.startOffset, endContainer: text, endOffset: text.length - 1 };
+  const endStep = () => {
+    if (cut) window.getSelection()?.collapse(text, over.startOffset);
+  };
+  writeOver(root, picks, at, wide, '', endStep, [], 'delete');
+  const pick = picks.at(-1);
+  if (pick) pick.was = was;
   return true;
 }
 
@@ -977,6 +993,7 @@ export function RichText({
         kept.current = over && !e.inputType.startsWith('history') ? keptSpace(el, over, lost.current, e.inputType === 'insertParagraph' && lineAt(el, over.startContainer) === lineAt(el, over.endContainer)) : null;
       if (over && DELETES.test(e.inputType) && whole(() => joinPicked(el, splits.current, picks.current, lost.current, over, '') || joinSpaced(el, picks.current, over))) return e.preventDefault();
       if (over && DELETES.test(e.inputType)) noteBreak(el, taken.current, over);
+      if (over && DELETES.test(e.inputType) && inChromium() && whole(() => dropWide(el, picks.current, over, firm.current, e.inputType === 'deleteByCut'))) return e.preventDefault();
       if (range && over && DELETES.test(e.inputType)) keepsLinkLine(el, range);
       if (!e.inputType.startsWith('insert') || !e.cancelable) return;
       if (composing.current && e.inputType === 'insertFromComposition') return;

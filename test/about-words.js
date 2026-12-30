@@ -3398,6 +3398,87 @@ for (const phone of [false, true])
         }
       ]);
     }
+const pickSunny = Array(5).fill('Shift+ArrowRight');
+const FIRST_GONE = [
+  ['picked and deleted with backspace', 0, [...pickSunny, 'Backspace']],
+  ['picked and deleted with delete', 0, [...pickSunny, 'Delete']],
+  ['picked and cut', 0, [...pickSunny, 'ControlOrMeta+x']],
+  ['deleted letter by letter', 5, Array(5).fill('Backspace')],
+  ...(ENGINE === 'chromium'
+    ? [
+        ['deleted as a word', 5, [WORD_BACK]],
+        ['deleted, undone and redone', 0, [...pickSunny, 'Backspace', UNDO, REDO]]
+      ]
+    : [])
+];
+const GONE_IN = [
+  ['a line', (line) => line],
+  ['a line after a soft break', (line) => `one\n${line}`],
+  ['a list', (line) => `- one\n- ${line}\n- six`],
+  ['a quote', (line) => `> ${line}`],
+  ['a line with two spaces behind the word', (line) => line.replace('sunny ', 'sunny  ')]
+];
+for (const phone of [false, true])
+  for (const [where, around] of phone ? GONE_IN.slice(0, 1) : GONE_IN)
+    for (const [what, from, keys] of FIRST_GONE)
+      for (const mark of phone || where !== 'a line' ? GAP_MARKS.slice(0, 1) : GAP_MARKS) {
+        const md = around(`sunny ${mark('day')} out`);
+        const tidy = (text) => (ENGINE === 'webkit' ? text.replace(/ +/g, ' ') : text);
+        CASES.push([
+          `${phone ? 'phone' : 'desktop'}: the first word of ${where} ${what} keeps the next one off ${JSON.stringify(md)}`,
+          async (browser, user) => {
+            const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+              await caret('sunny', from);
+              await pressAll(page, keys);
+              await page.keyboard.type('alpha');
+              const shown = tidy(await page.locator(INK).evaluate((el) => el.innerText.replace(/\s/g, ' ')));
+              expect(shown.includes('alpha day out'), `the box shows ${JSON.stringify(shown)}`);
+              return around(`alpha ${mark('day')} out`).replace('alpha  ', 'alpha ');
+            });
+            const seen = typedIn(page.replace(/<br>/g, ' '));
+            expect(seen.includes('alpha day out') && page.replace(/<[^>]*>/g, '|').includes('alpha |'), `the page has ${page}`);
+          }
+        ]);
+      }
+for (const md of ENGINE === 'chromium' ? ['sunny **day** out', 'sunny  **day** out', 'sunny   [day](https://x.example/a) out'] : [])
+  for (const [what, key] of [
+    ['deleted', 'Backspace'],
+    ['cut', 'ControlOrMeta+x']
+  ])
+    CASES.push([
+      `the first word of a line ${what} and a new one typed, undone step by step in ${JSON.stringify(md)}`,
+      async (browser, user) =>
+        void (await edit(browser, user, false, md, async ({ page, caret }) => {
+          await caret('sunny', 0);
+          const was = await wordsIn(page);
+          await pressAll(page, [...pickSunny, key]);
+          await page.keyboard.type('alpha');
+          const steps = [await wordsIn(page)];
+          while (steps.at(-1) !== was && steps.length < 9) {
+            await page.keyboard.press(UNDO);
+            steps.push(await wordsIn(page));
+          }
+          expect(steps.at(-1) === was, `the undos leave ${steps.join(' then ')}`);
+          const glued = steps.find((step) => !/^<p>(?:\w* +|\w*&nbsp;)</.test(step));
+          expect(!glued, `an undo leaves ${glued}`);
+          return md.replace(/ +/g, ' ');
+        }))
+    ]);
+for (const [what, picked, want] of [
+  ['the first word', 5, '**day** out'],
+  ['all words', 13, '']
+])
+  CASES.push([
+    `${what} of a line deleted, nothing typed, saves no space`,
+    async (browser, user) => {
+      const page = await edit(browser, user, false, 'sunny **day** out', async ({ page, caret }) => {
+        await caret('sunny', 0);
+        await pressAll(page, [...Array(picked).fill('Shift+ArrowRight'), 'Backspace']);
+        return want;
+      });
+      expect(page === (want && '<p><strong>day</strong> out</p>'), `the page has ${page}`);
+    }
+  ]);
 const MANY_LINES = Array.from({ length: 1500 }, (_, i) => `line ${i + 1}`).join('\n');
 for (const [what, right, picked, end, md = 'we **love** summer'] of [
   ['behind the bold word', 7, 0, ' summer'],
