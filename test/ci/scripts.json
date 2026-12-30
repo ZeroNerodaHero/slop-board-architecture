@@ -21,7 +21,7 @@
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 125 } },
     { "script": "about-first-line", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 95 } },
     { "script": "about-held-draft", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 115, "webkit": 145 } },
-    { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 365 }, "env": { "LANES": "4" } },
+    { "script": "about-kept", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 320, "webkit": 445 }, "env": { "LANES": "4" } },
     { "script": "about-left-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 110 }, "env": { "LANES": "4" } },
     { "script": "about-list-numbers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
     { "script": "about-long-text", "on": "build", "engines": ["chromium"], "seconds": 30 },
