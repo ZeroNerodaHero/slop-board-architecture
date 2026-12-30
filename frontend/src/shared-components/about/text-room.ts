@@ -752,16 +752,29 @@ function placeAt(root: HTMLElement, offset: number): [Node, number] {
   return [root, root.childNodes.length];
 }
 
+function spotAgain(root: HTMLElement, node: Node, offset: number): () => [Node, number] {
+  const at = document.createRange();
+  const line = lineAt(root, node);
+  if (line) {
+    at.setStart(node, offset);
+    const lines = linesOf(root);
+    const below = lines.length - lines.indexOf(line);
+    const behind = lineSpot(line) - lineSpot(line, at);
+    return () => {
+      const again = linesOf(root).at(-below);
+      return again ? nodeAt(again, Math.max(0, lineSpot(again) - behind)) : [root, root.childNodes.length];
+    };
+  }
+  at.selectNodeContents(root);
+  at.setStart(node, offset);
+  const behind = at.toString().length;
+  return () => placeAt(root, (root.textContent ?? '').length - behind);
+}
+
 export function keptSpot(root: HTMLElement): () => void {
   const at = spotIn(root);
   if (!at) return () => undefined;
-  const picked = at.toString().length;
-  const after = document.createRange();
-  after.selectNodeContents(root);
-  after.setStart(at.endContainer, at.endOffset);
-  const behind = after.toString().length;
-  return () => {
-    const end = (root.textContent ?? '').length - behind;
-    window.getSelection()?.setBaseAndExtent(...placeAt(root, end - picked), ...placeAt(root, end));
-  };
+  const start = spotAgain(root, at.startContainer, at.startOffset);
+  const end = spotAgain(root, at.endContainer, at.endOffset);
+  return () => window.getSelection()?.setBaseAndExtent(...start(), ...end());
 }

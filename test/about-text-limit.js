@@ -419,6 +419,36 @@ const REFUSED = {
   'a pasted link': (at) => paste(at, FIRST, 'https://example.com/a-page-of-mine'),
   'pasted lines': (at) => paste(at, FIRST, 'one\ntwo\nthree')
 };
+const NIHAO = ['n', 'ni'];
+const WORDS = {
+  'cdp: a composed word': (at) => compose(at, NIHAO, '你'),
+  'events as in safari: a composed word': (at) => composeEvents(at, FIRST, 'safari', NIHAO, '你')
+};
+const TAKEN = {
+  [EMPTY]: filled,
+  'at the start of a line': filled.replace('\n\n', ''),
+  'in the middle of a word': filled.replace('ij', 'i'),
+  'at the end of the text': filled.slice(0, -1)
+};
+const composed = Object.fromEntries(
+  Object.entries(WORDS).flatMap(([what, refuse]) =>
+    Object.keys(STANDS).flatMap((where) => [
+      [`${what} refused ${where} changes nothing`, nothing(refuse, where)],
+      [`${what} refused ${where} leaves the next deletion in its place`, [topped(3), async (at) => {
+        await stand(at, where);
+        await refuse(at);
+        await wait(200);
+        await at.page.keyboard.press('Backspace');
+        await wait(200);
+        const lines = await at.page.locator(`${box(FIRST)} p`).count();
+        expect(lines === TAKEN[where].split('\n\n').length, `the deletion left ${lines} lines`);
+        await wait(700);
+        expect(md(at, FIRST) === TAKEN[where], `the draft begins with ${JSON.stringify(md(at, FIRST).slice(0, 24))} and ends in ${md(at, FIRST).slice(-6)}`);
+      }]]
+    ])
+  )
+);
+
 const refusals = Object.fromEntries(
   Object.entries(REFUSED).flatMap(([what, refuse]) => Object.keys(STANDS).map((where) => [`${what} refused ${where} changes nothing`, nothing(refuse, where)]))
 );
@@ -2121,6 +2151,16 @@ const tests = {
     await saves(at, `${words(5000)}\n\n**${bold.slice(0, 10)}你好吗朋友${bold.slice(10)}**`);
   }],
   ...refusals,
+  ...composed,
+  'bold refused over a pick from the start of a line leaves the pick': [topped(), async (at) => {
+    await edit(at, FIRST, 8);
+    await at.page.keyboard.press('ArrowRight');
+    for (let i = 0; i < 4; i += 1) await at.page.keyboard.press('Shift+ArrowRight');
+    const was = await stands(at, FIRST);
+    await at.page.keyboard.press(`${mod}+b`);
+    await wait(300);
+    same(await stands(at, FIRST), was, 'after the refusal');
+  }],
   'a paste refused on a new last line leaves the line and the caret on it': [words(MAX - 1), async (at) => {
     await edit(at, FIRST);
     await at.page.keyboard.press('Enter');
