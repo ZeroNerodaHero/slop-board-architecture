@@ -1620,6 +1620,35 @@ ENDLESS.push(
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   }]
 );
+const inWindow = (it) =>
+  it.page.evaluate(() => {
+    const box = document.querySelector('dialog#channel-edit-status');
+    return box && { title: box.querySelector('h2').innerText.trim(), reason: document.getElementById('channel-edit-status-message')?.innerText.trim(), colon: box.innerText.includes(':') };
+  });
+ENDLESS.push(['a channel deleted and made again under its name while its window is open: save sends nothing and says so, title over reason', FROM_LINE, async (it) => {
+  const { room, news } = it.at;
+  it.at.loses = 'answer';
+  await editMusic(it);
+  await it.page.locator('#channel-edit-about').fill('the best bits');
+  const [old] = room.channels.splice(1, 1);
+  news('unchannel', { channel: 'music', uid: 'u2' });
+  await it.page.locator('#channel-edit-music').waitFor({ state: 'detached' });
+  const other = { ...old, uid: 'u9', made_by: 'pal1' };
+  room.channels.push(other);
+  news('channel', { channel: { ...other, kind: 'text', user_limit: 0, home: false } });
+  await it.page.locator('#channel-edit-music').waitFor({ state: 'attached' });
+  for (const nth of ['first', 'second']) {
+    await wait(NEXT_TAP_MS);
+    await it.press('#channel-edit-submit');
+    await it.page.locator('#channel-edit-status').waitFor();
+    same(await inWindow(it), { title: 'not saved', reason: 'no such channel', colon: false }, `what the window says after the ${nth} press`);
+    await wait(NEXT_TAP_MS);
+    await it.press('#channel-edit-status-ok');
+    await it.gone('channel-edit-status');
+  }
+  same([it.at.asked, it.at.sent, other.about, other.name], [[], [], '', 'music'], 'what was sent, and the other channel with its name');
+  same([await it.page.locator('#channel-edit[open]').count(), await it.page.locator('#channel-edit-about').inputValue()], [1, 'the best bits'], 'the window and its words');
+}]);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
