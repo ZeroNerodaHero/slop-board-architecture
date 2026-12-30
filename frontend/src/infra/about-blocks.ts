@@ -792,7 +792,7 @@ function addressFault(address: string): LinkFault | null {
 export function linkFault(raw: string): LinkFault | null {
   const address = linkAddress(raw);
   const fault = address ? addressFault(address) : null;
-  return fault && !/^https?:/i.test(raw.trim()) ? 'start' : fault;
+  return fault === 'user' && !/^https?:/i.test(raw.trim()) ? 'start' : fault;
 }
 
 export function cleanLink(raw: string): string | null {

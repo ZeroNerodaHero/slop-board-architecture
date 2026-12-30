@@ -1230,7 +1230,7 @@ const draggedIn = {
     await link(at, both, TOO_LONG, SITE);
     expect((await boxed()) === rest, 'the box keeps the words');
   }),
-  'words dragged into the link that make no address stay in the box too': intoLink('', 'my shop', NO_START),
+  'words dragged into the link that make no address stay in the box too': intoLink('', 'my shop', SPACED),
   'a text dragged into the link stays in the box when the link is made shorter': intoLink(SITE, linkRest(501), TOO_LONG, async (at, both, boxed, rest) => {
     await at.page.keyboard.press('ArrowRight');
     await at.page.keyboard.press('Backspace');
@@ -1408,11 +1408,11 @@ const tests = {
     await link(at, japanese, TOO_LONG, '');
     const bare = address(496, 'shop.example/item?id=');
     await enterLink(at, bare);
-    await link(at, bare, NO_START, '');
+    await link(at, bare, TOO_LONG, '');
     const why = [
       ['ftp://shop.example/a', NO_START],
       ['shop.example:8080/a', NO_START],
-      ['my shop.example', NO_START],
+      ['my shop.example', SPACED],
       ['ann@shop.example', NO_START],
       ['https://my shop.example/', SPACED],
       ['https://ann:pw@shop.example/', 'take out the name before @'],
@@ -1432,9 +1432,9 @@ const tests = {
   }],
   'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
     await edit(at, FIRST);
-    for (const [text, words] of [['https://xn--a.example/', BAD_SITE], ['xn--abc.example', NO_START]]) {
+    for (const text of ['https://xn--a.example/', 'xn--abc.example']) {
       await enterLink(at, text);
-      await link(at, text, words, '');
+      await link(at, text, BAD_SITE, '');
     }
     await at.page.locator(box(FIRST)).focus();
     await at.page.keyboard.type('words ');
