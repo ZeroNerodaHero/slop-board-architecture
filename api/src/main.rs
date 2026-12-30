@@ -169,11 +169,11 @@ impl FromRef<AppState> for s3::Store {
 }
 
 #[derive(Debug)]
-pub(crate) struct ApiError(StatusCode, String, Option<i64>, Option<&'static str>);
+pub(crate) struct ApiError(StatusCode, String, Option<i64>, Option<&'static str>, Option<String>);
 
 impl ApiError {
     pub(crate) fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self(status, message.into(), None, None)
+        Self(status, message.into(), None, None, None)
     }
     pub(crate) fn retry_after(mut self, secs: i64) -> Self {
         self.2 = Some(secs.max(1));
@@ -181,6 +181,10 @@ impl ApiError {
     }
     pub(crate) fn code(mut self, code: &'static str) -> Self {
         self.3 = Some(code);
+        self
+    }
+    pub(crate) fn block(mut self, id: &str) -> Self {
+        self.4 = Some(id.to_owned());
         self
     }
     pub(crate) fn message(&self) -> &str {
@@ -204,10 +208,16 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let mut res = match self.2 {
             Some(secs) => ratelimit::too_many(secs, &self.1),
-            None => match self.3 {
-                Some(code) => (self.0, Json(json!({ "error": self.1, "code": code }))).into_response(),
-                None => (self.0, Json(json!({ "error": self.1 }))).into_response(),
-            },
+            None => {
+                let mut body = json!({ "error": self.1 });
+                if let Some(code) = self.3 {
+                    body["code"] = json!(code);
+                }
+                if let Some(block) = self.4 {
+                    body["block"] = json!(block);
+                }
+                (self.0, Json(body)).into_response()
+            }
         };
         res.extensions_mut().insert(timings::Note(self.1));
         res

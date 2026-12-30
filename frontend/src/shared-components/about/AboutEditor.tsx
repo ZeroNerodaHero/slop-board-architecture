@@ -75,7 +75,7 @@ import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
 import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
-import { windowOpen } from '@/shared-components/useLooseEscape';
+import { pageIsCovered, windowOpen } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
 import { GridFrame, PHONE_AT, useWidth } from './AboutGrid';
@@ -117,6 +117,7 @@ const COALESCE_MS = 1000;
 const FULL = `${BLOCKS_MAX} blocks at most`;
 const FULL_MS = 3000;
 const WHY = `pointer-events-none absolute whitespace-nowrap ${TIP_CARD} py-0`;
+const RING_ROOM = 8;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
 type Newer = 'alone' | 'yours kept' | null;
@@ -672,6 +673,16 @@ export function AboutEditor({
       on = false;
     };
   }, [name]);
+  const showBlamed = () => {
+    const id = desk.blamed;
+    const cell = id !== null && latest.current.some((b) => b.id === id) && cells().find((el) => el.parentElement?.dataset.block === id)?.parentElement;
+    if (!cell || busy.current() || pageIsCovered() || document.querySelector('dialog[open], [role="menu"]') || document.activeElement?.matches(TYPING)) return;
+    flushSync(() => setSel(id));
+    const strip = document.querySelector('#about-too-long, #about-not-published')?.parentElement?.offsetHeight ?? 0;
+    cell.style.scrollMarginBlock = `${RING_ROOM + strip}px ${RING_ROOM + (document.getElementById('about-block-dock')?.offsetHeight ?? 0)}px`;
+    cell.scrollIntoView({ block: 'nearest' });
+    cell.style.scrollMarginBlock = '';
+  };
   const retry = () => {
     if (desk.finishing) return;
     if (wish.current?.desk === desk && wish.current.login === lastLogin()) {
@@ -680,7 +691,7 @@ export function AboutEditor({
     }
     if (sending) return;
     setStatus('');
-    void flush().catch(() => undefined);
+    void flush().catch(showBlamed);
   };
 
   const word = finishWord(changed);
@@ -731,6 +742,7 @@ export function AboutEditor({
     }
     const status = goes && desk.barred ? notPublished(desk.barred) : out.status;
     desk.stop(status, goes && (status === NOT_SAVED || moved) ? { login, moved } : undefined);
+    if (again && status === NOT_SAVED) showBlamed();
   };
   const carryFile = (kind: FileKind, id: string, file: File) =>
     desk.carry(id, async (carry, dropped) => {

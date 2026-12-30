@@ -149,6 +149,10 @@ function movedTo(err: unknown, asked = rightNow()): Other | null {
 
 export const draftMoved = (err: unknown): boolean => movedTo(err) !== null;
 
+const blamedIn = (err: unknown): string | null => {
+  const data = err instanceof ApiError && err.status === 400 ? err.data : null;
+  return data && typeof data === 'object' && 'block' in data && typeof data.block === 'string' ? data.block : null;
+};
 const unanswered = (err: unknown): boolean => !(err instanceof ApiError) || err.status >= 500;
 
 async function readDraft(name: string, timeoutMs?: number): Promise<DraftRead> {
@@ -241,6 +245,7 @@ export class AboutDesk {
   private asking = false;
   private refused = false;
   barred: Error | null = null;
+  blamed: string | null = null;
   unread = false;
   private returned = false;
   private wrote = false;
@@ -1101,6 +1106,7 @@ export class AboutDesk {
       } catch (err) {
         if (err instanceof GaveWay) return false;
         this.failure = err;
+        this.blamed = blamedIn(err);
         this.unsaved = true;
         this.careful = true;
         this.curable = !(err instanceof Overtaken) && mayRecover(err);
@@ -1172,6 +1178,7 @@ export class AboutDesk {
   }
 
   async flush(again = false): Promise<boolean> {
+    this.blamed = null;
     if (this.gave() || (again && !this.mine())) return false;
     const press = this.press();
     if (this.unsaved || (this.newer && this.unread)) this.dirty = true;
