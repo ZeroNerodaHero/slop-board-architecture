@@ -308,6 +308,10 @@ export const CHANNEL_CAP = 20;
 
 export const VOICE_CHANNEL_CAP = 4;
 
+export const TEXT_FULL = `${CHANNEL_CAP} text channels max. delete one first.`;
+
+export const VOICE_FULL = `${VOICE_CHANNEL_CAP} voice channels max. delete one first.`;
+
 export interface Server {
   name: string;
   slug?: string;

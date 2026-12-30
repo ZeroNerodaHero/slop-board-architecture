@@ -71,6 +71,7 @@ import {
   messageOf,
   type GroupRoom,
   type PinnedLine,
+  TEXT_FULL,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
@@ -1403,7 +1404,7 @@ function ChannelList({
         })}
       </ul>
       {canAdd && (
-        <TapReason id="group-channel-add-why" why={full ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
+        <TapReason id="group-channel-add-why" why={full ? TEXT_FULL : null}>
           <button
             id="group-channel-add"
             type="button"

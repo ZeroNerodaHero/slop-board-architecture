@@ -110,7 +110,7 @@ const isolationOn = async (page) => {
 
 const PLACES = {
   'add channel': { go: club, on: '#group-channel-add', words: '20 text channels max. delete one first.', told: true },
-  'add voice channel': { go: club, on: '#group-voice-add', words: '4 voice channels at most', told: true },
+  'add voice channel': { go: club, on: '#group-voice-add', words: '4 voice channels max. delete one first.', told: true },
   'output list': { go: settings('voice'), on: '#voice-output', at: '#voice-output-0', words: 'not supported in this browser', told: true },
   'last list': { go: settings('sidebar', oneList), on: '#sidebar-list-friends-on', words: 'one list stays', told: true },
   'voice isolation sign': { go: settings('voice', isolationOn), on: '#voice-isolation-warn', words: 'failed, using built-in suppression' }

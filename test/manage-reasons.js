@@ -15,6 +15,7 @@ const NONE = { appearance: false, roles: false, channels: false, kick: false, ba
 const ALL = Object.fromEntries(Object.keys(NONE).map((key) => [key, true]));
 const LONG = 'a_very_long_channel_name_of_32ab';
 const WIDE = 'mmmmwwwwmmmmwwww';
+const GAINS_BAN = 'somebody gives the open role the ban power';
 const HELPER = { ...NONE, channels: true, roles: true, emotes: true };
 
 function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [] } = {}) {
@@ -39,7 +40,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
     '/api/following': [],
     '/api/dms': []
   };
-  return { answers, sent: [], trouble: 'server trouble' };
+  return { answers, sent: [], trouble: 'server trouble', held: null };
 }
 
 async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, ...room }) {
@@ -50,13 +51,22 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.textSize', String(size));
   }, text);
-  await context.routeWebSocket(/.*/, () => undefined);
+  const sockets = new Set();
+  await context.routeWebSocket(/.*/, (socket) => {
+    sockets.add(socket);
+    socket.onMessage((raw) => {
+      const { type, rev, topics = [] } = JSON.parse(raw);
+      if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+    });
+  });
   const { host } = new URL(BASE);
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const method = route.request().method();
     const { pathname } = new URL(route.request().url());
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
+    if (method !== 'GET' && at.held) await at.held;
     const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [500, { error: at.trouble }] : [200, {}];
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
@@ -109,9 +119,19 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
       const sheet = document.getElementById('group-manage').getBoundingClientRect();
       return one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 3 && left >= sheet.left && right <= sheet.right && top >= sheet.top && bottom <= sheet.bottom;
     });
-  return { at, context, page, press, pressOff, words, until, places, whole };
+  const gainsBan = async () => {
+    const role = at.answers['/api/groups/garden'].roles[0];
+    role.perms = { ...role.perms, ban: true };
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what: 'role', role }));
+    await page.locator('#role-perm-ban[aria-pressed=true]').waitFor();
+  };
+  const go = async (steps) => {
+    for (const step of steps) await (step === GAINS_BAN ? gainsBan() : press(step));
+  };
+  return { at, context, page, press, pressOff, words, until, places, whole, go };
 }
 
+const STRONGER = ['#manage-tab-roles', '#role-row-r1', GAINS_BAN];
 const CHANNEL = (name) => ['#manage-tab-channels', `#channel-open-${name}`];
 const OFF = {
   'everyone in the home channel': [{}, CHANNEL('general'), '#channel-seers-everyone', "general stays everyone's"],
@@ -121,6 +141,7 @@ const OFF = {
   'a power you do not hold': [{}, ['#manage-tab-roles', '#role-row-r1'], '#role-perm-ban', 'ban: not yours to give'],
   'a power of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#owner-role-perm-ban', 'owner has every power'],
   'the lock of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#role-head [role=img]', 'owner has every power'],
+  'delete of an open role that got a power you do not hold': [{}, STRONGER, '#role-delete', "it carries a power you don't hold"],
   'a text channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-channel-add', '20 text channels max. delete one first.'],
   'a voice channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-voice-add', '4 voice channels max. delete one first.'],
   'a name changed just now': [{ owner: true, locked: true }, ['#manage-tab-about'], '#group-name-wait', /^group name locked for \d+ days?$/],
@@ -134,7 +155,7 @@ const alike = (now, reason) => now.length === 1 && (reason instanceof RegExp ? r
 
 for (const [name, [room, way, off, reason]] of Object.entries(OFF)) {
   const enter = async (it) => {
-    for (const step of way) await it.press(step);
+    await it.go(way);
     await it.page.locator(off).scrollIntoViewIfNeeded();
     await wait(400);
     same(await it.words(), [], 'the words before a press');
@@ -217,6 +238,48 @@ for (const [size, how] of [['a phone', {}], ['320 wide, text 125', { width: 320,
     await it.until(it.words, [], 'the words go by themselves', 5000);
     same(await label(), true, 'the words of the name are back');
   });
+for (const [what, channel, off, reason] of [
+  ['a role that is off', 'music', '#channel-role-r2', "it carries a power you don't hold"],
+  ['everyone of the home channel', 'general', '#channel-seers-everyone', "general stays everyone's"]
+])
+  add(`the words of a wrong name give way to the tooltip of ${what}: a narrow window with a mouse, and come back when it leaves`, { touch: false, width: 600 }, async (it) => {
+    for (const step of CHANNEL(channel)) await it.press(step);
+    await it.page.locator('#channel-name').fill('around');
+    const label = () => it.page.locator('#channel-name-why').evaluate((one) => one.checkVisibility({ visibilityProperty: true }));
+    await it.page.mouse.move(2, 2);
+    await it.until(async () => [await label(), await it.words()], [true, []], 'the words of the name alone');
+    const before = await it.places();
+    await it.page.locator(off).hover();
+    await it.until(it.words, [reason], 'the tooltip');
+    same([await label(), (await it.places()) === before], [false, true], 'the words of the name while the tooltip stands, and everything in its place');
+    await it.page.mouse.move(2, 2);
+    await it.until(async () => [await it.words(), await label()], [[], true], 'the words of the name when the mouse has left');
+    same((await it.places()) === before, true, 'everything stands where it stood');
+  });
+add('delete of an open role that got a power you do not hold: a computer, the keyboard gets the tooltip and enter sends nothing', { touch: false }, async (it) => {
+  await it.go(STRONGER);
+  await it.page.keyboard.press('Tab');
+  await it.page.locator('#role-delete').focus();
+  await it.until(it.words, ["it carries a power you don't hold"], 'the tooltip');
+  await it.page.keyboard.press('Enter');
+  await wait(300);
+  same([it.at.sent, await it.page.locator('#role-form').count()], [[], 1], 'what was sent, and the role stays open');
+});
+add('a role you may delete: a phone, no words at a tap, it is sent once, and none while it is on its way', {}, async (it) => {
+  for (const step of ['#manage-tab-roles', '#role-row-r1']) await it.press(step);
+  const button = it.page.locator('#role-delete');
+  const state = () => button.evaluate((one) => [one.disabled, one.getAttribute('aria-disabled'), one.getAttribute('aria-describedby')]);
+  same([await state(), await it.page.locator('#role-delete-why').count()], [[false, null, null], 0], 'a button that is on');
+  let answer;
+  it.at.held = new Promise((done) => (answer = done));
+  await it.press('#role-delete');
+  await it.until(state, [true, null, null], 'the button while the delete is on its way');
+  await it.pressOff('#role-delete');
+  await wait(300);
+  same([await it.words(), await it.page.locator('#role-delete-why').count()], [[], 0], 'no words while it is on its way');
+  same(it.at.sent, ['DELETE /api/groups/garden/roles/r1'], 'what was sent');
+  answer();
+});
 add('closing the settings takes the label away', {}, async (it) => {
   for (const step of CHANNEL('general')) await it.press(step);
   await it.pressOff('#channel-role-r1');
