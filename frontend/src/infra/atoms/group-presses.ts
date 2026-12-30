@@ -2,7 +2,7 @@ import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, typ
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
-import { deleteChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
+import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
 import { voiceSeatOf } from '@/infra/mod-powers';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
@@ -10,6 +10,7 @@ import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
 import { undone } from '@/infra/unsaved';
 
+type Words = Pick<Channel, 'name' | 'about'>;
 type Found<T> = (room: GroupRoom) => T | null;
 
 const LONGEST_PAGE = 100;
@@ -193,6 +194,25 @@ export const presses = {
       send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
+  editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>) => {
+    const fields = (Object.keys(edit) as (keyof Words)[]).sort();
+    const own = (room: GroupRoom) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
+    const holds = (channel: Channel | undefined, words: Partial<Words>) => fields.filter((field) => channel?.[field] === words[field]).length;
+    const saved = (room: GroupRoom) => (holds(own(room), edit) === fields.length && own(room)) || null;
+    const savedOrNot = (room: GroupRoom) => {
+      const done = saved(room);
+      orUnknown(done !== null || holds(own(room), was) > 0);
+      return done;
+    };
+    return editChannel(server, now.name, { ...edit, uid: now.uid }, false, undefined, (send) =>
+      press<Channel>({
+        at: [server, 'edit channel', now.uid ?? now.name, ...fields],
+        wants: edit,
+        send,
+        look: inRoom(server, saved, savedOrNot)
+      })
+    );
+  },
   setChannelOrder: (server: string, order: string[]) =>
     setChannelOrder(server, order, (send) =>
       press<object>({ at: [server, 'channel order'], wants: order, send, look: () => looked(() => api.group(server, 1)).then((room) => kept(inOrder(order, room.channels ?? []))) })

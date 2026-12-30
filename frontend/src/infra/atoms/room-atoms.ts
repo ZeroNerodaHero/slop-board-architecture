@@ -410,10 +410,10 @@ export async function savedInRoom<T>(
   return done;
 }
 
-export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn): Promise<void> {
+export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn, sent: (send: () => Promise<Channel>) => Promise<Channel> = (send) => send()): Promise<void> {
   const heard: GroupChange[] = [];
   edits.add(heard);
-  const done = await api.editChannel(server, from, edit, givesUp, turn).finally(() => edits.delete(heard));
+  const done = await sent(() => api.editChannel(server, from, edit, givesUp, turn)).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
