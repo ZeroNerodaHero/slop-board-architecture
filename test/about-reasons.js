@@ -249,6 +249,47 @@ const inRow = (row) => {
   const inside = button.left >= frame.left - 0.1 && button.right <= frame.right + 0.1;
   return { right: right && inside, drawn, tight: gaps[0] < gap - 0.1, row: r.width / k, gaps, wide, said: row.querySelector('[data-sound-time]').textContent };
 };
+const buttonAt = (page, where) =>
+  page.locator(`${where} ${BAR_OF}`).first().evaluate(async (first) => {
+    const shell = first.parentElement.parentElement;
+    const box = (el) => el.getBoundingClientRect();
+    const title = document.createRange();
+    const set = (width) => (shell.style.cssText += `; width: ${width}px !important; min-width: 0 !important; max-width: none !important; flex: none !important`);
+    const read = (width) => {
+      const row = shell.querySelector('[role=slider]').parentElement;
+      title.selectNodeContents(shell.querySelector('h3'));
+      const k = box(shell).width / width;
+      const [r, button, frame] = [row, row.querySelector('button'), shell].map(box);
+      const slim = r.width < button.width - 0.01 * k;
+      const off = slim ? [(button.left + button.right - r.left - r.right) / 2] : [button.left - r.left, button.left - title.getClientRects()[0].left];
+      return { width, slim, spare: (r.width - button.width) / k, at: (button.left - frame.left) / k, right: off.every((one) => Math.abs(one) / k < (slim ? 1 : 0.1)) && button.left >= frame.left && button.right <= frame.right };
+    };
+    const channel = new MessageChannel();
+    const drawn = () =>
+      new Promise((done) => {
+        channel.port1.onmessage = done;
+        requestAnimationFrame(() => channel.port2.postMessage(0));
+      });
+    const frames = [];
+    for (let i = 0; i <= 80; i += 1) {
+      const width = 40 + Math.abs(40 - i) * 2.3;
+      set(width);
+      await drawn();
+      frames.push(read(width));
+    }
+    const turn = frames[40].width - frames[40].spare;
+    const fine = Array.from({ length: 41 }, (_, i) => {
+      set(turn - 2 + i / 10);
+      return read(turn - 2 + i / 10);
+    });
+    const jump = (all) => Math.max(...all.slice(1).map((one, i) => Math.abs(one.at - all[i].at)));
+    return { wrong: [...frames, ...fine].filter((one) => !one.right), both: [frames, fine].map((all) => new Set(all.map((one) => one.slim)).size), jumps: [jump(frames), jump(fine)] };
+  });
+const buttonRight = async (page, where) => {
+  const { wrong, both, jumps } = await buttonAt(page, where);
+  same([wrong, both], [[], [2, 2]], `${where}: widths with a wrong place of the button, and rows wider and narrower than it`);
+  same([jumps[0] < 1.25, jumps[1] < 0.15], [true, true], `${where}: the button moves ${jumps} px between two widths`);
+};
 const rowsIn = (page, where) => page.locator(`${where} ${BAR_OF}`).evaluateAll((all, read) => all.map((bar) => bar.parentElement).map(eval(read)), `(${inRow})`);
 const rightInBars = async (page, where = '#profile-page', tall = true) => {
   same((await rowsIn(page, where)).filter((one) => !one.right), [], 'rows with a time past the row');
@@ -665,6 +706,27 @@ const CASES = {
         });
       }, `(${inRow})`);
       same([wrong, told], [[], ['whole', 'small gaps', 'no time', 'small gaps', 'whole']], 'frames with a wrong time, and the states');
+    }
+  },
+  'sound: the button is at the start of the title, or in the middle of a row narrower than it': {
+    views: ['tablet', 'tablet at 125', 'computer', 'computer at 125'],
+    how: { edit: false, plays: true, blocks: [WORDS, WIDTHS[4]] },
+    async run({ page }) {
+      await page.locator('[data-sound-time]').waitFor();
+      await buttonRight(page, '#profile-page');
+    }
+  },
+  'sound: the button has the same place in the grid and in the window': {
+    views: ['phone', 'phone at 125', 'tablet', 'tablet at 125'],
+    how: { blocks: [WORDS, WIDTHS[4]] },
+    async run({ page }) {
+      await page.locator(`#about-canvas button[aria-label="${BROKEN}"]`).waitFor({ state: 'attached' });
+      await buttonRight(page, '#about-canvas');
+      await page.locator(`[data-block="${WIDTHS[4].id}"] > [role=button]`).focus();
+      await page.keyboard.press('Enter');
+      await page.locator(`#about-modal-face button[aria-label="${BROKEN}"]`).waitFor();
+      await wait(400);
+      await buttonRight(page, '#about-modal-face');
     }
   },
   'sound: a tap on play says why where no words fit': {
