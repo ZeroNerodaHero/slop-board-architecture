@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_names, may_see, member, member_sees_sql, name_of, seat_sees, tell};
+use crate::groups::{channel_names, even_if_hung_up, may_see, member, member_sees_sql, name_of, seat_sees, sees_sql, tell};
 use crate::{ApiError, ApiResult, AppState};
 
 const GRANT_TTL: u64 = 30;
@@ -54,6 +54,7 @@ if ok and type(t) == 'table' then
     end
     if not theirs then return '' end
   end
+  if ARGV[5] ~= '' and tonumber(t.session) ~= tonumber(ARGV[5]) then return '' end
 end
 redis.call('HDEL', KEYS[1], ARGV[1])
 if ok and type(t) == 'table' and type(t.channel) == 'string' and redis.call('GET', KEYS[2]) == ARGV[4] .. '/' .. t.channel then
@@ -239,19 +240,21 @@ enum Take<'a> {
     Any,
     Stale(i64),
     Seats(&'a [u64]),
+    Session(i64),
 }
 
 impl Take<'_> {
-    fn args(self) -> (String, String) {
+    fn args(self) -> (String, String, String) {
         match self {
-            Take::Any => (String::new(), String::new()),
-            Take::Stale(before) => (before.to_string(), String::new()),
-            Take::Seats(ids) => (String::new(), ids.iter().map(u64::to_string).collect::<Vec<_>>().join(",")),
+            Take::Any => (String::new(), String::new(), String::new()),
+            Take::Stale(before) => (before.to_string(), String::new(), String::new()),
+            Take::Seats(ids) => (String::new(), ids.iter().map(u64::to_string).collect::<Vec<_>>().join(","), String::new()),
+            Take::Session(session) => (String::new(), String::new(), session.to_string()),
         }
     }
 
     fn kept(self, taken: Option<&str>) -> bool {
-        taken == Some("") || (taken.is_none() && matches!(self, Take::Stale(_)))
+        taken == Some("") || (taken.is_none() && matches!(self, Take::Stale(_) | Take::Session(_)))
     }
 }
 
@@ -340,6 +343,34 @@ async fn may_talk(s: &AppState, user: Uuid, server: &str, channel: &str) -> Resu
         return Err(ApiError::new(StatusCode::FORBIDDEN, "timed out"));
     }
     Ok((limit, room))
+}
+
+async fn may_stay(s: &AppState, user: Uuid, server: &str, room: Uuid) -> Result<bool, sqlx::Error> {
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM channels c JOIN memberships m ON m.group_name = c.server AND m.user_id = $2
+         WHERE c.server = $1 AND c.uid = $4 AND {}
+         AND NOT EXISTS (SELECT 1 FROM timeouts t WHERE t.group_name = $1 AND t.user_id = $2 AND t.until > now()))",
+        sees_sql("$2", "$3")
+    );
+    sqlx::query_scalar(&sql).bind(server).bind(user).bind(is_admin(s, user)).bind(room).fetch_one(&s.db).await
+}
+
+async fn keeps_seat(s: AppState, user: Uuid, server: String, room: Uuid, session: i64) -> bool {
+    match may_stay(&s, user, &server, room).await {
+        Ok(true) => true,
+        Ok(false) => {
+            log::info!("voice {server}: no such channel for {user}, this seat goes");
+            if let Err(e) = leave(&s, &server, user, Take::Session(session)).await {
+                log::warn!("voice {server}: {user}: {}", e.message());
+            }
+            false
+        }
+        Err(e) => {
+            log::warn!("voice {server}: {user}: {e}");
+            ask_later(&s, &server);
+            true
+        }
+    }
 }
 
 enum Gate {
@@ -743,6 +774,10 @@ pub(crate) async fn drop_unseeing(s: &AppState, server: &str, channel: Option<Ro
     if secret().is_none() || unseeing_dropped(s, server, channel, Look::First).await {
         return;
     }
+    ask_later(s, server);
+}
+
+fn ask_later(s: &AppState, server: &str) {
     let (s, server) = (s.clone(), server.to_owned());
     tokio::spawn(async move {
         if let Err(e) = mark_unanswered(&s, &server).await {
@@ -1069,7 +1104,7 @@ async fn set_muted(redis: &mut crate::timings::Redis, server: &str, user: Uuid, 
 }
 
 async fn take_field(redis: &mut crate::timings::Redis, server: &str, user: Uuid, take: Take<'_>) -> Result<Option<String>, redis::RedisError> {
-    let (older_than, seats) = take.args();
+    let (older_than, seats, session) = take.args();
     redis::cmd("EVAL")
         .arg(TAKE)
         .arg(2)
@@ -1079,6 +1114,7 @@ async fn take_field(redis: &mut crate::timings::Redis, server: &str, user: Uuid,
         .arg(older_than)
         .arg(seats)
         .arg(server)
+        .arg(session)
         .query_async(redis)
         .await
 }
@@ -1327,6 +1363,11 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         .ignore()
         .query_async(&mut redis)
         .await?;
+    if let Some(room) = room {
+        if !even_if_hung_up(keeps_seat(s.clone(), user, server.clone(), room, session)).await {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+        }
+    }
     let channel = match room {
         Some(room) => follow_name(&s, &server, (&channel, room)).await.unwrap_or_else(|e| {
             log::warn!("voice {server}: {user} may sit under an older name: {}", e.message());
@@ -1908,9 +1949,11 @@ pub(crate) mod tests {
 
     #[test]
     fn what_a_leave_may_take() {
-        assert_eq!(Take::Any.args(), (String::new(), String::new()));
-        assert_eq!(Take::Stale(1500).args(), ("1500".to_owned(), String::new()));
-        assert_eq!(Take::Seats(&[41, 40]).args(), (String::new(), "41,40".to_owned()));
+        assert_eq!(Take::Any.args(), (String::new(), String::new(), String::new()));
+        assert_eq!(Take::Stale(1500).args(), ("1500".to_owned(), String::new(), String::new()));
+        assert_eq!(Take::Seats(&[41, 40]).args(), (String::new(), "41,40".to_owned(), String::new()));
+        assert_eq!(Take::Session(7).args(), (String::new(), String::new(), "7".to_owned()));
+        assert!(Take::Session(7).kept(None) && Take::Session(7).kept(Some("")) && !Take::Session(7).kept(Some("{}")));
         assert!(Take::Seats(&[41]).kept(Some("")), "the field is a newer seat's: nothing left, no session closed");
         assert!(!Take::Seats(&[41]).kept(Some("{}")) && !Take::Seats(&[41]).kept(None));
         assert!(Take::Stale(1500).kept(None) && !Take::Stale(1500).kept(Some("{}")));
@@ -2395,6 +2438,146 @@ pub(crate) mod tests {
         assert!(has_seat(&s, &group, holds).await && has_seat(&s, &group, again).await, "who sees the channel keeps the seat");
         let ours: Vec<Value> = heard.lock().unwrap().iter().filter(|order| order["server"] == group.as_str()).cloned().collect();
         assert_eq!(ours, [order_body(Order::Disconnect, lost, &group, None)]);
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    fn from_voice() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-voice-secret", HeaderValue::from_static(secret().expect("VOICE_SECRET: any words")));
+        headers
+    }
+
+    async fn attach(s: AppState, group: String, user: Uuid, id: u64) -> Result<i64, StatusCode> {
+        let body = AttachedBody { user_id: user, server: group, channel: "lounge".into(), seat: 0, id: Some(id), muted: None };
+        attached(State(s), from_voice(), Ok(Json(body))).await.map(|Json(done)| done["session"].as_i64().unwrap()).map_err(|e| e.0)
+    }
+
+    async fn waits_for(db: &sqlx::PgPool, pid: i32) -> bool {
+        for _ in 0..100 {
+            let waits: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))").bind(pid).fetch_one(db).await.unwrap();
+            if waits {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_join_asks_for_the_channel_once_more_after_the_seat_is_written() {
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        let heard = voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let aside = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (group, role, people) = sight_room(&s, ["one", "two", "three", "four"]).await;
+        let other: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, 'other', '#5865f2', 0) RETURNING id").bind(&group).fetch_one(&db).await.unwrap();
+        let uid = only_channel(&db, &group).await;
+        for user in people {
+            unseat(&s.redis, &group, user).await;
+        }
+        let mut wrong = Vec::new();
+        for (id, (user, change)) in people.into_iter().zip(["nothing", "the person's roles", "the member", "the channel's roles"]).enumerate() {
+            hold(&db, role, user).await;
+            let mut busy = aside.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *busy).await.unwrap();
+            sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(user).execute(&mut *busy).await.unwrap();
+            let join = tokio::spawn(attach(s.clone(), group.clone(), user, id as u64));
+            assert!(waits_for(&aside, pid).await, "{change}: the join waits before its seat is written");
+            assert!(!has_seat(&s, &group, user).await, "{change}: no seat yet");
+            match change {
+                "the person's roles" => {
+                    sqlx::query("DELETE FROM role_members WHERE role_id = $1 AND user_id = $2").bind(role).bind(user).execute(&db).await.unwrap();
+                }
+                "the member" => {
+                    sqlx::query("DELETE FROM memberships WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&db).await.unwrap();
+                }
+                "the channel's roles" => {
+                    sqlx::query("UPDATE channel_roles SET role_id = $2 WHERE server = $1").bind(&group).bind(other).execute(&db).await.unwrap();
+                }
+                _ => {}
+            }
+            drop_unseeing(&s, &group, Some(("lounge", uid))).await;
+            busy.rollback().await.unwrap();
+            let joined = join.await.unwrap();
+            let sits = has_seat(&s, &group, user).await;
+            let of: Option<String> = redis::cmd("GET").arg(voiceof_key(user)).query_async(&mut s.redis.clone()).await.unwrap();
+            let open: i64 = sqlx::query_scalar("SELECT count(*) FROM voice_sessions WHERE user_id = $1 AND left_at IS NULL").bind(user).fetch_one(&db).await.unwrap();
+            let stays = change == "nothing";
+            if joined.is_ok() != stays || joined.is_err_and(|status| !unwelcome(status)) || sits != stays || of.is_some() != stays || (open == 1) != stays {
+                wrong.push(format!("{change}: answered {joined:?}, sits {sits}, voiceof {of:?}, {open} open"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert!(!heard.lock().unwrap().iter().any(|order| people[1..].iter().any(|user| order["user_id"] == json!(user))), "the answer is the word that lets the seat go");
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_second_look_of_a_join_takes_its_own_seat_only() {
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        let heard = voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (group, role, people) = sight_room(&s, ["sat"]).await;
+        let [user] = people;
+        let uid = only_channel(&db, &group).await;
+        let sits = |session: i64| {
+            let field = json!(Seated { name: "sat".into(), channel: "lounge".into(), seat: 0, since: now_ms(), beat: now_ms(), session, id: Some(3), room: Some(uid) }).to_string();
+            let (mut redis, key) = (s.redis.clone(), voice_key(&group));
+            async move {
+                let _: i64 = redis::cmd("HSET").arg(key).arg(user.to_string()).arg(field).query_async(&mut redis).await.unwrap();
+            }
+        };
+        let look = |session: i64| keeps_seat(s.clone(), user, group.clone(), uid, session);
+
+        sits(9_000_000_012).await;
+        assert!(!look(9_000_000_011).await);
+        assert!(has_seat(&s, &group, user).await, "a newer join's seat, also of the same id, is not the older one's to take");
+        assert!(!look(9_000_000_012).await);
+        assert!(!has_seat(&s, &group, user).await, "its own goes");
+        assert!(!look(9_000_000_012).await, "a seat that went already is no error");
+
+        hold(&db, role, user).await;
+        sits(9_000_000_013).await;
+        sqlx::query("UPDATE channels SET name = 'hall' WHERE uid = $1").bind(uid).execute(&db).await.unwrap();
+        assert!(look(9_000_000_013).await && has_seat(&s, &group, user).await, "a rename is no reason to go");
+        sqlx::query("INSERT INTO timeouts (group_name, user_id, until) VALUES ($1, $2, now() + interval '1 minute')").bind(&group).bind(user).execute(&db).await.unwrap();
+        assert!(!look(9_000_000_013).await && !has_seat(&s, &group, user).await, "a timeout counts as it does at the gate");
+        assert!(!heard.lock().unwrap().iter().any(|order| order["server"] == group.as_str()), "the voice server hears it from the answer, which names one seat");
+        clear_sight_room(&s, &group, &people).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_second_look_without_an_answer_keeps_the_seat_and_is_asked_again() {
+        use std::time::Duration;
+
+        assert!(secret().is_some(), "VOICE_SECRET: any words");
+        voice_ear();
+        let db = crate::auth::tests::test_db().await;
+        let mut s = crate::test_state(db.clone(), crate::shield::Config::default()).await;
+        let (group, role, people) = sight_room(&s, ["holds", "lost"]).await;
+        let [holds, lost] = people;
+        hold(&db, role, holds).await;
+        let uid = only_channel(&db, &group).await;
+        let busy = narrow(&db, Duration::from_millis(500)).await;
+        let held = busy.acquire().await.unwrap();
+        s.db = busy.clone();
+        for user in people {
+            assert!(keeps_seat(s.clone(), user, group.clone(), uid, 0).await);
+            assert!(has_seat(&s, &group, user).await, "nobody goes on a guess");
+        }
+        drop(held);
+        let mut gone = false;
+        for _ in 0..10 {
+            gone = gone || stands(&s, &group, lost).await;
+        }
+        assert!(gone, "asked again until the database answers");
+        assert!(has_seat(&s, &group, holds).await, "who sees the channel keeps the seat");
+        s.db = db;
         clear_sight_room(&s, &group, &people).await;
     }
 

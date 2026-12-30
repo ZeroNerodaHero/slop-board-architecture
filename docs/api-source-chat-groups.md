@@ -1657,6 +1657,11 @@ passed, 503 `voice is off` without a secret, 403 `bad secret` for a wrong or mis
 (404 `no such channel`, a hidden one and a missing one alike), and it is a voice one (400).
 → its `user_limit` and its uid, which a seat keeps as `room`. Join asks this, and redeem asks again: a grant is half a minute old.
 
+`async fn may_stay`: The questions of `may_talk` about a seat that is written, in one read and by the channel's uid.
+
+`async fn keeps_seat`: `may_stay` for the seat an `attached` just wrote. A no takes that session's field alone, no
+answer keeps the seat and asks about the group's seats again later (`ask_later`). Runs on when the caller hangs up.
+
 `fn room_for`: How many fit: the channel's `user_limit`, `DEFAULT_LIMIT` when that is 0.
 
 `fn others_in`: How many others are in `channel`, from the fields of `voice:<server>` (user id → json with a
@@ -1694,7 +1699,7 @@ fact `{who, uid, muted}`. → `{muted}`.
 `server_mute`. 204, also when they were not in voice.
 
 `async fn leave`: Takes `user` out of voice in `server`: their field (what `Take` allows: any, only while its
-beat is older than a time, or only one of these seats'), their open `voice_sessions` rows, `voiceof` while it still
+beat is older than a time, only one of these seats', or only this session's), their open `voice_sessions` rows, `voiceof` while it still
 names this stay, then `voice_left` to the group. Row first, then the fact. → whether there
 was a field to take.
 
@@ -1708,7 +1713,7 @@ follows the `channel_renamed` fact.
 once the person has a seat; `id` is its number for the seat, kept in the field. Asks `may_talk`
 again (a 403 or 404 for a group also drops them from voice), takes them out of wherever they were
 (`leave`), opens a `voice_sessions` row, writes their field, `voiceof` and `voice:servers`,
-then tells the group `voice {who, uid, channel, muted}`. → `{session}`.
+asks for a group's channel once more (`keeps_seat`, a no is a 404), then tells the group `voice {who, uid, channel, muted}`. → `{session}`.
 
 `async fn left`: `POST /api/voice/left {user_id, server, id?, took?}`: the voice server's, inside only, when a
 seat frees. `leave` for the field of seat `id` or of one it `took` (any field when no `id` is
