@@ -312,6 +312,8 @@ const HAND_MS = 600;
 const STILL_MS = 200;
 const TURN_MS = 800;
 export const GLIDE_MS = 900;
+const GLIDE_STOOD_FRAMES = 6;
+const GLIDE_SHORT_PX = 48;
 const END_PX = 1;
 const UP_KEYS = new Set(['PageUp', 'ArrowUp', 'Home']);
 
@@ -426,20 +428,41 @@ export function followsEnd(el: Element): boolean {
 
 type Fingers = { touches: { length: number; [at: number]: { clientY: number } } };
 
-export function pullStopsGlide(started: { current: number }) {
+export function fingerInGlide(glide: { current: { at: number; to: number } }) {
   let from: number | null = null;
+  let frame = 0;
+  const watch = (el: HTMLElement, letGo: () => void) => {
+    const { at, to } = glide.current;
+    let was = el.scrollTop;
+    let stood = 0;
+    const look = () => {
+      const top = el.scrollTop;
+      if (!el.isConnected || glide.current.at !== at || to - top <= GLIDE_SHORT_PX) return;
+      stood = top === was ? stood + 1 : 0;
+      was = top;
+      if (stood < GLIDE_STOOD_FRAMES) frame = requestAnimationFrame(look);
+      else letGo();
+    };
+    frame = requestAnimationFrame(look);
+  };
   return {
-    down: (e: Fingers) => {
-      from = e.touches.length === 1 && performance.now() - started.current <= GLIDE_MS ? e.touches[0]!.clientY : null;
+    down: (e: Fingers, el: HTMLElement, letGo: () => void) => {
+      cancelAnimationFrame(frame);
+      const glides = performance.now() - glide.current.at <= GLIDE_MS;
+      from = glides && e.touches.length === 1 ? e.touches[0]!.clientY : null;
+      if (glides) watch(el, letGo);
+      return glides;
     },
     moved: (e: Fingers, el: HTMLElement) => {
-      if (from === null) return;
+      if (from === null) return false;
       const y = e.touches[0]!.clientY;
       from = Math.min(from, y);
-      if (y - from <= TAP_SLOP) return;
+      if (y - from <= TAP_SLOP) return false;
       from = null;
-      started.current = -GLIDE_MS;
+      cancelAnimationFrame(frame);
+      glide.current.at = -GLIDE_MS;
       el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
+      return true;
     }
   };
 }

@@ -82,7 +82,7 @@ import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
 import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
-import { forgetScroll, GLIDE_MS, glidesOn, handOn, keepFocus, noteScrollUp, pressing, pullStopsGlide, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
+import { fingerInGlide, forgetScroll, GLIDE_MS, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -767,7 +767,7 @@ const ChatLog = memo(function ChatLog({
   const snapFrame = useRef(0);
   const restTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const glideFrame = useRef(0);
-  const glideStart = useRef(-GLIDE_MS);
+  const glide = useRef({ at: -GLIDE_MS, to: 0 });
   const touch = useTouchChat();
 
   const firstId = lines[0]?.id;
@@ -1038,8 +1038,8 @@ const ChatLog = memo(function ChatLog({
       const rows = el.querySelector(ROWS);
       if (rows) resizer.current.observe(rows);
       const turnBack = (e: WheelEvent) => {
-        if (e.deltaY >= 0 || e.ctrlKey || performance.now() - glideStart.current > GLIDE_MS) return;
-        glideStart.current = -GLIDE_MS;
+        if (e.deltaY >= 0 || e.ctrlKey || performance.now() - glide.current.at > GLIDE_MS) return;
+        glide.current.at = -GLIDE_MS;
         el.scrollTo({ top: el.scrollTop - 1, behavior: 'instant' });
       };
       const grab = () => {
@@ -1049,8 +1049,18 @@ const ChatLog = memo(function ChatLog({
         following.current = false;
         room.setFollowing(false);
       };
-      const pull = pullStopsGlide(glideStart);
-      const pulled = (e: TouchEvent) => pull.moved(e, el);
+      const finger = fingerInGlide(glide);
+      const touched = (e: TouchEvent) =>
+        finger.down(e, el, () => {
+          grab();
+          noteSpot();
+        });
+      const pulled = (e: TouchEvent) => {
+        if (finger.moved(e, el)) grab();
+      };
+      const pressed = (e: PointerEvent) => {
+        if (e.pointerType !== 'touch') grab();
+      };
       let stall = { top: -1, at: 0 };
       let freeing: ReturnType<typeof setTimeout> | null = null;
       const unstall = (e: WheelEvent) => {
@@ -1126,10 +1136,10 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('wheel', turnBack, { passive: true });
       el.addEventListener('wheel', unstall, { passive: true });
       el.addEventListener('wheel', turnMarks, { passive: true });
-      el.addEventListener('touchstart', grab, { passive: true });
-      el.addEventListener('touchstart', pull.down, { passive: true });
+      el.addEventListener('touchstart', touched, { passive: true });
       el.addEventListener('touchmove', pulled, { passive: true });
-      el.addEventListener('pointerdown', grab);
+      el.addEventListener('pointerdown', pressed);
+      el.addEventListener('pointercancel', grab);
       el.addEventListener('scroll', hold, { passive: true });
       el.addEventListener('scroll', markBack, { passive: true });
       for (const type of HANDS) el.addEventListener(type, letGo, { passive: true });
@@ -1150,10 +1160,10 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('wheel', turnBack);
         el.removeEventListener('wheel', unstall);
         el.removeEventListener('wheel', turnMarks);
-        el.removeEventListener('touchstart', grab);
-        el.removeEventListener('touchstart', pull.down);
+        el.removeEventListener('touchstart', touched);
         el.removeEventListener('touchmove', pulled);
-        el.removeEventListener('pointerdown', grab);
+        el.removeEventListener('pointerdown', pressed);
+        el.removeEventListener('pointercancel', grab);
       };
     },
     [repin, settle, stopGlide, room, goBackTo, noteSpot, letGo, back, isAway]
@@ -1588,8 +1598,9 @@ const ChatLog = memo(function ChatLog({
       if (el) forgetScroll(el);
       requestAnimationFrame(() => {
         if (!following.current) return;
-        glideStart.current = performance.now();
-        el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+        if (!el) return;
+        glide.current = { at: performance.now(), to: el.scrollHeight - el.clientHeight };
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
       });
     } else {
       const id = plan === 'keep' ? aim.current : plan.id;
