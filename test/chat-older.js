@@ -369,6 +369,18 @@ async function staysLanded(page, id, act = null, comes = null) {
         opens(comes.ids);
         if (comes.blinks) blinks(comes.blinks, performance.now() + comes.long);
       };
+      const whenDrawn = () => {
+        const rows = document.querySelector('#chat-lines [data-testid="virtuoso-item-list"]');
+        const top = rows.firstElementChild;
+        const drawn = new MutationObserver(() => {
+          if (rows.firstElementChild === top) return;
+          drawn.disconnect();
+          window.cameAsDrawn = true;
+          come();
+        });
+        drawn.observe(rows, { childList: true });
+      };
+      window.cameAsDrawn = false;
       void room.jumpToReply(id);
       let rest = null;
       let same = 0;
@@ -382,7 +394,7 @@ async function staysLanded(page, id, act = null, comes = null) {
           same = placed && top !== null && rest !== null && Math.abs(top - rest) < 1 ? same + 1 : 0;
           rest = top;
           window.atRest = same >= frames;
-          if (window.atRest && comes) setTimeout(come, comes.wait);
+          if (window.atRest && comes) comes.drawn ? whenDrawn() : setTimeout(come, comes.wait);
         }
       }
       first.disconnect();
@@ -2807,6 +2819,20 @@ const UNEVEN = {
   'an older page of uneven lines that lands right after a scroll down does not move the line being read': (all) => landsOnUneven(all, 40, false)
 };
 
+const AS_DRAWN = {
+  'link previews that open just as the chat draws lines above a jump leave its line where it was seen': async ({ page }) => {
+    const ids = Array.from({ length: 7 }, (_, i) => lineOf(229 - i).id);
+    for (let i = 0; i < 5; i++) {
+      const most = await staysLanded(page, lineOf(230).id, null, { ids, blinks: lineOf(231).id, long: BLINKS_MS, after: 1, wait: 0, drawn: true, most: STANDS_PX });
+      if (await page.evaluate(() => window.cameAsDrawn)) return `${most.toFixed(1)}px`;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForSelector('#chat-lines [data-id]', { timeout: 30000 });
+      await page.waitForTimeout(1500);
+    }
+    throw new Error('the chat drew no lines above the jump, 5 times');
+  }
+};
+
 const { PART } = process.env;
 const [part, parts] = (PART || '1/1').split('/').map(Number);
 if (!Number.isInteger(part) || !(part >= 1 && part <= parts)) throw new Error(`no part "${PART}", the first of three is 1/3`);
@@ -2817,6 +2843,7 @@ if (!Number.isInteger(part) || !(part >= 1 && part <= parts)) throw new Error(`n
     [CASES, 262],
     [LONG, 812],
     [DRAWN, 262],
+    [AS_DRAWN, 262],
     [SHORT, 5],
     [QUOTES, 262],
     [BACK, 262],
@@ -2847,7 +2874,7 @@ if (!Number.isInteger(part) || !(part >= 1 && part <= parts)) throw new Error(`n
         ...(cases === SLOW_DRAG || cases === HELD ? [['log', true]] : [])
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
-        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
+        if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (cases === AS_DRAWN && (mobile || view !== 'blocks')) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
         const go = () =>
           step(title, async () => {
             const opened = [SEALED, ZERO, UNSTORED].includes(cases) ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, texts);

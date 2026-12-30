@@ -449,6 +449,77 @@ test('a jump leaves its line alone while the lines around it keep changing heigh
   draw()
 })
 
+const measured = () => act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
+const previewsBeforePaint = (before = nothing) => {
+  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+  const comes = (embed: object | null) => act(() => [19, 18, 17].forEach((n) => talks.onWire({ type: 'embed', id: line(n).id, embed }, 'talk')))
+  before()
+  jumpTo(20)
+  for (let i = 0; i < 3; i += 1) {
+    draw(1)
+    measured()
+  }
+  const at = log().querySelectorAll('[data-id]').findIndex((row) => row.dataset.id === line(20).id)
+  assert.equal(log().scrollTop, middleOf(at), 'the jump is on its line')
+  globalThis.opened = { from: at - 10, by: -12 }
+  comes({ url: 'https://a.example/', title: 'a page' })
+  for (let i = 0; i < 12; i += 1) {
+    measured()
+    draw(1)
+  }
+  assert.equal(log().scrollTop, middleOf(at) - 12, 'the lines above came out 12 px lower, the line stays on screen where it was')
+  act(() => room.resume(false))
+  comes(null)
+  draw()
+}
+
+test('previews that come before lines just drawn above are painted leave the line of a jump where it was seen', () => previewsBeforePaint())
+
+test('previews that change again after a frame drawn too early leave the line of a jump where it was seen', async () => {
+  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+  const comes = (ids: number[], embed: object | null) => ids.forEach((n) => talks.onWire({ type: 'embed', id: line(n).id, embed }, 'talk'))
+  const card = { url: 'https://a.example/', title: 'a page' }
+  jumpTo(20)
+  for (let i = 0; i < 3; i += 1) {
+    draw(1)
+    measured()
+  }
+  assert.equal(log().scrollTop, middleOf(20))
+  globalThis.opened = { from: 10, by: -12 }
+  comes([19, 18, 17], card)
+  measured()
+  assert.equal((log().querySelector(LIST)!.style as { transform?: string }).transform, 'translateY(12px)', 'no frame shows the line elsewhere')
+  draw(1)
+  comes([21], card)
+  await new Promise((done) => setImmediate(done))
+  for (let i = 0; i < 12; i += 1) {
+    measured()
+    draw(1)
+  }
+  assert.equal(log().scrollTop, middleOf(20) - 12, 'the line stays on screen where it was')
+  act(() => room.resume(false))
+  act(() => comes([21, 19, 18, 17], null))
+  draw()
+})
+
+test('previews leave the line of a jump where it was seen also when the jump cut off the arrival of older lines', async () => {
+  let land: (lines: unknown[]) => void = nothing
+  older = new Promise((done) => (land = done))
+  Object.assign(room, { noMoreOlder: false })
+  const loading = room.loadOlder()
+  readAt(400)
+  const had = log().lines.length
+  land(Array.from({ length: 50 }, (_, n) => line(n - 500)))
+  await loading
+  for (let turn = 0; turn < 50 && log().lines.length === had; turn += 1) await new Promise((done) => setImmediate(done))
+  assert.ok(log().lines.length > had, 'the older lines came')
+  previewsBeforePaint(measured)
+  act(() => store.set(room.linesAtom, (lines) => lines.slice(50)))
+  draw()
+  assert.equal(log().lines.length, had)
+  older = Promise.resolve([])
+})
+
 test('a hand on the wheel, a finger, or a key ends the jump where it is', () => {
   const row = new FakeElement('p')
   const hands = {
