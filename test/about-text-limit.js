@@ -344,6 +344,8 @@ const TOO_LONG = 'too long: 500 characters at most';
 const NO_START = 'needs http or https';
 const SPACED = 'no spaces in the site name';
 const BAD_SITE = 'check the site name';
+const BAD_PORT = 'check the port';
+const NO_SITE = 'add the site name';
 const address = (n, start = 'https://shop.example/item?track=') => `${start}${'k'.repeat(n - start.length - 7)}THE-END`;
 const href = ({ api }) => api.draft.blocks.find((b) => b.id === FIRST).href;
 
@@ -364,7 +366,7 @@ const enterLink = async (at, text) => {
   await at.page.keyboard.insertText(text);
 };
 
-const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', 'needs a port up to 65535']];
+const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE]];
 const GOOD = 'https://shop.example/a';
 const WHY = '#about-set-href-why';
 
@@ -1228,7 +1230,7 @@ const draggedIn = {
     await link(at, both, TOO_LONG, SITE);
     expect((await boxed()) === rest, 'the box keeps the words');
   }),
-  'words dragged into the link that make no address stay in the box too': intoLink('', 'my shop', SPACED),
+  'words dragged into the link that make no address stay in the box too': intoLink('', 'my shop', NO_START),
   'a text dragged into the link stays in the box when the link is made shorter': intoLink(SITE, linkRest(501), TOO_LONG, async (at, both, boxed, rest) => {
     await at.page.keyboard.press('ArrowRight');
     await at.page.keyboard.press('Backspace');
@@ -1406,14 +1408,19 @@ const tests = {
     await link(at, japanese, TOO_LONG, '');
     const bare = address(496, 'shop.example/item?id=');
     await enterLink(at, bare);
-    await link(at, bare, TOO_LONG, '');
+    await link(at, bare, NO_START, '');
     const why = [
       ['ftp://shop.example/a', NO_START],
       ['shop.example:8080/a', NO_START],
-      ['my shop.example', SPACED],
+      ['my shop.example', NO_START],
+      ['ann@shop.example', NO_START],
       ['https://my shop.example/', SPACED],
       ['https://ann:pw@shop.example/', 'take out the name before @'],
-      ['https://shop.example:99999/', 'needs a port up to 65535'],
+      ['https://shop.example:99999/', BAD_PORT],
+      ['https://shop.example:x/', BAD_PORT],
+      ['https://shop.example: 80/', BAD_PORT],
+      ['https://shop.example:80:80/', BAD_PORT],
+      ['https://', NO_SITE],
       ['https://1.2.3.999/', BAD_SITE]
     ];
     for (const [text, words] of why) {
@@ -1425,9 +1432,9 @@ const tests = {
   }],
   'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
     await edit(at, FIRST);
-    for (const text of ['https://xn--a.example/', 'xn--abc.example']) {
+    for (const [text, words] of [['https://xn--a.example/', BAD_SITE], ['xn--abc.example', NO_START]]) {
       await enterLink(at, text);
-      await link(at, text, BAD_SITE, '');
+      await link(at, text, words, '');
     }
     await at.page.locator(box(FIRST)).focus();
     await at.page.keyboard.type('words ');

@@ -791,7 +791,8 @@ function addressFault(address: string): LinkFault | null {
 
 export function linkFault(raw: string): LinkFault | null {
   const address = linkAddress(raw);
-  return address ? addressFault(address) : null;
+  const fault = address ? addressFault(address) : null;
+  return fault && !/^https?:/i.test(raw.trim()) ? 'start' : fault;
 }
 
 export function cleanLink(raw: string): string | null {

@@ -138,7 +138,7 @@ test('a block link that is too long says so and is never cut', () => {
     bad(longLink(n), 'long');
     bad(longLink(n, 'https://shop.example/#'), 'long');
     bad(` ${longLink(n)} `, 'long');
-    bad(longLink(n - 8, 'shop.example/item?id='), 'long');
+    bad(longLink(n - 8, 'shop.example/item?id='), 'start');
     bad(longLink(n, 'ftp://shop.example/'), 'start');
     bad(longLink(n, 'javascript:alert(1)//'), 'start');
     bad(longLink(n, 'https://ann:pw@shop.example/'), 'user');
@@ -160,7 +160,7 @@ test('a block link whose coded site name does not decode is marked and saved as 
   const broken = ['xn--a.example', 'xn--.example', 'xn---.example', 'xn--abc.example', 'xn--abc-.example', 'xn--0.pt', 'xn--a-ecp.ru', 'XN--A.example', 'shop.xn--55555555', 'xn--mnchen-3y.example', 'xn--mnchen-3ya.xn--a', `xn--${'9'.repeat(400)}.example`];
   for (const name of broken) {
     for (const raw of [name, `https://${name}/`, `http://${name}:8080/a?b#c`]) {
-      assert.deepEqual([linkFault(raw), cleanLink(raw), wireBlock(blankBlock('text', { md: 'hi', href: raw })).href], ['site', null, ''], raw.slice(0, 60));
+      assert.deepEqual([linkFault(raw), cleanLink(raw), wireBlock(blankBlock('text', { md: 'hi', href: raw })).href], [raw === name ? 'start' : 'site', null, ''], raw.slice(0, 60));
     }
   }
   const good = ['xn--mnchen-3ya.example', 'xn--wgv71a119e.example', 'xn--mgbh0fb.example', 'xn--ls8h.example', 'xn--zca.example', 'xn--mnchen-3ya.xn--wgv71a119e', 'xn--mnchen-3ya.example.', 'ab--c.example', 'xn-a.example'];
@@ -176,14 +176,20 @@ test('a block link whose coded site name does not decode is marked and saved as 
 test('a block link that cannot be an address keeps its own words', () => {
   for (const raw of ['', '   ', 'kit.co/wolf', 'http://kit.co']) assert.equal(linkFault(raw), null, raw);
   const why = {
-    start: ['ftp://x.example', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', 'VBScript:x', 'file:///a', 'mailto:ann@shop.example', 'shop.example:8080/a', 'shop.example:99999'],
-    user: ['https://ann:pw@shop.example/', 'https://ann@x.example', 'https://:pw@shop.example/', 'https://ann:pw@my shop.example:99999/', 'ann@shop.example', 'https:\\\\ann@shop.example'],
-    space: ['my shop.example', 'https://my shop.example/', 'https://my%20shop.example/', 'https://my shop.example:99999/', 'https://my\u00a0shop.example/'],
-    port: ['https://shop.example:99999/', 'https://shop.example:65536', 'http://shop.example:x/', 'https://shop.example:-1/', 'https://[::1]:99999/'],
-    site: ['https://', 'https:///', 'https://?a', 'https://1.2.3.999/', 'https://a|b.example/', 'https://[::1/', 'https://::1/', 'https://xn--a.example/']
+    start: ['ftp://x.example', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', 'VBScript:x', 'file:///a', 'mailto:ann@shop.example', 'shop.example:8080/a', 'shop.example:99999', 'ann@shop.example', 'my shop.example', 'xn--a.example', '1.2.3.999', '//ann@shop.example'],
+    user: ['https://ann:pw@shop.example/', 'https://ann@x.example', 'https://:pw@shop.example/', 'https://ann:pw@my shop.example:99999/', 'https:\\\\ann@shop.example', 'HTTPS://ann@shop.example/', 'https:/ann@shop.example', 'https:ann@shop.example'],
+    port: ['https://shop.example:99999/', 'https://shop.example:65536', 'http://shop.example:x/', 'https://shop.example:-1/', 'https://[::1]:99999/', 'https://shop.example: 80/', 'https://shop.example:80 /', 'https://shop.example: 99999/', 'https://shop.example:80:80/', 'https://[::1]:80:80/', 'https://my shop.example:99999/', 'https://::1/'],
+    space: ['https://my shop.example/', 'https://my%20shop.example/', 'https://my\u00a0shop.example/', 'https://my\u2003shop.example/', 'https://my shop.example:80/'],
+    empty: ['https://', 'https:///', 'https://?a', 'http://', 'https:', 'https://:80/', 'https://@/'],
+    site: ['https://1.2.3.999/', 'https://a|b.example/', 'https://[::1/', 'https://xn--a.example/', 'https://shop%09.example/', 'https://shop%0A.example/', 'https://shop%0D.example/']
   };
   for (const [fault, all] of Object.entries(why)) for (const raw of all) assert.deepEqual([linkFault(raw), cleanLink(raw)], [fault, null], raw);
-  for (const raw of ['https://shop.example:65535/', 'https://@shop.example/', 'https://:@shop.example/', 'https://shop.example:/', 'https://[::1]:80/', 'https://shop.example/a b@c:99999']) assert.equal(linkFault(raw), null, raw);
+  const clear = [
+    ['https://shop.example:65535/', 'https://@shop.example/', 'https://:@shop.example/', 'https://shop.example:/', 'https://[::1]:80/', 'https://shop.example/a b@c:99999'],
+    ['https://shop.example/?to=ann@shop.example', 'https://shop.example?ann@fern.example', 'https://shop.example/#ann@fern.example', 'https://shop.example#ann@fern.example'],
+    ['https:shop.example', 'HTTPS://shop.example/', 'https:\\\\shop.example', 'https:////shop.example/', 'ht\ttps://shop.example/', 'https://shop\n.example/', 'https://shop\u3002example/', 'https://shop\uff0eexample/', '\u00a0https://shop.example/\u00a0']
+  ].flat();
+  for (const raw of clear) assert.equal(linkFault(raw), null, raw);
   assert.equal(httpUrl(longLink(LINK_MAX)), longLink(LINK_MAX));
   assert.equal(httpUrl(longLink(LINK_MAX + 1)), null);
 });
