@@ -40,11 +40,11 @@ export function PhoneBar({ back, name, color, titleId, tag, tight = false, searc
             >
               <RiArrowLeftSLine aria-hidden size={20} className="shrink-0 text-textTertiary" />
               {name ? (
-                <span className="flex min-w-0 items-baseline gap-2 font-code">
+                <span className={cn('flex min-w-0 items-baseline gap-2 font-code', tight && 'gap-[min(0.5rem,1.5vw)]')}>
                   <Name id={titleId} className={cn('min-w-0 truncate text-lg font-bold leading-[22px]', tight && 'text-[min(1.125rem,5.625vw)] leading-[22px]')} style={{ color }}>
                     {name}
                   </Name>
-                  {tag && <span className="shrink-0 text-xs leading-[14px] text-textTertiary">{tag}</span>}
+                  {tag && <span className={cn('shrink-0 text-xs leading-[14px] text-textTertiary', tight && 'text-[min(0.75rem,3.4vw)] leading-[14px]')}>{tag}</span>}
                 </span>
               ) : (
                 <Bone className="h-[18px] w-24" />

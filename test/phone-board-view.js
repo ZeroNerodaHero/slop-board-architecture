@@ -274,6 +274,16 @@ const TESTS = {
         if (view === 'cards') expect(marks.full - marks.bare > 150, `a card without a picture is ${marks.bare}px, one with is ${marks.full}px`);
         expect(marks.moves === 0, `${marks.moves} things move`);
         await shot(page, `board-${view}`);
+        if (view === 'rows') return;
+        const drawn = () => page.evaluate(() => { const all = [...document.querySelectorAll('#phone-board-list li')].map((row) => !!row.querySelector('img')); return { first: all[0], last: all.at(-2), count: all.filter(Boolean).length }; });
+        await scrollTo(page, 1e6);
+        await page.waitForFunction(() => !document.querySelector('#phone-board-list li:first-child img'), null, { timeout: 3000 });
+        const low = await drawn();
+        expect(low.last && low.count < 40, `at the end: ${JSON.stringify(low)}`);
+        await scrollTo(page, 0);
+        await page.waitForFunction(() => document.querySelector('#phone-board-list li:first-child img')?.complete);
+        const high = await drawn();
+        expect(high.first && !high.last, `back at the top: ${JSON.stringify(high)}`);
       }
     ])
   ),
