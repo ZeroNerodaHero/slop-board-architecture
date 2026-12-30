@@ -97,7 +97,7 @@ import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { SaveTip } from '@/shared-components/SaveTip';
 import { RenameClock } from '@/shared-components/RenameClock';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
@@ -1597,6 +1597,11 @@ function SeersMark({ roles, hidden }: { roles: GroupRole[]; hidden?: boolean }) 
   );
 }
 
+const WHY = 'pointer-events-none absolute z-[1] hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex';
+const WHY_BELOW = 'inset-x-0 top-full h-[1.875rem] [align-items:safe_center] justify-end';
+const WHY_ABOVE = 'bottom-full left-0 right-[5.75rem] mb-0.5';
+const LONG_FAULT = 44;
+
 type ChannelReorder = ReturnType<typeof useReorder<string>>;
 
 function ChannelsSection({ server, channel, room, run, tell }: ManageProps & FieldProps & { channel: string }) {
@@ -1892,6 +1897,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                           <RiErrorWarningLine size={15} aria-hidden />
                         </span>
                       </Tooltip>
+                      <span aria-hidden className={cn(WHY, orders ? WHY_BELOW : WHY_ABOVE)}>
+                        <span
+                          id="channel-name-why"
+                          className={cn(TIP_CARD, 'py-0 leading-[0.875rem]', fault.length > LONG_FAULT ? cn('break-all', orders && 'max-w-[calc(100%+0.625rem)] shrink-0') : orders && 'max-w-[max(13rem,calc(100%-4.75rem))]')}
+                        >
+                          {fault}
+                        </span>
+                      </span>
                     </>
                   )}
                 </div>
