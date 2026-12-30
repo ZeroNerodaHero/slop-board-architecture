@@ -98,10 +98,10 @@ const HEADING_TITLE = '[@container(max-width:5.25rem)]:text-[length:clamp(0.875r
 const BESIDE_ART = 'pr-[clamp(0.75rem,100%_-_4.25rem,6rem)]';
 const ART_ROOM = 'pointer-events-none absolute inset-0 [container-type:inline-size]';
 const ART = 'absolute right-12 top-4 size-10 [@container(width<10.25rem)]:hidden';
-const ONE_COLUMN =
-  'flex-col gap-0.5 rounded-card px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:data-[lines]:rounded-card [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
+const TIGHT = 'tight:flex-col tight:gap-0.5 tight:rounded-card tight:px-0 tight:py-1.5 tight:text-center tight:[font-variant-ligatures:none]';
 const LINK_LINES = 'data-[lines]:rounded-card';
-const WIDER = '-mx-1.5 [[data-stack]_&]:mx-0';
+const WIDER = 'tight:-mx-1.5';
+const ROOM = 'min-w-0 [container-type:inline-size]';
 const NEVER_SMALLER = 99;
 const sideRoom = (px: number) => ({ '--side': `${px}px` }) as CSSProperties;
 
@@ -527,11 +527,13 @@ function LinkWords({ className, children }: { className?: string; children: Reac
 function LinkOut({ b }: { b: AboutBlock }) {
   if (!b.href) return null;
   return (
-    <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
-      <ExternalLink data-link href={b.href} from={FROM} className={buttonClassName('secondary', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
-        <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-        <LinkWords>{shortLink(b.href)}</LinkWords>
-      </ExternalLink>
+    <div className={ROOM}>
+      <div className={cn('flex', JUSTIFY[b.align], b.fill !== 'none' && WIDER)}>
+        <ExternalLink data-link href={b.href} from={FROM} className={buttonClassName('secondary', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, TIGHT), 'sm')}>
+          <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
+          <LinkWords>{shortLink(b.href)}</LinkWords>
+        </ExternalLink>
+      </div>
     </div>
   );
 }
@@ -570,17 +572,29 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
         <HtmlView html={htmlOf(b)} />
         {!edit && <LinkOut b={b} />}
         {label && (
-          <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
-            {b.link && !edit ? (
-              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
-                <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-                <LinkWords>{label}</LinkWords>
-              </ExternalLink>
-            ) : (
-              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
-                <LinkWords>{label}</LinkWords>
-              </span>
-            )}
+          <div className={ROOM}>
+            <div className={cn('flex', JUSTIFY[b.align], b.fill !== 'none' && WIDER)}>
+              {b.link && !edit ? (
+                <ExternalLink
+                  data-link
+                  href={b.link}
+                  from={FROM}
+                  style={tintedButton(b, false)}
+                  className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs', BREAKS, TIGHT), 'sm')}
+                >
+                  <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
+                  <LinkWords>{label}</LinkWords>
+                </ExternalLink>
+              ) : (
+                <span
+                  data-link
+                  style={tintedButton(b, false)}
+                  className={buttonClassName('outline', cn(LINK_LINES, 'gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS, TIGHT), 'sm')}
+                >
+                  <LinkWords>{label}</LinkWords>
+                </span>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -655,24 +669,30 @@ const LINK_WORDS = cn('min-w-0 max-w-full text-center', BREAKS);
 function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = (b.items ?? []).filter((i) => i.label || i.href);
   if (items.length === 0) return null;
-  const words = cn(LINK_WORDS, b.w === 1 ? '[[data-stack]_[data-lines]_&]:my-1' : '[[data-lines]_&]:my-1');
+  const words = cn(LINK_WORDS, '[[data-lines]_&]:my-1 tight:[[data-lines]_&]:my-0');
   return (
-    <Shell b={b} name={name} className={cn(b.w === 1 && '[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full')}>
-      <div className={cn(LINK_ROWS, b.w === 1 && b.fill !== 'none' && WIDER)}>
-        {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', cn(LINK_BUTTON, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-0'), i > 0 && whiteInked(b) && !b.tint && '[&&]:text-[rgb(var(--picture-ink))]'), 'sm');
-          const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
-          return item.href && !edit ? (
-            <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
-              <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
-              <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
-            </ExternalLink>
-          ) : (
-            <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
-              <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
-            </span>
-          );
-        })}
+    <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
+      <div className={cn(ROOM, 'flex min-h-0 flex-1 flex-col')}>
+        <div className={cn(LINK_ROWS, b.fill !== 'none' && WIDER)}>
+          {items.map((item, i) => {
+            const cls = buttonClassName(
+              i === 0 ? 'primary' : 'secondary',
+              cn(LINK_BUTTON, TIGHT, i > 0 && whiteInked(b) && !b.tint && '[&&]:text-[rgb(var(--picture-ink))]'),
+              'sm'
+            );
+            const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
+            return item.href && !edit ? (
+              <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
+                <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
+                <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
+              </ExternalLink>
+            ) : (
+              <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
+                <LinkWords className={words}>{signPieces(item.label || shortLink(item.href))}</LinkWords>
+              </span>
+            );
+          })}
+        </div>
       </div>
     </Shell>
   );
@@ -1071,18 +1091,17 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
 function Quote({ b, name }: { b: AboutBlock; name: string }) {
   const html = htmlOf(b);
   if (!html) return null;
-  const narrow = b.w === 1;
   const bare = b.fill === 'none';
-  const gap = narrow ? cn('pl-2 [[data-stack]_&]:pl-3', !bare && '-ml-2 [[data-stack]_&]:ml-0') : 'pl-3';
-  const under = narrow ? cn('[[data-stack]_&]:pl-3', bare && 'pl-2') : 'pl-3';
   return (
     <Shell b={b} name={name}>
-      <figure className={cn('flex flex-col gap-1.5', narrow && (bare ? '[font-variant-ligatures:none] [[data-stack]_&]:[font-variant-ligatures:normal]' : 'ml-[max(-0.25rem,min(0px,calc((100%-2px)*99)))] [[data-stack]_&]:ml-0'))}>
-        <blockquote className={cn('border-l-2 border-primaryBlue', gap)} style={sideRoom(NEVER_SMALLER)}>
-          <HtmlView html={html} className="text-base italic text-textPrimary" />
-        </blockquote>
-        {b.sub && <figcaption className={cn('text-xs text-textTertiary', under, BREAKS)}>— {signPieces(b.sub)}</figcaption>}
-      </figure>
+      <div className={ROOM}>
+        <figure className={cn('flex flex-col gap-1.5', bare ? cn('tight:[font-variant-ligatures:none]', b.w === 1 && '[@container(max-width:12rem)]:[font-variant-ligatures:none]') : 'tight:ml-[max(-0.25rem,min(0px,calc((100%-0.25rem)*99)))]')}>
+          <blockquote className={cn('border-l-2 border-primaryBlue pl-3 tight:pl-2', !bare && 'tight:-ml-2')} style={sideRoom(NEVER_SMALLER)}>
+            <HtmlView html={html} className="text-base italic text-textPrimary" />
+          </blockquote>
+          {b.sub && <figcaption className={cn('pl-3 text-xs text-textTertiary', bare ? 'tight:pl-2' : 'tight:pl-0', BREAKS)}>— {signPieces(b.sub)}</figcaption>}
+        </figure>
+      </div>
     </Shell>
   );
 }

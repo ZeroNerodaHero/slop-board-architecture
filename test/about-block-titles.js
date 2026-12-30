@@ -14,12 +14,14 @@ const VIEWS = {
   'narrow tablet at 80': { width: 768, height: 1024, touch: true, size: 80 },
   'tablet at 125': { width: 1024, height: 768, touch: true, size: 125 },
   'computer at 80': { width: 1280, height: 800, touch: false, size: 80 },
+  'small tablet': { width: 800, height: 1000, touch: true, size: 100 },
   'small tablet at 125': { width: 800, height: 1000, touch: true, size: 125 },
   'small computer': { width: 1060, height: 900, touch: false, size: 100 },
-  computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' }
+  computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' },
+  'wide computer': { width: 1920, height: 1000, touch: false, size: 100 }
 };
 const SMALLEST = 'small tablet at 125';
-const ALL = Object.keys(VIEWS).filter((view) => view !== SMALLEST);
+const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'wide computer'].includes(view));
 const WORD = 'extraordinarilylongottersong';
 const SHORT = 'a song of otters';
 const LINK = 'https://example.com/';
@@ -71,11 +73,19 @@ const ICONS = [WORD, 'elm'].flatMap((label, i) => laid({ ...buttonsOf(label), ..
 const TAPPED = [...BUTTONS, ...ROWS.map((b) => ({ ...b, row: 6 }))];
 const QUOTE = { kind: 'quote', md: WORD, sub: WORD };
 const QUOTES = [...laid({ quote: QUOTE }, [1, 2, 3]), block('bare', { ...QUOTE, fill: 'none', w: 1, col: 9 })];
+const BROAD = 'mmmmwwwwmmmmwwww';
+const BROAD_QUOTES = laid({ card: { ...QUOTE, md: BROAD, sub: BROAD }, painted: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'accent', accent: '#ff8800' }, bare: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'none' } }, [1, 2]);
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
   laid({ thin: { kind: 'heading', title: WORD, sub: SONG }, thinright: { kind: 'heading', title: SONG, sub: WORD, align: 'right' }, thinart: { kind: 'heading', title: WORD, sub: SONG, fill: 'accent' }, thinpaint: { kind: 'heading', title: SONG, sub: WORD, fill: 'accent', accent: '#ff8800', align: 'center' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 }))
 );
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
+const ROOMS = [
+  ...laid(labelledOf(SONG), [2, 3]),
+  ...laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: SONG, link: LINK, href: LINK }, quote: { kind: 'quote', md: SONG, sub: 'moss' }, bare: { kind: 'quote', md: SONG, sub: 'moss', fill: 'none' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 6 })),
+  ...laid(labelledOf(SONG), [1]).map((b) => ({ ...b, col: 9 }))
+];
+const SMALL = ROOMS.map((b) => ({ ...b, col: Math.min(b.col, b.col > 8 ? 5 + (b.col - 9) : b.col), w: 1 })).filter((b, i, all) => all.findIndex((one) => one.col === b.col && one.row === b.row) === i);
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
 const SIGNS = ['', '#003300', '#ffee88'].flatMap((ink, i) => [{ kind: 'clip', title: 'moss', file: 9 }, { kind: 'image', title: 'moss', file: 9, video: true }].flatMap((one, j) => [{}, { fill: 'accent', accent: '#ff8800' }].map((paint, k) => block(`sign${i}${j}${k}`, { ...one, ...paint, ink, w: 4, h: 6, col: 1 + (j * 2 + k) * 4, row: 1 + i * 7 }))));
 const CLIP = 22;
@@ -271,9 +281,21 @@ const tilesInside = (found, count, what) => {
     }));
   same(out, [], `${what}: over the border`);
 };
-const inside = (found, count, what) => {
+const rounding = (page) =>
+  page.evaluate(() => {
+    const one = document.createElement('span');
+    one.style.cssText = 'position:absolute;font-size:13px';
+    document.body.append(one);
+    const whole = [...'aenors'].every((letter) => {
+      one.textContent = letter;
+      return Math.abs(one.getBoundingClientRect().width % 1) < 0.01;
+    });
+    one.remove();
+    return whole ? 1.05 : 0.5;
+  });
+const inside = (found, count, what, most = 0.5) => {
   same(found.length, count, `${what}: titles found`);
-  const out = found.flatMap(({ text, box, lines }) => lines.filter((line) => line.ink > box.right + 0.5 || line.left < box.left - 0.5).map((line) => `${text.slice(0, 12)} in ${Math.round(box.right - box.left)} px: "${line.text}" is ${(line.ink - box.right).toFixed(1)} px over`));
+  const out = found.flatMap(({ text, box, lines }) => lines.filter((line) => line.ink > box.right + most || line.left < box.left - 0.5).map((line) => `${text.slice(0, 12)} in ${Math.round(box.right - box.left)} px: "${line.text}" is ${(line.ink - box.right).toFixed(1)} px over`));
   same(out, [], `${what}: lines over the border`);
 };
 const broken = (found) => found.filter(({ lines }) => lines.length > 1).length;
@@ -328,6 +350,28 @@ const shaped = (found, what) => {
   same(names(single.filter(({ round }) => round !== '999px')), [], `${what}: buttons of one line without round ends`);
   same(names(many.filter(({ round, card }) => round !== card)), [], `${what}: buttons of more lines without the corners of a card`);
   same(names(many.filter(({ room }) => room < 3.8)), [], `${what}: buttons of more lines without their padding`);
+};
+const formsIn = (page, where) =>
+  page.evaluate((spots) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return [...document.querySelectorAll(spots)].map((cell) => {
+      const links = [...cell.querySelectorAll('[data-link]')];
+      const quote = cell.querySelector('blockquote');
+      const width = cell.getBoundingClientRect().width;
+      const face = cell.offsetWidth - (links.length || cell.querySelector('.p-3') ? 2 + rem * 1.5 : 0);
+      const forms = links.length ? links.map((link) => getComputedStyle(link).flexDirection === 'column') : [parseFloat(getComputedStyle(quote).paddingLeft) < rem * 0.6];
+      const over = links.filter((link) => {
+        const r = link.getBoundingClientRect();
+        const words = document.createRange();
+        words.selectNodeContents(link);
+        return [...words.getClientRects()].some((one) => one.width && (one.right > r.right + 0.5 || one.left < r.left - 0.5));
+      });
+      return { width: Math.round(width), room: face > 14 + 2.625 * rem, close: Math.abs(face - 14 - 2.625 * rem) < 1, narrow: new Set(forms).size === 1 ? forms[0] : 'mixed', over: over.length };
+    });
+  }, where);
+const formed = (found, what) => {
+  const wrong = found.filter(({ room, close, narrow, over }) => (close ? narrow === 'mixed' : narrow !== !room) || over);
+  same(wrong.map(({ width, room, narrow, over }) => `${width} px, room ${room}, narrow ${narrow}, ${over} over`), [], what);
 };
 const gapsIn = (page, where) =>
   page.evaluate((spots) =>
@@ -949,6 +993,40 @@ const CASES = {
       shaped(found, 'window');
     }
   },
+  'page: a block without room for a letter beside the icon has the narrow form, at any number of columns': {
+    views: ['turned phone at 125', 'tablet', SMALLEST, 'computer'],
+    how: { blocks: ROOMS, cols: 32 },
+    async run({ page }) {
+      const found = await formsIn(page, PAGE);
+      same(found.some(({ narrow }) => narrow === true), true, 'narrow blocks');
+      formed(found, 'page');
+    }
+  },
+  'grid: a block without room for a letter beside the icon has the narrow form, at any number of columns': {
+    views: ['tablet', SMALLEST, 'computer'],
+    how: { blocks: ROOMS, cols: 32, edit: true },
+    async run({ page }) {
+      formed(await formsIn(page, GRID), 'grid');
+    }
+  },
+  'page: a block of one column with room looks like any other': {
+    views: ['computer', 'wide computer'],
+    how: { blocks: SMALL, cols: 8 },
+    async run({ page }) {
+      const found = await formsIn(page, PAGE);
+      same(found.filter(({ narrow }) => narrow !== false).length, 0, 'narrow blocks');
+      formed(found, 'page');
+    }
+  },
+  'grid: a block of one column with room looks like any other': {
+    views: ['computer', 'wide computer'],
+    how: { blocks: SMALL, cols: 8, edit: true },
+    async run({ page }) {
+      const found = await formsIn(page, GRID);
+      same(found.filter(({ narrow }) => narrow !== false).length, 0, 'narrow blocks');
+      formed(found, 'grid');
+    }
+  },
   'page: the words of a quote stand apart from its bar': {
     views: [...ALL, SMALLEST],
     how: { blocks: QUOTES },
@@ -970,7 +1048,7 @@ const CASES = {
       for (const { id } of QUOTES) {
         await openWindow(page, id);
         same(await gapsIn(page, FACE), [], `window of ${id}`);
-        inside(await linesOf(page, FACE, [WORD]), 2, `window of ${id}`);
+        inside(await linesOf(page, FACE, [WORD]), 2, `window of ${id}`, await rounding(page));
         await closeWindow(page);
       }
     }
@@ -979,7 +1057,7 @@ const CASES = {
     views: [...ALL, SMALLEST],
     how: { blocks: QUOTES },
     async run({ page }) {
-      inside(await linesOf(page, PAGE, [WORD]), QUOTES.length * 2, 'page');
+      inside(await linesOf(page, PAGE, [WORD]), QUOTES.length * 2, 'page', await rounding(page));
       same(await page.evaluate((spots) => [...document.querySelectorAll(spots)].filter((quote) => parseFloat(getComputedStyle(quote).borderLeftWidth) !== 2).length, `${PAGE} blockquote`), 0, 'quotes without their bar');
     }
   },
@@ -987,7 +1065,21 @@ const CASES = {
     views: ['turned phone', 'turned phone at 125', 'tablet', 'tablet at 125', 'narrow tablet at 80', SMALLEST],
     how: { blocks: QUOTES, edit: true },
     async run({ page }) {
-      inside(await linesOf(page, GRID, [WORD]), QUOTES.length * 2, 'grid');
+      inside(await linesOf(page, GRID, [WORD]), QUOTES.length * 2, 'grid', await rounding(page));
+    }
+  },
+  'page: the widest letters of a quote stay inside': {
+    views: ['small tablet', 'tablet', 'tablet at 125'],
+    how: { blocks: BROAD_QUOTES },
+    async run({ page }) {
+      inside(await linesOf(page, PAGE, [BROAD]), BROAD_QUOTES.length * 2, 'page', await rounding(page));
+    }
+  },
+  'grid: the widest letters of a quote stay inside': {
+    views: ['small tablet', 'tablet at 125'],
+    how: { blocks: BROAD_QUOTES, edit: true },
+    async run({ page }) {
+      inside(await linesOf(page, GRID, [BROAD]), BROAD_QUOTES.length * 2, 'grid', await rounding(page));
     }
   },
   'a heading has the same lines on the page as in the editor': {
