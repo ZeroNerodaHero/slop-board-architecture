@@ -616,7 +616,59 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
-const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d }));
+const DAY_OPTIONS = WEEKDAYS.map((d) => ({ value: d, label: d, letter: d.slice(0, 1) }));
+const DAY_NAMES = WEEKDAYS.join('\n');
+const DAY_LETTERS = DAY_OPTIONS.map(({ letter }) => letter).join('\n');
+const DAY_WIDEST = 'pointer-events-none invisible absolute left-0 top-0 whitespace-pre border-l border-transparent text-xs font-semibold leading-[0]';
+const DAY_ROW = cn(
+  'w-full min-w-0 shrink-0 [&>*]:flex-1',
+  '[[data-letters]_&]:h-auto [[data-lines]_&]:rounded-card [[data-letters]_&]:min-w-min [[data-letters]_&]:grid-flow-row [[data-letters]_&]:auto-rows-[calc(1.75rem-2px)] [[data-letters]_&]:grid-cols-[repeat(var(--letters),minmax(min-content,1fr))]',
+  '[[data-tight]_&>button]:px-px [[data-letters]_&>button]:transition-[color] [[data-letters]_&>span]:hidden [[data-letters]_&>[aria-checked=true]]:bg-backgroundTertiary [[data-letters]_&>[aria-checked=true]:not(:focus-visible)]:border-secondaryStroke'
+);
+
+function DayRow({ children }: { children: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  const room = useRef<HTMLSpanElement>(null);
+  const names = useRef<HTMLSpanElement>(null);
+  const bare = useRef<HTMLSpanElement>(null);
+  const letters = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = row.current;
+    const all = [room.current, names.current, bare.current, letters.current].filter((one) => one !== null);
+    if (!el || all.length < 4) return;
+    const fit = () => {
+      const [wide = 0, name = 0, tight = 0, letter = 0] = all.map((one) => one.getBoundingClientRect().width);
+      if (!letter) return;
+      const days = WEEKDAYS.length;
+      const lacks = (width: number) => wide / days < width - 0.05;
+      const short = lacks(name) && lacks(tight);
+      const lines = Math.ceil(days / Math.min(days, Math.max(1, Math.floor(wide / letter + 0.01))));
+      el.toggleAttribute('data-tight', lacks(name));
+      el.toggleAttribute('data-letters', short);
+      el.toggleAttribute('data-lines', short && lines > 1);
+      el.style.setProperty('--letters', String(Math.ceil(days / lines)));
+    };
+    fit();
+    const sized = new ResizeObserver(fit);
+    for (const one of all) sized.observe(one);
+    return () => sized.disconnect();
+  }, []);
+  return (
+    <div ref={row} className="relative flex shrink-0 justify-center">
+      <span ref={room} aria-hidden className="pointer-events-none invisible absolute inset-x-px top-0 h-0" />
+      <span ref={names} aria-hidden className={cn(DAY_WIDEST, 'pl-2.5')}>
+        {DAY_NAMES}
+      </span>
+      <span ref={bare} aria-hidden className={cn(DAY_WIDEST, 'border-r px-px')}>
+        {DAY_NAMES}
+      </span>
+      <span ref={letters} aria-hidden className={cn(DAY_WIDEST, 'border-r px-px')}>
+        {DAY_LETTERS}
+      </span>
+      {children}
+    </div>
+  );
+}
 
 function DayText({ text }: { text: string }) {
   const room = useRoom();
@@ -640,15 +692,17 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
   const shows = dayShows(b, day);
   return (
     <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
-      <Segmented
-        id={id}
-        label="day"
-        options={DAY_OPTIONS}
-        value={WEEKDAYS[day] ?? 'mo'}
-        onChange={(d) => setDay(Math.max(0, WEEKDAYS.indexOf(d)))}
-        disabled={edit}
-        className="w-full shrink-0 [&>*]:flex-1"
-      />
+      <DayRow>
+        <Segmented
+          id={id}
+          label="day"
+          options={DAY_OPTIONS}
+          value={WEEKDAYS[day] ?? 'mo'}
+          onChange={(d) => setDay(Math.max(0, WEEKDAYS.indexOf(d)))}
+          disabled={edit}
+          className={DAY_ROW}
+        />
+      </DayRow>
       <div
         id={`${id}-panel`}
         aria-live="polite"

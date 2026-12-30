@@ -11,6 +11,7 @@ export interface SegmentedOption<T extends string> {
   id?: string;
   tip?: string;
   aria?: string;
+  letter?: string;
 }
 
 const KEYS: Record<string, (i: number, n: number) => number> = {
@@ -98,7 +99,7 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={on}
             aria-expanded={open === undefined ? undefined : open === o.value}
-            aria-label={o.aria ?? (iconOnly ? o.label : undefined)}
+            aria-label={o.aria ?? (iconOnly || o.letter ? o.label : undefined)}
             disabled={disabled}
             tabIndex={on || (none && i === 0) ? 0 : -1}
             onClick={() => (onPress ? onPress(o.value) : onChange(o.value))}
@@ -116,6 +117,11 @@ export function Segmented<T extends string>({
               <>
                 {o.icon}
                 <span className="truncate">{o.label}</span>
+              </>
+            ) : o.letter ? (
+              <>
+                <span className="[[data-letters]_&]:hidden">{o.label}</span>
+                <span className="hidden [[data-letters]_&]:inline">{o.letter}</span>
               </>
             ) : (
               (o.icon ?? o.label)
