@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 await import('./alias.ts')
@@ -55,7 +56,7 @@ const { plainWords } = await import('../src/infra/unreached.ts')
 const { uploadError } = await import('../src/infra/upload.ts')
 
 const WORDLESS: [string, number[]][] = [
-  ['too many tries, wait a bit', [429]],
+  ['too many tries', [429]],
   [WORDS, [502, 503, 504, 520, 521, 522, 523, 524]],
   ['too big', [413]],
   ['the server said no', [400, 401, 403, 404, 405, 409, 422, 451, 499]],
@@ -92,7 +93,7 @@ test('a real answer: an html page or an empty body is told in plain words, and j
   const join = () => api.joinGroup('garden')
   for (const body of ['<h1>Bad gateway</h1>', '']) {
     assert.equal(await answering(502, body, 'text/html', join), WORDS)
-    assert.equal(await answering(429, body, 'text/html', join), 'too many tries, wait a bit')
+    assert.equal(await answering(429, body, 'text/html', join), 'too many tries')
     assert.equal(await answering(403, body, 'text/html', join), 'the server said no')
   }
   assert.equal(await answering(429, '{"error":"too many tries. wait a minute"}', 'application/json', join), 'too many tries. wait a minute')
@@ -101,4 +102,18 @@ test('a real answer: an html page or an empty body is told in plain words, and j
 test('a 200 that is not json is server trouble', async () => {
   const { api } = await import('../src/infra/api.ts')
   assert.equal(await answering(200, '<h1>hello</h1>', 'text/html', api.health), 'server trouble')
+})
+
+test('no chat notice is cut at eight words, whatever the answer without words', () => {
+  const dms = readFileSync(new URL('../src/infra/atoms/dm-atoms.ts', import.meta.url), 'utf8')
+  const chat = readFileSync(new URL('../src/infra/atoms/chat-atoms.ts', import.meta.url), 'utf8')
+  const told = [...`${dms}${chat}`.matchAll(/how(?:Dm)?Notice\(`([^`$]*)\$\{(?:messageOf\(err\)|why)\}`\)/g)].map(([, before]) => before)
+  assert.deepEqual([...new Set(told)].sort(), ['chat not loaded: ', 'lines not loaded: ', 'not deleted: '])
+  for (const before of ['', ...told])
+    for (const [words, statuses] of WORDLESS)
+      for (const status of statuses) {
+        const line = `${before}${messageOf(new ApiError(`http ${status}`, status))}`
+        assert.equal(line, `${before}${words}`)
+        assert.equal(clampWords(line), line)
+      }
 })

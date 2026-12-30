@@ -3,7 +3,7 @@ const DROPPED = /^(failed to fetch(?! dynamically)|load failed|networkerror|netw
 const ONLY_A_STATUS = /^(?:http )?([1-5]\d\d)$/;
 
 function statusWords(status: number): string {
-  if (status === 429) return 'too many tries, wait a bit';
+  if (status === 429) return 'too many tries';
   if (status === 413) return 'too big';
   if ((status >= 502 && status <= 504) || (status >= 520 && status <= 524)) return UNREACHED;
   return status >= 400 && status < 500 ? 'the server said no' : 'server trouble';
