@@ -13,6 +13,7 @@ import {
 import { type DragEvent, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, heldLink, linkFault, ownDrop, shownLink } from '@/infra/about-blocks';
+import { givesBackTo } from '@/infra/notice-focus';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -159,7 +160,7 @@ function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: s
     show(el, inside.current ? value : shownLink(value));
   }, [value]);
   const leave = () => {
-    if (document.activeElement === ref.current) return;
+    if (document.activeElement === ref.current || givesBackTo(ref.current)) return;
     inside.current = false;
     setTimeout(() => {
       const el = ref.current;
