@@ -643,6 +643,7 @@ export function RichText({
   const dragged = useRef(false);
   const moving = useRef(false);
   const brought = useRef('');
+  const stood = useRef<(() => void) | null>(null);
   const origin = useRef<(() => void) | null>(null);
   const source = useDragSource(editable);
   const half = useRef<{ html: string; back: boolean } | null>(null);
@@ -778,6 +779,7 @@ export function RichText({
   const putPaste = (el: HTMLElement, spot: Range, pasted: string, max = MD_MAX, tries = 4): [string, boolean] => {
     const heads = new Set(headsIn(el));
     const words = fitPaste(el, spot, pasted, lost.current, max);
+    if (!words && (pasted || spot.collapsed)) return [words, true];
     const picked = words && !spot.collapsed ? pickOver(el, spot, lost.current) : null;
     const apart = words.includes('\n');
     if (picked?.spaced && !apart) {
@@ -811,12 +813,13 @@ export function RichText({
     if (spots && made && !refusedAt.current) Object.assign(made, spots, { at: caretSpot(el) });
     return [words, fits];
   };
-  const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string): boolean => {
+  const putDrop = (el: HTMLElement, at: StaticRange | Range, dropped: string, back?: (() => void) | null): boolean => {
     window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset);
     const spot = spotIn(el);
     if (!spot) return false;
     const was = el.innerHTML;
     const [words, fits] = putPaste(el, spot, dropped);
+    if (!words) back?.();
     if (leavesOut(dropped, words)) tellFull('words', true);
     else if (!fits && !told.current) tellFull('look');
     return words === dropped && !refusedAt.current && el.innerHTML !== was;
@@ -983,8 +986,10 @@ export function RichText({
       if (e.inputType === 'insertFromDrop' && !dragged.current) {
         e.preventDefault();
         const words = brought.current || data;
+        const back = stood.current;
         brought.current = '';
-        if (words && spot) putDrop(el, spot, words.replace(/\r\n?/g, '\n'));
+        stood.current = null;
+        if (words && spot) putDrop(el, spot, words.replace(/\r\n?/g, '\n'), back);
         return;
       }
       dragged.current = false;
@@ -1194,7 +1199,9 @@ export function RichText({
           const el = e.currentTarget;
           const taken = source.current;
           const words = e.dataTransfer.getData('text/plain');
+          const before = taken ? null : spotIn(el);
           brought.current = words;
+          stood.current = before && pickAgain(el, before);
           const own = taken?.field === el ? taken.over : null;
           if (!taken || (own ? !ownMove(el, own) : !words || taken.field === el)) return;
           e.preventDefault();

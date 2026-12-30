@@ -3422,7 +3422,7 @@
         "There is bold, italic, strike, a size from very small to very large, and a link, also for the first words of an empty box.",
         "A new line inside such words keeps the look on both lines. Visitors see each look as the box shows it, also after lines are joined. Words dragged in from another page take the look of their place, and lines stay lines.",
         "One text can hold 10,000 characters, and a web address counts once. Correct a saved web address, and its link leads to the new one. A bold or larger word inside an address stays in the link, and an address typed right before a link stays its own.",
-        "Text over the limit is cut off, and the editor says so. A full title or tagline takes no more letters and says that it is full. On a colored block or a picture, that line and the count have a small plate behind them. An emoji is never cut in half. A dragged word that does not fit stays where it was. So does one that makes a link too long. Words you drag inside a text arrive whole, also over a line break."
+        "Text over the limit is cut off, and the editor says so. A paste with no room at all leaves the lines and the caret as they were. A full title or tagline takes no more letters and says that it is full. On a colored block or a picture, that line and the count have a small plate behind them. An emoji is never cut in half. A dragged word that does not fit stays where it was. So does one that makes a link too long. Words you drag inside a text arrive whole, also over a line break."
       ],
       "also": [
         "rich text",
