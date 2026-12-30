@@ -24,7 +24,7 @@ const STUBS: Record<string, string> = {
   'about/AboutSettings.tsx': 'export const AboutSettings = ({ onDensity }) => { Object.assign(globalThis.seen, { grid: onDensity }); return null };',
   'about/EditorCell.tsx': 'export const EditorCell = ({ b, h }) => { Object.assign(globalThis.seen, { size: h.patch, cell: h }); globalThis.seen.drawn.push(`${b.id} ${b.h}`); return null };',
   'shared-components/NoticeDialog.tsx': 'export const NoticeDialog = () => null; export const TextNotice = ({ text }) => { globalThis.seen.notice = text; return null };',
-  'shared-components/Tooltip.tsx': 'export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
+  'shared-components/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ content, children }) => { if (typeof content === "string" && content.startsWith("not published")) globalThis.seen.notice = content; return children };',
   'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
 };
 

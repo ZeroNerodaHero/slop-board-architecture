@@ -363,6 +363,69 @@ const enterLink = async (at, text) => {
   await at.page.keyboard.insertText(text);
 };
 
+const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG]];
+const GOOD = 'https://shop.example/a';
+const WHY = '#about-set-href-why';
+
+const linkPlaces = ({ page }) =>
+  page.evaluate(() => {
+    const spots = ['#about-block-modal [role=dialog]', '#about-set-font', '#about-block-footer', 'label[for=about-set-href]', '#about-set-href', '#about-set-size-row', '#about-duplicate', '#about-modal-delete'].map((what) => {
+      const { x, y, width, height } = document.querySelector(what).getBoundingClientRect();
+      return [what, x, y, width, height];
+    });
+    const inner = document.querySelector('#about-block-settings').closest('aside').parentElement;
+    return JSON.stringify([...spots, ['scroll', inner.scrollHeight, inner.scrollWidth, inner.scrollTop]]);
+  });
+
+const reasonStands = async ({ page }, words) => {
+  await until(async () => (await page.locator(WHY).count()) === 1 && (await page.locator(WHY).isVisible()), `${JSON.stringify(words)} stands by the link`);
+  const now = await page.evaluate(([what, field]) => {
+    const el = document.querySelector(what);
+    const label = el.getBoundingClientRect();
+    const link = document.querySelector(field).getBoundingClientRect();
+    const above = document.querySelector('#about-set-font').getBoundingClientRect();
+    const sheet = el.closest('aside').getBoundingClientRect();
+    return {
+      text: el.textContent,
+      whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+      inside: label.left >= sheet.left && label.right <= sheet.right && label.top >= 0 && label.bottom <= innerHeight,
+      free: label.bottom <= link.top && label.top >= above.bottom,
+      hidden: el.getAttribute('aria-hidden')
+    };
+  }, [WHY, LINK]);
+  expect(JSON.stringify(now) === JSON.stringify({ text: words, whole: true, inside: true, free: true, hidden: 'true' }), `the reason is ${JSON.stringify(now)}`);
+};
+
+const showLink = async ({ page }) => {
+  await page.locator('#about-block-actions').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await wait(300);
+};
+
+const tellsReasons = async (at) => {
+  await enterLink(at, GOOD);
+  await showLink(at);
+  const before = await linkPlaces(at);
+  for (const [text, words] of REASONS) {
+    await enterLink(at, text);
+    await reasonStands(at, words);
+    const now = await linkPlaces(at);
+    expect(now === before, `something moved: ${before} is now ${now}`);
+    await enterLink(at, GOOD);
+    await until(async () => (await at.page.locator(WHY).count()) === 0, 'the reason is gone');
+    const after = await linkPlaces(at);
+    expect(after === before, `something moved: ${before} is now ${after}`);
+  }
+};
+
+const tooltipTells = async ({ page }, words) => {
+  const tip = page.locator('[role=tooltip]').filter({ hasText: words });
+  await page.mouse.move(2, 2);
+  await page.locator(`${LINK} ~ .contents svg`).hover();
+  await until(async () => (await tip.count()) === 1, `the tooltip says ${JSON.stringify(words)}`);
+  await page.mouse.move(2, 2);
+  await until(async () => (await tip.count()) === 0, 'the tooltip is gone');
+};
+
 const TITLE_LIMITS = { title: 80, sub: 160 };
 const FLAG = '\u{1F1EB}\u{1F1F7}';
 const FAMILY = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200d\u{1F466}';
@@ -1270,6 +1333,35 @@ const tests = {
     await until(() => /words/.test(md(at, FIRST)) && href(at) === '', 'the words are saved');
     await enterLink(at, 'https://xn--mnchen-3ya.example/');
     await link(at, 'https://xn--mnchen-3ya.example/', '', 'https://xn--mnchen-3ya.example/');
+  }],
+  'link: a finger reads the reason of the mark, a mouse opens it': ['odd', async (at) => {
+    await edit(at, FIRST);
+    if (at.phone) return tellsReasons(at);
+    for (const [text, words] of REASONS) {
+      await enterLink(at, text);
+      await until(async () => (await at.page.locator(LINK).getAttribute('aria-invalid')) === 'true', 'the field is marked');
+      expect(!(await at.page.locator(WHY).isVisible()), 'the reason stands there without a mouse on the mark');
+      expect((await at.page.locator('[role=tooltip]').count()) === 0, 'a tooltip is open at rest');
+      await tooltipTells(at, words);
+    }
+    await enterLink(at, GOOD);
+    await until(async () => (await at.page.locator(`${LINK} ~ *`).count()) === 0, 'nothing is left of the mark');
+  }],
+  'link: the reason fits in a narrow window and at large text, and a touch tablet has it': ['odd', async (at) => {
+    if (at.phone) await at.page.setViewportSize({ width: 1024, height: 768 });
+    else await at.page.setViewportSize({ width: 320, height: 640 });
+    await textSize(at, 125);
+    await edit(at, FIRST);
+    await tellsReasons(at);
+    if (at.phone) {
+      await at.page.setViewportSize({ width: 320, height: 640 });
+      await textSize(at, 125);
+      await edit(at, FIRST);
+      return tellsReasons(at);
+    }
+    await enterLink(at, REASONS[2][0]);
+    await reasonStands(at, TOO_LONG);
+    await tooltipTells(at, TOO_LONG);
   }],
   'notice: a paste over the limit is told, and undo takes it back': ['odd', async (at) => {
     await edit(at, FIRST);
