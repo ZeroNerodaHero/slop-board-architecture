@@ -1640,13 +1640,14 @@ ENDLESS.push(['a channel deleted and made again under its name while its window 
   for (const nth of ['first', 'second']) {
     await wait(NEXT_TAP_MS);
     await it.press('#channel-edit-submit');
-    await it.page.locator('#channel-edit-status').waitFor();
+    await within(async () => it.at.asked.length > 0 || (await it.page.locator('#channel-edit-status').isVisible()), true, 'something after the press');
+    same([it.at.asked, other.about], [[], ''], `what the ${nth} press sent, and the about of the other channel`);
     same(await inWindow(it), { title: 'not saved', reason: 'no such channel', colon: false }, `what the window says after the ${nth} press`);
     await wait(NEXT_TAP_MS);
     await it.press('#channel-edit-status-ok');
     await it.gone('channel-edit-status');
   }
-  same([it.at.asked, it.at.sent, other.about, other.name], [[], [], '', 'music'], 'what was sent, and the other channel with its name');
+  same([it.at.sent, other.name], [[], 'music'], 'any other save, and the name of the other channel');
   same([await it.page.locator('#channel-edit[open]').count(), await it.page.locator('#channel-edit-about').inputValue()], [1, 'the best bits'], 'the window and its words');
 }]);
 const WIDE = [
