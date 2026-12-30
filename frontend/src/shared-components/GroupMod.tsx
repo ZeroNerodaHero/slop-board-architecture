@@ -25,7 +25,7 @@ import { memberRoles, type Pending, settled } from '@/infra/member-roles';
 import { type ModPowers, modPowers, NONE, readsLog, voiceSeatOf } from '@/infra/mod-powers';
 import { plainEmotes } from '@/infra/emotes';
 import { Overtaken } from '@/infra/press';
-import { tellAfterLeaving } from '@/infra/refusal-told';
+import { tellAfterLeaving, tellEnd } from '@/infra/refusal-told';
 import { store } from '@/infra/store';
 import { undone } from '@/infra/unsaved';
 import { BoundText } from '@/shared-components/BoundText';
@@ -143,7 +143,7 @@ async function ends(server: string, doing: string, what: string, work: () => Pro
   try {
     await work();
   } catch (err) {
-    if (same() && !(err instanceof Overtaken)) tellAfterLeaving(server, undone(doing, what, err));
+    if (same()) tellEnd(server, doing, what, err);
   }
 }
 

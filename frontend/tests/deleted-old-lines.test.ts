@@ -87,7 +87,7 @@ const pastTo = (path: string, query: URLSearchParams): [string, ResponseInit] =>
 
 globalThis.fetch = ((input: string | URL | Request, asked?: RequestInit) => {
   const { pathname: path, searchParams: query } = new URL(String(input), 'http://local')
-  if (refuse && asked?.method === 'DELETE') return Promise.resolve(Response.json({ error: 'no' }, { status: 500 }))
+  if (refuse && asked?.method === 'DELETE') return Promise.resolve(Response.json({ error: 'no' }, { status: 403 }))
   if (path.endsWith('/embed/hide')) return new Promise<Response>((done) => hides.push({ done: () => done(new Response(null, { status: 204 })), fail: () => done(Response.json({ error: 'no' }, { status: 500 })) }))
   const [said, init] = path.endsWith('/messages') ? linesTo(query) : path.startsWith('/chat/') ? pastTo(path, query) : [JSON.stringify(answerTo(path)), {}]
   return new Promise<Response>((done, fail) => {

@@ -129,6 +129,7 @@ import {
   pageRefusalOf,
   type Refusal,
   tellAfterLeaving,
+  tellEnd,
   tellPageError,
   withError,
   withUnsaved
@@ -274,7 +275,7 @@ function managesChannels(room: GroupRoom): boolean {
 function togglePin(server: string, channel: string, id: string, on: boolean): void {
   const same = sameAccount();
   setPinned(server, channel, id, on).catch((err: unknown) => {
-    if (same()) serverChat(server).showNotice(messageOf(err));
+    if (same()) tellEnd(server, on ? 'pinned' : 'unpinned', 'message', err, (why) => serverChat(server).showNotice(why));
   });
 }
 
@@ -1331,11 +1332,12 @@ function ChannelList({
   const row = boxed ? 'text-sm leading-7' : 'py-1';
 
   async function mute(item: string, on: boolean) {
+    const same = sameAccount();
     onError('');
     try {
       await setChannelMuted(server, item, on);
     } catch (err) {
-      onError(messageOf(err));
+      if (same()) tellEnd(server, on ? 'muted' : 'unmuted', `#${item}`, err, onError);
     }
   }
 

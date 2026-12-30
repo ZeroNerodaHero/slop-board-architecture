@@ -672,10 +672,11 @@ export async function linesInTime<T>(ask: (wait: LinesWait) => Promise<T>, wante
   const cut = new AbortController();
   const giveUp = () => cut.abort(new DOMException('The operation timed out.', 'TimeoutError'));
   if (stay) stay.cut = giveUp;
-  let limit = setTimeout(giveUp, SILENCE_MS);
+  const silence = pressWait ?? SILENCE_MS;
+  let limit = setTimeout(giveUp, silence);
   const heard = () => {
     clearTimeout(limit);
-    if (wanted()) limit = setTimeout(giveUp, SILENCE_MS);
+    if (wanted()) limit = setTimeout(giveUp, silence);
     else giveUp();
   };
   try {

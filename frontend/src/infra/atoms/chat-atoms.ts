@@ -14,6 +14,8 @@ import { saidAs } from '@/infra/chat-said';
 import { HAND_LINES, LEFT_LINES, linesToKeep, MOST_LINES, olderToDrop, type Seen, WINDOW_LINES } from '@/infra/chat-window';
 import { trimBlankLines } from '@/infra/code-text';
 import type { ChatVideo } from '@/infra/chat-video';
+import { kept, looked, press } from '@/infra/press';
+import { tellEnd } from '@/infra/refusal-told';
 import { acquireTopic, listenTopic, onRtFrame, onRtPhase, onRtResume, pressTopic, rtAsk, rtFill, rtFresh, rtHolds, rtIdentify } from '@/infra/rt/client';
 import { rtPerfAnswer, rtPerfBegin, rtPerfMark, rtPerfSay } from '@/infra/rt/perf';
 import type { Release } from '@/infra/rt/refs';
@@ -104,7 +106,7 @@ export { MAX_CHAT_IMAGES };
 const FAILED_SHOWN_MS = 6000;
 const HELD_BACK_MS = 500;
 const JOIN_FIRST = 'join the group first';
-export const NO_SUCH_LINE = 'no such line';
+const NO_SUCH_LINE = 'no such line';
 const UNANSWERED = new Set(['no answer', 'chat is down']);
 const RETRY_SEND_MS = 5000;
 const OLDER_PAGE = 50;
@@ -791,18 +793,30 @@ export class ChatRoom {
     this.hearLine(channel, id, (line) => ({ ...line, embed }));
   }
 
+  private nameNowOf(channel: string): () => string {
+    const uid = this.uids.get(channel);
+    return () => (uid && [...this.uids].find(([, one]) => one === uid)?.[0]) || channel;
+  }
+
   hideEmbed(line: ChatLine) {
     const same = this.accountStays();
     const channel = line.channel ?? this.channel;
+    const now = this.nameNowOf(channel);
+    const { seal } = this;
     const was = line.embed ?? null;
-    const hide: Change<ChatLine> = (lines, place) => (place === channel ? withLine(lines, line.id, (one) => ({ ...one, embed: null })) : lines);
+    const hide: Change<ChatLine> = (lines, place) => (place === now() ? withLine(lines, line.id, (one) => ({ ...one, embed: null })) : lines);
     this.hiding.add(hide);
     this.setEmbed(line.id, null, channel);
-    const sent = api.hideGroupEmbed(this.server, channel, line.id).finally(() => this.hiding.delete(hide));
+    const sent = press<object | null>({
+      at: [this.server, 'preview', channel, line.id],
+      doing: 'hidden',
+      send: () => api.hideGroupEmbed(this.server, channel, line.id),
+      look: () => this.lineNow(now(), line.id, seal).then((held) => kept(!held || (held.sealed ? !!held.embedHidden : !held.embed)))
+    }).finally(() => this.hiding.delete(hide));
     sent.catch((err: unknown) => {
       if (!same()) return;
-      if (this.openNow(line) === line) this.setEmbed(line.id, was, channel);
-      this.showNotice(messageOf(err));
+      if (this.openNow(line) === line) this.setEmbed(line.id, was, now());
+      tellEnd(this.server, 'hidden', 'link preview', err, (why) => this.showNotice(why));
     });
   }
 
@@ -822,6 +836,21 @@ export class ChatRoom {
     return () => store.get(accountAtom) === account;
   }
 
+  askDelete(channel: string, id: string): Promise<object | null> {
+    const now = this.nameNowOf(channel);
+    const { seal } = this;
+    return press<object | null>({
+      at: [this.server, 'message', channel, id],
+      doing: 'deleted',
+      send: () =>
+        api.deleteGroupMessage(this.server, channel, id).catch((err: unknown) => {
+          if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return null;
+          throw err;
+        }),
+      look: () => this.lineNow(now(), id, seal).then((held) => kept(!held))
+    });
+  }
+
   deleteOwn(line: ChatLine) {
     const same = this.accountStays();
     const channel = line.channel ?? this.channel;
@@ -833,17 +862,20 @@ export class ChatRoom {
     this.takeOff(line.id, channel);
     this.markDeleted(channel, [line.id]);
     this.deleting.set(line.id, channel);
-    api.deleteGroupMessage(this.server, channel, line.id).catch((err: unknown) => {
+    const done = () => {
+      const place = this.deleting.get(line.id);
+      if (place !== undefined) this.removeLine(line.id, place);
+    };
+    this.askDelete(channel, line.id).then(done, (err: unknown) => {
       const place = this.deleting.get(line.id);
       if (place === undefined) return;
-      if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return this.removeLine(line.id, place);
       this.deleting.delete(line.id);
       this.unmarkDeleted(line.id);
       if (!same()) return;
       if (at >= 0) this.putBack(place, line, lines.slice(at + 1), cut);
       const found = store.get(this.resultsAtom);
       if (found && hit >= 0 && !found.some((l) => l.id === line.id)) store.set(this.resultsAtom, [...found.slice(0, hit), this.openNow(line), ...found.slice(hit)]);
-      this.showNotice(`not deleted: ${messageOf(err)}`);
+      tellEnd(this.server, 'deleted', 'message', err, (why) => this.showNotice(`not deleted: ${why}`));
     });
   }
 
@@ -2786,18 +2818,18 @@ export class ChatRoom {
     store.set(this.resultsForAtom, '');
   }
 
-  private async pageAround(channel: string, id: string): Promise<SealedPage> {
-    if (this.seal && isSealedId(id)) return this.seal.around(channel, id);
+  private async pageAround(channel: string, id: string, seal = this.seal): Promise<SealedPage> {
+    if (seal && isSealedId(id)) return seal.around(channel, id);
     return { lines: await chatGet(`/chat/${chatPath(`${this.server}/${channel}`)}/around/${encodeURIComponent(id)}`), next: null };
   }
 
-  async hasLine(channel: string, id: string): Promise<boolean> {
-    if (store.get(this.deletedAtom).has(lineKey(channel, id))) return false;
+  private async lineNow(channel: string, id: string, seal: SealHooks | null): Promise<ChatLine | null> {
+    if (!this.deleting.has(id) && store.get(this.deletedAtom).has(lineKey(channel, id))) return null;
     try {
-      const { lines } = await this.pageAround(channel, id);
-      return lines.some((l) => l.id === id);
+      const { lines } = await looked(() => this.pageAround(channel, id, seal));
+      return lines.find((l) => l.id === id) ?? null;
     } catch (err) {
-      if (messageOf(err) === NO_SUCH_LINE) return false;
+      if (messageOf(err) === NO_SUCH_LINE) return null;
       throw err;
     }
   }

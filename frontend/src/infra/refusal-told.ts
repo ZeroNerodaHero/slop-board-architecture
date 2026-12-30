@@ -1,8 +1,10 @@
 import { atom } from 'jotai';
 
+import { messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
+import { Overtaken } from '@/infra/press';
 import { store } from '@/infra/store';
-import { NAMES_THE_PRESS, type Unsaved, withMore } from '@/infra/unsaved';
+import { NAMES_THE_PRESS, undone, type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface PressError {
   what: string;
@@ -128,6 +130,12 @@ export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
     return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { group, title, unsaved });
   });
+}
+
+export function tellEnd(group: string, doing: string, what: string | undefined, err: unknown, refused?: (why: string) => void): void {
+  if (err instanceof Overtaken) return;
+  if (refused && refusedForSure(err)) refused(messageOf(err));
+  else tellAfterLeaving(group, undone(doing, what, err));
 }
 
 export const closeLeft = (group: string, press = false): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group || isPress(one) !== press));

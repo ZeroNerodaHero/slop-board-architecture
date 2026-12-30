@@ -29,7 +29,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
-import { Overtaken } from '@/infra/press';
+import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
   type ChannelRename,
@@ -271,9 +271,22 @@ export function reloadRoom(): Promise<void> {
   return open ? loadRoom() : Promise.resolve();
 }
 
+export async function groupNow(server: string): Promise<GroupRoom> {
+  const askedAt = marksNow();
+  const room = await looked(() => api.group(server, 1));
+  withOwnMarks(room, askedAt);
+  return room;
+}
+
+function followedChannel(room: GroupRoom, channel: string): { uid?: string; in: (now: GroupRoom) => string } {
+  const uid = room.channels?.find((c) => c.name === channel)?.uid;
+  return { uid, in: (now) => now.channels?.find((c) => uid && c.uid === uid)?.name ?? channel };
+}
+
 export async function setChannelMuted(server: string, channel: string, muted: boolean): Promise<void> {
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
+  const place = followedChannel(room, channel);
   const settle = pressMark(server, channel, muted, !!room.muted?.includes(channel));
   const show = (name: string, on: boolean) => {
     const current = store.get(roomAtom);
@@ -287,7 +300,13 @@ export async function setChannelMuted(server: string, channel: string, muted: bo
   };
   show(channel, muted);
   try {
-    await (muted ? api.muteChannel(server, channel) : api.unmuteChannel(server, channel));
+    await press<object | null>({
+      at: [server, 'mute', place.uid ?? channel],
+      wants: muted,
+      doing: muted ? 'muted' : 'unmuted',
+      send: () => (muted ? api.muteChannel(server, channel) : api.unmuteChannel(server, channel)),
+      look: () => groupNow(server).then((now) => kept(!!now.muted?.includes(place.in(now)) === muted))
+    });
     end(true);
   } catch (err) {
     end(false);
@@ -320,15 +339,24 @@ export async function setPinned(server: string, channel: string, id: string, on:
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
   const same = sameAccount();
-  const was = room.pins;
-  store.set(roomAtom, { ...room, pins: withPin(was, channel, id, on) });
+  const place = followedChannel(room, channel);
+  const pinnedIn = (now: GroupRoom) => !!now.pins?.[place.in(now)]?.includes(id);
+  const show = (pinned: boolean) => {
+    const now = store.get(roomAtom);
+    if (same() && now?.name === server && pinnedIn(now) !== pinned) store.set(roomAtom, { ...now, pins: withPin(now.pins, place.in(now), id, pinned) });
+  };
+  show(on);
   try {
-    if (on) await api.pinLine(server, channel, id);
-    else await api.unpinLine(server, channel, id);
+    await press<object | null>({
+      at: [server, 'pin', place.uid ?? channel, id],
+      wants: on,
+      doing: on ? 'pinned' : 'unpinned',
+      send: () => (on ? api.pinLine(server, channel, id) : api.unpinLine(server, channel, id)),
+      look: () => groupNow(server).then((now) => kept(pinnedIn(now) === on))
+    });
     store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
   } catch (err) {
-    const current = store.get(roomAtom);
-    if (same() && current && current.name === server) store.set(roomAtom, { ...current, pins: was });
+    if (!(err instanceof Overtaken)) show(!on);
     throw err;
   }
 }

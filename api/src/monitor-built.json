@@ -1431,10 +1431,10 @@
       "date": "2026-12-01",
       "pr": 502,
       "how": [
-        "In a DM only the person who sent a message can delete it.",
+        "In a DM only the person who sent a message can delete it. There is no way to edit a sent message.",
         "In a group, owners and roles with the kick power can delete other people's messages too, but a role cannot delete an owner's message.",
         "Its pictures, video and voice message are deleted for good, unless something else still uses them. If the server is too busy to check, it tries again within minutes. A pinned one is also unpinned.",
-        "There is no way to edit a sent message."
+        "It goes from your screen at once. If the server did not delete it, or gives no answer for 20 seconds, it comes back in its place and a notice says \"not deleted\", also when you went to another page."
       ],
       "also": [
         "remove message",
@@ -1706,7 +1706,7 @@
       "pr": 389,
       "how": [
         "Only the first link in a message gets a card.",
-        "Hide the card on your own message with hide embed (x).",
+        "Hide the card on your own message with hide embed (x). In a group, if that did not work, the card comes back and a notice says so.",
         "Turn cards off for yourself in settings, chat, show in chat.",
         "Wikipedia links show the start of the article."
       ],
@@ -1831,7 +1831,7 @@
       "pr": 69,
       "how": [
         "Up to 50 pins in a channel.",
-        "Owners and roles with the channels power can pin and unpin.",
+        "Owners and roles with the channels power can pin and unpin. If one did not work or gets no answer for 20 seconds, the pin goes back to how it was and a notice says so.",
         "Pictures show in the list, and one that did not load is tried again by itself. Jump to message takes you to it.",
         "On a phone the list opens as a sheet."
       ],
@@ -2459,7 +2459,8 @@
       "pr": 536,
       "how": [
         "Starred groups come first on the groups page and in the sidebar.",
-        "Only you see your stars."
+        "Only you see your stars.",
+        "If a star gets no answer for 20 seconds and was not saved, it goes back and a notice says so. Pressed twice quickly, the last press counts."
       ],
       "also": [
         "favorite",
@@ -2752,6 +2753,7 @@
       "date": "2026-10-30",
       "how": [
         "Press unmute to get it back.",
+        "If a press gets no answer for 20 seconds and was not saved, it goes back and a notice says so.",
         "Only you are affected."
       ],
       "also": [

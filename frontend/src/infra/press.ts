@@ -5,6 +5,9 @@ import { store } from '@/infra/store';
 
 const LOOK_MS = 10_000;
 
+export const DONE = {};
+export const kept = (yes: boolean) => (yes ? DONE : null);
+
 export interface Asked<T> {
   at: readonly unknown[];
   wants?: unknown;
