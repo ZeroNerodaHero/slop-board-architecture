@@ -1313,6 +1313,7 @@ const undone = (from, to, word, more = '', before = SITE) => [[from, to].include
 
 const MAC_WEBKIT_JOINS_ALL_EDITS = ENGINE === 'webkit' && process.platform === 'darwin';
 const LINUX_WEBKIT_KEEPS_OLD_REDOS = ENGINE === 'webkit' && process.platform === 'linux';
+const PRESSES_FOR_ANY_TWO_STEPS = 3;
 
 const movedAbout = (start, run) => [start, async (at) => {
   const { page, api } = at;
@@ -1375,7 +1376,8 @@ const movedAbout = (start, run) => [start, async (at) => {
       await page.keyboard.down(keysDown.at(-1));
     }
     for (const key of keysDown.toReversed()) await page.keyboard.up(key);
-    return rests(known, `${keysDown.at(-1)} held for ${times}`);
+    const end = keysDown.includes('Shift') ? known.at(-1) : known[0];
+    return rests(times >= PRESSES_FOR_ANY_TWO_STEPS ? [end] : known, `${keysDown.join('+')} held for ${times}`);
   };
   await run({ at, was: await note(), note, drag, typeInLink, typeIn, undo, redo, hold });
 }];
