@@ -347,6 +347,7 @@ export const INCREASE_INK_VAR = '--increase-ink';
 export const INCREASE_INK = { dark: '100%', light: '70%' } as const;
 
 export const DAY_INK_VAR = '--day-ink';
+export const PLAY_INK_VAR = '--play-ink';
 export const PICTURE_INK_VAR = '--picture-ink';
 export const PICTURE_VEIL_VAR = '--picture-veil';
 export const PICTURE_VEIL = { dark: '0', light: '0.85' } as const;
@@ -367,6 +368,7 @@ export const toCssVars = (p: Palette): Record<string, string> => ({
   [HOVER_SHADE_VAR]: HOVER_SHADE[schemeOf(p)],
   [INCREASE_INK_VAR]: INCREASE_INK[schemeOf(p)],
   [DAY_INK_VAR]: (schemeOf(p) === 'dark' ? WHITE : rgb(...p.textSecondary)).join(' '),
+  [PLAY_INK_VAR]: (schemeOf(p) === 'dark' ? WHITE : rgb(...p.primaryColor)).join(' '),
   [PICTURE_INK_VAR]: (schemeOf(p) === 'dark' ? WHITE : rgb(...p.textPrimary)).join(' '),
   [PICTURE_VEIL_VAR]: PICTURE_VEIL[schemeOf(p)],
   [PICTURE_CAP_VAR.thin]: pictureCapOf(p, 'thin'),
@@ -387,6 +389,7 @@ export function clearPalette(root: HTMLElement = document.documentElement): void
   style.removeProperty(HOVER_SHADE_VAR);
   style.removeProperty(INCREASE_INK_VAR);
   style.removeProperty(DAY_INK_VAR);
+  style.removeProperty(PLAY_INK_VAR);
   style.removeProperty(PICTURE_INK_VAR);
   style.removeProperty(PICTURE_VEIL_VAR);
   for (const name of Object.values(PICTURE_CAP_VAR)) style.removeProperty(name);

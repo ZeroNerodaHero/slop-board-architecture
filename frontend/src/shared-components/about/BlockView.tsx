@@ -139,6 +139,8 @@ function Title({ b, children, className }: { b: AboutBlock; children: ReactNode;
   return <h3 className={cn(TITLE, b.font === 'display' && 'font-extrabold uppercase tracking-wide', className)}>{children}</h3>;
 }
 
+const whiteInked = (b: AboutBlock) => (b.fill === 'accent' || b.fill === 'image') && !b.ink;
+
 const paintedGround = (b: AboutBlock) => b.fill === 'accent' || b.fill === 'image' || (b.fill === 'card' && b.paint !== '');
 
 function titled(b: AboutBlock, ink?: Inline): boolean {
@@ -335,7 +337,9 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
   );
 }
 
-function Chips({ name, meta }: { name: string; meta: PageMeta }) {
+const CHIP_INKS = '[&&]:text-[rgb(var(--day-ink))] [&&]:hover:text-[rgb(var(--picture-ink))]';
+
+function Chips({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta }) {
   if (meta.socials.links.length === 0) return null;
   return (
     <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0 max-md:gap-[18px]">
@@ -350,7 +354,10 @@ function Chips({ name, meta }: { name: string; meta: PageMeta }) {
                 href={link.url}
                 from={`${name} put this link here, not this site.`}
                 aria-label={`${word}, ${host}`}
-                className="relative flex size-7 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary max-md:after:absolute max-md:after:-inset-[9px] max-md:after:content-['']"
+                className={cn(
+                  "relative flex size-7 items-center justify-center rounded-control border border-primaryStroke bg-background text-textSecondary transition-colors hover:border-primaryBlue hover:text-textPrimary max-md:after:absolute max-md:after:-inset-[9px] max-md:after:content-['']",
+                  whiteInked(b) && CHIP_INKS
+                )}
               >
                 <Icon size={14} aria-hidden />
               </ExternalLink>
@@ -368,7 +375,7 @@ function SocialsBlock({ b, name, meta, edit, ink }: { b: AboutBlock; name: strin
     <Shell b={b} name={name}>
       <TitleRow b={b} ink={ink} />
       <div className={cn('flex', JUSTIFY[b.align])}>
-        <Chips name={name} meta={meta} />
+        <Chips b={b} name={name} meta={meta} />
       </div>
     </Shell>
   );
@@ -617,7 +624,7 @@ function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
     <Shell b={b} name={name} className={cn(b.w === 1 && '[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full')}>
       <div className={cn(LINK_ROWS, b.w === 1 && b.fill !== 'none' && WIDER)}>
         {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', cn(LINK_BUTTON, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-0')), 'sm');
+          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', cn(LINK_BUTTON, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-0'), i > 0 && whiteInked(b) && !b.tint && '[&&]:text-[rgb(var(--picture-ink))]'), 'sm');
           const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
           return item.href && !edit ? (
             <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
@@ -721,7 +728,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
           value={WEEKDAYS[day] ?? 'mo'}
           onChange={(d) => setDay(Math.max(0, WEEKDAYS.indexOf(d)))}
           disabled={edit}
-          className={cn(DAY_ROW, (b.fill === 'accent' || b.fill === 'image') && !b.ink && DAY_INKS)}
+          className={cn(DAY_ROW, whiteInked(b) && DAY_INKS)}
         />
       </DayRow>
       <div
@@ -827,7 +834,10 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
         if (el.paused) el.play().catch(() => setPlaying(false));
         else el.pause();
       }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-primaryBlue hover:border-primaryBlue disabled:opacity-40"
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-primaryBlue hover:border-primaryBlue disabled:opacity-40",
+        whiteInked(b) && '[&&]:text-[rgb(var(--play-ink))]'
+      )}
     >
       <PlayGlyph size={10} playing={playing} />
     </button>
@@ -918,7 +928,7 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
         </dl>
         {b.socials && meta.socials.links.length > 0 && (
           <div className={cn('flex', JUSTIFY[b.align])}>
-            <Chips name={name} meta={meta} />
+            <Chips b={b} name={name} meta={meta} />
           </div>
         )}
       </Shell>
