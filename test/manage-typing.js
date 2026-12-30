@@ -850,7 +850,7 @@ const ONCE = {
     await it.press('#manage-tab-about');
     await pane(it, 'end');
     await it.press('#group-adult');
-    await sees(it, 'http 404', ['not saved: http 404'], 'the line and the notices');
+    await sees(it, 'the server said no', ['not saved: the server said no'], 'the line and the notices');
   },
   'the end, two fields refused: one notice and one line': async (it) => {
     await twoFail(it);
@@ -867,20 +867,20 @@ const ONCE = {
     await typesAbout(it, ['refused']);
     await pane(it, 'top');
     await switches(it);
-    await sees(it, 'http 404', [], 'after the switch');
+    await sees(it, 'the server said no', [], 'after the switch');
     await pane(it, 'end');
     await it.answer();
-    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after the field');
+    await sees(it, `the server said no, ${NAMED}`, [NAMED], 'after the field');
   },
   'the end, a switch and a field refused: one notice after the other, the field by name': async (it) => {
     await typesAbout(it, ['refused']);
     await pane(it, 'end');
     await switches(it);
-    await sees(it, 'http 404', ['not saved: http 404'], 'after the switch');
+    await sees(it, 'the server said no', ['not saved: the server said no'], 'after the switch');
     await it.answer();
-    await sees(it, `http 404, ${NAMED}`, ['not saved: http 404'], 'after the field');
+    await sees(it, `the server said no, ${NAMED}`, ['not saved: the server said no'], 'after the field');
     await it.press('#group-manage-notice-ok');
-    await sees(it, `http 404, ${NAMED}`, [NAMED], 'after ok');
+    await sees(it, `the server said no, ${NAMED}`, [NAMED], 'after ok');
   },
   'two fields refused, the first in sight, the second not: one notice': async (it) => {
     await twoFail(it);
@@ -927,7 +927,7 @@ const PRESSES = {
 };
 const pressed = ([what, tab, presses, end]) => async (it, phone) => {
   if (end) it.at.ends = [end];
-  const why = end ? DENIED : 'http 404';
+  const why = end ? DENIED : 'the server said no';
   await it.press(`#manage-tab-${tab}`);
   for (const [i, selector] of presses.entries()) {
     await it.page.locator(selector).first().waitFor();

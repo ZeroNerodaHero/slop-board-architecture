@@ -20,6 +20,7 @@ import {
   rate,
   seen
 } from '@/app/fleet/fleet-api';
+import { readable } from '@/infra/unreached';
 import { Button } from '@/shared-components/Button';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { INPUT } from '@/shared-components/input';
@@ -39,7 +40,7 @@ const STATE_TONE: Record<Machine['state'], string> = {
 };
 
 function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : 'something went wrong';
+  return e instanceof Error ? readable(e) : 'something went wrong';
 }
 
 function Frame({ children, side }: { children: ReactNode; side?: ReactNode }) {

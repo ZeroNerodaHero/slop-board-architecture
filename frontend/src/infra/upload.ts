@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { readable } from './unreached.ts';
+
 export type UploadPhase = 'up' | 'ok' | 'fail' | 'done';
 
 export interface UploadState {
@@ -55,7 +57,7 @@ export function bucketLevel(p: number): string {
 }
 
 export function uploadError(err: unknown): string {
-  const said = err instanceof Error ? err.message.trim() : typeof err === 'string' ? err.trim() : '';
+  const said = err instanceof Error ? readable(err).trim() : typeof err === 'string' ? err.trim() : '';
   return said || UPLOAD_FAILED;
 }
 

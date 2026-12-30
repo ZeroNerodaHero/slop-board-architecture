@@ -3,7 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type FormEvent, type MouseEvent, type PointerEvent, type ReactNode, type Ref, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 
-import { ApiError } from '@/infra/api';
+import { ApiError, messageOf } from '@/infra/api';
 import { askPassword, clearPasswordStatus, hasPasswordAtom, isWrongPassword, passwordBusyAtom, passwordStatusAtom, passwordTeller } from '@/infra/atoms/auth-atoms';
 import { passwordChecks, passwordOk } from '@/infra/password';
 import { Button } from '@/shared-components/Button';
@@ -28,7 +28,7 @@ const EMPTY: Record<FieldKey, string> = { old: '', new: '', again: '' };
 const ICON_BUTTON =
   'flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textPrimary transition-colors duration-150 hover:bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none';
 
-const notChanged = (err: unknown) => `not changed: ${err instanceof ApiError ? err.message : 'no connection'}`;
+const notChanged = (err: unknown) => `not changed: ${err instanceof ApiError ? messageOf(err) : 'no connection'}`;
 
 export function PasswordRow({ me }: { me: string }) {
   const hasPassword = useAtomValue(hasPasswordAtom);

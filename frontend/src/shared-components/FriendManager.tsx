@@ -4,7 +4,7 @@ import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useState }
 import { Link } from 'react-router-dom';
 
 import { type AskFrom, type AskRequest, incomingAsks, leftWords, outgoingAsks } from '@/contracts/ask';
-import { ApiError, type Followed } from '@/infra/api';
+import { ApiError, type Followed, messageOf } from '@/infra/api';
 import { closeFriendManager, friendManagerAtom, type FriendTab, openFriendManager } from '@/infra/atoms/ask-atoms';
 import { meAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { openChats, openDm } from '@/infra/atoms/dm-atoms';
@@ -79,7 +79,7 @@ function ManagerBox({ tab }: { tab: FriendTab }) {
     setError('');
     run()
       .catch((err: unknown) => {
-        if (same()) setError(err instanceof ApiError ? err.message : 'could not reach the server');
+        if (same()) setError(err instanceof ApiError ? messageOf(err) : 'could not reach the server');
       })
       .finally(() => {
         if (same()) setBusy(null);

@@ -50,3 +50,55 @@ test('the chat lines keep their last word', () => {
     assert.equal(clampWords(line), line)
   }
 })
+
+const { plainWords } = await import('../src/infra/unreached.ts')
+const { uploadError } = await import('../src/infra/upload.ts')
+
+const WORDLESS: [string, number[]][] = [
+  ['too many tries, wait a bit', [429]],
+  [WORDS, [502, 503, 504, 520, 521, 522, 523, 524]],
+  ['too big', [413]],
+  ['the server said no', [400, 401, 403, 404, 405, 409, 422, 451, 499]],
+  ['server trouble', [500, 501, 505, 519, 525, 526, 530, 200, 204, 304]]
+]
+
+for (const [words, statuses] of WORDLESS)
+  test(`an answer without words reads "${words}" at ${statuses.join(', ')}, and the error keeps its own text`, () => {
+    for (const status of statuses) {
+      const err = new ApiError(`http ${status}`, status)
+      assert.deepEqual([messageOf(err), uploadError(err), notPublished(err)], [words, words, `not published: ${words}`], String(status))
+      assert.deepEqual([err.message, err.status], [`http ${status}`, status])
+      assert.deepEqual([messageOf(new Error(`http ${status}`)), plainWords(String(status))], [words, words])
+    }
+  })
+
+test('words of the server or the caller stay as they are, whatever the status', () => {
+  for (const own of ['link not shown: open the window again', 'video too big. 10 mb at most', 'too many tries. wait 15 minutes', 'not allowed', 'http 502 from the shop', 'saw http 502', '404 cats'])
+    for (const status of [0, 400, 413, 429, 500, 502]) assert.equal(messageOf(new ApiError(own, status)), own)
+})
+
+const answering = async (status: number, body: string, type: string, ask: () => Promise<unknown>) => {
+  const real = globalThis.fetch
+  globalThis.fetch = async () => new Response(body, { status, headers: { 'content-type': type } })
+  try {
+    return await ask().then(() => null, messageOf)
+  } finally {
+    globalThis.fetch = real
+  }
+}
+
+test('a real answer: an html page or an empty body is told in plain words, and json words win', async () => {
+  const { api } = await import('../src/infra/api.ts')
+  const join = () => api.joinGroup('garden')
+  for (const body of ['<h1>Bad gateway</h1>', '']) {
+    assert.equal(await answering(502, body, 'text/html', join), WORDS)
+    assert.equal(await answering(429, body, 'text/html', join), 'too many tries, wait a bit')
+    assert.equal(await answering(403, body, 'text/html', join), 'the server said no')
+  }
+  assert.equal(await answering(429, '{"error":"too many tries. wait a minute"}', 'application/json', join), 'too many tries. wait a minute')
+})
+
+test('a 200 that is not json is server trouble', async () => {
+  const { api } = await import('../src/infra/api.ts')
+  assert.equal(await answering(200, '<h1>hello</h1>', 'text/html', api.health), 'server trouble')
+})

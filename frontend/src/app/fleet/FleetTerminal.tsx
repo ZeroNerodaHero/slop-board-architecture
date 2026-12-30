@@ -4,6 +4,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
 
 import { execTicket, execUrl } from '@/app/fleet/fleet-api';
+import { readable } from '@/infra/unreached';
 import { Button } from '@/shared-components/Button';
 
 function cssColor(name: string, fallback: string): string {
@@ -58,7 +59,7 @@ export function FleetTerminal({ machine, container, label, onClose }: { machine:
         socket.onclose = () => setState('closed');
       })
       .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : 'could not open a shell');
+        setError(e instanceof Error ? readable(e) : 'could not open a shell');
         setState('closed');
       });
     return () => {
