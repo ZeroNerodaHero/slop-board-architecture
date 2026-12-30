@@ -209,7 +209,7 @@ test('a start of a block link that is typed wrong never becomes the site name', 
   ].flat();
   for (const raw of begin) assert.deepEqual(typedLink(raw), ['begin', null, ''], raw);
   for (const raw of twice) assert.deepEqual(typedLink(raw), ['twice', null, ''], raw);
-  const told = { empty: ['https::/shop.example', 'https:://shop.example', '://shop.example'], space: ['https ://shop.example', 'https: //shop.example', 'https //shop.example'], long: [longLink(LINK_MAX + 1, 'https//shop.example/')], port: ['https://https:shop.example'] };
+  const told = { empty: ['https::/shop.example', 'https:://shop.example', '://shop.example'], space: ['https ://shop.example', 'https: //shop.example', 'https //shop.example'], long: [longLink(LINK_MAX + 1, 'https//shop.example/'), longLink(LINK_MAX + 1, 'https://https://shop.example/')], port: ['https://https:shop.example'] };
   for (const [fault, all] of Object.entries(told)) for (const raw of all) assert.deepEqual(typedLink(raw), [fault, null, ''], raw.slice(0, 60));
   for (const raw of ['https://web.example/https://shop.example', 'https://localhost//a', 'https://[::]/', 'https://[::1]//a', 'https://xn--fp8h/']) assert.deepEqual(typedLink(raw), [null, raw, raw], raw);
   for (const raw of ['shop\u3002example//a', 'shop\uff61example//a', 'shop\uff0eexample//a']) assert.deepEqual(typedLink(raw), [null, 'https://shop.example//a', 'https://shop.example//a'], raw);
