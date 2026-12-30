@@ -1559,7 +1559,7 @@ Append only. A name is applied once, ever (`schema_migrations`).
 
 `const BUSY_TABLE_WAIT`, `const BUSY_TABLE_LIMIT`: `api migrate-additive` starts the next try 3 seconds after one that gave up on a busy table, and starts none once 40 seconds are over. `slot-up.sh` stops it after 300.
 
-`const SHORT_TRY`: Only a try that ended within 2 seconds is repeated. A longer one did work under its locks first, and visitors would wait for that again each time.
+`const SHORT_TRY`: Only a try that ended within 2.5 seconds is repeated, so one that waited for two tables still is. A longer one did work under its locks first, and visitors would wait for that again each time.
 
 `struct BusyTable`: The error of a listed migration whose table was busy (Postgres code 55P03) and whose try was short. No other error is tried again.
 

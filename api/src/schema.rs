@@ -41,7 +41,7 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
 
 const BUSY_TABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const BUSY_TABLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(40);
-const SHORT_TRY: std::time::Duration = std::time::Duration::from_secs(2);
+const SHORT_TRY: std::time::Duration = std::time::Duration::from_millis(2500);
 
 #[derive(Debug)]
 struct BusyTable(String);
@@ -490,7 +490,7 @@ mod tests {
         let limit: i64 = sqlx::query_scalar("SELECT ms FROM waited").fetch_one(&pool).await.unwrap();
         let told: i64 = sqlx::query_scalar("SELECT boot_val::bigint FROM pg_settings WHERE name = 'deadlock_timeout'").fetch_one(&pool).await.unwrap();
         assert!(limit >= told + 200, "postgres tells a vacuum to give way after {told} ms, the change waits only {limit} ms");
-        assert!(limit + 500 < SHORT_TRY.as_millis() as i64, "a try of {limit} ms is too long to be made again");
+        assert!(2 * limit < SHORT_TRY.as_millis() as i64, "a try that waits {limit} ms for each of two tables is too long to be made again");
         drop_own_db(shared, own, pool).await;
     }
 

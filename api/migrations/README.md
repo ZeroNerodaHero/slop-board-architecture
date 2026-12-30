@@ -27,7 +27,7 @@
 - `api migrate-additive` tries such a migration again while its table is busy: a new try 3 seconds after the
   last one gave up, for 40 seconds, so 10 tries at most, with one log line each. between tries it holds no
   lock, no transaction and not the advisory lock, so an api that starts meanwhile does not wait for it. any
-  other error ends it at once, and so does a try that took 2 seconds or more: it built something before it
+  other error ends it at once, and so does a try that took 2.5 seconds or more: it built something before it
   met the busy table, and doing that again would hold writers up each time. so lock one busy table per file,
   and build an index on a large table in a file of its own. an api that starts, `api release` and `api passwd` try once: docker calls an
   api that does not answer unhealthy after about 45 seconds, and a roll then puts the old image back.
