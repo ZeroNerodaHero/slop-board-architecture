@@ -46,6 +46,8 @@ const TITLED = laid(kindsOf(WORD), [1, 2, 3]);
 const BUTTONS = laid(buttonsOf(WORD), [2, 3]);
 const STRANGE = ODD.flatMap((title, i) => laid({ [`odd${i}x`]: { kind: 'sound', title, file: 8 } }, [1, 2, 3]).map((b) => ({ ...b, row: 1 + i * 5 })));
 const FITTING = laid(kindsOf(SHORT), [2, 6]);
+const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
+const SCHEDULES = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}days`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 8, days: DAYS.map((d) => `moss ${d}`) } }, [1, 2, 3, 4, 6]).map((b) => ({ ...b, row: 1 + i * 9 })));
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
@@ -156,7 +158,105 @@ const closeWindow = async (page) => {
   await page.locator(FACE).waitFor({ state: 'detached' });
 };
 
+const rowsOf = (page, where) =>
+  page.evaluate((spots) => {
+    const rect = (r) => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    return [...document.querySelectorAll(spots)].map((cell) => ({
+      box: rect(cell.getBoundingClientRect()),
+      days: [...cell.querySelectorAll('[role=radio]')].map((day) => {
+        const walk = document.createTreeWalker(day, NodeFilter.SHOW_TEXT);
+        const drawn = [];
+        for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const r = range.getBoundingClientRect();
+          if (r.width) drawn.push({ text: node.data, ...rect(r) });
+        }
+        const css = getComputedStyle(day);
+        return { name: day.getAttribute('aria-label') ?? day.textContent, on: day.getAttribute('aria-checked') === 'true', look: `${css.backgroundColor} ${css.borderTopColor}`, box: rect(day.getBoundingClientRect()), drawn };
+      })
+    }));
+  }, where);
+const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+const past = (a, b) => a.left < b.left - 0.5 || a.right > b.right + 0.5 || a.top < b.top - 0.5 || a.bottom > b.bottom + 0.5;
+const formOf = ({ days }) => days.map(({ drawn }) => drawn.map(({ text }) => text).join('')).join(' ');
+const FORMS = [DAYS.join(' '), 'm t w t f s s'];
+const apart = (rows, count, what) => {
+  same(rows.length, count, `${what}: schedules`);
+  const wrong = rows.flatMap(({ box, days }, i) => {
+    const at = `${i + 1}. of ${Math.round(box.right - box.left)} px`;
+    const found = days.flatMap((day, j) => [
+      ...(day.drawn.some((r) => past(r, box)) || past(day.box, box) ? [`${at}: ${day.name} passes the border`] : []),
+      ...days.flatMap((other, k) => (j !== k && (over(day.box, other.box) || day.drawn.some((r) => over(r, other.box))) ? [`${at}: ${day.name} lies over ${other.name}`] : []))
+    ]);
+    return [...(FORMS.includes(formOf({ days })) ? [] : [`${at}: reads "${formOf({ days })}"`]), ...(days.map(({ name }) => name).join() === DAYS.join() ? [] : [`${at}: heard as ${days.map(({ name }) => name)}`]), ...found.slice(0, 2)];
+  });
+  same(wrong, [], what);
+};
+
 const CASES = {
+  'page: the days of a schedule stand apart, and a tap picks each': {
+    views: ALL,
+    how: { blocks: SCHEDULES },
+    async run({ page, view }) {
+      apart(await rowsOf(page, PAGE), SCHEDULES.length, 'page');
+      for (const [i, { w }] of SCHEDULES.entries()) {
+        if (w > 4 || i > 6) continue;
+        const cell = page.locator(PAGE).nth(i);
+        for (const d of DAYS) {
+          const day = cell.getByRole('radio', { name: d, exact: true });
+          await day.scrollIntoViewIfNeeded();
+          const { left, right, top, bottom } = (await rowsOf(page, PAGE))[i].days[DAYS.indexOf(d)].box;
+          const spot = [(left + right) / 2, (top + bottom) / 2];
+          await (view.touch ? page.touchscreen.tap(...spot) : page.mouse.click(...spot));
+          await page.waitForFunction(([at, n, words]) => document.querySelectorAll(at)[n].querySelector('[aria-live]').textContent === words, [PAGE, i, `moss ${d}`]);
+          const { days } = (await rowsOf(page, PAGE))[i];
+          same(days.filter(({ on }) => on).map(({ name }) => name), [d], `picked in ${i + 1}.`);
+          if (days[0].drawn[0].text === 'm') same(days.filter(({ look }) => look !== days[(DAYS.indexOf(d) + 1) % 7].look).map(({ name }) => name), [d], `looks picked in ${i + 1}.`);
+        }
+        await cell.getByRole('radio', { name: 'su', exact: true }).focus();
+        for (const [key, d] of [['ArrowRight', 'mo'], ['ArrowDown', 'tu'], ['End', 'su'], ['ArrowLeft', 'sa'], ['Home', 'mo'], ['ArrowUp', 'su']]) {
+          await page.keyboard.press(key);
+          same(await page.evaluate(() => document.activeElement.id.split('-').at(-1)), d, `${key} in ${i + 1}.`);
+        }
+      }
+    }
+  },
+  'grid: the days of a schedule stand apart': {
+    views: ALL,
+    how: { blocks: SCHEDULES, edit: true },
+    async run({ page }) {
+      apart(await rowsOf(page, GRID), SCHEDULES.length, 'grid');
+    }
+  },
+  'window: the days of a schedule stand apart': {
+    views: ['phone', 'tablet', 'tablet at 125', 'computer at 80'],
+    how: { blocks: SCHEDULES, edit: true },
+    async run({ page }) {
+      for (const { id } of SCHEDULES.slice(0, 5)) {
+        await openWindow(page, id);
+        apart(await rowsOf(page, FACE), 1, `window of ${id}`);
+        await closeWindow(page);
+      }
+    }
+  },
+  'page: the days follow the room of their row, the same way down and up': {
+    views: ['computer', 'computer at 80'],
+    how: { blocks: SCHEDULES },
+    async run({ page }) {
+      const wides = Array.from({ length: 24 }, (_, i) => 1500 - i * 31);
+      const seen = [];
+      for (const width of [...wides, ...wides.toReversed()]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const rows = await rowsOf(page, PAGE);
+        apart(rows, SCHEDULES.length, `page of ${width}`);
+        seen.push(rows.map(formOf).join('|'));
+      }
+      same(seen.slice(0, 24), seen.slice(24).toReversed(), 'forms on the way up');
+      same(new Set(seen).size > 1, true, 'forms that change');
+    }
+  },
   'page: a long word stays inside every kind of block': {
     views: ALL,
     how: { blocks: TITLED },
