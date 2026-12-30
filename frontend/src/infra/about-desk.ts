@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { type AboutBlock, type AboutPage, colsOf, gridded, wireBlock } from '@/infra/about-blocks';
 import { dayNow, hear, isAfter, type Order, orderNow, orderOf, rightNow, serverTime, type Span, type When, type Written } from '@/infra/about-clock';
-import { refusedFor } from '@/infra/about-finish';
+import { refusedFor, whyRefused } from '@/infra/about-finish';
 import { askDraft, askPage, dropDraft, heldDraft, holdDraft, holdLive } from '@/infra/about-held';
 import { pushed, stepped } from '@/infra/about-presets';
 import { anyKept, dropCopies, dropKept, dropSeen, hashed, keepLost, type KeptCopy, type KeptEdit, keptOf, lastMarks, lyingBeside, type MadeOn, marksOf, mostOf, nextNth, notePick, notePress, noteSavedPast, noteSent, noteTold, noteUnsure, type Pressed, readKept, savedAfter, savedPast, type Seen, sentBefore, sentFrom, type Source, stampOf, unprint, writeKept } from '@/infra/about-kept';
@@ -246,6 +246,7 @@ export class AboutDesk {
   private refused = false;
   barred: Error | null = null;
   blamed: string | null = null;
+  why = '';
   unread = false;
   private returned = false;
   private wrote = false;
@@ -476,6 +477,7 @@ export class AboutDesk {
     this.again.stop();
     this.unread = this.returned = this.wrote = this.dirty = this.sending = this.unsaved = this.careful = this.stored = this.copied = false;
     this.newer = this.onPress = this.chosen = this.reset = null;
+    this.why = '';
     this.sent = [];
     this.whole = [];
     this.prints = [];
@@ -1107,6 +1109,7 @@ export class AboutDesk {
         if (err instanceof GaveWay) return false;
         this.failure = err;
         this.blamed = blamedIn(err);
+        this.why = whyRefused(err);
         this.unsaved = true;
         this.careful = true;
         this.curable = !(err instanceof Overtaken) && mayRecover(err);
@@ -1166,6 +1169,7 @@ export class AboutDesk {
     this.unread = this.returned = false;
     this.newer = null;
     this.unsaved = false;
+    this.why = '';
     this.careful = false;
     this.again.stop();
     if (whole && !this.pressing) this.chosen = null;
