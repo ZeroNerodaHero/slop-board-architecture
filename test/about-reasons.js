@@ -439,7 +439,63 @@ const tapPlay = async (page, i, block = 'center') => {
   return at;
 };
 
+const listens = (page) =>
+  page.evaluate(() => {
+    const words = () => new Map([...document.querySelectorAll('[role=alert], [role=status], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off').map((el) => [el, el.textContent.trim()]));
+    window.told = [];
+    let was = words();
+    new MutationObserver(() => {
+      const now = words();
+      for (const [el, says] of now) if (says && was.get(el) !== says) window.told.push(`${el.id}: ${says}`);
+      was = now;
+    }).observe(document, { attributes: true, characterData: true, childList: true, subtree: true });
+  });
+const toldSince = async (page) => {
+  await wait(700);
+  return page.evaluate(() => window.told.splice(0));
+};
+
 const CASES = {
+  'heard: a closed reason of a refused publish is told once, as the strip says it': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { changed: true },
+    async run({ page, press, api }) {
+      await press('#about-done');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await listens(page);
+      await okSheet(page);
+      same(await toldSince(page), ['about-draft: not published'], 'what is told after ok');
+      const saves = api.asked.length;
+      await nudge(page);
+      await until(async () => api.asked.length > saves, 'the next save is out');
+      await wait(400);
+      same((await toldSince(page)).filter((line) => line.startsWith('about-draft')), [], 'what the status line tells at the next save');
+      await press('#about-not-published');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await toldSince(page);
+      await okSheet(page);
+      same(await toldSince(page), ['about-draft: not published'], 'what is told after the reason was opened again and closed');
+    }
+  },
+  'heard: a closed reason of a refused save is told once, as the strip says it': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { changed: true },
+    async run({ page, press, api }) {
+      api.refuses = { error: BAD_LINK };
+      await nudge(page);
+      await page.locator('#about-status-notice-ok').waitFor();
+      await listens(page);
+      await okSheet(page);
+      same(await toldSince(page), ['about-draft: not saved'], 'what is told after ok');
+      const saves = api.asked.length;
+      await nudge(page, 'ArrowUp');
+      await until(async () => api.asked.length > saves, 'the next save is refused');
+      await wait(400);
+      same((await toldSince(page)).filter((line) => line.startsWith('about-draft')), [], 'what the status line tells at the same refusal');
+      await landsAgain({ page, api, press });
+      same((await toldSince(page)).filter((line) => line.startsWith('about-draft')), ['about-draft: draft'], 'what the status line tells once a save lands');
+    }
+  },
   'strip: a closed reason has a sign, and the buttons and handles by it keep their presses': {
     views: PHONES,
     how: { changed: true },
