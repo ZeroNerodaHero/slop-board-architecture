@@ -4472,7 +4472,7 @@
       "how": [
         "It shows the whole page small enough to fit, and a button zooms in.",
         "Blocks have their tools at the bottom, and preview and discard are in the \"more\" menu.",
-        "Turning the phone keeps the block you have open."
+        "Turning the phone keeps the block you have open.", "It works on an older iPhone with Safari 16 too."
       ],
       "also": [
         "mobile editor",

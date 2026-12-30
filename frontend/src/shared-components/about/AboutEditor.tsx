@@ -68,6 +68,7 @@ import { isHeic } from '@/infra/heic';
 import { cropPicture, cropWanted } from '@/infra/atoms/crop-atoms';
 import { rootPx, shapeAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { SLOW_CONTAINER_UNIT } from '@/infra/container-unit';
+import { KNOWS_POPOVER } from '@/infra/popover';
 import { ABOUT_PICTURE_MAX, fitPicture, type PictureSpec } from '@/infra/picture';
 import { UPLOAD_FAILED, uploadBusy, useUploads } from '@/infra/upload';
 import { Button, buttonClassName } from '@/shared-components/Button';
@@ -1397,7 +1398,7 @@ export function AboutEditor({
   const liftRef = (el: HTMLDivElement | null) => {
     liftEl.current = el;
     if (!el) return;
-    if (!el.matches(':popover-open')) {
+    if (KNOWS_POPOVER && !el.matches(':popover-open')) {
       try {
         el.showPopover();
       } catch {

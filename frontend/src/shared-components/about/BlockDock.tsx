@@ -2,6 +2,7 @@ import { RiDeleteBinLine, RiFileCopyLine } from '@remixicon/react';
 import { useLayoutEffect, useRef } from 'react';
 
 import { type AboutBlock, blockWord } from '@/infra/about-blocks';
+import { KNOWS_POPOVER } from '@/infra/popover';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
@@ -13,7 +14,7 @@ export function BlockDock({ b, onDuplicate, onRemove }: { b: AboutBlock; onDupli
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !KNOWS_POPOVER) return;
     const look = () => {
       const up = el.matches(':popover-open');
       if (document.querySelector(SHEETS)) {

@@ -1,3 +1,4 @@
+const { join } = require('node:path');
 const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
@@ -43,7 +44,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
   return { answers, sent: [], trouble: 'server trouble', held: null };
 }
 
-async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, ...room }) {
+async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, old = false, ...room }) {
   const at = site(room);
   const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch, deviceScaleFactor: touch ? 2 : 1, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((size) => {
@@ -51,6 +52,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.textSize', String(size));
   }, text);
+  if (old) await context.addInitScript({ path: join(__dirname, 'browser/old-safari.js') });
   const sockets = new Set();
   await context.routeWebSocket(/.*/, (socket) => {
     sockets.add(socket);
@@ -211,6 +213,18 @@ for (const [name, [room, way, off, reason]] of Object.entries(OFF)) {
     same(want.test(said), true, `heard ${JSON.stringify(heard)}`);
   });
 }
+for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
+  add(`a role in the home channel: ${size} with an older Safari, the page stays and says why`, { ...how, old: true }, async (it) => {
+    const errors = [];
+    it.page.on('pageerror', (e) => errors.push(e.message));
+    const [, way, off, reason] = OFF['a role in the home channel'];
+    await it.go(way);
+    if (it.touch) await it.pressOff(off);
+    else await it.page.locator(off).hover();
+    await it.until(() => it.page.locator('[role=tooltip]').allInnerTexts(), [reason], 'the words');
+    const over = await it.page.evaluate(() => document.querySelector('[role=tooltip]').parentElement.closest('dialog')?.id ?? 'the page');
+    same([await it.whole('[role=tooltip]'), over, await it.page.locator('#group-manage').count(), errors], [true, 'group-manage', 1, []], 'the words are whole, over what, the settings and the errors');
+  });
 add('a second tap starts the seconds again', {}, async (it) => {
   for (const step of CHANNEL('general')) await it.press(step);
   await it.pressOff('#channel-role-r1');

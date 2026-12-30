@@ -747,6 +747,13 @@ comes out black, so `drawScaled` holds it inside right where it is drawn.
 
  A rectangle of the picture, in the picture's own pixels.
 
+## `popover.ts`
+
+`export const KNOWS_POPOVER`: Whether the browser knows popovers. Safari has them from 17 on, and the oldest browser of the build
+is 16.4, which nothing newer runs on an iPhone 8 or X. `:popover-open` throws there in `matches`, `closest` and `querySelector`,
+and `showPopover` is missing, so ask this before either. A rule of css with an unknown selector is dropped whole: never put
+`:popover-open` in one list with another selector. `test/browser/old-safari.js` makes a test browser act like that one.
+
 ## `prefetch.ts`
 
 Page data asked for on the press, not on the page (docs/spec.md "Prefetch on press"). A
