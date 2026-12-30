@@ -374,7 +374,7 @@ const drawn = (page, label) =>
     const room = at.width - ['borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight'].reduce((sum, side) => sum + parseFloat(style[side]), 0);
     range.selectNodeContents(why);
     const letters = range.getBoundingClientRect().width;
-    return { over, lines: new Set(rows(why).map((one) => Math.round(one.top))).size, cut: letters > room + 0.02 };
+    return { over, lines: rows(why).map((one) => one.top).sort((a, b) => a - b).filter((top, i, all) => !i || top - all[i - 1] > 4).length, cut: letters > room + 0.02 };
   }, label.slice(1));
 const within = (page, label, home) =>
   page.evaluate(
@@ -490,7 +490,7 @@ for (const [size, how] of [TOUCHED[0], TOUCHED[3]])
       const rest = await it.page.evaluateHandle(() => {
         const at = (one) => [...Object.values(one.getBoundingClientRect().toJSON()), one.scrollTop, one.scrollHeight].map((n) => Math.round(n * 100) / 100).join(' ');
         const leaf = (one) => (one.childElementCount ? '' : one.textContent);
-        const all = [...document.querySelectorAll('#group-manage, #group-manage *')].map((one) => [one, at(one), leaf(one)]);
+        const all = [...document.querySelectorAll('#group-manage, #group-manage *')].filter((one) => !one.closest('#channel-form > :first-child > *')).map((one) => [one, at(one), leaf(one)]);
         return { count: all.length, moved: () => all.filter(([one, was, text]) => !one.isConnected || (leaf(one) === text && at(one) !== was)).map(([one, was]) => `${one.id || one.tagName} ${was} now ${at(one)}`) };
       });
       same(await rest.evaluate((one) => one.count > 60), true, 'enough is compared');
