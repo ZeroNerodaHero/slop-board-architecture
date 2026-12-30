@@ -280,8 +280,8 @@ impl OutsideWatch {
         for (api, count) in answers {
             if count.working != Some(false) {
                 let recovered = self.failing.remove(api).is_some();
-                let started_later = self.failed_at.is_some_and(|failed| *api > failed);
-                self.worked_since |= count.working == Some(true) && (recovered || started_later);
+                let nothing_failed_later = self.failed_at.is_some_and(|failed| *api > failed || count.last_failed_at.is_some_and(|own| own >= failed));
+                self.worked_since |= count.working == Some(true) && (recovered || nothing_failed_later);
                 continue;
             }
             let failed_at = count.last_failed_at.map_or(now, |at| at.min(now));
@@ -700,6 +700,30 @@ mod tests {
         assert_eq!(site.said.len(), 2, "{:?}", site.said);
         let kept = &site.watches["human check"];
         assert!(kept.failing.is_empty(), "{kept:?}");
+    }
+
+    #[test]
+    fn an_api_that_worked_again_while_stats_heard_nothing_ends_the_outage() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, true));
+        site.polls(9);
+        (0..3).for_each(|_| site.ask(0, false));
+        site.polls(9);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.polls(300);
+        (0..30).for_each(|_| site.poll(None));
+        site.ask(0, true);
+        (0..40).for_each(|_| site.poll(None));
+        (0..5).for_each(|_| site.poll(Some(1)));
+        assert_eq!(site.said, [HUMAN_DOWN], "the other api last asked before the outage");
+        (0..5).for_each(|_| site.poll(Some(0)));
+        site.polls(300);
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        assert!(site.said[1].starts_with("prod human check UP after "), "{:?}", site.said);
+        (0..3).for_each(|_| site.ask(0, false));
+        site.polls(9);
+        assert_eq!(site.said.len(), 3, "{:?}", site.said);
+        assert_eq!(site.said[2], HUMAN_DOWN, "the next outage is told again");
     }
 
     #[test]

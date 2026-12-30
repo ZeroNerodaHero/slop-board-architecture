@@ -16,6 +16,7 @@ const SITEVERIFY_TIMEOUT: Duration = Duration::from_secs(10);
 const MISSING: &str = "human check missing. try again";
 const FAILED: &str = "human check failed. try again";
 const OUR_FAULTS: [&str; 3] = ["missing-input-secret", "invalid-input-secret", "internal-error"];
+const TOKEN_FAULTS: [&str; 3] = ["missing-input-response", "invalid-input-response", "timeout-or-duplicate"];
 const BAD_REQUEST: &str = "bad-request";
 const UNREACHABLE: &str = "human check unavailable. try again soon";
 
@@ -89,8 +90,12 @@ impl Answer {
         self.success
     }
 
+    fn says(&self, code: &str) -> bool {
+        self.error_codes.iter().any(|c| c == code)
+    }
+
     fn works(&self) -> Option<bool> {
-        let says = |code: &str| self.error_codes.iter().any(|c| c == code);
+        let says = |code: &str| self.says(code);
         if self.success {
             return Some(true);
         }
@@ -98,6 +103,10 @@ impl Answer {
             return Some(false);
         }
         (!says(BAD_REQUEST)).then_some(true)
+    }
+
+    fn works_outside_2xx(&self) -> Option<bool> {
+        self.works().map(|works| works && TOKEN_FAULTS.into_iter().any(|code| self.says(code)))
     }
 }
 
@@ -140,7 +149,7 @@ async fn siteverify(check: &Check, req: reqwest::RequestBuilder) -> Result<(), A
     })?;
     if !(200..300).contains(&status) {
         let said = Answer::read(&body).ok().filter(|_| (400..500).contains(&status));
-        check.heard(said.map_or(Some(false), |answer| answer.works()));
+        check.heard(said.map_or(Some(false), |answer| answer.works_outside_2xx()));
         log::warn!("turnstile: siteverify: http {status}");
         return Err(unreachable());
     }
@@ -358,6 +367,19 @@ mod tests {
             let now = health(up.clone()).await;
             assert_eq!(now["failed_in_a_row"], json!(i + 2), "{answer:?}: {now}");
         }
+        for (i, answer) in [
+            (403, r#"{"success":false,"errors":[{"code":10000}]}"#),
+            (429, r#"{"success":false,"errors":[{"code":10000}]}"#),
+            (400, r#"{"success":true}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            *says.lock().unwrap() = answer;
+            assert_eq!(login(up.clone()).await, 503, "{answer:?}");
+            let now = health(up.clone()).await;
+            assert_eq!((&now["working"], &now["failed_in_a_row"]), (&json!(false), &json!(i + 6)), "every visitor is turned away: {answer:?}: {now}");
+        }
         let failing = health(up.clone()).await;
         *says.lock().unwrap() = (400, r#"{"success":false,"error-codes":["bad-request"]}"#);
         assert_eq!(login(up.clone()).await, 503);
@@ -370,6 +392,13 @@ mod tests {
         assert_eq!(login(up.clone()).await, 403);
         let clear = health(up.clone()).await;
         assert_eq!((&clear["working"], &clear["failed_in_a_row"]), (&json!(true), &json!(0)), "a visitor who fails the check is an answer: {clear}");
+        *says.lock().unwrap() = (502, "");
+        assert_eq!(login(up.clone()).await, 503);
+        assert_eq!(health(up.clone()).await["working"], json!(false));
+        *says.lock().unwrap() = (400, r#"{"success":false,"error-codes":["invalid-input-response"]}"#);
+        assert_eq!(login(up.clone()).await, 503);
+        let clear = health(up.clone()).await;
+        assert_eq!((&clear["working"], &clear["failed_in_a_row"]), (&json!(true), &json!(0)), "it read the visitor's token: {clear}");
         *says.lock().unwrap() = (200, r#"{"success":true}"#);
         assert_eq!(login(up.clone()).await, 401, "the check passed, the password did not");
         assert_eq!(health(up).await, clear);
