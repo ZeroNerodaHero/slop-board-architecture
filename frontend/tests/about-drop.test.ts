@@ -157,3 +157,46 @@ test('lines dropped behind a bold word keep the space that follows it', () => {
   engine.splits = false;
   assert.equal(text(), 'we **lovea**\n\nb summer');
 });
+
+const dropAs = (words: string, asked: string) => {
+  happen('drop', { dataTransfer: { getData: (type: string) => (type === 'text/plain' ? words : '') } });
+  return drop(asked);
+};
+
+test('dropped lines stay lines where the browser asks with the words glued together', () => {
+  engine.splits = true;
+  for (const [words, asked, want] of [
+    ['one\ntwo', 'onetwo', 'moss one\n\ntwofern'],
+    ['one\r\ntwo\r\nsix', 'onetwosix', 'moss one\n\ntwo\n\nsixfern'],
+    ['one two', 'one two', 'moss one twofern']
+  ] as const) {
+    open('moss fern');
+    pick([0, 5]);
+    assert.equal(dropAs(words, asked), false);
+    assert.equal(text(), want);
+    undo([0, 5]);
+    assert.equal(text(), 'moss fern');
+  }
+  engine.splits = false;
+});
+
+test('a drop gives its own words, never those of the drop before', () => {
+  open('moss fern');
+  pick([0, 4]);
+  dropAs('elk', 'elk');
+  assert.equal(text(), 'mosselk fern');
+  assert.equal(dropAs('', ''), false);
+  assert.equal(text(), 'mosselk fern');
+  assert.equal(dropAs('ox', 'ox'), false);
+  assert.equal(text(), 'mosselkox fern');
+});
+
+test('glued lines at the limit are cut as lines and told', () => {
+  engine.splits = true;
+  open('a'.repeat(MD_MAX - 5));
+  pick([0, MD_MAX - 5]);
+  assert.equal(dropAs('b\ncdef', 'bcdef'), false);
+  engine.splits = false;
+  assert.equal(text(), `${'a'.repeat(MD_MAX - 5)}b\n\ncd`);
+  assert.deepEqual(told, ['words']);
+});

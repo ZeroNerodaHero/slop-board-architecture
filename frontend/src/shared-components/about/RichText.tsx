@@ -640,6 +640,7 @@ export function RichText({
   const refusedAt = useRef(0);
   const dragged = useRef(false);
   const moving = useRef(false);
+  const brought = useRef('');
   const origin = useRef<(() => void) | null>(null);
   const source = useDragSource(editable);
   const half = useRef<{ html: string; back: boolean } | null>(null);
@@ -978,7 +979,9 @@ export function RichText({
       const spot = e.getTargetRanges()[0] ?? spotIn(el);
       if (e.inputType === 'insertFromDrop' && !dragged.current) {
         e.preventDefault();
-        if (data && spot) putDrop(el, spot, data.replace(/\r\n?/g, '\n'));
+        const words = brought.current || data;
+        brought.current = '';
+        if (words && spot) putDrop(el, spot, words.replace(/\r\n?/g, '\n'));
         return;
       }
       dragged.current = false;
@@ -1182,6 +1185,7 @@ export function RichText({
           const el = e.currentTarget;
           const taken = source.current;
           const words = e.dataTransfer.getData('text/plain');
+          brought.current = words;
           const own = taken?.field === el ? taken.over : null;
           if (!taken || (own ? !ownMove(el, own) : !words || taken.field === el)) return;
           e.preventDefault();

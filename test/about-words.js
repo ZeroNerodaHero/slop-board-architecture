@@ -3361,51 +3361,105 @@ for (const [what, right, picked, end, md = 'we **love** summer'] of [
       }))
   ]);
 
+async function otherPage(page, html) {
+  await page.waitForTimeout(800);
+  await page.evaluate(
+    (srcdoc) =>
+      new Promise((done) => {
+        const frame = Object.assign(document.createElement('iframe'), { id: 'other-page', srcdoc, onload: done });
+        frame.style.cssText = 'position: fixed; left: 10px; bottom: 10px; width: 260px; height: 130px; z-index: 2147483647; border: 0; background: white';
+        document.body.append(frame);
+      }),
+    `<!doctype html><body style="margin: 20px">${html}`
+  );
+}
+
+async function dragIn(page, word) {
+  const [from, to] = await page.evaluate(
+    ([where, text]) => {
+      const middle = (box, x) => [x, box.top + box.height / 2];
+      const frame = document.querySelector('#other-page');
+      const away = frame.contentDocument;
+      const first = away.querySelector('#from')?.firstChild;
+      const picked = frame.contentWindow.getSelection();
+      if (first) picked.setBaseAndExtent(first, 4, away.querySelector('#to').firstChild, 5);
+      else picked.selectAllChildren(away.querySelector('#words'));
+      const inner = [...picked.getRangeAt(0).getClientRects()].find((box) => box.width > 3 && box.height > 3);
+      const outer = frame.getBoundingClientRect();
+      const start = middle(inner, inner.left + Math.min(inner.width / 2, 10));
+      const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const i = t.data.indexOf(text);
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(t, i);
+        r.setEnd(t, i + text.length);
+        const box = r.getBoundingClientRect();
+        return [[outer.left + start[0], outer.top + start[1]], middle(box, box.right)];
+      }
+      throw new Error(`no ${text}`);
+    },
+    [INK, word]
+  );
+  await drag(page, from, to);
+  await page.waitForTimeout(200);
+}
+
 CASES.push([
   'words dragged in from another page take the look of their place',
   async (browser, user) =>
     void (await edit(browser, user, false, '**one end**\n\n*two end*\n\n~~six end~~\n\nten end', async ({ page }) => {
-      await page.waitForTimeout(800);
-      await page.evaluate(
-        (srcdoc) =>
-          new Promise((done) => {
-            const frame = Object.assign(document.createElement('iframe'), { id: 'other-page', srcdoc, onload: done });
-            frame.style.cssText = 'position: fixed; left: 10px; bottom: 10px; width: 260px; height: 130px; z-index: 2147483647; border: 0; background: white';
-            document.body.append(frame);
-          }),
-        '<!doctype html><body style="margin: 20px"><b>moss <i id="words" style="font: 400 30px serif; color: red; background: yellow">elk</i></b>'
-      );
-      for (const word of ['one', 'two', 'six', 'ten']) {
-        const [from, to] = await page.evaluate(
-          ([where, text]) => {
-            const middle = (box, x) => [x, box.top + box.height / 2];
-            const frame = document.querySelector('#other-page');
-            const away = frame.contentDocument.querySelector('#words');
-            frame.contentWindow.getSelection().selectAllChildren(away);
-            const [outer, inner] = [frame.getBoundingClientRect(), away.getBoundingClientRect()];
-            const start = middle(inner, inner.left + inner.width / 2);
-            const walk = document.createTreeWalker(document.querySelector(where), NodeFilter.SHOW_TEXT);
-            for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-              const i = t.data.indexOf(text);
-              if (i < 0) continue;
-              const r = document.createRange();
-              r.setStart(t, i);
-              r.setEnd(t, i + text.length);
-              const box = r.getBoundingClientRect();
-              return [[outer.left + start[0], outer.top + start[1]], middle(box, box.right)];
-            }
-            throw new Error(`no ${text}`);
-          },
-          [INK, word]
-        );
-        await drag(page, from, to);
-        await page.waitForTimeout(200);
-      }
+      await otherPage(page, '<b>moss <i id="words" style="font: 400 30px serif; color: red; background: yellow">elk</i></b>');
+      for (const word of ['one', 'two', 'six', 'ten']) await dragIn(page, word);
       const styled = await page.locator(`${INK} [style]`).count();
       expect(styled === 0, `${styled} dropped styles are in the box`);
       return '**oneelk end**\n\n*twoelk end*\n\n~~sixelk end~~\n\ntenelk end';
     }))
 ]);
+
+const BROUGHT = [
+  ['two lines', '<div id="words">one<br>two</div>', ['one', 'two']],
+  ['two paragraphs', '<div id="words"><p style="margin: 0">one two</p><p style="margin: 0">six ten</p></div>', ['one two', 'six ten']],
+  ['the end of a paragraph and the start of the next', '<p id="from">one two</p><p id="to">three four</p>', ['two', 'three']],
+  ['a list', '<ul id="words"><li>one</li><li>two b</li><li>six</li></ul>', ['one', 'two b', 'six']],
+  ['a list in a list', '<ul id="words"><li>one<ul><li>two</li></ul></li><li>six</li></ul>', ['one', 'two', 'six']],
+  ['two boxes side by side', '<div id="words" style="display: flex"><div>one</div><div>two</div></div>', ['one', 'two']],
+  ['a table', '<table id="words"><tr><td>one</td><td>two</td></tr><tr><td>six</td><td>ten</td></tr></table>', ['one two', 'six ten']],
+  ['headings', '<div id="words"><h3>one</h3><h4>two</h4></div>', ['one', 'two']],
+  ['twenty lines', `<div id="words">${Array.from({ length: 20 }, (_, i) => `<div>row ${i + 1}</div>`).join('')}</div>`, Array.from({ length: 20 }, (_, i) => `row ${i + 1}`)]
+];
+const LANDS = [
+  ['a plain line', 'moss lark fern', '', '', '\n\n'],
+  ['bold words', '**moss lark fern**', '**', '**', '\n\n'],
+  ['a list', '- moss lark fern', '- ', '', '\n']
+];
+for (const [what, html, lines] of BROUGHT)
+  for (const [where, md, before, after, gap] of what === 'two lines' ? LANDS : LANDS.slice(0, 1))
+    CASES.push([
+      `${what} dragged in from another page into ${where} stay lines`,
+      async (browser, user) => {
+        const rows = `moss lark${lines.join('\n')}q fern`.split('\n');
+        const page = await edit(browser, user, false, md, async ({ page }) => {
+          const was = await wordsIn(page);
+          await otherPage(page, html);
+          await dragIn(page, 'lark');
+          await page.locator(INK).evaluate((el) => el.focus({ preventScroll: true }));
+          const put = await wordsIn(page);
+          await page.keyboard.press(UNDO);
+          const undone = await wordsIn(page);
+          expect(undone === was, `one undo leaves ${undone}`);
+          await page.keyboard.press(REDO);
+          const redone = await wordsIn(page);
+          expect(redone === put, `the redo leaves ${redone}`);
+          await page.keyboard.type('q');
+          const shown = (await shownLines(page)).replace(/\|+/g, '|');
+          expect(shown === rows.join('|'), `the box shows ${JSON.stringify(shown)}`);
+          return rows.map((row) => `${before}${row}${after}`).join(gap);
+        });
+        const seen = page.split(/<\/(?:p|li)>/).map((row) => typedIn(row).trim()).filter(Boolean).join('|');
+        expect(seen === rows.join('|'), `the page has ${page}`);
+      }
+    ]);
 
 (async () => {
   const browser = await playwright[ENGINE].launch();
