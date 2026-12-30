@@ -74,7 +74,7 @@ import { Button, buttonClassName } from '@/shared-components/Button';
 import { MenuButton, type MenuItem } from '@/shared-components/MenuButton';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { NoticeDialog, TextNotice } from '@/shared-components/NoticeDialog';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { windowOpen } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
@@ -91,6 +91,7 @@ import { useSteadyWidth } from './useBarShift';
 import { TYPING, useFocusAcross } from './useFocusAcross';
 import { usePressGuard } from './usePressGuard';
 import { useUnreadSheet } from './useUnreadSheet';
+import { WholeLine } from './WholeLine';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { DESIGN_WIDTH } from './drawing-cost';
@@ -115,6 +116,7 @@ const PAGE_SIDES_REM = 2;
 const COALESCE_MS = 1000;
 const FULL = `${BLOCKS_MAX} blocks at most`;
 const FULL_MS = 3000;
+const WHY = `pointer-events-none absolute whitespace-nowrap ${TIP_CARD} py-0`;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
 type Newer = 'alone' | 'yours kept' | null;
@@ -1940,7 +1942,7 @@ export function AboutEditor({
   const saves = quiet || (unsaved && sending && !unpublished && told !== FULL);
   const apart = tight || shape === 'bubble';
   const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
-  const barNote = (
+  const barLine = (
     <span className={long ? 'relative flex shrink-0' : 'contents'}>
       {(saves || long) && sending && (
         <span aria-hidden className={cn('shrink-0 font-code text-[11px] text-textTertiary', long && 'pointer-events-none absolute left-0 top-0')}>
@@ -1961,8 +1963,23 @@ export function AboutEditor({
       </Tooltip>
     </span>
   );
+  const barNote = (
+    <WholeLine id="about-draft-whole" text={saves || long ? '' : sayNow} className={long ? 'flex shrink-0' : 'contents'}>
+      {barLine}
+      {long && (
+        <span id="about-too-long-why" aria-hidden className={cn(WHY, 'z-10 mt-[1.1875rem] hidden [@media(hover:none)_and_(pointer:coarse)]:block')}>
+          {TOO_LONG_WHY}
+        </span>
+      )}
+    </WholeLine>
+  );
   const phoneNote = (
     <div aria-hidden className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
+      {!wordOnly && (
+        <span id="about-too-long-why" className={cn(WHY, 'bottom-0 right-20')}>
+          {TOO_LONG_WHY}
+        </span>
+      )}
       <span id={wordOnly ? 'about-not-published' : 'about-too-long'} className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
         {wordOnly ? NOT_PUBLISHED : TOO_LONG}
       </span>

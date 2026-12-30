@@ -25,6 +25,7 @@ import { TOOL } from './tool';
 import type { PressHandlers } from './usePressGuard';
 import type { PageMeta } from './BlockView';
 import { SplitPublish, splitSide } from './PresetParts';
+import { WholeLine } from './WholeLine';
 
 export type PreviewView = 'profile' | 'phone';
 
@@ -103,11 +104,13 @@ function ProfileView({ name, peek, avatar }: { name: string; peek: ProfilePeek; 
 function FailNote({ text, sending, className }: { text: string; sending: boolean; className: string }) {
   return (
     <div className={cn('flex min-w-0 items-center', className)}>
-      <Tooltip content={text || null} className="max-w-xs whitespace-normal [overflow-wrap:anywhere]">
-        <span id="about-preview-note" role="status" className="min-w-0 truncate font-code text-[11px] text-decrease">
-          {text}
-        </span>
-      </Tooltip>
+      <WholeLine id="about-preview-note-whole" text={text} up className="flex min-w-0">
+        <Tooltip content={text || null} className="max-w-xs whitespace-normal [overflow-wrap:anywhere]">
+          <span id="about-preview-note" role="status" className="min-w-0 truncate font-code text-[11px] text-decrease">
+            {text}
+          </span>
+        </Tooltip>
+      </WholeLine>
       {sending && (
         <span aria-hidden className="shrink-0 font-code text-[11px] text-textTertiary">
           saving…
