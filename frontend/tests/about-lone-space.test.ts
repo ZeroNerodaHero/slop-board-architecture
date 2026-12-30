@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 
-import { box, engine, html, open, paste, pick, picked, press, redo, text, undo } from './fake-editor.ts';
+import { box, engine, html, open, paste, pick, picked, press, redo, takeOut, text, undo } from './fake-editor.ts';
 
 const { MD_MAX } = await import('../src/infra/about-blocks.ts');
-const { firmSpace, freeSpace, holdLone, mendSpaces } = await import('../src/shared-components/about/text-room.ts');
+const { firmSpace, freeSpace, holdLast, holdLone, mendSpaces } = await import('../src/shared-components/about/text-room.ts');
 
 const browser = (name: string) => Object.defineProperty(globalThis, 'navigator', { value: { userAgent: name }, configurable: true });
 const shown = () =>
@@ -192,4 +192,91 @@ for (const [what, md, from, end, words, held] of [
     open(md);
     pick([0, from], [0, end]);
     assert.equal(holdLone(box() as unknown as HTMLElement, getSelection()!.getRangeAt(0), words, new Set()), held);
+  });
+
+for (const [open_, close] of MARKS)
+  for (const spaces of [' ', '  ', '   '])
+    for (const [where, over, below] of [
+      ['', '', ''],
+      ['in a middle line ', 'first\n\n', '\n\nlast'],
+      ['in a list ', '- first\n- ', '\n- last']
+    ] as const)
+      for (const way of ['deleteContentBackward', 'deleteContentForward', 'deleteWordBackward', 'deleteByCut']) {
+        const row = (words: string, gap = ' ') => `${over}${words}${gap}${open_}day${close} out${below}`;
+        test(`${way} over the first word ${where}keeps the space for the next one in ${JSON.stringify(row('sunny', spaces))}`, () => {
+          open(row('sunny', spaces));
+          const line = over ? 1 : 0;
+          const around = (middle: string) => (over ? ['first', middle, 'last'] : [middle]);
+          pick([line, 0], [line, 5]);
+          takeOut(way, [line, 0], [line, 5]);
+          assert.deepEqual(shown(), around(' day out'));
+          assert.ok(!text().includes('\u00a0'), text());
+          press('insertText', 'alpha');
+          assert.deepEqual(shown(), around('alpha day out'));
+          assert.equal(text(), row('alpha'));
+          for (let round = 0; round < 3; round += 1) {
+            undo([line, 0]);
+            assert.deepEqual(shown(), around(' day out'));
+            undo([line, 0], [line, 5]);
+            assert.deepEqual(shown(), around(`sunny${spaces}day out`));
+            assert.equal(text(), row('sunny'));
+            redo([line, 0]);
+            redo([line, 5]);
+            assert.deepEqual(shown(), around('alpha day out'));
+            assert.equal(text(), row('alpha'));
+          }
+        });
+      }
+
+test('a first word deleted letter by letter keeps the space behind it', () => {
+  open('sun **day** out');
+  pick([0, 3]);
+  for (const end of [3, 2, 1]) takeOut('deleteContentBackward', [0, end - 1], [0, end]);
+  assert.deepEqual(shown(), [' day out']);
+  press('insertText', 'alpha');
+  assert.equal(text(), 'alpha **day** out');
+});
+
+test('all words of a line deleted leave no space behind', () => {
+  for (const [md, end] of [
+    ['sunny **day** out', 13],
+    ['sunny ', 6]
+  ] as const) {
+    open(md);
+    pick([0, 0], [0, end]);
+    takeOut('deleteContentBackward', [0, 0], [0, end]);
+    assert.equal(box().textContent, '');
+    assert.equal(text(), '');
+  }
+});
+
+test('a browser that keeps the space by itself has it left alone', () => {
+  browser('Version/26.0 Safari');
+  engine.splits = false;
+  open('sunny **day** out');
+  pick([0, 0], [0, 5]);
+  takeOut('deleteContentBackward', [0, 0], [0, 5]);
+  assert.equal(html(), '<p> <strong>day</strong> out</p>');
+});
+
+for (const [what, md, from, end, held] of [
+  ['one space', 'sunny **day** out', 0, 5, 'sunny\u00a0'],
+  ['two spaces, the last of them', 'sunny  **day** out', 0, 5, 'sunny \u00a0'],
+  ['three spaces, the last of them', 'sunny   **day** out', 0, 5, 'sunny  \u00a0'],
+  ['a part of two spaces picked too', 'sunny  **day** out', 0, 6, 'sunny \u00a0'],
+  ['the space picked too', 'sunny **day** out', 0, 6, null],
+  ['words behind other words', 'a sunny **day** out', 2, 7, null],
+  ['nothing picked', 'sunny **day** out', 5, 5, null],
+  ['plain words behind', 'sunny day out', 0, 5, null],
+  ['nothing behind the space', 'sunny ', 0, 5, null]
+] as const)
+  test(`a deletion ${held ? 'holds' : 'leaves alone'}: ${what}`, () => {
+    open(md);
+    pick([0, from], [0, end]);
+    const firm = new Set<Text>();
+    assert.equal(holdLast(box() as unknown as HTMLElement, getSelection()!.getRangeAt(0), firm), held !== null);
+    assert.deepEqual(
+      [...firm].map((one) => one.data),
+      held ? [held] : []
+    );
   });

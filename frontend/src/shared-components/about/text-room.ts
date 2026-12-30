@@ -124,13 +124,17 @@ function turnSpace(text: Text, sign: string, spot: number) {
   if (s && anchorNode && focusNode && (anchorNode === text || focusNode === text)) s.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
 }
 
+function wordBehind(line: HTMLElement, text: Text): boolean {
+  const past = document.createRange();
+  past.setStart(text, text.length);
+  return /^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)));
+}
+
 export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>, spaces = /^ $/): boolean {
   const { endContainer: text, endOffset } = spot;
   const line = lineAt(root, text);
   if (!line || !(text instanceof Text) || !spaces.test(text.data.slice(endOffset))) return false;
-  const past = document.createRange();
-  past.setStart(text, text.length);
-  if (!/^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)))) return false;
+  if (!wordBehind(line, text)) return false;
   turnSpace(text, '\u00a0', endOffset);
   firm.add(text);
   return true;
@@ -171,6 +175,15 @@ export function holdLone(root: HTMLElement, spot: Spot, words: string, firm: Set
   if (startContainer !== endContainer || startOffset === endOffset || !/^[^\n]*[ \t][^\n]*$/.test(words)) return false;
   const line = lineAt(root, startContainer);
   return line !== null && startsRow(line, startContainer, startOffset) && firmSpace(root, spot, firm, /^ +$/);
+}
+
+export function holdLast(root: HTMLElement, { startContainer, startOffset, endContainer: text, endOffset }: Spot, firm: Set<Text>): boolean {
+  if (!(text instanceof Text) || startContainer !== text || startOffset === endOffset || !/^ +$/.test(text.data.slice(endOffset))) return false;
+  const line = lineAt(root, text);
+  if (!line || !startsRow(line, text, startOffset) || !wordBehind(line, text)) return false;
+  text.replaceData(text.length - 1, 1, '\u00a0');
+  firm.add(text);
+  return true;
 }
 
 function losesLink(line: HTMLElement, text: Text, at: number): boolean {
