@@ -97,8 +97,9 @@ import { DragHandle, movedTo, useReorder } from '@/shared-components/Reorderable
 import { SearchInput } from '@/shared-components/SearchInput';
 import { Segmented, type SegmentedOption } from '@/shared-components/Segmented';
 import { SaveTip } from '@/shared-components/SaveTip';
+import { TapReason } from '@/shared-components/TapReason';
 import { RenameClock } from '@/shared-components/RenameClock';
-import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { UploadProgress } from '@/shared-components/UploadProgress';
 import { LabeledSwitch } from '@/shared-components/LabeledSwitch';
@@ -137,6 +138,10 @@ const ORDERS: readonly SegmentedOption<MemberOrder>[] = [
 function powerTip(power: (typeof POWERS)[number]): string {
   return `${power.label}: ${power.description}`;
 }
+
+const OWNER_POWERS = 'owner has every power';
+const BESIDE_RAIL = 'max-w-[min(18rem,calc(100vw-5.5rem))] [overflow-wrap:anywhere]';
+const FROM_LEFT: TooltipAt[] = ['top', 'bottom'];
 
 function PowerIcons({ perms, color }: { perms: RolePerms; color?: string }) {
   return (
@@ -178,14 +183,15 @@ function PowerTile({
   className?: string;
 }) {
   const still = locked || !mine;
+  const why = mine ? (locked ? OWNER_POWERS : null) : `${power.label}: not yours to give`;
   return (
-    <Tooltip content={mine ? powerTip(power) : `${power.label}: not yours to give`} className="max-w-72 whitespace-normal">
+    <TapReason why={why} tip={mine ? powerTip(power) : undefined} tapAt={FROM_LEFT} className="max-w-72 whitespace-normal" tapClassName={BESIDE_RAIL}>
       <button
         id={id}
         type="button"
         aria-pressed={on}
         aria-disabled={still || undefined}
-        aria-description={power.description}
+        aria-description={mine ? power.description : `${power.description}, not yours to give`}
         onClick={() => !still && onToggle?.()}
         className={cn(
           'flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-card border px-1 transition-[background-color,border-color,transform] duration-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue',
@@ -198,7 +204,7 @@ function PowerTile({
         <power.Icon aria-hidden size={18} className="shrink-0" />
         <span className={cn('max-w-full truncate text-[13px] font-semibold leading-[15px]', on ? 'text-primaryBlue' : 'text-textSecondary')}>{power.label}</span>
       </button>
-    </Tooltip>
+    </TapReason>
   );
 }
 
@@ -1672,6 +1678,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const typedAt = useRef<Caret | null>(null);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
+  const noText = textFull ? `${CHANNEL_CAP} text channels max. delete one first.` : null;
+  const noVoice = voiceFull ? `${VOICE_CHANNEL_CAP} voice channels max. delete one first.` : null;
   const voiceCount = voiceNames.length;
   const draftItem = draft === null ? undefined : channelOf(channels, draft);
   if (draft && draftItem && draftItem.name !== draft.from)
@@ -1913,6 +1921,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const ok = isValidName(clean) && fault === '';
       const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
       const shown = room.roles.filter((role) => open.roles.includes(role.id));
+      const stays = isHome ? `${name} stays everyone's` : null;
       const everyone = open.roles.length === 0 && (open.opened === true || !item.hidden);
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
@@ -1997,7 +2006,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                 </div>
               </div>
               {orders && (
-                <div className="flex flex-col gap-1">
+                <div className="group/seers flex flex-col gap-1">
                   <div className="relative flex slim:[container-type:inline-size]">
                     <span
                       id="channel-seers-label"
@@ -2005,15 +2014,16 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                     >
                       who sees it
                     </span>
-                    {fault && <NameWhy words={short} className={cn('right-0 max-w-[calc(100%-4.75rem)]', longWords && 'slim:[@container(max-width:11.25rem)]:max-w-full')} />}
+                    {fault && <NameWhy words={short} className={cn('right-0 max-w-[calc(100%-4.75rem)] group-has-[[data-shown]]/seers:invisible', longWords && 'slim:[@container(max-width:11.25rem)]:max-w-full')} />}
                   </div>
                   <div role="group" aria-labelledby="channel-seers-label" className="flex flex-wrap gap-1.5">
-                    <Tooltip content={isHome ? `${name} stays everyone's` : null}>
+                    <TapReason id="channel-seers-everyone-why" why={stays} tapAt={FROM_LEFT} tapClassName={BESIDE_RAIL}>
                       <Button
                         id="channel-seers-everyone"
                         size="sm"
                         aria-pressed={everyone}
                         aria-disabled={isHome || undefined}
+                        aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
                           if (!isHome) setDraft({ ...open, roles: [], opened: true, unhides: item.hidden });
@@ -2022,18 +2032,19 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                         <RiGlobalLine aria-hidden size={14} />
                         everyone
                       </Button>
-                    </Tooltip>
+                    </TapReason>
                     {room.roles.map((role) => {
                       const on = open.roles.includes(role.id);
-                      const why = isHome ? `${name} stays everyone's` : !reaches(room, role.perms) ? "it carries a power you don't hold" : null;
+                      const why = stays ?? (!reaches(room, role.perms) ? "it carries a power you don't hold" : null);
                       return (
-                        <Tooltip key={role.id} content={why}>
+                        <TapReason key={role.id} id={`channel-role-${role.id}-why`} why={why} tapAt={FROM_LEFT} tapClassName={BESIDE_RAIL}>
                           <Button
                             id={`channel-role-${role.id}`}
                             data-role={role.name}
                             size="sm"
                             aria-pressed={on}
                             aria-disabled={why !== null || undefined}
+                            aria-describedby={why === null ? undefined : `channel-role-${role.id}-why`}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
                             onClick={() => why === null && setDraft({ ...open, opened: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] })}
@@ -2041,7 +2052,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}
                           </Button>
-                        </Tooltip>
+                        </TapReason>
                       );
                     })}
                   </div>
@@ -2146,11 +2157,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           {textReorder.status}
         </div>
         {orders && (
-          <Tooltip content={textFull ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
+          <TapReason id="manage-channel-add-why" why={noText} tapAt="bottom" tapClassName={BESIDE_RAIL}>
             <Button
               id="manage-channel-add"
               size="sm"
               aria-disabled={textFull || undefined}
+              aria-describedby={textFull ? 'manage-channel-add-why' : undefined}
               className={cn('w-full gap-1.5 py-2 text-primaryBlue', textFull && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
               disabled={adding}
               onClick={() => {
@@ -2160,7 +2172,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               <RiAddLine aria-hidden size={16} />
               add channel
             </Button>
-          </Tooltip>
+          </TapReason>
         )}
       </Section>
       <Section title="voice channels" count={`${voiceNames.length} / ${VOICE_CHANNEL_CAP}`}>
@@ -2171,11 +2183,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           {voiceReorder.status}
         </div>
         {orders && (
-          <Tooltip content={voiceFull ? `${VOICE_CHANNEL_CAP} voice channels max. delete one first.` : null}>
+          <TapReason id="manage-voice-add-why" why={noVoice} tapAt="bottom" tapClassName={BESIDE_RAIL}>
             <Button
               id="manage-voice-add"
               size="sm"
               aria-disabled={voiceFull || undefined}
+              aria-describedby={voiceFull ? 'manage-voice-add-why' : undefined}
               className={cn('w-full gap-1.5 py-2 text-primaryBlue', voiceFull && 'cursor-not-allowed opacity-50 hover:bg-transparent')}
               disabled={adding}
               onClick={() => {
@@ -2185,7 +2198,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               <RiAddLine aria-hidden size={16} />
               add voice channel
             </Button>
-          </Tooltip>
+          </TapReason>
         )}
         {sure && (
           <ConfirmDialog
@@ -2533,16 +2546,16 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
                 <RiVipCrownLine aria-hidden size={18} className="shrink-0" />
                 <span className="truncate">{owner.value.trim() || ownerRole}</span>
               </h2>
-              <Tooltip content="owner has every power">
+              <TapReason why={OWNER_POWERS} tapAt="bottom" tapClassName={BESIDE_RAIL}>
                 <span
                   role="img"
-                  aria-label="owner has every power"
+                  aria-label={OWNER_POWERS}
                   tabIndex={0}
                   className="flex shrink-0 text-textTertiary outline-none hover:text-textPrimary focus-visible:text-textPrimary"
                 >
                   <RiLockLine aria-hidden size={14} />
                 </span>
-              </Tooltip>
+              </TapReason>
             </span>
           </div>
         )}

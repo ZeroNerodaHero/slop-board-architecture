@@ -1,8 +1,11 @@
 import { RiTimeLine } from '@remixicon/react';
 
 import { renameChip, renameTip } from '@/infra/group-rename';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TapReason } from '@/shared-components/TapReason';
+import type { TooltipAt } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
+
+const FROM_LEFT: TooltipAt[] = ['top', 'bottom'];
 
 interface RenameClockProps {
   seconds: number;
@@ -14,7 +17,7 @@ interface RenameClockProps {
 export function RenameClock({ seconds, what, id, className }: RenameClockProps) {
   const tip = renameTip(seconds, what);
   return (
-    <Tooltip content={tip}>
+    <TapReason why={tip} tapAt={FROM_LEFT} tapClassName="max-w-[min(18rem,calc(100vw-5.5rem))]">
       <span
         id={id}
         role="img"
@@ -28,6 +31,6 @@ export function RenameClock({ seconds, what, id, className }: RenameClockProps) 
         <RiTimeLine aria-hidden size={14} className="shrink-0" />
         {renameChip(seconds)}
       </span>
-    </Tooltip>
+    </TapReason>
   );
 }

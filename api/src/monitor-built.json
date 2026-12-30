@@ -2774,7 +2774,7 @@
       "how": [
         "Up to 20 roles.",
         "Powers: about, roles, channels, kick, ban, emotes and bypass filter.",
-        "You cannot hand out a power you do not have.",
+        "You cannot hand out a power you do not have. On a phone, tap such a power and it says so for a few seconds.",
         "Saving one sends only what you changed, also if you close the tab right after, and an open role shows what others change. That also holds for a change made while your save is on its way. You can also give a role from a person's popup. Opening a role shows it without starting to edit its name; only a new role starts there."
       ],
       "also": [
@@ -2832,7 +2832,7 @@
       "how": [
         "Up to 50 emotes, 512 kb each, png, jpeg, gif or webp.",
         "They are made 256 by 256, and gifs keep moving.",
-        "A name is 2 to 32 letters, numbers or _. On a phone or a touch tablet, the reason a change failed stands under the plus, for a failed upload after three seconds.",
+        "A name is 2 to 32 letters, numbers or _. On a phone or a touch tablet, the reason a change failed stands under the plus, or under the grid when the plus is in the last row, for a failed upload after three seconds. A long one opens on a tap.",
         "If an upload gets no answer it says so, and you can pick the picture again. If a change fails after you closed the window, the group's page says so."
       ],
       "also": [

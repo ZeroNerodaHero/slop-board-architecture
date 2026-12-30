@@ -3,6 +3,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
+const STAYS_MS = 3000;
 const NEXT_TAP_MS = 550;
 const YEARS_AGO = 1000000000;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -16,22 +17,22 @@ const LONG = 'a_very_long_channel_name_of_32ab';
 const WIDE = 'mmmmwwwwmmmmwwww';
 const HELPER = { ...NONE, channels: true, roles: true, emotes: true };
 
-function site({ owner = false, full = false, locked = false, maker = false, emotes = 2 } = {}) {
+function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [] } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const text = (name, uid, home = false) => ({ name, uid, home, can_delete: !home, can_edit: !home || !maker, about: '', cooldown: 0, hidden: false });
   const voice = (name, uid) => ({ ...text(name, uid), kind: 'voice', user_limit: 0 });
-  const channels = [text('general', 'u1', true), text('music', 'u2'), text(LONG, 'u3'), text(WIDE, 'u4'), ...(full ? Array.from({ length: 17 }, (_, i) => text(`bed-${i}`, `b${i}`)) : []), ...Array.from({ length: full ? 4 : 1 }, (_, i) => voice(`talk-${i}`, `v${i}`))];
+  const channels = [text(home, 'u1', true), text('music', 'u2'), text(LONG, 'u3'), text(WIDE, 'u4'), ...(full ? Array.from({ length: 17 }, (_, i) => text(`bed-${i}`, `b${i}`)) : []), ...Array.from({ length: full ? 4 : 1 }, (_, i) => voice(`talk-${i}`, `v${i}`))];
   const role = (id, name, color, perms, position) => ({ id, name, color, perms, channels: [], cooldown: 0, position });
   const changed = locked ? now : YEARS_AGO;
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 2, mine: true, made_by: 'pal1', created_at: 1, score: 1, muted: [], public: true, renamed_at: changed, badge_changed_at: changed, channels };
   const member = (name, isOwner) => ({ name, owner: isOwner, avatar: null, joined: 1700000000000, roles: [], timeout: null });
-  const room = { ...group, owner, owner_role: 'owner', perms: owner ? ALL : maker ? NONE : HELPER, roles: [role('r1', 'readers', '#f2cc60', NONE, 1), role('r2', 'keepers', '#58a6ff', { ...NONE, ban: true }, 2)], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', owner), member('pal1', !owner)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+  const room = { ...group, owner, owner_role: 'owner', perms: owner ? ALL : maker ? NONE : HELPER, roles: [role('r1', 'readers', '#f2cc60', NONE, 1), role('r2', 'keepers', '#58a6ff', { ...NONE, ban: true }, 2), ...long.map((name, i) => role(`r${i + 3}`, name, '#3fb950', NONE, i + 3))], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', owner), member('pal1', !owner)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
   const answers = {
     '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
     '/api/config/turnstile': { enabled: false, siteKey: null },
     '/api/groups': [group],
     '/api/groups/garden': room,
-    '/api/groups/garden/messages': { general: [] },
+    '/api/groups/garden/messages': { [home]: [] },
     '/api/groups/garden/join-requests': [],
     '/api/groups/garden/emotes': { emotes: Array.from({ length: emotes }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `wave_${i}`, by: 'ann' })), max: 50, manage: true },
     '/api/notifications': { settings: {}, items: [] },
@@ -68,6 +69,19 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     await (touch ? page.locator(selector).first().tap() : page.locator(selector).first().click());
     if (touch) await page.mouse.move(2, 2);
   };
+  const pressOff = async (selector) => {
+    const one = page.locator(selector).first();
+    await one.scrollIntoViewIfNeeded();
+    let box = await one.boundingBox();
+    for (let still = 0; still < 3; ) {
+      await wait(100);
+      const next = await one.boundingBox();
+      still = JSON.stringify(next) === JSON.stringify(box) ? still + 1 : 0;
+      box = next;
+    }
+    const at = [box.x + box.width / 2, box.y + box.height / 2];
+    await (touch ? page.touchscreen.tap(...at) : page.mouse.click(...at));
+  };
   const words = () => page.evaluate(() => [...document.querySelectorAll('[role=tooltip]')].filter((one) => one.checkVisibility({ opacityProperty: true })).map((one) => one.innerText));
   const until = async (read, want, what, ms = 3000) => {
     const end = Date.now() + ms;
@@ -95,12 +109,122 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
       const sheet = document.getElementById('group-manage').getBoundingClientRect();
       return one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 3 && left >= sheet.left && right <= sheet.right && top >= sheet.top && bottom <= sheet.bottom;
     });
-  return { at, context, page, press, words, until, places, whole };
+  return { at, context, page, press, pressOff, words, until, places, whole };
 }
 
 const CHANNEL = (name) => ['#manage-tab-channels', `#channel-open-${name}`];
+const OFF = {
+  'everyone in the home channel': [{}, CHANNEL('general'), '#channel-seers-everyone', "general stays everyone's"],
+  'everyone in a home channel with a long name': [{ home: 'the_first_channel_of_32_letters_' }, CHANNEL('the_first_channel_of_32_letters_'), '#channel-seers-everyone', "the_first_channel_of_32_letters_ stays everyone's"],
+  'a role in the home channel': [{}, CHANNEL('general'), '#channel-role-r1', "general stays everyone's"],
+  'a role with a power you do not hold': [{}, CHANNEL('music'), '#channel-role-r2', "it carries a power you don't hold"],
+  'a power you do not hold': [{}, ['#manage-tab-roles', '#role-row-r1'], '#role-perm-ban', 'ban: not yours to give'],
+  'a power of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#owner-role-perm-ban', 'owner has every power'],
+  'the lock of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#role-head [role=img]', 'owner has every power'],
+  'a text channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-channel-add', '20 text channels max. delete one first.'],
+  'a voice channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-voice-add', '4 voice channels max. delete one first.'],
+  'a name changed just now': [{ owner: true, locked: true }, ['#manage-tab-about'], '#group-name-wait', /^group name locked for \d+ days?$/],
+  'a badge changed just now': [{ owner: true, locked: true }, ['#manage-tab-about'], '#group-badge-wait', /^badge locked for \d+ days?$/]
+};
+const SAID = { 'the lock of the owner': 'label', 'a name changed just now': 'label', 'a badge changed just now': 'label', 'a power of the owner': 'power' };
 const CASES = [];
 const add = (name, size, run) => CASES.push([name, size, run]);
+
+const alike = (now, reason) => now.length === 1 && (reason instanceof RegExp ? reason.test(now[0]) : now[0] === reason);
+
+for (const [name, [room, way, off, reason]] of Object.entries(OFF)) {
+  const enter = async (it) => {
+    for (const step of way) await it.press(step);
+    await it.page.locator(off).scrollIntoViewIfNeeded();
+    await wait(400);
+    same(await it.words(), [], 'the words before a press');
+  };
+  const shows = (it) => it.until(async () => alike(await it.words(), reason), true, 'the words after a tap');
+  for (const [size, how] of [['a phone', {}], ['320 wide', { width: 320, height: 700 }], ['text 125', { text: 125 }], ['320 wide, text 125', { width: 320, height: 700, text: 125 }]])
+    add(`${name}: ${size}, a tap says why`, { ...how, ...room }, async (it) => {
+      await enter(it);
+      const state = () => it.page.locator(off).evaluate((one) => [one.getAttribute('aria-pressed'), one.getAttribute('aria-disabled')]);
+      const [before, was] = [await it.places(), await state()];
+      await it.pressOff(off);
+      const tapped = Date.now();
+      await shows(it);
+      same(await it.whole('[role=tooltip]'), true, 'the words are whole and inside the settings');
+      same((await it.places()) === before, true, 'everything stands where it stood');
+      if (size === 'a phone') {
+        await wait(STAYS_MS - 1000 - (Date.now() - tapped));
+        same(alike(await it.words(), reason), true, 'the words stay');
+        await it.until(it.words, [], 'the words go by themselves', 3000);
+        same((await it.places()) === before, true, 'everything stands where it stood at the end');
+      }
+      same([await state(), it.at.sent], [was, []], 'the button and what was sent');
+    });
+  add(`${name}: a computer, no label at rest nor after a click, the tooltip under the mouse`, { touch: false, ...room }, async (it) => {
+    await enter(it);
+    const box = await it.page.locator(off).boundingBox();
+    await it.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    if (name !== 'a power of the owner') await shows(it);
+    else await it.until(async () => (await it.words())[0]?.startsWith('ban: '), true, 'the tooltip');
+    await it.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await it.page.mouse.move(5, 5);
+    await it.until(it.words, [], 'the words when the mouse is gone');
+    same(it.at.sent, [], 'what was sent');
+  });
+  add(`${name}: a screen reader hears why`, { touch: false, ...room }, async (it) => {
+    await enter(it);
+    const heard = await it.page.locator(off).evaluate((one) => [one.getAttribute('aria-label'), one.hasAttribute('aria-describedby') ? document.getElementById(one.getAttribute('aria-describedby')).textContent : one.getAttribute('aria-description')]);
+    const [label, more] = heard.map((one) => one ?? '');
+    const kind = SAID[name];
+    if (kind === 'power') return same(heard, [null, 'ban and unban members'], 'what is heard');
+    const said = kind === 'label' ? label : more;
+    const want = reason instanceof RegExp ? reason : new RegExp(`${reason.replace('ban: ', '').replace(/[.]/g, '\\.')}$`);
+    same(want.test(said), true, `heard ${JSON.stringify(heard)}`);
+  });
+}
+add('a second tap starts the seconds again', {}, async (it) => {
+  for (const step of CHANNEL('general')) await it.press(step);
+  await it.pressOff('#channel-role-r1');
+  await wait(STAYS_MS - 1000);
+  await it.pressOff('#channel-role-r1');
+  await wait(STAYS_MS - 1000);
+  same(await it.words(), ["general stays everyone's"], 'the words after the first three seconds');
+  await it.until(it.words, [], 'the words at the end');
+});
+add('a tap on another button that is off moves the label', {}, async (it) => {
+  for (const step of ['#manage-tab-roles', '#role-row-r1']) await it.press(step);
+  await it.pressOff('#role-perm-ban');
+  await it.until(it.words, ['ban: not yours to give'], 'the first');
+  await it.pressOff('#role-perm-kick');
+  await it.until(it.words, ['kick: not yours to give'], 'the second alone');
+});
+add('a button that is on works at once while the label stands', {}, async (it) => {
+  for (const step of CHANNEL('music')) await it.press(step);
+  await it.pressOff('#channel-role-r2');
+  await it.until(it.words, ["it carries a power you don't hold"], 'the words');
+  await it.press('#channel-role-r1');
+  await it.until(it.words, [], 'the words after another press');
+  same(await it.page.locator('#channel-role-r1').getAttribute('aria-pressed'), 'true', 'the role that was pressed');
+});
+for (const [size, how] of [['a phone', {}], ['320 wide, text 125', { width: 320, height: 700, text: 125 }]])
+  add(`the words of a wrong name give way to those of a tapped button and come back: ${size}`, how, async (it) => {
+    for (const step of CHANNEL('music')) await it.press(step);
+    await it.page.locator('#channel-name').fill('around');
+    const label = () => it.page.locator('#channel-name-why').evaluate((one) => one.checkVisibility({ visibilityProperty: true }));
+    await it.until(label, true, 'the words of the name');
+    const before = await it.places();
+    await it.pressOff('#channel-role-r2');
+    await it.until(it.words, ["it carries a power you don't hold"], 'the words of the button');
+    same([await label(), (await it.places()) === before], [false, true], 'the words of the name, and everything in its place');
+    await it.until(it.words, [], 'the words go by themselves', 5000);
+    same(await label(), true, 'the words of the name are back');
+  });
+add('closing the settings takes the label away', {}, async (it) => {
+  for (const step of CHANNEL('general')) await it.press(step);
+  await it.pressOff('#channel-role-r1');
+  await it.until(async () => (await it.words()).length, 1, 'the words');
+  await it.page.keyboard.press('Escape');
+  await it.page.locator('#group-manage-title').waitFor({ state: 'detached' });
+  same(await it.words(), [], 'the words without the settings');
+});
 
 const drawn = (page, label) =>
   page.evaluate((id) => {
@@ -237,6 +361,30 @@ for (const [name, [typed, reason, short]] of Object.entries(NAMES)) {
       await goes(it);
     });
 }
+for (const [size, how] of [TOUCHED[0], TOUCHED[3]])
+  for (const maker of [false, true])
+    add(`a name that turns wrong moves nothing in the settings: ${size}, ${maker ? 'only their own channel' : 'the channels power'}`, { ...how, maker }, async (it) => {
+      for (const step of CHANNEL('music')) await it.press(step);
+      await it.page.locator('#channel-name').fill('danour');
+      const rest = await it.page.evaluateHandle(() => {
+        const at = (one) => [...Object.values(one.getBoundingClientRect().toJSON()), one.scrollTop, one.scrollHeight].map((n) => Math.round(n * 100) / 100).join(' ');
+        const leaf = (one) => (one.childElementCount ? '' : one.textContent);
+        const all = [...document.querySelectorAll('#group-manage, #group-manage *')].map((one) => [one, at(one), leaf(one)]);
+        return { count: all.length, moved: () => all.filter(([one, was, text]) => !one.isConnected || (leaf(one) === text && at(one) !== was)).map(([one, was]) => `${one.id || one.tagName} ${was} now ${at(one)}`) };
+      });
+      same(await rest.evaluate((one) => one.count > 60), true, 'enough is compared');
+      await it.page.locator('#channel-name').fill('around');
+      await it.page.locator('#channel-name-why').waitFor();
+      same(await rest.evaluate((one) => one.moved()), [], 'what moved');
+    });
+const FOUR = ['keepers of the old garden', 'readers of every long page', 'friends of the first hour', 'people who water the beds'];
+add('a wrong name over four roles with long names: 320 wide, text 125, the words lie over none of them', { width: 320, height: 700, text: 125, long: FOUR }, async (it) => {
+  for (const step of CHANNEL('music')) await it.press(step);
+  await it.page.locator('#channel-name').fill('around');
+  await stands(it, '#channel-name-why', 'reserved word');
+  const rows = await it.page.locator('[id^=channel-role-r]:is(button)').evaluateAll((all) => new Set(all.map((one) => Math.round(one.getBoundingClientRect().top))).size);
+  same(rows >= 4, true, `the roles wrap, rows ${rows}`);
+});
 const FAIL = ['#manage-tab-emotes', '[data-emote=wave_0]', '#emote-view-delete', '#emote-delete-confirm button:has-text("delete")'];
 const LONG_WORDS = 'the server could not save this change right now, try it again in a few minutes';
 const PLACED = { 'in the third column': 2, 'in the last column': 4, 'in the first column': 5, 'first in the last row': 45, 'in the last place of all': 49 };
@@ -359,6 +507,31 @@ add('an upload that failed: a phone, the tap on the cross that starts the next u
   await it.until(() => it.page.locator('#emote-add-why').count(), 0, 'the words after the next upload began');
   await it.until(uploads, 2, 'uploads that were sent');
 });
+
+const OPENED = {
+  'an emote': ['[data-emote=wave_1]', false],
+  'the plus': ['#emote-add', true],
+  'the cross of an upload': ['#manage-emotes [data-upload-phase=fail] [role=img]', true]
+};
+for (const [what, [target, picks]] of Object.entries(OPENED))
+  add(`a long sentence for an emote that is open: a phone, a tap on ${what} closes it and does what it does`, {}, async (it) => {
+    it.at.trouble = LONG_WORDS;
+    if (what === 'the cross of an upload') {
+      await it.press('#manage-tab-emotes');
+      await it.page.locator('#emote-file').setInputFiles({ name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE });
+      await it.press('#crop-use:not([disabled])');
+    } else for (const step of FAIL) await it.press(step);
+    const label = it.page.locator('#emote-add-why');
+    await label.waitFor({ timeout: 8000 });
+    const cut = async () => (await label.count()) > 0 && (await drawn(it.page, '#emote-add-why')).cut;
+    await it.until(cut, true, 'the sentence is cut');
+    await it.press('#emote-add-why');
+    await it.until(cut, false, 'the opened sentence');
+    const asked = picks ? it.page.waitForEvent('filechooser') : it.page.locator('#emote-view[data-emote=wave_1]').waitFor();
+    await Promise.all([asked, it.press(target)]);
+    if (picks) await it.until(cut, true, 'the sentence after the tap');
+    else same(await label.count(), 0, 'the words after the tap');
+  });
 
 (async () => {
   let failed = 0;
