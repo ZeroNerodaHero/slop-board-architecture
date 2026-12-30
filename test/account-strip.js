@@ -13,6 +13,9 @@ const ERROR = '#chat-error-tip';
 const LABEL = '[role=tooltip]:not([id$="-error-tip"])';
 const CHAT = '#user-drawer [aria-label^="message "]';
 const FOUND = '#result-chat-pal1';
+const FOUND_CARD = '#friends-peek-pal1';
+const READ = '[data-label-read]';
+const LEAVES_MS = 2000;
 const PICKER = '[data-reaction-picker]';
 const SHEET = '[data-emote-sheet]';
 const EMOTE = '11111111-2222-4333-8444-555555555555';
@@ -242,10 +245,32 @@ async function troubled(start) {
   return page;
 }
 
-async function label(page, button) {
+async function alone(page, words, card, ms) {
+  const others = () =>
+    page.evaluate(
+      ([all, card, words]) => {
+        const up = [...document.querySelectorAll(all)].filter((one) => !card || !one.matches(card));
+        const own = up.find((one) => one.textContent === words);
+        own?.setAttribute('data-label-read', '');
+        return { own: !!own, others: up.filter((one) => one !== own).map((one) => one.textContent) };
+      },
+      [LABEL, card, words]
+    );
+  const end = Date.now() + ms;
+  let now = await others();
+  while ((!now.own || now.others.length) && Date.now() < end) {
+    await wait(50);
+    now = await others();
+  }
+  expect(now.own, `the label "${words}" is gone, up now: ${JSON.stringify(now.others)}`);
+  expect(!now.others.length, `a second label stays up beside "${words}": ${JSON.stringify(now.others)}`);
+}
+
+async function label(page, button, words, card = null) {
   await page.keyboard.press('Tab');
   await page.locator(button).first().focus();
-  await page.locator(LABEL).waitFor();
+  await page.locator(LABEL).filter({ hasText: new RegExp(`^${words}$`) }).first().waitFor();
+  await alone(page, words, card, LEAVES_MS);
 }
 
 async function talk(start, path, width = 390) {
@@ -625,16 +650,17 @@ const CASES = {
   },
   'a label of a drawer shows over it, also under the finger': async (start) => {
     const { page } = await start('/groups/club', true);
-    for (const [sheet, button, finger] of [['#user-drawer', FOUND, FAR_RIGHT], ['#group-drawer', '#room-leave', FAR_LEFT]]) {
+    for (const [sheet, button, finger, words, card] of [['#user-drawer', FOUND, FAR_RIGHT, 'chat', FOUND_CARD], ['#group-drawer', '#room-leave', FAR_LEFT, 'leave', null]]) {
       await page.locator(`${sheet}-open`).tap();
       await page.waitForFunction((sheet) => {
         const at = document.querySelector(sheet).getBoundingClientRect();
         return at.left > -0.5 && at.right < innerWidth + 0.5;
       }, sheet);
       if (button === FOUND) await page.locator('#friends-search').fill('pal1');
-      await label(page, button);
-      const read = await film(page, LABEL, sheet, null, finger);
+      await label(page, button, words, card);
+      const read = await film(page, READ, sheet, null, finger);
       expect(read.every((one) => one.over && one.drawn), `the label is under its own drawer: ${JSON.stringify(read)}`);
+      await alone(page, words, card, 0);
       await page.locator(`[data-drawer]:has(${sheet}) > [aria-hidden]`).evaluate((shade) => shade.click());
       await page.waitForFunction((sheet) => getComputedStyle(document.querySelector(sheet)).visibility === 'hidden', sheet);
     }
@@ -645,9 +671,10 @@ const CASES = {
     await page.locator(CHAT).first().tap();
     await page.locator('#friend-chat').waitFor();
     await wait(SLIDE_MS + 200);
-    await label(page, '#friend-chat-back');
-    const read = await film(page, LABEL, '#user-drawer', null);
+    await label(page, '#friend-chat-back', 'back to chats');
+    const read = await film(page, READ, '#user-drawer', null);
     expect(read.every((one) => one.over && one.drawn), `the label is under its own window: ${JSON.stringify(read)}`);
+    await alone(page, 'back to chats', null, 0);
   },
   ...Object.fromEntries(
     [390, 700].flatMap((width) =>
