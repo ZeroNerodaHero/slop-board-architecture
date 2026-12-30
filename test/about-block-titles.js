@@ -69,8 +69,26 @@ const QUOTES = laid({ quote: { kind: 'quote', md: WORD, sub: WORD } }, [1, 2, 3]
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]);
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
+const TUNE = 21;
+const CONTROLS = {
+  buttons: { kind: 'buttons', items: [LINK, LINK, ''].map((href, i) => ({ file: 0, label: `otter ${i + 1}`, href })) },
+  socials: { kind: 'socials', title: 'moss' },
+  stats: { kind: 'stats', socials: true },
+  song: { kind: 'sound', title: 'moss', file: TUNE },
+  broken: { kind: 'sound', title: 'moss', file: 8 }
+};
+const WARES = Object.entries(PAINTS).flatMap(([name, more], i) => Object.entries(CONTROLS).map(([kind, one], j) => block(`${name}${kind}`, { ...one, ...more, w: 3, h: 5, col: 1 + j * 3, row: 1 + i * 6 })));
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
+const silence = () => {
+  const file = Buffer.alloc(8044, 128);
+  file.write('RIFF');
+  file.write('WAVEfmt ', 8);
+  file.write('data', 36);
+  for (const [value, at] of [[8036, 4], [16, 16], [8000, 24], [8000, 28], [8000, 40]]) file.writeUInt32LE(value, at);
+  for (const [value, at] of [[1, 20], [1, 22], [1, 32], [8, 34]]) file.writeUInt16LE(value, at);
+  return file;
+};
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
@@ -100,6 +118,7 @@ async function open(browser, view, { blocks, edit = false, theme = VIEWS[view].t
     if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [null, null, null] });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (['/api/following', '/api/groups', '/api/dms', '/api/me/watches'].includes(p)) return json([]);
+    if (p === `/api/users/ann/about-file/${TUNE}`) return route.fulfill({ contentType: 'audio/wav', body: silence() }).catch(() => undefined);
     return json(null, req.method() === 'GET' ? 404 : 403);
   });
   const page = await context.newPage();
@@ -323,6 +342,40 @@ const readable = async (page, where, what) => {
   same(wrong.slice(0, 4), [], what);
 };
 
+const waresOf = (page, where) =>
+  page.evaluate((spots) => {
+    const parts = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const light = (color) => parts(color).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0.05);
+    return [...document.querySelectorAll(spots)].flatMap((cell, at) =>
+      [...cell.querySelectorAll('[data-link], ul a, button[aria-label=play], button[aria-label="cannot play this sound"]')]
+        .filter((el) => !el.matches('[data-link]:first-child'))
+        .map((el) => {
+          el.dataset.ware = `${at}`;
+          const { backgroundColor: ground, opacity } = getComputedStyle(el);
+          const inks = [...new Set([...el.querySelectorAll('svg, span'), el].map((one) => getComputedStyle(one).color))];
+          const [a, b] = [light(inks[0]), light(ground)];
+          return { at, ink: inks.join(' and '), ground, opacity, off: Boolean(el.disabled), contrast: Math.max(a, b) / Math.min(a, b) };
+        })
+    );
+  }, where);
+const WARE_NAMES = ['second button', 'button without a link', 'social link', 'social link in stats', 'play', 'broken play'];
+const unread = (wares) =>
+  wares.flatMap(({ at, ink, ground, opacity, contrast }, i) => {
+    const plain = wares[i % WARE_NAMES.length];
+    return contrast < 4.5 || [ink, ground, opacity].join() !== [plain.ink, plain.ground, plain.opacity].join() ? [`${WARE_NAMES[i % WARE_NAMES.length]} of block ${at + 1}: ${ink} on ${ground} at ${opacity} is ${contrast.toFixed(1)}, ${plain.ink} on a plain block`] : [];
+  });
+const settled = async (page, where, what) => {
+  let wrong = [];
+  for (let tries = 0; tries < 20; tries += 1) {
+    const wares = await waresOf(page, where);
+    same(wares.length, WARE_NAMES.length * Object.keys(PAINTS).length, `${what}: controls`);
+    wrong = unread(wares);
+    if (!wrong.length) return wares;
+    await wait(100);
+  }
+  same(wrong.slice(0, 6), [], what);
+};
+
 const cutOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) => {
@@ -408,6 +461,52 @@ const CASES = {
     how: { blocks: PAINTED, edit: true, theme: 'light' },
     async run({ page }) {
       await readable(page, GRID, 'grid');
+    }
+  },
+  'page: the controls of a painted block read in the light theme': {
+    views: ['tablet', 'computer'],
+    how: { blocks: WARES, theme: 'light' },
+    async run({ page, view }) {
+      const off = page.locator('button[aria-label="cannot play this sound"]:disabled');
+      await off.nth(Object.keys(PAINTS).length - 1).waitFor();
+      await settled(page, PAGE, 'as it opens');
+      await page.evaluate(() => document.addEventListener('dragstart', (e) => e.preventDefault()));
+      const all = page.locator('[data-ware]');
+      const count = WARE_NAMES.length;
+      const looks = {};
+      for (let i = 0; i < (await all.count()); i += 1) {
+        const one = all.nth(i);
+        const name = WARE_NAMES[i % count];
+        const states = {
+          ...(name === 'button without a link' || name === 'broken play' ? {} : { focus: () => one.focus() }),
+          ...(view.touch ? {} : { hover: () => one.hover({ force: true }), press: () => page.mouse.down() })
+        };
+        for (const [state, go] of Object.entries(states)) {
+          await go();
+          const look = async () => {
+            const { ink, ground, contrast } = (await waresOf(page, PAGE))[i];
+            return { ink, ground, reads: contrast >= 4.5 };
+          };
+          const key = `${name} ${state}`;
+          if (i < count) {
+            await wait(200);
+            looks[key] = await look();
+          }
+          for (let tries = 0; tries < 20 && JSON.stringify(await look()) !== JSON.stringify(looks[key]); tries += 1) await wait(50);
+          same(await look(), { ...looks[key], reads: true }, `${key}, block ${Math.floor(i / count) + 1}`);
+        }
+        if (!view.touch) {
+          await page.mouse.move(view.width * 0.7, 6);
+          await page.mouse.up();
+        }
+      }
+    }
+  },
+  'grid: the controls of a painted block read in the light theme': {
+    views: ['tablet', 'computer'],
+    how: { blocks: WARES, edit: true, theme: 'light' },
+    async run({ page }) {
+      await settled(page, GRID, 'grid');
     }
   },
   'page: the days of a schedule stand apart, and a tap picks each': {
