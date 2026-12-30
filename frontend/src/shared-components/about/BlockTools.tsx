@@ -160,7 +160,7 @@ function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: s
     dropped.current = drop;
     document.execCommand('insertText', false, drop.words);
     if (!drop.faulty && from && !copies(e.nativeEvent, from)) {
-      takeFrom(from);
+      takeFrom(from, el);
       el.focus({ preventScroll: true });
     }
     el.setSelectionRange(at, at + drop.words.length);

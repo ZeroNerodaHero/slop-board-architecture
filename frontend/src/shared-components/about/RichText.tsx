@@ -1212,7 +1212,7 @@ export function RichText({
           el.focus({ preventScroll: true });
           if (!putDrop(el, at, words) || copy) return;
           const caret = spotIn(el)?.cloneRange();
-          takeFrom(taken);
+          takeFrom(taken, el);
           el.focus({ preventScroll: true });
           if (caret) window.getSelection()?.setBaseAndExtent(caret.startContainer, caret.startOffset, caret.endContainer, caret.endOffset);
         }}

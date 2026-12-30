@@ -1277,7 +1277,7 @@ const undone = (from, to, word, more = '', before = SITE) => [[from, to].include
     return { x: left + 1, y: top + height / 2 };
   }, [FIELDS[from], word]);
   const { x, y, width, height } = await page.locator(LINK).boundingBox();
-  await mouseDrag(at, start, to === 'href' ? { x: x + width - 12, y: y + height / 2 } : await pointAt(at, to, 6));
+  await mouseDrag(at, start, to === 'href' ? { x: x + width - 12, y: y + height / 2 } : to === 'md' ? await boxSpot(at, 'lark', 2) : await pointAt(at, to, 6));
   const moved = await seen();
   const [old, now] = [was, moved].map((all) => JSON.parse(all));
   const shown = (all, key) => all[keys.indexOf(key)];
@@ -1292,9 +1292,11 @@ const undone = (from, to, word, more = '', before = SITE) => [[from, to].include
   await until(async () => (await saved()) === moved, 'the drag is saved');
   if (more.includes('text')) await page.locator(FIELDS[from]).focus();
   await page.keyboard.press(`${mod}+z`);
+  let back = '';
+  await until(async () => (back = await seen()) === was, 'the undo').catch(() => expect(false, `the undo shows ${back}`));
   await wait(300);
-  const back = await seen();
-  expect(back === was, `the undo shows ${back}`);
+  back = await seen();
+  expect(back === was, `the undo ends with ${back}`);
   await until(async () => (await saved()) === back, `the undo is saved as shown, ${back}`);
   if (more.includes('redo')) {
     await page.keyboard.press(`${mod}+Shift+z`);
@@ -1395,6 +1397,7 @@ const draggedIn = {
   'a word dragged from the title into the link, undone, redone and undone, is saved as shown': undone('title', 'href', 'wolves', 'redo', `${SITE}moss`),
   'a word dragged from the link into the title and undone is saved as shown': undone('href', 'title', 'fox', '', `${SITE}fox`),
   'a word dragged from the link into the tagline, undone, redone and undone, is saved as shown': undone('href', 'sub', 'fox', 'redo', `${SITE}fox`),
+  'a word dragged from the link into the text, undone, redone and undone, is saved as shown': undone('href', 'md', 'fox', 'redo', `${SITE}fox`),
   ...Object.fromEntries(
     [['title', 'tagline'], ['sub', 'title']].flatMap(([from, to]) =>
       [5, 6].map((free) => [`a word of 5 letters dragged from the ${from === 'sub' ? 'tagline' : from} into a ${to} with ${free} places free is in one place only`, justFits(from, free)])
