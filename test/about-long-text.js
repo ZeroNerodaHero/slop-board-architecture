@@ -7,6 +7,8 @@ const PASTE_MOST = 3000;
 const LONG = 500;
 const FRESH = 100;
 const LONG_MS = 8000;
+const PICKED = 700;
+const PICKED_MOST = 100;
 const BOX = '#about-block-modal [contenteditable="true"]';
 const BOARD = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 0, posts: 0, images: 0, archived: 0, category: 'main' };
 const HOME = {
@@ -58,7 +60,7 @@ const enter = async ({ context, tab, press }) => {
   expect(took <= MOST, `enter in the middle of ${LINES} lines took ${took} layouts, more than ${MOST}`);
 };
 
-const rowsIn = (box) => box.evaluate((el) => el.innerText.split('\n').filter((line) => line.trim()));
+const rowsIn = (box) => box.evaluate((el) => el.innerText.replaceAll('\u00a0', ' ').split('\n').filter((line) => line.trim()));
 const viewIn = (box) =>
   box.evaluate((el) => {
     let at = el;
@@ -243,6 +245,149 @@ const sameBothWays = async ({ api, tab, press, edit, reload }) => {
   }
 };
 
+const boxOf = (box) =>
+  box.evaluate((el) => {
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+    const spotOf = (node, ...path) => (node === el ? path.join('.') : spotOf(node.parentNode, [...node.parentNode.childNodes].indexOf(node), ...path));
+    return { html: el.innerHTML.replace(/ style="font-size: [^"]*"/g, ''), ends: `${spotOf(anchorNode, anchorOffset)} to ${spotOf(focusNode, focusOffset)}` };
+  });
+const sameBox = (now, was, what) => {
+  expect(now.html === was.html, `${what}: the text has ${now.html.length} signs, not the same ${was.html.length}`);
+  expect(now.ends === was.ends, `${what}: the caret or pick is at ${now.ends}, not at ${was.ends}`);
+};
+const pressAndRest = async (tab, key) => {
+  await tab.keyboard.press(key);
+  await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+};
+const UNDO = 'ControlOrMeta+z';
+const REDO = 'ControlOrMeta+Shift+z';
+
+const openLong = async ({ api, tab, press, edit, reload }, md) => {
+  api.draft.blocks[0].md = md;
+  await reload();
+  await edit();
+  const box = await openBox({ tab, press });
+  await wait(700);
+  return box;
+};
+
+const keyOver = (textOf) => async (at) => {
+  const { api, context, tab } = at;
+  const rows = named('old row', PICKED);
+  const box = await openLong(at, textOf(rows));
+  const layouts = await countLayouts({ context, tab });
+  const few = async (key, what) => {
+    const start = await layouts();
+    await pressAndRest(tab, key);
+    const took = (await layouts()) - start;
+    expect(took <= PICKED_MOST, `${what} over ${PICKED} lines took ${took} layouts, more than ${PICKED_MOST}`);
+    return boxOf(box);
+  };
+  for (const [from, to] of [[1, 11], [4, 7]])
+    for (const key of ['x', 'Backspace', 'Enter']) {
+      await pickIn(box, [rows[0], from], [rows.at(-1), to]);
+      await wait(100);
+      const was = await boxOf(box);
+      const now = await few(key, key);
+      const left = (await rowsIn(box)).join('|');
+      const want = [rows[0].slice(0, from), rows.at(-1).slice(to)].join({ x: 'x', Backspace: '', Enter: '|' }[key]);
+      expect(left.replace(/\|$/, '') === want.replace(/\|$/, ''), `${key} left ${JSON.stringify(left.slice(0, 200))}, not ${JSON.stringify(want)}`);
+      await pressAndRest(tab, UNDO);
+      sameBox(await boxOf(box), was, `one undo of ${key}`);
+      sameBox(await few(REDO, `the redo of ${key}`), now, `one redo of ${key}`);
+      await pressAndRest(tab, UNDO);
+      sameBox(await boxOf(box), was, `an undo of ${key} again`);
+    }
+  await pickIn(box, [rows[0], 4], [rows.at(-1), 7]);
+  await tab.keyboard.type('!');
+  await until(() => /!/.test(api.draft.blocks[0].md) && !api.draft.blocks[0].md.includes(rows[1]), 'the letter over the picked lines is saved');
+};
+
+const stepsAround = async (at) => {
+  const { tab } = at;
+  const rows = named('old row', PICKED);
+  const box = await openLong(at, rows.join('\n'));
+  const over = async (from, to, change) => {
+    await pickIn(box, from, to);
+    await wait(50);
+    await change();
+    await pressAndRest(tab, 'Shift');
+  };
+  const key = (name) => () => tab.keyboard.press(name);
+  const walk = async (what, ...changes) => {
+    const states = [await boxOf(box)];
+    for (const change of changes) {
+      await change();
+      states.push(await boxOf(box));
+    }
+    for (const round of ['', ' again']) {
+      for (let i = changes.length - 1; i >= 0; i -= 1) {
+        await pressAndRest(tab, UNDO);
+        const now = await boxOf(box);
+        expect(now.html === states[i].html, `${what}: undo ${changes.length - i}${round} gives ${now.html.length} signs, not the same ${states[i].html.length}`);
+      }
+      for (let i = 1; i <= changes.length; i += 1) {
+        await pressAndRest(tab, REDO);
+        sameBox(await boxOf(box), states[i], `${what}: redo ${i}${round}`);
+      }
+    }
+    for (const _ of changes) await pressAndRest(tab, UNDO);
+    expect((await boxOf(box)).html === states[0].html, `${what}: the text is not the same after all`);
+  };
+  const [start, end] = [[rows[0], 4], [rows.at(-1), 7]];
+  await walk('a letter, then lines', () => over([rows[300], 4], [rows[300], 7], key('q')), () => over(start, end, key('x')));
+  await walk('enter, then lines', () => over([rows[300], 4], [rows[300], 7], key('Enter')), () => over(start, end, key('Backspace')));
+  await walk('bold, then lines', () => over([rows[200], 0], [rows[400], 11], key('ControlOrMeta+b')), () => over(start, end, key('x')));
+  await walk('lines, then the lines around', () => over([rows[200], 4], [rows[400], 7], key('Shift+Enter')), () => over(start, end, key('x')));
+  await over(start, end, key('Backspace'));
+  await pressAndRest(tab, UNDO);
+  await walk('lines pasted after an undone key', () => over([rows[1], 4], [rows[650], 7], () => pasteInto(box, ['one', 'two', 'three'])));
+};
+
+const composedOver = async (at) => {
+  const { context, tab } = at;
+  const rows = named('old row', PICKED);
+  const box = await openLong(at, rows.join('\n'));
+  const chrome = await context.newCDPSession(tab);
+  const layouts = await countLayouts({ context, tab });
+  await pickIn(box, [rows[0], 4], [rows.at(-1), 7]);
+  await wait(100);
+  const was = await boxOf(box);
+  const start = await layouts();
+  for (const text of ['k', 'ka', 'か']) await chrome.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await chrome.send('Input.insertText', { text: '蚊' });
+  await pressAndRest(tab, 'Shift');
+  const took = (await layouts()) - start;
+  expect(took <= PICKED_MOST, `a composed letter over ${PICKED} lines took ${took} layouts, more than ${PICKED_MOST}`);
+  const left = (await rowsIn(box)).join('|');
+  expect(left === `old 蚊 ${rows.at(-1).slice(8)}`, `the composed letter left ${JSON.stringify(left.slice(0, 200))}`);
+  const now = await boxOf(box);
+  await pressAndRest(tab, UNDO);
+  sameBox(await boxOf(box), was, 'one undo of a composed letter');
+  await pressAndRest(tab, REDO);
+  sameBox(await boxOf(box), now, 'one redo of a composed letter');
+};
+
+const cutOver = async (at) => {
+  const { tab } = at;
+  if (process.platform !== 'linux') return console.log('NOTE cut and paste keys are pressed on linux only, elsewhere they use the clipboard of the person');
+  const rows = named('old row', PICKED);
+  const box = await openLong(at, rows.join('\n'));
+  await pickIn(box, [rows[0], 4], [rows.at(-1), 7]);
+  await wait(100);
+  const was = await boxOf(box);
+  await pressAndRest(tab, 'ControlOrMeta+x');
+  expect((await rowsIn(box)).join('|') === `old ${rows.at(-1).slice(7)}`, 'the cut lines are still there');
+  await box.evaluate((el) => el.addEventListener('paste', (e) => (window.brought = ['text/plain', 'text/html'].map((type) => e.clipboardData.getData(type))), { capture: true, once: true }));
+  await pressAndRest(tab, UNDO);
+  sameBox(await boxOf(box), was, 'one undo of a cut');
+  await pressAndRest(tab, REDO);
+  await pressAndRest(tab, 'ControlOrMeta+v');
+  const [words, html] = await tab.evaluate(() => window.brought);
+  expect(words === [rows[0].slice(4), ...rows.slice(1, -1), rows.at(-1).slice(0, 7)].join('\n'), `the clipboard holds ${JSON.stringify(words.slice(0, 200))}`);
+  expect(html.includes(rows[350]) && !html.includes('display: contents'), 'the clipboard holds a box around the lines');
+};
+
 const watchFirstPass = () => {
   const { observe } = ResizeObserver.prototype;
   ResizeObserver.prototype.observe = function (el, ...rest) {
@@ -274,6 +419,13 @@ runAll({
   'the same over a picked word in large lines': pasteBetween('{lg|', '}', 'row'),
   'computer only: a hundred lines over one word of a long list go in without a stop': pasteInTime,
   'computer only: lines over a pick are the same written in parts and in one go': sameBothWays,
+  'a key over many picked lines lays the page out a few times, and is one step': keyOver((rows) => rows.join('\n')),
+  'a key over many picked lines, some bold, does too': keyOver((rows) => rows.map((row, i) => (i % 3 ? row : `**${row}**`)).join('\n')),
+  'a key over many picked lines of a list does too': keyOver((rows) => rows.map((row) => `- ${row}`).join('\n')),
+  'a key over many picked lines with empty ones in between does too': keyOver((rows) => rows.join('\n\n')),
+  'computer only: steps around a key over many lines go back and forth one by one': stepsAround,
+  'computer only: a composed letter over many picked lines is one step': composedOver,
+  'computer only: many picked lines are cut as they are': cutOver,
   ...Object.fromEntries([80, 90, 100, 110, 125].map((size) => [`phone only: the editor opens with square cells at text size ${size}`, opensSquare(size)])),
   'phone only: enter in the middle of a long text lays the page out a few times': async (at) => {
     fill(at);

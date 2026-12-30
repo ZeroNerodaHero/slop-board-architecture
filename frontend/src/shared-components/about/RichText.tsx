@@ -14,6 +14,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { heldViews, writeRows } from './long-paste.ts';
+import { boxAgain, boxPicked, forgetPicked, forgetUndone, redone, redoStep, unboxPicked } from './long-pick.ts';
 import { moveWords, ownMove } from './moved-words.ts';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
@@ -389,7 +390,9 @@ function writeOver(
   const to = spotOf(root, at.endContainer, at.endOffset);
   for (const br of spare) br.hidden = true;
   window.getSelection()?.setBaseAndExtent(over.startContainer, over.startOffset, over.endContainer, over.endOffset);
+  if (inChromium()) boxPicked(root);
   document.execCommand(command, false, html);
+  unboxPicked(root);
   for (const br of spare) br.hidden = false;
   const now = spotIn(root);
   const joined = now && lineAt(root, now.startContainer);
@@ -858,7 +861,8 @@ export function RichText({
       half.current = null;
       if (el.innerHTML !== html) break;
       pastes.takeRest(el, back);
-      document.execCommand(back ? 'undo' : 'redo');
+      if (back) document.execCommand('undo');
+      else redoStep(el);
     }
     views.show(undone);
     emit(false, false, 'step');
@@ -949,6 +953,7 @@ export function RichText({
     firm.current.clear();
     steps.current?.forget();
     pastes.forget();
+    forgetPicked(el);
     hasRoom();
     ended.current.clear();
     el.innerHTML = editable ? openedHtml(html) || FIRST_LINE : html;
@@ -1055,8 +1060,28 @@ export function RichText({
       const typed = breaks || e.inputType === 'insertText';
       if (typed || leavesOut(data, cut)) tellFull(typed && !cut ? 'typed' : 'words', !typed);
     };
+    const box = (e: InputEvent) => {
+      if (!e.defaultPrevented && inChromium() && (TYPED.test(e.inputType) || DELETES.test(e.inputType))) boxPicked(el);
+    };
+    const again = (e: InputEvent) => {
+      if (e.inputType === 'historyRedo') boxAgain(el);
+    };
+    const unbox = (e: Event) => {
+      const type = e instanceof InputEvent ? e.inputType : '';
+      if (type === 'historyRedo') return redone(el);
+      unboxPicked(el);
+      if (type !== 'historyUndo') forgetUndone(el);
+    };
     el.addEventListener('beforeinput', cap);
-    return () => el.removeEventListener('beforeinput', cap);
+    el.addEventListener('beforeinput', box);
+    document.addEventListener('beforeinput', again);
+    document.addEventListener('input', unbox, { capture: true });
+    return () => {
+      el.removeEventListener('beforeinput', cap);
+      el.removeEventListener('beforeinput', box);
+      document.removeEventListener('beforeinput', again);
+      document.removeEventListener('input', unbox, { capture: true });
+    };
   });
 
   useUndoElsewhere(ref, editable, (el) => {
