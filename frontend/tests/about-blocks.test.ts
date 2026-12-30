@@ -216,6 +216,44 @@ test('a start of a block link that is typed wrong never becomes the site name', 
   assert.equal(linkFault(`https://${'|'.repeat(200_000)}a/`), 'site');
 });
 
+test('a pair of quotes or brackets around a whole good block link is left out of the saved link', () => {
+  const site = 'https://shop.example/';
+  const pairs = ['""', "''", '``', '()', '[]', '{}', '<>', '\u201c\u201d', '\u2018\u2019', '\u201e\u201c', '\u201e\u201d', '\u201a\u2018', '\u201a\u2019', '\u201d\u201d', '\u2019\u2019', '\u00ab\u00bb', '\u00bb\u00ab', '\u2039\u203a', '\u203a\u2039', '\u300c\u300d', '\u300e\u300f', '\u3010\u3011', '\u300a\u300b', '\u3008\u3009', '\uff08\uff09', '\uff3b\uff3d', '\uff1c\uff1e', '\uff02\uff02'];
+  for (const [open, close] of pairs) {
+    for (const whole of ['https://shop.example', site, 'shop.example', ' https://shop.example ', '\u200bhttps://shop.example']) {
+      for (const raw of [`${open}${whole}${close}`, ` \u200b${open}${whole}${close}\u200b `]) assert.deepEqual(typedLink(raw), [null, site, site], raw);
+    }
+    assert.deepEqual(typedLink(`${open}https://shop.example`), ['begin', null, ''], open);
+    assert.deepEqual(typedLink(`${open}https//shop.example${close}`), ['begin', null, ''], open);
+  }
+  const kept = {
+    '(https://moss.example/wiki/Fern_(plant))': 'https://moss.example/wiki/Fern_(plant)',
+    'https://moss.example/wiki/Fern_(plant)': 'https://moss.example/wiki/Fern_(plant)',
+    'https://moss.example/wiki/(plant)': 'https://moss.example/wiki/(plant)',
+    '(shop.example)/wiki_(plant)': 'https://(shop.example)/wiki_(plant)',
+    'https://shop.example/"a"': 'https://shop.example/%22a%22',
+    'https://shop.example/a)': 'https://shop.example/a)',
+    '[::1]': 'https://[::1]/',
+    '[::1]:80': 'https://[::1]:80/',
+    '(https://[::1]/)': 'https://[::1]/',
+    '[shop.example:8080]': 'https://shop.example:8080/',
+    '("https://shop.example")': site,
+    '(((https://shop.example)))': site
+  };
+  for (const [raw, href] of Object.entries(kept)) assert.deepEqual(typedLink(raw), [null, href, href], raw);
+  const marked = {
+    begin: ['(https://moss.example/wiki/Fern_(plant)', '(https://shop.example]', '"https://shop.example/"a"', '"https://shop.example",', 'url="https://shop.example"', '<https://shop.example|shop>', '"https://ann@shop.example"', '"ftp://shop.example"', '"https://"', '((((https://shop.example))))'],
+    start: ['(mailto:ann@shop.example)'],
+    port: ['"javascript:alert(1)"', '(data:text/html,hi)'],
+    space: ['"my shop.example"', '( )', '(see https://shop.example)'],
+    long: [`"${longLink(LINK_MAX + 1)}"`, '('.repeat(100_000) + 'a' + ')'.repeat(100_000)]
+  };
+  for (const [fault, all] of Object.entries(marked)) for (const raw of all) assert.deepEqual(typedLink(raw), [fault, null, ''], raw.slice(0, 60));
+  const longest = longLink(LINK_MAX);
+  assert.deepEqual(typedLink(`"${longest}"`), [null, longest, longest]);
+  for (const raw of ['"shop.example"', '(shop.example/a)', '\u201cshop.example\u201d']) for (let n = 1; n <= raw.length; n += 1) assert.equal(linkFault(raw.slice(0, n)), null, raw.slice(0, n));
+});
+
 test('no letter on the way of a right block link is marked, but for the empty site name', () => {
   for (const whole of ['https://shop.example/a', 'http://shop.example', 'shop.example:8080/page', 'https.example/a', 'https-shop.example/a', 'https://https.example/a', 'https://http-shop.example/a', 'www.shop.example/a//b']) {
     for (let n = 1; n <= whole.length; n += 1) {

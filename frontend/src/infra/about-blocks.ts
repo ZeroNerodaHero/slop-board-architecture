@@ -2,7 +2,7 @@ import { longestTitleWord } from './about-letters.ts';
 import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
 import { brokenName } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
-import { started, startFault, type StartFault } from './link-start.ts';
+import { insidePair, started, type Started, startFault, type StartFault } from './link-start.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import { siteFault, type SiteFault } from './site-fault.ts';
 import type { Socials } from './socials.ts';
@@ -785,17 +785,32 @@ function addressFault(address: string): LinkFault | null {
   return fault ?? (brokenName(new URL(address).hostname) ? 'site' : null);
 }
 
-export function linkFault(raw: string): LinkFault | null {
-  const link = started(raw);
+const PAIRS_MOST = 3;
+
+function startedFault(link: Started): LinkFault | null {
   const fault = link.address ? addressFault(link.address) : null;
   if (fault === null || fault === 'site') return startFault(link) ?? fault;
   return fault === 'user' && !link.own ? 'start' : fault;
 }
 
+function read(raw: string): Started {
+  let inner = insidePair(raw);
+  for (let pairs = 0; inner !== null && pairs < PAIRS_MOST; pairs += 1) {
+    const link = started(inner);
+    if (link.address && startedFault(link) === null) return link;
+    inner = insidePair(inner);
+  }
+  return started(raw);
+}
+
+export function linkFault(raw: string): LinkFault | null {
+  return startedFault(read(raw));
+}
+
 export function cleanLink(raw: string): string | null {
-  const { address } = started(raw);
-  if (!address) return '';
-  return linkFault(raw) ? null : httpUrl(address);
+  const link = read(raw);
+  if (!link.address) return '';
+  return startedFault(link) ? null : httpUrl(link.address);
 }
 
 export function heldLink(next: string, held?: string): string | undefined {

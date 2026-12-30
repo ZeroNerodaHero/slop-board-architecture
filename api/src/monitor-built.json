@@ -3378,7 +3378,7 @@
         "You can color the fill, text and border, align the text, and pick from four fonts.",
         "Padding goes from 0 to 48.",
         "A whole block can also be a link, and the address must start with http or https. It can have 500 characters. A longer one is marked and not saved, and stays in the field so you can shorten it.",
-        "An address with a broken site name is marked too, and the rest of the page is still saved. So is a start like https that is there twice or misses its colon. The mark says what to change, on a phone above the field. Signs nobody can see in the start are left out."
+        "An address with a broken site name is marked too, and the rest of the page is still saved. So is a start like https that is there twice or misses its colon. The mark says what to change, on a phone above the field. Signs nobody can see in the start are left out, and so are quotes or brackets around the whole address."
       ],
       "also": [
         "block settings",

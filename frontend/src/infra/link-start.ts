@@ -1,5 +1,10 @@
 import { LINK_MAX } from './markdown.ts';
 
+const PAIRS: ReadonlySet<string> = new Set([
+  '""', "''", '``', '()', '[]', '{}', '<>', '\u201c\u201d', '\u2018\u2019', '\u201e\u201c', '\u201e\u201d', '\u201a\u2018', '\u201a\u2019', '\u201d\u201d', '\u2019\u2019', '\u00ab\u00bb', '\u00bb\u00ab', '\u2039\u203a', '\u203a\u2039', '\u300c\u300d', '\u300e\u300f', '\u3010\u3011', '\u300a\u300b', '\u3008\u3009', '\uff08\uff09', '\uff3b\uff3d', '\uff1c\uff1e', '\uff02\uff02'
+]);
+const PAIR_ROOM = 20;
+const UNSEEN_AROUND = /^[\s\p{Cc}\p{DI}]+|[\s\p{Cc}\p{DI}]+$/gu;
 const UNSEEN = /[\p{Cc}\p{DI}]/gu;
 const START = /^[\s\p{Cc}\p{DI}]*[a-zA-Z][a-zA-Z0-9+.\p{Cc}\p{DI}-]*:(?:[\p{Cc}\p{DI}]*[\\/])*/u;
 const SITE_AND_PORT = /\.(?!https?:)[^.:]*:[\\/]?$/i;
@@ -14,6 +19,22 @@ const ONLY_SIGNS = /^[^\p{L}\p{N}\p{So}[]+$/u;
 
 export type StartFault = 'begin' | 'twice';
 export type Started = { address: string; own: boolean };
+
+export function insidePair(raw: string): string | null {
+  if (raw.length > LINK_MAX + PAIR_ROOM) return null;
+  const whole = raw.replace(UNSEEN_AROUND, '');
+  const open = whole.slice(0, 1);
+  const close = whole.slice(-1);
+  if (!PAIRS.has(open + close) || whole.length < 3) return null;
+  const inner = whole.slice(1, -1);
+  let depth = 0;
+  for (const sign of inner) {
+    if (sign === close) depth -= 1;
+    else if (sign === open) depth += 1;
+    if (depth < 0) return null;
+  }
+  return depth === 0 ? inner : null;
+}
 
 export function started(raw: string): Started {
   const typed = raw.trim();

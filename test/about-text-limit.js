@@ -1625,6 +1625,22 @@ const tests = {
     await publish(at);
     sameJson(await publicLinks(at), [seen], 'the links of the published page');
   }],
+  'link: a pair of quotes or brackets around the whole address is left out of the saved and the published link': ['odd', async (at) => {
+    const wiki = 'https://shop.example/moss_(plant)';
+    await edit(at, FIRST);
+    for (const enter of [typeLink, pasteLink]) {
+      for (const [text, saved] of [['"https://shop.example"', 'https://shop.example/'], ['\u201chttps://shop.example\u201d', 'https://shop.example/'], [`(${wiki})`, wiki]]) {
+        await enterLink(at, '');
+        await enter(at, text);
+        await link(at, text, '', saved);
+      }
+    }
+    await publish(at);
+    sameJson(await publicLinks(at), [wiki], 'the links of the published page');
+    await at.page.locator('#about-edit').click();
+    await edit(at, FIRST);
+    await link(at, wiki, '', wiki);
+  }],
   'link: a start that is typed wrong is marked, and neither saved nor published': ['odd', async (at) => {
     await edit(at, FIRST);
     for (const enter of [typeLink, pasteLink]) {
