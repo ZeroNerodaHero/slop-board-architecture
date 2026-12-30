@@ -118,9 +118,9 @@ function fmtClock(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function PlayGlyph({ size, playing = false }: { size: number; playing?: boolean }) {
+function PlayGlyph({ size, playing = false, className }: { size: number; playing?: boolean; className?: string }) {
   return (
-    <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} fill="currentColor">
+    <svg aria-hidden viewBox="0 0 24 24" width={size} height={size} fill="currentColor" className={className}>
       {playing ? (
         <>
           <rect x="6" y="5" width="4" height="14" />
@@ -402,7 +402,7 @@ function Player({ src, className, fit, still = false }: { src: string; className
   if (still)
     return (
       <div className={cn('flex w-full items-center justify-center overflow-hidden rounded-card border border-primaryStroke bg-black text-white', className)}>
-        <PlayGlyph size={40} />
+        <PlayGlyph size={40} className="[&&&]:text-white" />
       </div>
     );
   return (
@@ -427,7 +427,7 @@ function Player({ src, className, fit, still = false }: { src: string; className
           }}
           className="absolute inset-0 flex items-center justify-center text-white"
         >
-          <PlayGlyph size={40} />
+          <PlayGlyph size={40} className="[&&&]:text-white" />
           {length > 0 && <span className="absolute bottom-2 right-2 rounded-control bg-black/70 px-1.5 text-xs tabular-nums">{fmtClock(length)}</span>}
         </button>
       )}
