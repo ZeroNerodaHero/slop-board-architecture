@@ -1,27 +1,26 @@
-import { RiCloseLine, RiDownloadLine, RiPauseFill, RiPlayFill, RiVolumeMuteFill, RiVolumeUpFill } from '@remixicon/react';
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { RiCloseLine, RiDownloadLine } from '@remixicon/react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
-import { clockOf } from '@/infra/chat-audio';
-import { type MediaGone, pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
+import { pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
 import { isBlobUrl, sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
 import { type MediaItem, mediaKey } from '@/infra/media-gallery';
-import { listenSteps } from '@/infra/media-steps';
+import { type MediaGlide, mediaGlide, motionAt, placesOf, restAt } from '@/infra/media-glide';
+import { listenSteps, type Step } from '@/infra/media-steps';
+import { type StripSpot, stripSpot } from '@/infra/media-strip';
 import { downloadMedia } from '@/infra/media-save';
 import { thumbSrc } from '@/infra/thumb';
 import { wasLoaded } from '@/infra/media-cache';
-import { Button } from '@/shared-components/Button';
 import { clock } from '@/shared-components/ChatLine';
-import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
+import { MediaSlide, type Status } from '@/shared-components/MediaSlide';
 import { MediaStrip, STRIP_ROOM, type TileSrc } from '@/shared-components/MediaStrip';
 import { Face } from '@/shared-components/Face';
 import { useLineInUse } from '@/shared-components/line-in-use';
 import { MenuButton } from '@/shared-components/MenuButton';
 import { SHEET_CLOSE, useSheetBack } from '@/shared-components/MobileSheet';
-import { Slider } from '@/shared-components/Slider';
 import { Tooltip } from '@/shared-components/Tooltip';
-import { CHIP, CHIP_BUTTON, ControlTip, IconButton } from '@/shared-components/VideoControls';
-import { useLeftVideo } from '@/shared-components/useLeftVideo';
+import { CHIP, CHIP_BUTTON, ControlTip } from '@/shared-components/VideoControls';
 import { cn } from '@/utils/cn';
 
 interface MediaViewProps {
@@ -35,15 +34,12 @@ interface MediaViewProps {
   onClose: () => void;
 }
 
-type Status = 'ok' | 'sensitive' | MediaGone;
-
-const EDGE = 3;
-const SPAN = 100 - 2 * EDGE;
-const HIGH = `${SPAN}cqh`;
-const HIGH_OVER_STRIP = `(${100 - EDGE}cqh - var(--strip))`;
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const TOP_BUTTON = cn(CHIP_BUTTON, 'h-10 w-10 justify-center', PRESS);
 const OPEN_FIRST_MS = 1000;
+
+const canTouch = () => typeof window !== 'undefined' && (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
+const stands = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
@@ -70,14 +66,12 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
   const many = (items.length > 1 || more) && !!onStep;
   const [roomy, setRoomy] = useState(many);
   if (many && !roomy) setRoomy(true);
-  const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const count = `${at + 1} / ${items.length}${more ? '+' : ''}`;
   const item = items[at];
   const key = item === undefined ? undefined : mediaKey(item);
-  const ratio = key === undefined ? undefined : ratios[key];
-  const state = key === undefined ? undefined : status[key];
+  const stateOf = (i: MediaItem) => status[mediaKey(i)] ?? (isSealedSensitive(i) && !shown.has(shownKey(i)) ? 'sensitive' : undefined);
+  const state = item && stateOf(item);
   const word = item?.kind === 'video' ? 'video' : 'picture';
-  const isShown = item !== undefined && shown.has(shownKey(item));
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -142,15 +136,79 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
     setTurn(by);
     onStep?.(by);
   };
-  const latestStep = useRef(step);
+
+  const [touch, setTouch] = useState(canTouch);
+  const [spotWas, setSpotWas] = useState<StripSpot>(() => ({ at, key, place: 0, by: 0 }));
+  const spot = stripSpot(spotWas, at, key, items.length, loop, turn);
+  if (spot !== spotWas) setSpotWas(spot);
+  const [motionWas, setMotion] = useState(() => restAt(0));
+  const motion = motionAt(motionWas, spot.place);
+  if (motion !== motionWas) setMotion(motion);
+
+  const besideOf = (by: number) => {
+    const to = at + by;
+    return at < 0 ? undefined : items[loop && many ? ((to % items.length) + items.length) % items.length : to];
+  };
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const glide = useRef<MediaGlide | null>(null);
+  const paused = useRef<HTMLVideoElement | null>(null);
+  const goOn = () => {
+    const video = paused.current;
+    if (!video?.isConnected || !video.closest('[data-media-slide="open"]')) return;
+    paused.current = null;
+    void video.play().catch(() => undefined);
+  };
+  const latest = useRef({ step, besideOf, place: spot.place });
   useLayoutEffect(() => {
-    latestStep.current = step;
+    latest.current = { step, besideOf, place: spot.place };
   });
   useEffect(() => {
-    if (many && dialogRef.current) return listenSteps(dialogRef.current, (by) => latestStep.current(by));
+    const track = trackRef.current;
+    if (!many || !dialogRef.current || !track) return;
+    const stepOn = (by: number) => latest.current.step(by);
+    const hand = mediaGlide(track, {
+      has: (by) => latest.current.besideOf(by) !== undefined,
+      still: stands,
+      touched: () => flushSync(() => setTouch(true)),
+      away: () => {
+        const video = track.querySelector('video');
+        if (!video || video.paused) return;
+        paused.current = video;
+        video.pause();
+      },
+      ask: stepOn,
+      go: (by: Step, lean, glides) => {
+        flushSync(() => {
+          if (glides) setMotion((was) => ({ ...was, goal: was.place + by, moving: true, lean }));
+          stepOn(by);
+        });
+        goOn();
+      },
+      back: goOn,
+      lean: (lean) => setMotion((was) => ({ ...was, lean })),
+      land: () => {
+        flushSync(() => setMotion((was) => (was.moving || was.origin !== was.place ? restAt(was.place) : was)));
+        goOn();
+        paused.current = null;
+      }
+    });
+    hand.placed(latest.current.place);
+    glide.current = hand;
+    const unlisten = listenSteps(dialogRef.current, stepOn, hand);
+    return () => {
+      unlisten();
+      hand.end();
+      glide.current = null;
+    };
   }, [many]);
+  useLayoutEffect(() => glide.current?.placed(spot.place), [spot.place]);
 
-  const beyond = many && settled ? [-1, 1].flatMap((by) => items[loop ? (at + by + items.length) % items.length : at + by] ?? []) : [];
+  const slides = (touch && many ? placesOf(motion) : [spot.place]).flatMap((place) => {
+    const slide = besideOf(place - spot.place);
+    return slide ? [{ place, slide }] : [];
+  });
+
+  const beyond = many && settled && !touch ? [-1, 1].flatMap((by) => besideOf(by) ?? []) : [];
   useEffect(() => {
     for (const near of beyond) {
       const k = mediaKey(near);
@@ -206,72 +264,46 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         roomy && STRIP_ROOM
       )}
     >
-      <div data-window-shade="" className="flex-1" />
-      {item &&
-        key !== undefined &&
-        (state === 'sensitive' ? (
-          <span
-            data-sensitive={key}
-            className="flex shrink-0 flex-col items-center gap-2 self-center rounded-card bg-backgroundTertiary px-8 py-10 text-sm text-textPrimary"
-          >
-            sensitive
-            <Button size="sm" aria-label={`show sensitive ${word}`} onClick={show}>
-              show
-            </Button>
-          </span>
-        ) : state !== undefined && state !== 'ok' ? (
-          <MediaGoneNote why={state} className="mt-0 self-center px-4 py-3 text-sm" />
-        ) : item.kind === 'picture' ? (
-          <img
-            key={key + (isShown ? ':shown' : '')}
-            src={pictureUrl(item.id)}
-            alt=""
-            data-media-picture=""
-            draggable={false}
-            onLoad={(e) => {
-              load(pictureUrl(item.id));
-              measured(key, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
-            }}
-            onError={() => failed(key, pictureUrl(item.id))}
-            style={ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc(${high} * ${ratio}))` }}
-            className={cn('shrink-0 self-center', ratio === undefined && 'invisible')}
-          />
-        ) : (
-          <>
-            {state !== 'ok' && (
-              <img
-                key={`probe:${key}:${isShown}`}
-                src={posterUrl(item.video.poster)}
-                alt=""
-                aria-hidden
-                className="hidden"
-                onLoad={() => {
-                  load(posterUrl(item.video.poster));
-                  mark(key, 'ok');
-                }}
-                onError={() => failed(key, posterUrl(item.video.poster))}
-              />
-            )}
-            {state === 'ok' && (
-              <VideoStage
-                key={key}
-                src={videoSrc(item.video.id)}
-                poster={item.video.poster ? posterUrl(item.video.poster) : undefined}
-                ratio={ratio ?? (item.video.width && item.video.height ? item.video.width / item.video.height : undefined)}
-                high={high}
-                seconds={item.video.duration_ms ? item.video.duration_ms / 1000 : 0}
-                onSize={(w, h) => measured(key, w, h)}
-              />
-            )}
-          </>
-        ))}
-      <div data-window-shade="" className="flex-1" />
-      {roomy && <div className="h-[var(--strip)] shrink-0" />}
+      <div ref={trackRef} data-media-track="" className={touch && many ? 'absolute inset-0' : 'contents'}>
+        {slides.map(({ place, slide }) => {
+          const k = mediaKey(slide);
+          const src = stillUrl(slide);
+          const small = thumbs && settled && slide.kind === 'picture' && !isBlobUrl(pictureSrc(slide.id)) && !noThumb.has(slide.id);
+          return (
+            <MediaSlide
+              key={place}
+              item={slide}
+              open={place === spot.place}
+              by={place - motion.origin}
+              moving={motion.moving}
+              state={stateOf(slide)}
+              ratio={ratios[k]}
+              shown={shown.has(shownKey(slide))}
+              roomy={roomy}
+              touch={touch && many}
+              src={place === spot.place || settled ? src : null}
+              thumb={small ? thumbSrc(pictureSrc(slide.id), 160) : null}
+              onLoad={(from) => {
+                load(from);
+                if (slide.kind === 'video') mark(k, 'ok');
+              }}
+              onSize={(w, h) => measured(k, w, h)}
+              onError={(from) => failed(k, from)}
+              onShow={show}
+            />
+          );
+        })}
+      </div>
       {item?.sender && (
-        <span id="chat-media-sender" className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 max-w-[calc(100%-9rem)] items-center gap-2 pl-1.5 pr-3')}>
+        <span
+          id="chat-media-sender"
+          className={cn(CHIP, 'pointer-events-none absolute left-3 top-3 inline-flex h-10 max-w-[calc(100%-9rem)] items-center gap-2 pl-1.5 pr-3')}
+        >
           <Face name={item.sender.from} version={item.sender.avatar} className="h-7 w-7 shrink-0 text-xs" />
           <span className="min-w-0 truncate py-1 leading-none [text-box:trim-both_cap_alphabetic]">{item.sender.from}</span>
-          {item.sender.at > 0 && <span className="shrink-0 text-xs font-normal leading-none tabular-nums text-white/70 [text-box:trim-both_cap_alphabetic]">{clock(item.sender.at)}</span>}
+          {item.sender.at > 0 && (
+            <span className="shrink-0 text-xs font-normal leading-none tabular-nums text-white/70 [text-box:trim-both_cap_alphabetic]">{clock(item.sender.at)}</span>
+          )}
         </span>
       )}
       {item?.kind === 'picture' ? (
@@ -316,7 +348,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
           turn={turn}
           count={count}
           lookOf={(i) => {
-            const s = status[mediaKey(i)];
+            const s = stateOf(i);
             return s === undefined || s === 'ok' ? 'picture' : s === 'sensitive' ? s : 'gone';
           }}
           srcOf={tileUrl}
@@ -329,119 +361,5 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
         />
       )}
     </dialog>
-  );
-}
-
-interface VideoStageProps {
-  src: string;
-  poster: string | undefined;
-  ratio: number | undefined;
-  high: string;
-  seconds: number;
-  onSize: (w: number, h: number) => void;
-}
-
-function VideoStage({ src, poster, ratio, high, seconds, onSize }: VideoStageProps) {
-  const video = useRef<HTMLVideoElement | null>(null);
-  useLeftVideo(video);
-  const [playing, setPlaying] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [now, setNow] = useState(0);
-  const [length, setLength] = useState(seconds);
-  const fit = ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc((${high} - 4.5rem) * ${ratio}))` };
-
-  useEffect(() => {
-    const el = video.current;
-    if (!el) return;
-    void el.play().catch(() => {
-      if (!el.isConnected) return;
-      el.muted = true;
-      setMuted(true);
-      void el.play().catch(() => setPlaying(false));
-    });
-  }, []);
-
-  const toggle = () => {
-    const el = video.current;
-    if (!el) return;
-    if (el.paused) void el.play().catch(() => setPlaying(false));
-    else el.pause();
-  };
-  const keys = (e: KeyboardEvent<HTMLElement>) => {
-    if (e.key !== ' ' && e.key !== 'k') return;
-    if (e.target instanceof Element && e.target.closest('button, [role="slider"]')) return;
-    e.preventDefault();
-    toggle();
-  };
-
-  return (
-    <div className="flex shrink-0 flex-col items-center gap-3 self-center" style={fit} onKeyDown={keys}>
-      <video
-        ref={video}
-        id="chat-video-view"
-        src={src}
-        poster={poster}
-        playsInline
-        preload="auto"
-        aria-label="video"
-        style={{ aspectRatio: ratio }}
-        onClick={toggle}
-        onLoadedMetadata={(e) => {
-          const el = e.currentTarget;
-          onSize(el.videoWidth, el.videoHeight);
-          if (Number.isFinite(el.duration) && el.duration > 0) setLength(el.duration);
-        }}
-        onDurationChange={(e) => {
-          const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setLength(d);
-        }}
-        onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
-        onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
-        className={cn('block w-full rounded-card bg-black', ratio === undefined && 'invisible')}
-      />
-      <div data-media-controls="" className={cn(CHIP, 'h-12 w-full min-w-[17rem] max-w-[28rem] gap-2 px-1.5')}>
-        <IconButton id="chat-video-play" label={playing ? 'pause' : 'play'} tipAt="above-left" className={cn('h-9 w-9', PRESS)} onClick={toggle}>
-          {playing ? <RiPauseFill aria-hidden size={20} /> : <RiPlayFill aria-hidden size={20} />}
-        </IconButton>
-        <span id="chat-video-now" className="shrink-0 text-xs tabular-nums">
-          {clockOf(now * 1000)}
-        </span>
-        <Slider
-          id="chat-video-scrub"
-          ariaLabel="seek"
-          tone="player"
-          value={length > 0 ? Math.min(now, length) : 0}
-          max={length > 0 ? length : 1}
-          step={0.1}
-          format={(v) => clockOf(v * 1000)}
-          className="min-w-0 flex-1"
-          onChange={(v) => {
-            const el = video.current;
-            if (!el) return;
-            el.currentTime = v;
-            setNow(v);
-          }}
-        />
-        <span id="chat-video-length" className="shrink-0 text-xs tabular-nums">
-          {clockOf(length * 1000)}
-        </span>
-        <IconButton
-          id="chat-video-mute"
-          label={muted ? 'unmute' : 'mute'}
-          tipAt="above-right"
-          active={muted}
-          className={cn('h-9 w-9', PRESS)}
-          onClick={() => {
-            const el = video.current;
-            if (el) el.muted = !el.muted;
-          }}
-        >
-          {muted ? <RiVolumeMuteFill aria-hidden size={20} /> : <RiVolumeUpFill aria-hidden size={20} />}
-        </IconButton>
-      </div>
-    </div>
   );
 }

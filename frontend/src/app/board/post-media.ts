@@ -10,7 +10,10 @@ export function chatVideoOf(file: PostFile): ChatVideo {
 export function postMedia(post: Pick<Post, 'images' | 'file' | 'fileAt' | 'audio' | 'author' | 'at'>): MediaItem[] {
   const sender = { from: post.author?.name ?? 'anonymous', avatar: post.author?.avatar ?? null, at: post.at };
   return rowOf(post).flatMap((entry): MediaItem[] => {
-    if (entry.kind === 'image') return [{ kind: 'picture', id: entry.image.id, sender }];
+    if (entry.kind === 'image') {
+      const { id, aspect } = entry.image;
+      return [{ kind: 'picture', id, ...(aspect && Number.isFinite(aspect) ? { ratio: aspect } : {}), sender }];
+    }
     if (entry.kind === 'file' && entry.file.kind === 'video' && entry.file.videoId) return [{ kind: 'video', video: chatVideoOf(entry.file), sender }];
     return [];
   });

@@ -132,8 +132,8 @@ test('the search for blurs finds every way to write one', () => {
   assert.deepEqual(blurs("at.blur(); on('blur', stop); input?.blur(); blur(e: FocusEvent) {}"), []);
 });
 
-test('will-change is set only on the block in the hand and the 6 px bar under the phone tabs', () => {
-  assert.deepEqual(files.filter(({ text }) => /will-change|willChange/.test(text)).map(({ path }) => path), ['app/home/PhoneHome.tsx', 'shared-components/about/AboutEditor.tsx']);
+test('will-change is set only on the block in the hand, the 6 px bar under the phone tabs and the pictures of a swipe', () => {
+  assert.deepEqual(sorted(files.filter(({ text }) => /will-change|willChange/.test(text)).map(({ path }) => path)), ['app/home/PhoneHome.tsx', 'infra/media-glide.ts', 'shared-components/about/AboutEditor.tsx']);
 });
 
 test('an animation nobody sees rests', () => {

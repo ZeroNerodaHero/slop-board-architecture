@@ -1243,7 +1243,7 @@
       "how": [
         "The pictures button goes through every picture and video of the thread. Opened with the keyboard, closing it puts you back on the button.",
         "A press on a picture goes only through the ones of that post.",
-        "Swipe on a phone, or use the arrows, the arrow keys or the mouse wheel. A row at the bottom shows small versions of as many pictures as fit, between the two arrows. It rolls along as you go, and a press on one opens it.",
+        "On a phone the next picture comes in under your finger as you swipe, a video as its thumbnail. The arrows, the arrow keys and the mouse wheel work too. A row at the bottom shows small versions, it rolls along as you go, and a press on one opens it.",
         "The download button saves a picture as png, jpg, webp or the original."
       ],
       "also": [
@@ -1730,7 +1730,7 @@
       "date": "2026-12-06",
       "pr": 539,
       "how": [
-        "previous and next go through the pictures of that message. They are at the ends of a row of small pictures at the bottom, and a press on one opens it.",
+        "previous and next go through the pictures of that message, at the ends of a row of small pictures. A press on one opens it. On a phone, swipe: the next one comes in under your finger.",
         "There is a download button.",
         "It stays open when you turn the phone, and a video plays on. It closes when its message is deleted.",
         "Close it with the x, Escape or back on a phone."

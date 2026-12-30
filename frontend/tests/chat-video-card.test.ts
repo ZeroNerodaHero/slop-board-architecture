@@ -10,7 +10,7 @@ import { contrast, ownBubbleOf, PRESETS, toCssVars } from '../src/infra/theme.ts
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8');
 const card = read('shared-components/ChatVideoPlayer.tsx');
-const view = read('shared-components/MediaView.tsx');
+const view = read('shared-components/MediaView.tsx') + read('shared-components/MediaSlide.tsx');
 const gallery = read('shared-components/MediaGallery.tsx');
 const panel = read('shared-components/ChatPanel.tsx');
 const line = read('shared-components/ChatLine.tsx');
