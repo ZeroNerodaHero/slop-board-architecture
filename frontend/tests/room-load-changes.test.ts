@@ -85,9 +85,13 @@ const canRead = () => {
 
 function click(method: string, path: string): Promise<Response> {
   const [, channel] = path.match(/\/channels\/([^/]+)\/mute$/) ?? []
+  const [, home, line] = path.match(/\/channels\/([^/]+)\/pins\/([^/]+)$/) ?? []
   const on = method !== 'DELETE'
   const lands = () => {
-    if (!channel) truth = { ...truth, favorite: on }
+    if (home && line) {
+      const others = (truth.pins[home] ?? []).filter((id) => id !== line)
+      truth = { ...truth, pins: { ...truth.pins, [home]: on ? [line, ...others] : others } }
+    } else if (!channel) truth = { ...truth, favorite: on }
     else truth = { ...truth, muted: [...truth.muted.filter((c) => c !== channel), ...(on ? [channel] : [])].sort() }
   }
   return new Promise((done) => {
@@ -95,14 +99,14 @@ function click(method: string, path: string): Promise<Response> {
       done(status === 204 ? new Response(null, { status }) : respond({ error: 'down' }, status))
       await settle()
     }
-    clicks.push({ what: `${method} ${channel ?? 'favorite'}`, lands, says })
+    clicks.push({ what: `${method} ${channel ?? line ?? 'favorite'}`, lands, says })
   })
 }
 
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input), 'http://local')
   const path = url.pathname
-  if (/\/(mute|favorite)$/.test(path)) return click(init?.method ?? 'GET', path)
+  if (/\/(mute|favorite|pins\/[^/]+)$/.test(path)) return click(init?.method ?? 'GET', path)
   if (init?.method === 'PUT' && /\/channels\/\w+$/.test(path))
     return new Promise<Response>((done) => {
       edits.push(async (body) => {
@@ -149,7 +153,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
@@ -1098,6 +1102,97 @@ for (const to of [null, 'bob', 'ann'] as const)
       assert.equal(store.get(groupsAtom)[0]?.favorite, true)
       assert.equal(asks.length, 2)
       store.set(groupsAtom, [])
+    })
+
+const pin = async (on: boolean) => {
+  void setPinned(server, 'general', '2-0', on).catch(() => undefined)
+  await settle()
+}
+const pinned = () => shown()?.pins.general
+const pinTwice = async () => {
+  await pin(true)
+  await pin(false)
+  assert.deepEqual(clicks.map((one) => one.what), ['POST 2-0', 'DELETE 2-0'])
+}
+const byBob = { what: 'pin', channel: 'general', id: '2-0' }
+const WITH = { general: ['2-0', '1-0'] }
+
+for (const order of [[0, 1], [1, 0]] as const)
+  for (const when of ['before the first answer', 'between the answers'] as const)
+    test(`pinned and unpinned, both refused, ${order[0] === 0 ? 'the first' : 'the second'} first, and bob pins it ${when}: his pin stays`, async () => {
+      await arrive(false)
+      await pinTwice()
+      if (when === 'before the first answer') await happens(byBob, { pins: WITH })
+      await clicks[order[0]]!.says(403)
+      if (when === 'between the answers') await happens(byBob, { pins: WITH })
+      await clicks[order[1]]!.says(403)
+      assert.deepEqual(pinned(), ['2-0', '1-0'])
+    })
+
+test('pinned and unpinned, both refused, and the group read again meanwhile has the pin of bob: it stays', async () => {
+  await openThenAsk()
+  await pinTwice()
+  truth = { ...truth, pins: WITH }
+  void reloadRoom()
+  await settle()
+  await asks[1]!.answer()
+  for (const one of clicks) await one.says(403)
+  assert.deepEqual(pinned(), ['2-0', '1-0'])
+})
+
+test('a pin heard as done whose answer never comes, then an unpin that is refused: it stays pinned', async () => {
+  await arrive(false)
+  await pinTwice()
+  clicks[0]!.lands()
+  await tell(byBob)
+  await clicks[1]!.says(403)
+  await clicks[0]!.says(500)
+  assert.deepEqual(pinned(), ['2-0', '1-0'])
+})
+
+test('pinned and unpinned, the group left and opened again, both refused: shown as the group has it', async () => {
+  await arrive(false)
+  await pinTwice()
+  leaveRoom()
+  asks = []
+  await arrive(true)
+  await asks[0]!.answer()
+  for (const one of clicks) await one.says(403)
+  assert.deepEqual(pinned(), ['1-0'])
+})
+
+test('pinned and unpinned in a channel that is renamed meanwhile, both refused: shown as before under its new name', async () => {
+  await arrive(false)
+  await pinTwice()
+  truth = { ...truth, channels: truth.channels.map((c) => (c.name === 'general' ? { ...c, name: 'lobby' } : c)), pins: { lobby: ['1-0'] } }
+  await tell({ what: 'channel_renamed', channel: 'general', name: 'lobby' })
+  for (const one of clicks) await one.says(403)
+  assert.deepEqual(shown()?.pins, { lobby: ['1-0'] })
+})
+
+for (const to of [null, 'bob', 'ann'] as const)
+  for (const load of ['answers', 'fails first'] as const)
+    test(`ann signs out${to ? ` and ${to} signs in` : ''} with her pin and unpin on their way, the group ${load}: ${to ?? 'the guest'} sees only what the group has`, async () => {
+      await openThenAsk()
+      await pinTwice()
+      seenBy = () => ({ ...truth, pins: WITH })
+      for (const who of to ? [null, to] : [null]) {
+        account = who
+        store.set(meAtom, who)
+      }
+      leaveRoom()
+      enterRoom(server)
+      await settle()
+      if (load === 'fails first') {
+        await asks[1]!.fail(503)
+        await clicks[0]!.says(403)
+        await pass(1_000)
+      }
+      await asks.at(-1)!.answer()
+      assert.deepEqual(pinned(), ['2-0', '1-0'])
+      for (const one of clicks) await one.says(403)
+      await asks[0]!.answer()
+      assert.deepEqual(pinned(), ['2-0', '1-0'])
     })
 
 for (const to of [null, 'bob'] as const)
