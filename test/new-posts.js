@@ -20,9 +20,9 @@ const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
 };
-async function open(browser, count, width = 1440, height = 900) {
+async function open(browser, count, width = 1440, height = 900, news = [], extra = {}) {
   const host = new URL(BASE).host;
-  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', ...extra });
   await context.addInitScript(() => delete window.SharedWorker);
   const sockets = [];
   await context.routeWebSocket(/.*/, (ws) => {
@@ -50,7 +50,7 @@ async function open(browser, count, width = 1440, height = 900) {
       if (p.includes('held')) return json({ error: 'sensitive' }, 409);
       return route.fulfill({ contentType: 'image/svg+xml', body: drawing(p, Number(search.split('thumb=')[1])) }).catch(() => {});
     }
-    if (p === '/api/news') return json({ posts: [] });
+    if (p === '/api/news') return json({ posts: news });
     if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
     if (p === '/api/me') return json({ error: 'not logged in' }, 401);
     return json(null, 404);
@@ -59,7 +59,7 @@ async function open(browser, count, width = 1440, height = 900) {
   page.asked = [];
   page.setDefaultTimeout(20000);
   await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#home-feed li');
+  await page.waitForSelector(extra.hasTouch ? 'main' : '#home-feed li');
   return { context, page, answer, live: (id, more) => sockets.at(-1).send(JSON.stringify({ type: 'board_feed', ...postOf(id), ...more })) };
 }
 const look = (page) =>
@@ -380,12 +380,108 @@ async function pictures(browser, engine, width, height) {
   check(`${at}: one sharper picture each, never the original`, new Set(sharp).size === sharp.length && sharp.length === most && asked.every((p) => p.includes('?thumb=320') || p.includes('held')), asked.join());
   await context.close();
 }
+const NEWS = [
+  { id: 'n1', slug: 'a-list', title: 'a list and two parts', body: 'the first part has **bold** words\n\n- one thing\n- [another thing](/board/random)\n\nthe second part', publishedAt: new Date(2026, 11, 18, 12).getTime() },
+  { id: 'n2', slug: 'a-long-one', title: 'a long one', body: Array.from({ length: 40 }, (_, i) => `line ${i} of the long news`).join('\n'), publishedAt: new Date(2026, 11, 11, 12).getTime() },
+  { id: 'n3', slug: 'no-words', title: 'no words', body: '', publishedAt: new Date(2026, 11, 4, 12).getTime() }
+];
+async function newsCard(browser, engine, width, height) {
+  const at = `${engine} news at ${width}x${height}`;
+  const { context, page, answer } = await open(browser, 12, width, height, NEWS);
+  answer();
+  await landed(page, 12);
+  await page.waitForSelector('#home-news a');
+  await page.waitForTimeout(600);
+  const before = page.asked.length;
+  const row = (i) => page.locator('#home-news a').nth(i).boundingBox();
+  const shown = () =>
+    page.evaluate(() => {
+      const tips = [...document.querySelectorAll('[role=tooltip]')];
+      const words = tips[0]?.querySelector('[data-part="words"]');
+      const style = words && getComputedStyle(words);
+      return {
+        cards: tips.map((tip) => (tip.querySelector('[data-preview]') ? ['head', 'title', 'words'].map((part) => tip.querySelector(`[data-part="${part}"]`)?.innerText ?? '') : tip.textContent)),
+        box: tips[0]?.getBoundingClientRect().toJSON(),
+        soft: (style?.maskImage || style?.webkitMaskImage || 'none') !== 'none',
+        high: words?.clientHeight ?? 0,
+        marks: ['strong', 'ul li'].every((tag) => words?.querySelector(tag)),
+        presses: tips[0]?.querySelectorAll('a, button').length
+      };
+    });
+  const when = async (good) => {
+    let now;
+    for (let i = 0; i < 100; i++) {
+      now = await shown();
+      if (good(now)) return now;
+      await page.waitForTimeout(40);
+    }
+    return { ...now, late: true };
+  };
+  const titled = (title) => when(({ cards }) => cards.length === 1 && cards[0][1] === title);
+  const over = async (i, right = 60) => {
+    const box = await row(i);
+    await page.mouse.move(box.x + right, box.y + box.height / 2);
+  };
+  const rest = await row(0);
+  await over(0);
+  const first = await titled(NEWS[0].title);
+  check(`${at}: the card has the date, the title and the text`, !first.late && first.cards[0][0] === 'dec 18 2026' && ['the first part has bold words', 'one thing', 'another thing', 'the second part'].every((words) => first.cards[0][2].includes(words)) && first.marks && !first.soft, JSON.stringify(first));
+  check(`${at}: nothing in it can be pressed`, first.presses === 0, `${first.presses}`);
+  check(`${at}: it is left of the row, level with it`, !!first.box && Math.abs(first.box.right - (rest.x - 8)) < 1 && Math.abs(first.box.top - rest.y) < 1 && first.box.left >= 0 && first.box.bottom <= height, JSON.stringify([first.box, rest]));
+  check(`${at}: the row stays in place`, JSON.stringify(await row(0)) === JSON.stringify(rest));
+  await over(1);
+  await page.waitForTimeout(50);
+  const swapped = await shown();
+  check(`${at}: the next row swaps it at once`, swapped.cards.length === 1 && swapped.cards[0][1] === NEWS[1].title, JSON.stringify(swapped.cards));
+  const long = await titled(NEWS[1].title);
+  check(`${at}: long news ends softly after 12 lines`, long.soft && long.high === 192 && long.box.top >= 0 && long.box.bottom <= height, JSON.stringify([long.soft, long.high, long.box]));
+  await over(2);
+  const bare = await titled(NEWS[2].title);
+  check(`${at}: news without words has its title`, !bare.late && bare.cards[0][2] === '', JSON.stringify(bare.cards));
+  const last = await row(2);
+  await over(2, last.width - 14);
+  const age = await when(({ cards }) => cards.length === 1 && typeof cards[0] === 'string');
+  check(`${at}: the age has its own label alone`, !age.late && /\d/.test(age.cards[0]), JSON.stringify(age.cards));
+  await over(2);
+  check(`${at}: the card is back beside the age`, !(await titled(NEWS[2].title)).late);
+  await page.mouse.move(width / 2, 6);
+  check(`${at}: it closes when the mouse leaves`, !(await when(({ cards }) => cards.length === 0)).late);
+  await page.keyboard.press('Shift');
+  await page.locator('#home-news a').first().focus();
+  check(`${at}: keyboard focus shows it`, !(await titled(NEWS[0].title)).late);
+  await page.keyboard.press('Escape');
+  check(`${at}: escape closes it`, !(await when(({ cards }) => cards.length === 0)).late);
+  const asked = page.asked.slice(before).filter((p) => /news|images/.test(p));
+  check(`${at}: a hover asks for nothing`, asked.length === 0, asked.join());
+  await over(0);
+  await titled(NEWS[0].title);
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForURL(/\/news\/a-list$/);
+  check(`${at}: a press opens the post and the card goes`, !(await when(({ cards }) => cards.length === 0)).late);
+  await context.close();
+}
+async function newsTap(browser, engine) {
+  const { context, page, answer } = await open(browser, 3, 1024, 768, NEWS, { hasTouch: true });
+  answer();
+  await page.waitForSelector('#home-news a');
+  await page.evaluate(() => {
+    window.__cards = 0;
+    new MutationObserver(() => (window.__cards += document.querySelectorAll('[data-preview]').length)).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.locator('#home-news a').first().tap();
+  await page.waitForURL(/\/news\/a-list$/);
+  await page.waitForTimeout(700);
+  const cards = await page.evaluate(() => window.__cards);
+  check(`${engine}: a tap opens the news with no card`, cards === 0, `${cards}`);
+  await context.close();
+}
 (async () => {
   await Promise.all(
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620)]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620), newsCard(browser, type.name(), 1280, 800), newsCard(browser, type.name(), 1600, 900), newsTap(browser, type.name())]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }

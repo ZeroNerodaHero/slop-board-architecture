@@ -4,15 +4,15 @@ import { opLines } from '@/app/board/catalog';
 import { boardColor } from '@/app/board/data';
 import { knownCard, knownHue, type ThreadPlace } from '@/app/board/known-thread';
 import type { PostPicture } from '@/app/board/lead';
-import { Head, PictureRow, POST_BOX, POST_TITLE, POST_TITLE_SMALL, Words } from '@/app/home/bulletin-parts';
+import { Head, PictureRow, Words } from '@/app/home/bulletin-parts';
 import { whyPictureGone } from '@/infra/kept-pictures';
 import { thumbSrc } from '@/infra/thumb';
 import { ClosedText } from '@/shared-components/ClosedText';
-import { signPieces } from '@/shared-components/direction-marks';
-import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, leastHeight, pictureHeight, PICTURES_MOST, type Shown } from '@/shared-components/preview-size';
+import { CARD_W, cardWidth, clearHeight, fitCard, heightUnder, leastHeight, pictureHeight, PICTURES_MOST, type Room, type Shown } from '@/shared-components/preview-size';
+import { PreviewBox, PreviewCard, PreviewTitle } from '@/shared-components/PreviewCard';
 import { PreviewPicture } from '@/shared-components/PreviewPicture';
 import { previewBound } from '@/shared-components/text-bound';
-import { Tooltip, TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
+import { TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const SIDES = { below: ['bottom', 'right', 'left'], beside: ['right', 'top', 'bottom'] } satisfies Record<string, TooltipAt[]>;
@@ -39,7 +39,7 @@ function drawnPicture(tile: HTMLElement, src: string | undefined): HTMLImageElem
   return [...tile.querySelectorAll('img')].find((img) => img.getAttribute('src') === small && img.complete && img.naturalWidth > 0) ?? null;
 }
 
-function roomAt(tile: HTMLElement, place: Place, extra: number): { width: number; maxHeight: number } {
+function roomAt(tile: HTMLElement, place: Place, extra: number): Room {
   const { clientWidth, clientHeight } = document.documentElement;
   const { right = 0, bottom = 0 } = tile.firstElementChild?.getBoundingClientRect() ?? {};
   if (place === 'beside') return { width: cardWidth(clientWidth - TIP_EDGE - TIP_GAP - right), maxHeight: clientHeight - 2 * TIP_EDGE };
@@ -92,13 +92,9 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
     if (card.current) fitParts(card.current, room.maxHeight, bare ? 0 : height, count);
   }, [room, height, count, bare, title, quote, text]);
   return (
-    <span ref={card} data-preview="" data-line-menu={action ? '' : undefined} className={cn(POST_BOX, 'text-xs font-normal')} style={room}>
+    <PreviewBox ref={card} room={room} menu={!!action}>
       <Head item={facts} />
-      {title && (
-        <span data-part="title" className={cn(POST_TITLE, POST_TITLE_SMALL)}>
-          {signPieces(title)}
-        </span>
-      )}
+      {title && <PreviewTitle>{title}</PreviewTitle>}
       {!bare && (
         <span data-part="pictures" className={cn('block shrink-0 overflow-hidden motion-safe:transition-opacity motion-safe:duration-150', dim && 'opacity-30')} style={{ height }}>
           <PictureRow count={there.length} className="h-full">
@@ -129,7 +125,7 @@ function PreviewBody({ thread, no, hue, replies, title, text, most, quote, pictu
           {action}
         </span>
       )}
-    </span>
+    </PreviewBox>
   );
 }
 
@@ -140,8 +136,8 @@ export function ThreadPreviewCard({ place, off = false, action, dim = false, ope
     return <PreviewBody {...post} lead={lead} tile={tile} place={place} action={action} dim={dim} />;
   };
   return (
-    <Tooltip content={!off && content} sides={SIDES[place]} alone reach={action ? 'thread preview' : undefined} open={open} onHide={onHide} className="whitespace-normal border-0 p-0">
+    <PreviewCard content={!off && content} sides={SIDES[place]} reach={action ? 'thread preview' : undefined} open={open} onHide={onHide}>
       {children}
-    </Tooltip>
+    </PreviewCard>
   );
 }

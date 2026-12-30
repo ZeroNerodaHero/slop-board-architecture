@@ -30,7 +30,7 @@ test('a news post opens by its clean slug, even an old one with spaces', () => {
 
 test('home news cards show the body through the markdown renderer, never html', () => {
   const feed = read('app/home/boards-feed.tsx')
-  assert.match(feed, /<span className=\{CELL\}>\s*<NewsWords body=\{item\.body\}/)
+  assert.match(feed, /<span className=\{CUT\}>\s*<NewsWords body=\{item\.body\}/)
   assert.match(feed, /to=\{newsPath\(item\)\}/)
   assert.match(feed, /no news yet/)
   const list = read('app/home/NewsPage.tsx')

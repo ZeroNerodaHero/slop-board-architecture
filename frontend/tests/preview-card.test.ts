@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 await import('./alias.ts')
 
-const { CARD_INNER, cardWidth, clearHeight, fitCard, hasSharper, heightUnder, pictureHeight } = await import('../src/shared-components/preview-size.ts')
+const { CARD_INNER, cardWidth, clearHeight, fitCard, hasSharper, heightUnder, pictureHeight, roomLeft } = await import('../src/shared-components/preview-size.ts')
 const { postLead, postPictures } = await import('../src/app/board/lead.ts')
 
 test('one picture keeps its shape up to 200 high', () => {
@@ -65,4 +65,11 @@ test('the pictures of a post come in its own order, a video as its still', () =>
   assert.deepEqual(postLead({ images, file, fileAt: 0 }), { thumb: '/still', video: true })
   assert.deepEqual(postPictures({ images: [], file: { ...file, poster: undefined } }), [])
   assert.deepEqual(postLead({ images: [], file: { ...file, poster: undefined } }), { thumb: null, video: true })
+})
+
+test('a news card stands left of its row, else in the taller room under or over it', () => {
+  const page = { width: 1280, height: 800 }
+  assert.deepEqual(roomLeft({ left: 312, top: 500, bottom: 524 }, page, 8, 4), { width: 300, maxHeight: 792 })
+  assert.deepEqual(roomLeft({ left: 311, top: 500, bottom: 524 }, page, 8, 4), { width: 300, maxHeight: 488 })
+  assert.deepEqual(roomLeft({ left: 10, top: 200, bottom: 224.5 }, { width: 260, height: 800 }, 8, 4), { width: 252, maxHeight: 563 })
 })

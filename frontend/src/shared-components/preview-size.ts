@@ -23,6 +23,16 @@ export function clearHeight(count: number, height: number): number {
   return count > 1 ? height : Math.min(height, PICTURE_CLEAR_H);
 }
 
+export interface Room {
+  width: number;
+  maxHeight: number;
+}
+
+export function roomLeft(row: { left: number; top: number; bottom: number }, page: Sides, gap: number, edge: number): Room {
+  if (row.left - gap - CARD_W >= edge) return { width: CARD_W, maxHeight: page.height - 2 * edge };
+  return { width: cardWidth(page.width - 2 * edge), maxHeight: Math.floor(Math.max(page.height - row.bottom, row.top) - gap - edge) };
+}
+
 export interface Shown {
   words: number;
   quote: number;
