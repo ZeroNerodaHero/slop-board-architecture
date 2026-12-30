@@ -948,7 +948,7 @@ const justFits = (from, free, copy = false) => {
   }];
 };
 
-const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark **bold elk** fern', href: SITE } : { ...headed('sub', 60), title: 'wolves and moons', href: SITE }, async (at) => {
+const undone = (from, to, word, more = '', before = SITE) => [from === 'md' ? { md: 'moss lark **bold elk** fern', href: before } : { ...headed('sub', 60), title: 'wolves and moons', href: before }, async (at) => {
   const { page } = at;
   const keys = ['title', 'sub', 'md', 'href'].filter((key) => (from === 'md') === (key === 'md') || key === 'href');
   const seen = async () => {
@@ -975,7 +975,11 @@ const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark 
   const { x, y, width, height } = await page.locator(LINK).boundingBox();
   await mouseDrag(at, start, to === 'href' ? { x: x + width - 12, y: y + height / 2 } : await pointAt(at, to, 6));
   const moved = await seen();
-  expect(moved !== was, 'the word moved');
+  const [old, now] = [was, moved].map((all) => JSON.parse(all));
+  const shown = (all, key) => all[keys.indexOf(key)];
+  expect(shown(now, from) === shown(old, from).replace(word, '').replace(/\s+/g, ' ').trim(), `the word leaves its place, which has ${shown(now, from)}`);
+  if (to === 'href') expect(shown(now, to) === `${before}${word}`, `the link takes the word, it is ${shown(now, to)}`);
+  else expect(shown(now, to).includes(word), `the word arrives, there is ${shown(now, to)}`);
   const saved = async () => {
     const { md: text, title, sub, href: link } = at.api.draft.blocks.find((b) => b.id === FIRST);
     const all = { md: text.replace(/\*\*/g, ''), title, sub, href: decodeURI(link) };
@@ -986,13 +990,14 @@ const undone = (from, to, word, more = '') => [from === 'md' ? { md: 'moss lark 
   await page.keyboard.press(`${mod}+z`);
   await wait(300);
   const back = await seen();
-  expect(JSON.parse(back)[keys.indexOf(from)] === JSON.parse(was)[keys.indexOf(from)], `the undo shows ${back}`);
+  expect(back === was, `the undo shows ${back}`);
   await until(async () => (await saved()) === back, `the undo is saved as shown, ${back}`);
   if (more.includes('redo')) {
     await page.keyboard.press(`${mod}+Shift+z`);
     await until(async () => (await seen()) === moved, 'the redo moves the word again');
     await until(async () => (await saved()) === moved, 'the redo is saved');
     await page.keyboard.press(`${mod}+z`);
+    await until(async () => (await seen()) === back, 'the second undo puts the word back');
     await until(async () => (await saved()) === back, 'the second undo is saved');
   }
   await enter(at);
@@ -1045,6 +1050,7 @@ const draggedIn = {
   'a word dragged from the tagline into the title and undone is saved as shown': undone('sub', 'title', 'wolves'),
   'a word dragged from the title into the link and undone is saved as shown': undone('title', 'href', 'wolves'),
   'a word dragged from the tagline into the link and undone is saved as shown': undone('sub', 'href', 'wolves'),
+  'a word dragged from the title into the link, undone, redone and undone, is saved as shown': undone('title', 'href', 'wolves', 'redo', `${SITE}moss`),
   ...Object.fromEntries(
     [['title', 'tagline'], ['sub', 'title']].flatMap(([from, to]) =>
       [5, 6].map((free) => [`a word of 5 letters dragged from the ${from === 'sub' ? 'tagline' : from} into a ${to} with ${free} places free is in one place only`, justFits(from, free)])

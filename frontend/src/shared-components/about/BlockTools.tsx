@@ -10,7 +10,7 @@ import {
   RiFileCopyLine,
   RiImageEditLine
 } from '@remixicon/react';
-import { type DragEvent, type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
+import { type DragEvent, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, heldLink, linkFault, ownDrop } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
@@ -127,8 +127,13 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
 type LinkPart = Pick<AboutBlock, 'href' | 'held'>;
 
 function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; value: string; held?: string; onChange: (part: LinkPart) => void; label?: string }) {
+  const ref = useRef<HTMLInputElement>(null);
   const source = useDragSource(true);
   const dropped = useRef<LinkPart | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && el.value !== value) el.value = value;
+  }, [value]);
   const fault = linkFault(value);
   const onDrop = (e: DragEvent<HTMLInputElement>) => {
     const el = e.currentTarget;
@@ -152,11 +157,12 @@ function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; 
   return (
     <div className="relative flex min-w-0 flex-1 items-center">
       <input
+        ref={ref}
         id={id}
         aria-label={label}
         aria-invalid={fault ? true : undefined}
         aria-describedby={fault ? `${id}-error` : undefined}
-        value={value}
+        defaultValue={value}
         placeholder="link"
         onChange={({ target: { value: href } }) => onChange({ href, held: heldLink(href, dropped.current?.href === href ? dropped.current.held : held) })}
         onDrop={onDrop}
