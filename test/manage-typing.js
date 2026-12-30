@@ -1,4 +1,5 @@
 const playwright = process.env.LIST ? null : require('./browser');
+const { availableParallelism } = require('os');
 const { becomes, ENDS, OUTSIDE, site } = require('./manage-mock');
 const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
@@ -1531,6 +1532,7 @@ const placeOf = ([name, phone, , size = {}]) => `${phone ? 390 : (size.width ?? 
 (async () => {
   if (process.env.LIST) return console.log(JOBS.map(placeOf).join('\n'));
   let failed = 0;
+  console.log(`${LANES} lanes, ${availableParallelism()} processors`);
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     try {
@@ -1541,17 +1543,21 @@ const placeOf = ([name, phone, , size = {}]) => `${phone ? 390 : (size.width ?? 
           for (let job = jobs.shift(); job; job = jobs.shift()) {
             const [, phone, run, size = {}] = job;
             const at = `${engine}-${placeOf(job)}`;
+            const start = Date.now();
             let it;
+            let opened = 0;
+            let why = '';
             try {
               it = await open(browser, phone, size);
+              opened = Date.now() - start;
               await run(it, phone);
-              console.log(`PASS  ${at}`);
             } catch (e) {
               failed += 1;
-              console.log(`FAIL  ${at}: ${e.message.split('\n')[0]}`);
+              why = `: ${e.message.split('\n')[0]}`;
             } finally {
               await it?.context.close();
             }
+            console.log(`${why ? 'FAIL' : 'PASS'}  ${at}${why}  ${Date.now() - start} ms, ${opened} to open`);
           }
         })
       );
