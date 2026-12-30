@@ -256,7 +256,26 @@ for (const [what, press, truth, shows] of [
     await asks[0]!.ends(late())
     assert.deepEqual([shows(), asks.length, told().length], [true, 3, 1])
   })
+
+  for (const first of ['refused', 'never there'] as const)
+    for (const order of [[0, 1], [1, 0]] as const)
+      test(`${what} on and off again quickly, ${first === 'refused' ? 'both refused' : 'the first never there and the second refused'}, ${order[0] === 0 ? 'the first' : 'the second'} ends first: shown as before`, async () => {
+        press(true)
+        press(false)
+        await settle()
+        for (const at of order) await asks[at]!.ends(at === 0 && first === 'never there' ? late() : refusal())
+        assert.deepEqual([shows(), asks.length], [false, 2])
+      })
 }
+
+for (const order of [[0, 1], [1, 0]] as const)
+  test(`unpin and pin again quickly, both refused, ${order[0] === 0 ? 'the first' : 'the second'} ends first: still pinned, told as before`, async () => {
+    void setPinned('garden', 'general', '1-0', false).catch(said('unpinned', 'message'))
+    void setPinned('garden', 'general', '1-0', true).catch(said('pinned', 'message'))
+    await settle()
+    for (const at of order) await asks[at]!.ends(refusal())
+    assert.deepEqual([room().pins, told(), flash()], [{ general: ['1-0'] }, [], 'not allowed'])
+  })
 
 test('a star pressed in a list is told with the name of the group', async () => {
   groupPageUp('garden')()

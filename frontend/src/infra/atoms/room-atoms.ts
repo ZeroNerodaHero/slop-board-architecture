@@ -30,7 +30,7 @@ import { eventsPhaseAtom, holdPresence, onEvents, releasePresence, unwatchPresen
 import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
-import { dropMark, marksNow, pressMark, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
+import { dropMark, hearPin, marksNow, pinPlace, pressMark, pressPin, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
 import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
@@ -347,6 +347,7 @@ export async function setPinned(server: string, channel: string, id: string, on:
     const now = store.get(roomAtom);
     if (same() && now?.name === server && pinnedIn(now) !== pinned) store.set(roomAtom, { ...now, pins: withPin(now.pins, place.in(now), id, pinned) });
   };
+  const settle = pressPin(server, pinPlace(room, channel, id), on, pinnedIn(room));
   show(on);
   try {
     await press<object | null>({
@@ -356,9 +357,11 @@ export async function setPinned(server: string, channel: string, id: string, on:
       send: () => (on ? api.pinLine(server, channel, id) : api.unpinLine(server, channel, id)),
       look: () => groupNow(server).then((now) => kept(pinnedIn(now) === on))
     });
+    settle(true);
     store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
   } catch (err) {
-    if (!(err instanceof Overtaken)) show(!on);
+    const now = settle(false);
+    if (now !== null) show(now);
     throw err;
   }
 }
@@ -907,6 +910,7 @@ function applyNow(change: GroupChange): void {
       break;
     case 'pin':
     case 'unpin':
+      hearPin(open, pinPlace(room, change.channel, change.id), change.what === 'pin');
       if (next !== room) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
       break;
     case 'channel_cooldown':
