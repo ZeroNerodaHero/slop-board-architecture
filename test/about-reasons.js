@@ -9,6 +9,7 @@ const VIEWS = {
   'phone at 125': { width: 390, height: 844, touch: true, size: 125 },
   'narrow phone at 125': { width: 320, height: 640, touch: true, size: 125 },
   tablet: { width: 1024, height: 768, touch: true },
+  'tablet at 125': { width: 1024, height: 768, touch: true, size: 125 },
   computer: { width: 1280, height: 800, touch: false }
 };
 const PHONES = ['phone', 'narrow phone', 'phone at 125', 'narrow phone at 125'];
@@ -16,6 +17,7 @@ const PART = 'visitors see part of it';
 const GONE = 'the picture in block 12 is gone, pick it again and publish once more';
 const REFUSED = `not published: ${GONE}`;
 const NOTHING = 'nothing to publish';
+const LONGEST = Array.from({ length: 6 }, () => GONE).join(', ');
 const BROKEN = 'cannot play this sound';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
@@ -50,7 +52,7 @@ function wave() {
   return bytes;
 }
 
-async function open(browser, view, { cut = false, changed = false, blocks = [WORDS], edit = true, plays = false } = {}) {
+async function open(browser, view, { cut = false, changed = false, blocks = [WORDS], edit = true, plays = false, why = GONE } = {}) {
   const { width, height, touch, size = 100 } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark' });
   await context.addInitScript((text) => {
@@ -73,7 +75,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     if (p === '/api/me') return json(edit ? { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null });
     if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (plays && /about-file/.test(p)) return route.fulfill({ status: 200, contentType: 'audio/wav', body: wave() }).catch(() => undefined);
-    if (p === '/api/users/ann/about-blocks/publish') return json({ error: GONE }, 400);
+    if (p === '/api/users/ann/about-blocks/publish') return json({ error: why }, 400);
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       const { blocks: sent, cols } = req.postDataJSON();
       Object.assign(api, { draft: { cols, pcols: 3, blocks: sent }, changed: true });
@@ -155,20 +157,22 @@ const spot = (page, what) =>
     return { x: r.left, right: r.right, y: r.top, bottom: r.bottom };
   }, what);
 
-const unfolds = (line, spots) => async (at) => {
+const TOOLS = '[aria-label="about tools"]';
+const unfolds = (line, spots, apart = 0) => async (at) => {
   const { page, press } = at;
   const whole = `${line}-whole`;
   const before = await places(page, spots);
   same(await page.locator(whole).count(), 0, 'the whole line before a tap');
   await press(line);
   await page.locator(whole).waitFor();
-  const seen = await page.evaluate(([one, all]) => {
+  const seen = await page.evaluate(([one, all, group, apart]) => {
+    const tools = document.querySelector(group).getBoundingClientRect();
     const el = document.querySelector(all);
     const from = document.querySelector(one).getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right && r.top <= from.top && r.bottom >= from.bottom, near: r.width - from.width, spoken: el.getAttribute('aria-hidden') };
-  }, [line, whole]);
-  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: 10, spoken: 'true' }, 'the whole line');
+    return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right - (apart && 5) && r.top <= from.top && r.bottom >= from.bottom, near: [from.left - r.left, apart ? from.top - r.top : r.bottom - from.bottom].map(Math.round), clear: !apart || tools.left - r.right >= apart - 0.05, spoken: el.getAttribute('aria-hidden') };
+  }, [line, whole, TOOLS, apart]);
+  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: [5, 5], clear: true, spoken: 'true' }, 'the whole line');
   same(await places(page, spots), before, 'places with the whole line open');
   await wait(600);
   await press(whole);
@@ -307,7 +311,28 @@ const CASES = {
   },
   'bar: a cut line shows all of it at a tap': { views: ['tablet'], how: { changed: true }, async run(at) {
     await toRefused(at);
-    await unfolds('#about-draft', BAR)(at);
+    await unfolds('#about-draft', BAR, 8)(at);
+  } },
+  'bar: the open line stays clear of the tools at every width': { views: ['tablet', 'tablet at 125'], how: { changed: true, why: LONGEST }, async run(at) {
+    const { page } = at;
+    await toRefused(at);
+    const wrong = [];
+    let opened = 0;
+    for (const width of [768, 800, 834, 900, 960, 961, 1024, 1112, 1180, 1280, 1366]) {
+      await page.setViewportSize({ width, height: width < 1000 ? 1024 : 600 });
+      await wait(120);
+      const before = await spot(page, '#about-draft');
+      const tools = await spot(page, TOOLS);
+      await at.press('#about-draft');
+      await page.locator('#about-draft-whole').waitFor();
+      const card = await spot(page, '#about-draft-whole');
+      opened += 1;
+      const seen = { gap: tools.x - card.right >= 7.95, left: card.x >= 0 && card.x <= before.x - 4.9, top: Math.abs(before.y - card.y - 5) < 0.1, below: card.bottom <= (width < 1000 ? 1024 : 600), still: JSON.stringify([await spot(page, '#about-draft'), await spot(page, TOOLS)]) === JSON.stringify([before, tools]) };
+      if (Object.values(seen).includes(false)) wrong.push([width, seen, before, card, tools.x]);
+      await page.touchscreen.tap(width / 2, 500);
+      await page.locator('#about-draft-whole').waitFor({ state: 'detached' });
+    }
+    same([wrong, opened], [[], 11], 'widths where the open line is wrong, and how many opened');
   } },
   'bar: a refused publish has its sheet on a phone': { views: ['phone'], how: { changed: true }, async run(at) {
     await toRefused(at);

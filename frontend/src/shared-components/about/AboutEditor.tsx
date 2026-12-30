@@ -1964,7 +1964,7 @@ export function AboutEditor({
     </span>
   );
   const barNote = (
-    <WholeLine id="about-draft-whole" text={saves || long ? '' : sayNow} className={long ? 'flex shrink-0' : 'contents'}>
+    <WholeLine id="about-draft-whole" text={saves || long ? '' : sayNow} before={bar?.start} className={long ? 'flex shrink-0' : 'contents'}>
       {barLine}
       {long && (
         <span id="about-too-long-why" aria-hidden className={cn(WHY, 'z-10 mt-[1.1875rem] hidden [@media(hover:none)_and_(pointer:coarse)]:block')}>
