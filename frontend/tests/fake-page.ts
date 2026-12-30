@@ -42,7 +42,7 @@ export const FAILURES: [string, () => Response][] = [
 ]
 
 const heard = new EventTarget()
-const page = Object.assign(new EventTarget(), { nodeType: 9, nodeName: '#document', activeElement: null, visibilityState: 'visible', querySelector: () => null, querySelectorAll: () => [], getElementById: () => null }) as EventTarget & FakeNode
+const page = Object.assign(new EventTarget(), { nodeType: 9, nodeName: '#document', activeElement: null, visibilityState: 'visible', querySelector: () => null, querySelectorAll: () => [], elementFromPoint: () => null, getElementById: () => null }) as EventTarget & FakeNode
 const nodeOf = (name: string): FakeNode => ({
   nodeType: 1,
   nodeName: name.toUpperCase(),
