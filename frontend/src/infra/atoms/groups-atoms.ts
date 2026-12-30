@@ -3,9 +3,10 @@ import { atom } from 'jotai';
 import { favoritesFirst, favoritesInOrder } from '@/app/home/arrange';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { Stay } from '@/infra/ask-beside';
-import { api, type Explore, type Group, type NewGroup, type Server, mayDiscover, messageOf, onGroupEdit } from '@/infra/api';
+import { api, type Explore, type Group, type NewGroup, type Server, mayDiscover, messageOf, onGroupEdit, statusOf } from '@/infra/api';
 import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { groupNow, hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
@@ -140,6 +141,11 @@ function markFavorite(name: string, favorite: boolean) {
   if (room?.name === name && !!room.favorite !== favorite) store.set(roomAtom, withFavorite(room, favorite));
 }
 
+const nameHeld = (name: string, told?: string | null) => {
+  const title = told ?? [...(store.get(myServersAtom) ?? []), ...store.get(groupsAtom)].find((g) => g.name === name)?.title;
+  if (title) nameGroup(name, title);
+};
+
 export async function setGroupFavorite(name: string, favorite: boolean): Promise<boolean> {
   const same = sameAccount();
   const settle = pressMark(name, null, favorite, !favorite);
@@ -162,8 +168,7 @@ export async function setGroupFavorite(name: string, favorite: boolean): Promise
   } catch (err) {
     end(false);
     if (!same()) return false;
-    const title = [...(store.get(myServersAtom) ?? []), ...store.get(groupsAtom)].find((g) => g.name === name)?.title;
-    if (title) nameGroup(name, title);
+    nameHeld(name);
     tellEnd(name, doing, undefined, err, () => undefined);
     return false;
   }
@@ -625,7 +630,16 @@ export function forgetMyServers() {
   store.set(publicServersAtom, undefined);
 }
 
-async function act(doing: string, call: () => Promise<unknown>, wearing: boolean): Promise<boolean> {
+const unanswered =
+  (name: string, doing: string, title?: string | null) =>
+  (err: unknown): boolean => {
+    if (statusOf(err) !== undefined) return false;
+    nameHeld(name, title);
+    tellEnd(name, doing, undefined, err);
+    return true;
+  };
+
+async function act(doing: string, call: () => Promise<unknown>, wearing: boolean, told: (err: unknown) => boolean = () => false): Promise<boolean> {
   const same = sameAccount();
   store.set(groupsBusyAtom, true);
   store.set(groupsStatusAtom, '');
@@ -640,7 +654,7 @@ async function act(doing: string, call: () => Promise<unknown>, wearing: boolean
     }
     return true;
   } catch (err) {
-    if (same()) store.set(groupsStatusAtom, `not ${doing}: ${messageOf(err)}`);
+    if (same() && !told(err)) store.set(groupsStatusAtom, `not ${doing}: ${messageOf(err)}`);
     return false;
   } finally {
     if (same()) store.set(groupsBusyAtom, false);
@@ -671,19 +685,24 @@ export async function joinGroup(name: string, title?: string | null): Promise<{ 
   store.set(joinErrorAtom, '');
   let pending = false;
   let banned = false;
+  let told = false;
   const ok = await act(
     'joined',
     async () => {
       try {
-        pending = (await api.joinGroup(name))?.pending === true;
+        pending = (await presses.join(name))?.pending === true;
       } catch (err) {
         if (!same() || !showIpBan(err, name, title)) throw err;
         banned = true;
       }
     },
-    true
+    true,
+    (err) => {
+      told = unanswered(name, 'joined', title)(err);
+      return told;
+    }
   );
-  if (!ok && same()) store.set(joinErrorAtom, store.get(groupsStatusAtom));
+  if (!ok && !told && same()) store.set(joinErrorAtom, store.get(groupsStatusAtom));
   return ok && !banned ? { pending } : null;
 }
 
@@ -692,11 +711,12 @@ export function leaveGroup(name: string): Promise<boolean> {
     'left',
     async () => {
       const same = sameAccount();
-      await api.leaveGroup(name);
+      await presses.leave(name);
       if (same()) leftServer(name);
       void queryClient.invalidateQueries({ queryKey: ['trending'] });
     },
-    true
+    true,
+    unanswered(name, 'left')
   );
 }
 

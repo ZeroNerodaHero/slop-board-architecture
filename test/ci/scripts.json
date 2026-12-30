@@ -113,6 +113,7 @@
     { "script": "last-row-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "second-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 120 } },
     { "script": "ask-keepers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 130 } },
+    { "script": "group-joins", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 65 } },
     { "script": "group-asks", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },
     { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 365 } },

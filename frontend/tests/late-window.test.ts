@@ -1722,6 +1722,50 @@ for (const [what, start, again, ask, doing, after] of MEMBERSHIP) {
   })
 }
 
+const JOIN_OPEN = /^POST .*\/open\/join$/
+for (const [what, inside, after, words] of [
+  ['done', { mine: true }, '/groups/open', []],
+  ['not done', { mine: false }, '/groups', ['open']]
+] as const)
+  test(`the featured group: no answer and ${what}: sent once, given up after 20 seconds`, async () => {
+    room = { ...room, ...inside }
+    await joinLate()
+    await pass(19_000)
+    assert.deepEqual([waits.length, store.get(waitingAtom), at], [1, [], '/groups'])
+    await pass(2_000)
+    assert.deepEqual([sentTo(JOIN_OPEN), store.get(waitingAtom).map((one) => one.group), stage.shown, at], [1, words, [], after])
+    if (after === '/groups') assert.equal(propsAt('featured-join').disabled, false)
+  })
+
+test('the featured group: no answer after the page was left is told by name, and never to the next account', async () => {
+  room = { ...room, mine: false }
+  for (const next of ['ann', 'eve']) {
+    store.set(auth.meAtom, 'ann')
+    await joinLate()
+    await move('/home')
+    store.set(auth.meAtom, next)
+    await givesUp(JOIN_OPEN)
+    assert.deepEqual(stage.shown, next === 'ann' ? ['group-action-error: not joined: no answer'] : [])
+    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['open', 'not joined'])
+    leave()
+  }
+})
+
+const LEAVE_SLOP = /^POST .*\/slop\/leave$/
+for (const [how, answer, inside, status, told] of [
+  ['refused', () => says(403, { error: 'broke' }), true, 'not left: broke', 0],
+  ['broken and not done', () => says(500, { error: 'broke' }), true, 'not left: broke', 0],
+  ['without an answer and not done', () => { throw new DOMException('The operation timed out.', 'TimeoutError') }, true, '', 1],
+  ['without an answer and done', () => { throw new DOMException('The operation timed out.', 'TimeoutError') }, false, '', 0]
+] as const)
+  test(`a leave in the groups tab, ${how}: told in one place at most`, async () => {
+    room = { ...room, mine: inside }
+    lost = [LEAVE_SLOP, answer]
+    const left = servers.leaveGroup('slop')
+    await pass(500)
+    assert.deepEqual([await left, store.get(servers.groupsStatusAtom).replace(/^not loaded.*/, ''), store.get(waitingAtom).length, store.get(servers.groupsBusyAtom)], [!inside, status, told, false])
+  })
+
 test('the last member who leaves without an answer goes to the groups once the group is gone', async () => {
   await lastLeaves()
   lost = [/\/leave$/, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]

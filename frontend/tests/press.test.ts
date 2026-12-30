@@ -404,6 +404,22 @@ test('a join says nothing once the person left again', async () => {
   }
 })
 
+for (const [what, held, pending] of [
+  ['in the group', roomOf({ mine: true }), false],
+  ['asked', roomOf({ ...OUT, join: { pending: true } }), true]
+] as const)
+  test(`a join without an answer that finds you ${what} says so`, async () => {
+    let found: unknown
+    await answered(
+      async () => (found = await presses.join('garden')),
+      (ask) => {
+        if (ask.startsWith('POST')) throw late()
+        return json(held)
+      }
+    )
+    assert.deepEqual(found, { pending })
+  })
+
 const MINE = roomOf({ mine: true })
 const ASKED = roomOf({ ...OUT, join: { pending: true } })
 const AWAY = roomOf({ ...OUT, join: { pending: false } })

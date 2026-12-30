@@ -1,0 +1,307 @@
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 4);
+const GIVEN_UP_MS = 3000;
+const PATIENT_MS = 8000;
+const NEXT_TAP_MS = 550;
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const same = (now, want, what) => {
+  if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
+};
+const NO_POWER = { appearance: false, roles: false, channels: false, kick: false, ban: false, emotes: false, filter: false };
+const NOTICES = '#group-action-error, #groups-join-error, #search-join-error, #join-error-dialog, #group-status-dialog, #room-leave-confirm-error-dialog';
+
+const inSettings = async (it) => {
+  await it.page.locator('#user-panel').hover();
+  await it.page.locator('#user-panel[data-open=true]').waitFor();
+  await it.press('#settings');
+  await it.press('#tab-groups');
+  await it.page.locator('#group-garden').waitFor();
+};
+const PLACES = {
+  'the featured group': { path: '/groups', go: (it) => it.press('#featured-join'), in: '#group-members', busy: '#featured-join[aria-busy=true]', free: '#featured-join:enabled', to: '/groups/garden' },
+  'a card on the phone': { only: 'phone', path: '/?view=groups', go: (it) => it.press('[aria-label="join garden"]'), in: '#home-groups-list [data-joined]', asked: '[aria-label="asked to join garden"]', busy: '[aria-label="join garden"][aria-busy=true]', free: '[aria-label="join garden"][aria-disabled=false]' },
+  'a found group': {
+    only: 'phone',
+    path: '/',
+    opens: async (it) => {
+      await it.press('#home-search-open');
+      await it.page.locator('#home-search').fill('garden');
+      await it.page.locator('[data-join]').waitFor();
+    },
+    go: (it) => it.press('[data-join=join]'),
+    in: '[data-join=in]',
+    asked: '[data-join=asked]',
+    busy: '[data-join=join][aria-busy=true]',
+    free: '[data-join=join][aria-disabled=false]'
+  },
+  'an invite link': { path: '/join/abc', kind: 'private', go: (it) => it.press('#join-go'), in: '#group-members', asked: '#join-sent', busy: '#join-go:disabled', free: '#join-go:enabled', to: '/groups/garden' },
+  'the groups tab': {
+    only: 'computer',
+    path: '/news',
+    leaves: true,
+    opens: inSettings,
+    go: async (it) => {
+      await it.page.locator('#group-garden').hover();
+      await it.press('#group-leave-garden');
+      await it.press('#group-leave-garden-confirm-yes');
+    },
+    in: '#groups-find',
+    busy: '#group-leave-garden:disabled',
+    free: '#group-leave-garden:enabled'
+  }
+};
+
+async function open(browser, phone, place, { kind = place.kind ?? 'public', auto = true, loses = 'request', waits = GIVEN_UP_MS, answers: ends = [], mine = !!place.leaves, height } = {}) {
+  const at = { asked: [], reads: 0, loses, mine, pending: false, ends: [...ends], kind };
+  const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }];
+  const group = () => ({ name: 'garden', slug: 'garden', title: 'garden', tag: 7, badge: 'GR', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: at.mine ? 4 : 3, mine: at.mine, owner: false, primary: false, favorite: false, adult: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] });
+  const person = (name, owner = false) => ({ name, owner, avatar: null, joined: 1, roles: [], timeout: null });
+  const room = () => ({ ...group(), owner_role: 'owner', perms: NO_POWER, roles: [], tab_title: null, pins: {}, voice: {}, holders: {}, roster: [person('pal1', true), ...(at.mine ? [person('ann')] : [])], roster_next: null, shield: null, join: kind === 'public' || at.mine ? null : { pending: at.pending } });
+  const kinds = (items) => ({ items, more: false });
+  const READS = {
+    '/api/me': () => ({ id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true }),
+    '/api/config/turnstile': () => ({ enabled: false, siteKey: null }),
+    '/api/groups': () => (kind === 'public' || at.mine ? [group()] : []),
+    '/api/groups/trending': () => ({ updated_at: 1, groups: [] }),
+    '/api/explore': () => ({ yours: at.mine ? [group()] : [], discover: at.mine ? [] : [{ ...group(), public: true }], groups_per_owner: 2 }),
+    '/api/groups/garden': room,
+    '/api/groups/garden/messages': () => ({ general: [] }),
+    '/api/groups/join/abc': () => ({ group: 'garden', title: 'garden', icon: null, members: 3, auto_approve: auto }),
+    '/api/search/all': () => ({ boards: kinds([]), threads: kinds([]), replies: kinds([]), people: kinds([]), groups: kinds([{ ...group(), line: 'soft and green' }]) }),
+    '/api/notifications': () => ({ settings: {}, items: [] }),
+    '/api/anon-requests': () => ({ requests: [] }),
+    '/api/news': () => ({ posts: [] }),
+    '/api/feed': () => ({ posts: [] }),
+    '/api/boards': () => ({ boards: [], totals: { threads: 0, posts: 0, images: 0, archived: 0 }, at: 1 }),
+    '/api/board-threads': () => ({ boards: [] }),
+    '/api/me/watches': () => ({ watches: [], away: [] }),
+    '/api/following': () => [],
+    '/api/dms': () => []
+  };
+  const joins = (asks) => {
+    if (kind === 'public' || at.kind === 'open' || (asks && auto)) at.mine = true;
+    else at.pending = true;
+  };
+  at.lands = () => {
+    const [, what] = /(\w+)(\/abc)?$/.exec(at.asked.at(-1));
+    if (what === 'leave') Object.assign(at, { mine: false, pending: false });
+    else joins(at.asked.at(-1).endsWith('/abc'));
+  };
+  const answerTo = async (method, path) => {
+    const press = method === 'POST' && /^\/api\/groups\/(garden\/(join|leave)|join\/abc)$/.test(path);
+    if (press) {
+      at.asked.push(path.replace('/api/groups/', ''));
+      const end = at.ends.shift();
+      if (end) return end;
+      if (at.loses !== 'request') at.lands();
+      if (at.loses) return new Promise(() => undefined);
+      return at.mine || path.endsWith('leave') ? [200, { joined: true }] : [202, { pending: true }];
+    }
+    if (path === '/api/groups/garden') {
+      at.reads += 1;
+      if (at.readsFail) return [500, { error: 'server trouble' }];
+    }
+    return path in READS ? [200, READS[path]()] : [404, { error: 'none' }];
+  };
+  const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: height ?? 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: height ?? 800 } }), serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript((ms) => {
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    const limit = AbortSignal.timeout.bind(AbortSignal);
+    AbortSignal.timeout = (asked) => limit(asked === 20000 ? (window.givenUpMs ?? ms) : asked);
+  }, waits);
+  await context.routeWebSocket(/.*/, () => undefined);
+  const host = new URL(BASE).host;
+  await context.route((url) => url.host !== host, (route) => route.abort());
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+    const [status, body] = await answerTo(route.request().method(), new URL(route.request().url()).pathname);
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  const press = async (selector) => {
+    await page.locator(selector).first().waitFor();
+    if (phone) await wait(NEXT_TAP_MS);
+    await (phone ? page.locator(selector).first().tap() : page.locator(selector).first().click());
+  };
+  await page.goto(BASE + place.path);
+  const it = {
+    at,
+    context,
+    page,
+    press,
+    notices: () => page.locator('dialog[open]').filter({ has: page.locator('button', { hasText: /^ok$/ }) }).count(),
+    tells: () => page.evaluate((all) => [...document.querySelectorAll(all)].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '), NOTICES),
+    told: async (words, ms = PATIENT_MS) => {
+      for (const end = Date.now() + ms; (await it.tells()) !== words && Date.now() < end; ) await wait(50);
+      same(await it.tells(), words, 'what is told');
+    },
+    goes: async (path) => {
+      await page.evaluate((path) => {
+        history.pushState(null, '', path);
+        dispatchEvent(new PopStateEvent('popstate'));
+      }, path);
+      await page.waitForURL((url) => url.pathname === path.split('?')[0]);
+    },
+    path: () => new URL(page.url()).pathname
+  };
+  await place.opens?.(it);
+  return it;
+}
+
+const CASES = [];
+const row = (place, what, how, run) => CASES.push([`${place}: ${what}`, PLACES[place], how, run]);
+const lost = (place) => (PLACES[place].leaves ? 'not left' : 'not joined');
+const says = (place) => `garden · ${lost(place)} no answer`;
+const sentOnce = async (it, place) => {
+  await it.page.locator(place.busy).first().waitFor({ state: 'attached' });
+  await it.page.locator(place.busy).first().evaluate((button) => button.click());
+  same(it.at.asked.length, 1, 'what was sent');
+};
+const closesIt = async (it) => {
+  await it.press('#group-action-error-ok');
+  await it.page.locator('#group-action-error').waitFor({ state: 'detached' });
+};
+const goesAway = async (it, place) => {
+  if (place.leaves) await it.press('#user-modal-close');
+  await it.goes(it.path() === '/news' ? '/groups' : '/news');
+};
+const isIn = (it, place) => it.page.locator(place.in).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+const PRESSED = Object.keys(PLACES).filter((name) => name !== 'an invite link');
+for (const name of PRESSED) {
+  const place = PLACES[name];
+  row(name, 'no answer and not done: told once, sent once, and it can be pressed again', {}, async (it) => {
+    await place.go(it);
+    await sentOnce(it, place);
+    await it.told(says(name));
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+    await it.page.locator(place.free).first().waitFor({ state: 'attached' });
+    await closesIt(it);
+    it.at.loses = '';
+    await place.go(it);
+    await isIn(it, place);
+    same([it.at.asked.length, await it.tells(), it.path()], [2, '', place.to ?? place.path.split('?')[0]], 'sent, told and where after the second press');
+  });
+  row(name, 'no answer and done: it is shown where it was pressed and nothing is told', { loses: 'answer' }, async (it) => {
+    await place.go(it);
+    await sentOnce(it, place);
+    await isIn(it, place);
+    await wait(1200);
+    same([it.at.asked.length, await it.tells(), await it.notices(), it.path()], [1, '', 0, place.to ?? place.path.split('?')[0]], 'sent, told and where');
+  });
+  row(name, 'no answer and the group cannot be read: told that no answer came', { loses: 'answer' }, async (it) => {
+    it.at.readsFail = true;
+    await place.go(it);
+    await it.told(says(name));
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  });
+  row(name, 'left before the wait is over, no answer and not done: told once on the page you are on', {}, async (it) => {
+    await place.go(it);
+    await sentOnce(it, place);
+    await goesAway(it, place);
+    await it.told(says(name));
+    await closesIt(it);
+    await wait(800);
+    same([it.at.asked.length, await it.tells()], [1, ''], 'sent, and told after ok');
+  });
+  row(name, 'left before the wait is over, no answer and done: nothing is told', { loses: 'answer' }, async (it) => {
+    await place.go(it);
+    await goesAway(it, place);
+    const path = it.path();
+    await wait(GIVEN_UP_MS + 1500);
+    same([it.at.asked.length, it.at.reads, await it.tells(), await it.notices(), it.path()], [1, 1, '', 0, path], 'sent, looked up, told and where');
+  });
+  row(name, 'refused: told at once in the words of the page', { answers: [[403, { error: 'not allowed' }]] }, async (it) => {
+    await place.go(it);
+    await it.told(`${lost(name)} not allowed`, 1500);
+    same([await it.notices(), it.at.asked.length, it.at.reads], [1, 1, 0], 'how many notices, requests and looks');
+  });
+  if (place.asked)
+    row(name, 'an ask without an answer that is in: it is shown as asked and nothing is told', { kind: 'private', loses: 'answer' }, async (it) => {
+      await place.go(it);
+      await it.page.locator(place.asked).waitFor({ timeout: PATIENT_MS });
+      await wait(800);
+      same([it.at.asked.length, await it.tells(), await it.page.locator(place.in).count()], [1, '', 0], 'sent, told and shown as in');
+    });
+}
+row('the featured group', 'pressed again after the page was left and opened, no answer and not done: sent once, told once', { waits: 9000 }, async (it) => {
+  await PLACES['the featured group'].go(it);
+  await it.goes('/news');
+  await it.page.locator('#featured-join').waitFor({ state: 'detached' });
+  await it.goes('/groups');
+  await PLACES['the featured group'].go(it);
+  await it.told(says('the featured group'), 14000);
+  await closesIt(it);
+  await wait(800);
+  same([it.at.asked.length, await it.tells()], [1, ''], 'sent, and told after ok');
+});
+row('the featured group', 'no answer: nothing is told before 20 seconds are over', { waits: 20000 }, async (it) => {
+  await PLACES['the featured group'].go(it);
+  await wait(18500);
+  same(await it.tells(), '', 'what is told after 18.5 seconds');
+  await it.told(says('the featured group'));
+});
+const leavesPage = async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  await it.press('#room-leave');
+  await it.press('#room-leave-confirm-yes');
+};
+CASES.push(['a leave on the page of the group, then a join in the list, both without an answer: the join is shown and nothing is told', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 7000 }, async (it, phone) => {
+  await leavesPage(it, phone);
+  await it.goes('/groups');
+  await PLACES['the featured group'].go(it);
+  await isIn(it, PLACES['the featured group']);
+  await wait(1500);
+  same([it.at.asked, it.at.mine, it.path(), await it.tells(), await it.notices()], [['garden/leave', 'garden/join'], true, '/groups/garden', '', 0], 'sent, stored, where and told');
+}]);
+CASES.push(['a leave on the page of the group, then a join in the list, both without an answer and only the leave done: told once, not joined', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 7000 }, async (it, phone) => {
+  await leavesPage(it, phone);
+  await it.goes('/groups');
+  it.at.loses = 'request';
+  await PLACES['the featured group'].go(it);
+  await it.told(says('the featured group'), 14000);
+  await closesIt(it);
+  await wait(1500);
+  same([it.at.asked, it.at.mine, await it.tells(), await it.notices()], [['garden/leave', 'garden/join'], false, '', 0], 'sent, stored and told');
+}]);
+
+const run = async () => {
+  const playwright = require('./browser');
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    try {
+      const jobs = CASES.filter(([name]) => ONLY.test(name)).flatMap((one) => ['phone', 'computer'].filter((size) => (one[1].only ?? size) === size).map((size) => [size === 'phone', one]));
+      if (!jobs.length) failed += 1;
+      await Promise.all(
+        Array.from({ length: LANES }, async () => {
+          for (let job = jobs.shift(); job; job = jobs.shift()) {
+            const [phone, [name, place, how, check]] = job;
+            const at = `${engine}-${phone ? 390 : 1280}: ${name}`;
+            const start = Date.now();
+            let it;
+            let why = '';
+            try {
+              it = await open(browser, phone, place, how);
+              await check(it, phone);
+            } catch (e) {
+              failed += 1;
+              why = `: ${e.message.split('\n')[0]}`;
+            } finally {
+              await it?.context.close();
+            }
+            console.log(`${why ? 'FAIL' : 'PASS'}  ${at}${why}  ${Date.now() - start} ms`);
+          }
+        })
+      );
+    } finally {
+      await browser.close();
+    }
+  }
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+};
+if (require.main === module) run();
+module.exports = { open, PLACES };
