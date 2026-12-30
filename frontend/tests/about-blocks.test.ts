@@ -67,7 +67,7 @@ import {
   httpUrl,
   LINK_MAX,
   linkFault,
-  ownDrop,
+  ownDrop, shownLink,
   isBlank,
   kindWord,
   markdownToHtml,
@@ -174,7 +174,12 @@ test('a block link whose coded site name does not decode is marked and saved as 
   assert.deepEqual(ownDrop('https://mnchen-3y.example/', 8, 'xn--'), { words: 'xn--', href: 'https://xn--mnchen-3y.example/', held: 'https://mnchen-3y.example/', faulty: true });
 });
 
-const typedLink = (raw: string) => [linkFault(raw), cleanLink(raw), wireBlock(blankBlock('text', { md: 'hi', href: raw, held: heldLink(raw) })).href];
+const typedLink = (raw: string) => {
+  const [clean, shown] = [cleanLink(raw), shownLink(raw)];
+  assert.equal(shown, clean ?? raw, raw.slice(0, 60));
+  if (clean !== null) assert.deepEqual([linkFault(shown), cleanLink(shown), shownLink(shown)], [null, clean, clean], raw.slice(0, 60));
+  return [linkFault(raw), clean, wireBlock(blankBlock('text', { md: 'hi', href: raw, held: heldLink(raw) })).href];
+};
 
 test('a sign nobody sees in the start of a block link is left out, and the link is saved as it is seen', () => {
   const dropped = ['\t', '\n', '\r', '\u200b', '\u00ad', '\u2060', '\ufeff', '\ufe00', '\ufe0f', '\u{e0100}', '\u180b', '\u180e', '\u034f', '\u115f', '\u3164', '\u2061', '\u2063', '\u2064', '\u206a'];
@@ -303,6 +308,31 @@ test('a block link whose site name holds a sign no site can have is marked, and 
   }
   const sites = { 'shop_a.example': 'shop_a.example', '_a.shop.example': '_a.shop.example', 'my-shop.example': 'my-shop.example', 'shop.example.': 'shop.example.', localhost: 'localhost', '1.2.3.4': '1.2.3.4', '2130706433': '127.0.0.1', '[::ffff:1.2.3.4]': '[::ffff:102:304]', 'm\u00fcnchen.example': 'xn--mnchen-3ya.example', '\u{1f43a}.example': 'xn--fp8h.example' };
   for (const [name, host] of Object.entries(sites)) assert.deepEqual(typedLink(`https://${name}/`), [null, `https://${host}/`, `https://${host}/`], name);
+});
+
+test('a block link that was left shows the address that is saved, and a marked one what was typed', () => {
+  const site = 'https://shop.example/';
+  const rows = {
+    'https://shop.example)': site,
+    '"https://shop.example"': site,
+    '(shop.example)': site,
+    '\u200bhttps://shop.example/': site,
+    'ht\u00adtps://shop.example/': site,
+    'shop.example': site,
+    'shop.example:8080/a': 'https://shop.example:8080/a',
+    'https://shop.example': site,
+    'HTTPS://Shop.Example/A': 'https://shop.example/A',
+    'm\u00fcnchen.example': 'https://xn--mnchen-3ya.example/',
+    'https://shop.example/a b': 'https://shop.example/a%20b',
+    '  ': ''
+  };
+  for (const [raw, shown] of Object.entries(rows)) {
+    typedLink(raw);
+    const saved = wireBlock(blankBlock('text', { md: 'hi', href: raw })).href;
+    assert.deepEqual([shownLink(raw), saved], [shown, shown], raw);
+  }
+  for (const raw of ['https://shop.example)/a', 'https//shop.example', '"https://shop.example', 'https://sh,op.example/ ', 'ftp://shop.example', longLink(LINK_MAX + 1)]) assert.equal(shownLink(raw), raw);
+  for (const old of ['https://https//shop.example/', 'https://shop.example)/']) assert.equal(shownLink(old), old);
 });
 
 test('no letter on the way of a right block link is marked, but for the empty site name', () => {
