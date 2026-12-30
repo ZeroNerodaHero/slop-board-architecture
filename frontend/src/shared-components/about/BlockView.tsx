@@ -1,5 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { type CSSProperties, Fragment, type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -671,14 +671,47 @@ function Clip({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boo
 }
 
 const SOUND_BROKEN = 'cannot play this sound';
+const SOUND_WHYS = [SOUND_BROKEN, 'cannot play'];
 const SOUND_WHY = cn(
-  'pointer-events-none absolute left-8 top-1/2 hidden w-max min-w-min max-w-[calc((100%_-_2rem)/var(--why-zoom,1))] origin-left -translate-y-1/2 scale-[var(--why-zoom,1)] text-balance text-left font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
+  'pointer-events-none invisible absolute left-8 top-1/2 hidden origin-left -translate-y-1/2 scale-[min(var(--why-zoom,1),2.22)] whitespace-nowrap font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
   TIP_CARD,
   'py-0 !text-textPrimary'
 );
 
+function SoundWhy({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
+  const labels = useRef<(HTMLSpanElement | null)[]>([]);
+  useLayoutEffect(() => {
+    const line = bar.current;
+    const all = labels.current.filter((el) => el !== null);
+    if (!line) return;
+    const fit = () => {
+      const room = line.getBoundingClientRect().width;
+      const fits = all.find((el) => el.getBoundingClientRect().width <= room);
+      for (const el of all) el.style.visibility = el === fits ? 'visible' : '';
+    };
+    fit();
+    const sized = new ResizeObserver(fit);
+    for (const el of [line, ...all]) sized.observe(el);
+    return () => sized.disconnect();
+  }, [bar]);
+  return SOUND_WHYS.map((words, i) => (
+    <span
+      key={words}
+      ref={(el) => {
+        labels.current[i] = el;
+      }}
+      aria-hidden
+      data-sound-why=""
+      className={SOUND_WHY}
+    >
+      {words}
+    </span>
+  ));
+}
+
 function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
   const audio = useRef<HTMLAudioElement | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
@@ -724,6 +757,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           </button>
         </Tooltip>
         <div
+          ref={bar}
           role="slider"
           aria-label="position in the sound"
           aria-valuemin={0}
@@ -745,11 +779,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           <div className="h-full bg-primaryBlue/40" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
         </div>
         <span className="shrink-0 text-xs tabular-nums text-textTertiary">{fmtClock(length ? length - time : 0)}</span>
-        {broken && (
-          <span aria-hidden data-sound-why="" className={SOUND_WHY}>
-            {SOUND_BROKEN}
-          </span>
-        )}
+        {broken && <SoundWhy bar={bar} />}
       </div>
     </Shell>
   );
