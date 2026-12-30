@@ -18,9 +18,13 @@ on:
       - 'test/ci/report.mjs'
       - 'test/ci/run.mjs'
       - 'test/ci/scripts.json'
+      - 'test/ci/typing-parts.test.mjs'
       - 'test/ci/why.mjs'
+      - 'test/manage-mock.js'
+      - 'test/manage-typing.js'
       - 'test/notice-typing.js'
       - 'test/chat-older.js'
+      - 'test/save-key.js'
   push:
     branches: [main]
     paths: *paths
@@ -43,4 +47,4 @@ jobs:
         with:
           node-version: 24
 
-      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/chat-older-parts.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs
+      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/chat-older-parts.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs test/ci/typing-parts.test.mjs

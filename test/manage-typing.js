@@ -1,9 +1,10 @@
-const playwright = require('./browser');
+const playwright = process.env.LIST ? null : require('./browser');
 const { ENDS, OUTSIDE, site } = require('./manage-mock');
 const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
+const [PART, PARTS] = (process.env.PART || '1/1').split('/').map(Number);
 const LANES = Number(process.env.LANES || 4);
 const NEXT_TAP_MS = 550;
 const NO_ANSWER_MS = 20500;
@@ -1536,30 +1537,35 @@ for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel
       same(await it.says(place, read), theirs, 'the window');
     };
 
+const JOBS = Object.entries(CASES)
+  .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
+  .concat(WIDE.map(([name, size, run, phone = false]) => [name, phone, run, size]))
+  .concat(ENDLESS.flatMap(([name, size, run]) => [true, false].map((phone) => [name, phone, run, size])))
+  .filter(([name]) => ONLY.test(name))
+  .filter((_, i) => (i >> 1) % PARTS === PART - 1);
+const placeOf = ([name, phone, , size = {}]) => `${phone ? 390 : (size.width ?? 1280)}: ${name}`;
+
 (async () => {
+  if (process.env.LIST) return console.log(JOBS.map(placeOf).join('\n'));
   let failed = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
     try {
-      const jobs = Object.entries(CASES)
-        .filter(([name]) => ONLY.test(name))
-        .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
-        .concat(WIDE.filter(([name]) => ONLY.test(name)).map(([name, size, run, phone = false]) => [name, phone, run, size]))
-        .concat(ENDLESS.filter(([name]) => ONLY.test(name)).flatMap(([name, size, run]) => [true, false].map((phone) => [name, phone, run, size])));
+      const jobs = [...JOBS];
       if (!jobs.length) failed += 1;
       await Promise.all(
         Array.from({ length: LANES }, async () => {
           for (let job = jobs.shift(); job; job = jobs.shift()) {
-            const [name, phone, run, size = {}] = job;
-            const at = `${engine}-${phone ? 390 : (size.width ?? 1280)}`;
+            const [, phone, run, size = {}] = job;
+            const at = `${engine}-${placeOf(job)}`;
             let it;
             try {
               it = await open(browser, phone, size);
               await run(it, phone);
-              console.log(`PASS  ${at}: ${name}`);
+              console.log(`PASS  ${at}`);
             } catch (e) {
               failed += 1;
-              console.log(`FAIL  ${at}: ${name}: ${e.message.split('\n')[0]}`);
+              console.log(`FAIL  ${at}: ${e.message.split('\n')[0]}`);
             } finally {
               await it?.context.close();
             }
