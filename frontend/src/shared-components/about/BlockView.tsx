@@ -753,6 +753,41 @@ function DayText({ text }: { text: string }) {
 const FLUSH_WORDS =
   '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap [&_blockquote:is([data-flush],[data-flush]_*)]:pl-2';
 
+const DAY_NUMBERS = '[&_ol[data-mark]>li::marker]:text-[length:var(--mark)]';
+
+function shrinkMarks(panel: HTMLElement) {
+  const lists = [...panel.querySelectorAll<HTMLOListElement>('.about-md ol')];
+  for (const list of lists) list.removeAttribute('data-mark');
+  const measured = lists.flatMap((list) => {
+    const line = list.lastElementChild;
+    if (!line || list.closest('[data-flush]')) return [];
+    const probe = document.createElement('span');
+    probe.textContent = `${list.start + list.children.length - 1}. `;
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-variant-numeric:tabular-nums';
+    const { fontFamily, fontWeight, fontStyle, letterSpacing } = getComputedStyle(line);
+    Object.assign(probe.style, { fontFamily, fontWeight, fontStyle, letterSpacing, fontSize: getComputedStyle(line, '::marker').fontSize });
+    return [{ list, line, probe }];
+  });
+  for (const { probe } of measured) panel.append(probe);
+  const left = panel.getBoundingClientRect().left;
+  const rooms = measured.map(({ line }) => line.getBoundingClientRect().left - left);
+  const small = new Set<HTMLElement>();
+  for (let round = 0; round < 4; round++) {
+    const wide = measured.map(({ probe }) => probe.getBoundingClientRect().width);
+    measured.forEach(({ probe }, i) => {
+      if (wide[i]! <= rooms[i]! + 0.05) return;
+      probe.style.fontSize = `${(parseFloat(probe.style.fontSize) * rooms[i]!) / wide[i]!}px`;
+      small.add(probe);
+    });
+  }
+  for (const { list, probe } of measured) {
+    probe.remove();
+    if (!small.has(probe)) continue;
+    list.style.setProperty('--mark', probe.style.fontSize);
+    list.toggleAttribute('data-mark', true);
+  }
+}
+
 function shrinkLetters(quote: HTMLElement, room: number) {
   const spans = [...quote.querySelectorAll<HTMLElement>('[data-size]')];
   const widthsAs = (width: string) => {
@@ -798,6 +833,7 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
         one.toggleAttribute('data-flush', flush);
         if (flush && one.matches('blockquote') && widthAs(one, 'min-content') > room + 0.05) shrinkLetters(one, room);
       }
+      shrinkMarks(el);
     };
     fit();
     const sized = new ResizeObserver(fit);
@@ -838,7 +874,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         {shows === 'day' ? (
           <DayText text={b.days?.[day] ?? ''} />
         ) : shows === 'md' ? (
-          <HtmlView html={html} className={FLUSH_WORDS} />
+          <HtmlView html={html} className={cn(FLUSH_WORDS, DAY_NUMBERS)} />
         ) : (
           <p className="truncate text-textTertiary">nothing set</p>
         )}
