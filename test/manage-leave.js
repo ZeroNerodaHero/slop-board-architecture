@@ -158,6 +158,7 @@ const leave = async (it, go) => {
   it.at.came.length = 0;
   it.at.done.length = 0;
   await go(it);
+  for (const end = Date.now() + 3000; held.length && !it.at.came.length && Date.now() < end; ) await wait(10);
   await wait(150);
   for (const answer of held) answer();
   await wait(100);
