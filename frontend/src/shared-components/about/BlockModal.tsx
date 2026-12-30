@@ -15,6 +15,7 @@ import { BlockView, type PageMeta } from './BlockView';
 import { MarkRow } from './FormatTools';
 import { FullLine, useFull } from './FullLine';
 import { KIND_ICON } from './GridParts';
+import { FaceScale } from './face-scale';
 import { caretToEnd } from './text-room';
 
 type Fit = { w: number; h: number; k: number };
@@ -233,7 +234,9 @@ export function BlockModal({
                   style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', '--why-zoom': 1 / fit.k } as CSSProperties}
                   className="overflow-hidden"
                 >
-                  <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />
+                  <FaceScale value={fit.k}>
+                    <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />
+                  </FaceScale>
                 </div>
               </div>
             )}

@@ -1,5 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { type CSSProperties, Fragment, type ReactNode, type RefObject, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
   ACCENTS,
@@ -36,6 +36,7 @@ import { compactCount } from '@/utils/count';
 
 import { cheapPieces } from './cheap-drawing.ts';
 import { plainWeight, tooDear } from './drawing-cost.ts';
+import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { RichText } from './RichText';
@@ -673,13 +674,14 @@ function Clip({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boo
 const SOUND_BROKEN = 'cannot play this sound';
 const SOUND_WHYS = [SOUND_BROKEN, 'cannot play'];
 const SOUND_WHY = cn(
-  'pointer-events-none invisible absolute left-8 top-1/2 hidden origin-left -translate-y-1/2 scale-[min(var(--why-zoom,1),2.22)] whitespace-nowrap font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
+  'pointer-events-none invisible absolute right-0 top-1/2 hidden origin-right data-[fits]:visible data-[fits]:left-8 data-[fits]:right-auto data-[fits]:origin-left -translate-y-1/2 scale-[min(var(--why-zoom,1),2.22)] whitespace-nowrap font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
   TIP_CARD,
   'py-0 !text-textPrimary'
 );
 
 function SoundWhy({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
   const labels = useRef<(HTMLSpanElement | null)[]>([]);
+  const scale = useContext(FaceScale);
   useLayoutEffect(() => {
     const line = bar.current;
     const all = labels.current.filter((el) => el !== null);
@@ -687,13 +689,13 @@ function SoundWhy({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
     const fit = () => {
       const room = line.getBoundingClientRect().width;
       const fits = all.find((el) => el.getBoundingClientRect().width <= room);
-      for (const el of all) el.style.visibility = el === fits ? 'visible' : '';
+      for (const el of all) el.toggleAttribute('data-fits', el === fits);
     };
     fit();
     const sized = new ResizeObserver(fit);
     for (const el of [line, ...all]) sized.observe(el);
     return () => sized.disconnect();
-  }, [bar]);
+  }, [bar, scale]);
   return SOUND_WHYS.map((words, i) => (
     <span
       key={words}
