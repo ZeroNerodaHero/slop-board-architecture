@@ -1750,7 +1750,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     wantedOf.current.set(open.opening, open);
     const ends = pressing(open);
     void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      same() ? ends(send(open, draftItem, stay, waited, press, turn), turn) : Promise.resolve(), () => open
+      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), () => open
     );
   }
 
