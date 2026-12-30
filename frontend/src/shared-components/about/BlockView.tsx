@@ -808,25 +808,27 @@ function shrinkMarks(panel: HTMLElement) {
   }
 }
 
-function shrinkLetters(quote: HTMLElement, room: number) {
-  const spans = [...quote.querySelectorAll<HTMLElement>('[data-size]')];
+const LARGE = '[data-size],h2,h3';
+
+function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number) {
   const widthsAs = (width: string) => {
-    for (const one of spans) one.style.width = width;
-    return spans.map((one) => parseFloat(getComputedStyle(one).width));
+    for (const one of large) one.style.width = width;
+    return large.map((one) => parseFloat(getComputedStyle(one).width));
   };
   for (let round = 0; round < 4; round++) {
-    quote.style.width = `${room}px`;
-    for (const one of spans) one.style.display = 'inline-block';
+    view.style.width = `${room}px`;
+    for (const one of large) one.style.display = 'inline-block';
     const rooms = widthsAs('100%');
     const least = widthsAs('min-content');
-    const sizes = spans.map((one) => parseFloat(getComputedStyle(one).fontSize));
-    quote.style.width = '';
-    for (const one of spans) one.style.display = one.style.width = '';
-    const wide = new Set(spans.filter((_, i) => least[i]! > rooms[i]! + 0.05));
+    const sizes = large.map((one) => parseFloat(getComputedStyle(one).fontSize));
+    view.style.width = '';
+    for (const one of large) one.style.display = one.style.width = '';
+    const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
     if (wide.size === 0) return;
-    spans.forEach((one, i) => {
+    large.forEach((one, i) => {
       const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
-      if (wide.has(one) && !(outer && wide.has(outer))) one.style.fontSize = `${(sizes[i]! * rooms[i]!) / least[i]!}px`;
+      const waits = one.matches('h2,h3') && large.some((inner) => inner !== one && wide.has(inner) && one.contains(inner));
+      if (wide.has(one) && !waits && !(outer && wide.has(outer))) one.style.fontSize = `${(sizes[i]! * rooms[i]!) / least[i]!}px`;
     });
   }
 }
@@ -835,9 +837,11 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
   useLayoutEffect(() => {
     const el = panel.current;
     const block = el?.parentElement;
-    if (!el || !block) return;
-    const all = [...el.querySelectorAll<HTMLElement>('.about-md > :is(ul, ol, blockquote)')];
-    if (all.length === 0) return;
+    const view = el?.querySelector<HTMLElement>('.about-md');
+    if (!el || !block || !view) return;
+    const inset = [...view.querySelectorAll<HTMLElement>(':scope > :is(ul, ol, blockquote)')];
+    const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
+    if (inset.length + large.length === 0) return;
     const widthAs = (one: HTMLElement, width: string) => {
       one.style.width = width;
       const px = parseFloat(getComputedStyle(one).width);
@@ -845,19 +849,18 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
       return px;
     };
     const fit = () => {
-      for (const one of all) for (const sized of one.querySelectorAll<HTMLElement>('[data-size]')) sized.style.fontSize = '';
+      for (const one of large) one.style.fontSize = '';
       const room = widthAs(el, '100vw');
-      for (const one of all) {
+      for (const one of inset) {
         one.removeAttribute('data-flush');
-        const flush = widthAs(one, 'min-content') > room + 0.05;
-        one.toggleAttribute('data-flush', flush);
-        if (flush && one.matches('blockquote') && widthAs(one, 'min-content') > room + 0.05) shrinkLetters(one, room);
+        one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
       }
+      if (large.length > 0 && widthAs(view, 'min-content') > room + 0.05) shrinkLetters(view, large, room);
       shrinkMarks(el);
     };
     fit();
     const sized = new ResizeObserver(fit);
-    for (const one of [block, ...all]) sized.observe(one);
+    for (const one of [block, view, ...inset]) sized.observe(one);
     return () => sized.disconnect();
   }, [panel, html]);
 }

@@ -107,6 +107,7 @@ const counted = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `$
 const NUMBERED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [counted(7, 9), counted(9, 11), counted(1, 11), counted(98, 100), `- moss\n${counted(98, 100).replace(/^/gm, '  ')}`, '- moss'].map((md, j) => block(`${font}mark${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: j === 3 ? 6 : 2, h: 12, col: 1 + (j < 4 ? j * 2 : (j - 4) * 2 + 12), row: 1 + i * 13 })));
 const TWO = INDENTED.map((b, i) => ({ ...b, w: 2, h: 60, col: 1 + i * 2 }));
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
+const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
 const silence = () => {
@@ -719,6 +720,29 @@ const CASES = {
     how: { blocks: LARGE_FITS },
     async run({ page }) {
       same(await sizesOf(page, PAGE), [[28], [28], [21, 17.5], [21, 17.5]], 'sizes');
+    }
+  },
+  'page: large text in the words of a day is not cut': {
+    views: ['turned phone at 125', 'tablet at 125', 'tablet'],
+    how: { blocks: BIG_WORDS },
+    async run({ page, view }) {
+      const clean = async (what) => same((await cutOf(page, PAGE)).flatMap(({ cut }, i) => (cut.length ? [`${BIG_WORDS[i].id}: ${cut}`] : [])).slice(0, 8), [], what);
+      await clean('letters cut');
+      const narrow = await sizesOf(page, PAGE);
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      same(await sizesOf(page, PAGE), BIG_WORDS.map((_, i) => [[28], [28], [32], [21, 28]][i % 4]), 'sizes in a wide window');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      await clean('letters cut, narrow again');
+      same(await sizesOf(page, PAGE), narrow, 'sizes, narrow again');
+    }
+  },
+  'grid: large text in the words of a day is not cut': {
+    views: ['tablet at 125'],
+    how: { blocks: BIG_WORDS, edit: true },
+    async run({ page }) {
+      same((await cutOf(page, GRID)).flatMap(({ cut }, i) => (cut.length ? [`${BIG_WORDS[i].id}: ${cut}`] : [])).slice(0, 8), [], 'letters cut');
     }
   },
   'page: the play sign of a clip is white in every text colour': {
