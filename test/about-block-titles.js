@@ -51,6 +51,7 @@ const SCHEDULES = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => lai
 const tilesFor = (n) => Array.from({ length: n }, (_, i) => ({ file: 0, label: [SHORT, 'moss', WORD][i % 3], href: i % 2 ? '' : LINK }));
 const galleries = (counts, widths) => counts.flatMap((n, i) => laid({ [`tiles${n}x`]: { kind: 'gallery', items: tilesFor(n) } }, widths).map((b) => ({ ...b, row: 1 + i * 5 })));
 const NARROW = galleries([1, 3, 12], [1, 2, 3]);
+const BARE = laid({ bare: { kind: 'gallery', fill: 'none', items: ['otter', 'moss', SHORT, 'ann', WORD].map((label) => ({ file: 0, label, href: LINK })) } }, [1, 2, 3, 6]);
 const ROOMY = galleries([12], [6, 9]);
 const PAINTS = { plain: {}, orange: { fill: 'accent', accent: '#ff8800' }, blue: { fill: 'accent' }, picture: { fill: 'image', bg: 7 } };
 const PAINTED = Object.entries(PAINTS).flatMap(([name, more], i) => laid({ [name]: { kind: 'schedule', days: DAYS, h: 8, ...more } }, [1, 2, 3, 4, 6]).map((b) => ({ ...b, row: 1 + i * 9 })));
@@ -159,6 +160,32 @@ const tilesOf = (page, where) =>
       const tops = [...list.children].map((item) => Math.round(item.getBoundingClientRect().top));
       return [{ box: edges(face), cell: edges(cell), room: edges(list), parts, tiles: tops.length, row: tops.filter((top) => top === tops[0]).length, least: 136 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) * scale, gap: parseFloat(getComputedStyle(list).columnGap) * scale }];
     }), where);
+const ringsOf = async (page, where, count) => {
+  const cells = page.locator(where).filter({ has: page.locator('ul a') });
+  same(await cells.count(), count, 'galleries with links');
+  const out = [];
+  await page.keyboard.press('Tab');
+  for (let i = 0; i < count; i++) {
+    for (const [name, at] of [['first', 0], ['middle', 2], ['last', 4]]) {
+      const link = cells.nth(i).locator('a').nth(at);
+      await link.focus();
+      out.push(await link.evaluate((el, what) => {
+        const drawn = [el, ...el.querySelectorAll('*')].filter((one) => getComputedStyle(one).outlineStyle === 'solid');
+        if (drawn.length !== 1) return `${what}: ${drawn.length} rings`;
+        const [ring] = drawn;
+        const { outlineWidth, outlineOffset } = getComputedStyle(ring);
+        const by = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+        const r = ring.getBoundingClientRect();
+        const box = el.closest('ul').parentElement.getBoundingClientRect();
+        const over = Math.max(box.left - r.left, r.right - box.right, box.top - r.top, r.bottom - box.bottom) + by;
+        if (over > 0.5) return `${what} in ${Math.round(box.width)} px: ${over.toFixed(1)} px over`;
+        if (outlineWidth !== '2px') return `${what}: ${outlineWidth} wide`;
+        return ring === el.lastElementChild ? '' : `${what}: under the shade`;
+      }, name));
+    }
+  }
+  return out.filter(Boolean);
+};
 const tilesInside = (found, count, what) => {
   same(found.length, count, `${what}: galleries found`);
   const past = (part, box) => Math.max(part.right - box.right, box.left - part.left);
@@ -459,6 +486,28 @@ const CASES = {
       const found = await tilesOf(page, PAGE);
       tilesInside(found, ROOMY.length, 'page');
       same(found.map(({ row }) => row), found.map(({ room, least, gap }) => Math.max(1, Math.floor((room.right - room.left + gap + 0.01) / (least + gap)))), 'tiles in the first row');
+    }
+  },
+  'page: the focus ring stays inside a gallery without a background': {
+    views: ['turned phone', 'tablet at 125', 'computer at 80', 'computer'],
+    how: { blocks: BARE },
+    async run({ page }) {
+      same(await ringsOf(page, PAGE, BARE.length), [], 'rings over the border');
+    }
+  },
+  'preview: the focus ring stays inside a gallery without a background': {
+    views: ['tablet', 'computer'],
+    how: { blocks: BARE, edit: true },
+    async run({ page }) {
+      same(await page.locator(`${GRID} ul a`).count(), 0, 'links in the grid');
+      await openWindow(page, BARE[0].id);
+      same(await page.locator(`${FACE} ul a`).count(), 0, 'links in the window of a block');
+      await closeWindow(page);
+      if (await page.locator('#about-more').count()) await page.locator('#about-more').click();
+      await page.locator('#about-preview').click();
+      await page.locator('#about-preview-publish').waitFor();
+      await wait(500);
+      same(await ringsOf(page, '[role=dialog] [data-kind]', BARE.length), [], 'rings over the border');
     }
   },
   'page: a narrow tile is the link on its whole box': {
