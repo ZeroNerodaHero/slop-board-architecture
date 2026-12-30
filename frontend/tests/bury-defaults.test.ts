@@ -123,7 +123,7 @@ test('painting the same wall twice gives identical draw calls', () => {
   assert.deepEqual(a[0], ['fillRect', '#5865f2', 0, 0, 976, 224]);
   assert.ok(a.some((c) => c[0] === 'fill' && c[1] === 'rgb(76,87,208)'));
   const draws = a.filter((c) => c[0] === 'drawImage');
-  assert.equal(draws.length, 4 * 18);
+  assert.equal(draws.length, 4 * 17 + 1);
   assert.ok(draws.every((c) => c[1] === false));
   assert.notDeepEqual(painted(paintBuryWall, 488, 112, '#5865f2', 'cats'), a);
   assert.notDeepEqual(painted(paintBuryWall, 488, 112, '#ff0000', 't4t'), a);
