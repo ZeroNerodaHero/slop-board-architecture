@@ -11,6 +11,7 @@ const ARMED: readonly [string, string, string, string][] = [
   ['strikeThrough', 's', 's,strike,del', 'line-through']
 ];
 
+type Turn = { text: Text; spot: number; was: string; sign: string };
 type Spot = Pick<Range, 'startContainer' | 'startOffset' | 'endContainer' | 'endOffset'>;
 
 function twinOf(root: Node, copy: Node, node: Node): Node {
@@ -116,21 +117,21 @@ export function caretPastRedo(root: HTMLElement, before: string) {
   if (line && lineSpot(line, at) > 0 && root.querySelectorAll('br').length >= before.split('<br').length) caretPastBreak(root);
 }
 
-function turnSpace(text: Text, sign: string, spot = text.length - 1) {
+function turnSpace(text: Text, sign: string, spot: number) {
   const s = window.getSelection();
   const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0 } = s ?? {};
-  text.replaceData(spot, 1, sign);
+  text.replaceData(spot, sign.length, sign);
   if (s && anchorNode && focusNode && (anchorNode === text || focusNode === text)) s.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
 }
 
-export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>): boolean {
+export function firmSpace(root: HTMLElement, spot: Spot, firm: Set<Text>, spaces = /^ $/): boolean {
   const { endContainer: text, endOffset } = spot;
   const line = lineAt(root, text);
-  if (!line || !(text instanceof Text) || text.data.slice(endOffset) !== ' ') return false;
+  if (!line || !(text instanceof Text) || !spaces.test(text.data.slice(endOffset))) return false;
   const past = document.createRange();
   past.setStart(text, text.length);
   if (!/^\u200b*[^ \n\u200b]/.test(plainRows(partOf(line, past, false)))) return false;
-  turnSpace(text, '\u00a0');
+  turnSpace(text, '\u00a0', endOffset);
   firm.add(text);
   return true;
 }
@@ -169,7 +170,7 @@ export function holdLone(root: HTMLElement, spot: Spot, words: string, firm: Set
   const { startContainer, startOffset, endContainer, endOffset } = spot;
   if (startContainer !== endContainer || startOffset === endOffset || !/^[^\n]*[ \t][^\n]*$/.test(words)) return false;
   const line = lineAt(root, startContainer);
-  return line !== null && startsRow(line, startContainer, startOffset) && firmSpace(root, spot, firm);
+  return line !== null && startsRow(line, startContainer, startOffset) && firmSpace(root, spot, firm, /^ +$/);
 }
 
 function losesLink(line: HTMLElement, text: Text, at: number): boolean {
@@ -190,31 +191,37 @@ export function overSpaces(root: HTMLElement, { startContainer, startOffset, end
   return spaces ? { text, at: at + spaces.length, spaces } : null;
 }
 
-export function freeSpace(root: HTMLElement) {
+export function freeSpace(root: HTMLElement, all = false) {
   const at = spotIn(root);
   const line = at && lineAt(root, at.endContainer);
   const [text, spot] = (line && signAfter(line, at.endContainer, at.endOffset)) ?? [];
   if (!line || !text || spot === undefined || text.data[spot] !== '\u00a0') return;
-  if (/[^ \n\u200b]\u200b*$/.test(plainRows(partOf(line, at, true)))) turnSpace(text, ' ', spot);
+  if (/[^ \n\u200b]\u200b*$/.test(plainRows(partOf(line, at, true)))) turnSpace(text, all ? ' '.repeat(spacesAt(text, spot)) : ' ', spot);
 }
+
+const spacesAt = (text: Text, spot: number) => /^[ \u00a0]*/.exec(text.data.slice(spot))?.[0].length ?? 0;
 
 export function mendSpaces(root: HTMLElement, firm: Set<Text>, known: () => boolean) {
   if (!firm.size || known()) return;
-  const wrong = [...firm].reverse().flatMap((text) => {
+  const ends: Turn[] = [];
+  const runs: Turn[] = [];
+  for (const text of [...firm].reverse()) {
     const line = root.contains(text) ? lineAt(root, text) : null;
-    return [...new Set([text.length - 1, 0])].flatMap((spot) => {
-      const was = text.data[spot] ?? '';
-      const sign = line && startsRow(line, text, spot) ? '\u00a0' : ' ';
-      return line && /[ \u00a0]/.test(was) && was !== sign ? [{ text, spot, was, sign }] : [];
-    });
-  });
-  for (const { text, spot, was, sign } of wrong) {
-    turnSpace(text, sign, spot);
-    if (known()) return;
-    turnSpace(text, was, spot);
+    if (!line) continue;
+    const add = (to: Turn[], spot: number, size: number) => {
+      const was = text.data.slice(spot, spot + size);
+      const sign = (startsRow(line, text, spot) ? '\u00a0' : ' ').padEnd(size);
+      if (/^[ \u00a0]+$/.test(was) && was !== sign) to.push({ text, spot, was, sign });
+    };
+    const from = text.data.trimEnd().length;
+    for (const spot of new Set([text.length - 1, 0])) add(ends, spot, 1);
+    if (text.length - from > 1) add(runs, from, text.length - from);
   }
-  for (const { text, spot, sign } of wrong) turnSpace(text, sign, spot);
-  if (!known()) for (const { text, spot, was } of wrong) turnSpace(text, was, spot);
+  for (const turns of [...[...ends, ...runs].map((one) => [one]), ends, [...ends, ...runs]]) {
+    for (const { text, spot, sign } of turns) turnSpace(text, sign, spot);
+    if (known()) return;
+    for (const { text, spot, was } of turns.toReversed()) turnSpace(text, was, spot);
+  }
 }
 
 function startsRow(line: HTMLElement, text: Node, spot: number): boolean {

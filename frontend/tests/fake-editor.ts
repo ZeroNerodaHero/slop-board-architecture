@@ -747,11 +747,14 @@ function loosen(words: string) {
 
 function eatLone(words: string) {
   const { startContainer, startOffset, endContainer: text, endOffset } = selection.range!;
-  if (!(text instanceof FakeText) || (startContainer === text && startOffset === endOffset) || text.data.slice(endOffset) !== ' ' || !/^[^\n]*[ \t][^\n]*$/.test(words)) return;
+  if (!(text instanceof FakeText) || (startContainer === text && startOffset === endOffset) || !/^[ \u00a0] *$/.test(text.data.slice(endOffset)) || !/^[^\n]*[ \t][^\n]*$/.test(words)) return;
   const row = new FakeRange();
   row.from = [linesOf().find((one) => one.contains(startContainer))!, 0];
   row.to = [startContainer, startOffset];
-  if (!row.cloneContents().textContent) text.replaceData(endOffset, 1, '');
+  if (row.cloneContents().textContent) return;
+  const spaces = text.length - endOffset;
+  if (text.data[endOffset] === ' ') text.replaceData(endOffset, spaces, '');
+  else text.replaceData(text.length - 1, 1, '\u00a0');
 }
 
 function putSplit(words: string) {

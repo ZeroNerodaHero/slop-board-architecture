@@ -765,7 +765,7 @@ export function RichText({
       } else document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
-      if (ref.current && held) freeSpace(ref.current);
+      if (ref.current && held) freeSpace(ref.current, !text.includes('\n'));
       if (ref.current && text.endsWith('\n')) noteSpace(ref.current, lost.current, false);
       if (ref.current) keepSizes(ref.current, { pasted: true });
       if (ref.current && heads) fits = plainHeads(ref.current, heads);
@@ -1105,7 +1105,7 @@ export function RichText({
           if (native.inputType === 'insertText' && native.data === ' ' && kit === 'full') lineShortcut(e.currentTarget);
           else if (native.inputType === 'insertParagraph') dropHeads(headsIn(e.currentTarget).filter((el) => !el.textContent?.replace(/\u200b/g, '').trim()));
           if (native.inputType === 'insertLineBreak') caretPastBreak(e.currentTarget);
-          if (lone.current) freeSpace(e.currentTarget);
+          if (lone.current) freeSpace(e.currentTarget, true);
           lone.current = false;
           const made = native.inputType === 'insertParagraph' ? split.current?.() : null;
           if (made) keepSplit(splits.current, made);
