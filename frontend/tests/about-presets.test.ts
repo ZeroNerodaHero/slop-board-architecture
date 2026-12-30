@@ -225,7 +225,7 @@ test('a preset thumbnail is inert and plays nothing', () => {
   assert.match(parts, /useMemo\(\(\) => liveOf\(doc, socials\), \[doc, socials\]\)/);
   assert.doesNotMatch(parts.slice(parts.indexOf('class ThumbCatch')), /<Tooltip|tabIndex|onClick|autoPlay/);
   const view = src('shared-components/about/BlockView.tsx');
-  assert.match(view, /if \(still\)\s*return \(\s*<div className=\{cn\('flex w-full items-center justify-center[^']*', className\)\}>\s*<PlayGlyph size=\{40\} \/>/);
+  assert.match(view, /if \(still\)\s*return \(\s*<div className=\{cn\('flex w-full items-center justify-center[^']*', className\)\}>\s*<PlayGlyph size=\{40\} className="\[&&&\]:text-white" \/>/);
   assert.match(view, /<Picture b=\{b\} name=\{name\} edit=\{edit\} still=\{still\} \/>/);
 });
 

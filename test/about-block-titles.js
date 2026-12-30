@@ -75,6 +75,7 @@ const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, midd
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
+const SIGNS = ['', '#003300', '#ffee88'].flatMap((ink, i) => [{ kind: 'clip', title: 'moss', file: 9 }, { kind: 'image', title: 'moss', file: 9, video: true }].flatMap((one, j) => [{}, { fill: 'accent', accent: '#ff8800' }].map((paint, k) => block(`sign${i}${j}${k}`, { ...one, ...paint, ink, w: 4, h: 6, col: 1 + (j * 2 + k) * 4, row: 1 + i * 7 }))));
 const TUNE = 21;
 const CONTROLS = {
   buttons: { kind: 'buttons', items: [LINK, LINK, ''].map((href, i) => ({ file: 0, label: `otter ${i + 1}`, href })) },
@@ -425,6 +426,7 @@ const readable = async (page, where, what) => {
   same(wrong.slice(0, 4), [], what);
 };
 
+const signsOf = (page, where) => page.evaluate((spots) => [...document.querySelectorAll(spots)].map((cell) => getComputedStyle(cell.querySelector('svg[width="40"] polygon')).fill), where);
 const waresOf = (page, where) =>
   page.evaluate((spots) => {
     const parts = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
@@ -558,6 +560,20 @@ const CASES = {
     how: { blocks: LOOSE },
     async run({ page }) {
       same(await indentsOf(page, PAGE), ['ul 20 disc', 'ul 20 disc', 'blockquote 12 2px', 'blockquote 12 2px'], 'indents');
+    }
+  },
+  'page: the play sign of a clip is white in every text colour': {
+    views: ['tablet', 'computer'],
+    how: { blocks: SIGNS },
+    async run({ page }) {
+      same(await signsOf(page, PAGE), SIGNS.map(() => 'rgb(255, 255, 255)'), 'signs');
+    }
+  },
+  'grid: the play sign of a clip is white in every text colour': {
+    views: ['tablet', 'computer'],
+    how: { blocks: SIGNS, edit: true },
+    async run({ page }) {
+      same(await signsOf(page, GRID), SIGNS.map(() => 'rgb(255, 255, 255)'), 'signs');
     }
   },
   'page: the days of a painted schedule read in the light theme': {
