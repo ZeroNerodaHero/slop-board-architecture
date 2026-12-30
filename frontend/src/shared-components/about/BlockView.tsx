@@ -727,7 +727,10 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
       <div
         id={`${id}-panel`}
         aria-live="polite"
-        className="relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:flex-none"
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:flex-none',
+          shows !== 'none' && b.fill !== 'none' && 'w-min min-w-full max-w-[calc(100%+1.5rem)] self-center'
+        )}
       >
         {shows === 'day' ? (
           <DayText text={b.days?.[day] ?? ''} />

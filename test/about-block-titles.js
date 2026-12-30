@@ -69,6 +69,8 @@ const QUOTES = laid({ quote: { kind: 'quote', md: WORD, sub: WORD } }, [1, 2, 3]
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]);
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
+const WIDEST = 'Wow @mW moss';
+const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
@@ -321,7 +323,63 @@ const readable = async (page, where, what) => {
   same(wrong.slice(0, 4), [], what);
 };
 
+const cutOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].map((cell) => {
+      const panel = cell.querySelector('[aria-live]');
+      const block = panel.parentElement;
+      const box = block.getBoundingClientRect();
+      const edge = parseFloat(getComputedStyle(block).borderLeftWidth);
+      const inner = panel.getBoundingClientRect();
+      const walk = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+      const cut = [];
+      let letters = 0;
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+        for (let i = 0; i < node.data.length; i += 1) {
+          const range = document.createRange();
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const r = range.getBoundingClientRect();
+          if (!r.width || !node.data[i].trim()) continue;
+          letters += 1;
+          const over = Math.max(r.right - Math.min(inner.right, box.right - edge), Math.max(inner.left, box.left + edge) - r.left);
+          if (over > 0.5) cut.push(`${node.data[i]} by ${over.toFixed(1)}`);
+        }
+      }
+      return { wide: Math.round(box.width), letters, cut: [...new Set(cut)] };
+    }), where);
+const uncut = async (page, where, count, what) => {
+  const found = await cutOf(page, where);
+  same(found.map(({ letters }) => letters), Array(count).fill(WIDEST.replaceAll(' ', '').length), `${what}: letters`);
+  same(found.flatMap(({ wide, cut }, i) => (cut.length ? [`${i + 1}. of ${wide} px: ${cut}`] : [])), [], `${what}: letters cut`);
+};
+
 const CASES = {
+  'page: no letter of a day is cut': {
+    views: ALL,
+    how: { blocks: WORDY },
+    async run({ page }) {
+      await uncut(page, PAGE, WORDY.length, 'page');
+    }
+  },
+  'grid: no letter of a day is cut': {
+    views: ['phone', 'turned phone at 125', 'tablet', 'tablet at 125', 'computer at 80'],
+    how: { blocks: WORDY, edit: true },
+    async run({ page }) {
+      await uncut(page, GRID, WORDY.length, 'grid');
+    }
+  },
+  'window: no letter of a day is cut': {
+    views: ['phone', 'tablet', 'tablet at 125'],
+    how: { blocks: WORDY, edit: true },
+    async run({ page }) {
+      for (const { id } of WORDY.filter(({ w }) => w < 3)) {
+        await openWindow(page, id);
+        await uncut(page, FACE, 1, `window of ${id}`);
+        await closeWindow(page);
+      }
+    }
+  },
   'page: the days of a painted schedule read in the light theme': {
     views: ['turned phone', 'tablet', 'tablet at 125', 'computer at 80', 'computer'],
     how: { blocks: PAINTED, theme: 'light' },
