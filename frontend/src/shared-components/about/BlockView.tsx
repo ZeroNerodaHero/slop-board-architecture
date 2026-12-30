@@ -86,7 +86,16 @@ const BREAKS = '[overflow-wrap:anywhere]';
 const TITLE = cn('text-sm font-bold text-textPrimary', BREAKS);
 const HEADER =
   "flex min-h-14 flex-col overflow-hidden bg-cover bg-center px-3 pb-2.5 before:h-2.5 before:content-[''] [[data-fitting]_&]:shrink-0 [[data-fitting]_&]:overflow-visible [[data-fitting]_&]:before:h-0";
-const HEADING_WORDS = cn(BREAKS, '[@container(max-width:5.25rem)]:truncate');
+const HEADING_FACE = 'relative aspect-square h-auto w-[min(3.5rem,100%)] shrink-0 rounded-avatar text-xl';
+const HEADING_ROW = '[@container(max-width:5.25rem)]:my-auto [@container(max-width:5.25rem)]:flex-col [@container(max-width:5.25rem)]:gap-2';
+const HEADING_UNDER: Record<AboutBlock['align'], string> = {
+  left: '[@container(max-width:5.25rem)]:items-start',
+  center: '[@container(max-width:5.25rem)]:items-center',
+  right: '[@container(max-width:5.25rem)]:items-end'
+};
+const HEADING_WORDS = cn('min-w-0', BREAKS, '[@container(max-width:5.25rem)]:w-full [@container(max-width:5.25rem)]:flex-none');
+const HEADING_TITLE = '[@container(max-width:5.25rem)]:text-[length:clamp(0.875rem,100cqw,1.5rem)]';
+const BESIDE_ART = 'pr-[clamp(0.75rem,100%_-_4.25rem,6rem)]';
 const ONE_COLUMN =
   'flex-col gap-0.5 rounded-card px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:data-[lines]:rounded-card [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
 const LINK_LINES = 'data-[lines]:rounded-card';
@@ -241,44 +250,46 @@ function Shell({
 function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: PageMeta; ink?: Inline }) {
   const banner = b.fill === 'accent' || b.fill === 'image';
   const art = banner && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
-  const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold');
+  const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold', HEADING_TITLE);
   const body = (
-    <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24', !ink && '[container-type:inline-size]')}>
-      <Face name={name} version={meta.avatar} className="size-14 shrink-0 rounded-avatar text-xl" />
-      {ink ? (
-        <div className={cn('min-w-0 flex-1', ALIGN[b.align])}>
-          <h2 className={big}>
-            <InlineText
-              id={`${ink.id}-title`}
-              value={b.title}
-              max={TITLE_MAX}
-              label="heading"
-              placeholder="heading"
-              editable={ink.editable}
-              painted={paintedGround(b)}
-              next={`${ink.id}-sub`}
-              onChange={(title) => ink.onPatch({ title })}
-            />
-          </h2>
-          <p className="text-sm text-textSecondary">
-            <InlineText
-              id={`${ink.id}-sub`}
-              value={b.sub}
-              max={SUB_MAX}
-              label="tagline"
-              placeholder="tagline"
-              editable={ink.editable}
-              painted={paintedGround(b)}
-              onChange={(sub) => ink.onPatch({ sub })}
-            />
-          </p>
-        </div>
-      ) : (
-        <div className={cn('min-w-0', ALIGN[b.align])}>
-          <h2 className={cn(big, HEADING_WORDS)}>{signPieces(b.title || name)}</h2>
-          {b.sub && <p className={cn('text-sm text-textSecondary', HEADING_WORDS)}>{signPieces(b.sub)}</p>}
-        </div>
-      )}
+    <div className={cn('flex min-h-20 [container-type:inline-size]', banner && 'px-3 py-5', art && BESIDE_ART)}>
+      <div className={cn('flex w-full items-center gap-4', JUSTIFY[b.align], HEADING_ROW, HEADING_UNDER[b.align])}>
+        <Face name={name} version={meta.avatar} className={HEADING_FACE} />
+        {ink ? (
+          <div className={cn('flex-1', HEADING_WORDS, ALIGN[b.align])}>
+            <h2 className={big}>
+              <InlineText
+                id={`${ink.id}-title`}
+                value={b.title}
+                max={TITLE_MAX}
+                label="heading"
+                placeholder="heading"
+                editable={ink.editable}
+                painted={paintedGround(b)}
+                next={`${ink.id}-sub`}
+                onChange={(title) => ink.onPatch({ title })}
+              />
+            </h2>
+            <p className="text-sm text-textSecondary">
+              <InlineText
+                id={`${ink.id}-sub`}
+                value={b.sub}
+                max={SUB_MAX}
+                label="tagline"
+                placeholder="tagline"
+                editable={ink.editable}
+                painted={paintedGround(b)}
+                onChange={(sub) => ink.onPatch({ sub })}
+              />
+            </p>
+          </div>
+        ) : (
+          <div className={cn(HEADING_WORDS, ALIGN[b.align])}>
+            <h2 className={big}>{signPieces(b.title || name)}</h2>
+            {b.sub && <p className="text-sm text-textSecondary">{signPieces(b.sub)}</p>}
+          </div>
+        )}
+      </div>
     </div>
   );
   return (
