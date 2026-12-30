@@ -85,7 +85,6 @@ import { AboutSettings } from './AboutSettings';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
-import { inStripArea } from './strip-area';
 import { caretToEnd } from './text-room';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
@@ -1548,8 +1547,7 @@ export function AboutEditor({
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
-    if (toldBefore && e.detail !== 0 && inStripArea(document.getElementById(stripId), e.clientX, e.clientY)) openReason();
-    else openModal(b.id);
+    openModal(b.id);
   };
   const sizeTo = (id: string, r: Rect) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
@@ -2035,18 +2033,24 @@ export function AboutEditor({
     </WholeLine>
   );
   const stripId = wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long';
-  const openReason = () => (unpublished ? setShut('') : setRead(''));
   const pressStrip = (e: MouseEvent<HTMLButtonElement>) => {
     if (e.detail !== 0 && !tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
     const { x, y } = stripDown.current;
     if (e.detail !== 0 && y > e.currentTarget.getBoundingClientRect().bottom + 2) {
+      const under = document.elementFromPoint(x, y);
+      if (under?.closest('[id^="about-resize-"]')) return;
+      const block = under?.closest<HTMLElement>('[data-block]')?.dataset.block;
+      if (block) {
+        openModal(block);
+        return;
+      }
       if (freeAt(x, y)) {
         tapAt(x, y);
         return;
       }
-      if (document.elementFromPoint(x, y)?.closest('[id^="about-resize-"]')) return;
     }
-    openReason();
+    if (unpublished) setShut('');
+    else setRead('');
   };
   const phoneNote = (
     <div className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
@@ -2059,7 +2063,7 @@ export function AboutEditor({
         <button
           id={stripId}
           type="button"
-          aria-label={stripSays}
+          aria-label={`${stripSays}, show why`}
           onPointerDown={(e) => {
             stripDown.current = { x: e.clientX, y: e.clientY };
           }}
