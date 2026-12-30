@@ -110,6 +110,13 @@ const outside =
     return kept((here !== null && gone(here)) || gone(await orDeleted(asMe(server))));
   };
 
+const membership = (room: GroupRoom): { pending: boolean } | null => (room.mine || room.join?.pending ? { pending: !room.mine } : null);
+
+const inside = (server: string) => async (): Promise<{ pending: boolean } | null> => {
+  const here = roomHere(server);
+  return (here && membership(here)) ?? membership(await asMe(server));
+};
+
 const reusableShare = (invite: GroupInvite): boolean =>
   invite.created_by === store.get(meAtom) &&
   !invite.revoked &&
@@ -131,17 +138,7 @@ const timeoutOf = (server: string, name: string): number | null => roomHere(serv
 
 export const presses = {
   join: (server: string) =>
-    press<object | null>({
-      at: [server, 'membership'],
-      wants: 'join',
-      doing: 'joined',
-      send: () => api.joinGroup(server),
-      look: async () => {
-        const inside = (room: GroupRoom) => room.mine || !!room.join?.pending;
-        const here = roomHere(server);
-        return kept((here !== null && inside(here)) || inside(await asMe(server)));
-      }
-    }),
+    press<{ pending?: boolean } | null>({ at: [server, 'membership'], wants: 'join', doing: 'joined', send: () => api.joinGroup(server), look: inside(server) }),
   cancelJoin: (server: string) =>
     press<object | null>({
       at: [server, 'membership'],
