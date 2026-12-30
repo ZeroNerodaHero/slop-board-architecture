@@ -398,3 +398,65 @@ test('a join says nothing once the person left again', async () => {
     globalThis.fetch = fetch
   }
 })
+
+const MINE = roomOf({ mine: true })
+const ASKED = roomOf({ ...OUT, join: { pending: true } })
+const AWAY = roomOf({ ...OUT, join: { pending: false } })
+for (const [what, first, second, read] of [
+  ['a join and then a leave', 'join', 'leave', AWAY],
+  ['a leave and then a join', 'leave', 'join', MINE],
+  ['a cancelled ask and then an ask', 'cancelJoin', 'join', ASKED]
+] as const)
+  for (const firstEnds of ['before', 'after'] as const)
+    test(`${what}, both without an answer, the first ends ${firstEnds} the second: only the second is told, by one read`, async () => {
+      store.set(auth.meAtom, 'ann')
+      const { fetch } = globalThis
+      const asked: string[] = []
+      const ends: (() => void)[] = []
+      globalThis.fetch = ((_: string, init: RequestInit) => {
+        asked.push(init.method!)
+        if (init.method === 'GET') return Promise.resolve(json(read))
+        return new Promise((_done, failed) => ends.push(() => failed(late())))
+      }) as typeof fetch
+      const end = (going: Promise<unknown>) => going.then(() => 'done', (err: unknown) => (err instanceof Overtaken ? 'overtaken' : messageOf(err)))
+      try {
+        const both = [end(presses[first]('garden')), end(presses[second]('garden'))]
+        assert.equal(ends.length, 2)
+        const order = firstEnds === 'before' ? [0, 1] : [1, 0]
+        for (const i of order) {
+          ends[i]!()
+          await both[i]
+        }
+        assert.deepEqual(await Promise.all(both), ['overtaken', 'done'])
+        assert.equal(asked.filter((method) => method === 'GET').length, 1)
+      } finally {
+        globalThis.fetch = fetch
+      }
+    })
+
+for (const [what, go, done, not] of [
+  ['join', presses.join, MINE, AWAY],
+  ['ask to join', presses.join, ASKED, AWAY],
+  ['cancel an ask', presses.cancelJoin, AWAY, ASKED],
+  ['leave', presses.leave, AWAY, MINE]
+] as const)
+  for (const [how, followed, read, reads] of [
+    ['the page already shows it and the server would not', done, not, 0],
+    ['the page does not show it yet and the server does', not, done, 1]
+  ] as const)
+    test(`${what}: no answer, ${how}: done`, async () => {
+      store.set(roomAtom, not as never)
+      const [told, asked] = await answered(
+        () => {
+          const going = go('garden')
+          store.set(roomAtom, followed as never)
+          return going
+        },
+        (ask) => {
+          if (!ask.startsWith('GET')) throw late()
+          return json(read)
+        }
+      )
+      assert.equal(told, null)
+      assert.equal((asked as string[]).filter((ask) => ask === 'GET /api/groups/garden').length, reads)
+    })

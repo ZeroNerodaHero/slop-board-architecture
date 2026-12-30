@@ -26,7 +26,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   if (waits)
     await context.addInitScript((ms) => {
       const limit = AbortSignal.timeout.bind(AbortSignal);
-      AbortSignal.timeout = (asked) => limit(asked === 20000 ? ms : asked);
+      AbortSignal.timeout = (asked) => limit(asked === 20000 ? (window.givenUpMs ?? ms) : asked);
     }, waits);
   if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', String(size)), text);
   await context.routeWebSocket(/.*/, (socket) => {
@@ -1496,9 +1496,7 @@ ENDLESS.push(['leave: no answer and not done, the group was left for home: told 
   same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
 }]);
 const SHARE = { crowd: 'private', waits: GIVEN_UP_MS, path: '/groups/garden', ready: '#group-room' };
-const shares = async (it) => {
-  await it.press('#group-share-error-ok');
-  await it.gone('group-share-dialog');
+const sharesAgain = async (it) => {
   await it.context.route('**/api/groups/garden/invites/share', (route) => {
     it.at.asked.push('again');
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: 'share', url: '/join/share' }) });
@@ -1507,6 +1505,11 @@ const shares = async (it) => {
   await MEMBERSHIP['share a private group'].go(it);
   await it.page.locator('#group-share-dialog-preview').first().waitFor({ state: 'attached' });
   same([await tells(it), it.at.asked.length], ['', 2], 'what is told and sent when the window is opened again');
+};
+const shares = async (it) => {
+  await it.press('#group-share-error-ok');
+  await it.gone('group-share-dialog');
+  await sharesAgain(it);
 };
 ENDLESS.push(
   ['share a private group, not a keeper: no answer and not known: the link is not shown, opened again it is', { ...SHARE, set: ({ room }) => Object.assign(room, { owner: false, shield: { ...room.shield, keeper: false } }) }, async (it) => {
@@ -1526,6 +1529,39 @@ ENDLESS.push(
     await shares(it);
   }]
 );
+const turnsBack = async (it, phone, first, second) => {
+  await it.fromList(false);
+  await chatPress(it, first, 'answer');
+  if (first.holds) {
+    await it.page.locator(`${first.holds}:enabled`).waitFor({ timeout: 13000 });
+    await it.press(first.holds);
+  }
+  await it.leaves(true);
+  if (!phone) await it.press('a[href="/groups"]:visible');
+  await it.manage(false);
+  await it.page.evaluate((ms) => (window.givenUpMs = ms), GIVEN_UP_MS);
+  await second.go(it);
+  await within(async () => it.at.asked.length, 2, 'what was sent');
+  await it.page.locator(second.shows).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+};
+for (const [what, first, second, asked, waits] of [
+  ['leave, then join', 'leave', 'join', ['POST leave', 'POST join'], 20000],
+  ['cancel an ask, then ask again', 'cancel an ask to join', 'ask to join a private group', ['DELETE join-requests/mine', 'POST join'], 9000]
+])
+  ENDLESS.push([`${what}, the first still out: no answer and both done: the page shows the last one and nothing is told`, { crowd: MEMBERSHIP[first].crowd ?? 'public', waits, set: MEMBERSHIP[first].set, ready: '#group-room' }, async (it, phone) => {
+    const since = Date.now();
+    await turnsBack(it, phone, MEMBERSHIP[first], MEMBERSHIP[second]);
+    await wait(Math.max(0, since + waits + 4000 - Date.now()));
+    same([await tells(it), await it.notices(), it.at.asked, MEMBERSHIP[second].stored(it.at), await it.page.locator(MEMBERSHIP[second].shows).count() > 0], ['', 0, asked, true, true], 'what is told, sent, stored and shown');
+  }]);
+ENDLESS.push(['share a private group, closed before the wait is over: no answer and not made: nothing is told, opened again it is asked again', SHARE, async (it) => {
+  await chatPress(it, MEMBERSHIP['share a private group'], 'request');
+  await it.press('#group-share-dialog-close');
+  await it.gone('group-share-dialog');
+  await wait(GIVEN_UP_MS + 1500);
+  same([await tells(it), await it.notices(), it.at.asked.length], ['', 0, 1], 'what is told and sent with the window closed');
+  await sharesAgain(it);
+}]);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
