@@ -772,8 +772,8 @@ for (const compact of [false, true]) {
     await retyped('edited');
     await until(() => !desk.unsaved, 'the save landed');
     await settle();
-    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'not published' : MOVED, 'publish']);
-    assert.equal(at('about-status-notice'), null);
+    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, MOVED, 'publish']);
+    assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent], [null, compact ? 'not published' : undefined]);
   });
 }
 
@@ -1047,12 +1047,12 @@ test('a second press on retry in the same moment saves nothing more', async () =
   await until(() => publishes().length === 1, 'the publish sent');
 });
 
-test('ok on the sheet of a failed publish takes its words away for good', async () => {
+test('ok on the sheet of a failed publish closes it for good, and the strip goes on saying it', async () => {
   await refused(true);
   await okay();
   assert.equal(at('about-status-notice'), null);
   await retyped('later');
-  assert.deepEqual([at('about-status-notice'), spoken()], [null, 'draft']);
+  assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent, spoken()], [null, 'not published', 'not published: down']);
 });
 
 const asksNoMore = async (what: string) => {
