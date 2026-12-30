@@ -1555,7 +1555,7 @@ has shipped: a change is a new file (api/migrations/README.md).
 `const MIGRATIONS`: The migrations in order: `("NNNN-what", include_str!("../migrations/NNNN-what.sql"))`.
 Append only. A name is applied once, ever (`schema_migrations`).
 
-`const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait one second at most for their table, then roll back to be tried again (api/migrations/README.md).
+`const GIVES_UP_ON_A_BUSY_TABLE`: The migrations that wait 1.2 seconds at most for their table, then roll back to be tried again (api/migrations/README.md).
 
 `const BUSY_TABLE_WAIT`, `const BUSY_TABLE_LIMIT`: `api migrate-additive` starts the next try 3 seconds after one that gave up on a busy table, and starts none once 40 seconds are over. `slot-up.sh` stops it after 300.
 

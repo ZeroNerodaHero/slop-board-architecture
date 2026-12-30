@@ -152,7 +152,7 @@ async fn apply<'a>(conn: &mut sqlx::PgConnection, list: &[(&'a str, &'a str)], a
         let mut tx = conn.begin().await?;
         let started = std::time::Instant::now();
         if GIVES_UP_ON_A_BUSY_TABLE.contains(&name) {
-            tx.execute("SET LOCAL lock_timeout = '1s'").await?;
+            tx.execute("SET LOCAL lock_timeout = '1200ms'").await?;
         }
         tx.execute(sql).await.map_err(|e| failed(name, e, started.elapsed()))?;
         sqlx::query("INSERT INTO schema_migrations (name) VALUES ($1)").bind(name).execute(&mut *tx).await?;
@@ -477,6 +477,20 @@ mod tests {
         assert_eq!(locked(&pool, &[listed(index)], false).await.unwrap(), vec![index], "another api that starts meanwhile is not held up");
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
         assert_eq!(trying.await.unwrap(), Ok(vec!["9001-first"]));
+        drop_own_db(shared, own, pool).await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_listed_change_waits_until_an_automatic_vacuum_is_told_to_give_way() {
+        let (shared, own, pool) = own_db("vacuum").await;
+        let name = "0021-profile-rev";
+        let sql = "CREATE TABLE waited AS SELECT setting::bigint AS ms FROM pg_settings WHERE name = 'lock_timeout';";
+        locked(&pool, &[(name, sql)], true).await.unwrap();
+        let limit: i64 = sqlx::query_scalar("SELECT ms FROM waited").fetch_one(&pool).await.unwrap();
+        let told: i64 = sqlx::query_scalar("SELECT boot_val::bigint FROM pg_settings WHERE name = 'deadlock_timeout'").fetch_one(&pool).await.unwrap();
+        assert!(limit >= told + 200, "postgres tells a vacuum to give way after {told} ms, the change waits only {limit} ms");
+        assert!(limit + 500 < SHORT_TRY.as_millis() as i64, "a try of {limit} ms is too long to be made again");
         drop_own_db(shared, own, pool).await;
     }
 

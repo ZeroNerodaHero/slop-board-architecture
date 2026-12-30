@@ -17,8 +17,11 @@
   `RELEASE v<n> WAS NOT RECORDED` with the reason, and the deploy goes on. the first new api tries the
   migration again when it starts. if it misses there too, that api goes back to its old image and the roll
   stops. after a roll that went well, `./scripts/deploy.sh release v<n>` on the edge writes the missing row.
-- a migration that locks a busy table gives up after a second instead of holding visitors up: list its
-  name in `GIVES_UP_ON_A_BUSY_TABLE` in `api/src/schema.rs`, and the runner sets `lock_timeout` for it. a
+- a migration that locks a busy table gives up after 1.2 seconds instead of holding visitors up: list its
+  name in `GIVES_UP_ON_A_BUSY_TABLE` in `api/src/schema.rs`, and the runner sets `lock_timeout` for it. it
+  is longer than `deadlock_timeout` (1 second, the default) on purpose: only after that does postgres tell
+  an automatic vacuum of the table to give way, so with 1 second no try ever gets past a long one. a vacuum
+  started by hand, or one against transaction id wraparound, does not give way. a
   `SET LOCAL lock_timeout` in the file does the same, but is not additive, so beta and live hold that
   version until someone promotes it.
 - `api migrate-additive` tries such a migration again while its table is busy: a new try 3 seconds after the
