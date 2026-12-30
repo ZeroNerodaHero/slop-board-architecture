@@ -232,7 +232,7 @@ const sameBothWays = async ({ api, tab, press, edit, reload }) => {
   const parts = await pasteAll('held2');
   for (const [name, { writes, seen }] of Object.entries(parts)) {
     const plain = whole[name];
-    const most = /link/.test(name) && /empty/.test(name) ? 1 : 3;
+    const most = /^empty lines in between over .*link/.test(name) ? 1 : 3;
     expect(plain.writes === 1 && writes === most, `${name}: written in ${plain.writes} and ${writes} parts, not in 1 and ${most}`);
     for (const [i, step] of [[0, 'picked'], [1, 'pasted'], [2, 'one undo'], [4, 'an undo again']]) expect(plain.seen[i] === seen[i], `${name}: ${step} is not the same in parts`);
     expect(seen[2] === seen[0] && seen[4] === seen[0], `${name}: an undo does not bring back what was there`);
