@@ -156,6 +156,23 @@ test('a block link is measured as it is written on the web', () => {
   assert.equal(linkFault('https://日本語.example/'), null);
 });
 
+test('a block link whose coded site name does not decode is marked and saved as no link', () => {
+  const broken = ['xn--a.example', 'xn--.example', 'xn---.example', 'xn--abc.example', 'xn--abc-.example', 'xn--0.pt', 'xn--a-ecp.ru', 'XN--A.example', 'shop.xn--55555555', 'xn--mnchen-3y.example', 'xn--mnchen-3ya.xn--a', `xn--${'9'.repeat(400)}.example`];
+  for (const name of broken) {
+    for (const raw of [name, `https://${name}/`, `http://${name}:8080/a?b#c`]) {
+      assert.deepEqual([linkFault(raw), cleanLink(raw), wireBlock(blankBlock('text', { md: 'hi', href: raw })).href], ['site', null, ''], raw.slice(0, 60));
+    }
+  }
+  const good = ['xn--mnchen-3ya.example', 'xn--wgv71a119e.example', 'xn--mgbh0fb.example', 'xn--ls8h.example', 'xn--zca.example', 'xn--mnchen-3ya.xn--wgv71a119e', 'xn--mnchen-3ya.example.', 'ab--c.example', 'xn-a.example'];
+  for (const name of good) assert.deepEqual([linkFault(name), cleanLink(`https://${name}/a`)], [null, `https://${name}/a`], name);
+  assert.equal(cleanLink('https://shop.example/xn--a?u=https://xn--a.example/'), 'https://shop.example/xn--a?u=https://xn--a.example/');
+  for (const name of ['m\u00fcnchen', '\u65e5\u672c\u8a9e', '\u05d0\u05d1\u05d2', '\u{1f43a}', 'a'.repeat(40) + '\u00fc']) {
+    const web = new URL(`https://${name}.example/`).href;
+    assert.deepEqual([linkFault(web), cleanLink(web), cleanLink(`https://${name}.example/`)], [null, web, web], name);
+  }
+  assert.deepEqual(ownDrop('https://mnchen-3y.example/', 8, 'xn--'), { words: 'xn--', href: 'https://xn--mnchen-3y.example/', held: 'https://mnchen-3y.example/', faulty: true });
+});
+
 test('a block link that cannot be an address keeps its own words', () => {
   for (const raw of ['', '   ', 'kit.co/wolf', 'http://kit.co']) assert.equal(linkFault(raw), null, raw);
   for (const raw of ['ftp://x.example', 'javascript:alert(1)', 'https://', 'my shop.example', 'https://my%20shop.example/', 'https://ann@x.example']) assert.deepEqual([linkFault(raw), cleanLink(raw)], ['start', null], raw);

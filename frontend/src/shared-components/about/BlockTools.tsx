@@ -53,7 +53,7 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
-const LINK_FAULT = { start: 'needs http or https', long: `too long: ${LINK_MAX} characters at most` };
+const LINK_FAULT = { start: 'needs http or https', site: 'check the site name', long: `too long: ${LINK_MAX} characters at most` };
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
