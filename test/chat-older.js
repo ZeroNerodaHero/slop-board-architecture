@@ -27,6 +27,7 @@ const JUMP_SLOWED = 4;
 const SETTLES_PX = 12;
 const PHONE_BUTTON_PX = 80;
 const GLIDES_PX = 150;
+const COMES_MS = 3000;
 const STANDS_PX = 3;
 const BLINKS_MS = 500;
 const STOOD_MS = 1200;
@@ -2106,16 +2107,16 @@ const DRAG = {
   },
   'a finger that pulls back as the chat glides to its newest line stops it there': async ({ context, page }) => {
     const rests = [];
-    for (const [turn, wait] of [60, 60, 180].entries()) {
-      const { lifted, now } = await meetsGlide(() => fingerInGlide(context, page, wait, 220, turn), ({ lifted }) => lifted.gap > GLIDES_PX);
-      expect(now.paused && now.bar && now.gap >= lifted.gap - 1, `a pull ${wait} ms after the press: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
+    for (const [turn, left] of [2700, 2700, 1500].entries()) {
+      const { lifted, now } = await meetsGlide(() => fingerInGlide(context, page, left, 220, turn), ({ lifted }) => lifted.gap > GLIDES_PX);
+      expect(now.paused && now.bar && now.gap >= lifted.gap - 1, `a pull ${left}px before the end: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
       rests.push(now.gap);
     }
     return `${rests.join(', ')}px from the end`;
   },
   'a tap or a swipe down as the chat glides to its newest line lets it arrive': async ({ context, page }) => {
     for (const [turn, by] of [0, 6, -200].entries()) {
-      const { now } = await meetsGlide(() => fingerInGlide(context, page, 60, by, turn));
+      const { now } = await meetsGlide(() => fingerInGlide(context, page, 2700, by, turn));
       expect(now.gap <= 48 && !now.paused && !now.bar && now.count === 0, `a finger that moves ${by}px: ${JSON.stringify(now)}`);
     }
   },
@@ -2126,17 +2127,19 @@ const DRAG = {
       const { now } = await meetsGlide(() => {
         const lines = run(next, count);
         next += count;
-        return fingerInGlide(context, page, 80, 0, turn++, { hold, late: lines });
+        return fingerInGlide(context, page, 2700, 0, turn++, { hold, late: lines });
       });
       expect(now.gap <= 1 && !now.paused && !now.bar && now.count === 0, `a finger down for ${hold} ms, then ${count} new lines: ${JSON.stringify(now)}`);
     }
   },
   'a finger that rests on the chat as it glides down over new lines and then pulls back keeps it': async ({ context, page }) => {
     const rests = [];
+    let next = 262;
     for (const [turn, rest] of [350, 350, 1300].entries()) {
       const { now } = await meetsGlide(() => {
-        const first = 262 + 3 * rests.length;
-        return fingerInGlide(context, page, 80, 260, turn, { rest, early: run(first, 3) });
+        const lines = run(next, 3);
+        next += 3;
+        return fingerInGlide(context, page, 2700, 260, turn, { rest, early: lines });
       });
       expect(now.gap > 48 && now.paused, `a pull after ${rest} ms: ${JSON.stringify(now)}`);
       rests.push(now.gap);
@@ -2155,8 +2158,8 @@ async function meetsGlide(act, counts = () => true) {
   throw new Error(`the glide was over before the finger could stop it, 5 times: ${missed.join(', ')}`);
 }
 
-async function fingerInGlide(context, page, wait, by, turn, { rest = 0, hold = 90, early = [], late = [] } = {}) {
-  await tell(page, [{ jump: lineOf(200 + turn).id }]);
+async function fingerInGlide(context, page, left, by, turn, { rest = 0, hold = 90, early = [], late = [] } = {}) {
+  await tell(page, [{ jump: lineOf(165 + turn).id }]);
   await page.waitForTimeout(1600);
   const box = await page.locator('#chat-lines').boundingBox();
   const at = { x: box.x + box.width / 2, y: box.y + box.height * 0.4 };
@@ -2164,15 +2167,28 @@ async function fingerInGlide(context, page, wait, by, turn, { rest = 0, hold = 9
   const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [at] });
   const far = await state(page, 261);
   expect(far.paused && far.bar && far.gap > 700, `not far up before the press: ${JSON.stringify(far)}`);
-  await page.evaluate(() => {
-    const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
-    const note = () => (window.metAt = list.scrollHeight - list.scrollTop - list.clientHeight);
-    for (const type of ['touchstart', 'touchmove']) list.addEventListener(type, note, { once: true, passive: true, capture: true });
-    list.addEventListener('touchend', () => list.removeEventListener('touchmove', note, { capture: true }), { once: true, passive: true });
-    document.querySelector('#chat-latest').click();
-  });
-  await page.waitForTimeout(wait);
-  if (early.length) await tell(page, [{ lines: early }]);
+  page.saves(early);
+  const came = await page.evaluate(
+    async ([name, lines, left, ms]) => {
+      const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
+      const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
+      const gap = () => list.scrollHeight - list.scrollTop - list.clientHeight;
+      const until = performance.now() + ms;
+      const comes = async (there) => {
+        while (!there() && performance.now() < until) await new Promise(requestAnimationFrame);
+      };
+      window.metAt = 0;
+      list.addEventListener('touchstart', () => (window.metAt = gap()), { once: true, passive: true, capture: true });
+      const from = list.scrollTop;
+      document.querySelector('#chat-latest').click();
+      await comes(() => list.scrollTop > from);
+      for (const line of lines) room.onWire({ ...line, type: 'message' }, 'general');
+      await comes(() => gap() <= left);
+      return gap();
+    },
+    [NAME, early, left, COMES_MS]
+  );
+  expect(came <= left, `the chat did not glide: ${Math.round(came)}px from the end ${COMES_MS / 1000} s after the press`);
   await touch('touchStart');
   if (rest) await page.waitForTimeout(rest);
   for (let step = 0; by && step < 10; step++) {
