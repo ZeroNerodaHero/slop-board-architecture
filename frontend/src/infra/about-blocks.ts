@@ -3,6 +3,7 @@ import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type 
 import { brokenName } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
+import { siteFault, type SiteFault } from './site-fault.ts';
 import type { Socials } from './socials.ts';
 import { fitPoints, noHalves } from './whole-signs.ts';
 
@@ -780,10 +781,12 @@ function linkAddress(raw: string): string {
   return !trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
 }
 
-export type LinkFault = UrlFault | 'site';
+export type LinkFault = UrlFault | SiteFault;
 
 function addressFault(address: string): LinkFault | null {
-  return urlFault(address) ?? (brokenName(new URL(address).hostname) ? 'site' : null);
+  const fault = urlFault(address);
+  if (fault === 'start') return siteFault(address);
+  return fault ?? (brokenName(new URL(address).hostname) ? 'site' : null);
 }
 
 export function linkFault(raw: string): LinkFault | null {
