@@ -73,8 +73,11 @@ const ICONS = [WORD, 'elm'].flatMap((label, i) => laid({ ...buttonsOf(label), ..
 const TAPPED = [...BUTTONS, ...ROWS.map((b) => ({ ...b, row: 6 }))];
 const QUOTE = { kind: 'quote', md: WORD, sub: WORD };
 const QUOTES = [...laid({ quote: QUOTE }, [1, 2, 3]), block('bare', { ...QUOTE, fill: 'none', w: 1, col: 9 })];
+const EDGE = 'WWWWMMMMmmmm';
+const TABLETS = [768, 800, 820, 834, 912, 1024, 1180, 1366];
 const BROAD = 'mmmmwwwwmmmmwwww';
 const BROAD_QUOTES = laid({ card: { ...QUOTE, md: BROAD, sub: BROAD }, painted: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'accent', accent: '#ff8800' }, bare: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'none' } }, [1, 2]);
+const EDGED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}card`]: { ...QUOTE, md: EDGE, sub: EDGE, font }, [`${font}paint`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'accent', accent: '#ff8800' }, [`${font}bare`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'none' } }, [1]).map((b, j) => ({ ...b, row: 1, col: 1 + i * 3 + j })));
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
   laid({ thin: { kind: 'heading', title: WORD, sub: SONG }, thinright: { kind: 'heading', title: SONG, sub: WORD, align: 'right' }, thinart: { kind: 'heading', title: WORD, sub: SONG, fill: 'accent' }, thinpaint: { kind: 'heading', title: SONG, sub: WORD, fill: 'accent', accent: '#ff8800', align: 'center' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 }))
 );
@@ -391,8 +394,58 @@ const gapsIn = (page, where) =>
       const bar = quote.getBoundingClientRect();
       const left = Math.min(...[...range.getClientRects()].filter((r) => r.width).map((r) => r.left));
       const gap = (((left - bar.left) / (bar.width / quote.offsetWidth) - 2) * 16) / parseFloat(getComputedStyle(document.documentElement).fontSize);
-      return [...(gap < 7 ? [`${gap.toFixed(1)} px in ${Math.round(box.width)} px`] : []), ...(bar.left < box.left - 0.5 ? [`bar over the border in ${Math.round(box.width)} px`] : [])];
+      const drawn = cell.querySelector('.p-3') ?? cell;
+      const unit = bar.width / quote.offsetWidth;
+      const rem = 1.1 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const spare = (drawn.getBoundingClientRect().right - left) / unit - (drawn === cell ? 0 : 1) - rem;
+      return [...(gap < 7 && spare > 1 ? [`${gap.toFixed(1)} px in ${Math.round(box.width)} px`] : []), ...(bar.left < box.left - 0.5 ? [`bar over the border in ${Math.round(box.width)} px`] : [])];
     }), where);
+const edgesIn = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].flatMap((cell) => {
+      const quote = cell.querySelector('blockquote');
+      const drawn = cell.querySelector('.p-3') ?? cell;
+      const scale = quote.getBoundingClientRect().width / quote.offsetWidth;
+      const edge = drawn === cell ? 0 : scale;
+      const box = drawn.getBoundingClientRect();
+      const [words, name] = [quote, cell.querySelector('figcaption')].map((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rects = [...range.getClientRects()].filter((r) => r.width);
+        const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const pen = document.createElement('canvas').getContext('2d');
+        const ink = [];
+        for (let text = node.nextNode(); text; text = node.nextNode()) {
+          const css = getComputedStyle(text.parentElement);
+          pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+          [...text.data].forEach((letter, i) => {
+            range.setStart(text, i);
+            range.setEnd(text, i + 1);
+            const drawn = pen.measureText(letter);
+            ink.push(range.getBoundingClientRect().right + (drawn.actualBoundingBoxRight - drawn.width) * scale);
+          });
+        }
+        return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), ink: Math.max(...ink) };
+      });
+      const bar = quote.getBoundingClientRect().left;
+      const css = getComputedStyle(quote);
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const counted = (css.fontFamily.startsWith('ui-serif') ? 1.2 : 1.1) * rem;
+      const spare = (box.right - edge - words.left) / scale - counted;
+      const gap = (((words.left - bar) / scale - 2) * 16) / rem;
+      const at = `${css.fontFamily.slice(0, 12)} in ${(box.width / scale).toFixed(1)} px`;
+      return [{ spare, gap, at, over: Math.max(...[words, name].map((one) => (edge ? one.ink : one.right))) - box.right + edge, out: box.left + edge - bar }];
+    }), where);
+const edgesFit = async (page, where, count, most) => {
+  for (const width of TABLETS) {
+    await page.setViewportSize({ width, height: 1000 });
+    await wait(300);
+    const found = await edgesIn(page, where);
+    same(found.length, count, `${width}: quotes`);
+    same(found.filter(({ over, out }) => over > most || out > 0.5).map(({ at, over, out }) => `${at}: ${over.toFixed(1)} px over, bar ${out.toFixed(1)} px out`), [], `${width} wide`);
+    same(found.filter(({ gap, spare }) => gap < 7 && spare > 1).map(({ at, gap, spare }) => `${at}: gap ${gap.toFixed(1)} px with ${spare.toFixed(1)} px beside the letter`), [], `${width} wide`);
+  }
+};
 const facesOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) => {
@@ -1153,6 +1206,20 @@ const CASES = {
     how: { blocks: BROAD_QUOTES, edit: true },
     async run({ page }) {
       inside(await linesOf(page, GRID, [BROAD]), BROAD_QUOTES.length * 2, 'grid', await rounding(page));
+    }
+  },
+  'page: the widest letter of a quote stays inside the drawn edge on every tablet': {
+    views: ['narrow tablet at 80', 'small tablet', SMALLEST],
+    how: { blocks: EDGED },
+    async run({ page }) {
+      await edgesFit(page, PAGE, EDGED.length, await rounding(page));
+    }
+  },
+  'grid: the widest letter of a quote stays inside the drawn edge on every tablet': {
+    views: ['narrow tablet at 80', 'small tablet', SMALLEST],
+    how: { blocks: EDGED, edit: true },
+    async run({ page }) {
+      await edgesFit(page, GRID, EDGED.length, await rounding(page));
     }
   },
   'a heading has the same lines on the page as in the editor': {
