@@ -8,14 +8,18 @@ const VIEWS = {
   'turned phone': { width: 740, height: 360, touch: true, size: 100 },
   'turned phone at 125': { width: 740, height: 360, touch: true, size: 125 },
   tablet: { width: 1024, height: 768, touch: true, size: 100 },
+  'tablet at 80': { width: 1024, height: 768, touch: true, size: 80 },
+  'narrow tablet at 80': { width: 768, height: 1024, touch: true, size: 80 },
   'tablet at 125': { width: 1024, height: 768, touch: true, size: 125 },
   'computer at 80': { width: 1280, height: 800, touch: false, size: 80 },
+  'small computer': { width: 1060, height: 900, touch: false, size: 100 },
   computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' }
 };
 const ALL = Object.keys(VIEWS);
 const WORD = 'extraordinarilylongottersong';
 const SHORT = 'a song of otters';
 const LINK = 'https://example.com/';
+const SONG = 'the moss by the river in may';
 const ODD = ['otter'.repeat(8), `${LINK}otters-and-moss`, 'moss-covered-riverbank', 'かわうそが川で泳いでいる', '🦦🌿🦦🌿🦦🌿'];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
@@ -40,10 +44,13 @@ const buttonsOf = (title) => ({
   label: { kind: 'panel', title: 'a', md: 'moss', label: title, link: LINK },
   address: { kind: 'panel', title: 'a', md: 'moss', href: `${LINK}${title}` }
 });
+const labelledOf = (title) => ({
+  rows: { kind: 'buttons', items: [{ file: 0, label: title, href: LINK }, { file: 0, label: SONG, href: '' }, { file: 0, label: 'elm', href: LINK }] }
+});
 const laid = (kinds, widths) =>
   Object.entries(kinds).flatMap(([name, more], i) => widths.map((w, j) => block(`${name}${w}`, { ...more, w, row: 1 + Math.floor(i / 2) * 5, col: 1 + (i % 2) * 8 + widths.slice(0, j).reduce((a, b) => a + b, 0) })));
 const TITLED = laid(kindsOf(WORD), [1, 2, 3]);
-const BUTTONS = laid(buttonsOf(WORD), [2, 3]);
+const BUTTONS = laid(buttonsOf(WORD), [1, 2, 3]);
 const STRANGE = ODD.flatMap((title, i) => laid({ [`odd${i}x`]: { kind: 'sound', title, file: 8 } }, [1, 2, 3]).map((b) => ({ ...b, row: 1 + i * 5 })));
 const FITTING = laid(kindsOf(SHORT), [2, 6]);
 const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
@@ -55,10 +62,16 @@ const BARE = laid({ bare: { kind: 'gallery', fill: 'none', items: ['otter', 'mos
 const ROOMY = galleries([12], [6, 9]);
 const PAINTS = { plain: {}, orange: { fill: 'accent', accent: '#ff8800' }, blue: { fill: 'accent' }, picture: { fill: 'image', bg: 7 } };
 const PAINTED = Object.entries(PAINTS).flatMap(([name, more], i) => laid({ [name]: { kind: 'schedule', days: DAYS, h: 8, ...more } }, [1, 2, 3, 4, 6]).map((b) => ({ ...b, row: 1 + i * 9 })));
+const ROWS = laid(labelledOf(WORD), [1, 2, 3]);
+const ICONS = [WORD, 'elm'].flatMap((label, i) => laid({ ...buttonsOf(label), ...labelledOf(label) }, [1, 2, 3]).map((b) => ({ ...b, id: `${i}${b.id.slice(0, 10)}`, row: b.row + i * 10 })));
+const TAPPED = [...BUTTONS, ...ROWS.map((b) => ({ ...b, row: 6 }))];
+const QUOTES = laid({ quote: { kind: 'quote', md: WORD, sub: WORD } }, [1, 2, 3]);
+const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]);
+const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
+const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
-const roomy = (found, view) => (view.size > 100 ? found.filter(({ all, box }) => !(all.startsWith('—') && box.right - box.left < 45)) : found);
 
 async function open(browser, view, { blocks, edit = false, theme = VIEWS[view].theme || 'dark' }) {
   const { width, height, touch, size } = VIEWS[view];
@@ -131,7 +144,7 @@ const linesOf = (page, where, wanted) =>
         const css = getComputedStyle(el);
         const scale = el.offsetWidth ? el.getBoundingClientRect().width / el.offsetWidth : 1;
         const room = (el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)) * scale;
-        found.push({ text: node.data, all: el.closest('h3, a, figcaption, span')?.textContent, box: { left: box.left, right: box.right, top: box.top }, room, lines });
+        found.push({ kind: cell.dataset.kind, text: node.data, all: el.closest('h3, a, figcaption, span')?.textContent, box: { left: box.left, right: box.right, top: box.top }, room, lines });
       }
       return found;
     }), [where, wanted]);
@@ -214,6 +227,23 @@ const wholeWords = (found, what) => {
   });
   same(torn, [], `${what}: words broken that fit on a line`);
 };
+const rowsIn = (page, where) =>
+  page.evaluate((spots) => {
+    const out = [];
+    for (const cell of document.querySelectorAll(spots)) {
+      const box = cell.getBoundingClientRect();
+      for (const row of cell.querySelectorAll('[data-link]')) {
+        const r = row.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(row);
+        const words = row.textContent.slice(0, 8);
+        if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5) out.push(`row ${words} in ${Math.round(box.width)} px stands over the block`);
+        const lines = [...range.getClientRects()].filter((line) => line.width);
+        if (lines.some((line) => line.left < r.left - 0.5 || line.right > r.right + 0.5 || line.top < r.top - 0.5 || line.bottom > r.bottom + 0.5)) out.push(`words ${words} in ${Math.round(box.width)} px stand over the row`);
+      }
+    }
+    return out;
+  }, where);
 const openWindow = async (page, id) => {
   await page.locator(`[data-block="${id}"] > [role=button]`).focus();
   await page.keyboard.press('Enter');
@@ -390,7 +420,8 @@ const CASES = {
     async run({ page, view, name }) {
       const found = await linesOf(page, PAGE, [WORD]);
       same(found.length, shownIn(name, TITLED).length, 'titles');
-      inside(roomy(found, view), roomy(found, view).length, 'page');
+      same(found.filter(({ kind }) => kind === 'socials').length, view.width < 768 ? 0 : 3, 'socials, which a page this narrow leaves out');
+      inside(found, found.length, 'page');
       if (view.width >= 560) same(broken(found) >= found.length / 2, true, `titles that take more lines, ${broken(found)}`);
       same(found.every(({ all }) => all.endsWith(WORD)), true, 'a broken word is one word');
     }
@@ -401,7 +432,7 @@ const CASES = {
     async run({ page, view }) {
       const found = await linesOf(page, GRID, [WORD]);
       same(found.length, TITLED.length, 'titles');
-      inside(roomy(found, view), roomy(found, view).length, 'grid');
+      inside(found, found.length, 'grid');
       same(found.filter(({ box, lines }) => lines[0].top < box.top - 0.5).map(({ text }) => text), [], 'titles that begin above their block');
     }
   },
@@ -409,8 +440,7 @@ const CASES = {
     views: ['phone', 'tablet', 'tablet at 125'],
     how: { blocks: TITLED, edit: true },
     async run({ page, view }) {
-      for (const { id, w } of TITLED) {
-        if (id.startsWith('quote') && w === 1 && view.size > 100) continue;
+      for (const { id } of TITLED) {
         await openWindow(page, id);
         inside(await linesOf(page, FACE, [WORD]), 1, `window of ${id}`);
         await closeWindow(page);
@@ -433,25 +463,102 @@ const CASES = {
       wholeWords(found, 'page');
     }
   },
+  'page: the icon of a button is whole at every label': {
+    views: ALL,
+    how: { blocks: ICONS },
+    async run({ page }) {
+      const icons = await page.evaluate((spots) => [...document.querySelectorAll(spots)].map((svg) => svg.getBoundingClientRect()).map(({ width, height }) => `${width.toFixed(1)} by ${height.toFixed(1)}`), `${PAGE} a svg`);
+      same(icons.length, 24, 'icons');
+      same(icons.filter((size) => size !== '12.0 by 12.0'), [], 'icons that are not whole');
+    }
+  },
+  'page: the rows of a buttons block show their whole labels': {
+    views: ALL,
+    how: { blocks: ROWS },
+    async run({ page, view }) {
+      same(await rowsIn(page, PAGE), [], 'page');
+      if (view.width >= 560) same(broken(await linesOf(page, PAGE, [WORD])) >= 2, true, 'labels that take more lines');
+    }
+  },
+  'grid: the rows of a buttons block show their whole labels': {
+    views: ['turned phone', 'tablet', 'tablet at 125', 'computer'],
+    how: { blocks: ROWS, edit: true },
+    async run({ page }) {
+      same(await rowsIn(page, GRID), [], 'grid');
+    }
+  },
+  'grid: the label of a button without a link breaks inside the block': {
+    views: ['turned phone', 'tablet', 'tablet at 125', 'computer'],
+    how: { blocks: LABELS, edit: true },
+    async run({ page }) {
+      const found = await linesOf(page, GRID, [WORD]);
+      inside(found, LABELS.length, 'grid');
+      same(broken(found), LABELS.length, 'labels of more than one line');
+      same(await page.locator(`${GRID} span[data-link]`).count(), LABELS.length, 'labels that are no links');
+    }
+  },
+  'page: the words and the name of a quote stay inside': {
+    views: ALL,
+    how: { blocks: QUOTES },
+    async run({ page }) {
+      inside(await linesOf(page, PAGE, [WORD]), QUOTES.length * 2, 'page');
+      same(await page.evaluate((spots) => [...document.querySelectorAll(spots)].filter((quote) => parseFloat(getComputedStyle(quote).borderLeftWidth) !== 2).length, `${PAGE} blockquote`), 0, 'quotes without their bar');
+    }
+  },
+  'grid: the words and the name of a quote stay inside': {
+    views: ['turned phone', 'turned phone at 125', 'tablet', 'tablet at 125', 'narrow tablet at 80'],
+    how: { blocks: QUOTES, edit: true },
+    async run({ page }) {
+      inside(await linesOf(page, GRID, [WORD]), QUOTES.length * 2, 'grid');
+    }
+  },
+  'a heading has the same lines on the page as in the editor': {
+    views: ['tablet', 'computer at 80', 'computer'],
+    how: { blocks: HEADINGS },
+    async run({ page, name, browser }) {
+      const lines = async (from, where) => (await linesOf(from, where, [WORD, SONG])).map((one) => one.lines.map(({ text }) => text.trim()));
+      const drawn = await lines(page, PAGE);
+      same(drawn.length, HEADINGS.length * 2, 'titles and taglines');
+      const editor = await open(browser, name, { blocks: HEADINGS, edit: true });
+      try {
+        same(drawn, await lines(editor.page, GRID), 'lines on the page');
+      } finally {
+        await editor.context.close();
+      }
+    }
+  },
+  'grid: a painted title of two lines takes no row it does not need': {
+    views: ['small computer'],
+    how: { blocks: HEADERS, edit: true },
+    async run({ page }) {
+      const found = await linesOf(page, GRID, HEADERS.map(({ title }) => title));
+      same(found.map(({ lines }) => lines.length), HEADERS.map(() => 2), 'lines of a title');
+      same(found.filter(({ box, lines }) => lines[0].top < box.top - 0.5).length, 0, 'titles that begin above their block');
+      same(await page.locator(GRID).evaluateAll((all) => all.map((el) => el.style.gridRow.split('span ')[1])), ['3'], 'rows');
+    }
+  },
   'page: every line of a broken button is the link': {
     views: ['turned phone', 'tablet', 'computer'],
-    how: { blocks: BUTTONS },
+    how: { blocks: TAPPED },
     async run({ page }) {
       const found = await linesOf(page, PAGE, [WORD]);
-      inside(found, BUTTONS.length, 'page');
-      same(broken(found), BUTTONS.length, 'buttons of more than one line');
+      inside(found, TAPPED.length, 'page');
+      same(broken(found), TAPPED.length, 'buttons of more than one line');
       const missed = await page.evaluate((word) => {
         const out = [];
         for (const link of [...document.querySelectorAll('[data-kind] a')].filter((a) => a.textContent.includes(word))) {
-          link.scrollIntoView({ block: 'center', behavior: 'instant' });
           const range = document.createRange();
           range.selectNodeContents(link.lastChild);
-          for (const r of range.getClientRects()) if (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('a') !== link) out.push(`${link.href} ${Math.round(r.top)}`);
+          for (let i = 0; i < range.getClientRects().length; i += 1) {
+            window.scrollBy({ top: range.getClientRects()[i].top - window.innerHeight / 2, behavior: 'instant' });
+            const r = range.getClientRects()[i];
+            if (document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('a') !== link) out.push(`${link.href} line ${i + 1}`);
+          }
         }
         return out;
       }, WORD);
       same(missed, [], 'lines that are not the link');
-      same(await page.getByRole('link', { name: WORD }).count(), BUTTONS.length, 'links read as one word');
+      same(await page.getByRole('link', { name: WORD }).count(), TAPPED.length, 'links read as one word');
     }
   },
   'page: the tiles of a gallery stay inside their block': {
@@ -544,7 +651,7 @@ const CASES = {
         let at;
         try {
           at = await open(browser, view, CASES[name].how);
-          await CASES[name].run({ ...at, view: VIEWS[view], name: view });
+          await CASES[name].run({ ...at, browser, view: VIEWS[view], name: view });
           console.log(`ok   ${engine} ${view}: ${name}`);
         } catch (err) {
           failed += 1;

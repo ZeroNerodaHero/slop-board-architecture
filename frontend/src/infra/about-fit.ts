@@ -34,7 +34,7 @@ export function sameLayout(a: readonly AboutBlock[], b: readonly AboutBlock[]): 
 }
 
 export function clips(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
-  return b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule';
+  return b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule' || b.kind === 'buttons';
 }
 
 export function growsHereOnly(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
