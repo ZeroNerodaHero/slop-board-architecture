@@ -2097,6 +2097,30 @@ const DRAG = {
       const { now } = await meetsGlide(() => fingerInGlide(context, page, 60, by, turn));
       expect(now.gap <= 48 && !now.paused && !now.bar && now.count === 0, `a finger that moves ${by}px: ${JSON.stringify(now)}`);
     }
+  },
+  'a finger that taps or rests on the chat as it glides down does not keep it from the newest line': async ({ context, page }) => {
+    let turn = 0;
+    let next = 262;
+    for (const [hold, count] of [[40, 0], [40, 3], [900, 0], [900, 3]]) {
+      const { now } = await meetsGlide(() => {
+        const lines = run(next, count);
+        next += count;
+        return fingerInGlide(context, page, 80, 0, turn++, { hold, late: lines });
+      });
+      expect(now.gap <= 1 && !now.paused && !now.bar && now.count === 0, `a finger down for ${hold} ms, then ${count} new lines: ${JSON.stringify(now)}`);
+    }
+  },
+  'a finger that rests on the chat as it glides down over new lines and then pulls back keeps it': async ({ context, page }) => {
+    const rests = [];
+    for (const [turn, rest] of [350, 350, 1300].entries()) {
+      const { now } = await meetsGlide(() => {
+        const first = 262 + 3 * rests.length;
+        return fingerInGlide(context, page, 80, 260, turn, { rest, early: run(first, 3) });
+      });
+      expect(now.gap > 48 && now.paused, `a pull after ${rest} ms: ${JSON.stringify(now)}`);
+      rests.push(now.gap);
+    }
+    return `${rests.join(', ')}px from the end`;
   }
 };
 
@@ -2110,7 +2134,7 @@ async function meetsGlide(act, counts = () => true) {
   throw new Error(`the glide was over before the finger could stop it, 5 times: ${missed.join(', ')}`);
 }
 
-async function fingerInGlide(context, page, wait, by, turn) {
+async function fingerInGlide(context, page, wait, by, turn, { rest = 0, hold = 90, early = [], late = [] } = {}) {
   await tell(page, [{ jump: lineOf(200 + turn).id }]);
   await page.waitForTimeout(1600);
   const box = await page.locator('#chat-lines').boundingBox();
@@ -2127,15 +2151,18 @@ async function fingerInGlide(context, page, wait, by, turn) {
     document.querySelector('#chat-latest').click();
   });
   await page.waitForTimeout(wait);
+  if (early.length) await tell(page, [{ lines: early }]);
   await touch('touchStart');
+  if (rest) await page.waitForTimeout(rest);
   for (let step = 0; by && step < 10; step++) {
     at.y += by / 10;
     await touch('touchMove');
     await page.waitForTimeout(16);
   }
-  await page.waitForTimeout(90);
+  await page.waitForTimeout(hold);
   await touch('touchEnd');
   const lifted = await state(page, 261);
+  if (late.length) await tell(page, [{ lines: late }]);
   const met = await page.evaluate(() => window.metAt);
   await page.waitForTimeout(2000);
   return { met, lifted, now: await state(page, 261) };

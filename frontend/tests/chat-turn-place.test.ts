@@ -750,8 +750,11 @@ test('a hand that comes as a glide ends short keeps the chat', () => {
   const row = new FakeElement('p')
   const hands = {
     wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })),
-    touchstart: () => log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] })),
-    pointerdown: () => log().heard.pointerdown!.forEach((run) => run({})),
+    'finger that pulls': () => {
+      log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
+      log().heard.touchmove!.forEach((run) => run({ target: row, touches: [{ clientY: 40 }] }))
+    },
+    pointerdown: () => log().heard.pointerdown!.forEach((run) => run({ pointerType: 'mouse' })),
     keydown: () => {
       log().heard.keydown!.forEach((run) => run({ key: 'ArrowUp' }))
       log().scrollTop -= 10
@@ -771,6 +774,72 @@ test('a hand that comes as a glide ends short keeps the chat', () => {
     act(() => room.resume(false))
     draw()
   }
+})
+
+test('a finger that only rests as a glide ends short lets it go on to the end once it is up', () => {
+  const row = new FakeElement('p')
+  glideShortBy(30)
+  draw(3)
+  act(() => {
+    log().heard.pointerdown!.forEach((run) => run({ pointerType: 'touch' }))
+    log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
+  })
+  draw(30)
+  assert.equal(gap(), 30)
+  row.heard.touchend!.forEach((run) => run({ touches: [] }))
+  tellWindow('touchend')
+  clock += 1000
+  draw(30)
+  assert.equal(gap(), 0)
+  assert.ok(!store.get(room.pausedAtom))
+})
+
+const heldInGlide = (runsOn: boolean, scrolls = false) => {
+  readAt(410)
+  const el = log()
+  el.scrollTo = () => void (el.scrollTop += 100)
+  el.isConnected = true
+  act(() => room.resume(true))
+  draw(2)
+  delete (el as Record<string, unknown>).scrollTo
+  const row = new FakeElement('p')
+  act(() => {
+    el.heard.pointerdown!.forEach((run) => run({ pointerType: 'touch' }))
+    el.heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
+  })
+  if (scrolls) act(() => el.heard.pointercancel!.forEach((run) => run({ pointerType: 'touch' })))
+  for (let left = 12; left > 0; left -= 1) {
+    if (runsOn) el.scrollTop += (gap() + 1) / 2
+    draw(1)
+  }
+  delete (el as Record<string, unknown>).isConnected
+  row.heard.touchend!.forEach((run) => run({ touches: [] }))
+  tellWindow('touchend')
+  return el.scrollTop
+}
+
+test('a finger on a glide that runs on under it stays with the newest line', () => {
+  heldInGlide(true)
+  assert.ok(!store.get(room.pausedAtom))
+  act(() => room.resume(false))
+  draw()
+})
+
+test('a finger the browser takes for a scroll in the glide lets go of the newest line', () => {
+  heldInGlide(true, true)
+  assert.ok(store.get(room.pausedAtom))
+  act(() => room.resume(false))
+  draw()
+})
+
+test('a finger that ends the glide, as in safari on a phone, pauses the chat where it is', () => {
+  const at = heldInGlide(false)
+  assert.ok(gap() > 200)
+  assert.ok(store.get(room.pausedAtom))
+  draw(90)
+  assert.equal(log().scrollTop, at)
+  act(() => room.resume(false))
+  draw()
 })
 
 let far = -400

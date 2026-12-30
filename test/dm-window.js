@@ -285,15 +285,15 @@ const touchesOf = async (at) => {
     );
 };
 
-const meetsGlide = async (at, ms, by) => {
+const meetsGlide = async (at, ms, by, hold, count) => {
   for (let turn = 0; turn < 5; turn++) {
-    const done = await fingerInGlide(at, ms, by);
+    const done = await fingerInGlide(at, ms, by, hold, count);
     if (done.met > 150) return done;
   }
   throw new Error('the glide was over before the finger came, 5 times');
 };
 
-const fingerInGlide = async (at, ms, by) => {
+const fingerInGlide = async (at, ms, by, hold = 90, count = 0) => {
   await at.scroll('end');
   await wait(300);
   await at.scroll(await at.page.evaluate(() => document.querySelector('#friend-chat-log').scrollHeight - 3000));
@@ -317,9 +317,10 @@ const fingerInGlide = async (at, ms, by) => {
     await touch('touchMove', point);
     await wait(16);
   }
-  await wait(90);
+  await wait(hold);
   await touch('touchEnd', point);
   const lifted = await at.look();
+  if (count) at.arrives('bob', count);
   const met = await at.page.evaluate(() => window.metAt);
   await wait(2000);
   return { met, lifted, now: await at.look() };
@@ -402,6 +403,15 @@ const CASES = {
     for (const by of [0, 6, -200]) {
       const { now } = await meetsGlide(at, at.engine === 'chromium' ? 60 : 30, by);
       expect(now.gap <= 1 && !now.paused, `a finger that moves ${by}px: ${Math.round(now.gap)}px from the end, paused ${now.paused}`);
+    }
+    return at;
+  },
+  'a finger that taps the chat as it glides down does not keep lines that come in then out of sight': async (browser) => {
+    const at = await open(browser, { phone: true });
+    await at.open();
+    for (const ms of at.engine === 'chromium' ? [80, 80, 200] : [30, 30, 60]) {
+      const { now } = await meetsGlide(at, ms, 0, 40, 3);
+      expect(now.gap <= 1 && !now.paused && now.fresh === 0, `a tap ${ms} ms after the press, then 3 new lines: ${Math.round(now.gap)}px from the end, paused ${now.paused}`);
     }
     return at;
   },

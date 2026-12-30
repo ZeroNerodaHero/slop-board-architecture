@@ -20,7 +20,6 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type UIEvent,
   memo,
   useCallback,
   useEffect,
@@ -103,7 +102,7 @@ import { type ChatStyle, chatStyleAtom, type PanelSide, panelSideAtom } from '@/
 import { openShieldSetup, openUnlockSheet, shieldDmsAtom, shieldOptinAtom, shieldStateAtom, shieldUnlockOnAtom } from '@/infra/atoms/shield-state';
 import { useUnlockOnOpen } from '@/shared-components/shield/useUnlockOnOpen';
 import { FACE_SIZE } from '@/infra/chat-face';
-import { forgetScroll, GLIDE_MS, handOn, keepFocus, pullStopsGlide, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
+import { fingerInGlide, forgetScroll, GLIDE_MS, handOn, keepFocus, stuckAfterScroll, useBottomPin, userScrolling } from '@/infra/keyboard';
 import { briefPhase } from '@/infra/dm-call';
 import { typesElsewhere } from '@/infra/late-notice';
 import { beforeTurn, COMPOSER_BOTTOM, PHONE_LAYER, useIsMobile, useTouchChat } from '@/infra/mobile';
@@ -1111,8 +1110,8 @@ export function FriendChat() {
   const stop = useRef<(() => void) | null>(null);
   const stuck = useRef(true);
   const settling = useRef(false);
-  const glideStart = useRef(-GLIDE_MS);
-  const [pull] = useState(() => pullStopsGlide(glideStart));
+  const glide = useRef({ at: -GLIDE_MS, to: 0 });
+  const [finger] = useState(() => fingerInGlide(glide));
   const [paused, setPaused] = useState(false);
   const [fresh, setFresh] = useState(0);
   const anchor = useRef<Held | null>(null);
@@ -1901,7 +1900,7 @@ export function FriendChat() {
     const smooth = touch ? smoothOnPhone() : smoothResume(el);
     stuck.current = true;
     settling.current = smooth;
-    if (smooth) glideStart.current = performance.now();
+    if (smooth) glide.current = { at: performance.now(), to: el.scrollHeight - el.clientHeight };
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     unpause();
     restSoon();
@@ -1979,8 +1978,7 @@ export function FriendChat() {
     if (!now.lines.some((l) => l.lock === 'locked' || l.lock === 'pending')) readOn();
   }
 
-  function onScroll(e: UIEvent<HTMLDivElement>) {
-    const el = e.currentTarget;
+  function onScroll(el: HTMLElement) {
     markBack(el);
     if (el.clientWidth !== wide.current) return;
     if (settling.current) {
@@ -1998,6 +1996,12 @@ export function FriendChat() {
     if (el.scrollTop < roomIn(el) + el.clientHeight / 2) noRoom(el);
     readOn();
     restSoon();
+  }
+
+  function stopsShort(el: HTMLElement) {
+    if (!settling.current) return;
+    settling.current = false;
+    onScroll(el);
   }
 
   function press(e: ReactPointerEvent, kind: 'move' | 'resize', sx = 0, sy = 0) {
@@ -2253,15 +2257,20 @@ export function FriendChat() {
               <div
                 id="friend-chat-log"
                 ref={log}
-                onScroll={onScroll}
+                onScroll={(e) => onScroll(e.currentTarget)}
                 onWheel={() => {
                   settling.current = false;
                 }}
                 onTouchStart={(e) => {
-                  pull.down(e);
+                  const el = e.currentTarget;
+                  if (!finger.down(e, el, () => stopsShort(el))) settling.current = false;
+                }}
+                onPointerCancel={() => {
                   settling.current = false;
                 }}
-                onTouchMove={(e) => pull.moved(e, e.currentTarget)}
+                onTouchMove={(e) => {
+                  if (finger.moved(e, e.currentTarget)) settling.current = false;
+                }}
                 onKeyDown={(e) => {
                   if (!paused || !isEndKey(e)) return;
                   e.preventDefault();

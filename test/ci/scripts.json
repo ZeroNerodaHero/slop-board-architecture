@@ -60,7 +60,7 @@
     { "script": "dialog-keeps-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 40 } },
     { "script": "dm-rewrite", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "dm-sheet-drag", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 45 } },
-    { "script": "dm-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 135 } },
+    { "script": "dm-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": { "chromium": 130, "webkit": 145 } },
     { "script": "draft-upload", "on": "dev", "engines": ["chromium"], "seconds": 15 },
     { "script": "board-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "desk-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 25 } },
