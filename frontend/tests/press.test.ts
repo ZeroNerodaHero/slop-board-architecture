@@ -141,6 +141,9 @@ const KINDS: [string, () => Promise<unknown>, string, object | null, object | nu
   ['member order', () => presses.setMemberOrder('garden', 'newest'), ROOM, roomOf(), roomOf({ member_order: 'newest' }), 'saved'],
   ['delete group', () => presses.deleteGroup('garden'), ROOM, roomOf(), null, 'deleted'],
   ['new channel', () => presses.createChannel('garden', 'extra', 'text'), ROOM, roomOf({ channels: [{ name: 'extra', uid: 'u3', made_by: 'pal1' }] }), roomOf({ channels: [{ name: 'extra', uid: 'u3', made_by: 'ann' }] }), 'added'],
+  ['a channel renamed', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { name: 'songs' }), ROOM, roomOf({ channels: [{ name: 'songs', uid: 'u9' }, { name: 'music', uid: 'u2' }] }), roomOf({ channels: [{ name: 'songs', uid: 'u2' }] }), 'saved'],
+  ['a channel renamed, without ids', () => presses.editChannel('garden', { name: 'music' }, { name: 'music', about: '' }, { name: 'songs' }), ROOM, roomOf({ channels: [{ name: 'music' }] }), roomOf({ channels: [{ name: 'songs' }] }), 'saved'],
+  ['a channel renamed and described', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { name: 'songs', about: 'loud' }), ROOM, roomOf({ channels: [{ name: 'songs', about: '', uid: 'u2' }] }), roomOf({ channels: [{ name: 'songs', about: 'loud', uid: 'u2' }] }), 'saved'],
   ['channel order', () => presses.setChannelOrder('garden', ['music', 'general']), ROOM, roomOf(), roomOf({ channels: [{ name: 'music' }, { name: 'extra' }, { name: 'general' }] }), 'saved'],
   ['delete channel', () => presses.deleteChannel('garden', 'music', 'u2'), ROOM, roomOf(), roomOf({ channels: [{ name: 'music', uid: 'u9' }] }), 'deleted'],
   ['new role', () => presses.createRole('garden', ROLE), ROOM, roomOf(), roomOf({ roles: [{ ...ROLE, id: 'r2' }] }), 'added'],
@@ -207,6 +210,8 @@ for (const [what, go, held] of [
   ['a page of a list that goes on does not say that a name is gone', () => presses.unban('garden', 'pal1'), { ...page({ name: 'pal10' }), next_cursor: 'more' }],
   ['another length of a timeout is not the one asked for', () => presses.timeout('garden', 'pal1', 86400), page({ name: 'pal1', until: 605, created_at: 5 })],
   ['a mute of somebody who left the call is not known', () => presses.voiceMute('garden', 'pal1', true), roomOf()],
+  ['a channel somebody else described since is not known to be saved', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { about: 'loud' }), roomOf({ channels: [{ name: 'music', about: 'quiet', uid: 'u2' }] })],
+  ['a channel that is gone is not known to be saved', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { about: 'loud' }), roomOf({ channels: [] })],
   ['another reason of a ban is not the one asked for', () => presses.ban('garden', 'pal1', 'too loud'), page({ name: 'pal1', reason: '' })],
   ['an invite that is not in the list is not known to be revoked', () => presses.revokeInvite('garden', 'abc'), []],
   ['a leave is not known from what a signed-out tab reads', () => presses.leave('garden'), roomOf({ ...OUT, told: { id: 't1', to: null } })],
@@ -460,3 +465,18 @@ for (const [what, go, done, not] of [
       assert.equal(told, null)
       assert.equal((asked as string[]).filter((ask) => ask === 'GET /api/groups/garden').length, reads)
     })
+
+test('a channel edit names the channel by its uid, so another one with its name is never written', async () => {
+  const { fetch } = globalThis
+  const sent: unknown[] = []
+  globalThis.fetch = (async (_: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    return json({ name: 'songs', uid: 'u2', about: '' })
+  }) as typeof fetch
+  try {
+    await presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { name: 'songs' })
+    assert.deepEqual(sent, [{ name: 'songs', uid: 'u2' }])
+  } finally {
+    globalThis.fetch = fetch
+  }
+})

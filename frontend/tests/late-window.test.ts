@@ -3075,12 +3075,82 @@ test('a channel added from the room is given up after 20 seconds, in its window 
   }
 })
 
-test('a channel saved from the room is not given up after 20 seconds', async () => {
+const ofOne = (more: object) => ({ ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, ...more } : one)) })
+const PUT_ONE = /^PUT .*\/channels\/one$/
+
+test('a channel saved from the room is given up after 20 seconds and told in its window, and can be saved again', async () => {
   await editLate()
-  await pass(25_000)
+  await pass(19_000)
   assert.deepEqual([waits.length, stage.shown, has(SHUT.edit), propsAt('channel-edit-submit').disabled], [1, [], true, true])
-  await land()
-  assert.deepEqual([has(SHUT.edit), stage.shown], [false, []])
+  await pass(2_000)
+  assert.deepEqual([sentTo(PUT_ONE), stage.shown, propsAt('channel-edit-submit').disabled], [1, ['channel-edit-status: not saved: no answer'], false])
+  slow = null
+  await submit('channel-edit-about')
+  await pass(500)
+  assert.deepEqual([sentTo(PUT_ONE), has(SHUT.edit), stage.shown], [2, false, []])
+})
+
+for (const [what, more, words] of [
+  ['stored', { about: 'words' }, null],
+  ['stored, and another manager made the channel slow meanwhile', { about: 'words', cooldown: 30 }, null],
+  ['not stored', {}, 'not saved: no answer'],
+  ['another manager wrote other words since', { about: 'theirs' }, 'no answer']
+] as const)
+  test(`a channel saved from the room without an answer: ${what}`, async () => {
+    await editLate()
+    room = ofOne(more)
+    await givesUp(PUT_ONE)
+    assert.deepEqual([sentTo(PUT_ONE), has(SHUT.edit), stage.shown], [1, words !== null, words ? [`channel-edit-status: ${words}`] : []])
+    if (words) return
+    const shown = store.get(roomAtom)!.channels!.find((one) => one.uid === 'one')!
+    assert.deepEqual([shown.about, shown.cooldown], ['words', (more as { cooldown?: number }).cooldown ?? 0])
+  })
+
+test('a channel renamed from the room without an answer: stored, the page goes along as after an answer', async () => {
+  for (const answers of [true, false]) {
+    await arrive('/groups/slop/one')
+    await press('channel-edit-one')
+    type('channel-edit-name', 'news')
+    slow = PUT_ONE
+    await submit('channel-edit-name')
+    room = ofOne({ name: 'news' })
+    if (answers) await land()
+    else await givesUp(PUT_ONE)
+    assert.deepEqual([at, has(SHUT.edit), has('channel-edit-news'), has('channel-edit-one'), stage.shown], ['/groups/slop/news', false, true, false, []])
+    leave()
+    room = roomOf('slop')
+    renamed.clear()
+  }
+})
+
+test('a rename given up that lands later: the same window saves again under the new name', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  slow = PUT_ONE
+  await submit('channel-edit-name')
+  await givesUp(PUT_ONE)
+  assert.deepEqual(stage.shown, ['channel-edit-status: not saved: no answer'])
+  room = ofOne({ name: 'news' })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one' })
+  await settle()
+  await submit('channel-edit-name')
+  await pass(500)
+  assert.deepEqual([sentTo(/^PUT .*\/channels\/news$/), has(SHUT.edit), stage.shown], [1, false, []])
+})
+
+test('a channel saved from the room, the window shut and the page left: no answer is told by name, never to the next account', async () => {
+  for (const next of ['ann', 'eve']) {
+    store.set(auth.meAtom, 'ann')
+    await editLate()
+    await shutOne(SHUT.edit)
+    await move('/home')
+    store.set(auth.meAtom, next)
+    await givesUp(PUT_ONE)
+    assert.deepEqual(stage.shown, next === 'ann' ? ['group-action-error: not saved: no answer'] : [])
+    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', 'channel not saved'])
+    leave()
+  }
 })
 
 for (const [what, start, told] of [
@@ -3521,4 +3591,34 @@ test('an answer that comes to another account or another group writes nothing', 
     leave()
     store.set(auth.meAtom, 'ann')
   }
+})
+
+test('a rename the look finds is known before the group is read again: the next save goes to the new name', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  slow = PUT_ONE
+  await saveKey()
+  room = ofOne({ name: 'news' })
+  kept = /^GET .*\/groups\/slop\?roster=(?!1$)/
+  lost = [PUT_ONE, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+  await land()
+  lost = null
+  assert.deepEqual([letGo.length > 0, has(SHUT.edit), has('channel-edit-news'), stage.shown], [true, true, true, []])
+  type('channel-edit-about', 'words')
+  await saveKey()
+  await pass(500)
+  assert.deepEqual([sentTo(/^PUT .*\/channels\/one$/), sentTo(/^PUT .*\/channels\/news$/), stage.shown], [1, 1, []])
+})
+
+test('a channel deleted and made again under its name is not the one the open window saves', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  room = ofOne({ uid: 'another' })
+  await (await import('../src/infra/atoms/room-atoms.ts')).reloadRoom()
+  await settle()
+  await submit('channel-edit-about')
+  await pass(500)
+  assert.deepEqual([sentTo(/^PUT /), has(SHUT.edit), stage.shown], [0, true, ['channel-edit-status: not saved: no such channel']])
 })

@@ -94,7 +94,6 @@ import {
   pinsTickAtom,
   reloadLines,
   reloadRoom,
-  editChannel,
   roomAtom,
   roomErrorAtom,
   roomGoneAtom,
@@ -1277,7 +1276,7 @@ export function ServerPage({ server }: { server: string }) {
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
-        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onLateError={tellError} onUnsaved={tellUnsaved} />
+        <ChannelDialog server={server} channels={room.channels ?? []} kind={adding} place={channelPlace} onClose={() => setAdding(null)} onUnsaved={tellUnsaved} />
       )}
       {editing && (
         <ChannelDialog
@@ -1286,7 +1285,6 @@ export function ServerPage({ server }: { server: string }) {
           editing={editing}
           place={channelPlace}
           onClose={() => setEditing(null)}
-          onLateError={tellError}
           onUnsaved={tellUnsaved}
         />
       )}
@@ -1436,7 +1434,6 @@ function ChannelDialog({
   editing,
   place,
   onClose,
-  onLateError,
   onUnsaved
 }: {
   server: string;
@@ -1445,7 +1442,6 @@ function ChannelDialog({
   editing?: Channel;
   place: RefObject<SheetPlace>;
   onClose: () => void;
-  onLateError: (text: string) => void;
   onUnsaved: (next: Unsaved) => void;
 }) {
   const navigate = useNavigate();
@@ -1458,7 +1454,8 @@ function ChannelDialog({
   const here = useWindowUp();
   const [base, setBase] = useState({ name: editing?.name ?? '', about: editing?.about ?? '' });
   const clean = cleanName(name);
-  const fault = channelNameFault(clean, editing ? channels.filter((item) => item.name !== base.name && item.name !== editing.name) : channels);
+  const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
+  const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
   const renamed = editing !== undefined && clean !== base.name;
   const reworded = editing !== undefined && about.trim() !== base.about;
   const ok = clean !== '' && (!editing || renamed || reworded);
@@ -1485,16 +1482,20 @@ function ChannelDialog({
       setStatus(fault);
       return false;
     }
+    if (editing.uid && !own) {
+      setStatus('not saved: no such channel');
+      return false;
+    }
     setSending(true);
     setStatus('');
     try {
-      await editChannel(server, base.name, { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) });
+      await presses.editChannel(server, { uid: editing.uid, name: own?.name ?? base.name }, base, { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) });
       setBase({ name: clean, about: about.trim() });
       setSending(false);
       return true;
     } catch (err) {
       if (here.current) setStatus(messageOf(err));
-      else onLateError(`not saved: ${messageOf(err)}`);
+      else if (!(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
       setSending(false);
       return false;
     }

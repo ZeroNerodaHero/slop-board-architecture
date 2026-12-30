@@ -1042,7 +1042,7 @@ const ASKS = {
 };
 const GIVEN_UP_MS = 3500;
 const PATIENT_MS = 8000;
-const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #member-info-roles-error, #channel-make-status, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog, #room-leave-confirm-error-dialog, #group-share-error')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
+const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #member-info-roles-error, #channel-make-status, #channel-edit-status, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog, #room-leave-confirm-error-dialog, #group-share-error')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
 const within = async (read, want, what, ms = PATIENT_MS) => {
   const end = Date.now() + ms;
   let now = await read();
@@ -1338,12 +1338,43 @@ const FROM_CHAT = {
     opens: 6
   }
 };
+const editMusic = async (it) => {
+  if (!(await it.page.locator('#group-channel-music, #group-channels [aria-current=page]').first().isVisible())) await drawer(it);
+  await it.page.locator('#group-channels li', { hasText: '#music' }).hover();
+  await it.press('#channel-edit-music');
+  await it.page.locator('#channel-edit-name').waitFor();
+};
 const chatPress = async (it, one, loses) => {
   it.at.loses = loses;
   await one.go(it);
   await within(async () => it.at.asked.length, 1, 'what was sent');
   it.at.reads = 0;
 };
+Object.assign(FROM_CHAT, {
+  'rename a channel': {
+    go: async (it) => {
+      await editMusic(it);
+      await it.page.locator('#channel-edit-name').fill('songs');
+      await it.press('#channel-edit-submit');
+    },
+    busy: true,
+    says: 'not saved',
+    stored: ({ room }) => room.channels[1].name === 'songs',
+    gone: '#channel-edit',
+    opens: 6
+  },
+  'describe a channel': {
+    go: async (it) => {
+      await editMusic(it);
+      await it.page.locator('#channel-edit-about').fill('the best bits');
+      await it.press('#channel-edit-submit');
+    },
+    busy: true,
+    says: 'not saved',
+    stored: ({ room }) => room.channels[1].about === 'the best bits',
+    gone: '#channel-edit'
+  }
+});
 for (const [what, one] of Object.entries(FROM_CHAT)) {
   const size = { crowd: 'public', waits: GIVEN_UP_MS * 2, set: one.set, path: '/groups/garden' };
   ENDLESS.push(
@@ -1546,6 +1577,49 @@ ENDLESS.push(['share a private group, closed before the wait is over: no answer 
   same([await tells(it), await it.notices(), it.at.asked.length], ['', 0, 1], 'what is told and sent with the window closed');
   await sharesAgain(it);
 }]);
+const IN_MUSIC = { ...FROM_LINE, path: '/groups/garden/music', ready: '#group-room' };
+const RENAME = FROM_CHAT['rename a channel'];
+const editShut = (it) => it.page.locator('#channel-edit').waitFor({ state: 'hidden', timeout: 14000 });
+const lands = async (it) => {
+  Object.assign(it.at.room.channels[1], { name: 'songs' });
+  it.at.news('channel_renamed', { channel: 'music', name: 'songs', uid: 'u2' });
+};
+ENDLESS.push(
+  ['rename the open channel: no answer and done: the page goes along to the new name', IN_MUSIC, async (it) => {
+    await chatPress(it, RENAME, 'answer');
+    it.at.room.channels[1].cooldown = 30;
+    await editShut(it);
+    await within(() => it.path(), '/groups/garden/songs', 'the address');
+    await within(() => it.page.locator('#group-channels [aria-current=page]').first().evaluate((one) => one.textContent), '#songs', 'the open channel in the list');
+    if (!(await it.page.locator('#group-channels').isVisible())) await drawer(it);
+    await it.page.locator('#group-channels li', { hasText: '#songs' }).locator('[data-cooldown="30"]').waitFor();
+    same([await tells(it), it.at.asked.length], ['', 1], 'what is told and sent');
+  }],
+  ['rename the open channel: no answer and told, then it lands late: the page goes along, a second save goes to the new name', IN_MUSIC, async (it) => {
+    await chatPress(it, RENAME, 'request');
+    await it.keys('Enter');
+    await within(() => tells(it), 'not saved no answer', 'what is told', 14000);
+    same(it.at.asked, ['PUT channels/music'], 'what was sent');
+    await lands(it);
+    await within(() => it.path(), '/groups/garden/songs', 'the address');
+    it.at.loses = 'answer';
+    await it.press('#channel-edit-status-ok');
+    await wait(NEXT_TAP_MS);
+    await it.press('#channel-edit-submit');
+    await editShut(it);
+    same(it.at.asked, ['PUT channels/music', 'PUT channels/songs'], 'what was sent at last');
+  }],
+  ['rename a channel: no answer and not done, its window closed and the group left for home: told once, with the name of the group', FROM_LINE, async (it) => {
+    await it.fromList(false);
+    await chatPress(it, RENAME, 'request');
+    await it.keys('Escape');
+    await editShut(it);
+    await it.leaves(true);
+    await it.goes('home');
+    await within(() => tells(it), 'garden · channel not saved no answer', 'what is told', 14000);
+    same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  }]
+);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),

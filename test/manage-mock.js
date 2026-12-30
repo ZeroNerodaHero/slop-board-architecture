@@ -116,6 +116,7 @@ function site(crowd) {
     [/^DELETE adult\/lock$/, () => Object.assign(room, { adult_locked: false })],
     [/^PUT order$/, (_, { order }) => (room.member_order = order)],
     [/^POST channels$/, (_, { name, kind }) => room.channels.push({ name, kind, uid: `u-${name}`, about: '', home: false, can_delete: true, can_edit: true, made_by: 'ann', cooldown: 0 })],
+    [/^PUT channels\/(\w+)$/, (who, body) => Object.assign(room.channels.find(({ name }) => name === who), body)],
     [/^PUT channels$/, (_, { order }) => room.channels.sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name))],
     [/^DELETE channels\/(\w+)$/, (who) => without(room.channels, ({ name }) => name === who)],
     [/^POST roles$/, (_, body) => room.roles.push({ ...body, id: `r-${body.name.replace(' ', '')}`, position: 9 })],
