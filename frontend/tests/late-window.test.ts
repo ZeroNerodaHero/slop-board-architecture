@@ -1582,7 +1582,7 @@ const leaveLate = async () => {
 }
 const LATE: [string, () => Promise<void>][] = [
   ['groups-join-error: not joined: broke', joinLate],
-  ['group-action-error: broke', joinHere],
+  ['group-action-error: not joined: broke', joinHere],
   ['join-error-dialog: broke', joinByCode],
   ['groups-join-error: not made: broke', async () => (await makeLate(), await shutOne(SHUT.make))],
   ['group-action-error: not added: broke', async () => (await addLate(), await shutOne(SHUT.channel))],
@@ -1639,6 +1639,80 @@ test('a leave that is refused late says nothing to the next account', async () =
     assert.deepEqual(stage.shown, [])
     leave()
     store.set(auth.meAtom, 'ann')
+  }
+})
+
+const cancelHere = async () => {
+  room = { ...room, mine: false, owner: false, join: { pending: true } } as never
+  await arrive('/groups/slop')
+  slow = /^DELETE /
+  await press('group-join-cancel')
+}
+const MEMBERSHIP = [
+  ['join', joinHere, () => press('group-join'), /^POST .*\/slop\/join$/, 'joined', { mine: true }],
+  ['cancel an ask', cancelHere, () => press('group-join-cancel'), /^DELETE .*\/join-requests\/mine$/, 'cancelled', { join: { pending: false } }],
+  ['leave', leaveLate, async () => {
+    await press('room-leave')
+    say('room-leave-confirm')
+    await settle()
+  }, /^POST .*\/slop\/leave$/, 'left', { mine: false }]
+] as const
+const inQuestion = (what: string) => (what === 'leave' ? 'room-leave-confirm' : 'group-action-error')
+
+for (const [what, start, again, ask, doing, after] of MEMBERSHIP) {
+  const told = (id = inQuestion(what)) => [`${id}: not ${doing}: no answer`]
+
+  test(`${what}: given up after 20 seconds and told`, async () => {
+    await start()
+    await pass(19_000)
+    assert.deepEqual([waits.length, stage.shown], [1, []])
+    await pass(2_000)
+    assert.deepEqual([sentTo(ask), stage.shown], [1, told()])
+  })
+
+  test(`${what}: no answer but done is shown and says nothing`, async () => {
+    await start()
+    room = { ...room, ...after } as never
+    await givesUp(ask)
+    assert.deepEqual([sentTo(ask), stage.shown], [1, []])
+    assert.deepEqual([has('room-leave'), has('group-join'), has('group-join-pending')], [what === 'join', what !== 'join', false])
+  })
+
+  test(`${what}: pressed again after the page was left and opened is sent once and told once`, async () => {
+    await start()
+    await move('/home')
+    await move('/groups/slop')
+    await again()
+    assert.equal(sentTo(ask), 1)
+    await givesUp(ask)
+    assert.deepEqual(stage.shown, told())
+  })
+
+  test(`${what}: no answer after the page was left is told by name, and never to the next account`, async () => {
+    for (const next of ['ann', 'eve']) {
+      store.set(auth.meAtom, 'ann')
+      await start()
+      await move('/home')
+      store.set(auth.meAtom, next)
+      await givesUp(ask)
+      assert.deepEqual(stage.shown, next === 'ann' ? told('group-action-error') : [])
+      if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['slop', `not ${doing}`])
+      leave()
+      room = roomOf('slop')
+    }
+  })
+}
+
+test('the last member who leaves without an answer goes to the groups once the group is gone', async () => {
+  await lastLeaves()
+  lost = [/\/leave$/, () => { throw new DOMException('The operation timed out.', 'TimeoutError') }]
+  const { answer } = stage
+  stage.answer = (path) => (path === '/api/groups/slop' ? says(404, { error: 'no such group' }) : answer(path))
+  try {
+    await land()
+    assert.deepEqual([at, stage.shown], ['/groups', []])
+  } finally {
+    stage.answer = answer
   }
 })
 

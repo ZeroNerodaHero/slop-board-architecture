@@ -107,7 +107,7 @@
     { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "manage-reasons", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 65 } },
     { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 415, "webkit": 435 }, "variant": "fields", "env": { "ONLY": "^(?!.*: no answer and )" } },
-    { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 425, "webkit": 435 }, "variant": "presses", "env": { "ONLY": ": no answer and " } },
+    { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 510, "webkit": 520 }, "variant": "presses", "env": { "ONLY": ": no answer and " } },
     { "script": "page-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 55 } },
     { "script": "picture-again", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 65 } },
     { "script": "phone-boards-scroll", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },

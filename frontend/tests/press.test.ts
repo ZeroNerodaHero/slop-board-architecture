@@ -133,6 +133,7 @@ const ROOM = ''
 const SOON = Math.floor(Date.now() / 1000)
 const invite = (code: string, more: object = {}) => ({ code, created_by: 'ann', auto_approve: false, revoked: false, created_at: 5000, expires_at: 86405000, ...more })
 const seated = (more: object) => ({ talk: [{ name: 'pal1', uid: 'u1', since: 1, ...more }] })
+const OUT = { mine: false, shield: null, join: null }
 const KINDS: [string, () => Promise<unknown>, string, object | null, object | null, string][] = [
   ['public', () => presses.setPublic('garden', false), ROOM, roomOf(), roomOf({ public: false }), 'saved'],
   ['adult', () => presses.setAdult('garden', true), ROOM, roomOf(), roomOf({ adult: true }), 'saved'],
@@ -165,6 +166,12 @@ const KINDS: [string, () => Promise<unknown>, string, object | null, object | nu
   ['approve', () => presses.approve('garden', 'fo4', []), '/members/fo4', null, { name: 'fo4' }, 'approved'],
   ['deny', () => presses.deny('garden', 'fo4'), '/join-requests', [{ name: 'fo4' }] as object, [] as object, 'denied'],
   ['new invite', () => presses.invite('garden', { auto_approve: false, expires_in_secs: 86400 }, [invite('old')] as never), '/invites', [invite('old'), invite('theirs', { created_by: 'pal1' }), invite('week', { expires_at: 604805000 }), invite('gone', { revoked: true })], [invite('new')], 'made'],
+  ['join', () => presses.join('garden'), ROOM, roomOf(OUT), roomOf({ mine: true }), 'joined'],
+  ['ask to join', () => presses.join('garden'), ROOM, roomOf({ ...OUT, join: { pending: false } }), roomOf({ ...OUT, join: { pending: true } }), 'joined'],
+  ['cancel an ask', () => presses.cancelJoin('garden'), ROOM, roomOf({ ...OUT, join: { pending: true } }), roomOf({ ...OUT, join: { pending: false } }), 'cancelled'],
+  ['cancel an ask that was let in', () => presses.cancelJoin('garden'), ROOM, roomOf({ mine: true }), roomOf(OUT), 'cancelled'],
+  ['leave', () => presses.leave('garden'), ROOM, roomOf({ mine: true, told: { id: 't1', to: 'ann' } }), roomOf({ ...OUT, told: { id: 't1', to: 'ann' } }), 'left'],
+  ['leave as the last one', () => presses.leave('garden'), ROOM, roomOf({ mine: true }), null, 'left'],
   ['revoke invite', () => presses.revokeInvite('garden', 'abc'), '/invites', [{ code: 'abc', revoked: false }], [{ code: 'abc', revoked: true }], 'revoked']
 ]
 for (const [what, go, reads, before, after, doing] of KINDS)
@@ -202,6 +209,9 @@ for (const [what, go, held] of [
   ['a mute of somebody who left the call is not known', () => presses.voiceMute('garden', 'pal1', true), roomOf()],
   ['another reason of a ban is not the one asked for', () => presses.ban('garden', 'pal1', 'too loud'), page({ name: 'pal1', reason: '' })],
   ['an invite that is not in the list is not known to be revoked', () => presses.revokeInvite('garden', 'abc'), []],
+  ['a leave is not known from what a signed-out tab reads', () => presses.leave('garden'), roomOf({ ...OUT, told: { id: 't1', to: null } })],
+  ['a cancelled ask is not known from what another account reads', () => presses.cancelJoin('garden'), roomOf({ ...OUT, join: { pending: false }, told: { id: 't1', to: 'pal1' } })],
+  ['a join is not known from what another account reads', () => presses.join('garden'), roomOf({ mine: true, told: { id: 't1', to: 'pal1' } })],
   ['a new invite is not known without the list from before', () => presses.invite('garden', { auto_approve: false, expires_in_secs: 86400 }, null), [invite('new')]]
 ] as [string, () => Promise<unknown>, object][])
   test(what, async () => {
@@ -308,3 +318,58 @@ for (const [how, until, told] of [
     )
     assert.equal(words, told)
   })
+
+const DAY = 86_400_000
+const share = (code: string, more: object = {}) => ({ ...invite(code), url: `/join/${code}`, max_uses: null, uses: 0, expires_at: Date.now() + 7 * DAY, ...more })
+const NOT_THE_SHARE = [
+  share('theirs', { created_by: 'pal1' }),
+  share('gone', { revoked: true }),
+  share('straight in', { auto_approve: true }),
+  share('used up', { max_uses: 2, uses: 2 }),
+  share('nearly over', { expires_at: Date.now() + DAY / 2 }),
+  share('no end', { expires_at: null })
+]
+for (const [who, keeper, list, told] of [
+  ['a keeper, made', true, [...NOT_THE_SHARE, share('mine')], '/join/mine'],
+  ['a keeper, not made', true, NOT_THE_SHARE, 'not made: no answer'],
+  ['a keeper, whose list is as long as the server sends', true, Array.from({ length: 100 }, (_, i) => share(`old${i}`, { revoked: true })), 'no answer'],
+  ['a member, who cannot read the list', false, [share('mine')], 'no answer']
+] as const)
+  test(`share invite without an answer: ${who}`, async () => {
+    store.set(roomAtom, roomOf({ mine: true, shield: { id: 's1', keepers: [], keeper } }) as never)
+    store.set(auth.meAtom, 'ann')
+    const { fetch } = globalThis
+    const asked: string[] = []
+    globalThis.fetch = (async (path: string, init: RequestInit) => {
+      asked.push(`${init.method} ${path}`)
+      if (init.method !== 'GET') throw late()
+      return new Response(JSON.stringify(list), { status: 200 })
+    }) as typeof fetch
+    try {
+      assert.equal(await presses.shareInvite('garden').then(({ url }) => url, messageOf), told)
+      assert.deepEqual(asked, ['POST /api/groups/garden/invites/share', ...(keeper ? ['GET /api/groups/garden/invites'] : [])])
+    } finally {
+      globalThis.fetch = fetch
+      store.set(roomAtom, null)
+    }
+  })
+
+test('a join says nothing once the person left again', async () => {
+  store.set(auth.meAtom, 'ann')
+  const { fetch } = globalThis
+  const ends: ((err?: Error) => void)[] = []
+  globalThis.fetch = (() => new Promise((done, failed) => ends.push((err) => (err ? failed(err) : done(new Response(null, { status: 204 })))))) as typeof fetch
+  try {
+    const joined = presses.join('garden').then(() => 'joined', (err: unknown) => (err instanceof Overtaken ? 'overtaken' : messageOf(err)))
+    const again = presses.join('garden')
+    const left = presses.leave('garden')
+    assert.equal(ends.length, 2)
+    ends[1]!()
+    await left
+    ends[0]!(late())
+    assert.deepEqual([await joined, ends.length], ['overtaken', 2])
+    await assert.rejects(again, Overtaken)
+  } finally {
+    globalThis.fetch = fetch
+  }
+})

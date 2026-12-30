@@ -12,6 +12,7 @@ const same = (now, want, what) => {
 };
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 const YEARS_AGO = 1000000000;
+const OUTSIDE = { mine: false, owner: false, perms: Object.fromEntries(Object.keys(PERMS).map((power) => [power, false])), shield: null };
 
 const ENDS = {
   refused: { answer: [403, { error: 'not allowed' }], says: / not allowed$/ },
@@ -178,6 +179,13 @@ function site(crowd) {
     [/^POST invites$/, (_, body) => lists.invites.unshift({ ...lists.invites[0], auto_approve: body.auto_approve, created_at: Date.now(), expires_at: Date.now() + body.expires_in_secs * 1000, code: 'new', url: '/join/new' })],
     [/^DELETE invites\/abc$/, () => (lists.invites[0].revoked = true)],
     [/^PUT keepers$/, (_, { names }) => (room.shield.keepers = names)],
+    [/^POST join$/, () => (room.join ? (room.join = { pending: true }) : Object.assign(room, { mine: true, members: room.members + 1 }))],
+    [/^DELETE join-requests\/mine$/, () => (room.join = { pending: false })],
+    [/^POST leave$/, () => {
+      at.deleted = room.members === 1;
+      Object.assign(room, { ...OUTSIDE, members: room.members - 1 });
+    }],
+    [/^POST invites\/share$/, () => lists.invites.unshift({ ...lists.invites[0], code: 'share', url: '/join/share', created_at: Date.now(), expires_at: Date.now() + 7 * 24 * 3600000 })],
     [/^DELETE $/, () => (at.deleted = true)]
   ];
   at.respond = async (method, path, body) => {
@@ -233,7 +241,7 @@ function site(crowd) {
   return at;
 }
 
-async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set, path = '/groups/garden?manage' } = {}) {
+async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set, path = '/groups/garden?manage', ready = '#chat-lines [data-line-actions]' } = {}) {
   const at = site(crowd);
   set?.(at);
   at.room.roster.push(...members);
@@ -268,7 +276,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   await page.goto(`${BASE}${path}`);
-  await page.locator(path.endsWith('manage') ? '#manage-tab-bans' : '#chat-lines [data-line-actions]').first().waitFor({ state: 'attached' });
+  await page.locator(path.endsWith('manage') ? '#manage-tab-bans' : ready).first().waitFor({ state: 'attached' });
   const press = async (selector) => {
     if (phone) await wait(NEXT_TAP_MS);
     await (phone ? page.locator(selector).tap() : page.locator(selector).click());
@@ -1278,7 +1286,7 @@ const ASKS = {
 };
 const GIVEN_UP_MS = 3500;
 const PATIENT_MS = 8000;
-const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #member-info-roles-error, #channel-make-status, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
+const tells = (it) => it.page.evaluate(() => [...new Set([...document.querySelectorAll('p#group-manage-error, dialog#group-manage-error, #group-action-error, #member-info-roles-error, #channel-make-status, #timeouts-error-dialog, #bans-error-dialog, #emote-error, #emote-error-dialog, #automod-error-dialog, #room-leave-confirm-error-dialog, #group-share-error')].map((box) => box.innerText.replace(/\bok\b\s*$/, '').replace(/:/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean))].join(' | '));
 const within = async (read, want, what, ms = PATIENT_MS) => {
   const end = Date.now() + ms;
   let now = await read();
@@ -1646,6 +1654,75 @@ ENDLESS.push(
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   }]
 );
+const inHead = (...selectors) => async (it) => {
+  if (!(await it.page.locator(selectors[0]).isVisible())) await drawer(it);
+  for (const selector of selectors) {
+    await it.page.locator(selector).waitFor();
+    await wait(NEXT_TAP_MS);
+    await it.press(selector);
+  }
+};
+const outsider = (more) => ({ room }) => {
+  room.roster.shift();
+  Object.assign(room, { ...OUTSIDE, members: 3, holders: {}, ...more });
+};
+const ofPrivate = (pending) => ({ public: false, join: { pending } });
+const plainMember = ({ room }) => Object.assign(room, { owner: false });
+const MEMBERSHIP = {
+  join: { go: inHead('#group-join'), set: outsider(), says: 'not joined', stored: ({ room }) => room.mine, shows: '#room-leave' },
+  'ask to join a private group': { crowd: 'private', go: inHead('#group-join'), set: outsider(ofPrivate(false)), says: 'not joined', stored: ({ room }) => room.join.pending, shows: '#group-join-pending' },
+  'cancel an ask to join': { crowd: 'private', go: inHead('#group-join-cancel'), set: outsider(ofPrivate(true)), says: 'not cancelled', stored: ({ room }) => !room.join.pending, shows: '#group-join' },
+  leave: { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', holds: '#room-leave-confirm-no' },
+  'leave a private group': { crowd: 'private', go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', only: 'once' },
+  'leave as the last one': { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: ({ room }) => Object.assign(room, { members: 1 }), says: 'not left', stored: ({ room }) => !room.mine, shows: '#groups-search', to: '/groups', only: 'done' },
+  'share a private group': { crowd: 'private', go: inHead('#group-share-open'), says: 'not made', stored: ({ lists }) => lists.invites.length === 2, shows: '#group-share-dialog-preview', only: 'here' }
+};
+for (const [what, one] of Object.entries(MEMBERSHIP)) {
+  const size = { crowd: one.crowd ?? 'public', waits: GIVEN_UP_MS, set: one.set, path: '/groups/garden', ready: '#group-room' };
+  if (one.only !== 'done')
+    ENDLESS.push([`${what}: no answer and not done: told once, sent once`, size, async (it) => {
+      await chatPress(it, one, 'request');
+      if (one.only !== 'here') await it.keys('Enter');
+      await within(() => tells(it), `${one.says} no answer`, 'what is told');
+      same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
+      await quietNow(it);
+    }]);
+  ENDLESS.push([`${what}: no answer and done: the page shows it and nothing is told`, size, async (it) => {
+    await chatPress(it, one, 'answer');
+    await it.page.locator(one.shows).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+    await wait(GIVEN_UP_MS);
+    same([await tells(it), it.at.asked.length, one.stored(it.at), it.path()], ['', 1, true, one.to ?? '/groups/garden'], 'what is told, sent and stored, and where');
+    await quietNow(it, 5);
+  }]);
+  if (!one.only)
+    ENDLESS.push([`${what}: no answer and not done, pressed again after the page was left and opened: told once, sent once`, { ...size, waits: one.holds ? 24000 : 15000 }, async (it, phone) => {
+      await it.fromList(false);
+      await chatPress(it, one, 'request');
+      if (one.holds) {
+        await it.page.locator(`${one.holds}:enabled`).waitFor({ timeout: 13000 });
+        await it.press(one.holds);
+      }
+      await it.leaves(true);
+      if (!phone) await it.press('a[href="/groups"]:visible');
+      await it.manage(false);
+      await one.go(it);
+      same([await tells(it), it.at.asked.length], ['', 1], 'what is told and sent before the wait is over');
+      await it.page.locator('dialog[open][id$="error-dialog"], #group-action-error').first().waitFor({ timeout: 26000 });
+      await wait(300);
+      same([(await tells(it)).split(' | '), await it.page.locator('dialog[open][id$="error-dialog"], #group-action-error').count()], [[`${one.says} no answer`], 1], 'what is told, and how often');
+      same(it.at.asked.length, 1, 'what was sent');
+    }]);
+}
+ENDLESS.push(['leave: no answer and not done, the group was left for home: told once, with the name of the group', { ...FROM_LINE, waits: 14000, set: plainMember, ready: '#group-room' }, async (it) => {
+  await it.fromList(false);
+  await chatPress(it, MEMBERSHIP.leave, 'request');
+  await wait(10500);
+  await it.press('#room-leave-confirm-no');
+  await it.leaves(true);
+  await it.goes('home');
+  await within(() => tells(it), 'garden · not left no answer', 'what is told', 14000);
+  same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+}]);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),

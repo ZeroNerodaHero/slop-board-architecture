@@ -12,9 +12,11 @@ import { store } from '@/infra/store';
 type Found<T> = (room: GroupRoom) => T | null;
 
 const LONGEST_PAGE = 100;
+const INVITES_LISTED = 100;
 const TIMEOUT_SLACK_SECS = 120;
 const CLOCK_SLACK_SECS = 300;
 const INVITE_SLACK_MS = 60_000;
+const SHARE_KEEP_MS = 24 * 3600_000;
 
 const roomHere = (server: string): GroupRoom | null => {
   const room = store.get(roomAtom);
@@ -83,6 +85,36 @@ const inTimeouts = (server: string, name: string, done: (timeout: GroupTimeout |
     (timeout) => kept(done(timeout))
   );
 
+const asMe = async (server: string): Promise<GroupRoom> => {
+  const room = await looked(() => api.group(server, 1));
+  if (room.told && room.told.to !== store.get(meAtom)) throw new NoAnswer();
+  return room;
+};
+
+const orDeleted = async (reading: Promise<GroupRoom>): Promise<GroupRoom | null> => {
+  try {
+    return await reading;
+  } catch (err) {
+    if (statusOf(err) === 404) return null;
+    throw err;
+  }
+};
+
+const outside =
+  (server: string, is: (room: GroupRoom) => boolean = () => true) =>
+  async (): Promise<object | null> => {
+    const gone = (room: GroupRoom | null) => room === null || (!room.mine && is(room));
+    const here = roomHere(server);
+    return kept((here !== null && gone(here)) || gone(await orDeleted(asMe(server))));
+  };
+
+const reusableShare = (invite: GroupInvite): boolean =>
+  invite.created_by === store.get(meAtom) &&
+  !invite.revoked &&
+  !invite.auto_approve &&
+  (invite.max_uses === null || invite.uses < invite.max_uses) &&
+  (invite.expires_at ?? 0) > Date.now() + SHARE_KEEP_MS;
+
 const alike = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one) => b.includes(one));
 
 const inOrder = (order: readonly string[], channels: readonly Channel[]): boolean => {
@@ -94,6 +126,40 @@ const inOrder = (order: readonly string[], channels: readonly Channel[]): boolea
 const timeoutOf = (server: string, name: string): number | null => roomHere(server)?.roster?.find(named(name))?.timeout ?? null;
 
 export const presses = {
+  join: (server: string) =>
+    press<object | null>({
+      at: [server, 'membership'],
+      wants: 'join',
+      doing: 'joined',
+      send: () => api.joinGroup(server),
+      look: async () => {
+        const inside = (room: GroupRoom) => room.mine || !!room.join?.pending;
+        const here = roomHere(server);
+        return kept((here !== null && inside(here)) || inside(await asMe(server)));
+      }
+    }),
+  cancelJoin: (server: string) =>
+    press<object | null>({
+      at: [server, 'membership'],
+      wants: 'cancel',
+      doing: 'cancelled',
+      send: () => groupApi.cancel(server),
+      look: outside(server, (room) => !room.join?.pending)
+    }),
+  leave: (server: string) => press<object | null>({ at: [server, 'membership'], wants: 'leave', doing: 'left', send: () => api.leaveGroup(server), look: outside(server) }),
+  shareInvite: (server: string) =>
+    press<GroupInvite>({
+      at: [server, 'share invite'],
+      doing: 'made',
+      send: () => groupApi.shareInvite(server),
+      look: async () => {
+        if (!roomHere(server)?.shield?.keeper) throw new NoAnswer();
+        const invites = await looked(() => groupApi.invites(server));
+        const made = invites.find(reusableShare);
+        if (!made && invites.length >= INVITES_LISTED) throw new NoAnswer();
+        return made ?? null;
+      }
+    }),
   setPublic: (server: string, isPublic: boolean) =>
     press<object>({ at: [server, 'public'], wants: isPublic, send: () => api.setGroupPublic(server, isPublic), look: whether(server, (room) => room.public === isPublic) }),
   setAdult: (server: string, adult: boolean) =>
