@@ -9,6 +9,7 @@ const BOARD = { slug: 'random', title: 'random', hue: 210, slots: 100, threads: 
 const postOf = (id) => ({ postId: id, board: 'random', slug: 'hello', subject: 'hello', kind: 'reply', text: `post ${id}`, images: [], audio: null, file: null, reply: null, at: 1765000000000 + id, closed: false, sunk: false });
 const newestFirst = (count) => Array.from({ length: count }, (_, i) => postOf(count - i));
 const HELLO = { slug: 'hello', board: 'random', subject: 'hello', opNum: 1, opName: null, createdAt: 1765000000000, bumpedAt: 1765000000000, lastPostAt: 1765000000000, replies: 7, images: 0, views: 1234, sticky: false, sunk: false, archived: false, closed: false, excerpt: 'hello', opText: 'hello', thumb: null, video: false, last: [] };
+const CARD_FILE = /\/NewsStart(-[^/]*)?\.(js|again\.js|tsx)(\?|$)/;
 const picture = (name) => ({ id: name, src: `/api/chat-images/${name}` });
 const drawing = (name, thumb) => {
   const [w, h] = name.includes('tall') ? [900, 1600] : [1200, 800];
@@ -20,7 +21,7 @@ const check = (name, ok, info = '') => {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}  ${info}`);
 };
-async function open(browser, count, width = 1440, height = 900, news = [], extra = {}) {
+async function open(browser, count, width = 1440, height = 900, news = [], { files, ...extra } = {}) {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce', ...extra });
   await context.addInitScript(() => delete window.SharedWorker);
@@ -55,6 +56,7 @@ async function open(browser, count, width = 1440, height = 900, news = [], extra
     if (p === '/api/me') return json({ error: 'not logged in' }, 401);
     return json(null, 404);
   });
+  if (files) await context.route(CARD_FILE, files);
   const page = await context.newPage();
   page.asked = [];
   page.setDefaultTimeout(20000);
@@ -461,10 +463,99 @@ async function newsCard(browser, engine, width, height) {
   check(`${at}: a press opens the post and the card goes`, !(await when(({ cards }) => cards.length === 0)).late);
   await context.close();
 }
-async function newsTap(browser, engine) {
-  const { context, page, answer } = await open(browser, 3, 1024, 768, NEWS, { hasTouch: true });
+async function newsLate(browser, engine) {
+  let asks = 0;
+  let mode = 'held';
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  const { context, page, answer } = await open(browser, 12, 1280, 800, NEWS, {
+    files: async (route) => {
+      asks += 1;
+      if (mode === 'held') await held;
+      if (mode === 'cut') return route.abort('connectionfailed').catch(() => {});
+      if (mode === 'gone') return route.fulfill({ status: 404, body: '' }).catch(() => {});
+      return route.continue().catch(() => {});
+    }
+  });
   answer();
   await page.waitForSelector('#home-news a');
+  await page.evaluate(() => {
+    window.__kept = true;
+    window.__seen = [];
+    const look = () => {
+      const card = document.querySelector('[data-preview]');
+      if (card) {
+        const { width, height } = card.getBoundingClientRect();
+        window.__seen.push(`${width}x${height} ${card.innerText.replace(/\s+/g, ' ')}`);
+      }
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  const count = () => page.locator('[data-preview]').count();
+  const over = async (i) => {
+    const box = await page.locator('#home-news a').nth(i).boundingBox();
+    await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  };
+  await over(0);
+  await page.waitForTimeout(1000);
+  const early = await count();
+  mode = 'open';
+  release();
+  await page.waitForSelector('[data-preview]');
+  await page.waitForTimeout(400);
+  const seen = await page.evaluate(() => [...new Set(window.__seen)]);
+  check(`${engine}: a card whose file is a second late opens whole`, early === 0 && asks > 0 && seen.length === 1 && seen[0].includes(NEWS[0].title) && seen[0].includes('the second part'), JSON.stringify([early, asks, seen]));
+  await context.close();
+  for (const lost of ['cut', 'gone']) {
+    mode = lost;
+    asks = 0;
+    const errors = [];
+    const next = await open(browser, 12, 1280, 800, NEWS, {
+      files: (route) => {
+        asks += 1;
+        if (mode === 'cut') return route.abort('connectionfailed').catch(() => {});
+        if (mode === 'gone') return route.fulfill({ status: 404, body: '' }).catch(() => {});
+        return route.continue().catch(() => {});
+      }
+    });
+    next.page.on('pageerror', (e) => errors.push(e.message));
+    next.answer();
+    await next.page.waitForSelector('#home-news a');
+    await next.page.evaluate(() => (window.__kept = true));
+    const row = await next.page.locator('#home-news a').first().boundingBox();
+    const hover = () => next.page.mouse.move(row.x + 60, row.y + row.height / 2);
+    await hover();
+    await next.page.waitForTimeout(2500);
+    const none = await next.page.locator('[data-preview]').count();
+    const kept = await next.page.evaluate(() => window.__kept === true && document.querySelectorAll('#home-news a').length === 3);
+    check(`${engine}: a file that is ${lost} leaves the page as it is, with no card`, none === 0 && kept && asks > 0 && errors.length === 0, JSON.stringify([none, kept, asks, errors]));
+    mode = 'open';
+    await next.page.mouse.move(640, 6);
+    await next.page.waitForTimeout(200);
+    await hover();
+    const back = await next.page.waitForSelector('[data-preview]', { timeout: 8000 }).then(
+      () => true,
+      () => false
+    );
+    check(`${engine}: the next hover after a file was ${lost} brings the card`, back && (await next.page.evaluate(() => window.__kept === true)), `${asks} asks`);
+    await next.context.close();
+  }
+}
+async function newsTap(browser, engine) {
+  let files = 0;
+  const { context, page, answer } = await open(browser, 3, 1024, 768, NEWS, {
+    hasTouch: true,
+    isMobile: true,
+    files: (route) => {
+      files += 1;
+      return route.continue().catch(() => {});
+    }
+  });
+  answer();
+  await page.waitForSelector('#home-news a');
+  await page.waitForTimeout(3000);
+  const asked = files;
   await page.evaluate(() => {
     window.__cards = 0;
     new MutationObserver(() => (window.__cards += document.querySelectorAll('[data-preview]').length)).observe(document.body, { childList: true, subtree: true });
@@ -474,6 +565,7 @@ async function newsTap(browser, engine) {
   await page.waitForTimeout(700);
   const cards = await page.evaluate(() => window.__cards);
   check(`${engine}: a tap opens the news with no card`, cards === 0, `${cards}`);
+  check(`${engine}: touch never asks for the card's file`, asked === 0, `${asked}`);
   await context.close();
 }
 (async () => {
@@ -481,7 +573,7 @@ async function newsTap(browser, engine) {
     [chromium, webkit].map(async (type) => {
       const browser = await type.launch(type.name() === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
       try {
-        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620), newsCard(browser, type.name(), 1280, 800), newsCard(browser, type.name(), 1600, 900), newsTap(browser, type.name())]);
+        await Promise.all([full(browser, type.name()), few(browser, type.name()), mixed(browser, type.name()), noBar(browser, type.name(), NARROW[type.name()]), noBar(browser, type.name(), 1280), preview(browser, type.name(), 1440, 900), preview(browser, type.name(), 800, 640), pictures(browser, type.name(), 1440, 900), pictures(browser, type.name(), 1280, 620), newsCard(browser, type.name(), 1280, 800), newsCard(browser, type.name(), 1600, 900), newsTap(browser, type.name()), newsLate(browser, type.name())]);
       } catch (e) {
         check(`${type.name()}: ran to the end`, false, e.message);
       }
