@@ -247,7 +247,159 @@ const landsAgain = async ({ page, api, press }) => {
   await page.locator('#about-done').waitFor();
 };
 
+const stripOf = (page) =>
+  page.evaluate(() => {
+    const el = document.querySelector('#about-not-published, #about-not-saved, #about-too-long');
+    if (!el) return null;
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const r = words.getBoundingClientRect();
+    const sign = getComputedStyle(el, '::after');
+    return { text: el.textContent, sign: sign.content.includes('›'), name: el.getAttribute('aria-label'), ends: el.getBoundingClientRect().left + parseFloat(sign.left) + parseFloat(sign.width), box: [r.x, r.y, r.width, r.height].map((n) => n.toFixed(1)).join(' '), rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+const aroundStrip = (page, step = 2) =>
+  page.evaluate((by) => {
+    const el = document.querySelector('#about-not-published, #about-not-saved');
+    const r = el.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const top = r.top - 8;
+    const area = { x: r.left - rem * 0.75, right: r.right + rem * 0.75, y: top, bottom: top + Math.max(44, rem * 2.75) };
+    const whose = (under) => (under === el ? 'own' : under?.closest('#phone-profile-bar button') ? 'bar' : under?.closest('[id^="about-resize-"]') ? 'handle' : under?.closest('[data-block] > [role=button]') ? 'own' : under?.closest('#about-canvas') ? 'square' : 'none');
+    const seen = { own: [], bar: [], handle: [], square: [], none: [] };
+    for (let y = area.y + 1.5; y < area.bottom - 1; y += by) {
+      for (let x = area.x + 1.5; x < area.right - 1; x += by) {
+        const [what, ...near] = [[0, 0], [-1.4, 0], [1.4, 0], [0, -1.4], [0, 1.4]].map(([dx, dy]) => whose(document.elementFromPoint(x + dx, y + dy)));
+        if (near.every((other) => other === what)) seen[what].push([x, y]);
+      }
+    }
+    return { area, tall: area.bottom - area.y, ...seen };
+  }, step);
+const inner = (spots) => spots.filter(([x, y]) => [[-8, 0], [8, 0], [0, -8], [0, 8]].every(([dx, dy]) => spots.some((other) => Math.abs(other[0] - x - dx) < 0.1 && Math.abs(other[1] - y - dy) < 0.1)));
+const outer = (spots) => [(p) => p[1], (p) => -p[1], (p) => p[0], (p) => -p[0]].map((by) => spots.reduce((a, b) => (by(b) < by(a) ? b : a)));
+const refusedBehindBlock = async ({ page, press, context }) => {
+  let go;
+  const held = new Promise((done) => (go = done));
+  await context.route('**/about-blocks/publish', async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await press('#about-done');
+  await wait(650);
+  await press(`[data-block="${WORDS.id}"]`);
+  await page.locator('#about-block-modal').waitFor();
+  go();
+  await page.locator('#about-not-published').waitFor({ state: 'attached' });
+};
+const reasonShut = async (page, when) => {
+  await wait(500);
+  same(await page.locator('#about-status-notice').count(), 0, `the sheet after ${when}`);
+};
+const stripPlaces = async (page) => [...(await barPlaces(page)), ...(await places(page, [`[data-block="${WORDS.id}"]`])).slice(0, -1)];
+const signed = (strip, words) => {
+  same([strip.text, strip.sign, strip.name], [words, true, words], 'the strip with a reason behind it');
+};
+
 const CASES = {
+  'strip: a closed reason has a sign, and its area lies under the buttons and handles': {
+    views: PHONES,
+    how: { changed: true },
+    async run(at) {
+      const { page, press } = at;
+      const before = await stripPlaces(page);
+      await refusedBehindBlock(at);
+      const plain = await stripOf(page);
+      same([plain.text, plain.sign, plain.name], ['not published', false, null], 'the strip while the reason waits');
+      await wait(650);
+      await press('#about-modal-close');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await okSheet(page);
+      const strip = await stripOf(page);
+      signed(strip, 'not published');
+      same([strip.box, await stripPlaces(page), strip.ends < at.view.width], [plain.box, before, true], 'the words, the places and the end of the sign');
+      const around = await aroundStrip(page);
+      same([around.tall >= 44, around.bar.length, around.handle.length > 0, around.own.length > around.handle.length], [true, 0, true, true], 'the area, its bar buttons, its handles');
+      for (const [x, y] of outer(inner(around.own))) {
+        await page.touchscreen.tap(x, y);
+        await page.locator('#about-status-notice-ok').waitFor();
+        same([await page.locator('#about-status-notice-message').innerText(), await page.locator('#about-block-modal').count()], [GONE, 0], `a tap at ${x} ${y}`);
+        await okSheet(page);
+      }
+      const [x, y] = around.handle[Math.floor(around.handle.length / 2)];
+      const size = () => page.locator(`[data-block="${WORDS.id}"]`).evaluate((el) => el.getBoundingClientRect().width + el.getBoundingClientRect().height);
+      const large = await size();
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x - 60, y + 40, { steps: 6 });
+      await page.mouse.up();
+      same([(await size()) < large - 15, await page.locator('#about-status-notice').count()], [true, 0], 'a drag of a handle in the area');
+      await wait(600);
+      const { handle } = await aroundStrip(page);
+      const [handleX, handleY] = handle.length ? outer(handle)[0] : [x, y];
+      await page.touchscreen.tap(handleX, handleY);
+      await reasonShut(page, 'a tap on a handle');
+      await page.keyboard.press('Escape');
+      const lowest = async (what) => {
+        const at = await page.locator(what).evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const own = (x, y) => el.contains(document.elementFromPoint(x, y)) && el.contains(document.elementFromPoint(x, y + 0.9));
+          for (let y = Math.floor(r.bottom); y > r.top; y -= 1) {
+            for (let x = Math.ceil(r.left) + 1; x < r.right - 1; x += 1) if (own(x, y)) return [x, y, r.bottom - y];
+          }
+          return [0, 0, r.height];
+        });
+        same(at[2] < 3, true, `the lowest place of ${what}, ${at[2]} px over its edge`);
+        await page.touchscreen.tap(at[0], at[1]);
+      };
+      await lowest('#about-save-preset');
+      await page.locator('[role=menu]').first().waitFor();
+      await reasonShut(page, 'a tap on the lowest edge of the caret');
+      await page.keyboard.press('Escape');
+      await wait(650);
+      await press('#about-not-published');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await okSheet(page);
+      const sent = page.waitForRequest((req) => req.url().endsWith('/publish'));
+      await lowest('#about-done');
+      await sent;
+      await page.locator('#about-status-notice-ok').waitFor();
+    }
+  },
+  'strip: an empty square under its area still adds a block': {
+    views: PHONES,
+    how: { changed: true, blocks: [{ ...WORDS, row: 4 }] },
+    async run(at) {
+      const { page, press } = at;
+      await press('#about-done');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await okSheet(page);
+      const around = await aroundStrip(page);
+      same([around.square.length > 0, around.own.length > 0], [true, true], 'squares and the own place in the area');
+      await page.touchscreen.tap(...outer(around.square)[0]);
+      await page.locator('[aria-label="add block"]').waitFor();
+      await reasonShut(page, 'a tap on an empty square');
+    }
+  },
+  'strip: not saved has the sign too, too long has none': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { changed: true, cut: true },
+    async run(at) {
+      const { page, api } = at;
+      const long = await stripOf(page);
+      same([long.text, long.sign, long.name], ['too long', false, null], 'the strip of a page that is too long');
+      const before = await stripPlaces(page);
+      api.refuses = { error: BAD_LINK };
+      await nudge(page);
+      await page.locator('#about-status-notice-ok').waitFor();
+      await okSheet(page);
+      signed(await stripOf(page), 'not saved');
+      const now = await stripPlaces(page);
+      same(now.slice(0, -1), before.slice(0, -1), 'places');
+      const { own } = await aroundStrip(page);
+      await page.touchscreen.tap(...outer(inner(own))[1]);
+      await page.locator('#about-status-notice-ok').waitFor();
+      same(await page.locator('#about-status-notice-message').innerText(), BAD_LINK, 'the reason after a tap');
+    }
+  },
   'save: the first refusal says why in the bar, until a save lands': {
     views: ['computer', 'tablet', 'tablet at 125'],
     how: { changed: true },
