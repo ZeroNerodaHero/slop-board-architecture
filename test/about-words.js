@@ -3350,13 +3350,32 @@ const LINE_OVER = [
   ['put in at once over two words, undone', 8, inserted, 'a b', [UNDO], 'new tiny day out'],
   ['put in at once over two words, undone and redone', 8, inserted, 'a b', [UNDO, REDO], 'a bq day out'],
   ['pasted over two words of a middle line', 8, pasteWords, 'a b', [], 'one|a bq day out|six', 'day', (line) => `one\n\n${line}\n\nsix`],
-  ['pasted over two words of a list', 8, pasteWords, 'a b', [], 'one|a bq day out|six', 'day', (line) => `- one\n- ${line}\n- six`]
+  ['pasted over two words of a list', 8, pasteWords, 'a b', [], 'one|a bq day out|six', 'day', (line) => `- one\n- ${line}\n- six`],
+  ...[2, 3].flatMap((spaces) =>
+    [
+      ['pasted', pasteWords, 'a b', []],
+      ['with a space in front, pasted', pasteWords, ' a b', []],
+      ['pasted, undone', pasteWords, 'a b', [UNDO]],
+      ['pasted, undone and redone', pasteWords, 'a b', [UNDO, REDO]],
+      ['pasted, undone and redone twice', pasteWords, 'a b', [UNDO, REDO, UNDO, REDO]],
+      ['put in at once', inserted, 'a b', []],
+      ['put in at once, undone', inserted, 'a b', [UNDO]],
+      ['put in at once, undone and redone', inserted, 'a b', [UNDO, REDO]],
+      ['pasted in a middle line', pasteWords, 'a b', [], (line) => `one\n\n${line}\n\nsix`],
+      ['pasted in a list', pasteWords, 'a b', [], (line) => `- one\n- ${line}\n- six`],
+      ['pasted in a list, undone and redone', pasteWords, 'a b', [UNDO, REDO], (line) => `- one\n- ${line}\n- six`]
+    ].map(([what, put, words, keys, around = (line) => line]) => {
+      const row = keys.at(-1) === UNDO ? 'new tiny day out' : 'a bq day out';
+      return [`over two words with ${spaces} spaces behind them, ${what}`, 8, put, words, keys, around('x') === 'x' ? row : `one|${row}|six`, 'day', around, ' '.repeat(spaces)];
+    })
+  )
 ];
 for (const phone of [false, true])
-  for (const [what, picked, put, words, keys, rows, marked = 'day', around = (line) => line] of LINE_OVER)
+  for (const [what, picked, put, words, keys, rows, marked = 'day', around = (line) => line, gap = ' '] of LINE_OVER)
     for (const mark of phone || keys.length || rows.startsWith('one') ? GAP_MARKS.slice(0, 1) : GAP_MARKS) {
       const rest = `${mark(marked)} out`;
-      const md = around(`${'new tiny '.slice(0, picked + 1)}${rest}`);
+      const md = around(`${'new tiny'.slice(0, picked)}${gap}${rest}`);
+      const tidy = (text) => (gap === ' ' ? text : text.replace(/^ | (?= )/g, ''));
       CASES.push([
         `${phone ? 'phone' : 'desktop'}: one line ${what} keeps the space behind it in ${JSON.stringify(md)}`,
         async (browser, user) => {
@@ -3367,14 +3386,14 @@ for (const phone of [false, true])
             await put(page, words);
             await pressAll(page, keys);
             const now = await wordsIn(page);
-            expect(ENGINE !== 'chromium' || !now.includes('&nbsp;'), `the box holds ${now}`);
+            expect(ENGINE !== 'chromium' || !now.replace(words.startsWith(' ') ? `>&nbsp;${words.trim()}` : '', '').includes('&nbsp;'), `the box holds ${now}`);
             if (keys.at(-1) === UNDO) expect(now === was, `the undo leaves ${now}`);
             else await page.keyboard.type('q');
-            const shown = await shownLines(page);
+            const shown = tidy(await shownLines(page));
             expect(shown === rows, `the box shows ${JSON.stringify(shown)}`);
-            return keys.at(-1) === UNDO ? md : around(`${words.replace('\t', ' ')}q ${rest}`);
+            return around(`${keys.at(-1) === UNDO ? 'new tiny'.slice(0, picked) : `${words.replace('\t', ' ').trim()}q`} ${rest}`);
           });
-          const seen = page.split(/<\/(?:p|li)>/).map((row) => typedIn(row).trim()).filter(Boolean).join('|');
+          const seen = page.split(/<\/(?:p|li)>/).map((row) => tidy(typedIn(row)).trim()).filter(Boolean).join('|');
           expect(seen === rows, `the page has ${page}`);
         }
       ]);
