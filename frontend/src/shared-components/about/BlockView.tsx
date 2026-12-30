@@ -543,6 +543,16 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   );
 }
 
+function InnerRing() {
+  return (
+    <span
+      aria-hidden
+      data-inner-ring=""
+      className="pointer-events-none absolute inset-0 rounded-[inherit] group-focus-visible/shade:outline group-focus-visible/shade:outline-2 group-focus-visible/shade:-outline-offset-2 group-focus-visible/shade:outline-primaryBlue"
+    />
+  );
+}
+
 function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = b.items ?? [];
   if (items.length === 0) return null;
@@ -571,12 +581,16 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
                   from={FROM}
                   aria-label={item.label || shortLink(item.href)}
                   className={cn(
-                    'block rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
+                    'block rounded-card',
+                    b.fill === 'none'
+                      ? 'focus-visible:[outline-style:none]'
+                      : 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue',
                     SHADE_HOST
                   )}
                 >
                   {tile}
                   <HoverShade />
+                  {b.fill === 'none' && <InnerRing />}
                 </ExternalLink>
               ) : (
                 tile
