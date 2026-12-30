@@ -68,6 +68,22 @@ test('a tap with a finger shows the reason and it goes by itself', async () => {
   assert.equal(seen.tips.open, false)
 })
 
+test('a tap can say other words in another place than the mouse is told, and only while it stands', () => {
+  const tipOf = (made: { props: { children: unknown } }) => (made.props.children as { props: Record<string, unknown> }[])[0]!.props
+  let made: ReturnType<typeof TapReason>
+  const Tile = () => (made = TapReason({ why: WHY, tip: 'ban: remove for good', at: 'left', tapAt: ['top', 'bottom'], className: 'max-w-72', tapClassName: 'max-w-40', children: 'control' }))
+  const read = () => (({ content, at, sides, className }) => ({ content, at, sides, className }))(tipOf(made) as { content: string; at: string; sides?: string[]; className: string })
+  return openPage('/', { '/': Tile }).then(() => {
+    assert.deepEqual(read(), { content: 'ban: remove for good', at: 'left', sides: undefined, className: 'max-w-72' })
+    const tap = made.props as Handlers
+    flushSync(() => {
+      tap.onPointerDown(at('touch'))
+      tap.onPointerUp(at('touch'))
+    })
+    assert.deepEqual(read(), { content: WHY, at: 'left', sides: ['top', 'bottom'], className: 'w-max whitespace-normal max-w-40' })
+  })
+})
+
 test('a second tap starts the time again', async () => {
   press()
   await pass(2000)

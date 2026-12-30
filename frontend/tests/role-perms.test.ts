@@ -33,7 +33,7 @@ test('an open role or owner renders only its editor, never the list', () => {
     assert.match(editor, /\{backButton\}/);
     assert.doesNotMatch(editor, /group-roles|<Section|<PowerIcons/);
   }
-  assert.match(owner, /content="owner has every power"/);
+  assert.match(owner, /<TapReason why=\{OWNER_POWERS\}/);
   assert.match(owner, /<RiLockLine aria-hidden size=\{14\} \/>/);
   assert.match(role, /id="role-delete"/);
   assert.ok(role.indexOf('role-name') < role.indexOf('role-powers-label'));

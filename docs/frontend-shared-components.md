@@ -1082,7 +1082,9 @@ Without `strip` nothing changes.
 `Tooltip` that also opens on a tap on a touch device (`hover: none` and `pointer: coarse`), because a finger never opens a tooltip.
 It goes after 3 seconds, on a scroll of what holds the control, on a press elsewhere, and when the control is on again or out of
 sight. A second tap starts the time again. A button inside that works does not open it. `id` puts the words in a hidden element for
-the control's `aria-describedby`; leave it out where the control already has the words as its name. The state is in this piece
+the control's `aria-describedby`; leave it out where the control already has the words as its name. `tip` is what a mouse and a
+keyboard are told instead, `tapAt` the place of the tapped label alone (a list of sides starts it at the control's left edge), and
+`className` and `tapClassName` the looks of both and of the tapped label alone. The state is in this piece
 alone, so a tap does not draw the room or the window again.
 
 ## `frontend/src/shared-components/Tooltip.tsx`
