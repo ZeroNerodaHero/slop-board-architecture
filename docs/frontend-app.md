@@ -543,7 +543,7 @@ a fixed shell: `PhoneTop` with the switcher inside it, then four pages side by s
 - Each page scrolls by itself, so the window's scroll memory does not see it. `kept-top.ts` keeps the four positions for
   the tab and restores them on back, on reload and on an address with `view`.
 - `front-page.ts` picks the place of each story by rank: one lead, two halves, then small ads in threes. The last row is
-  widened so that no cell is left empty.
+  widened so that no cell is left empty. The picture of a small ad is 78px tall and as wide as its tile, and `FrontBones` has the same.
 - An anonymous story's face is made from its thread number (`no.4812`, never a valid account name). A named story shows the
   name without a picture, because a thread card carries no avatar version.
 - A story's header is one line: board and number on the left, writer and short age on the right (`Kick` in

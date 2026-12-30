@@ -117,6 +117,12 @@ test('a phone bulletin card says who and when in its header, with no row and no 
   assert.match(src, /<Ago brief at=\{item\.at\} className="shrink-0"/)
 })
 
+test('a small ad has a picture 78 px tall, and so does its loading shape', () => {
+  const src = read('app/home/phone-bulletin.tsx')
+  assert.match(src, /<Picture item=\{item\} small className="h-\[78px\] w-full /)
+  assert.match(src, /<Bone className="h-\[78px\] rounded-none" \/>/)
+})
+
 test('a card age is short, with no spaces around it', () => {
   const now = Date.parse('2026-01-10T00:00:00Z')
   const age = (mins: number) => agoBrief(new Date(now - mins * 60000).toISOString(), now)
