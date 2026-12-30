@@ -12,6 +12,9 @@ const VIEWS = {
   computer: { width: 1280, height: 800, touch: false }
 };
 const PHONES = ['phone', 'narrow phone', 'phone at 125', 'narrow phone at 125'];
+const PART = 'visitors see part of it';
+const GONE = 'the picture in block 12 is gone, pick it again and publish once more';
+const REFUSED = `not published: ${GONE}`;
 const BROKEN = 'cannot play this sound';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
@@ -69,7 +72,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     if (p === '/api/me') return json(edit ? { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null });
     if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (plays && /about-file/.test(p)) return route.fulfill({ status: 200, contentType: 'audio/wav', body: wave() }).catch(() => undefined);
-    if (p === '/api/users/ann/about-blocks/publish') return json({ error: 'down' }, 503);
+    if (p === '/api/users/ann/about-blocks/publish') return json({ error: GONE }, 400);
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       const { blocks: sent, cols } = req.postDataJSON();
       Object.assign(api, { draft: { cols, pcols: 3, blocks: sent }, changed: true });
@@ -128,7 +131,54 @@ const without = (page, label) =>
     for (const el of document.querySelectorAll(what)) el.style.display = 'none';
   }, label);
 
+const BAR = ['#phone-profile-bar', '#about-undo', '#about-more', '#about-save-preset', '#about-done', '#about-preview', '#about-draft', '#about-too-long', '#profile-title', '#about-canvas', '#about-canvas [data-block]'];
+const FOOT = ['#about-preview-body', '#about-preview-footer', '#about-preview-link', '#about-preview-note', '#about-preview-discard', '#about-preview-publish', '#about-preview-save-preset'];
 const SOUNDS = ['[data-kind=sound]', '[data-kind=sound] h3', '[data-kind=sound] button', '[data-kind=sound] [role=slider]', '[data-kind=sound] [role=slider] ~ span:not([data-sound-why])'];
+
+const toPreview = async ({ page }) => {
+  if (await page.locator('#about-more').count()) await page.locator('#about-more').click();
+  await page.locator('#about-preview').click();
+  await page.locator('#about-preview-publish').waitFor();
+  await wait(700);
+};
+const toRefused = async ({ page, press }) => {
+  await press('#about-done');
+  await page.waitForFunction(() => document.querySelector('#about-draft')?.textContent.startsWith('not published: '));
+  await wait(300);
+};
+
+const overlap = (a, b) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom;
+const spot = (page, what) =>
+  page.evaluate((one) => {
+    const r = document.querySelector(one).getBoundingClientRect();
+    return { x: r.left, right: r.right, y: r.top, bottom: r.bottom };
+  }, what);
+
+const unfolds = (line, spots) => async (at) => {
+  const { page, press } = at;
+  const whole = `${line}-whole`;
+  const before = await places(page, spots);
+  same(await page.locator(whole).count(), 0, 'the whole line before a tap');
+  await press(line);
+  await page.locator(whole).waitFor();
+  const seen = await page.evaluate(([one, all]) => {
+    const el = document.querySelector(all);
+    const from = document.querySelector(one).getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right && r.top <= from.top && r.bottom >= from.bottom, near: r.width - from.width, spoken: el.getAttribute('aria-hidden') };
+  }, [line, whole]);
+  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: 10, spoken: 'true' }, 'the whole line');
+  same(await places(page, spots), before, 'places with the whole line open');
+  await wait(600);
+  await press(whole);
+  await page.locator(whole).waitFor({ state: 'detached' });
+  await wait(600);
+  await press(line);
+  await page.locator(whole).waitFor();
+  await page.touchscreen.tap(at.view.width / 2, at.view.height / 2);
+  await page.locator(whole).waitFor({ state: 'detached' });
+  same(await places(page, spots), before, 'places after it closed');
+};
 
 const CASES = {
   'sound: one that cannot play says so': {
@@ -186,7 +236,69 @@ const CASES = {
       await one(page, BROKEN);
       same(await page.locator('[role=tooltip]').allInnerTexts(), [BROKEN], 'the tooltip');
     }
-  }
+  },
+  'bar: a page that is too long says why': {
+    views: [...PHONES, 'tablet'],
+    how: { cut: true, changed: true },
+    async run({ page }) {
+      const label = await one(page, PART);
+      const { phone, mark } = await page.evaluate(() => ({ phone: document.querySelector('#about-too-long') !== null, mark: document.querySelector('#about-too-long') ? '#about-too-long' : '#about-draft' }));
+      for (const what of [mark, '#about-undo', '#about-remove-all', '#about-done', '#about-save-preset', '#about-canvas']) same(overlap(label, await spot(page, what)), false, `the words lie on ${what}`);
+      same(await page.evaluate(() => (document.querySelector('#about-draft').getAttribute('aria-label') ?? document.querySelector('#about-draft').textContent).trim()), `too long: ${PART}`, 'what is read aloud');
+      const before = await places(page, BAR);
+      await without(page, '#about-too-long-why');
+      same(await places(page, BAR), before, `places without the words, phone ${phone}`);
+    }
+  },
+  'bar: the words go when the page fits again': {
+    views: ['phone', 'tablet'],
+    how: { cut: true, changed: true },
+    async run({ page, api }) {
+      await one(page, PART);
+      api.cut = false;
+      await page.locator(`[data-block="${WORDS.id}"] > [role=button]`).focus();
+      await page.keyboard.press('Alt+ArrowDown');
+      await until(async () => (await labels(page, PART)).length === 0, 'the words are gone');
+    }
+  },
+  'bar: a mouse has the tooltip for a page that is too long': {
+    views: ['computer'],
+    how: { cut: true, changed: true },
+    async run({ page }) {
+      await none(page, PART);
+      await page.locator('#about-draft').hover();
+      await one(page, PART);
+      same(await page.locator('[role=tooltip]').allInnerTexts(), [PART], 'the tooltip');
+    }
+  },
+  'bar: a cut line shows all of it at a tap': { views: ['tablet'], how: { changed: true }, async run(at) {
+    await toRefused(at);
+    await unfolds('#about-draft', BAR)(at);
+  } },
+  'bar: a refused publish has its sheet on a phone': { views: ['phone'], how: { changed: true }, async run(at) {
+    await toRefused(at);
+    same(await at.page.locator('#about-status-notice-message').innerText(), GONE, 'the sheet');
+    same(await at.page.locator('#about-draft-whole, #about-too-long-why').count(), 0, 'words beside the sheet');
+  } },
+  'preview: a cut line shows all of it at a tap': { views: ['tablet'], how: { changed: true }, async run(at) {
+    await toRefused(at);
+    await toPreview(at);
+    await unfolds('#about-preview-note', FOOT)(at);
+  } },
+  'bar and preview: a mouse opens no line': { views: ['computer'], how: { changed: true }, async run(at) {
+    const { page } = at;
+    await toRefused(at);
+    await page.setViewportSize({ width: 900, height: 800 });
+    await wait(300);
+    await at.press('#about-draft');
+    await one(page, REFUSED);
+    same([await page.locator('[role=tooltip]').count(), await page.locator('#about-draft-whole').count()], [1, 0], 'the tooltip and the open line');
+    await page.mouse.move(450, 500);
+    await toPreview(at);
+    await at.press('#about-preview-note');
+    await one(page, REFUSED);
+    same([await page.locator('[role=tooltip]').count(), await page.locator('#about-preview-note-whole').count()], [1, 0], 'the tooltip and the open line in the preview');
+  } }
 };
 
 (async () => {
