@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { Tooltip, type TooltipAt, type TooltipSpot } from '@/shared-components/Tooltip';
+import { Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const STAY_MS = 3000;
@@ -14,7 +14,7 @@ interface TapReasonProps {
   id?: string;
   tip?: string;
   at?: TooltipAt;
-  tapAt?: TooltipAt | TooltipAt[] | TooltipSpot;
+  tapAt?: TooltipAt | TooltipAt[];
   named?: boolean;
   className?: string;
   tapClassName?: string;
@@ -78,7 +78,7 @@ export function TapReason({ why, id, tip, at, tapAt, named = false, className, t
     >
       <Tooltip
         content={open ? why : (tip ?? why)}
-        at={open && tapAt && !Array.isArray(tapAt) ? tapAt : at}
+        at={open && typeof tapAt === 'string' ? tapAt : at}
         sides={open && Array.isArray(tapAt) ? tapAt : undefined}
         open={open}
         quiet={named && open}

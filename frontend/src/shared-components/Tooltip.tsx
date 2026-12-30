@@ -8,7 +8,6 @@ import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
 
 export type TooltipAt = 'top' | 'bottom' | 'left' | 'right';
-export type TooltipSpot = (control: Element, w: number, h: number) => [number, number] | null;
 
 export const TIP_GAP = 8;
 export const TIP_EDGE = 4;
@@ -46,7 +45,7 @@ if (typeof document !== 'undefined') {
 
 interface TooltipProps {
   content: ReactNode | ((anchor: HTMLElement) => ReactNode);
-  at?: TooltipAt | TooltipSpot;
+  at?: TooltipAt;
   id?: string;
   className?: string;
   hideOnPress?: boolean;
@@ -89,7 +88,7 @@ const behindDialog = (el: HTMLElement | null) => {
 };
 
 export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, quiet = false, reach, onHide, children }: TooltipProps) {
-  const at = typeof asked === 'string' ? asked : 'top';
+  const at = asked ?? 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
   const [hover, setHover] = useState(false);
@@ -269,13 +268,6 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         return;
       }
       const w = el.offsetWidth;
-      const control = wrapper.current?.firstElementChild;
-      const free = typeof asked === 'function' && control ? asked(control, w, h) : null;
-      if (free) {
-        el.style.left = `${free[0]}px`;
-        el.style.top = `${free[1]}px`;
-        return;
-      }
       const midX = sides ? box.left : (box.left + box.right - w) / 2;
       const midY = sides ? box.top : (box.top + box.bottom - h) / 2;
       const spot = (side: TooltipAt): [number, number] =>

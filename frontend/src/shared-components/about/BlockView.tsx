@@ -30,9 +30,8 @@ import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
 import { TapReason } from '@/shared-components/TapReason';
-import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
 import { signPieces, useSigns } from '@/shared-components/direction-marks';
-import { freeSpot } from '@/shared-components/free-spot';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -676,6 +675,7 @@ function Clip({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boo
 
 const SOUND_BROKEN = 'cannot play this sound';
 const SOUND_WHYS = [SOUND_BROKEN, 'cannot play'];
+const UNDER_PLAY: TooltipAt[] = ['bottom', 'top'];
 const SOUND_WHY = cn(
   'pointer-events-none invisible absolute right-0 top-1/2 hidden origin-right data-[fits]:visible data-[fits]:left-8 data-[fits]:right-auto data-[fits]:origin-left -translate-y-1/2 scale-[min(var(--why-zoom,1),2.22)] whitespace-nowrap font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
   TIP_CARD,
@@ -765,9 +765,9 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           onError={() => setBroken(true)}
         />
       )}
-      <div data-tip-row="" className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
+      <div className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
         {broken && tight ? (
-          <TapReason why={SOUND_BROKEN} tapAt={freeSpot} named>
+          <TapReason why={SOUND_BROKEN} tapAt={UNDER_PLAY} named>
             {play}
           </TapReason>
         ) : (

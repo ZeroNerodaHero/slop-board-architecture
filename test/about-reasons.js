@@ -61,7 +61,7 @@ function wave() {
   return bytes;
 }
 
-async function open(browser, view, { cut = false, changed = false, blocks = [WORDS], edit = true, plays = false, why = GONE } = {}) {
+async function open(browser, view, { cut = false, changed = false, blocks = [WORDS], edit = true, plays = false, why = GONE, old = false } = {}) {
   const { width, height, touch, size = 100 } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark' });
   await context.addInitScript((text) => {
@@ -71,6 +71,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     localStorage.setItem('settings.shape', '"bubble"');
     localStorage.setItem('settings.textSize', String(text));
   }, size);
+  if (old) await context.addInitScript(() => delete Element.prototype.checkVisibility);
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -340,9 +341,10 @@ const opensBlock = async ({ page, press }, [x, y], when, wide = false) => {
 };
 
 const EDGES = [...NARROW.slice(1, 3).map((one) => ({ ...one, col: 17 - one.w })), { ...NARROW[1], id: 'llllllllll1' }];
+const noBars = (page) => page.addStyleTag({ content: '*::-webkit-scrollbar { width: 0 !important; height: 0 !important; }' });
 const edgesHold = async ({ page, view }) => {
   await page.locator(`button[aria-label="${BROKEN}"]`).nth(2).waitFor();
-  await page.addStyleTag({ content: '*::-webkit-scrollbar { width: 0 !important; height: 0 !important; }' });
+  await noBars(page);
   await wait(300);
   const [wide, slid] = await page.evaluate(() => {
     const root = document.scrollingElement;
@@ -377,34 +379,37 @@ const edgesHold = async ({ page, view }) => {
 };
 
 const TIP = '[role=tooltip]';
-const covers = (page, at) =>
+const labelAt = (page, at) =>
   page.evaluate(([tip, own]) => {
     const el = document.querySelector(tip);
     const label = el.getBoundingClientRect();
-    const button = document.elementFromPoint(own.x, own.y).closest('button');
-    const root = button.closest('[role=dialog]') ?? document.body;
-    const under = [];
-    const look = (what, r) => {
-      if (r.width && r.height && label.left < r.right && r.left < label.right && label.top < r.bottom && r.top < label.bottom) under.push(what);
-    };
-    const drawn = (one) => one.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-    for (const one of root.querySelectorAll('button, a, input')) if (drawn(one) && !one.contains(button)) look(one.getAttribute('aria-label') ?? one.tagName, one.getBoundingClientRect());
-    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
-      if (!text.data.trim() || el.contains(text) || text.parentElement.closest('p, li') || !drawn(text.parentElement)) continue;
-      range.selectNodeContents(text);
-      for (const r of range.getClientRects()) look(text.data, r);
-    }
+    const button = document.elementFromPoint(own.x, own.y)?.closest('button') ?? document.elementsFromPoint(own.x, own.y).map((one) => one.closest('button')).find(Boolean);
     const b = button.getBoundingClientRect();
-    const away = Math.hypot(Math.max(0, label.left - b.right, b.left - label.right), Math.max(0, label.top - b.bottom, b.top - label.bottom));
-    return { under, words: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: label.left >= 0 && label.right <= innerWidth && label.top >= 0 && label.bottom <= innerHeight, spoken: el.getAttribute('aria-hidden'), said: button.getAttribute('aria-label'), more: button.getAttribute('aria-describedby'), near: away < (innerHeight < 500 ? 200 : 90) ? true : away };
+    let row = button;
+    while (!row.querySelector('[role=slider]')) row = row.parentElement;
+    const block = row.parentElement.getBoundingClientRect();
+    const [wide, high] = [document.documentElement.clientWidth, document.documentElement.clientHeight];
+    const below = b.bottom + 8 + label.height <= high - 4;
+    return {
+      left: Math.round(label.left - Math.max(4, Math.min(b.left, wide - label.width - 4))),
+      gap: Math.round((below ? label.top - b.bottom : b.top - label.bottom) - 8),
+      touches: label.left < block.right && label.right > block.left && label.top < block.bottom && label.bottom > block.top,
+      words: el.textContent,
+      whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+      inside: label.left >= 0 && label.right <= innerWidth && label.top >= 0 && label.bottom <= innerHeight,
+      spoken: el.getAttribute('aria-hidden'),
+      said: button.getAttribute('aria-label'),
+      more: button.getAttribute('aria-describedby'),
+      side: below ? 'below' : 'above',
+      pushed: b.left > wide - label.width - 4
+    };
   }, [TIP, at]);
-const TOLD = { under: [], words: BROKEN, whole: true, inside: true, spoken: 'true', said: BROKEN, more: null, near: true };
-const tapPlay = async (page, i) => {
+const TOLD = { left: 0, gap: 0, touches: true, words: BROKEN, whole: true, inside: true, spoken: 'true', said: BROKEN, more: null };
+const placed = ({ side, pushed, ...told }) => told;
+const tapPlay = async (page, i, block = 'center') => {
   const button = page.locator(`#profile-page button[aria-label="${BROKEN}"]`).nth(i);
   await page.mouse.move(Math.round(page.viewportSize().width * 0.7), 6);
-  await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await button.evaluate((el, to) => el.scrollIntoView({ block: to, behavior: 'instant' }), block);
   await wait(80);
   const r = await button.boundingBox();
   const at = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -545,6 +550,7 @@ const CASES = {
     how: { edit: false, blocks: [WORDS, ...NARROW] },
     async run({ page }) {
       await page.locator(`button[aria-label="${BROKEN}"]`).nth(NARROW.length - 1).waitFor();
+      await noBars(page);
       await wait(300);
       const all = await inBars(page);
       same(all.some((one) => one.words.length === 0) && all.some((one) => one.words.length === 1), true, 'blocks with and without words');
@@ -555,7 +561,7 @@ const CASES = {
         await wait(150);
         if (words.length) same(await page.locator(TIP).count(), 0, `a label beside ${words}`);
         else {
-          same(await covers(page, at), TOLD, `the label of block ${i}`);
+          same(placed(await labelAt(page, at)), TOLD, `the label of block ${i}`);
           const during = await places(page, SOUNDS);
           await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
           await page.locator(TIP).waitFor({ state: 'detached' });
@@ -569,22 +575,47 @@ const CASES = {
       await until(async () => (await page.locator(TIP).count()) === 0, 'the label goes by itself');
     }
   },
-  'sound: the label of a tap covers nothing in a crowd': {
+  'sound: the label of a tap hangs at its button in a crowd': {
     views: ['tablet', 'tablet at 125', 'turned phone'],
-    how: { edit: false, blocks: [WORDS, ...CROWD] },
+    how: { edit: false, blocks: [WORDS, ...CROWD, { ...CROWD[31], id: 'c47cccccccc', row: 14 }, { ...WORDS, id: 'tttttttttt9', row: 17, h: 14 }] },
     async run({ page }) {
       await page.locator(`button[aria-label="${BROKEN}"]`).nth(CROWD.length - 1).waitFor();
+      await noBars(page);
       await wait(300);
       const wrong = [];
-      for (const i of [0, 3, 7, 8, 12, 15, 24, 28, 31]) {
-        const at = await tapPlay(page, i);
-        await page.locator(TIP).waitFor();
-        const told = await covers(page, at);
-        if (JSON.stringify(told) !== JSON.stringify(TOLD)) wrong.push([i, told]);
-        await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
-        await page.locator(TIP).waitFor({ state: 'detached' });
+      const seen = new Set();
+      for (const i of [0, 7, 12, 24, 31, 32]) {
+        for (const block of ['center', 'end']) {
+          const at = await tapPlay(page, i, block);
+          await page.locator(TIP).waitFor();
+          const told = await labelAt(page, at);
+          if (JSON.stringify(placed(told)) !== JSON.stringify(TOLD)) wrong.push([i, block, told]);
+          seen.add(told.side).add(told.pushed ? 'pushed in' : 'at the left edge');
+          await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
+          await page.locator(TIP).waitFor({ state: 'detached' });
+        }
       }
       same(wrong, [], 'labels that are wrong');
+      same([seen.has('below'), seen.has('above'), seen.has('at the left edge'), seen.has('pushed in') || page.viewportSize().width > 1000], [true, true, true, true], 'the places that were seen');
+    }
+  },
+  'sound: a tap on play in an older Safari leaves the page there': {
+    views: ['tablet', 'turned phone'],
+    how: { edit: false, old: true, blocks: [WORDS, ...CROWD] },
+    async run({ page }) {
+      const errors = [];
+      page.on('pageerror', (err) => err.message.startsWith('ResizeObserver loop') || errors.push(err.message));
+      page.on('console', (line) => line.type() === 'error' && !/^(Failed to load resource|ResizeObserver loop)/.test(line.text()) && errors.push(line.text().slice(0, 200)));
+      await page.locator(`button[aria-label="${BROKEN}"]`).nth(CROWD.length - 1).waitFor();
+      await noBars(page);
+      await wait(300);
+      const parts = () => page.evaluate(() => ['checkVisibility' in Element.prototype, document.querySelectorAll('#profile-title').length, document.querySelectorAll('[data-kind=sound]').length]);
+      const whole = await parts();
+      same(whole, [false, 1, CROWD.length], 'the method, the header and the blocks');
+      const at = await tapPlay(page, 0);
+      await wait(200);
+      same([await parts(), errors, await page.locator(TIP).count()], [whole, [], 1], 'the page after a tap, its errors, and the label');
+      same(placed(await labelAt(page, at)), TOLD, 'the label');
     }
   },
   'sound: a wider block has its words or the label, never both': {
@@ -639,7 +670,7 @@ const CASES = {
       await wait(200);
       same(await held(), ['', 1, ''], 'the focus, the window and the selection after a tap in the window');
       if (bar.words.length) same(await page.locator(TIP).count(), 0, 'a label beside the words in the window');
-      else same({ ...(await covers(page, at)), near: true }, TOLD, 'the label in the window');
+      else same(placed(await labelAt(page, at)), TOLD, 'the label in the window');
       await page.keyboard.press('Escape');
       await page.locator('#about-modal-face').waitFor({ state: 'detached' });
       same([await page.locator('#about-undo').isDisabled(), await places(page, ['#about-canvas [data-block]'])], [undo, before], 'undo and the places of the blocks');
