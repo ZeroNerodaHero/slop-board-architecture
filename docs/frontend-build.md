@@ -44,6 +44,11 @@ the backend's udp 7883 the same way they would from its own pages.
 - it wraps an inside part of vite. when the step is gone, or adds anything but the names of the stylesheets, the build stops with "css-post changed shape": read `augmentChunkHash` in the new vite, then change or drop the plugin.
 - `tests/release-files.test.ts` builds a copy of the code with one new class, on disk because tailwind reads the disk, and expects only the page, the stylesheet and the boot file to have a new name.
 
+**React's own file** (`codeSplitting.groups`, `libs`): `index` spells out the hashed name of every shared file it imports, so a change to one nearly everything imports, like `api.ts`, gives `index` a new name. React sat in `index` and was loaded again with it, 55 kB. `libs` holds react, react-dom and scheduler and imports nothing of ours, so its name changes only when React or vite's helper does.
+
+- add a package to the group only when every page needs it on the first load: the whole file is loaded at the start.
+- `tests/release-files.test.ts` builds a copy of the code with one changed word in `api.ts` and expects the file with React, the only copy of it, to keep its name.
+
 ## `frontend/index.html`
 
 - the theme and the size this browser keeps, before first paint: the css variables the appearance setting derived (src/infra/atoms/settings-atoms.ts writes them under settings.themeVars) and the root font size as a percentage (settings.textSize; 100 is the browser's own and sets nothing), applied inline on <html> so a light or custom theme does not flash dark, nor a smaller page large, while the bundle loads. vite keeps a classic inline script as it is. nor may this comment spell the end-of-head tag out: vite's build injects the bundle before the first one it finds, and would put it inside the comment. (at `<script>`)

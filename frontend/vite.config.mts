@@ -500,7 +500,12 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: 'dist',
-      sourcemap: 'hidden'
+      sourcemap: 'hidden',
+      rolldownOptions: {
+        output: {
+          codeSplitting: { groups: [{ name: 'libs', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ }] }
+        }
+      }
     }
   };
 });

@@ -115,25 +115,19 @@ test('a release that adds a class gives only that page, the stylesheet and the b
   }
 });
 
-const REACT = ['react', 'react-dom', 'scheduler'];
-
-function reactOf(files: Map<string, Buffer>) {
-  const maps = [...files].filter(([name]) => name.endsWith('.js.map')).map(([name, map]) => [name.slice(0, -4), (JSON.parse(map.toString()) as { sources: string[] }).sources] as const);
-  return REACT.map((lib) => {
-    const holders = maps.filter(([, sources]) => sources.some((source) => source.includes(`/node_modules/${lib}/`))).map(([name]) => name);
-    assert.equal(holders.length, 1, `${lib} is in ${holders.join(', ')}`);
-    return holders[0]!;
-  });
+function holdersOf(files: Map<string, Buffer>, lib: string) {
+  const maps = [...files].filter(([name]) => name.endsWith('.js.map'));
+  return maps.filter(([, map]) => (JSON.parse(map.toString()) as { sources: string[] }).sources.some((source) => source.includes(`/node_modules/${lib}/`))).map(([name]) => name.slice(0, -4));
 }
 
 test('a release that changes a file nearly everything imports leaves the file with React its name', async () => {
   const [old, , , , next] = await builds;
   const main = (files: Map<string, Buffer>) => /<script type="module"[^>]* src="\/([^"]+)"/.exec(textOf(files, 'index.html'))![1]!;
   assert.notEqual(main(next), main(old));
-  assert.deepEqual(reactOf(next), reactOf(old));
+  assert.deepEqual(holdersOf(next, 'react-dom'), holdersOf(old, 'react-dom'));
   for (const files of [old, next]) {
-    const [file, ...others] = new Set(reactOf(files));
-    assert.deepEqual(others, []);
+    const [file, ...others] = new Set(['react-dom', 'react', 'scheduler'].flatMap((lib) => holdersOf(files, lib)));
+    assert.deepEqual(others, [], `React is in ${file} and in other files too`);
     assert.ok(namedIn(textOf(files, 'index.html')).includes(file!), `${file} is not in the first load`);
   }
 });
