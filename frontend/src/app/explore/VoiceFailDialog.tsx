@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { useIsMobile } from '@/infra/mobile';
 import { failTitle } from '@/infra/voice-call';
+import { plainWords } from '@/infra/unreached';
 import { voiceFailWords } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
@@ -87,7 +88,7 @@ function FailBox({ error, ended, onClose, onRetry, beside, onMove }: VoiceFailDi
         {voiceFailWords(error)}
       </p>
       <p id="voice-fail-raw" className="mt-2 break-words text-center font-mono text-xs text-textTertiary">
-        {error}
+        {plainWords(error)}
       </p>
       <div className="mt-5 flex items-center justify-end gap-3">
         <Button id="voice-fail-close" variant="secondary" className="px-4 py-2 max-md:flex-1" onClick={close}>
