@@ -10,7 +10,7 @@ import { useEarlyFilters } from '@/app/board/prefs'
 import { setFeedHover, useFeedHeld, useFeedPosts } from '@/app/home/feed-hold'
 import { allows } from '@/contracts/board-filters'
 import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
-import { NewsPreviewCard } from '@/app/home/NewsPreviewCard'
+import { NewsPreviewCard, useNewsPreviewAhead } from '@/app/home/NewsPreviewCard'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsWords } from '@/app/home/news-words'
@@ -230,6 +230,7 @@ function HeadlineRow({ item }: { item: SiteNewsPost }) {
 
 export function SiteNews() {
   const { posts: headlines, loading, failed, retrying, retry } = useHomeNews()
+  useNewsPreviewAhead()
   const show = newsSlot({ loading, failed, count: headlines.length })
   return (
     <div className="grid shrink-0 gap-6 md:grid-cols-[minmax(0,7fr)_minmax(0,4fr)]">

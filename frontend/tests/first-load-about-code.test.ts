@@ -51,3 +51,10 @@ test('the walk does find the about reader where it is used', () => {
   const ways = waysFrom('shared-components/About.tsx');
   for (const file of READER) assert.ok(ways.has(file), file);
 });
+
+test('home does not bring the drawing of a news post along', () => {
+  const ways = waysFrom('app/home/HomePage.tsx');
+  assert.ok(ways.has('app/home/NewsPreviewCard.tsx'));
+  for (const file of ['app/home/news-text.tsx', 'shared-components/about/HtmlView.tsx']) assert.equal(ways.get(file)?.join(' > '), undefined);
+  assert.ok(waysFrom('app/home/NewsStart.tsx').has('shared-components/about/HtmlView.tsx'));
+});

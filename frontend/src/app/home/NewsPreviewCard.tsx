@@ -1,15 +1,38 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react'
 
 import { newsDayYear } from '@/app/home/news-log'
-import { NewsStart } from '@/app/home/news-text'
 import type { SiteNewsPost } from '@/contracts/get-site-news'
+import { savesData, whenIdle } from '@/infra/spare-time'
+import { lazyPart } from '@/shared-components/lazy-part'
 import { roomLeft } from '@/shared-components/preview-size'
 import { PreviewBox, PreviewCard, PreviewHead, PreviewTitle } from '@/shared-components/PreviewCard'
 import { TIP_EDGE, TIP_GAP, type TooltipAt } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
 const SIDES: TooltipAt[] = ['left', 'bottom', 'top']
+const MOUSE = '(hover: hover) and (pointer: fine)'
+
 const SOFT_END = '[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]'
+
+const Words = lazyPart(() => import('@/app/home/NewsStart').then((m) => ({ default: m.NewsStart })), 'quiet')
+
+const bring = () => Words.load().catch(() => undefined)
+
+export function useNewsPreviewAhead() {
+  useEffect(() => {
+    if (Words.here() || savesData() || !window.matchMedia(MOUSE).matches) return
+    let stop = () => {}
+    const wait = () => {
+      stop = whenIdle(() => void bring())
+    }
+    if (document.readyState === 'complete') wait()
+    else window.addEventListener('load', wait, { once: true })
+    return () => {
+      window.removeEventListener('load', wait)
+      stop()
+    }
+  }, [])
+}
 
 function roomAt(row: HTMLElement) {
   const { clientWidth, clientHeight } = document.documentElement
@@ -31,7 +54,7 @@ function NewsPreview({ post, row }: { post: SiteNewsPost; row: HTMLElement }) {
       <PreviewTitle>{post.title}</PreviewTitle>
       {post.body.trim() && (
         <span ref={words} data-part="words" className={cn('block max-h-48 min-h-0 overflow-hidden', cut && SOFT_END)}>
-          <NewsStart body={post.body} />
+          <Words body={post.body} />
         </span>
       )}
     </PreviewBox>
@@ -39,9 +62,23 @@ function NewsPreview({ post, row }: { post: SiteNewsPost; row: HTMLElement }) {
 }
 
 export function NewsPreviewCard({ post, off, children }: { post: SiteNewsPost; off: boolean; children: ReactNode }) {
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const ask = () => {
+    if (!Words.here()) void bring().then(redraw)
+  }
   return (
-    <PreviewCard content={!off && ((row) => <NewsPreview post={post} row={row} />)} sides={SIDES}>
-      {children}
-    </PreviewCard>
+    <span
+      className="contents"
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') ask()
+      }}
+      onFocus={(e) => {
+        if (e.target.matches(':focus-visible')) ask()
+      }}
+    >
+      <PreviewCard content={!off && ((row) => (Words.here() ? <NewsPreview post={post} row={row} /> : null))} sides={SIDES}>
+        {children}
+      </PreviewCard>
+    </span>
   )
 }
