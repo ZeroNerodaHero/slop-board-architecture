@@ -3,6 +3,8 @@ import { LINK_MAX } from './markdown.ts';
 const PAIRS: ReadonlySet<string> = new Set([
   '""', "''", '``', '()', '[]', '{}', '<>', '\u201c\u201d', '\u2018\u2019', '\u201e\u201c', '\u201e\u201d', '\u201a\u2018', '\u201a\u2019', '\u201d\u201d', '\u2019\u2019', '\u00ab\u00bb', '\u00bb\u00ab', '\u2039\u203a', '\u203a\u2039', '\u300c\u300d', '\u300e\u300f', '\u3010\u3011', '\u300a\u300b', '\u3008\u3009', '\uff08\uff09', '\uff3b\uff3d', '\uff1c\uff1e', '\uff02\uff02'
 ]);
+const CLOSERS: ReadonlySet<string> = new Set([...PAIRS].map((pair) => pair.slice(-1)));
+export const CLOSERS_MOST = 3;
 const PAIR_ROOM = 20;
 const UNSEEN_AROUND = /^[\s\p{Cc}\p{DI}]+|[\s\p{Cc}\p{DI}]+$/gu;
 const UNSEEN = /[\p{Cc}\p{DI}]/gu;
@@ -34,6 +36,21 @@ export function insidePair(raw: string): string | null {
     if (depth < 0) return null;
   }
   return depth === 0 ? inner : null;
+}
+
+export function beforeClosers(raw: string): string[] {
+  if (raw.length > LINK_MAX + PAIR_ROOM) return [];
+  let left = raw.replace(UNSEEN_AROUND, '');
+  const out: string[] = [];
+  while (CLOSERS.has(left.slice(-1))) {
+    left = left.slice(0, -1);
+    out.unshift(left);
+  }
+  return out.length > CLOSERS_MOST ? [] : out;
+}
+
+export function isBareSite(address: string): boolean {
+  return /^https?:[\\/]*(?!https?$)[^\\/?#]+$/i.test(address);
 }
 
 export function started(raw: string): Started {
