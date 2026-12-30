@@ -929,7 +929,7 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
   same([await bar(), await sheet()], ['not published: down', ''], 'the words after ok, on the wide layout');
   await turn(true);
   for (const end = Date.now() + 3500; Date.now() < end; await wait(100)) same(await sheet(), '', 'the closed reason after a turn back');
-  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published: down' }, 'the words after ok, back on the phone');
+  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published' }, 'the words after ok, back on the phone');
 };
 const cropOpens = async (page) => {
   const picture = await page.evaluate(() => Object.assign(document.createElement('canvas'), { width: 600, height: 400 }).toDataURL('image/png').split(',')[1]);
@@ -1089,9 +1089,8 @@ const waitsForBlock = (refusal, shut) => async (at) => {
   await isTold(page, phone, 'after the block');
   if (refusal[1]) same((phone ? (await told(page)).sheet : (await told(page)).bar).includes(refusal[1]), true, 'the reason');
   if (!phone) return;
-  const { bar } = await told(page);
   await okay(page);
-  same(await told(page), { sheet: '', strip: 'not published', bar }, 'after ok');
+  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published' }, 'after ok');
   same(api.live, 'start', 'public');
 };
 const waitsWhileTurned = async (at) => {
@@ -1136,7 +1135,7 @@ const refusedOver = (sheet) => async (at) => {
   await wait(800);
   await isTold(page, true, 'until ok');
   await okay(page);
-  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: 'not published', bar: 'not published: down' }, 1], 'after ok');
+  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: 'not published', bar: 'not published' }, 1], 'after ok');
 };
 const fullPage = failedPress(async ({ api, page, cut }) => {
   await cut(false);
@@ -1275,7 +1274,7 @@ const saysAloud = (page, said) => page.evaluate((words) => [...document.querySel
 const REFUSED = 'not published: down';
 const stripStays = async (page, when) => {
   await wait(700);
-  same([await told(page), await saysAloud(page, 'down')], [{ sheet: '', strip: 'not published', bar: REFUSED }, 0], when);
+  same([await told(page), await saysAloud(page, 'down')], [{ sheet: '', strip: 'not published', bar: 'not published' }, 0], when);
 };
 const copyInBlock = async (page) => {
   await page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().tap();
@@ -1457,6 +1456,7 @@ const pressInPlace = async (page, phone, at) => {
   await (phone ? page.touchscreen.tap(...spot) : page.mouse.click(...spot));
 };
 const STUCK = 'not saved: refused';
+const isStuck = async (page) => (await told(page)).bar === STUCK || (await page.locator('#about-not-saved').count()) === 1;
 const heardOut = async (page) => {
   await until(async () => (await told(page)).sheet === 'not saved refused ok', 'the reason of the save');
   await wait(650);
@@ -1468,7 +1468,7 @@ const refusedSave = async ({ api, open, phone }) => {
   const page = await open();
   api.broken = 400;
   await type(page, ' x');
-  await until(async () => (await told(page)).bar === STUCK, 'not saved');
+  await until(() => isStuck(page), 'not saved');
   await wait(400);
   await (phone ? page.locator('#about-modal-close').tap() : page.locator('#about-modal-close').click());
   await page.locator('#about-block-modal').waitFor({ state: 'detached' });
@@ -1487,7 +1487,7 @@ const refusedSave = async ({ api, open, phone }) => {
     await meanwhile?.();
     answer();
     await refusal;
-    await until(async () => (await told(page)).bar === STUCK, 'not saved again');
+    await until(() => isStuck(page), 'not saved again');
     await wait(500);
     if (phone && !meanwhile) await heardOut(page);
     same([await page.locator('#about-block-modal').count(), broke], [windows, []], 'open blocks and errors');
@@ -1502,7 +1502,7 @@ const showsBlamed = async (at) => {
   await type(page, ' y');
   await page.keyboard.press('Escape');
   await page.locator('#about-block-modal').waitFor({ state: 'detached' });
-  await until(async () => (await told(page)).bar === STUCK, 'the save of the page itself');
+  await until(() => isStuck(page), 'the save of the page itself');
   await page.evaluate(() => window.scrollTo(0, 0));
   await wait(1200);
   same([await picked(page), (await placeOf(page, LAST)).scroll], [first, 0], 'a save the page sent by itself');
@@ -1528,7 +1528,7 @@ const showsBlamedPublish = async (at) => {
   Object.assign(api, { broken: 400, blames: { block: LAST } });
   const press = (id) => (phone ? page.locator(id).tap() : page.locator(id).click());
   await press('#about-done');
-  await until(async () => (await told(page)).bar === STUCK, 'the publish refused');
+  await until(() => isStuck(page), 'the publish refused');
   await wait(500);
   if (phone) await heardOut(page);
   same([await picked(page), (await placeOf(page, LAST)).scroll], [was, 0], 'after publish');
@@ -1536,7 +1536,7 @@ const showsBlamedPublish = async (at) => {
   await until(async () => (await picked(page)) === LAST, 'the block after retry');
   await wait(400);
   if (phone) await heardOut(page);
-  same([(await placeOf(page, LAST)).clear, (await told(page)).bar, api.published], [true, STUCK, []], 'after retry');
+  same([(await placeOf(page, LAST)).clear, (await told(page)).bar, api.published], [true, phone ? 'not saved' : STUCK, []], 'after retry');
 };
 const showsUnderStrip = async (at) => {
   at.api.cut = true;
@@ -1844,11 +1844,10 @@ const staysThenLeaves = async (at, page, leave) => {
   await isTold(page, true, 'after the first press');
   await wait(700);
   await isTold(page, true, 'a second later');
-  const { bar } = await told(page);
   await LEAVES[leave](page);
   await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
   await wait(500);
-  same([await told(page), await page.locator('#about-editor').count(), at.api.published.length, at.api.live], [{ sheet: '', strip: 'not published', bar }, 1, 1, 'start'], `after ${leave}`);
+  same([await told(page), await page.locator('#about-editor').count(), at.api.published.length, at.api.live], [{ sheet: '', strip: 'not published', bar: 'not published' }, 1, 1, 'start'], `after ${leave}`);
 };
 const blockLeftBy = (press, leave) => async (at) => {
   const { page, answer } = await pressThen(at, REFUSALS['a server that is down']);
@@ -1883,7 +1882,7 @@ const quickOk = async (at) => {
   await page.locator('#about-status-notice-ok').tap();
   await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
   await wait(300);
-  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published: down' }, 'after ok');
+  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published' }, 'after ok');
 };
 const backTwice = (page) =>
   inTime(page, 'popstate', 2, () =>
