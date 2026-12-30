@@ -12,7 +12,9 @@ import {
   PAD_STEP,
   VALIGNS,
   blankBlock,
+  blockPx,
   padOf,
+  sideOf,
   textFit,
   valignOf,
   wireBlock,
@@ -21,6 +23,7 @@ import {
 } from '../src/infra/about-blocks.ts';
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
+const side = (px: number) => `min(${px}px, var(--most-side, ${px}px))`;
 const classes = (s: string) => new Set(s.split(/\s+/).filter(Boolean));
 
 test('vertical align puts the grow spacer on the right side', () => {
@@ -43,9 +46,10 @@ test('vertical padding gives way before the block grows, so edit and view boxes 
     const f = textFit({ pad });
     const y = parseInt(f.style['--fit-y'], 10);
     const min = parseInt(f.style['--fit-min'], 10);
-    assert.match(f.style.padding, /^0px \d+px$/);
+    assert.equal(f.style.padding, `0px min(${pad}px, max(0px, calc((100% - 30px) / 2)))`);
+    assert.equal(f.style['--side'], side(pad));
     assert.equal(min, Math.min(y, 4));
-    assert.equal(f.band, f.style['--fit-y'] + ' ' + f.style.padding.split(' ')[1]);
+    assert.equal(f.band, `${f.style['--fit-y']} ${side(pad)}`);
   }
 });
 
@@ -54,7 +58,7 @@ test('padding moves only the content box, never the block', () => {
   assert.equal(new Set(fits.map((f) => f.className)).size, 1);
   assert.deepEqual(
     fits.map((f) => f.style.padding),
-    ['0px 0px', '0px 4px', '0px 12px', '0px 24px', '0px 48px']
+    [0, 4, 12, 24, 48].map((pad) => `0px min(${pad}px, max(0px, calc((100% - 30px) / 2)))`)
   );
   assert.deepEqual(
     fits.map((f) => f.style['--fit-y']),
@@ -62,11 +66,11 @@ test('padding moves only the content box, never the block', () => {
   );
   assert.deepEqual(
     fits.map((f) => f.band),
-    ['0px 0px', '0px 4px', '8px 12px', '20px 24px', '44px 48px']
+    [`0px ${side(0)}`, `0px ${side(4)}`, `8px ${side(12)}`, `20px ${side(24)}`, `44px ${side(48)}`]
   );
   assert.deepEqual(
     fits.map((f) => f.inset),
-    ['0px 0px', '0px 1px', '5px 9px', '17px 21px', '41px 45px']
+    ([[0, 0], [0, 4], [5, 12], [17, 24], [41, 48]] as const).map(([y, x]) => `${y}px max(0px, calc(${side(x)} - 3px))`)
   );
   const view = src('shared-components/about/BlockView.tsx');
   assert.match(view, /style=\{\{ \.\.\.style, \.\.\.fit\?\.style, \.\.\.paint\.style \}\}/);
@@ -79,12 +83,11 @@ test('padding moves only the content box, never the block', () => {
 test('the padding guide stays clear of the text and inside the block', () => {
   for (let pad = 0; pad <= 48; pad += 4) {
     const f = textFit({ pad });
-    const [iy, ix] = f.inset.split(' ').map((v) => parseInt(v, 10));
-    const [py, px] = f.band.split(' ').map((v) => parseInt(v, 10));
-    assert.ok(iy >= 0 && ix >= 0);
-    assert.ok(iy <= py && ix <= px);
+    const [iy, py] = [f.inset, f.band].map((v) => parseInt(v, 10)) as [number, number];
+    assert.ok(iy >= 0 && iy <= py);
     if (py >= 3) assert.equal(py - iy, 3);
-    if (px >= 3) assert.equal(px - ix, 3);
+    assert.equal(f.inset, `${iy}px max(0px, calc(${side(pad)} - 3px))`);
+    assert.equal(f.band, `${py}px ${side(pad)}`);
   }
 });
 
@@ -108,7 +111,7 @@ test('today’s centered text keeps its place at the defaults', () => {
   assert.equal(b.valign, 'middle');
   assert.equal(b.pad, PAD_DEFAULT);
   assert.equal(PAD_DEFAULT, 12);
-  assert.equal(textFit(b).band, '8px 12px');
+  assert.equal(textFit(b).band, `8px ${side(12)}`);
   assert.deepEqual([textFit(b).style['--fit-y'], textFit(b).style['--fit-min']], ['8px', '4px']);
 });
 
@@ -161,4 +164,18 @@ test('text settings show vertical align and a padding stepper', () => {
   assert.match(tools, /step=\{PAD_STEP\}/);
   assert.match(tools, /b\.kind === 'text' && \(/);
   assert.doesNotMatch(tools, /type="range"|\btitle=|<select|shadow|ring-|zIndex/);
+});
+
+test('a narrow text block takes from its side padding until 28 px are left for the words', () => {
+  const text = (pad: number) => blankBlock('text', { pad });
+  const words = (pad: number, wide: number) => wide - 2 - 2 * sideOf(text(pad), wide);
+  for (let pad = 0; pad <= 48; pad += 4)
+    for (let wide = 20; wide <= 300; wide += 0.5) {
+      const own = wide - 2 - 2 * pad;
+      if (own >= 28 || pad === 0) assert.equal(sideOf(text(pad), wide), pad);
+      else assert.equal(words(pad, wide), Math.min(28, wide - 2));
+    }
+  assert.equal(sideOf({ ...text(48), kind: 'quote' }, 55), 48);
+  assert.equal(sideOf({ ...text(48), fill: 'none' }, 55), 48);
+  assert.deepEqual([blockPx(1000, 16, 1), blockPx(1000, 16, 16), blockPx(390, 1, 1)], [55, 1000, 390]);
 });

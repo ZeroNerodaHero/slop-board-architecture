@@ -2,7 +2,7 @@ import { RiCloseLine } from '@remixicon/react';
 import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { type AboutBlock, kindWord } from '@/infra/about-blocks';
+import { type AboutBlock, kindWord, mostSide } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { useSheetBack } from '@/shared-components/MobileSheet';
 import { closesFirst, useLooseEscape } from '@/shared-components/useLooseEscape';
@@ -231,7 +231,7 @@ export function BlockModal({
               >
                 <div
                   id="about-modal-face"
-                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', '--why-zoom': 1 / fit.k } as CSSProperties}
+                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', '--why-zoom': 1 / fit.k, '--most-side': `${mostSide(fit.w)}px` } as CSSProperties}
                   className="overflow-hidden"
                 >
                   <FaceScale value={fit.k}>

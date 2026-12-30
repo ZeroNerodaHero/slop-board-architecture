@@ -62,6 +62,24 @@ const typed = (...words) => async (at) => {
   same(await lines(at.tab, VIEW), changed, 'the changed page');
 };
 
+const NARROW = [['- fine word'], ['fine word abc', { fill: 'accent' }], ['> fine word', { font: 'serif' }], ['100. fine', { font: 'mono' }]];
+
+const outside = async (tab, where, count) => {
+  const blocks = await tab.locator(where).evaluateAll((all) =>
+    all.map((block) => {
+      const box = block.getBoundingClientRect();
+      const range = document.createRange();
+      const lines = [...block.querySelectorAll('p, li')].flatMap((line) => {
+        range.selectNodeContents(line);
+        return [...range.getClientRects()].filter((r) => r.width);
+      });
+      return { md: block.innerText.trim().slice(0, 4), found: lines.length, over: Math.max(...lines.map((r) => Math.max(r.right - box.right, box.left - r.left))) };
+    })
+  );
+  expect(blocks.length === count && blocks.every(({ found }) => found), `${where}: ${blocks.length} blocks with words, not ${count}`);
+  return blocks.filter(({ over }) => over > 0.5).map(({ md, over }) => `${md} ${over.toFixed(1)}px out`);
+};
+
 const CASES = {
   'three typed lines': typed('1. wake up', '2. eat', '3. sleep'),
   'a list counting down': typed('3. bronze', '2. silver', '1. gold'),
@@ -83,6 +101,24 @@ const CASES = {
     await at.reload();
     await at.tab.locator(`${VIEW} li`).first().waitFor();
     same(await lines(at.tab, VIEW), ['1. a', '2. b', '3. c'], 'the page');
+  },
+  'words of a narrow block with wide padding stay in it': async (at) => {
+    const [first] = at.api.live.blocks;
+    const made = NARROW.map(([md, more], i) => ({ ...first, id: `narrow${i}`, md, w: 1, h: 6, col: 1 + i * 2, pad: 48, ...more }));
+    at.api.live.blocks = [...made, { ...first, id: 'roomy', md: 'fine', w: 4, col: 13, pad: 48 }];
+    at.api.draft = { cols: 16, blocks: at.api.live.blocks };
+    await at.reload();
+    await at.tab.locator('#profile-ann-roomy p').waitFor();
+    same(await outside(at.tab, '[id^="profile-ann-narrow"]', made.length), [], 'the page');
+    const side = await at.tab.locator('#profile-ann-roomy p').evaluate((p) => p.getBoundingClientRect().left - p.closest('[data-kind]').getBoundingClientRect().left);
+    expect(Math.abs(side - 49) < 0.5, `a block with room has ${side}px beside its words, not 49`);
+    await at.edit();
+    await at.tab.locator('#about-canvas [data-block="narrow0"]').waitFor();
+    same(await outside(at.tab, '#about-canvas [data-block^="narrow"]', made.length), [], 'the editor');
+    await at.press('[data-block="narrow0"] > [role=button]');
+    await at.tab.locator('#about-modal-face li').waitFor();
+    await wait(400);
+    same(await outside(at.tab, '#about-modal-face', 1), [], 'the open block');
   },
   'a wide number fits a box without padding': async (at) => {
     for (const [font, pad] of [['geist', 0], ['mono', 0], ['serif', 0], ['mono', 12]]) {

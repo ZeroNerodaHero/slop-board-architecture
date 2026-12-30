@@ -3376,7 +3376,7 @@
       "pr": 792,
       "how": [
         "You can color the fill, text and border, align the text, and pick from four fonts.",
-        "Padding goes from 0 to 48.",
+        "Padding goes from 0 to 48. A narrow text block takes less at its sides, so its words stay inside.",
         "A whole block can also be a link, and the address must start with http or https. One without a start, like shop.example:8080, gets https in front. It can have 500 characters. A longer one is marked and not saved, and stays in the field so you can shorten it.",
         "An address with a broken site name is marked too, and the rest of the page is still saved. So is a start like https that is there twice or misses its colon. The mark says what to change, on a phone above the field. Signs nobody can see in the start are left out, and so are quotes or brackets around the whole address or a closing one right behind the site name. Once you leave the field it shows the address that is saved, with the site name in letters, like münchen.example, and the preview leads there too. A page that already has such a wrong link keeps it, marked, until you change it."
       ],

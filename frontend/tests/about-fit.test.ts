@@ -848,3 +848,9 @@ test('no size change loses a block on random pages that use the last row', () =>
     }
   }
 });
+
+test('a narrow text with a wide margin asks for the rows its 28 px of words take', () => {
+  const rows = (pad: number) => regridded([{ ...block('m', 1, 1, 1, 4), pad, md: 'fine word abc fine word abc' }, block('under', 1, 5, 16, 2)], 8, 16)[0]!;
+  const [bare, wide] = [rows(0), rows(48)];
+  assert.ok(wide.w === bare.w && wide.h <= 2 * bare.h, `${wide.h} rows with a margin, ${bare.h} without`);
+});

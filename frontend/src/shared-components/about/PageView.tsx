@@ -1,6 +1,6 @@
 import { type CSSProperties, memo, useMemo, useState } from 'react';
 
-import { type AboutBlock, gridded, markdownToHtml, readingOrder, shownBlocks, usedRows } from '@/infra/about-blocks';
+import { type AboutBlock, blockPx, gridded, markdownToHtml, readingOrder, shownBlocks, sideOf, usedRows } from '@/infra/about-blocks';
 import { cn } from '@/utils/cn';
 
 import { cellStyle, GridFrame, PHONE_AT } from './AboutGrid';
@@ -16,7 +16,7 @@ function stackStyle(b: AboutBlock, cols: number): CSSProperties {
   return { aspectRatio: String(Math.max(b.w / b.h, 0.75)), width: `${Math.round(Math.max(0.5, b.w / cols) * 100)}%` };
 }
 
-const sideOf = (b: AboutBlock) => (b.kind !== 'text' ? SHELL_PAD : b.fill === 'none' ? 0 : b.pad);
+const sideIn = (b: AboutBlock, wide: number) => (b.kind !== 'text' ? SHELL_PAD : b.fill === 'none' ? 0 : sideOf(b, wide));
 
 const LAZY = '[content-visibility:auto] focus-within:[content-visibility:visible]';
 
@@ -29,6 +29,7 @@ const PageCell = memo(function PageCell({
   cols,
   lazy,
   width,
+  side,
   limits
 }: {
   b: AboutBlock;
@@ -39,16 +40,17 @@ const PageCell = memo(function PageCell({
   cols: number;
   lazy: number;
   width: number;
+  side: number;
   limits: Limits;
 }) {
   return (
     <div
       id={id ? `${id}-${b.id}` : undefined}
       data-kind={b.kind}
-      style={{ ...(stack ? stackStyle(b, cols) : cellStyle(b)), ...(lazy > 0 && { containIntrinsicHeight: `auto ${lazy}px` }) }}
+      style={{ ...(stack ? stackStyle(b, cols) : cellStyle(b)), ...(lazy > 0 && { containIntrinsicHeight: `auto ${lazy}px` }), ...(side < b.pad && { '--most-side': `${side}px` }) } as CSSProperties}
       className={cn(stack ? 'flex min-w-0 flex-col [&>*]:flex-1' : 'min-w-0', lazy > 0 && LAZY)}
     >
-      <CellRoom width={width} share={stack ? 1 : b.w / cols} pad={sideOf(b)} limits={limits}>
+      <CellRoom width={width} share={stack ? 1 : b.w / cols} pad={side} limits={limits}>
         <BlockView b={b} name={name} meta={meta} />
       </CellRoom>
     </div>
@@ -76,24 +78,25 @@ export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly Ab
   const room = width || Math.min(window.innerWidth, 1000);
   const stack = room < PHONE_AT;
   const wide = Math.floor(room / 20) * 20;
+  const sides = useMemo(() => new Map(shown.map((b) => [b, sideIn(b, stack ? room : blockPx(room, cols, b.w))])), [shown, room, stack, cols]);
   const limits = useMemo(() => {
     const weights = shown.map(weightFor);
-    const costs = weights.map((weight, i) => costOf(weight, roomOf(wide, stack ? 1 : shown[i]!.w / cols, sideOf(shown[i]!)).wide));
+    const costs = weights.map((weight, i) => costOf(weight, roomOf(wide, stack ? 1 : shown[i]!.w / cols, sides.get(shown[i]!)!).wide));
     return { ...limitsOf(weights), calm: calm(costs) };
-  }, [shown, wide, stack, cols]);
-  const waits = useMemo(() => waitingHeights(shown, (b) => roomOf(wide, stack ? 1 : b.w / cols, sideOf(b), limits)), [shown, wide, stack, cols, limits]);
+  }, [shown, wide, stack, cols, sides]);
+  const waits = useMemo(() => waitingHeights(shown, (b) => roomOf(wide, stack ? 1 : b.w / cols, sides.get(b)!, limits)), [shown, wide, stack, cols, sides, limits]);
   return (
     <div ref={setFrame}>
       {stack ? (
         <div className="flex flex-col gap-2">
           {readingOrder(shown).map((b) => (
-            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack cols={cols} lazy={waits.get(b) ?? 0} width={wide} limits={limits} />
+            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack cols={cols} lazy={waits.get(b) ?? 0} width={wide} side={sides.get(b)!} limits={limits} />
           ))}
         </div>
       ) : (
         <GridFrame rows={usedRows(shown)} cols={cols}>
           {shown.map((b) => (
-            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack={false} cols={cols} lazy={waits.get(b) ?? 0} width={wide} limits={limits} />
+            <PageCell key={b.id} b={b} meta={meta} name={name} id={id} stack={false} cols={cols} lazy={waits.get(b) ?? 0} width={wide} side={sides.get(b)!} limits={limits} />
           ))}
         </GridFrame>
       )}
