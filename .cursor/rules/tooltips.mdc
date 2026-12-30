@@ -22,7 +22,7 @@ A tooltip goes **above** its control. `Tooltip` does that unasked; pass `at` onl
 - Over a video or a picture (dark glass chips): `IconButton`, or `ControlTip` inside a control with `group/control relative`, from `shared-components/VideoControls.tsx`. It reads white on black, where the page's box would not.
 - An icon *beside its word* (a menu row, a tab, "log out") needs nothing: the word is the name.
 - A `+` that opens a menu on hover puts its name as the first line of the menu instead: a tooltip would fight the menu for the hover.
-- Why a control is off: `<TapReason why={full ? '…' : null}>` from `shared-components/TapReason.tsx` instead of `Tooltip`. A finger never opens a tooltip, so a tap on the control shows the same words for 3 seconds.
+- Why a control is off: `<TapReason why={full ? '…' : null}>` from `shared-components/TapReason.tsx` instead of `Tooltip`. A finger never opens a tooltip, so a tap on the control shows the same words for 3 seconds. Where every side of the control has a neighbour the words would cover, pass `tapAt={freeSpot}` (`free-spot.ts`); where the control's own name is the reason already, pass `named`, so a screen reader hears it once.
 - Hide the tooltip while it would be in the way: `content={dragging ? null : 'drag to resize'}`, `content={open ? null : 'add a source'}`. Nothing is shown for a null `content`.
 
 ```tsx

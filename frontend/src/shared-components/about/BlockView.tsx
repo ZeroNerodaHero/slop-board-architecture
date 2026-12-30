@@ -1,5 +1,6 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import {
   ACCENTS,
@@ -28,8 +29,10 @@ import { Face } from '@/shared-components/Face';
 import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
+import { TapReason } from '@/shared-components/TapReason';
 import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { signPieces, useSigns } from '@/shared-components/direction-marks';
+import { freeSpot } from '@/shared-components/free-spot';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
@@ -679,7 +682,7 @@ const SOUND_WHY = cn(
   'py-0 !text-textPrimary'
 );
 
-function SoundWhy({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
+function SoundWhy({ bar, onTight }: { bar: RefObject<HTMLDivElement | null>; onTight: (tight: boolean) => void }) {
   const labels = useRef<(HTMLSpanElement | null)[]>([]);
   const scale = useContext(FaceScale);
   useLayoutEffect(() => {
@@ -690,12 +693,16 @@ function SoundWhy({ bar }: { bar: RefObject<HTMLDivElement | null> }) {
       const room = line.getBoundingClientRect().width;
       const fits = all.find((el) => el.getBoundingClientRect().width <= room);
       for (const el of all) el.toggleAttribute('data-fits', el === fits);
+      return !fits;
     };
     fit();
-    const sized = new ResizeObserver(fit);
+    const sized = new ResizeObserver(() => {
+      const tight = fit();
+      flushSync(() => onTight(tight));
+    });
     for (const el of [line, ...all]) sized.observe(el);
     return () => sized.disconnect();
-  }, [bar, scale]);
+  }, [bar, scale, onTight]);
   return SOUND_WHYS.map((words, i) => (
     <span
       key={words}
@@ -718,12 +725,30 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
   const [time, setTime] = useState(0);
   const [length, setLength] = useState(0);
   const [broken, setBroken] = useState(false);
+  const [tight, setTight] = useState(false);
   if (b.file === 0) return edit ? <Missing icon={<RiMusic2Line size={16} aria-hidden />} word="sound" /> : null;
   const seekTo = (fraction: number) => {
     const el = audio.current;
     if (!el || !length) return;
     el.currentTime = Math.min(length, Math.max(0, fraction * length));
   };
+  const play = (
+    <button
+      type="button"
+      aria-label={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}
+      disabled={broken || still}
+      onClick={(e) => {
+        e.stopPropagation();
+        const el = audio.current;
+        if (!el) return;
+        if (el.paused) el.play().catch(() => setPlaying(false));
+        else el.pause();
+      }}
+      className="flex size-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-primaryBlue hover:border-primaryBlue disabled:opacity-40"
+    >
+      <PlayGlyph size={10} playing={playing} />
+    </button>
+  );
   return (
     <Shell b={b} name={name}>
       <TitleRow b={b} />
@@ -740,24 +765,14 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           onError={() => setBroken(true)}
         />
       )}
-      <div className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
-        <Tooltip content={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}>
-          <button
-            type="button"
-            aria-label={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}
-            disabled={broken || still}
-            onClick={(e) => {
-              e.stopPropagation();
-              const el = audio.current;
-              if (!el) return;
-              if (el.paused) el.play().catch(() => setPlaying(false));
-              else el.pause();
-            }}
-            className="flex size-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-background text-primaryBlue hover:border-primaryBlue disabled:opacity-40"
-          >
-            <PlayGlyph size={10} playing={playing} />
-          </button>
-        </Tooltip>
+      <div data-tip-row="" className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
+        {broken && tight ? (
+          <TapReason why={SOUND_BROKEN} tapAt={freeSpot} named>
+            {play}
+          </TapReason>
+        ) : (
+          <Tooltip content={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}>{play}</Tooltip>
+        )}
         <div
           ref={bar}
           role="slider"
@@ -781,7 +796,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           <div className="h-full bg-primaryBlue/40" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
         </div>
         <span className="shrink-0 text-xs tabular-nums text-textTertiary">{fmtClock(length ? length - time : 0)}</span>
-        {broken && <SoundWhy bar={bar} />}
+        {broken && <SoundWhy bar={bar} onTight={setTight} />}
       </div>
     </Shell>
   );

@@ -3596,7 +3596,7 @@
         "Panels, galleries, buttons, schedules, sounds, quotes and dividers still show on those pages.",
         "The owner can move, resize, restyle or delete them.",
         "They can not be added new.",
-        "A sound that cannot play says so beside its button on a phone, in fewer words or none where the block is narrow."
+        "A sound that cannot play says so beside its button on a phone, in fewer words or none where the block is narrow. Where it has none, a tap on the button says it."
       ],
       "also": [
         "gallery block",

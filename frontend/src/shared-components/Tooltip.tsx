@@ -8,6 +8,7 @@ import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
 
 export type TooltipAt = 'top' | 'bottom' | 'left' | 'right';
+export type TooltipSpot = (control: Element, w: number, h: number) => [number, number] | null;
 
 export const TIP_GAP = 8;
 export const TIP_EDGE = 4;
@@ -45,7 +46,7 @@ if (typeof document !== 'undefined') {
 
 interface TooltipProps {
   content: ReactNode | ((anchor: HTMLElement) => ReactNode);
-  at?: TooltipAt;
+  at?: TooltipAt | TooltipSpot;
   id?: string;
   className?: string;
   hideOnPress?: boolean;
@@ -53,6 +54,7 @@ interface TooltipProps {
   beside?: boolean;
   sides?: TooltipAt[];
   alone?: boolean;
+  quiet?: boolean;
   reach?: string;
   onHide?: () => void;
   children: ReactNode;
@@ -86,8 +88,8 @@ const behindDialog = (el: HTMLElement | null) => {
   return !!dialog && !dialog.contains(el);
 };
 
-export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, reach, onHide, children }: TooltipProps) {
-  const at = asked ?? 'top';
+export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, quiet = false, reach, onHide, children }: TooltipProps) {
+  const at = typeof asked === 'string' ? asked : 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
   const [hover, setHover] = useState(false);
@@ -267,6 +269,13 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         return;
       }
       const w = el.offsetWidth;
+      const control = wrapper.current?.firstElementChild;
+      const free = typeof asked === 'function' && control ? asked(control, w, h) : null;
+      if (free) {
+        el.style.left = `${free[0]}px`;
+        el.style.top = `${free[1]}px`;
+        return;
+      }
       const midX = sides ? box.left : (box.left + box.right - w) / 2;
       const midY = sides ? box.top : (box.top + box.bottom - h) / 2;
       const spot = (side: TooltipAt): [number, number] =>
@@ -366,6 +375,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
             role={reach === undefined ? 'tooltip' : 'group'}
             data-reach={reach === undefined ? undefined : ''}
             aria-label={reach}
+            aria-hidden={quiet || undefined}
             onPointerEnter={stays ? hold : undefined}
             onPointerLeave={stays ? linger : undefined}
             onFocus={
