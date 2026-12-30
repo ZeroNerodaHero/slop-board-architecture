@@ -56,7 +56,7 @@ export function WholeLine({ id, text, up = false, className, children }: { id: s
           ref={card}
           id={id}
           aria-hidden
-          className={cn('absolute z-10 whitespace-normal [overflow-wrap:anywhere]', TIP_CARD, 'p-1 font-code text-[11px] font-normal leading-[18px] text-decrease')}
+          className={cn('absolute z-10 whitespace-normal [overflow-wrap:anywhere]', TIP_CARD, 'p-[4px] font-code text-[11px] font-normal leading-[18px] text-decrease')}
         >
           {text}
         </span>
