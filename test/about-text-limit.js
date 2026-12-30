@@ -1311,6 +1311,139 @@ const undone = (from, to, word, more = '', before = SITE) => [[from, to].include
   expect((await seen()) === back, `a reload shows ${await seen()}, not ${back}`);
 }];
 
+const MAC_WEBKIT_JOINS_ALL_EDITS = ENGINE === 'webkit' && process.platform === 'darwin';
+const LINUX_WEBKIT_KEEPS_OLD_REDOS = ENGINE === 'webkit' && process.platform === 'linux';
+
+const movedAbout = (start, run) => [start, async (at) => {
+  const { page, api } = at;
+  const keys = start.md ? ['md', 'href'] : ['title', 'sub', 'href'];
+  const tidy = (all) => JSON.stringify(all.map((text) => decodeURI(text).replace(/\s+/g, ' ').trim()));
+  const seen = async () => tidy(await Promise.all(keys.map((key) => page.locator(FIELDS[key]).evaluate((el) => el.value ?? el.textContent))));
+  const saved = () => tidy(keys.map((key) => api.draft.blocks.find((b) => b.id === FIRST)[key]));
+  const known = [];
+  const rests = async (wants, what) => {
+    let now = '';
+    await until(async () => wants.includes(now = await seen()), what).catch(() => expect(false, `${what}: it shows ${now}`));
+    await wait(300);
+    now = await seen();
+    expect(wants.includes(now), `${what}: it ends with ${now}`);
+    await until(() => saved() === now, `${what}: saved as shown, ${now}`);
+    return now;
+  };
+  const note = async () => {
+    known.push(await seen());
+    await rests(known.slice(-1), `step ${known.length}`);
+    return known.at(-1);
+  };
+  const press = async (key, want) => rests(MAC_WEBKIT_JOINS_ALL_EDITS ? known : [want], `${key} after ${known.length} steps`);
+  await (start.md ? edit(at, FIRST) : enterField(at, 'title', 0));
+  const drag = async (word) => {
+    const to = start.md ? await boxSpot(at, 'lark', 0) : await pointAt(at, 'title', 4);
+    const link = await page.locator(LINK).inputValue();
+    await mouseDrag(at, await pickInLink(at, link.indexOf(word)), to);
+    const now = JSON.parse(await seen());
+    expect(now[0].includes(word) && !now.at(-1).includes(word), `${word} moves, there is ${now}`);
+    return note();
+  };
+  const typeInLink = async (text) => {
+    await page.locator(LINK).focus();
+    await page.keyboard.press('End');
+    await page.keyboard.type(text);
+    return note();
+  };
+  const typeIn = async (field, text) => {
+    await page.evaluate((what) => {
+      const el = document.querySelector(what);
+      el.focus();
+      getSelection().collapse(el.firstChild, 4);
+    }, ink(field));
+    await page.keyboard.type(text);
+    return note();
+  };
+  const undo = async (want) => {
+    await page.keyboard.press(`${mod}+z`);
+    return press('undo', want);
+  };
+  const redo = async (want) => {
+    await page.keyboard.press(`${mod}+Shift+z`);
+    return press('redo', want);
+  };
+  const hold = async (keysDown, times) => {
+    for (const key of keysDown) await page.keyboard.down(key);
+    for (let i = 1; i < times; i += 1) {
+      await wait(30);
+      await page.keyboard.down(keysDown.at(-1));
+    }
+    for (const key of keysDown.toReversed()) await page.keyboard.up(key);
+    return rests(known, `${keysDown.at(-1)} held for ${times}`);
+  };
+  await run({ at, was: await note(), note, drag, typeInLink, typeIn, undo, redo, hold });
+}];
+
+const twoMoves = (start) => movedAbout({ ...start, href: `${SITE}foxelk` }, async ({ was, drag, undo, redo }) => {
+  const one = await drag('elk');
+  const two = await drag('fox');
+  await undo(one);
+  await undo(was);
+  await redo(one);
+  await redo(two);
+});
+
+const movesAndTyping = {
+  'a word dragged from the link and typed back there by hand is undone alone': movedAbout({ ...headed('title', 4), href: `${SITE}fox` }, async ({ was, drag, typeInLink, undo }) => {
+    const moved = await drag('fox');
+    await typeInLink('fox');
+    await undo(moved);
+    await undo(was);
+  }),
+  'a word dragged from the link, typed back and deleted there by hand comes back alone': movedAbout({ ...headed('title', 4), href: `${SITE}fox` }, async ({ at, was, note, drag, typeInLink, undo }) => {
+    const moved = await drag('fox');
+    const typed = await typeInLink('fox');
+    await pickInLink(at, SITE.length);
+    await at.page.keyboard.press('Delete');
+    await note();
+    await undo(typed);
+    await undo(moved);
+    await undo(was);
+  }),
+  'a letter typed in the tagline after a word was dragged from the link into the title is undone alone': movedAbout({ ...headed('title', 4), href: `${SITE}fox` }, async ({ was, drag, typeIn, undo }) => {
+    const moved = await drag('fox');
+    await typeIn('sub', 'q');
+    await undo(moved);
+    await undo(was);
+  }),
+  'two words dragged from the link into the title go back and forth one by one': twoMoves({ ...headed('sub', 60), title: 'wolves and moons' }),
+  'two words dragged from the link into the text go back and forth one by one': twoMoves({ md: 'moss lark fern' }),
+  'a word dragged from the link, undone and typed over there does not come with a redo': movedAbout({ ...headed('title', 4), href: `${SITE}fox` }, async ({ was, drag, typeInLink, undo, redo }) => {
+    const moved = await drag('fox');
+    await undo(was);
+    const typed = await typeInLink('q');
+    if (LINUX_WEBKIT_KEEPS_OLD_REDOS) {
+      await redo(JSON.stringify([...JSON.parse(moved).slice(0, -1), JSON.parse(typed).at(-1)]));
+      await undo(typed);
+    } else await redo(typed);
+    await undo(was);
+  }),
+  'a letter dragged from the link, undone and typed by hand where it lay takes no other step along': movedAbout({ ...headed('title', 2), href: `${SITE}k` }, async ({ was, drag, typeInLink, typeIn, undo, redo }) => {
+    await drag('k');
+    await undo(was);
+    const typed = await typeIn('title', 'k');
+    const both = await typeInLink('q');
+    await undo(typed);
+    await undo(was);
+    await redo(typed);
+    await redo(both);
+  }),
+  'a held undo and a held redo after a word was dragged from the link end in a whole state': movedAbout({ ...headed('title', 4), href: `${SITE}fox` }, async ({ drag, typeIn, hold }) => {
+    await typeIn('sub', 'q');
+    await drag('fox');
+    for (const [back, forth] of [[3, 2], [2, 3], [6, 6]]) {
+      await hold([mod, 'z'], back);
+      await hold([mod, 'Shift', 'z'], forth);
+    }
+  })
+};
+
 const besideSign = (field, sign) => {
   const was = `ab d${sign}efg hij`;
   return [field === 'md' ? { md: was } : { ...headed('sub', 60), [field]: was }, async (at) => {
@@ -1375,6 +1508,7 @@ const refusedDrop = (line) => [topped(3), async (at) => {
 }];
 
 const draggedIn = {
+  ...movesAndTyping,
   'words dragged from another page onto an empty line of a full text box change nothing': refusedDrop(1),
   'words dragged from another page onto a line of a full text box change nothing': refusedDrop(2),
   ...Object.fromEntries(Object.entries({ fox: '\u{1F98A}', flag: FLAG, family: FAMILY, 'dark thumb': '\u{1F44D}\u{1F3FF}' }).flatMap(([name, sign]) =>
