@@ -29,6 +29,7 @@ interface Refused {
 class NotSent extends Error {}
 
 const AGAIN = 'you can ask again';
+const staysToTell = () => undefined;
 
 const askKeepers = async (group: string) => {
   let missing = false;
@@ -91,6 +92,7 @@ export function IpBannedDialog() {
         text={`${told.unsent ? 'ask not sent' : 'ask to keepers'}: ${told.why}`}
         more={told.unsent ? undefined : AGAIN}
         keeps={keeps}
+        onGone={staysToTell}
         onClose={() => forget(told.group)}
       />
     );

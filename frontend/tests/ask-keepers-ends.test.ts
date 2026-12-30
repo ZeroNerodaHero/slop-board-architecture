@@ -6,7 +6,7 @@ import { leave, link, openPage, pass, says, setStage, settle, stage } from './fa
 await setStage(
   [
     [/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ error, busy, onYes, onNo }) => { shows(error ? `window: ${error}` : ""); globalThis.box = { busy, onYes, onNo }; return null }'],
-    [/NoticeDialog\.tsx$/, 'export const TextNotice = ({ text, group, more, onClose }) => { shows(`notice: ${group} · ${text}${more ? ` / ${more}` : ""}`); globalThis.notice = { onClose }; return null }']
+    [/NoticeDialog\.tsx$/, 'export const TextNotice = ({ text, group, more, onGone, onClose }) => { useEffect(() => onGone ?? onClose, []); shows(`notice: ${group} · ${text}${more ? ` / ${more}` : ""}`); globalThis.notice = { onClose }; return null }']
   ],
   '/groups',
   /\/IpBannedDialog\.tsx$/
@@ -107,6 +107,19 @@ test('an ask for one group is not told in the window of another, but after it', 
   assert.deepEqual(stage.shown, [])
   await flush(() => seen.box.onNo())
   assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+})
+
+test('a notice that another window takes away comes back after it', async () => {
+  await start()
+  await flush(() => seen.box.onNo())
+  await end(0, late())
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+  await banned('fern')
+  assert.deepEqual(stage.shown, [])
+  await flush(() => seen.box.onNo())
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+  await flush(() => seen.notice.onClose())
+  assert.deepEqual(stage.shown, [])
 })
 
 test('opened again while the first ask is out: the button is off and nothing is sent twice', async () => {

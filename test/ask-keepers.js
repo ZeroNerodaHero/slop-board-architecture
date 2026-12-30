@@ -45,13 +45,14 @@ async function open(browser, phone, place, { open: isOpen = false, loses = 'requ
     '/api/dms': []
   };
   at.loses = loses;
-  const answerTo = (method, path) => {
+  const answerTo = async (method, path) => {
     if (/^\/api\/groups\/(moss|fern)\/ip-appeal$/.test(path)) {
       at.asks += 1;
       if (at.loses in ENDS) return ENDS[at.loses];
       at.filed = at.loses !== 'request';
       return at.loses ? new Promise(() => undefined) : [202, { pending: true }];
     }
+    if (method === 'POST' && /\/join(\/abc)?$/.test(path)) await at.joinWaits;
     if (method === 'POST' && /\/join(\/abc)?$/.test(path)) return [403, { error: 'this network is banned here', code: 'ip_banned' }];
     if (path === '/api/groups/moss') return [200, room()];
     if (path === '/api/groups/fern') return [200, fern()];
@@ -79,9 +80,12 @@ async function open(browser, phone, place, { open: isOpen = false, loses = 'requ
     await (phone ? page.locator(selector).first().tap() : page.locator(selector).first().click());
   };
   await page.goto(BASE + place.path);
-  const joins = async () => {
+  const pressesJoin = async () => {
     if (phone && place.drawer) await press('#group-drawer-open');
     await press(place.join);
+  };
+  const joins = async () => {
+    await pressesJoin();
     await page.locator('#ip-banned[open]').waitFor();
   };
   await joins();
@@ -91,6 +95,7 @@ async function open(browser, phone, place, { open: isOpen = false, loses = 'requ
     context,
     page,
     press,
+    pressesJoin,
     joins,
     shuts: async () => {
       await page.locator('#ip-banned-no:enabled').waitFor({ timeout: 13000 });
@@ -175,13 +180,30 @@ CASES['two groups, a private and a public one, both windows closed, no answer: t
   await it.joins();
   await it.press('#ip-banned-yes');
   await it.shuts();
-  await it.goes('/');
   await it.told(PRIVATE_LATE('green moss'), LATER_MS);
   await it.press('#ip-banned-late-error-ok');
   await it.told(PUBLIC_LATE('fern'), LATER_MS);
   await it.press('#ip-banned-late-error-ok');
   await wait(500);
   same([it.at.asks, await it.tells()], [2, ''], 'what was sent, and told after both');
+}];
+CASES['a late notice is up when the window of another group comes: it is told again after that window'] = [PLACES['the page of the group'], { waits: LATER_MS }, async (it) => {
+  await it.press('#ip-banned-yes');
+  await it.shuts();
+  await it.goes('/groups/fern');
+  await it.page.locator('#group-room').getByText('fern').first().waitFor({ state: 'attached' });
+  let answer;
+  it.at.joinWaits = new Promise((done) => (answer = done));
+  await it.pressesJoin();
+  await it.told(PRIVATE_LATE('green moss'), LATER_MS);
+  answer();
+  await it.page.locator('#ip-banned[open]').waitFor();
+  same(await it.tells(), '', 'what is told under the window of the other group');
+  await it.shuts();
+  await it.told(PRIVATE_LATE('green moss'));
+  await it.press('#ip-banned-late-error-ok');
+  await wait(500);
+  same([it.at.asks, await it.tells()], [1, ''], 'what was sent, and told after ok');
 }];
 
 (async () => {
