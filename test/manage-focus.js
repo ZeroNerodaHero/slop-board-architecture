@@ -23,6 +23,8 @@ const CHANNELS = [
   channel('stage', 'v2', { kind: 'voice' })
 ];
 const MANY = [...CHANNELS.slice(0, 4), ...Array.from({ length: 14 }, (_, i) => channel(`extra-${i}`, `x${i}`)), ...CHANNELS.slice(4)];
+const SURE = '#role-delete-confirm';
+const HELPER = { owner: false, perms: { ...PERMS, kick: false } };
 const ROLES = [role('r1', 'helpers', 1), role('r2', 'cooks', 2), role('r3', 'guests', 3)];
 
 function site(at) {
@@ -30,11 +32,11 @@ function site(at) {
     const group = {
       name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'grdn', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, channels: at.channels
     };
-    if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+    if (p === '/api/me') return { id: '00000000-0000-0000-0000-00000000000' + (at.me === 'ann' ? 1 : 2), name: at.me, renamed_at: null, has_password: true, held: [], oauth_verified: true };
     if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
     if (p === '/api/groups') return [group];
     if (p === '/api/explore') return { yours: [group], discover: [] };
-    if (p === '/api/groups/garden') return { ...group, owner: true, owner_role: 'owner', perms: PERMS, roles: at.roles, favorite: false, tab_title: null, pins: {}, voice: {}, roster: MEMBERS, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+    if (p === '/api/groups/garden') return { ...group, owner: at.owner, owner_role: 'owner', perms: at.perms, roles: at.roles, favorite: false, tab_title: null, pins: {}, voice: {}, roster: at.owner ? MEMBERS : [{ ...MEMBERS[0], owner: false }, { ...MEMBERS[0], name: 'pal1' }], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
     if (p === '/api/groups/garden/messages') return { general: [] };
     if (/^\/api\/groups\/garden\/(join-requests)$/.test(p)) return [];
     if (p.endsWith('/pins')) return { pins: [] };
@@ -48,6 +50,7 @@ function site(at) {
   return async (method, p, sent) => {
     const [, kind, key] = p.match(/^\/api\/groups\/garden\/(channels|roles)\/([\w-]+)$/) ?? [];
     if (kind && method !== 'GET') {
+      at.sent.push(`${method} ${kind}/${key}`);
       if (at.wait) await wait(at.wait);
       if (kind === 'roles' && method === 'PATCH') {
         const was = at.roles.find((one) => one.id === key);
@@ -76,6 +79,10 @@ async function open(browser, phone, how) {
   const at = {
     channels: CHANNELS,
     roles: ROLES,
+    me: 'ann',
+    owner: true,
+    perms: PERMS,
+    sent: [],
     wait: 0,
     gap: 0,
     tells: true,
@@ -92,12 +99,13 @@ async function open(browser, phone, how) {
     },
     changeRole(next) {
       at.roles = at.roles.map((one) => (one.id === next.id ? next : one));
-      tell('role', { role: next });
+      const { id, name, color, perms, cooldown } = next;
+      tell('role', { role: { id, name, color, perms, cooldown }, channels_changed: false });
       return next;
     },
     dropRole(id) {
       at.roles = at.roles.filter((one) => one.id !== id);
-      tell('unrole', { id });
+      tell('unrole', { id, channels_changed: false });
     },
     ...how
   };
@@ -116,7 +124,7 @@ async function open(browser, phone, how) {
     socket.onMessage((raw) => {
       const { type, rev, topics = [] } = JSON.parse(raw);
       if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
-      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics, refused: [], evicted: [] }));
     });
   });
   const respond = site(at);
@@ -144,6 +152,14 @@ async function open(browser, phone, how) {
     press,
     tab,
     focus,
+    asks: async (id, name) => {
+      await tab('roles');
+      if (phone) await wait(NEXT_TAP_MS);
+      await press(`#role-row-${id}`);
+      await press('#role-delete');
+      await page.locator(`${SURE}[open]`).waitFor();
+      same([await page.locator(`${SURE} h2`).innerText(), at.sent], [`delete role ${name}?`, []], 'the question, and what was sent');
+    },
     gone: (selector) => page.locator(selector).waitFor({ state: 'detached' }),
     seen: (selector) => page.locator(selector).waitFor(),
     rests: async (want, what) => {
@@ -275,6 +291,7 @@ const CASES = {
       same(await it.lit(), false, 'lit after a rename');
       await it.openRole('r2');
       await it.press('#role-delete');
+      await it.press('#role-delete-confirm-yes');
       await it.gone('#role-form');
       await it.rests('role-row-r3', 'after a role was deleted');
       same(await it.lit(), false, 'lit after a role was deleted');
@@ -295,6 +312,7 @@ const CASES = {
       await it.enter('#role-row-r2');
       await it.seen('#role-form');
       await it.enter('#role-delete');
+      await it.enter('#role-delete-confirm-yes');
       await it.gone('#role-form');
       await it.rests('role-row-r3', 'after a role was deleted');
       same(await it.lit(), true, 'lit after a role was deleted');
@@ -364,6 +382,7 @@ const CASES = {
       await it.rests('role-row-r2', 'after a rename');
       await it.openRole('r2');
       await it.press('#role-delete');
+      await it.press('#role-delete-confirm-yes');
       await it.gone('#role-form');
       await it.rests('role-row-r3', 'after it was deleted');
       it.at.dropRole('r3');
@@ -373,6 +392,111 @@ const CASES = {
       it.at.dropRole('r1');
       await it.gone('#role-form');
       await it.rests('role-row-owner', 'after somebody deleted the open one');
+    }
+  ],
+  'a role is asked about first: no, escape, a press beside and back send nothing and leave the form as it was': [
+    {},
+    async (it) => {
+      await it.openRole('r2');
+      await it.write('#role-name', ' two');
+      const ways = {
+        no: () => it.press(`${SURE}-no`),
+        escape: () => it.page.keyboard.press('Escape'),
+        'a press beside': () => (it.phone ? it.page.touchscreen.tap(195, 40) : it.page.mouse.click(300, 400)),
+        ...(it.phone && { back: () => it.page.goBack() })
+      };
+      for (const [way, close] of Object.entries(ways)) {
+        await wait(NEXT_TAP_MS);
+        await it.press('#role-delete');
+        await it.seen(`${SURE}[open]`);
+        same(await it.page.locator(`${SURE} h2`).innerText(), 'delete role cooks?', 'the question');
+        await wait(NEXT_TAP_MS);
+        await close();
+        await it.gone(SURE);
+        await it.rests('role-delete', `after ${way}`);
+        same([await it.page.inputValue('#role-name'), it.at.sent], ['cooks two', []], `the name and what was sent after ${way}`);
+      }
+    }
+  ],
+  'yes pressed twice, by hand and by key, deletes one role once': [
+    { wait: 300 },
+    async (it) => {
+      const yes = it.page.locator(`${SURE}-yes`);
+      const twice = {
+        hand: async () => {
+          const { x, y, width, height } = await yes.boundingBox();
+          const spot = [x + width / 2, y + height / 2];
+          if (!it.phone) return it.page.mouse.dblclick(...spot);
+          await it.page.touchscreen.tap(...spot);
+          await it.page.touchscreen.tap(...spot);
+        },
+        key: async () => {
+          await yes.focus();
+          await it.page.keyboard.press('Enter');
+          await it.page.keyboard.press('Enter');
+        }
+      };
+      for (const [how, id, name, next] of [['hand', 'r2', 'cooks', 'r3'], ['key', 'r1', 'helpers', 'r3']]) {
+        await it.asks(id, name);
+        if (it.phone) await wait(NEXT_TAP_MS);
+        await twice[how]();
+        await it.gone('#role-form');
+        await it.rests(`role-row-${next}`, `after a double press by ${how}`);
+        same([it.at.sent, await it.page.locator(SURE).count()], [[`DELETE roles/${id}`], 0], `what was sent by ${how}, and questions left`);
+        it.at.sent = [];
+      }
+    }
+  ],
+  'somebody else deletes the role that is asked about: the question goes and the next row has the focus': [
+    {},
+    async (it) => {
+      await it.asks('r2', 'cooks');
+      it.at.dropRole('r2');
+      await it.gone(SURE);
+      await it.gone('#role-form');
+      await it.rests('role-row-r3', 'after somebody deleted it');
+      same(it.at.sent, [], 'what was sent');
+    }
+  ],
+  'somebody else renames the role that is asked about: the question says the new name and yes deletes it': [
+    {},
+    async (it) => {
+      await it.asks('r2', 'cooks');
+      it.at.changeRole({ ...it.at.roles[1], name: 'chefs' });
+      await it.page.locator(`${SURE} h2`, { hasText: 'delete role chefs?' }).waitFor();
+      if (it.phone) await wait(NEXT_TAP_MS);
+      await it.press(`${SURE}-yes`);
+      await it.gone('#role-form');
+      same(it.at.sent, ['DELETE roles/r2'], 'what was sent');
+    }
+  ],
+  'the role that is asked about gets a power you do not hold: the question goes, and does not come back without it': [
+    HELPER,
+    async (it) => {
+      await it.asks('r2', 'cooks');
+      const [, was] = it.at.roles;
+      it.at.changeRole({ ...was, perms: { ...was.perms, kick: true } });
+      await it.gone(SURE);
+      await it.seen('#role-delete[aria-disabled=true]');
+      await it.rests('role-delete', 'after the question went');
+      it.at.changeRole(was);
+      await it.seen('#role-delete:not([aria-disabled])');
+      await wait(200);
+      same([await it.page.locator(SURE).count(), it.at.sent], [0, []], 'questions, and what was sent');
+    }
+  ],
+  'another account comes while a role is asked about: the question goes and nothing is sent': [
+    {},
+    async (it) => {
+      await it.asks('r2', 'cooks');
+      it.at.me = 'pal1';
+      await it.page.evaluate(() => {
+        localStorage.setItem('login-mark', `${Date.now()}.other 0`);
+        window.dispatchEvent(new StorageEvent('storage', { key: 'login-mark' }));
+      });
+      await it.gone(SURE);
+      await wait(300);
+      same([await it.page.locator(SURE).count(), it.at.sent], [0, []], 'questions, and what was sent');
     }
   ]
 };

@@ -600,7 +600,7 @@ test('a channel that is made late does not replace the one opened after it', asy
 
 for (const [what, act] of [
   ['saved', async () => (await press('role-cooldown-15'), await submit('role-name'))],
-  ['deleted', () => press('role-delete')]
+  ['deleted', async () => (await press('role-delete'), say('role-delete-confirm'), await settle())]
 ] as const)
   test(`a role that is ${what} late does not close the one opened after it`, async () => {
     await manage('/groups/slop', 'roles')
@@ -613,6 +613,23 @@ for (const [what, act] of [
     await land()
     assert.equal(propsAt('role-name').value, 'typed')
   })
+
+test('yes to the question about a role sends nothing once the account has changed', async () => {
+  await manage('/groups/slop', 'roles')
+  await press('role-row-red')
+  await press('role-delete')
+  const deletes = () => said.filter((one) => one.startsWith('DELETE '))
+  const before = deletes()
+  const late = yes['role-delete-confirm']!
+  store.set(auth.meAtom, 'eve')
+  try {
+    flushSync(() => late())
+    await settle()
+    assert.deepEqual(deletes(), before)
+  } finally {
+    store.set(auth.meAtom, 'ann')
+  }
+})
 
 test('a role that is made late does not replace the one opened after it', async () => {
   await manage('/groups/slop', 'roles')
@@ -734,7 +751,7 @@ const WORKS: [string, RegExp, () => Promise<void>][] = [
   ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('channel-open-one'), await press('channel-delete'), say('manage-channel-delete-one'), await settle())],
   ['not added: broke', /\/roles$/, async () => (await inRoles(), await press('role-add'))],
   ['not saved: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-cooldown-15'), await submit('role-name'))],
-  ['not deleted: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-delete'))],
+  ['not deleted: broke', /\/roles\/red$/, async () => (await inRoles(), await press('role-row-red'), await press('role-delete'), say('role-delete-confirm'), await settle())],
   ['not deleted: broke', /^DELETE /, async () => (await inChannels(), await press('room-delete-ask'), say('room-delete'), await settle())],
   ['not saved: broke', /\/about$/, async () => (await manage('/groups/slop', 'about'), type('group-about', 'words'), await submit('group-about'))]
 ]
