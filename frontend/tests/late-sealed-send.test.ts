@@ -123,9 +123,13 @@ for (const one of [ANN, CAT]) wraps.set(one.id, wrapWire(await wrapTo(BEN.signer
 type Person = typeof ANN
 let cookie: Person | null = ANN
 let sent = 0
+const late = () => new DOMException('The operation timed out.', 'TimeoutError')
 let answering: Gate | null = null
 let pressing: Gate | null = null
 let works = true
+let lost: (() => Error) | null = null
+let held: Row[] | null = []
+const asked: string[] = []
 const approved: string[] = []
 let sealing: Gate | null = null
 const encrypt = crypto.subtle.encrypt.bind(crypto.subtle)
@@ -177,10 +181,17 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
     return Response.json({})
   }
   if (path.includes('/react')) {
+    asked.push(`${init.method} ${path.split('/sealed/')[1]} ${init.body}`)
     await pressing?.pass()
+    if (lost) throw lost()
     return works ? Response.json({ reactions: [{ emoji: '👍', names: ['ann'], count: 1, mine: true }] }) : Response.json({ error: 'broke' }, { status: 400 })
   }
-  if (path.endsWith('/sealed')) return Response.json({ lines: [], next: null })
+  if (path.endsWith('/sealed')) {
+    const around = new URL(String(input), 'http://local').searchParams.get('around')
+    if (around) asked.push(`look ${around}`)
+    if (around && !held) throw late()
+    return Response.json({ lines: around ? held : [], next: null })
+  }
   if (path.endsWith('/messages')) return Response.json({ general: [] })
   if (path === '/api/dms') return Response.json([{ id: BEN.id, name: 'ben', avatar: null, verified: true, bio: '', presence: 'online', unread: 0 }])
   if (path === '/api/dm/ben')
@@ -198,6 +209,8 @@ const { confirmSetup, shieldBusyAtom, shieldErrorAtom, shieldSigner, unlockShiel
 const { groupKeysAtom } = await import('../src/infra/atoms/shield-group-atoms.ts')
 const { approve, send } = await import('../src/infra/shield/group-crypto.ts')
 const { sendSealed } = await import('../src/infra/shield/dm-crypto.ts')
+const { refusalWords } = await import('../src/infra/unsaved.ts')
+const { waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const until = async (what: () => boolean, why: string) => {
@@ -345,6 +358,37 @@ for (const [who, to, own] of near)
       store.set(chat.linesAtom, [])
       chat.clearNotice()
     })
+
+const thumbs = (...who: string[]) => (who.length ? [{ emoji: '👍', count: who.length, who }] : [])
+const heldLine = (...who: string[]) => [{ id: 's1', from: 'ben', from_id: BEN.id, verified: true, groups: [], avatar: null, at: 1, channel: 'general', sealed: {}, reactions: thumbs(...who) }]
+const drops: [string, () => Error, string][] = [['no answer', late, 'no answer'], ['a cut line', () => new TypeError('Failed to fetch'), 'could not reach the server']]
+for (const [how, loss, why] of drops)
+  for (const on of [true, false])
+    for (const [truth, lines] of [['done', on ? heldLine('ben', 'ann') : heldLine('ben')], ['not done', on ? heldLine('ben') : heldLine('ben', 'ann')], ['gone with its message', []], ['not to be read', null]] as const)
+      test(`a reaction in an encrypted group ${on ? 'put on' : 'taken off'}, ${how}, ${truth}: asked once, looked at once, told only when it is not done`, async () => {
+        const chat = serverChat('club')
+        store.set(waitingAtom, [])
+        asked.length = 0
+        const was = on ? thumbs('ben') : thumbs('ben', 'ann')
+        store.set(chat.linesAtom, [{ ...LINE, reactions: was }] as never)
+        held = lines && [...lines]
+        lost = loss
+        const gate = (pressing = new Gate())
+        for (let twice = 0; twice < 2; twice++) chat.react(store.get(chat.linesAtom)[0]!, '👍')
+        await until(() => gate.reached, 'never sent')
+        gate.open()
+        await settle()
+        pressing = lost = null
+        held = []
+        const isDone = truth === 'done'
+        const quiet = isDone || truth === 'gone with its message'
+        assert.deepEqual(asked, [`PUT s1/react ${JSON.stringify({ emoji: '👍', on, as: 'ann' })}`, 'look s1'])
+        const told = store.get(waitingAtom).flatMap((one) => ('unsaved' in one ? [refusalWords(one.unsaved, true)] : []))
+        assert.deepEqual(told.map(({ text, lead }) => [text, lead]), quiet ? [] : [[`not ${on ? 'added' : 'removed'}: ${why}`, `reaction not ${on ? 'added' : 'removed'}`]])
+        if (truth !== 'gone with its message') assert.deepEqual(store.get(chat.linesAtom)[0]?.reactions, isDone ? lines![0]!.reactions : was)
+        store.set(chat.linesAtom, [])
+        store.set(waitingAtom, [])
+      })
 
 const start = async () => {
   hasKeys = false
