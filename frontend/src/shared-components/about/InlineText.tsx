@@ -7,7 +7,7 @@ import { countPoints } from '@/infra/whole-signs';
 import { cn } from '@/utils/cn';
 
 import { copies, takeFrom, undoSkips, useDragSource } from './drag-source.ts';
-import { COUNTED, FullLine, useFull } from './FullLine';
+import { COUNTED, FullLine, PLATE, useFull } from './FullLine';
 import { EMPTY_HINT } from './RichText';
 import { keepInText, spotIn, spotUnder } from './text-room';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
@@ -62,6 +62,7 @@ export function InlineText({
   editable,
   next,
   lines = false,
+  painted = false,
   onChange,
   className
 }: {
@@ -73,6 +74,7 @@ export function InlineText({
   editable: boolean;
   next?: string;
   lines?: boolean;
+  painted?: boolean;
   onChange: (v: string) => void;
   className?: string;
 }) {
@@ -198,6 +200,7 @@ export function InlineText({
   }, [full.what, teller]);
   const count = [...value].length;
   const near = editable && (count >= max * 0.8 || Boolean(full.what));
+  const plate = painted && near;
   return (
     <span className={cn('relative block min-w-0', near && 'pb-3.5')}>
       <span
@@ -314,12 +317,14 @@ export function InlineText({
       />
       {editable && (
         <span className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-end gap-1.5 leading-none">
-          <FullLine id={`${id}-full`} full={full} lines={1} className="leading-none" />
-          {near && (
-            <span aria-hidden className={cn(COUNTED, 'shrink-0 leading-none text-textTertiary')}>
-              {count}/{max}
-            </span>
-          )}
+          <span data-plate={plate ? '' : undefined} className={plate ? PLATE : 'contents'}>
+            <FullLine id={`${id}-full`} full={full} lines={1} hug={plate} className="leading-none" />
+            {near && (
+              <span aria-hidden className={cn(COUNTED, 'shrink-0 leading-none', plate ? '!text-textTertiary' : 'text-textTertiary')}>
+                {count}/{max}
+              </span>
+            )}
+          </span>
         </span>
       )}
     </span>
