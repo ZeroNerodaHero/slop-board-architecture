@@ -20,7 +20,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
   const now = Math.floor(Date.now() / 1000);
   const text = (name, uid, home = false) => ({ name, uid, home, can_delete: !home, can_edit: !home || !maker, about: '', cooldown: 0, hidden: false });
   const voice = (name, uid) => ({ ...text(name, uid), kind: 'voice', user_limit: 0 });
-  const channels = [text('general', 'u1', true), text('music', 'u2'), text(LONG, 'u3'), text(WIDE, 'u4'), text(WIDE.slice(4), 'u5'), ...(full ? Array.from({ length: 17 }, (_, i) => text(`bed-${i}`, `b${i}`)) : []), ...Array.from({ length: full ? 4 : 1 }, (_, i) => voice(`talk-${i}`, `v${i}`))];
+  const channels = [text('general', 'u1', true), text('music', 'u2'), text(LONG, 'u3'), text(WIDE, 'u4'), ...(full ? Array.from({ length: 17 }, (_, i) => text(`bed-${i}`, `b${i}`)) : []), ...Array.from({ length: full ? 4 : 1 }, (_, i) => voice(`talk-${i}`, `v${i}`))];
   const role = (id, name, color, perms, position) => ({ id, name, color, perms, channels: [], cooldown: 0, position });
   const changed = locked ? now : YEARS_AGO;
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 2, mine: true, made_by: 'pal1', created_at: 1, score: 1, muted: [], public: true, renamed_at: changed, badge_changed_at: changed, channels };
@@ -102,22 +102,49 @@ const CHANNEL = (name) => ['#manage-tab-channels', `#channel-open-${name}`];
 const CASES = [];
 const add = (name, size, run) => CASES.push([name, size, run]);
 
-const clear = (page, label) =>
+const drawn = (page, label) =>
   page.evaluate((id) => {
-    const why = document.getElementById(id).getBoundingClientRect();
-    return [...document.querySelectorAll('#group-manage button, #group-manage input')]
-      .filter((one) => one.checkVisibility())
-      .filter((one) => {
-        const { left, right, top, bottom } = one.getBoundingClientRect();
-        return Math.min(right, why.right) - Math.max(left, why.left) > 1 && Math.min(bottom, why.bottom) - Math.max(top, why.top) > 1;
-      })
-      .map((one) => one.id || one.textContent);
-  }, label);
+    const why = document.getElementById(id);
+    const at = why.getBoundingClientRect();
+    const meets = ({ left, right, top, bottom }) => Math.min(right, at.right) - Math.max(left, at.left) > 0.5 && Math.min(bottom, at.bottom) - Math.max(top, at.top) > 0.5;
+    const seen = (one) => one.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    const range = document.createRange();
+    const rows = (node) => {
+      range.selectNodeContents(node);
+      return [...range.getClientRects()];
+    };
+    const over = [];
+    const walk = document.createTreeWalker(document.getElementById('group-manage'), NodeFilter.SHOW_TEXT);
+    for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+      const one = text.parentElement;
+      if (!why.contains(one) && !one.closest('.sr-only') && text.data.trim() && seen(one) && rows(text).some(meets)) over.push(text.data.trim());
+    }
+    for (const one of document.querySelectorAll('#group-manage button, #group-manage svg, #group-manage img')) if (seen(one) && meets(one.getBoundingClientRect())) over.push(one.id || one.tagName);
+    for (const field of document.querySelectorAll('#group-manage input')) {
+      const box = field.getBoundingClientRect();
+      const { borderRightWidth, paddingRight } = getComputedStyle(field);
+      if (seen(field) && meets(box) && at.left < box.right - parseFloat(borderRightWidth) - parseFloat(paddingRight)) over.push('the letters of a field');
+    }
+    const style = getComputedStyle(why);
+    const room = at.width - ['borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight'].reduce((sum, side) => sum + parseFloat(style[side]), 0);
+    range.selectNodeContents(why);
+    const letters = range.getBoundingClientRect().width;
+    return { over, lines: new Set(rows(why).map((one) => Math.round(one.top))).size, cut: letters > room + 0.02 };
+  }, label.slice(1));
+const within = (page, label, home) =>
+  page.evaluate(
+    ([label, home]) => {
+      const [at, box] = [label, home].map((one) => document.querySelector(one).getBoundingClientRect());
+      return at.left >= box.left && at.right <= box.right && at.top >= box.top && at.bottom <= box.bottom;
+    },
+    [label, home]
+  );
 const TOUCHED = [['a phone', {}], ['320 wide', { width: 320, height: 700 }], ['text 125', { text: 125 }], ['320 wide, text 125', { width: 320, height: 700, text: 125 }], ['a touch tablet', { width: 1024, height: 768 }]];
-const stands = async (it, label, reason, crowded) => {
+const stands = async (it, label, reason) => {
   const seen = () => it.page.locator(label).evaluateAll((all) => all.filter((one) => one.checkVisibility()).map((one) => one.innerText));
   await it.until(seen, [reason], 'the words, without a touch');
-  same([await it.whole(label), crowded ? [] : await clear(it.page, label.slice(1))], [true, []], 'the words are whole and cover nothing to press');
+  same(await it.whole(label), true, 'the words are whole');
+  same(await drawn(it.page, label), { over: [], lines: 1, cut: false }, 'the words lie over nothing, on one line');
   same(await it.page.locator(label).evaluate((one) => one.closest('[aria-hidden=true]') !== null), true, 'the label is not read a second time');
   const onTop = await it.page.locator(label).evaluate((one) => {
     one.style.pointerEvents = 'auto';
@@ -128,37 +155,87 @@ const stands = async (it, label, reason, crowded) => {
   });
   same(onTop, true, 'nothing is drawn over the words');
   const before = await it.places();
-  await it.page.addStyleTag({ content: `:has(> ${label}) { display: none !important; }` });
+  const style = await it.page.addStyleTag({ content: `:has(> ${label}) { display: none !important; }` });
   same(await seen(), [], 'the words are taken out');
   same((await it.places()) === before, true, 'everything stands where it stands without the words');
+  await style.evaluate((one) => one.remove());
 };
 const hidden = async (it, label) => same(await it.page.locator(label).evaluateAll((all) => all.filter((one) => one.checkVisibility()).length), 0, 'labels on a computer');
-const NAMES = { nothing: ['', 'bad name: use letters, digits, _ and -'], 'a reserved word': ['around', 'reserved name: #around is a reserved word'], 'a wide name that is taken': [WIDE, `name taken: there is a #${WIDE} already`], 'a shorter wide name that is taken': [WIDE.slice(4), `name taken: there is a #${WIDE.slice(4)} already`], 'a long name that is taken': [LONG, `name taken: there is a #${LONG} already`] };
-for (const [name, [typed, reason]] of Object.entries(NAMES)) {
+const NAMES = {
+  nothing: ['', 'bad name: use letters, digits, _ and -', 'needs a name'],
+  'a reserved word': ['around', 'reserved name: #around is a reserved word', 'reserved word'],
+  'a wide name that is taken': [WIDE, `name taken: there is a #${WIDE} already`, 'name taken'],
+  'a long name that is taken': [LONG, `name taken: there is a #${LONG} already`, 'name taken']
+};
+for (const [name, [typed, reason, short]] of Object.entries(NAMES)) {
   const enter = async (it) => {
     for (const step of CHANNEL('music')) await it.press(step);
+    const width = () => it.page.locator('#channel-name').evaluate((one) => [one.getBoundingClientRect().x, one.getBoundingClientRect().width]);
+    const rest = await width();
     await it.page.locator('#channel-name').fill(typed);
+    same(await width(), rest, 'the field keeps its place and its width');
+  };
+  const label = '#channel-name-why';
+  const field = '#channel-name';
+  const heard = (it) => it.page.evaluate(() => document.getElementById(document.getElementById('channel-name').getAttribute('aria-describedby')).textContent);
+  const told = async (it, maker) => {
+    await stands(it, label, short);
+    same(await within(it.page, label, maker ? field : '#channel-form'), true, `the words stay inside the ${maker ? 'field' : 'form'}`);
+    same(await heard(it), reason, 'what a screen reader hears');
+  };
+  const goes = async (it) => {
+    await it.page.locator(field).fill('music');
+    await it.until(() => it.page.locator(label).count(), 0, 'the label of a good name');
+    same(it.at.sent, [], 'what was sent');
+  };
+  const presses = async (it, maker) => {
+    const spot = await it.page.locator(maker ? label : field).boundingBox();
+    await it.page.locator(field).evaluate((one) => one.blur());
+    await wait(NEXT_TAP_MS);
+    await it.page.touchscreen.tap(spot.x + spot.width / 2, spot.y + spot.height / 2);
+    await it.until(() => it.page.evaluate(() => document.activeElement.id), 'channel-name', 'a press on the field');
+    if (maker) return;
+    await it.press('#channel-role-r1');
+    same(await it.page.locator('#channel-role-r1').getAttribute('aria-pressed'), 'true', 'a press on the button under the words');
+    same(await it.page.locator(label).count(), 1, 'the words after the presses');
   };
   for (const [size, how] of TOUCHED)
-    add(`a channel called ${name}: ${size}, the words stand while the mark is there`, how, async (it) => {
-      await enter(it);
-      await stands(it, '#channel-name-why', reason, name.endsWith('taken') && size === '320 wide, text 125');
-      await it.page.locator('#channel-name').fill('music');
-      same([await it.page.locator('#channel-name-why').count(), it.at.sent], [0, []], 'the label of a good name and what was sent');
-    });
-  add(`a channel called ${name}: a phone, a person who may only change their own channel`, { maker: true }, async (it) => {
-    await enter(it);
-    await stands(it, '#channel-name-why', reason);
-  });
+    for (const maker of [false, true])
+      add(`a channel called ${name}: ${size}, ${maker ? 'only their own channel' : 'the channels power'}, short words over nothing while the mark is there`, { ...how, maker }, async (it) => {
+        await enter(it);
+        await told(it, maker);
+        await presses(it, maker);
+        await goes(it);
+        if (!maker) return same(await it.page.locator('#channel-seers-label').evaluate((one) => getComputedStyle(one).visibility), 'visible', 'the caption is back');
+        await it.page.locator(field).fill(typed);
+        await it.press('#channel-cancel');
+        await it.page.locator('#channel-form').waitFor({ state: 'detached' });
+      });
+  const hovers = async (it) => {
+    await it.page.locator(`${field} ~ span svg`).last().hover();
+    await it.until(it.words, [reason], 'the tooltip');
+    same(await heard(it), reason, 'what a screen reader hears');
+  };
   add(`a channel called ${name}: a computer has the tooltip alone`, { touch: false }, async (it) => {
     await enter(it);
     await wait(200);
-    await hidden(it, '#channel-name-why');
+    await hidden(it, label);
     same(await it.words(), [], 'the words at rest');
-    await it.page.locator('#channel-name ~ span svg').last().hover();
-    await it.until(it.words, [reason], 'the tooltip');
-    same(await it.page.evaluate(() => document.getElementById(document.getElementById('channel-name').getAttribute('aria-describedby')).textContent), reason, 'what a screen reader hears');
+    await hovers(it);
+    await goes(it);
   });
+  for (const maker of [false, true])
+    add(`a channel called ${name}: a narrow window with a mouse, ${maker ? 'only their own channel' : 'the channels power'}, has both and they stand apart`, { touch: false, width: 600, maker }, async (it) => {
+      await enter(it);
+      await told(it, maker);
+      await hovers(it);
+      const apart = await it.page.evaluate(() => {
+        const [a, b] = [document.getElementById('channel-name-why'), document.querySelector('[role=tooltip]')].map((one) => one.getBoundingClientRect());
+        return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+      });
+      same(apart, true, 'the label and the tooltip stand apart');
+      await goes(it);
+    });
 }
 const FAIL = ['#manage-tab-emotes', '[data-emote=wave_0]', '#emote-view-delete', '#emote-delete-confirm button:has-text("delete")'];
 const PLACED = { 'in the third column': 2, 'in the last column': 4, 'in the last place of all': 49 };

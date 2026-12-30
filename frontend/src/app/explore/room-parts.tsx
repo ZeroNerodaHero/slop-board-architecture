@@ -98,6 +98,13 @@ export function channelNameFault(clean: string, channels: Channel[]): string {
   return '';
 }
 
+export function shortNameFault(fault: string): string {
+  if (/^bad name\b/.test(fault)) return 'needs a name';
+  if (/^(reserved name|that name is reserved)\b/.test(fault)) return 'reserved word';
+  if (/^name taken\b/.test(fault)) return 'name taken';
+  return fault;
+}
+
 export function MoreRow({
   id,
   root,

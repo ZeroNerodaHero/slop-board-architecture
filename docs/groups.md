@@ -270,7 +270,7 @@ In the manage window the answer of a save never writes over what was typed since
 
 
 
-A reason that belongs to a mark stands without a tap, on a phone (`slim`) and where the main pointer is a finger (`hover: none` and `pointer: coarse`): `#channel-name-why`, in the gap under the field, or above it for someone who may only change their own channel. A long or wide name that is taken needs three lines at 320px and text size 125, and then covers the top of the first button; touches go through it.
+A reason that belongs to a mark stands without a tap, on a phone (`slim`) and where the main pointer is a finger (`hover: none` and `pointer: coarse`), in short words on one line, over nothing else: `#channel-name-why` says `reserved word`, `name taken` or `needs a name` (`shortNameFault`; words it does not know are cut with dots). It stands right of `who sees it`, and where the row is too narrow for both the caption is hidden for that time and keeps its box. For someone who may only change their own channel it stands inside the field before the round sign, and the typed name gets less room (`WHY_ROOM`). The tooltip and a screen reader keep the full sentence.
 
 An emote change that failed says why in `#emote-add-why`, over the empty places under the red plus, without a tap, on a phone (`slim`) and where the main pointer is a finger (`hover: none` and `pointer: coarse`). A failed upload says why at its cross for three seconds, then the same words stand there while the cross does.
 
