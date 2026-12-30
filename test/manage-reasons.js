@@ -18,7 +18,7 @@ const WIDE = 'mmmmwwwwmmmmwwww';
 const GAINS_BAN = 'somebody gives the open role the ban power';
 const HELPER = { ...NONE, channels: true, roles: true, emotes: true };
 
-function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [] } = {}) {
+function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [], shut = [] } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const text = (name, uid, home = false) => ({ name, uid, home, can_delete: !home, can_edit: !home || !maker, about: '', cooldown: 0, hidden: false });
   const voice = (name, uid) => ({ ...text(name, uid), kind: 'voice', user_limit: 0 });
@@ -27,7 +27,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
   const changed = locked ? now : YEARS_AGO;
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 2, mine: true, made_by: 'pal1', created_at: 1, score: 1, muted: [], public: true, renamed_at: changed, badge_changed_at: changed, channels };
   const member = (name, isOwner) => ({ name, owner: isOwner, avatar: null, joined: 1700000000000, roles: [], timeout: null });
-  const room = { ...group, owner, owner_role: 'owner', perms: owner ? ALL : maker ? NONE : HELPER, roles: [role('r1', 'readers', '#f2cc60', NONE, 1), role('r2', 'keepers', '#58a6ff', { ...NONE, ban: true }, 2), ...long.map((name, i) => role(`r${i + 3}`, name, '#3fb950', NONE, i + 3))], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', owner), member('pal1', !owner)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+  const room = { ...group, owner, owner_role: 'owner', perms: owner ? ALL : maker ? NONE : HELPER, roles: [role('r1', 'readers', '#f2cc60', NONE, 1), role('r2', 'keepers', '#58a6ff', { ...NONE, ban: true }, 2), ...long.map((name, i) => role(`r${i + 3}`, name, '#3fb950', NONE, i + 3)), ...shut.map((name, i) => role(`s${i}`, name, '#58a6ff', { ...NONE, ban: true }, i + 30))], favorite: false, tab_title: null, pins: {}, voice: {}, roster: [member('ann', owner), member('pal1', !owner)], roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
   const answers = {
     '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
     '/api/config/turnstile': { enabled: false, siteKey: null },
@@ -137,7 +137,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
   const go = async (steps) => {
     for (const step of steps) await (step === GAINS_BAN ? gainsBan() : press(step));
   };
-  return { at, context, page, press, pressOff, words, until, places, whole, go, gains, tabsTo };
+  return { at, context, page, touch, press, pressOff, words, until, places, whole, go, gains, tabsTo };
 }
 
 const STRONGER = ['#manage-tab-roles', '#role-row-r1', GAINS_BAN];
@@ -286,6 +286,76 @@ for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
     await wait(300);
     same([await it.words(), it.at.sent], [[], []], 'the words and what was sent');
   });
+const SHUT = "it carries a power you don't hold";
+const LETTERS = 'mw'.repeat(16);
+const inRow = async (it, id) => {
+  await it.until(it.words, [SHUT], 'the words');
+  const out = await it.page.evaluate((id) => {
+    const box = (one) => one.getBoundingClientRect();
+    const row = document.getElementById(id);
+    const name = box(row.querySelector('.truncate'));
+    const [at, own] = [box(document.querySelector('[role=tooltip]')), box(row.closest('li'))];
+    const meets = (one) => Math.min(one.right, at.right) - Math.max(one.left, at.left) > 0.5 && Math.min(one.bottom, at.bottom) - Math.max(one.top, at.top) > 0.5;
+    const wrong = [];
+    if (at.top < own.top - 0.5 || at.bottom > own.bottom + 0.5) wrong.push(`${at.top} to ${at.bottom} leaves the row ${own.top} to ${own.bottom}`);
+    if (at.left < own.left || at.right > own.right || at.left < 0 || at.right > innerWidth) wrong.push(`${at.left} to ${at.right} leaves the row or the window`);
+    for (const other of document.querySelectorAll('#group-roles > li')) if (other !== row.closest('li') && meets(box(other))) wrong.push(`over ${other.dataset.role}`);
+    if (own.right - name.right >= at.width + 16 && meets(name)) wrong.push('over the name with room beside it');
+    return wrong;
+  }, id);
+  same(out, [], `the words of ${id} stand in its row`);
+  same(await it.whole('[role=tooltip]'), true, 'the words are whole');
+};
+for (const width of [320, 390, 740])
+  for (const text of [100, 125])
+    add(`the reason of a role you cannot open stands in the tapped row: ${width} wide, text ${text}, a short name, then a long one, then a role that opens`, { width, height: 700, text, shut: [LETTERS] }, async (it) => {
+      await it.go(['#manage-tab-roles']);
+      await wait(400);
+      const before = await it.places();
+      for (const id of ['role-row-r2', 'role-row-s0', 'role-row-r2']) {
+        await it.pressOff(`#${id}`);
+        await inRow(it, id);
+        same((await it.places()) === before, true, 'everything stands where it stood');
+      }
+      await it.press('#role-row-r1');
+      await it.page.locator('#role-form').waitFor();
+      same([await it.words(), it.at.sent], [[], []], 'the words and what was sent after a role that opens');
+    });
+const LIST = Array.from({ length: 16 }, (_, i) => `keepers ${i}`);
+for (const [size, how] of [['a phone', { height: 500 }], ['320 wide, text 125', { width: 320, height: 500, text: 125 }]])
+  add(`the reason of a role you cannot open in a long list: ${size}, the first, the last and one half under the head keep it in their row`, { ...how, shut: LIST }, async (it) => {
+    await it.go(['#manage-tab-roles']);
+    for (const id of ['role-row-r2', 'role-row-s15']) {
+      await it.pressOff(`#${id}`);
+      await inRow(it, id);
+      await it.until(it.words, [], 'the words go', 5000);
+      await it.page.mouse.move(2, 2);
+    }
+    const spot = await it.page.evaluate(() => {
+      const row = document.getElementById('role-row-s4');
+      const pane = row.closest('[role=tabpanel]');
+      const { top, height } = row.getBoundingClientRect();
+      pane.scrollTop += top + height / 2 - pane.getBoundingClientRect().top;
+      const now = row.getBoundingClientRect();
+      return { x: now.x + now.width / 2, y: now.bottom - 6, hidden: pane.getBoundingClientRect().top - now.top };
+    });
+    same(spot.hidden > 8, true, `px of the row under the head, ${spot.hidden}`);
+    await wait(600);
+    const before = await it.places();
+    await it.page.touchscreen.tap(spot.x, spot.y);
+    await inRow(it, 'role-row-s4');
+    same((await it.places()) === before, true, 'nothing scrolls and nothing moves');
+  });
+add('the tooltip of a role you cannot open: a computer, it stands over the row as others do', { touch: false }, async (it) => {
+  await it.go(['#manage-tab-roles']);
+  await it.page.locator('#role-row-r2').hover({ position: { x: 200, y: 10 } });
+  await it.until(it.words, [SHUT], 'the tooltip');
+  const [gap, middle] = await it.page.evaluate(() => {
+    const [at, row] = ['[role=tooltip]', '#role-row-r2'].map((one) => document.querySelector(one).getBoundingClientRect());
+    return [Math.round(row.top - at.bottom), Math.abs(at.left + at.right - row.left - row.right) < 2];
+  });
+  same([gap, middle], [8, true], 'px over the row, and in its middle');
+});
 add('a role you cannot open: a computer, the keyboard reaches the row, gets the tooltip, and enter and space open nothing', { touch: false }, async (it) => {
   await it.go(['#manage-tab-roles']);
   await it.tabsTo('role-row-r2');
@@ -319,6 +389,49 @@ for (const [size, how] of [['a phone', {}], ['320 wide, text 125', { width: 320,
     });
     same([out, it.at.sent], [[`delete role ${'mw'.repeat(16)}?`, [], true], []], 'the question, what is cut and what was sent');
   });
+const PLACES = [320, 390].flatMap((width) => [100, 125].map((text) => [`${width} wide, text ${text}`, { width, height: width === 320 ? 700 : 844, text }]));
+for (const [size, how] of [...PLACES, ['a computer', { touch: false }]]) {
+  const enter = async (it) => {
+    await it.go(['#manage-tab-roles', '#role-row-r1']);
+    await it.page.locator('#role-delete').waitFor();
+    await wait(NEXT_TAP_MS);
+    return it.page.locator('#role-delete').boundingBox();
+  };
+  const kept = async (it) => {
+    await wait(600);
+    same([it.at.sent, await it.page.locator('#role-form').count()], [[], 1], 'what was sent, and the role stays open');
+  };
+  add(`a hurried press on delete of a role never says yes: ${size}, yes stands elsewhere`, how, async (it) => {
+    const off = await enter(it);
+    await it.press('#role-delete');
+    await it.page.locator('#role-delete-confirm[open]').waitFor();
+    await wait(400);
+    const yes = await it.page.locator('#role-delete-confirm-yes').boundingBox();
+    const apart = Math.max(yes.y - off.y - off.height, off.y - yes.y - yes.height, yes.x - off.x - off.width, off.x - yes.x - yes.width);
+    same(apart > 0, true, `yes at ${JSON.stringify(yes)}, delete at ${JSON.stringify(off)}, apart`);
+  });
+  for (const gap of [150, 400])
+    add(`a hurried press on delete of a role never says yes: ${size}, two presses in its place ${gap} ms apart`, how, async (it) => {
+      const { x, y, width, height } = await enter(it);
+      const spot = [x + width / 2, y + height / 2];
+      const hit = () => (it.touch ? it.page.touchscreen.tap(...spot) : it.page.mouse.click(...spot));
+      const began = Date.now();
+      await hit();
+      await wait(began + gap - Date.now());
+      await hit();
+      await kept(it);
+    });
+  add(`a hurried press on delete of a role never says yes: ${size}, enter held down on it`, how, async (it) => {
+    await enter(it);
+    await it.page.locator('#role-delete').focus();
+    for (let i = 0; i < 15; i += 1) {
+      await it.page.keyboard.down('Enter');
+      await wait(40);
+    }
+    await it.page.keyboard.up('Enter');
+    await kept(it);
+  });
+}
 add('a role you may delete: a phone, no words at a tap, yes sends it once, and none while it is on its way', {}, async (it) => {
   for (const step of ['#manage-tab-roles', '#role-row-r1']) await it.press(step);
   const button = it.page.locator('#role-delete');

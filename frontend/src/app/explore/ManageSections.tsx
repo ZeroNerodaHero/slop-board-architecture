@@ -148,7 +148,7 @@ const FROM_LEFT: TooltipAt[] = ['top', 'bottom'];
 
 function PowerIcons({ perms, color }: { perms: RolePerms; color?: string }) {
   return (
-    <span className="flex shrink-0 items-center gap-1.5">
+    <span data-tip-over className="flex shrink-0 items-center gap-1.5">
       {POWERS.map((power) => {
         const on = perms[power.key];
         return (
@@ -2755,7 +2755,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
             title={`delete role ${openRole.name}?`}
             heroIcon={RiDeleteBinLine}
             heroDanger
-            message="everyone loses this role."
+            message="everyone who has it loses it."
             yes="yes, delete"
             onYes={() => {
               setSure(null);
@@ -2798,7 +2798,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
             const within = reaches(room, role.perms);
             return (
               <li key={role.id} data-role={role.name} data-reach={within || undefined} className="rounded-card border border-primaryStroke">
-                <TapReason id={`role-row-${role.id}-why`} why={within ? null : STRONGER}>
+                <TapReason id={`role-row-${role.id}-why`} why={within ? null : STRONGER} tapAt="inside" tapClassName="text-balance">
                   <button
                     id={`role-row-${role.id}`}
                     type="button"
@@ -2814,7 +2814,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
                   >
                     <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
                       <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-                      <span className="truncate">{role.name}</span>
+                      <span data-tip-name className="truncate">{role.name}</span>
                     </span>
                     <PowerIcons perms={role.perms} />
                     {within && (
