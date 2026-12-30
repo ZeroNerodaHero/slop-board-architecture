@@ -36,6 +36,7 @@ pub(crate) const RENAME_DAYS: i32 = 180;
 pub(crate) const GROUPS_PER_MEMBER: i64 = 100;
 const MEMBERSHIP_LOCK: i32 = 839_202;
 const SLUG_LOCK: i64 = 839_203;
+const CHANNEL_SAVE_LOCK: i32 = 839_204;
 pub(crate) const DEFAULT_GROUPS_PER_OWNER: i64 = 2;
 const TEXT_CHANNELS_PER_SERVER: i64 = 20;
 const VOICE_CHANNELS_PER_SERVER: i64 = 4;
@@ -1151,6 +1152,15 @@ pub(crate) async fn may_see(db: &PgPool, server: &str, channel: &str, user: Opti
     sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).fetch_one(db).await
 }
 
+pub(crate) async fn seat_sees(db: &PgPool, server: &str, (channel, uid): (&str, Option<Uuid>), user: Uuid, admin: bool) -> Result<Option<bool>, sqlx::Error> {
+    let sql = format!("SELECT {} FROM channels c WHERE c.server = $1 AND CASE WHEN $5::uuid IS NULL THEN c.name = $4 ELSE c.uid = $5 END", sees_sql("$2", "$3"));
+    sqlx::query_scalar(&sql).bind(server).bind(user).bind(admin).bind(channel).bind(uid).fetch_optional(db).await
+}
+
+pub(crate) async fn name_of(db: &PgPool, server: &str, uid: Uuid) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND uid = $2").bind(server).bind(uid).fetch_optional(db).await
+}
+
 pub(crate) async fn visible_text_channels(db: &PgPool, server: &str, user: Option<Uuid>, admin: bool) -> Result<Vec<String>, sqlx::Error> {
     let sql = format!(
         "SELECT c.name FROM channels c WHERE c.server = $1 AND c.kind = 'text' AND {} AND {} ORDER BY c.position, c.created_at, c.name",
@@ -1577,8 +1587,10 @@ struct ChannelOrder {
     order: Vec<String>,
 }
 
-async fn hold_channels(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, server: &str, names: &[&str]) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND name = ANY($2) ORDER BY uid FOR NO KEY UPDATE").bind(server).bind(names).execute(&mut **tx).await?;
+async fn take_turn(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, server: &str, uid: Uuid, name: Option<&str>) -> Result<(), sqlx::Error> {
+    crate::db_pool::allow_big_change(tx).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))").bind(CHANNEL_SAVE_LOCK).bind(uid).execute(&mut **tx).await?;
+    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND (uid = $2 OR name = $3) ORDER BY uid FOR NO KEY UPDATE").bind(server).bind(uid).bind(name).execute(&mut **tx).await?;
     Ok(())
 }
 
@@ -1655,23 +1667,25 @@ async fn edit_channel(State(s): State<AppState>, Path((group, channel)): Path<(S
     let Json(body) = body?;
     even_if_hung_up(async move {
         let uid = meant(body.uid.as_deref());
-        let channel = channel_named(&s, who.id, &group, uid).await?.unwrap_or(channel);
+        let channel = named_now(&s, who.id, &group, uid).await?.unwrap_or(channel);
         by_uid(&s, who.id, &group, channel, uid, |channel| change_channel(&s, &group, channel, &who, &body)).await
     })
     .await
 }
 
-async fn channel_named(s: &AppState, who: Uuid, server: &str, uid: Option<Uuid>) -> Result<Option<String>, ApiError> {
+async fn named_now(s: &AppState, who: Uuid, server: &str, uid: Option<Uuid>) -> Result<Option<String>, ApiError> {
     let Some(uid) = uid else { return Ok(None) };
     let server = crate::group_mod::server(&s.db, &group_name(server)?).await?;
     let admin = s.admins.iter().any(|a| a.id == who);
-    if name_seen(&s.db, who, admin, &server, uid).await?.is_none() {
-        return Ok(None);
-    }
-    if let Err(e) = rename_over(&s.db, &server, uid).await {
-        log::warn!("{server}: a rename still runs: {e}");
-    }
     Ok(name_seen(&s.db, who, admin, &server, uid).await?)
+}
+
+async fn channel_named(s: &AppState, who: Uuid, server: &str, uid: Option<Uuid>) -> Result<Option<String>, ApiError> {
+    let (Some(seen), Some(uid)) = (named_now(s, who, server, uid).await?, uid) else { return Ok(None) };
+    if let Err(e) = rename_over(&s.db, uid).await {
+        log::warn!("#{seen}: a rename still runs: {e}");
+    }
+    named_now(s, who, server, Some(uid)).await
 }
 
 async fn name_seen(db: &PgPool, who: Uuid, admin: bool, server: &str, uid: Uuid) -> Result<Option<String>, sqlx::Error> {
@@ -1683,8 +1697,8 @@ async fn name_seen(db: &PgPool, who: Uuid, admin: bool, server: &str, uid: Uuid)
     sqlx::query_scalar(&sql).bind(server).bind(who).bind(admin).bind(uid).fetch_optional(db).await
 }
 
-async fn rename_over(db: &PgPool, server: &str, uid: Uuid) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND uid = $2 FOR SHARE").bind(server).bind(uid).execute(db).await?;
+async fn rename_over(db: &PgPool, uid: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT 1 FROM channels WHERE uid = $1 FOR SHARE").bind(uid).execute(db).await?;
     Ok(())
 }
 
@@ -1703,61 +1717,69 @@ pub(crate) async fn by_uid<F: std::future::Future<Output = ApiResult>>(s: &AppSt
     work(channel).await
 }
 
+async fn channel_row<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, channel: &str, uid: Option<Uuid>) -> Result<Option<ChannelRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden FROM channels c
+         LEFT JOIN users maker ON maker.id = c.created_by_id
+         WHERE c.server = $1 AND CASE WHEN $3::uuid IS NULL THEN c.name = $2 ELSE c.uid = $3 END",
+    )
+    .bind(server)
+    .bind(channel)
+    .bind(uid)
+    .fetch_optional(db)
+    .await
+}
+
+fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidden): ChannelRow) -> Json<Value> {
+    Json(json!(ChannelView {
+        name,
+        about,
+        home,
+        can_delete: !home,
+        can_edit: true,
+        made_by: made_by.filter(|_| !home),
+        cooldown,
+        kind,
+        user_limit,
+        uid: Some(uid),
+        hidden: Some(hidden),
+    }))
+}
+
 async fn change_channel(s: &AppState, group: &str, channel: String, who: &Account, body: &ChannelEdit) -> ApiResult {
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
     if body.name.is_none() && body.about.is_none() {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "a name or an about"));
     }
-    let name = match &body.name {
-        Some(raw) => channel_names(&server, raw)?.1,
-        None => channel.clone(),
-    };
-    let row: Option<ChannelRow> = sqlx::query_as(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden FROM channels c
-         LEFT JOIN users maker ON maker.id = c.created_by_id
-         WHERE c.server = $1 AND c.name = $2",
-    )
-    .bind(&server)
-    .bind(&channel)
-    .fetch_optional(&s.db)
-    .await?;
-    let Some((_, was_about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden)) = row else {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
-    };
-    if meant(body.uid.as_deref()).is_some_and(|meant| meant != uid) {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel"));
+    let wanted = body.name.as_deref().map(|raw| channel_names(&server, raw)).transpose()?.map(|(_, name)| name);
+    let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
+    let row = channel_row(&s.db, &server, &channel, None).await?.ok_or_else(no_such_channel)?;
+    let (made_by_id, uid) = (row.2, row.8);
+    let meant = meant(body.uid.as_deref());
+    if meant.is_some_and(|meant| meant != uid) {
+        return Err(no_such_channel());
     }
     if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
     let reworded = body.about.as_deref().map(clean_about);
-    let view = |about: String| {
-        json!(ChannelView {
-            name: name.clone(),
-            about,
-            home,
-            can_delete: !home,
-            can_edit: true,
-            made_by: made_by.filter(|_| !home),
-            cooldown,
-            kind: kind.clone(),
-            user_limit,
-            uid: Some(uid),
-            hidden: Some(hidden),
-        })
-    };
-    let renaming = name != channel;
-    if !renaming && reworded.as_ref().is_none_or(|about| *about == was_about) {
-        return Ok(Json(view(was_about)));
+    let stored = |row: &ChannelRow| wanted.as_ref().is_none_or(|name| *name == row.0) && reworded.as_ref().is_none_or(|about| *about == row.1);
+    if meant.is_none() && stored(&row) {
+        return Ok(edited(row));
     }
+    let mut tx = s.db.begin().await?;
+    take_turn(&mut tx, &server, uid, wanted.as_deref()).await?;
+    let row = channel_row(&mut *tx, &server, &channel, Some(uid)).await?.filter(|row| meant.is_some() || row.0 == channel).ok_or_else(no_such_channel)?;
+    if stored(&row) {
+        tx.rollback().await?;
+        return Ok(edited(row));
+    }
+    let (channel, was_about, kind) = (row.0.clone(), row.1.clone(), row.5.clone());
+    let name = wanted.unwrap_or_else(|| channel.clone());
+    let renaming = name != channel;
     let old_room = format!("{server}/{channel}");
     let new_room = format!("{server}/{name}");
-    let mut tx = s.db.begin().await?;
-    if renaming {
-        crate::db_pool::allow_big_change(&mut tx).await?;
-        hold_channels(&mut tx, &server, &[&channel, &name]).await?;
-    }
     let done: Result<Option<String>, sqlx::Error> =
         sqlx::query_scalar(&format!("UPDATE channels SET name = $3, about = COALESCE($4, about){} WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about", if renaming { format!(", {RENAME_KEEPS_KEY}") } else { String::new() }))
             .bind(&server)
@@ -1769,7 +1791,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
             .await;
     let now_about = match done {
         Ok(Some(about)) => about,
-        Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such channel")),
+        Ok(None) => return Err(no_such_channel()),
         Err(e) if crate::unique_violation(&e) => return Err(ApiError::new(StatusCode::CONFLICT, "name taken")),
         Err(e) => return Err(e.into()),
     };
@@ -1781,7 +1803,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     }
     let voice = renaming && kind == CHANNEL_KINDS[1];
     if voice {
-        crate::voice::rename_room(&s, &server, &channel, &name).await?;
+        crate::voice::rename_room(&s, &server, (&channel, uid), &name).await?;
     } else if renaming {
         if let Err(e) = move_stream(&s.redis, &old_room, &new_room).await {
             move_stream_back(&s.redis, &new_room, &old_room).await;
@@ -1790,7 +1812,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     }
     if let Err(e) = tx.commit().await {
         if voice {
-            crate::voice::unrename_room(&s, &server, &channel, &name).await;
+            crate::voice::unrename_room(&s, &server, (&channel, uid), &name).await;
         } else if renaming {
             move_stream_back(&s.redis, &new_room, &old_room).await;
         }
@@ -1799,7 +1821,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     if renaming {
         notify::tell_gone(&s.redis, &gone).await;
         if voice {
-            if let Err(e) = crate::voice::follow_rename(&s, &server, &channel, &name).await {
+            if let Err(e) = crate::voice::follow_rename(&s, &server, (&channel, uid), &name).await {
                 log::warn!("{old_room}: the seats were not moved to {new_room}: {}", e.message());
             }
         }
@@ -1810,7 +1832,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
         log::info!("{}: changed the about of #{name} in {server}", who.name);
         tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about })).await;
     }
-    Ok(Json(view(now_about)))
+    Ok(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9)))
 }
 
 pub(crate) const CHANNEL_CHANGED: &str = "that channel has changed";
@@ -1886,7 +1908,7 @@ pub(crate) async fn delete_channel_and_tell(s: AppState, server: String, channel
     tx.commit().await?;
     notify::tell_gone(&s.redis, &gone).await;
     log::info!("{by}: removed #{channel} from {server}");
-    crate::voice::drop_channel_from_voice(&s, &server, Some(&channel)).await;
+    crate::voice::drop_channel_from_voice(&s, &server, Some((&channel, uid))).await;
     let only = seers_by_role(&s, &server, kept, &roles).await;
     tell_only(&s, &server, "unchannel", json!({ "channel": channel, "uid": uid }), only, &[]).await;
     Ok(())

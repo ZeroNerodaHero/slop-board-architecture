@@ -1329,14 +1329,18 @@ cooldown, the line waits for whichever is longer, and the owners, the channels p
 site admin wait for nobody. The channels power, and a member. → `{ cooldown }`, and a
 `channel_cooldown` fact (`channel`, `cooldown`) to every open room that sees the channel.
 
-`async fn hold_channels`: Holds the named channels' rows to the end of the transaction, in uid order, so two writers of several
-channels never wait for each other. `FOR NO KEY UPDATE`, so a mention does not wait for a new order.
+`async fn take_turn`: The turn of one save of a channel's name or about, to the end of its transaction. First the turn itself, an advisory
+lock on the channel's uid (`CHANNEL_SAVE_LOCK`): it is taken before any row, one per save, and nobody takes it while holding a row, so it
+is in no circle of waits. It is there because the rows are held in uid order: a rename to a name another channel has may wait for that
+one's row and hold nothing of its own yet, and a second save would pass it. Then the rows: the channel, and one that has the wanted name, in uid
+order, so two writers of several channels never wait for each other. `FOR NO KEY UPDATE`, so a line or a mention does not wait. A wait ends
+after 8 seconds (`allow_big_change`).
 
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;
 a channel not named (one added since the page read the list) keeps its place after the
 named ones. The group's row is held first (`hold_keeps`), so two orders sent at once take turns and the
-later one stands. Then the channels' rows, all of them in uid order before the first is written, as `hold_channels` does, so a rename at the
+later one stands. Then the channels' rows, all of them in uid order before the first is written, as `take_turn` does, so a rename at the
 same time waits or is waited for. The names sent are matched to uids before the locks, the channels are read again under them and
 written by uid, so a channel renamed in between still moves, and the answer and the fact carry its new name. → `{ order }`, the whole list as it now stands; the `channel_order` fact carries
 the channels each person sees (`tell_order`). 400 for a name that is not a channel or a name twice, 403 without the power.
@@ -1351,8 +1355,10 @@ keys cascade), the inbox rows for its lines (`notifications.channel`). The lines
 are under the channel's key and stay as they are; the chat's stream in redis is renamed before the commit,
 so the history reads on, and a rename that cannot move it changes nothing. A stream the new name was used for before is
 set aside first (`free_streams`). A rename holds the row of the channel, and of one that has the new name,
-in uid order first (`hold_channels`), as a new order does with every row it writes, so the two take turns. It does not hold the group's
-row. The row is changed by its uid as well as its name, so a different channel
+in uid order first (`take_turn`), as a new order does with every row it writes, so the two take turns. It does not hold the group's
+row. Whether the caller may is asked before that. The channel is read again once it is its turn, by its uid, and only then compared with what was sent, so a
+save that changes nothing any more, or changes back what another one just stored, is right about it. A save without a `uid` that finds nothing to
+change when it comes is answered at once, as ever. The row is changed by its uid as well as its name, so a different channel
 that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
 out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid` the channel's own) when the name
@@ -1618,10 +1624,9 @@ written by one of these seats (`left`).
 `const BEAT`: Sets `beat` to ARGV[2] in field ARGV[1] of hash KEYS[1], only while the field is there: a
 beat never brings back someone who left. → 1 when it did.
 
-`const MOVE_SEATS`: Seats everyone in channel ARGV[1] of hash KEYS[1] in channel ARGV[2] instead (a rename), in
-one go so a beat cannot land between the read and the write and undo it. → their user ids.
-
-`const SET_IF`: Sets KEYS[1] to ARGV[2] only while it still holds ARGV[1].
+`const MOVE_SEAT`: Gives the seat of user ARGV[1] in hash KEYS[1] the channel name ARGV[4], when its `room` is ARGV[2] or it has none and
+its channel is ARGV[3] (a rename), and their `voiceof` KEYS[2] with it when that named the seat, in one go so neither a beat nor another
+rename lands in between. A seat without a `room` gets it.
 
 `const DEL_IF`: Deletes KEYS[1] only while it still holds ARGV[1].
 
@@ -1650,7 +1655,7 @@ passed, 503 `voice is off` without a secret, 403 `bad secret` for a wrong or mis
 
 `async fn may_talk`: A voice channel this account may be in: a member of the server (403), who sees the channel
 (404 `no such channel`, a hidden one and a missing one alike), and it is a voice one (400).
-→ its `user_limit`. Join asks this, and redeem asks again: a grant is half a minute old.
+→ its `user_limit` and its uid, which a seat keeps as `room`. Join asks this, and redeem asks again: a grant is half a minute old.
 
 `fn room_for`: How many fit: the channel's `user_limit`, `DEFAULT_LIMIT` when that is 0.
 
@@ -1693,9 +1698,10 @@ beat is older than a time, or only one of these seats'), their open `voice_sessi
 names this stay, then `voice_left` to the group. Row first, then the fact. → whether there
 was a field to take.
 
-`pub`: The voice channel `from` of `server` is called `to` now (groups.rs, `edit_channel`): whoever
+`pub`: `follow_rename`: The voice channel of `server` is called `to` now (groups.rs, `edit_channel`): whoever
 sits in it keeps their seat under the new name, in `voice:<server>` and in their `voiceof`.
-The voice server knows a seat by user and server only, so it carries on as it was; the room
+Then the name is read from the database, and the seats move again while it is another one (`follow_name`): two renames may come here
+in the other order. The voice server knows a seat by user and server only, so it carries on as it was; the room
 follows the `channel_renamed` fact.
 
 `async fn attached`: `POST /api/voice/attached {user_id, server, channel, seat, id?}`: the voice server's, inside only,
