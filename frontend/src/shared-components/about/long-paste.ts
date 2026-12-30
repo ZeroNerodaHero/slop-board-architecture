@@ -1,14 +1,24 @@
-import { lineAt, lineSpot, looksNew, placeCaret, signAfter, spotIn } from './text-room.ts';
+import { lineAt, lineSpot, looksNew, nodeAt, placeCaret, signAfter, spotIn } from './text-room.ts';
 
 const MOVES_MAX = 500;
 
-function rowsBelow(line: HTMLElement, at: Range): number {
-  return [...line.querySelectorAll('br')].filter((br) => at.comparePoint(br, 0) >= 0).length;
+type Side = { line: HTMLElement; at: Range; first: Node };
+
+function sideOf(root: HTMLElement, spot: Range, start: boolean): Side | null {
+  const at = spot.cloneRange();
+  at.collapse(start);
+  const line = lineAt(root, at.startContainer);
+  return line?.parentElement === root ? { line, at, first: signAfter(line, at.startContainer, at.startOffset)?.[0] ?? at.startContainer } : null;
 }
 
-function byLink(line: HTMLElement, { startContainer, startOffset }: Range): boolean {
-  const next = signAfter(line, startContainer, startOffset)?.[0];
-  return [startContainer, next].some((node) => (node instanceof Element ? node : node?.parentElement)?.closest('a'));
+const rowsBelow = ({ line, at }: Side) => [...line.querySelectorAll('br')].filter((br) => at.comparePoint(br, 0) >= 0).length;
+
+const byLink = ({ at, first }: Side) => [at.startContainer, first].some((node) => (node instanceof Element ? node : node.parentElement)?.closest('a'));
+
+function lookOf(line: Element, node: Node | undefined): string {
+  let look = '';
+  for (let el = node?.parentElement; el && el !== line; el = el.parentElement) look += `${el.tagName} ${el.getAttribute('data-size')} ${el.getAttribute('style')} `;
+  return look;
 }
 
 const write = (rows: string[]) => document.execCommand('insertText', false, rows.join('\n'));
@@ -25,22 +35,28 @@ function quietly(root: HTMLElement, change: () => void) {
 
 export function writeRows(root: HTMLElement, text: string, shot: () => number): number[] {
   const at = spotIn(root);
-  const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
+  const start = at && sideOf(root, at, true);
+  const end = at && sideOf(root, at, false);
+  const picked = at?.collapsed === false;
   const rows = text.split('\n');
   const last = rows.length - 1;
-  const from = rows.findIndex((row, i) => i > 0 && row.trim() !== '') + 1;
-  const to = rows.findLastIndex((row, i) => i < last && row.trim() !== '');
-  const moves = at && line?.parentElement === root && from > 0 && to > from ? (to - from) * rowsBelow(line, at) : 0;
-  if (!at || !line || moves < MOVES_MAX || byLink(line, at) || looksNew(root)) {
+  const full = rows.flatMap((row, i) => (i > 0 && i < last && row.trim() !== '' ? [i] : []));
+  const turns = picked && start && end && lookOf(start.line, start.first) !== lookOf(end.line, end.first);
+  const from = (full[turns ? 1 : 0] ?? last) + 1;
+  const to = full.at(-1) ?? 0;
+  const moves = end && to > from ? (to - from) * rowsBelow(end) : 0;
+  const linked = start && end && (byLink(start) || byLink(end)) && !(picked && full.length === last - 1);
+  if (!at || !start || !end || moves < MOVES_MAX || linked || (!picked && looksNew(root))) {
     write(rows);
     return [];
   }
   quietly(root, () => write([...rows.slice(0, from), ...rows.slice(to, last)]));
   const ends = shot();
   const { startContainer, startOffset } = spotIn(root) ?? at;
-  let above: Element | null = lineAt(root, startContainer);
-  for (let i = to; i < last; i += 1) above = above?.previousElementSibling ?? null;
-  if (!(above instanceof HTMLElement)) {
+  let next = lineAt(root, startContainer) as Element | null;
+  for (let i = to + 1; i < last; i += 1) next = next?.previousElementSibling ?? null;
+  const above = next?.previousElementSibling;
+  if (!next || !(above instanceof HTMLElement) || (picked && lookOf(above, nodeAt(above, 1)[0]) !== lookOf(next, nodeAt(next as HTMLElement, 1)[0]))) {
     quietly(root, () => document.execCommand('undo'));
     write(rows);
     return [];

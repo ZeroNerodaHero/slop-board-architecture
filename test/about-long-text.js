@@ -4,6 +4,9 @@ const LINES = 400;
 const MOST = 50;
 const ROWS = 200;
 const PASTE_MOST = 3000;
+const LONG = 500;
+const FRESH = 100;
+const LONG_MS = 8000;
 const BOX = '#about-block-modal [contenteditable="true"]';
 const BOARD = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 0, posts: 0, images: 0, archived: 0, category: 'main' };
 const HOME = {
@@ -21,8 +24,8 @@ const fill = ({ api }) => {
   api.draft.blocks[0].md = 'a few words\n'.repeat(LINES).trim();
 };
 
-const openBox = async ({ tab, press }) => {
-  await press('[data-block="held1"] > [role=button]');
+const openBox = async ({ tab, press }, id = 'held1') => {
+  await press(`[data-block="${id}"] > [role=button]`);
   const box = tab.locator(BOX);
   await box.waitFor();
   await until(() => box.evaluate((el) => document.activeElement === el), 'the box has the caret');
@@ -64,32 +67,46 @@ const viewIn = (box) =>
   });
 const named = (name, count) => Array.from({ length: count }, (_, i) => `${name} ${i + 100}`);
 
-const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press, edit, reload }) => {
+const pasteInto = (box, rows) =>
+  box.evaluate((el, words) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', words);
+    const start = performance.now();
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    return performance.now() - start;
+  }, rows.join('\n'));
+
+const pickIn = (box, from, to = from) =>
+  box.evaluate((el, ends) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walk.nextNode()) texts.push(walk.currentNode);
+    const spots = ends.map(([word, letters]) => {
+      const text = texts.find((one) => one.data.includes(word));
+      return [text, text.data.indexOf(word) + letters];
+    });
+    getSelection().setBaseAndExtent(...spots[0], ...spots[1]);
+    return getSelection().toString();
+  }, [from, to]);
+
+const pasteBetween = (look, unlook = look, over = '') => async ({ api, context, tab, press, edit, reload }) => {
   const old = named('old row', ROWS);
   const fresh = named('new row', ROWS);
   api.draft.blocks[0].md = look + old.join('\n') + unlook;
   await reload();
   await edit();
   const box = await openBox({ tab, press });
-  const spot = await box.evaluate((el, word) => {
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    while (walk.nextNode() && !walk.currentNode.data.includes(word));
-    getSelection().collapse(walk.currentNode, 4);
-    return walk.currentNode.data.slice(0, 4);
-  }, old[ROWS / 2]);
-  expect(spot === 'old ', `the caret stands behind ${JSON.stringify(spot)}`);
+  const middle = old[ROWS / 2];
+  const pick = () => pickIn(box, [middle, 4], [middle, 4 + over.length]);
+  expect((await pick()) === over, `the pick is not ${JSON.stringify(over)}`);
   await wait(700);
   const layouts = await countLayouts({ context, tab });
   const start = await layouts();
-  await box.evaluate((el, words) => {
-    const data = new DataTransfer();
-    data.setData('text/plain', words);
-    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-  }, fresh.join('\n'));
+  await pasteInto(box, fresh);
   const took = (await layouts()) - start;
   expect(took <= PASTE_MOST, `${ROWS} lines pasted between ${ROWS} took ${took} layouts, more than ${PASTE_MOST}`);
   const [head, tail] = [old.slice(0, ROWS / 2), old.slice(ROWS / 2 + 1)];
-  const want = (typed = '') => [...head, `old ${fresh[0]}`, ...fresh.slice(1, -1), `${fresh.at(-1)}${typed}${old[ROWS / 2].slice(4)}`, ...tail].join('\n');
+  const want = (typed = '') => [...head, `old ${fresh[0]}`, ...fresh.slice(1, -1), `${fresh.at(-1)}${typed}${middle.slice(4 + over.length)}`, ...tail].join('\n');
   const holds = async (words, what) => {
     const now = (await rowsIn(box)).join('\n');
     expect(now === words, `${what}: the box has ${now.split('\n').length} lines, ${JSON.stringify(now.slice(0, 200))}`);
@@ -109,6 +126,8 @@ const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press,
   await wait(100);
   await holds(old.join('\n'), 'one undo');
   await stays(view, 'one undo');
+  const back = await box.evaluate(() => getSelection().toString());
+  expect(back === over, `one undo picks ${JSON.stringify(back)}, not ${JSON.stringify(over)}`);
   await tab.keyboard.press('ControlOrMeta+Shift+z');
   await wait(100);
   await holds(want(), 'one redo');
@@ -118,6 +137,106 @@ const pasteBetween = (look, unlook = look) => async ({ api, context, tab, press,
   await until(() => api.draft.blocks[0].md.includes(`${fresh.at(-1)}!`), 'the pasted lines are saved');
   const saved = api.draft.blocks[0].md.match(/(?:old|new) row \d+/g);
   expect(saved.filter((row) => row.startsWith('new')).join() === fresh.join(), 'the saved lines are not the pasted ones in their order');
+};
+
+const pasteInTime = async ({ api, tab, press, edit, reload }) => {
+  const old = Array.from({ length: LONG }, (_, i) => `row ${i + 100} of mine`);
+  const fresh = named('new', FRESH);
+  api.draft.blocks[0].md = old.join('\n');
+  await reload();
+  await edit();
+  const box = await openBox({ tab, press });
+  const middle = old[LONG / 2];
+  expect((await pickIn(box, [middle, 0], [middle, 3])) === 'row', 'the word is not picked');
+  await wait(700);
+  const took = await pasteInto(box, fresh);
+  const rows = await rowsIn(box);
+  expect(rows.length === LONG + FRESH - 1, `the box has ${rows.length} lines`);
+  expect(took < LONG_MS, `${FRESH} lines over one word between ${LONG} took ${Math.round(took)} ms, more than ${LONG_MS}`);
+};
+
+const PICKS = {
+  'one word': [['plain12 ', 0], ['plain12 ', 7]],
+  'the end of a word': [['plain12 ', 2], ['plain12 ', 7]],
+  'a bold word': [['bold12', 0], ['bold12', 6]],
+  'a large word': [['large12', 0], ['large12', 7]],
+  'a large bold word': [['loud12', 0], ['loud12', 6]],
+  'a plain word and a bold one': [['plain12 ', 0], ['bold12', 6]],
+  'a large word and the one behind it': [['large12', 2], ['loud12', 3]],
+  'parts of three lines': [['bold12', 2], ['large14', 3]],
+  'three whole lines': [['plain12 ', 0], ['slanted14', 9]],
+  'a plain word down to a part of a large bold one': [['plain12 ', 2], ['loud14', 3]],
+  'lines of two blocks': [['plain5 ', 0], ['large12', 7]],
+  'a link': [['linked12', 0], ['linked12', 8]],
+  'the middle of a link': [['linked12', 2], ['linked12', 6]],
+  'a word and a part of the link behind it': [['slanted12', 0], ['linked12', 4]],
+  'all from right to left': [['large13', 4], ['bold12', 1]]
+};
+const TEXTS = {
+  'full lines': named('fresh words', 30),
+  'empty lines in between': named('fresh', 15).flatMap((row) => [row, '']),
+  'an empty first line and one letter': ['', 'x', ...named('fresh', 28)],
+  'spaces around the lines': named('fresh', 30).map((row, i) => (i % 3 ? ` ${row}` : `${row} `))
+};
+const rowOf = (_, i) => `plain${i} **bold${i}** {lg|large${i}} {lg|**loud${i}**} *slanted${i}* [linked${i}](https://a.example/b)`;
+
+const lookIn = (box) =>
+  box.evaluate((el) => {
+    const { anchorNode, anchorOffset, focusNode, focusOffset } = getSelection();
+    const spotOf = (node, ...path) => (node === el ? path.join('.') : spotOf(node.parentNode, [...node.parentNode.childNodes].indexOf(node), ...path));
+    const lines = [...el.children].map((line) => line.outerHTML);
+    return [...lines.slice(0, -1), lines.at(-1).split('<br>')[0], spotOf(anchorNode, anchorOffset), spotOf(focusNode, focusOffset)].join('\n');
+  });
+
+const countWrites = (box) =>
+  box.evaluate(() => {
+    const run = document.execCommand;
+    window.writes = 0;
+    document.execCommand = function (...how) {
+      window.writes += how[0] === 'insertText' ? 1 : 0;
+      return run.apply(document, how);
+    };
+  });
+
+const sameBothWays = async ({ api, tab, press, edit, reload }) => {
+  const rows = Array.from({ length: 60 }, rowOf);
+  const textOf = (below) => `${rows.slice(0, 10).join('\n')}\n\n${rows.slice(10, 15 + below).join('\n')}`;
+  const [first] = api.draft.blocks;
+  api.draft.blocks = [5, 45].map((below, i) => ({ ...first, id: `held${i + 1}`, row: 1 + i * first.h, md: textOf(below) }));
+  await reload();
+  await edit();
+  const pasteAll = async (id) => {
+    const box = await openBox({ tab, press }, id);
+    await countWrites(box);
+    const made = {};
+    for (const [over, ends] of Object.entries(PICKS))
+      for (const [what, fresh] of Object.entries(TEXTS)) {
+        await pickIn(box, ...ends);
+        const seen = [await lookIn(box)];
+        await box.evaluate(() => (window.writes = 0));
+        await pasteInto(box, fresh);
+        const writes = await box.evaluate(() => window.writes);
+        seen.push(await lookIn(box));
+        for (const key of ['ControlOrMeta+z', 'ControlOrMeta+Shift+z', 'ControlOrMeta+z']) {
+          await tab.keyboard.press(key);
+          await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          seen.push(await lookIn(box));
+        }
+        made[`${what} over ${over}`] = { writes, seen };
+      }
+    await tab.keyboard.press('Escape');
+    await box.waitFor({ state: 'detached' });
+    return made;
+  };
+  const whole = await pasteAll('held1');
+  const parts = await pasteAll('held2');
+  for (const [name, { writes, seen }] of Object.entries(parts)) {
+    const plain = whole[name];
+    const most = /link/.test(name) && /empty/.test(name) ? 1 : 3;
+    expect(plain.writes === 1 && writes === most, `${name}: written in ${plain.writes} and ${writes} parts, not in 1 and ${most}`);
+    for (const [i, step] of ['picked', 'pasted', 'one undo', 'one redo', 'an undo again'].entries()) expect(plain.seen[i] === seen[i], `${name}: ${step} is not the same in parts`);
+    expect(seen[2] === seen[0] && seen[3] === seen[1] && seen[4] === seen[0], `${name}: undo and redo do not go back and forth`);
+  }
 };
 
 const watchFirstPass = () => {
@@ -146,6 +265,11 @@ runAll({
   'lines pasted into the middle of many short lines lay the page out a few times, and are one step': pasteBetween(''),
   'the same in bold lines': pasteBetween('**'),
   'the same in large lines': pasteBetween('{lg|', '}'),
+  'the same over a picked word': pasteBetween('', '', 'row'),
+  'the same over a picked word in bold lines': pasteBetween('**', '**', 'row'),
+  'the same over a picked word in large lines': pasteBetween('{lg|', '}', 'row'),
+  'computer only: a hundred lines over one word of a long list go in without a stop': pasteInTime,
+  'computer only: lines over a pick are the same written in parts and in one go': sameBothWays,
   ...Object.fromEntries([80, 90, 100, 110, 125].map((size) => [`phone only: the editor opens with square cells at text size ${size}`, opensSquare(size)])),
   'phone only: enter in the middle of a long text lays the page out a few times': async (at) => {
     fill(at);

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { engine, happen, html, nextFrame, open, paste, pick, picked, redo, text, undo, firstHalf } from './fake-editor.ts';
 
 const { heldViews } = await import('../src/shared-components/about/long-paste.ts');
+const { halfShot, shotOf, stepTo } = await import('../src/shared-components/about/undo-steps.ts');
 
 const page = document as unknown as { execCommand: (name: string, ui?: boolean, value?: string) => boolean };
 const run = page.execCommand;
@@ -28,13 +29,14 @@ afterEach(() => {
   page.execCommand = run;
 });
 
-function pasted(name: string, md: string, letters: number, words: string) {
+function pasted(name: string, md: string, letters: number, words: string, to: [number, number] = [0, letters]) {
   browser(name);
   open(md);
-  pick([0, letters]);
+  pick([0, letters], to);
+  const was = [html(), picked()];
   writes = [];
   paste(words);
-  return { html: html(), text: text(), caret: picked(), writes: writes.length };
+  return { was, html: html(), text: text(), caret: picked(), writes: writes.length };
 }
 
 const MIDDLE = rows('old', 20).join('').length + 2;
@@ -55,6 +57,40 @@ for (const [name, md, words] of [
     assert.deepEqual({ ...parts, writes: 0 }, { ...whole, writes: 0 });
     assert.equal(text().match(/new\d+/g)?.join('\n'), FRESH.join('\n'));
   });
+
+const LOUD = OLD.replaceAll('old2', '**old2**');
+const START = rows('old', 20).join('').length;
+
+for (const [name, md, from, to, words] of [
+  ['the middle of a word', OLD, MIDDLE, MIDDLE + 2, FRESH.join('\n')],
+  ['a whole line', OLD, START, START + 5, FRESH.join('\n')],
+  ['three lines', OLD, START, START + 15, FRESH.join('\n')],
+  ['a word, with empty lines around', OLD, MIDDLE, MIDDLE + 2, `\n${FRESH.join('\n\n')}\n\n`],
+  ['a bold word', LOUD, START, START + 4, FRESH.join('\n')],
+  ['a bold word and the plain one behind it', LOUD, START + 1, START + 8, FRESH.join('\n')]
+] as const)
+  test(`many lines pasted over ${name} are written in three parts and read as one, and are one step`, () => {
+    const whole = pasted('Safari', md, from, words, [0, to]);
+    const parts = pasted('Chrome', md, from, words, [0, to]);
+    assert.deepEqual([whole.writes, parts.writes], [1, 3]);
+    assert.deepEqual({ ...parts, writes: 0 }, { ...whole, writes: 0 });
+    undo([0, from], [0, to]);
+    assert.deepEqual([html(), picked()], parts.was);
+    redo([0, 0]);
+    assert.equal(html(), parts.html);
+  });
+
+test('many lines pasted over a pick that ends in the next block are written in three parts', () => {
+  const md = `one two\n\n${OLD}`;
+  const whole = pasted('Safari', md, 4, FRESH.join('\n'), [1, 2]);
+  const parts = pasted('Chrome', md, 4, FRESH.join('\n'), [1, 2]);
+  assert.deepEqual([whole.writes, parts.writes], [1, 3]);
+  assert.deepEqual({ ...parts, writes: 0 }, { ...whole, writes: 0 });
+});
+
+test('a pick that holds all the lines below is written over in one part', () => {
+  assert.equal(pasted('Chrome', OLD, 2, FRESH.join('\n'), [0, OLD.replaceAll('\n', '').length]).writes, 1);
+});
 
 for (const [name, md, words] of [
   ['a few lines', OLD, FRESH.slice(0, 5).join('\n')],
@@ -78,10 +114,11 @@ test('many lines pasted behind a marked word are written in three parts', () => 
   assert.ok(text().includes('new39 words'), text().slice(-400));
 });
 
-test('a paste inside a link or in front of one is written in one part', () => {
+test('a paste inside a link or in front of one is written in one part, and over a pick there only with empty lines', () => {
   const md = `one [link](https://a.example/b)\n${OLD}`;
   for (const letters of [4, 6, 8]) assert.equal(pasted('Chrome', md, letters, FRESH.join('\n')).writes, 1);
   assert.equal(pasted('Chrome', md, 2, FRESH.join('\n')).writes, 3);
+  for (const [from, to] of [[4, 8], [2, 6], [6, 8], [1, 4]] as const) assert.deepEqual([FRESH.join('\n'), FRESH.join('\n\n')].map((words) => pasted('Chrome', md, from, words, [0, to]).writes), [3, 1]);
 });
 
 test('one undo takes the whole paste back and one redo brings it back, and nothing in between is saved', () => {
@@ -116,6 +153,46 @@ test('a key pressed before the next frame finishes the undo of a long paste', ()
   assert.equal(html(), was);
   nextFrame();
   assert.equal(html(), was);
+});
+
+const other = (html: string) => html.replaceAll(' ', '&nbsp;').replaceAll('two', '<span>two</span>');
+
+for (const [name, was, first, most, now] of [
+  ['new lines', '<p>one two</p>', '<p>one a</p><p>c two</p>', '<p>one a</p><p>b</p><p>c two</p>', '<p>one a</p><p>b</p><p>c</p><p>d two</p>'],
+  ['the picked lines and one more', '<p>a a</p><p>b</p><p>c two</p>', '<p>a a</p><p>c two</p>', '<p>a a</p><p>b</p><p>c two</p>', '<p>a a</p><p>b</p><p>c</p><p>d two</p>'],
+  ['two of the picked lines first', '<p>a a<br>c two</p>', '<p>a a</p><p>c two</p>', '<p>a a</p><p>b</p><p>c two</p>', '<p>a a</p><p>b</p><p>c</p><p>d two</p>']
+] as const)
+  for (const [how, seen] of [['the same', (html: string) => html], ['with its spaces written in another way', other]] as const)
+    test(`a long paste is taken back and done again part by part: ${name}, ${how}`, () => {
+      const step = { was: shotOf(was), now: shotOf(now), halves: [], rows: [halfShot(first), halfShot(most)], ends: [halfShot(was), halfShot(now)] as [number, number] };
+      const [picks, ahead] = [[step], [] as (typeof step)[]];
+      const go = (states: string[], back: boolean) => states.map((html, i) => stepTo(picks, ahead, states[i - 1] ?? (back ? now : was), seen(html), back)).map((to) => (typeof to === 'string' ? to : to?.to === step));
+      assert.deepEqual(go([most, first, was], true), ['half', 'half', true]);
+      assert.deepEqual([picks.length, ahead.length], [0, 1]);
+      assert.deepEqual(go([first, most, now], false), ['half', 'half', true]);
+      assert.deepEqual([picks.length, ahead.length], [1, 0]);
+    });
+
+test('lines pasted over the same lines and one more are one step', () => {
+  open(OLD);
+  const states = [html()];
+  const same = rows('item', 31);
+  pick([0, MIDDLE]);
+  paste(`\n${same.slice(0, -1).join('\n')}`);
+  states.push(html());
+  pick([1, 0], [30, 6]);
+  writes = [];
+  paste(same.join('\n'));
+  assert.equal(writes.length, 3);
+  states.push(html());
+  for (const at of [1, 0]) {
+    undo([0, 0]);
+    assert.equal(html(), states[at]);
+  }
+  for (const at of [1, 2]) {
+    redo([0, 0]);
+    assert.equal(html(), states[at]);
+  }
 });
 
 test('two long pastes are two steps', () => {
