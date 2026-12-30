@@ -53,7 +53,9 @@ import {
   type RolePerms,
   type SaveTurn,
   type SeersChange,
-  VOICE_CHANNEL_CAP
+  TEXT_FULL,
+  VOICE_CHANNEL_CAP,
+  VOICE_FULL
 } from '@/infra/api';
 import { AltChip } from '@/shared-components/FlagChip';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
@@ -140,6 +142,7 @@ function powerTip(power: (typeof POWERS)[number]): string {
 }
 
 const OWNER_POWERS = 'owner has every power';
+const STRONGER = "it carries a power you don't hold";
 const BESIDE_RAIL = 'max-w-[min(18rem,calc(100vw-5.5rem))] [overflow-wrap:anywhere]';
 const FROM_LEFT: TooltipAt[] = ['top', 'bottom'];
 
@@ -1678,8 +1681,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const typedAt = useRef<Caret | null>(null);
   const textFull = textNames.length >= CHANNEL_CAP;
   const voiceFull = voiceNames.length >= VOICE_CHANNEL_CAP;
-  const noText = textFull ? `${CHANNEL_CAP} text channels max. delete one first.` : null;
-  const noVoice = voiceFull ? `${VOICE_CHANNEL_CAP} voice channels max. delete one first.` : null;
+  const noText = textFull ? TEXT_FULL : null;
+  const noVoice = voiceFull ? VOICE_FULL : null;
   const voiceCount = voiceNames.length;
   const draftItem = draft === null ? undefined : channelOf(channels, draft);
   if (draft && draftItem && draftItem.name !== draft.from)
@@ -2035,7 +2038,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                     </TapReason>
                     {room.roles.map((role) => {
                       const on = open.roles.includes(role.id);
-                      const why = stays ?? (!reaches(room, role.perms) ? "it carries a power you don't hold" : null);
+                      const why = stays ?? (!reaches(room, role.perms) ? STRONGER : null);
                       return (
                         <TapReason key={role.id} id={`channel-role-${role.id}-why`} why={why} tapAt={FROM_LEFT} tapClassName={BESIDE_RAIL}>
                           <Button
@@ -2595,6 +2598,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
 
   if (open && openRole && shown) {
     const mayWrite = reaches(room, openRole.perms) && reaches(room, shown.perms);
+    const noDelete = removing || mayWrite ? null : STRONGER;
     const custom = !SWATCHES.includes(shown.color.toLowerCase());
     const cooldowns = COOLDOWNS.includes(shown.cooldown) ? COOLDOWNS : [...COOLDOWNS, shown.cooldown].sort((a, b) => a - b);
     return (
@@ -2605,17 +2609,26 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
             <h2 ref={open.fresh ? undefined : focusQuietly} id="role-title" tabIndex={-1} className={cn(ROLE_TITLE, 'flex-1 slim:basis-auto')} style={{ borderColor: shown.color }}>
               <span className="truncate">{shown.name.trim() || openRole.name}</span>
             </h2>
-            <Button
-              id="role-delete"
-              size="sm"
-              variant="outline-danger"
-              className="shrink-0 gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm"
-              disabled={removing || !mayWrite}
-              onClick={() => void remove()}
-            >
-              <RiDeleteBinLine aria-hidden size={14} />
-              delete
-            </Button>
+            <TapReason id="role-delete-why" why={noDelete} tapAt="bottom" tapClassName={BESIDE_RAIL}>
+              <Button
+                id="role-delete"
+                size="sm"
+                variant="outline-danger"
+                className={cn(
+                  'shrink-0 gap-1 border-decrease/40 px-2 py-1 text-xs slim:ml-auto slim:px-3 slim:text-sm',
+                  noDelete && 'cursor-not-allowed opacity-50 hover:border-decrease hover:bg-transparent active:scale-100'
+                )}
+                disabled={removing}
+                aria-disabled={noDelete !== null || undefined}
+                aria-describedby={noDelete === null ? undefined : 'role-delete-why'}
+                onClick={() => {
+                  if (noDelete === null) void remove();
+                }}
+              >
+                <RiDeleteBinLine aria-hidden size={14} />
+                delete
+              </Button>
+            </TapReason>
           </div>
         )}
         <form id="role-form" data-role={openRole.name} onSubmit={save} className={ROLE_BODY}>

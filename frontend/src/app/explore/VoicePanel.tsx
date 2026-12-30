@@ -27,7 +27,7 @@ import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { VoiceFailDialog } from '@/app/explore/VoiceFailDialog';
 import { foldVoiceList, isMine, seatOf, VOICE_LIST_MAX, voiceList } from '@/app/explore/voice-list';
 import { useVoiceView } from '@/app/explore/VoiceRoom';
-import { canEditChannel, type Channel, type GroupRoom, isVoice, VOICE_CHANNEL_CAP, type VoiceMember } from '@/infra/api';
+import { canEditChannel, type Channel, type GroupRoom, isVoice, VOICE_FULL, type VoiceMember } from '@/infra/api';
 import { meAtom, myIdAtom, openAuthDialog } from '@/infra/atoms/auth-atoms';
 import { presenceOfAtom } from '@/infra/atoms/presence-atoms';
 import {
@@ -307,7 +307,7 @@ export function VoicePanel({
         })}
         {onAdd && (
           <li>
-            <TapReason id="group-voice-add-why" why={addFull ? `${VOICE_CHANNEL_CAP} voice channels at most` : null}>
+            <TapReason id="group-voice-add-why" why={addFull ? VOICE_FULL : null}>
               <button
                 id="group-voice-add"
                 type="button"
