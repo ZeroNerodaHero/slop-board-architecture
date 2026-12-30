@@ -175,7 +175,7 @@ const TESTS = {
               const page = await start({ width, height, shape, text, path: `/board/random${archive ? '/archive' : ''}` });
               const now = await read(page);
               const row = [...(archive ? [] : [now.plus]), now.view, now.search];
-              const gap = (8 * text) / 100;
+              const gap = Math.min((8 * text) / 100, width / 40);
               expect(!!now.plus !== archive, 'the + is on the wrong page');
               for (const [i, one] of row.entries()) {
                 expect(near(one.top, now.search.top) && near(one.width, now.search.width) && near(one.height, now.search.height), `another size or line: ${JSON.stringify(row)}`);
@@ -184,6 +184,7 @@ const TESTS = {
               expect(now.reach === row.length, `${now.reach} of ${row.length} buttons can be hit`);
               expect(now.name.right <= row[0].left && now.wide <= 0, `the name ends at ${now.name.right}`);
               if (text === 100 && !archive) expect(!now.cut, `/random/ is cut to ${now.name.width}px`);
+              if (!archive) expect(now.name.width >= 55, `only ${now.name.width}px for the name`);
               const opened = await menu(page);
               const { tiles } = opened;
               expect(opened.menu.top >= now.view.bottom && opened.menu.bottom <= height && opened.menu.left >= 0 && opened.menu.right <= width, `the menu is out of the page: ${JSON.stringify(opened.menu)}`);

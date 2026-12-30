@@ -15,7 +15,7 @@ import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { keptPlaces } from '@/infra/kept-tops'
-import { BAR_BUTTON, PhoneBar } from '@/shared-components/PhoneBar'
+import { PhoneBar, TIGHT_BUTTON } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
 import { signPieces } from '@/shared-components/direction-marks'
@@ -55,6 +55,7 @@ export function PhoneBoardBar({
   const search = usePhoneSearch({ place, field: FIELD, opener: OPENER, page: board })
   return (
     <PhoneBar
+      tight
       back={back}
       name={board && `/${board.slug}/`}
       color={board ? boardColor(board.hue) : undefined}
@@ -70,10 +71,10 @@ export function PhoneBoardBar({
       }
     >
       {!archive && (
-        <NewThreadButton disabled={!board} onClick={onCompose} className={BAR_BUTTON} />
+        <NewThreadButton disabled={!board} onClick={onCompose} className={TIGHT_BUTTON} />
       )}
       <ViewMenu phone disabled={!board} archived={archive} shown={shown} total={total} />
-      <PhoneSearchButton id={OPENER} disabled={!board} onClick={search.open} />
+      <PhoneSearchButton id={OPENER} disabled={!board} onClick={search.open} className={TIGHT_BUTTON} />
     </PhoneBar>
   )
 }

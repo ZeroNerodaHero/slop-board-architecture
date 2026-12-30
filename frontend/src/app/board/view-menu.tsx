@@ -13,7 +13,7 @@ import { buttonClassName } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
 import { INPUT } from '@/shared-components/input'
 import { useSheetBack } from '@/shared-components/MobileSheet'
-import { BAR_BUTTON } from '@/shared-components/PhoneBar'
+import { TIGHT_BUTTON } from '@/shared-components/PhoneBar'
 import { BUTTON_ICON } from '@/shared-components/search-turn'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useStackedWindow } from '@/shared-components/useStackedWindow'
@@ -70,12 +70,12 @@ const ROW =
   'flex h-[34px] w-full items-center gap-2.5 rounded-control border border-transparent px-2.5 text-left text-sm text-textPrimary hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none max-md:h-11 max-md:text-base'
 const LINE = 'mx-1 my-1.5 h-px bg-primaryStroke'
 const TILE =
-  'flex min-h-11 min-w-0 select-none flex-col items-center gap-1.5 rounded-control border px-1 pb-1.5 pt-2 text-xs font-medium [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue'
+  'flex min-h-11 min-w-0 select-none flex-col items-center gap-1.5 rounded-card border px-1 pb-1.5 pt-2 text-[min(0.75rem,3.75vw)] font-medium leading-4 [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue'
 
 function Sketch({ pictures, lines }: { pictures: Rect[]; lines: Rect[] }) {
   const draw = (rects: Rect[], className: string) => rects.map(([x, y, width, height]) => <rect key={`${x} ${y}`} x={x} y={y} width={width} height={height} className={className} />)
   return (
-    <svg aria-hidden viewBox="0 0 56 41" className="h-auto w-full max-w-[70px]">
+    <svg aria-hidden viewBox="0 0 56 41" className="h-auto w-full max-w-[64px]">
       {draw(pictures, 'fill-textTertiary')}
       {draw(lines, 'fill-secondaryStroke')}
     </svg>
@@ -249,7 +249,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total, phone = fa
           aria-controls={open ? `${id}-menu` : undefined}
           data-on={on || undefined}
           onClick={() => setOpen((was) => !was)}
-          className={cn(phone ? buttonClassName('secondary', BAR_BUTTON, 'sm') : buttonClassName('secondary', cn('relative shrink-0', RAIL_BUTTON)), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
+          className={cn(phone ? buttonClassName('secondary', TIGHT_BUTTON, 'sm') : buttonClassName('secondary', cn('relative shrink-0', RAIL_BUTTON)), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
         >
           <RiEqualizer2Line aria-hidden size={phone ? BUTTON_ICON : RAIL_ICON} />
           {on && <span id={`${id}-on`} aria-hidden className="pointer-events-none absolute right-1.5 top-1 h-[7px] w-[7px] rounded-avatar bg-primaryBlue" />}
@@ -280,7 +280,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total, phone = fa
                       className={cn(TILE, prefs.phone === value ? 'border-primaryBlue bg-background text-textPrimary' : 'border-primaryStroke bg-background text-textSecondary')}
                     >
                       <Sketch pictures={pictures} lines={lines} />
-                      <span className="max-w-full">{name}</span>
+                      <span className="whitespace-nowrap">{name}</span>
                     </button>
                   ))}
                 </div>

@@ -51,7 +51,7 @@ test('a phone board and its threads share one header row: back and the board nam
   assert.match(bar, /relative flex h-14 /)
   assert.equal(bar.match(/<Link/g)?.length, 1)
   assert.match(link, /id="phone-back"/)
-  assert.match(link, /<Name id=\{titleId\} className="min-w-0 truncate /)
+  assert.match(link, /<Name id=\{titleId\} className=\{cn\('min-w-0 truncate /)
   assert.match(link, /\{tag && <span className="shrink-0 [^"]*">\{tag\}<\/span>\}/)
   assert.match(bar, /id="phone-board-rule"/)
   const board = read('app/board/phone-board.tsx')

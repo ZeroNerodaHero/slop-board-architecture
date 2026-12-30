@@ -715,6 +715,7 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + at the left of the buttons. The archive has none, and has the small word `archive` behind the name.
+- The three buttons and the name are `tight`: with large text on a narrow phone they stop growing at a share of the width, so the name keeps room.
 - Next is the button of `ViewMenu` (`view-menu.tsx`, the desktop's menu with `phone`), with the same blue dot while a sort or a hidden word is on.
   On a phone the menu has the three displays as tiles with a small drawing in place of catalog and list, on the archive too, and stays open when one is
   pressed. The keys 1 to 3 pick one. A tap beside the menu only closes it (`eatClick`), and phone back closes it first (`useSheetBack`).
