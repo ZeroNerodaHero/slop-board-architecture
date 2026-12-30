@@ -643,12 +643,6 @@ waw, with its marks. Only a stretch without such a place is cut at 64 between le
 a line to end, and a copy has the same letters. Thai, lao, khmer and burmese words are left alone while the browser's word list
 knows them.
 
-## `frontend/src/shared-components/free-spot.ts`
-
-`export function freeSpot`: The place nearest to a control where a label of the given size lies on no button, picture, name or other
-label, and in the window. It looks close by first and keeps off running text there; farther away it may lie on running text. Null
-when there is no such place, and the tooltip then takes its usual side.
-
 ## `frontend/src/shared-components/few-turns.ts`
 
 `export function fewTurns`: A quick yes for an ordinary text in two directions, so `textBound` does not weigh it letter by letter.
@@ -1089,8 +1083,7 @@ Without `strip` nothing changes.
 It goes after 3 seconds, on a scroll of what holds the control, on a press elsewhere, and when the control is on again or out of
 sight. A second tap starts the time again. A button inside that works does not open it. `id` puts the words in a hidden element for
 the control's `aria-describedby`; leave it out where the control already has the words as its name. `tip` is what a mouse and a
-keyboard are told instead, `tapAt` the place of the tapped label alone (a list of sides starts it at the control's left edge,
-`freeSpot` finds a place that covers nothing), `named` keeps the tapped label from a screen reader that has it as the name, and
+keyboard are told instead, `tapAt` the place of the tapped label alone (a list of sides starts it at the control's left edge,), `named` keeps the tapped label from a screen reader that has it as the name, and
 `className` and `tapClassName` the looks of both and of the tapped label alone. The state is in this piece
 alone, so a tap does not draw the room or the window again.
 
