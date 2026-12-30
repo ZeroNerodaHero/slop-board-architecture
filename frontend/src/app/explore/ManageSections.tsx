@@ -58,7 +58,7 @@ import {
   VOICE_FULL
 } from '@/infra/api';
 import { AltChip } from '@/shared-components/FlagChip';
-import { sameAccount } from '@/infra/atoms/auth-atoms';
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { loadMoreMembers, editChannel, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
@@ -2323,6 +2323,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   });
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [sure, setSure] = useState<{ id: string; same: () => boolean } | null>(null);
   const selected = useRef<HTMLInputElement | null>(null);
   const drilled = useRef<Drill | null>(null);
   const full = room.roles.length >= ROLE_CAP;
@@ -2335,6 +2336,9 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   const was = useRef(editing);
   const scroller = () => head?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
   const shown = open && openRole ? roleWith(openRole, roleEdits(open.edits).map(([field, edit]) => [field, edit.value])) : null;
+  const mayWrite = !!openRole && !!shown && reaches(room, openRole.perms) && reaches(room, shown.perms);
+  const asking = mayWrite && sure?.id === open?.id ? sure : null;
+  if (sure && !asking) setSure(null);
   const roleDirty = !!open && !!openRole && roleOwed(open.edits, openRole).length > 0;
   const saveRef = useSaveShortcut({
     dirty: ownerOpen ? owner.changed : roleDirty,
@@ -2356,6 +2360,8 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
     owner.reset();
     setOwnerOpen(on);
   }
+
+  useLayoutEffect(() => onAccountLeft(() => setSure(null)), []);
 
   useLayoutEffect(() => {
     if (editing === was.current) return;
@@ -2509,6 +2515,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
         ]
       ]}
       open={ownerOpen ? 'owner' : open && (!open.fresh || full) ? open.id : null}
+      hold={asking !== null}
     />
   );
   const slot = (node: ReactNode) =>
@@ -2597,7 +2604,6 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   }
 
   if (open && openRole && shown) {
-    const mayWrite = reaches(room, openRole.perms) && reaches(room, shown.perms);
     const noDelete = removing || mayWrite ? null : STRONGER;
     const custom = !SWATCHES.includes(shown.color.toLowerCase());
     const cooldowns = COOLDOWNS.includes(shown.cooldown) ? COOLDOWNS : [...COOLDOWNS, shown.cooldown].sort((a, b) => a - b);
@@ -2621,8 +2627,10 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
                 disabled={removing}
                 aria-disabled={noDelete !== null || undefined}
                 aria-describedby={noDelete === null ? undefined : 'role-delete-why'}
-                onClick={() => {
-                  if (noDelete === null) void remove();
+                onClick={(e) => {
+                  if (noDelete !== null) return;
+                  focusQuietly(e.currentTarget);
+                  setSure({ id: open.id, same: sameAccount() });
                 }}
               >
                 <RiDeleteBinLine aria-hidden size={14} />
@@ -2741,6 +2749,21 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
           </div>
           {footer('role-cancel', 'role-save', !!shown.name.trim() && mayWrite)}
         </form>
+        {asking && (
+          <ConfirmDialog
+            id="role-delete-confirm"
+            title={`delete role ${openRole.name}?`}
+            heroIcon={RiDeleteBinLine}
+            heroDanger
+            message="everyone loses this role."
+            yes="yes, delete"
+            onYes={() => {
+              setSure(null);
+              if (asking.same()) void remove();
+            }}
+            onNo={() => setSure(null)}
+          />
+        )}
         {keeper}
       </>
     );
@@ -2773,34 +2796,32 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
           </li>
           {room.roles.map((role) => {
             const within = reaches(room, role.perms);
-            const body = (
-              <>
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
-                  <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
-                  <span className="truncate">{role.name}</span>
-                </span>
-                <PowerIcons perms={role.perms} />
-              </>
-            );
             return (
               <li key={role.id} data-role={role.name} data-reach={within || undefined} className="rounded-card border border-primaryStroke">
-                {within ? (
+                <TapReason id={`role-row-${role.id}-why`} why={within ? null : STRONGER}>
                   <button
                     id={`role-row-${role.id}`}
                     type="button"
-                    className={ROLE_ROW}
+                    className={cn(ROLE_ROW, !within && 'cursor-not-allowed hover:bg-transparent')}
+                    aria-disabled={!within || undefined}
+                    aria-describedby={within ? undefined : `role-row-${role.id}-why`}
                     onClick={() => {
+                      if (!within) return;
                       drill(`role-row-${role.id}`);
                       openOwner(false);
                       setDraft({ opening: opened(), id: role.id, edits: {} });
                     }}
                   >
-                    {body}
-                    <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 font-semibold" style={{ color: roleInk(role.color) }}>
+                      <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
+                      <span className="truncate">{role.name}</span>
+                    </span>
+                    <PowerIcons perms={role.perms} />
+                    {within && (
+                      <RiArrowRightSLine aria-hidden size={16} className="shrink-0 text-textTertiary slim:absolute slim:right-2.5 slim:top-1/2 slim:-translate-y-1/2" />
+                    )}
                   </button>
-                ) : (
-                  <span className={cn(ROLE_ROW, 'cursor-default hover:bg-transparent')}>{body}</span>
-                )}
+                </TapReason>
               </li>
             );
           })}

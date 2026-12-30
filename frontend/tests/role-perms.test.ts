@@ -65,7 +65,7 @@ test('a power tile is 56px with an 18px icon over a 13px name and keeps its tips
   assert.match(tile, /text-\[13px\] font-semibold/);
   assert.match(tile, /`\$\{power\.label\}: not yours to give`/);
   assert.match(tile, /powerTip\(power\)/);
-  assert.doesNotMatch(roles + tile, /shadow|\bring-|(?<!Section)\stitle=|z-\d|z-\[|^\s*\/\/|\{\/\*/m);
+  assert.doesNotMatch(roles.replace(/<ConfirmDialog[\s\S]*?\/>/, '') + tile, /shadow|\bring-|(?<!Section)\stitle=|z-\d|z-\[|^\s*\/\/|\{\/\*/m);
 });
 
 test('bypass filter is a power tile that opens no management', () => {

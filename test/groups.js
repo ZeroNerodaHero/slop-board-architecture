@@ -1362,6 +1362,7 @@ const dropAll = async (ctx, names) => {
     expect(await q.$('#role-perm-kick[aria-pressed="true"]'), 'the editor lost kick');
     expect(await q.$('#role-cooldown-30[aria-pressed="true"]'), 'the editor lost the 30s cooldown');
     await q.click('#role-delete');
+    await q.click('#role-delete-confirm-yes');
     await q.waitForFunction(() => document.querySelector('#group-roles') && !document.querySelector('#group-roles li[data-role="helpers"]'), null, { timeout: 10000 });
     await q.click('#group-manage-close');
     await q.waitForFunction(() => !document.querySelector('#group-manage'), null, { timeout: 5000 });
@@ -1493,6 +1494,7 @@ const dropAll = async (ctx, names) => {
     await q.click('#group-roles li[data-role="staffers"] button');
     await q.waitForSelector('#role-form[data-role="staffers"]', { timeout: 5000 });
     await q.click('#role-delete');
+    await q.click('#role-delete-confirm-yes');
     await q.waitForFunction(() => document.querySelector('#group-roles') && !document.querySelector('#group-roles li[data-role="staffers"]') && !document.querySelector('#group-channels [aria-label="only staffers"]'), null, { timeout: 10000 });
     await q.click('#manage-tab-channels');
     await openChannel('highlights');

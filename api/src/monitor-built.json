@@ -2774,8 +2774,8 @@
       "how": [
         "Up to 20 roles.",
         "Powers: about, roles, channels, kick, ban, emotes and bypass filter.",
-        "You cannot hand out a power you do not have. On a phone, tap such a power and it says so for a few seconds. If a role you have open gets one, its delete button is off and says why.",
-        "Saving one sends only what you changed, also if you close the tab right after, and an open role shows what others change. That also holds for a change made while your save is on its way. You can also give a role from a person's popup. Opening a role shows it without starting to edit its name; only a new role starts there."
+        "You cannot hand out a power you do not have. On a phone, tap such a power and it says so for a few seconds. A role that has one does not open and says why, and if one you have open gets it, its delete button is off and says why.",
+        "Saving one sends only what you changed, also if you close the tab right after, and an open role shows what others change. That also holds for a change made while your save is on its way. Deleting a role asks first. You can also give a role from a person's popup. Opening a role shows it without starting to edit its name; only a new role starts there."
       ],
       "also": [
         "permissions",

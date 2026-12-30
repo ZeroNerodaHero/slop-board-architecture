@@ -57,7 +57,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     socket.onMessage((raw) => {
       const { type, rev, topics = [] } = JSON.parse(raw);
       if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
-      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
+      if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics, refused: [], evicted: [] }));
     });
   });
   const { host } = new URL(BASE);
@@ -119,16 +119,26 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
       const sheet = document.getElementById('group-manage').getBoundingClientRect();
       return one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 3 && left >= sheet.left && right <= sheet.right && top >= sheet.top && bottom <= sheet.bottom;
     });
-  const gainsBan = async () => {
+  const gains = (ban = true) => {
     const role = at.answers['/api/groups/garden'].roles[0];
-    role.perms = { ...role.perms, ban: true };
-    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what: 'role', role }));
+    role.perms = { ...role.perms, ban };
+    const { id, name, color, perms, cooldown } = role;
+    for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what: 'role', role: { id, name, color, perms, cooldown }, channels_changed: false }));
+  };
+  const tabsTo = async (id) => {
+    const now = () => page.evaluate(() => document.activeElement?.id);
+    await page.keyboard.press('Shift');
+    for (let i = 0; i < 40 && (await now()) !== id; i += 1) await page.keyboard.press(browser.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+    same(await now(), id, 'where tab came to');
+  };
+  const gainsBan = async () => {
+    gains();
     await page.locator('#role-perm-ban[aria-pressed=true]').waitFor();
   };
   const go = async (steps) => {
     for (const step of steps) await (step === GAINS_BAN ? gainsBan() : press(step));
   };
-  return { at, context, page, press, pressOff, words, until, places, whole, go };
+  return { at, context, page, press, pressOff, words, until, places, whole, go, gains, tabsTo };
 }
 
 const STRONGER = ['#manage-tab-roles', '#role-row-r1', GAINS_BAN];
@@ -141,6 +151,7 @@ const OFF = {
   'a power you do not hold': [{}, ['#manage-tab-roles', '#role-row-r1'], '#role-perm-ban', 'ban: not yours to give'],
   'a power of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#owner-role-perm-ban', 'owner has every power'],
   'the lock of the owner': [{ owner: true }, ['#manage-tab-roles', '#role-row-owner'], '#role-head [role=img]', 'owner has every power'],
+  'a role you cannot open': [{}, ['#manage-tab-roles'], '#role-row-r2', "it carries a power you don't hold"],
   'delete of an open role that got a power you do not hold': [{}, STRONGER, '#role-delete', "it carries a power you don't hold"],
   'a text channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-channel-add', '20 text channels max. delete one first.'],
   'a voice channel too many': [{ owner: true, full: true }, ['#manage-tab-channels'], '#manage-voice-add', '4 voice channels max. delete one first.'],
@@ -258,14 +269,58 @@ for (const [what, channel, off, reason] of [
   });
 add('delete of an open role that got a power you do not hold: a computer, the keyboard gets the tooltip and enter sends nothing', { touch: false }, async (it) => {
   await it.go(STRONGER);
-  await it.page.keyboard.press('Tab');
-  await it.page.locator('#role-delete').focus();
+  await it.tabsTo('role-delete');
   await it.until(it.words, ["it carries a power you don't hold"], 'the tooltip');
   await it.page.keyboard.press('Enter');
   await wait(300);
   same([it.at.sent, await it.page.locator('#role-form').count()], [[], 1], 'what was sent, and the role stays open');
 });
-add('a role you may delete: a phone, no words at a tap, it is sent once, and none while it is on its way', {}, async (it) => {
+for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
+  add(`delete of an open role goes on again when the role loses the power: ${size}, the next press asks and sends nothing`, how, async (it) => {
+    await it.go(STRONGER);
+    await it.pressOff('#role-delete');
+    await it.until(it.words, ["it carries a power you don't hold"], 'the words');
+    it.gains(false);
+    await it.page.locator('#role-delete:not([aria-disabled])').waitFor();
+    await it.press('#role-delete');
+    await it.page.locator('#role-delete-confirm[open]').waitFor();
+    await wait(300);
+    same([await it.words(), it.at.sent], [[], []], 'the words and what was sent');
+  });
+add('a role you cannot open: a computer, the keyboard reaches the row, gets the tooltip, and enter and space open nothing', { touch: false }, async (it) => {
+  await it.go(['#manage-tab-roles']);
+  await it.tabsTo('role-row-r2');
+  await it.until(it.words, ["it carries a power you don't hold"], 'the tooltip');
+  await it.page.keyboard.press('Enter');
+  await it.page.keyboard.press('Space');
+  await wait(300);
+  same([it.at.sent, await it.page.locator('#role-form').count(), await it.page.evaluate(() => document.activeElement.id)], [[], 0, 'role-row-r2'], 'what was sent, open roles and the focus');
+});
+add('a role in the list gets a power you do not hold while the keyboard is on it: the focus stays and the row says why', { touch: false }, async (it) => {
+  await it.go(['#manage-tab-roles']);
+  await it.tabsTo('role-row-r1');
+  await it.gains();
+  await it.page.locator('#role-row-r1[aria-disabled=true]').waitFor();
+  same(await it.page.evaluate(() => document.activeElement.id), 'role-row-r1', 'the focus');
+  await it.until(it.words, ["it carries a power you don't hold"], 'the tooltip');
+});
+for (const [size, how] of [['a phone', {}], ['320 wide, text 125', { width: 320, height: 700, text: 125 }], ['a computer', { touch: false }]])
+  add(`the question about a role whose name is 32 letters without a space: ${size}, it is whole and so are its buttons`, { ...how, long: ['mw'.repeat(16)] }, async (it) => {
+    await it.go(['#manage-tab-roles', '#role-row-r3', '#role-delete']);
+    await it.page.locator('#role-delete-confirm[open]').waitFor();
+    await wait(400);
+    const out = await it.page.evaluate(() => {
+      const box = document.getElementById('role-delete-confirm').getBoundingClientRect();
+      const range = document.createRange();
+      const cut = ['title', 'message', 'no', 'yes'].filter((part) => {
+        range.selectNodeContents(document.getElementById(`role-delete-confirm-${part}`));
+        return [...range.getClientRects()].some(({ left, right, top, bottom }) => left < box.left || right > box.right || top < Math.max(0, box.top) || bottom > Math.min(innerHeight, box.bottom));
+      });
+      return [document.getElementById('role-delete-confirm-title').innerText, cut, document.documentElement.scrollWidth <= innerWidth];
+    });
+    same([out, it.at.sent], [[`delete role ${'mw'.repeat(16)}?`, [], true], []], 'the question, what is cut and what was sent');
+  });
+add('a role you may delete: a phone, no words at a tap, yes sends it once, and none while it is on its way', {}, async (it) => {
   for (const step of ['#manage-tab-roles', '#role-row-r1']) await it.press(step);
   const button = it.page.locator('#role-delete');
   const state = () => button.evaluate((one) => [one.disabled, one.getAttribute('aria-disabled'), one.getAttribute('aria-describedby')]);
@@ -273,6 +328,9 @@ add('a role you may delete: a phone, no words at a tap, it is sent once, and non
   let answer;
   it.at.held = new Promise((done) => (answer = done));
   await it.press('#role-delete');
+  await it.page.locator('#role-delete-confirm[open]').waitFor();
+  same([await it.words(), it.at.sent], [[], []], 'the words and what was sent before the answer');
+  await it.press('#role-delete-confirm-yes');
   await it.until(state, [true, null, null], 'the button while the delete is on its way');
   await it.pressOff('#role-delete');
   await wait(300);

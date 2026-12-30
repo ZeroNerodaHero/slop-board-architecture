@@ -937,7 +937,7 @@ const PRESSES = {
   'a new channel': ['not added', 'channels', ['#manage-channel-add']],
   'a deleted channel': ['not deleted', 'channels', ['#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes']],
   'a new role': ['not added', 'roles', ['#role-add']],
-  'a deleted role': ['not deleted', 'roles', ['#role-row-r1', '#role-delete']],
+  'a deleted role': ['not deleted', 'roles', ['#role-row-r1', '#role-delete', '#role-delete-confirm-yes']],
   'a switch': ['not saved', 'about', ['#group-adult']]
 };
 const pressed = ([what, tab, presses, end]) => async (it, phone) => {
@@ -994,7 +994,7 @@ const ASKS = {
   },
   'delete a channel': { tab: 'channels', go: steps('#channel-open-music', '#channel-delete', '#manage-channel-delete-music-yes'), says: 'not deleted', stored: ({ room }) => room.channels.length === 1, hides: '[data-channel=music]' },
   'add a role': { tab: 'roles', go: on('#role-add'), busy: true, says: 'not added', stored: ({ room }) => room.roles.length === 3, shows: '#role-form' },
-  'delete a role': { tab: 'roles', go: steps('#role-row-r1', '#role-delete'), busy: true, says: 'not deleted', stored: ({ room }) => room.roles.length === 1, hides: '#role-form' },
+  'delete a role': { tab: 'roles', go: steps('#role-row-r1', '#role-delete', '#role-delete-confirm-yes'), busy: true, says: 'not deleted', stored: ({ room }) => room.roles.length === 1, hides: '#role-form' },
   'give a role': { tab: 'members', go: menu('give pal1 a role', 'r2'), says: 'not saved', stored: ({ room }) => room.holders.r2?.includes('pal1') === true, shows: '[data-member=pal1] [data-held=keepers]' },
   'take a role': { tab: 'members', go: on('[aria-label="take helpers from pal1"]'), says: 'not saved', stored: ({ room }) => room.holders.r1.length === 0, hides: '[data-member=pal1] [data-held=helpers]' },
   'time a member out': { tab: 'members', go: menu('time pal1 out', '600'), says: 'not saved', stored: ({ lists }) => lists.timeouts[0].name === 'pal1', shows: '#timeout-lift-pal1' },
