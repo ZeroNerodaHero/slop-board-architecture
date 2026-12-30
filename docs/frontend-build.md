@@ -38,6 +38,12 @@ the backend's udp 7883 the same way they would from its own pages.
 - a lazy import of only a stylesheet stays with vite, which drops such a file from the build.
 - `tests/release-files.test.ts` builds twice with one changed word and compares the names, and checks every part's file, exports, list and stylesheet.
 
+**The entry's name** (`scripts/steady-entry-name.ts`): vite's `css-post` plugin mixes the stylesheet's name into the hash of every file that imports a stylesheet, because the loader of that file names it. Here only the boot file names the page's stylesheet, so one new class gave `index`, 125 kB gzip, a new name for the same bytes, and with it 80 parts that import it. The plugin leaves that out for the entry file. Other files keep it.
+
+- a stylesheet the entry's code does name, through a lazy import or `?url`, is in its content before the names are hashed, so its name still follows it.
+- it wraps an inside part of vite. when the step is gone, or adds anything but the names of the stylesheets, the build stops with "css-post changed shape": read `augmentChunkHash` in the new vite, then change or drop the plugin.
+- `tests/release-files.test.ts` builds a copy of the code with one new class, on disk because tailwind reads the disk, and expects only the page, the stylesheet and the boot file to have a new name.
+
 ## `frontend/index.html`
 
 - the theme and the size this browser keeps, before first paint: the css variables the appearance setting derived (src/infra/atoms/settings-atoms.ts writes them under settings.themeVars) and the root font size as a percentage (settings.textSize; 100 is the browser's own and sets nothing), applied inline on <html> so a light or custom theme does not flash dark, nor a smaller page large, while the bundle loads. vite keeps a classic inline script as it is. nor may this comment spell the end-of-head tag out: vite's build injects the bundle before the first one it finds, and would put it inside the comment. (at `<script>`)
