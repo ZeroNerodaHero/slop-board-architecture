@@ -117,7 +117,8 @@ const CASES = {
     await at.edit();
     await at.tab.locator('#about-canvas [data-block="narrow0"]').waitFor();
     same(await outside(at.tab, '#about-canvas [data-block^="narrow"]', made.length), [], 'the editor');
-    await at.press('[data-block="narrow0"] > [role=button]');
+    await at.tab.locator('[data-block="narrow0"] > [role=button]').focus();
+    await at.tab.keyboard.press('Enter');
     await at.tab.locator('#about-modal-face li').waitFor();
     await wait(400);
     same(await outside(at.tab, '#about-modal-face', 1), [], 'the open block');
