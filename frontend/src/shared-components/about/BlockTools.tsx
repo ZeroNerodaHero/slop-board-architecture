@@ -55,6 +55,8 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
 const LINK_FAULT = {
   start: 'needs http or https',
+  begin: 'check the start',
+  twice: 'the start is there twice',
   user: 'take out the name before @',
   space: 'no spaces in the site name',
   port: 'check the port',

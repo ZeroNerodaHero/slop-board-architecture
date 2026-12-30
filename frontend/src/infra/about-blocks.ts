@@ -2,6 +2,7 @@ import { longestTitleWord } from './about-letters.ts';
 import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
 import { brokenName } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
+import { started, startFault, type StartFault } from './link-start.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import { siteFault, type SiteFault } from './site-fault.ts';
 import type { Socials } from './socials.ts';
@@ -776,12 +777,7 @@ export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
   return blankBlock(kind, { w: cols, ...starterParts(kind) });
 }
 
-function linkAddress(raw: string): string {
-  const trimmed = raw.trim();
-  return !trimmed || /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
-}
-
-export type LinkFault = UrlFault | SiteFault;
+export type LinkFault = UrlFault | SiteFault | StartFault;
 
 function addressFault(address: string): LinkFault | null {
   const fault = urlFault(address);
@@ -790,20 +786,25 @@ function addressFault(address: string): LinkFault | null {
 }
 
 export function linkFault(raw: string): LinkFault | null {
-  const address = linkAddress(raw);
-  const fault = address ? addressFault(address) : null;
-  return fault === 'user' && !/^https?:/i.test(raw.trim()) ? 'start' : fault;
+  const link = started(raw);
+  const fault = link.address ? addressFault(link.address) : null;
+  if (fault === null || fault === 'site') return startFault(link) ?? fault;
+  return fault === 'user' && !link.own ? 'start' : fault;
 }
 
 export function cleanLink(raw: string): string | null {
-  const address = linkAddress(raw);
+  const { address } = started(raw);
   if (!address) return '';
-  const href = httpUrl(address);
-  return href && !addressFault(address) ? href : null;
+  return linkFault(raw) ? null : httpUrl(address);
 }
 
 export function heldLink(next: string, held?: string): string | undefined {
-  return linkFault(next) ? held : undefined;
+  return linkFault(next) ? (held ?? '') : undefined;
+}
+
+function savedBefore(href: string): string {
+  const fault = linkFault(href);
+  return fault === 'begin' || fault === 'twice' ? (httpUrl(href) ?? '') : '';
 }
 
 export function ownDrop(link: string, at: number, dropped: string, held?: string): { words: string; href: string; held?: string; faulty: boolean } | null {
@@ -811,7 +812,7 @@ export function ownDrop(link: string, at: number, dropped: string, held?: string
   const put = (text: string) => link.slice(0, at) + text + link.slice(at);
   const href = put(words);
   if (!words) return null;
-  if (linkFault(href)) return { words, href, held: cleanLink(link) ?? held ?? '', faulty: true };
+  if (linkFault(href)) return { words, href, held: cleanLink(link) ?? held ?? savedBefore(link), faulty: true };
   return linkFault(put(` ${words} `)) ? { words, href, held: undefined, faulty: false } : null;
 }
 
@@ -822,7 +823,7 @@ export function wireBlock(b: AboutBlock): AboutBlock {
     valign: valignOf(b.valign),
     pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
-    href: cleanLink(b.href) ?? held ?? '',
+    href: cleanLink(b.href) ?? held ?? savedBefore(b.href),
     title: noHalves(b.title),
     sub: noHalves(b.sub),
     md: noHalves(b.md)

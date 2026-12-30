@@ -190,14 +190,18 @@ const same = (now, was, when) => {
   }
 };
 
-const publicLines = async ({ page, api }) => {
+const publish = async ({ page, api }) => {
   await page.locator('#about-modal-close').click();
   await page.locator('#about-block-modal').waitFor({ state: 'detached' });
   await page.locator('#about-done').click();
   await until(() => api.published, 'the page is published');
   await page.goto(`${BASE}/profile/billy`, { waitUntil: 'domcontentloaded' });
   await page.locator('#about-edit').waitFor();
-  const text = page.locator('.about-md').filter({ hasText: 'abcdefgh' }).locator('p');
+};
+
+const publicLines = async (at) => {
+  await publish(at);
+  const text = at.page.locator('.about-md').filter({ hasText: 'abcdefgh' }).locator('p');
   await text.first().waitFor();
   return (await text.allTextContents()).map((line) => line.trim()).filter(Boolean);
 };
@@ -460,6 +464,8 @@ const SPACED = 'no spaces in the site name';
 const BAD_SITE = 'check the site name';
 const BAD_PORT = 'check the port';
 const NO_SITE = 'add the site name';
+const BAD_START = 'check the start';
+const TWO_STARTS = 'the start is there twice';
 const address = (n, start = 'https://shop.example/item?track=') => `${start}${'k'.repeat(n - start.length - 7)}THE-END`;
 const href = ({ api }) => api.draft.blocks.find((b) => b.id === FIRST).href;
 
@@ -480,7 +486,30 @@ const enterLink = async (at, text) => {
   await at.page.keyboard.insertText(text);
 };
 
-const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE]];
+const typeLink = async ({ page }, text) => {
+  await page.locator(LINK).focus();
+  await page.keyboard.press('End');
+  await page.keyboard.type(text);
+};
+
+const pasteLink = ({ page }, text) =>
+  page.locator(LINK).evaluate((el, words) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', words);
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    if (el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))) document.execCommand('insertText', false, words);
+  }, text);
+
+const publicLinks = async ({ page }) => {
+  await page.locator('.about-md').filter({ hasText: 'odd' }).first().waitFor();
+  return page.locator('a[href*="shop.example"]').evaluateAll((all) => [...new Set(all.map((one) => one.getAttribute('href')))]);
+};
+
+const sameJson = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}`);
+
+const OLD_LINK = 'https://https//shop.example/';
+const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE], ['https//shop.example', BAD_START], ['https://https://shop.example', TWO_STARTS]];
 const GOOD = 'https://shop.example/a';
 const WHY = '#about-set-href-why';
 
@@ -1563,7 +1592,6 @@ const tests = {
     await link(at, bare, TOO_LONG, '');
     const why = [
       ['ftp://shop.example/a', NO_START],
-      ['shop.example:8080/a', NO_START],
       ['my shop.example', SPACED],
       ['ann@shop.example', NO_START],
       ['https://my shop.example/', SPACED],
@@ -1581,6 +1609,54 @@ const tests = {
     }
     await enterLink(at, 'shop.example/a');
     await link(at, 'shop.example/a', '', 'https://shop.example/a');
+    await enterLink(at, 'shop.example:8080/a');
+    await link(at, 'shop.example:8080/a', '', 'https://shop.example:8080/a');
+  }],
+  'link: a sign nobody sees in the start is left out of the saved and the published link': ['odd', async (at) => {
+    const seen = 'https://shop.example/';
+    await edit(at, FIRST);
+    for (const enter of [typeLink, pasteLink]) {
+      for (const text of ['\u200bhttps://shop.example/', 'ht\u00adtps://shop.example/', 'https\u200b://shop.example/', '\u200ehttps://shop.example/']) {
+        await enterLink(at, '');
+        await enter(at, text);
+        await link(at, text, '', seen);
+      }
+    }
+    await publish(at);
+    sameJson(await publicLinks(at), [seen], 'the links of the published page');
+  }],
+  'link: a start that is typed wrong is marked, and neither saved nor published': ['odd', async (at) => {
+    await edit(at, FIRST);
+    for (const enter of [typeLink, pasteLink]) {
+      for (const text of ['https//shop.example', 'https;//shop.example']) {
+        await enterLink(at, '');
+        await enter(at, text);
+        await link(at, text, BAD_START, '');
+      }
+      await enterLink(at, '');
+      await typeLink(at, 'https://');
+      await enter(at, 'https://shop.example');
+      await link(at, 'https://https://shop.example', TWO_STARTS, '');
+    }
+    await publish(at);
+    sameJson(await publicLinks(at), [], 'the links of the published page');
+  }],
+  'link: a page saved with the start as the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_LINK }, async (at) => {
+    await edit(at, SECOND);
+    await at.page.keyboard.type(' words');
+    await until(() => md(at, SECOND) === 'second words', 'the other block is saved');
+    sameJson(href(at), OLD_LINK, 'the saved link');
+    await publish(at);
+    sameJson(await publicLinks(at), [OLD_LINK], 'the links of the published page');
+    await at.page.locator('#about-edit').click();
+    await edit(at, FIRST);
+    await link(at, OLD_LINK, TWO_STARTS, OLD_LINK);
+    await at.page.locator(LINK).focus();
+    await at.page.keyboard.press('End');
+    await at.page.keyboard.type('a');
+    await link(at, `${OLD_LINK}a`, TWO_STARTS, '');
+    await enterLink(at, 'https://shop.example/');
+    await link(at, 'https://shop.example/', '', 'https://shop.example/');
   }],
   'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
     await edit(at, FIRST);
