@@ -85,7 +85,10 @@ const BREAKS = '[overflow-wrap:anywhere]';
 const TITLE = cn('text-sm font-bold text-textPrimary', BREAKS);
 const HEADER =
   "flex min-h-14 flex-col overflow-hidden bg-cover bg-center px-3 pb-2.5 before:h-2.5 before:content-[''] [[data-fitting]_&]:shrink-0 [[data-fitting]_&]:overflow-visible [[data-fitting]_&]:before:h-0";
-
+const HEADING_WORDS = cn(BREAKS, '[@container(max-width:5.25rem)]:truncate');
+const ONE_COLUMN =
+  'flex-col gap-0.5 rounded-[min(var(--r-control),12px)] px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
+const WIDER = '-mx-1.5 [[data-stack]_&]:mx-0';
 const NEVER_SMALLER = 99;
 const sideRoom = (px: number) => ({ '--side': `${px}px` }) as CSSProperties;
 
@@ -236,7 +239,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
   const art = banner && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
   const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold');
   const body = (
-    <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24')}>
+    <div className={cn('flex min-h-20 items-center gap-4', JUSTIFY[b.align], banner && 'px-3 py-5', art && 'pr-24', !ink && '[container-type:inline-size]')}>
       <Face name={name} version={meta.avatar} className="size-14 shrink-0 rounded-avatar text-xl" />
       {ink ? (
         <div className={cn('min-w-0 flex-1', ALIGN[b.align])}>
@@ -268,8 +271,8 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
         </div>
       ) : (
         <div className={cn('min-w-0', ALIGN[b.align])}>
-          <h2 className={cn('truncate', big)}>{signPieces(b.title || name)}</h2>
-          {b.sub && <p className="truncate text-sm text-textSecondary">{signPieces(b.sub)}</p>}
+          <h2 className={cn(big, HEADING_WORDS)}>{signPieces(b.title || name)}</h2>
+          {b.sub && <p className={cn('text-sm text-textSecondary', HEADING_WORDS)}>{signPieces(b.sub)}</p>}
         </div>
       )}
     </div>
@@ -479,13 +482,13 @@ function tintedButton(b: AboutBlock, solid: boolean): CSSProperties | undefined 
   return solid ? { backgroundColor: b.tint, borderColor: b.tint, color: inkOn(b.tint) } : { borderColor: b.tint, color: b.tint };
 }
 
-function LinkOut({ href, align }: { href: string; align: AboutBlock['align'] }) {
-  if (!href) return null;
+function LinkOut({ b }: { b: AboutBlock }) {
+  if (!b.href) return null;
   return (
-    <div className={cn('flex', JUSTIFY[align])}>
-      <ExternalLink data-link href={href} from={FROM} className={buttonClassName('secondary', cn('gap-1.5 px-3 py-1 text-xs', BREAKS), 'sm')}>
-        <RiExternalLinkLine size={12} aria-hidden />
-        {shortLink(href)}
+    <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
+      <ExternalLink data-link href={b.href} from={FROM} className={buttonClassName('secondary', cn('gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
+        <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
+        {shortLink(b.href)}
       </ExternalLink>
     </div>
   );
@@ -523,16 +526,16 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
       )}
       <div className={cn('flex flex-1 flex-col gap-2', b.fill === 'none' ? 'pt-2' : 'p-3')}>
         <HtmlView html={htmlOf(b)} />
-        {!edit && <LinkOut href={b.href} align={b.align} />}
+        {!edit && <LinkOut b={b} />}
         {label && (
-          <div className={cn('flex', JUSTIFY[b.align])}>
+          <div className={cn('flex', JUSTIFY[b.align], b.w === 1 && b.fill !== 'none' && WIDER)}>
             {b.link && !edit ? (
-              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs', BREAKS), 'sm')}>
-                <RiExternalLinkLine size={12} aria-hidden />
+              <ExternalLink data-link href={b.link} from={FROM} style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
+                <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
                 {label}
               </ExternalLink>
             ) : (
-              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS), 'sm')}>
+              <span data-link style={tintedButton(b, false)} className={buttonClassName('outline', cn('gap-1.5 px-3 py-1 text-xs opacity-60', BREAKS, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-1')), 'sm')}>
                 {label}
               </span>
             )}
@@ -603,25 +606,27 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   );
 }
 
-const LINK_BUTTON = 'w-full min-h-[26px] max-h-[34px] flex-[1_1_0px] gap-1.5 py-0 text-xs';
+const LINK_ROWS = 'grid min-h-0 flex-1 auto-rows-[minmax(min-content,min(34px,100%))] grid-cols-1 content-start gap-2';
+const LINK_BUTTON = 'min-h-[26px] w-full gap-1.5 py-0 text-xs';
+const LINK_WORDS = cn('min-w-0 max-w-full text-center', BREAKS);
 
 function Buttons({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = (b.items ?? []).filter((i) => i.label || i.href);
   if (items.length === 0) return null;
   return (
-    <Shell b={b} name={name}>
-      <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <Shell b={b} name={name} className={cn(b.w === 1 && '[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full')}>
+      <div className={cn(LINK_ROWS, b.w === 1 && b.fill !== 'none' && WIDER)}>
         {items.map((item, i) => {
-          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', LINK_BUTTON, 'sm');
+          const cls = buttonClassName(i === 0 ? 'primary' : 'secondary', cn(LINK_BUTTON, b.w === 1 && cn(ONE_COLUMN, '[[data-stack]_&]:py-0')), 'sm');
           const tinted = b.tint ? (i === 0 ? tintedButton(b, true) : { borderColor: b.tint }) : undefined;
           return item.href && !edit ? (
             <ExternalLink data-link key={`${item.label}-${i}`} href={item.href} from={FROM} style={tinted} className={cls}>
-              <RiExternalLinkLine size={12} aria-hidden />
-              <span className="truncate">{signPieces(item.label || shortLink(item.href))}</span>
+              <RiExternalLinkLine size={12} aria-hidden className="shrink-0" />
+              <span className={LINK_WORDS}>{signPieces(item.label || shortLink(item.href))}</span>
             </ExternalLink>
           ) : (
             <span data-link key={`${item.label}-${i}`} style={tinted} className={cls}>
-              <span className="truncate">{signPieces(item.label || shortLink(item.href))}</span>
+              <span className={LINK_WORDS}>{signPieces(item.label || shortLink(item.href))}</span>
             </span>
           );
         })}
@@ -921,13 +926,14 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
 function Quote({ b, name }: { b: AboutBlock; name: string }) {
   const html = htmlOf(b);
   if (!html) return null;
+  const indent = b.w === 1 ? '[[data-stack]_&]:pl-3' : 'pl-3';
   return (
     <Shell b={b} name={name}>
       <figure className="flex flex-col gap-1.5">
-        <blockquote className="border-l-2 border-primaryBlue pl-3" style={sideRoom(NEVER_SMALLER)}>
+        <blockquote className={cn('border-l-2 border-primaryBlue', indent)} style={sideRoom(NEVER_SMALLER)}>
           <HtmlView html={html} className="text-base italic text-textPrimary" />
         </blockquote>
-        {b.sub && <figcaption className={cn('pl-3 text-xs text-textTertiary', BREAKS)}>— {signPieces(b.sub)}</figcaption>}
+        {b.sub && <figcaption className={cn('text-xs text-textTertiary', indent, BREAKS)}>— {signPieces(b.sub)}</figcaption>}
       </figure>
     </Shell>
   );
