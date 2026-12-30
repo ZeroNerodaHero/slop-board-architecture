@@ -714,10 +714,43 @@ function DayText({ text }: { text: string }) {
   );
 }
 
+const FLUSH_WORDS =
+  '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap [&_blockquote:is([data-flush],[data-flush]_*)]:pl-2';
+
+function useFlush(panel: RefObject<HTMLDivElement | null>, html: string, on: boolean) {
+  useLayoutEffect(() => {
+    const el = panel.current;
+    const block = el?.parentElement;
+    if (!on || !el || !block) return;
+    const all = [...el.querySelectorAll<HTMLElement>('.about-md > :is(ul, ol, blockquote)')];
+    if (all.length === 0) return;
+    const widthAs = (one: HTMLElement, width: string) => {
+      one.style.width = width;
+      const px = parseFloat(getComputedStyle(one).width);
+      one.style.width = '';
+      return px;
+    };
+    const fit = () => {
+      const room = widthAs(el, '100vw');
+      for (const one of all) {
+        one.removeAttribute('data-flush');
+        one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
+      }
+    };
+    fit();
+    const sized = new ResizeObserver(fit);
+    for (const one of [block, ...all]) sized.observe(one);
+    return () => sized.disconnect();
+  }, [panel, html, on]);
+}
+
 function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const [day, setDay] = useState(todayIndex);
   const id = `about-days-${useId().replace(/:/g, '')}`;
   const shows = dayShows(b, day);
+  const panel = useRef<HTMLDivElement>(null);
+  const html = shows === 'md' ? htmlOf(b) : '';
+  useFlush(panel, html, b.w === 1);
   return (
     <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
       <DayRow>
@@ -732,17 +765,18 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         />
       </DayRow>
       <div
+        ref={panel}
         id={`${id}-panel`}
         aria-live="polite"
         className={cn(
           'relative min-h-0 flex-1 overflow-hidden text-sm text-textSecondary [overflow-wrap:anywhere] [[data-fitting]_&]:flex-none',
-          shows !== 'none' && b.fill !== 'none' && 'w-min min-w-full max-w-[calc(100%+1.5rem)] self-center'
+          shows !== 'none' && (b.fill === 'none' ? 'max-w-full' : 'w-min min-w-full max-w-[calc(100%+1.5rem)] self-center')
         )}
       >
         {shows === 'day' ? (
           <DayText text={b.days?.[day] ?? ''} />
         ) : shows === 'md' ? (
-          <HtmlView html={htmlOf(b)} />
+          <HtmlView html={html} className={FLUSH_WORDS} />
         ) : (
           <p className="truncate text-textTertiary">nothing set</p>
         )}
