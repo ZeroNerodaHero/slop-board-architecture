@@ -78,6 +78,9 @@ const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WOR
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
 const SIGNS = ['', '#003300', '#ffee88'].flatMap((ink, i) => [{ kind: 'clip', title: 'moss', file: 9 }, { kind: 'image', title: 'moss', file: 9, video: true }].flatMap((one, j) => [{}, { fill: 'accent', accent: '#ff8800' }].map((paint, k) => block(`sign${i}${j}${k}`, { ...one, ...paint, ink, w: 4, h: 6, col: 1 + (j * 2 + k) * 4, row: 1 + i * 7 }))));
+const CLIP = 22;
+const LENGTHS = SIGNS.map((b) => ({ ...b, id: b.id.replace('sign', 'long'), file: CLIP }));
+const TWELVE_SECONDS = Buffer.from('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAPwEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggElTbuMU6uEHFO7a1OsggPa7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjIuMTIuMTAyV0GNTGF2ZjYyLjEyLjEwMkSJiEDHcAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYhQjgibMMu0p5yBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgkLCBILqBEpqBAlWwhFW5gQESVMNn/HNzoGPAgGfImkWjh0VOQ09ERVJEh41MYXZmNjIuMTIuMTAyc3PWY8CLY8WIUI4ImzDLtKdnyKFFo4dFTkNPREVSRIeUTGF2YzYyLjI4LjEwMiBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjEyLjAwMDAwMDAwMAAfQ7Z1QRzngQCju4EAAIAQAwCdASogABIAAEcIhYWImYSIAgICdaoD+AP4AghZIaTQ/vnnA/9lXwmR/7Vf/3T0hA0f8lAAo6qBA+gA0QEAARAQABgAHlf0DAA1BwD++ecD/2VfCZH/tV//dPSEDR/yUACjqoEH0ADRAQABEBAAGAAeV/QMADUHAP755wP/ZV8Jkf+1X/909IQNH/JQAKOqgQu4ANEBAAEQEAAYAB5X9AwANQcA/vnnA/9lXwmR/7Vf/3T0hA0f8lAAo6qBD6AA0QEAARAQABgAHlf0DAA1BwD++ecD/2VfCZH/tV//dPSEDR/yUACjqoETiADRAQABEBAAGAAeV/QMADUHAP755wP/ZV8Jkf+1X/909IQNH/JQAB9DtnVBDOeCF3CjqoEAAADRAQABEBAAGAAeV/QMADUHAP755wP/ZV8Jkf+1X/909IQNH/JQAKOqgQPoANEBAAEQEBRgAHlf0DAA1BwA/vnnA/9lXwmR/7Vf/3T0hA0f8lAAo6qBB9AA0QEAARAQABgAHlf0DAA1BwD++ecD/2VfCZH/tV//dPSEDR/yUACjqoELuADRAQABEBAAGAAeV/QMADUHAP755wP/ZV8Jkf+1X/909IQNH/JQAKOqgQ+gANEBAAEQEAAYAB5X9AwANQcA/vnnA/9lXwmR/7Vf/3T0hA0f8lAAo6qBE4gA0QEAARAQABgAHlf0DAA1BwD++ecD/2VfCZH/tV//dPSEDR/yUAAcU7trkbuPs4EAt4r3gQHxggGm8IED', 'base64');
 const TUNE = 21;
 const CONTROLS = {
   buttons: { kind: 'buttons', items: [LINK, LINK, ''].map((href, i) => ({ file: 0, label: `otter ${i + 1}`, href })) },
@@ -148,6 +151,11 @@ async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[
     if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [null, null, null] });
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (['/api/following', '/api/groups', '/api/dms', '/api/me/watches'].includes(p)) return json([]);
+    if (p === `/api/users/ann/about-file/${CLIP}`) {
+      const from = Number(/bytes=(\d+)/.exec(req.headers().range)?.[1] ?? 0);
+      const to = Math.min(Number(/-(\d+)$/.exec(req.headers().range)?.[1] ?? Infinity), TWELVE_SECONDS.length - 1);
+      return route.fulfill({ status: 206, contentType: 'video/webm', headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${from}-${to}/${TWELVE_SECONDS.length}` }, body: TWELVE_SECONDS.subarray(from, to + 1) }).catch(() => undefined);
+    }
     if (p === `/api/users/ann/about-file/${TUNE}`) return route.fulfill({ contentType: 'audio/wav', body: silence() }).catch(() => undefined);
     return json(null, req.method() === 'GET' ? 404 : 403);
   });
@@ -437,6 +445,13 @@ const readable = async (page, where, what) => {
 };
 
 const signsOf = (page, where) => page.evaluate((spots) => [...document.querySelectorAll(spots)].map((cell) => getComputedStyle(cell.querySelector('svg[width="40"] polygon')).fill), where);
+const lengthsOf = async (page, where, count) => {
+  await page.waitForFunction(([spots, all]) => [...document.querySelectorAll(spots)].filter((cell) => cell.querySelector('svg[width="40"] + span')).length === all, [where, count], { timeout: 8000 });
+  return page.evaluate((spots) => [...document.querySelectorAll(spots)].map((cell) => {
+    const length = cell.querySelector('svg[width="40"] + span');
+    return `${length.textContent} ${getComputedStyle(length).color}`;
+  }), where);
+};
 const waresOf = (page, where) =>
   page.evaluate((spots) => {
     const parts = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
@@ -626,6 +641,13 @@ const CASES = {
     how: { blocks: SIGNS, edit: true },
     async run({ page }) {
       same(await signsOf(page, GRID), SIGNS.map(() => 'rgb(255, 255, 255)'), 'signs');
+    }
+  },
+  'page: the length of a clip is white in every text colour': {
+    views: ['tablet', 'computer'],
+    how: { blocks: LENGTHS },
+    async run({ page }) {
+      same(await lengthsOf(page, PAGE, LENGTHS.length), LENGTHS.map(() => '0:12 rgb(255, 255, 255)'), 'lengths');
     }
   },
   'page: the days of a painted schedule read in the light theme': {

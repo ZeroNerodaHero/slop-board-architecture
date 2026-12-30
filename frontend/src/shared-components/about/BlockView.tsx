@@ -432,7 +432,7 @@ function Player({ src, className, fit, still = false }: { src: string; className
           className="absolute inset-0 flex items-center justify-center text-white"
         >
           <PlayGlyph size={40} className="[&&&]:text-white" />
-          {length > 0 && <span className="absolute bottom-2 right-2 rounded-control bg-black/70 px-1.5 text-xs tabular-nums">{fmtClock(length)}</span>}
+          {length > 0 && <span className="absolute bottom-2 right-2 rounded-control bg-black/70 px-1.5 text-xs tabular-nums [&&&]:text-white">{fmtClock(length)}</span>}
         </button>
       )}
     </div>
