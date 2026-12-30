@@ -1,0 +1,219 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const VIEWS = {
+  phone: { width: 390, height: 844, touch: true },
+  'narrow phone': { width: 320, height: 640, touch: true },
+  'phone at 125': { width: 390, height: 844, touch: true, size: 125 },
+  'narrow phone at 125': { width: 320, height: 640, touch: true, size: 125 },
+  tablet: { width: 1024, height: 768, touch: true },
+  computer: { width: 1280, height: 800, touch: false }
+};
+const PHONES = ['phone', 'narrow phone', 'phone at 125', 'narrow phone at 125'];
+const BROKEN = 'cannot play this sound';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const same = (got, want, what) => {
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+};
+const until = async (is, what) => {
+  for (const end = Date.now() + 10000; !(await is()); await wait(50)) if (Date.now() > end) throw new Error(`never: ${what}`);
+};
+const block = (id, row, more) => ({
+  id, kind: 'text', col: 1, row, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
+  font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: '', file: 0, bg: 0, ...more
+});
+const WORDS = block('tttttttttt1', 1, { md: 'the otters swim at noon' });
+const SOUND = block('ssssssssss1', 6, { kind: 'sound', title: 'otter song', file: 5, h: 2 });
+const SMALL = block('ssssssssss2', 9, { kind: 'sound', title: 'short', file: 5, h: 2, w: 4, fill: 'accent', accent: '#ff8800' });
+const NO_LINKS = { layout: 'row', size: 'medium', links: [] };
+
+function wave() {
+  const bytes = Buffer.alloc(44 + 8000, 128);
+  bytes.write('RIFF', 0);
+  bytes.writeUInt32LE(36 + 8000, 4);
+  bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(8000, 28);
+  bytes.writeUInt16LE(1, 32);
+  bytes.writeUInt16LE(8, 34);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(8000, 40);
+  return bytes;
+}
+
+async function open(browser, view, { cut = false, changed = false, blocks = [WORDS], edit = true, plays = false } = {}) {
+  const { width, height, touch, size = 100 } = VIEWS[view];
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark' });
+  await context.addInitScript((text) => {
+    if (location.protocol === 'about:') return;
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+    localStorage.setItem('settings.shape', '"bubble"');
+    localStorage.setItem('settings.textSize', String(text));
+  }, size);
+  const { host } = new URL(BASE);
+  await context.routeWebSocket(/.*/, () => {});
+  await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
+  const live = { cols: 16, pcols: 3, blocks };
+  const api = { draft: live, changed, cut };
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    const page = (doc, waits) => ({ ...doc, changed: waits, cut: api.cut, followers: 3, joined: null, avatar: null, socials: NO_LINKS });
+    if (p === '/api/me') return json(edit ? { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null });
+    if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (plays && /about-file/.test(p)) return route.fulfill({ status: 200, contentType: 'audio/wav', body: wave() }).catch(() => undefined);
+    if (p === '/api/users/ann/about-blocks/publish') return json({ error: 'down' }, 503);
+    if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
+      const { blocks: sent, cols } = req.postDataJSON();
+      Object.assign(api, { draft: { cols, pcols: 3, blocks: sent }, changed: true });
+      return json(page(api.draft, true));
+    }
+    if (p === '/api/users/ann/about-blocks/draft') return json(page(api.draft, api.changed));
+    if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [null, null, null] });
+    if (p === '/api/users/ann/about-blocks') return json(page(live, false));
+    if (p === '/api/notifications') return json({ settings: {}, items: [] });
+    if (['/api/following', '/api/groups', '/api/dms', '/api/me/watches'].includes(p)) return json([]);
+    return json(null, req.method() === 'GET' ? 404 : 403);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
+  if (edit) {
+    await page.locator('#about-edit').click();
+    await page.locator('#about-undo').waitFor();
+    await wait(800);
+  }
+  const press = async (selector) => {
+    const box = await page.locator(selector).first().boundingBox();
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    if (touch) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  };
+  return { context, page, press, touch, api };
+}
+
+const labels = (page, words) =>
+  page.evaluate((text) => {
+    const shown = [...document.querySelectorAll('span')].filter((el) => el.textContent.trim() === text && el.children.length === 0 && !el.closest('.sr-only') && el.getAttribute('role') !== 'status' && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    return shown.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, right: r.right, y: r.top, bottom: r.bottom, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, spoken: el.closest('[aria-hidden=true]') === null && el.getAttribute('role') !== 'tooltip' };
+    });
+  }, words);
+
+const one = async (page, words) => {
+  await until(async () => (await labels(page, words)).length === 1, `${JSON.stringify(words)} stands once`);
+  const [label] = await labels(page, words);
+  same([label.whole, label.inside, label.spoken], [true, true, false], `${JSON.stringify(words)} is whole, on the screen and not read twice`);
+  return label;
+};
+
+const none = async (page, words) => same(await labels(page, words), [], `${JSON.stringify(words)} on the screen`);
+
+const places = (page, spots) =>
+  page.evaluate((all) => all.flatMap((spot) => [...document.querySelectorAll(spot)].map((el) => {
+    const r = el.getBoundingClientRect();
+    return [spot, r.x, r.y, r.width, r.height].join(' ');
+  })).concat(`${document.documentElement.scrollWidth} ${document.documentElement.scrollHeight}`), spots);
+
+const without = (page, label) =>
+  page.evaluate((what) => {
+    for (const el of document.querySelectorAll(what)) el.style.display = 'none';
+  }, label);
+
+const SOUNDS = ['[data-kind=sound]', '[data-kind=sound] h3', '[data-kind=sound] button', '[data-kind=sound] [role=slider]', '[data-kind=sound] [role=slider] ~ span:not([data-sound-why])'];
+
+const CASES = {
+  'sound: one that cannot play says so': {
+    views: [...PHONES, 'tablet'],
+    how: { edit: false, blocks: [WORDS, SOUND, SMALL] },
+    async run({ page }) {
+      await until(async () => (await labels(page, BROKEN)).length === 2, 'both sounds say it');
+      const rows = await page.evaluate(() => [...document.querySelectorAll('[data-sound-why]')].map((el) => {
+        const r = el.getBoundingClientRect();
+        const cell = el.closest('[data-kind]').getBoundingClientRect();
+        const button = el.parentElement.querySelector('button').getBoundingClientRect();
+        return { whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= cell.left && r.right <= cell.right && r.top >= cell.top && r.bottom <= cell.bottom, free: r.left >= button.right, color: getComputedStyle(el).color === getComputedStyle(document.body).color, spoken: el.getAttribute('aria-hidden'), said: el.parentElement.querySelector('button').getAttribute('aria-label') };
+      }));
+      same(rows, [0, 1].map(() => ({ whole: true, inside: true, free: true, color: true, spoken: 'true', said: BROKEN })), 'the words');
+      const before = await places(page, SOUNDS);
+      await without(page, '[data-sound-why]');
+      same(await places(page, SOUNDS), before, 'places without the words');
+    }
+  },
+  'sound: the window of a block has it at full size': {
+    views: ['phone', 'tablet'],
+    how: { blocks: [WORDS, SOUND] },
+    async run({ page }) {
+      await page.locator(`[data-block="${SOUND.id}"] > [role=button]`).focus();
+      await page.keyboard.press('Enter');
+      await page.locator('#about-modal-face [data-sound-why]').waitFor();
+      await wait(400);
+      const label = await page.evaluate(() => {
+        const el = document.querySelector('#about-modal-face [data-sound-why]');
+        const r = el.getBoundingClientRect();
+        const face = document.querySelector('#about-modal-face').getBoundingClientRect();
+        return { size: Math.abs(r.height - el.offsetHeight) < 0.6 && Math.abs(r.width - el.offsetWidth) < 0.6, inside: r.left >= face.left && r.right <= face.right && r.top >= face.top && r.bottom <= face.bottom };
+      });
+      same(label, { size: true, inside: true }, 'the words in the window');
+    }
+  },
+  'sound: one that plays says nothing': {
+    views: ['phone', 'tablet'],
+    how: { edit: false, plays: true, blocks: [WORDS, SOUND] },
+    async run({ page }) {
+      await page.locator('button[aria-label="play"]').waitFor();
+      await wait(1000);
+      same([await page.locator('button[aria-label="play"]').count(), await page.locator('[data-sound-why]').count()], [1, 0], 'the button and the words');
+    }
+  },
+  'sound: a mouse has the tooltip': {
+    views: ['computer'],
+    how: { edit: false, blocks: [WORDS, SOUND] },
+    async run({ page }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).waitFor();
+      await none(page, BROKEN);
+      const box = await page.locator(`button[aria-label="${BROKEN}"]`).boundingBox();
+      await page.mouse.move(box.x + 8, box.y + 8);
+      await page.mouse.move(box.x + 12, box.y + 12);
+      await one(page, BROKEN);
+      same(await page.locator('[role=tooltip]').allInnerTexts(), [BROKEN], 'the tooltip');
+    }
+  }
+};
+
+(async () => {
+  let failed = 0;
+  let ran = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(CASES).flatMap(([name, { views }]) => views.map((view) => [name, view])).filter(([name, view]) => ONLY.test(`${engine} ${view}: ${name}`));
+    await Promise.all(Array.from({ length: LANES }, async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        const [name, view] = job;
+        ran += 1;
+        let at;
+        try {
+          at = await open(browser, view, CASES[name].how);
+          await CASES[name].run({ ...at, view: VIEWS[view] });
+          console.log(`ok   ${engine} ${view}: ${name}`);
+        } catch (err) {
+          failed += 1;
+          console.log(`FAIL ${engine} ${view}: ${name}: ${err.message.split('\n')[0]}`);
+        } finally {
+          await at?.context.close();
+        }
+      }
+    }));
+    await browser.close();
+  }
+  console.log(failed ? `${failed} of ${ran} failed` : `${ran} of ${ran} pass`);
+  process.exit(failed ? 1 : 0);
+})();
