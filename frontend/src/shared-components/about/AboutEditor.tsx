@@ -1875,7 +1875,7 @@ export function AboutEditor({
   const keepsReason = useUnreadSheet('about-status-notice', compact, sheetSays !== '');
   const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
   const keepsPreset = useUnreadSheet('about-preset-error', true, presetError !== '');
-  const sayNow = toldBefore ? stripSays : stuck ? notSaved(why) : told || (cut ? TOO_LONG : changed ? 'draft' : '');
+  const sayNow = stuck ? notSaved(compact && !sheetSays ? '' : why) : toldBefore ? NOT_PUBLISHED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
