@@ -188,7 +188,7 @@ async function run(browser, shape, phone, nth) {
     refusing = false;
     const publishing = tab.waitForResponse((res) => res.url() === `${about}/publish` && res.ok());
     publishing.catch(() => undefined);
-    if (phone) await until(seen, 'the notice after the sheet of a failed publish');
+    if (phone) await until(async () => (await said('#about-not-published')) === 'not published' && !(await seen()), 'the strip after the sheet of a failed publish');
     await press('#about-done');
     if (!phone) await until(seen, 'the notice coming back after a failed publish');
     go();
