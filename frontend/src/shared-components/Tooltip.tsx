@@ -52,6 +52,7 @@ interface TooltipProps {
   open?: boolean;
   beside?: boolean;
   sides?: TooltipAt[];
+  inside?: boolean;
   alone?: boolean;
   quiet?: boolean;
   reach?: string;
@@ -78,6 +79,28 @@ function around(wrapper: HTMLElement): Box | null {
   return box;
 }
 
+function spotInside(wrapper: HTMLElement, tip: HTMLElement, row: Box): [number, number] {
+  const rect = (what: string) => wrapper.querySelector(what)?.getBoundingClientRect() ?? row;
+  const name = rect('[data-tip-name]');
+  const signs = rect('[data-tip-over]');
+  const right = row.right - EDGE;
+  const from = name.right + GAP;
+  const sized = (room: number, thin: boolean) => {
+    tip.style.maxWidth = `${Math.max(0, room)}px`;
+    tip.style.paddingBlock = thin ? '0' : '';
+    const { width, height } = tip.getBoundingClientRect();
+    return { width, height, fits: height <= row.bottom - row.top && tip.scrollWidth <= tip.clientWidth };
+  };
+  const inRow = (line: Box, height: number) => Math.max(row.top, Math.min((line.top + line.bottom - height) / 2, row.bottom - height));
+  const whole = sized(right - row.left - EDGE, false);
+  if (whole.fits && from + whole.width <= right) return [from, inRow(name, whole.height)];
+  const beside = sized(right - from, true);
+  if (beside.fits) return [from, inRow(row, beside.height)];
+  const { width, height } = sized(right - row.left - EDGE, true);
+  const under = signs.top >= name.bottom - 1 ? Math.max(name.bottom, inRow(signs, height)) : inRow(signs, height);
+  return [right - width, Math.max(row.top, Math.min(under, row.bottom - height))];
+}
+
 function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
 }
@@ -87,7 +110,7 @@ const behindDialog = (el: HTMLElement | null) => {
   return !!dialog && !dialog.contains(el);
 };
 
-export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, alone = false, quiet = false, reach, onHide, children }: TooltipProps) {
+export function Tooltip({ content, at: asked, id, className, hideOnPress = false, open = false, beside = false, sides, inside = false, alone = false, quiet = false, reach, onHide, children }: TooltipProps) {
   const at = asked ?? 'top';
   const wrapper = useRef<HTMLSpanElement | null>(null);
   const tip = useRef<HTMLSpanElement | null>(null);
@@ -249,6 +272,12 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
     const place = () => {
       const box = wrapper.current && around(wrapper.current);
       if (!box) return;
+      if (inside && wrapper.current) {
+        const [x, y] = spotInside(wrapper.current, el, box);
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        return;
+      }
       const h = el.offsetHeight;
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
@@ -300,8 +329,10 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       grew.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
+      el.style.maxWidth = '';
+      el.style.paddingBlock = '';
     };
-  }, [drawn, at, asked, host, beside, sides]);
+  }, [drawn, at, asked, host, beside, sides, inside]);
 
   return (
     <>

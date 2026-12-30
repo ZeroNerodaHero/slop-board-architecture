@@ -14,7 +14,7 @@ interface TapReasonProps {
   id?: string;
   tip?: string;
   at?: TooltipAt;
-  tapAt?: TooltipAt | TooltipAt[];
+  tapAt?: TooltipAt | TooltipAt[] | 'inside';
   named?: boolean;
   className?: string;
   tapClassName?: string;
@@ -78,8 +78,9 @@ export function TapReason({ why, id, tip, at, tapAt, named = false, className, t
     >
       <Tooltip
         content={open ? why : (tip ?? why)}
-        at={open && typeof tapAt === 'string' ? tapAt : at}
+        at={open && typeof tapAt === 'string' && tapAt !== 'inside' ? tapAt : at}
         sides={open && Array.isArray(tapAt) ? tapAt : undefined}
+        inside={open && tapAt === 'inside'}
         open={open}
         quiet={named && open}
         className={cn(className, open && FITS, open && tapClassName)}
