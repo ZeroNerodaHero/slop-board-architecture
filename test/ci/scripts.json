@@ -16,8 +16,9 @@
   },
   "runs": [
     { "script": "about-block-fonts", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 30, "webkit": 15 } },
-    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 110, "webkit": 145 }, "variant": "part 1 of 2", "env": { "PART": "1/2" } },
-    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 110, "webkit": 145 }, "variant": "part 2 of 2", "env": { "PART": "2/2" } },
+    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 115 }, "variant": "part 1 of 3", "env": { "PART": "1/3" } },
+    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 115 }, "variant": "part 2 of 3", "env": { "PART": "2/3" } },
+    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 115 }, "variant": "part 3 of 3", "env": { "PART": "3/3" } },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 180 } },
     { "script": "about-double-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 125 } },
