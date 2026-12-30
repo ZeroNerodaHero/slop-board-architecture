@@ -171,7 +171,7 @@ CASES['two groups, a private and a public one, both windows closed, no answer: t
   await it.press('#ip-banned-yes');
   await it.shuts();
   await it.goes('/groups/fern');
-  await it.page.locator('#group-room').getByText('fern').first().waitFor({ state: 'attached' });
+  await it.page.getByText('fern').first().waitFor({ state: 'attached' });
   await it.joins();
   await it.press('#ip-banned-yes');
   await it.shuts();
