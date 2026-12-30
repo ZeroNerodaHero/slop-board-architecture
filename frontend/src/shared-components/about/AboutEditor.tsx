@@ -182,8 +182,9 @@ export function AboutEditor({
   const [finishes, setFinishes] = useState(false);
   const [status, setStatus] = useState('');
   const [refusal, setRefusal] = useState(() => desk.unsent());
-  const full = useRef<{ timer: number; saved: boolean } | null>(null);
-  useEffect(() => () => window.clearTimeout(full.current?.timer), []);
+  const [heard, setHeard] = useState(0);
+  const full = useRef(0);
+  useEffect(() => () => window.clearTimeout(full.current), []);
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsaved] = useState(desk.unsaved);
@@ -324,7 +325,7 @@ export function AboutEditor({
     };
   }, [dropOn]);
 
-  const unreadFull = (s: string) => (s === FULL && latest.current.length >= BLOCKS_MAX && (keepNotice || full.current !== null) ? s : '');
+  const unreadFull = (s: string) => (s === FULL && latest.current.length >= BLOCKS_MAX && (keepNotice || full.current !== 0) ? s : '');
 
   useLayoutEffect(
     () =>
@@ -351,7 +352,6 @@ export function AboutEditor({
           setPublishing(desk.finishing);
         },
         saved: () => {
-          if (full.current) full.current.saved = true;
           setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : unreadFull(s)));
         },
         place: (id, part) => placed.current?.(id, part),
@@ -534,12 +534,10 @@ export function AboutEditor({
   const isFull = () => {
     if (latest.current.length < BLOCKS_MAX) return false;
     setStatus(FULL);
-    window.clearTimeout(full.current?.timer);
-    const said = { saved: false, timer: 0 };
-    full.current = said;
-    said.timer = window.setTimeout(() => {
-      full.current = null;
-      if (!keepNotice && (desk.unsaved || desk.sending || said.saved)) setStatus((s) => (s === FULL ? '' : s));
+    window.clearTimeout(full.current);
+    full.current = window.setTimeout(() => {
+      full.current = 0;
+      if (!keepNotice) setStatus((s) => (s === FULL ? '' : s));
     }, FULL_MS);
     return true;
   };
@@ -2119,10 +2117,12 @@ export function AboutEditor({
       {compact && told !== NOT_SAVED && (
         <TextNotice
           id="about-status-notice"
+          key={heard}
           text={sheetSays}
           keeps={keepsReason}
           onClose={() => {
             if (!window.matchMedia(MOBILE_QUERY).matches) return;
+            setHeard((n) => n + 1);
             setStatus('');
             if (told === refusal) setRefusal('');
           }}
