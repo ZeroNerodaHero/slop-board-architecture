@@ -527,6 +527,34 @@ const keepsOld = async (at, old, words) => {
   await enterLink(at, 'https://shop.example/');
   await link(at, 'https://shop.example/', '', 'https://shop.example/');
 };
+const linkNow = ({ page }) => page.locator(LINK).evaluate((el) => [el.value, el.selectionStart, el.selectionEnd, document.activeElement === el]);
+const linkIs = async (at, want, when) => {
+  await wait(150);
+  sameJson(await linkNow(at), want, `the field ${when}`);
+};
+const linkReads = async (at, text, when) => {
+  await until(async () => (await linkNow(at))[0] === text, `the field reads ${text} ${when}`);
+  await wait(200);
+  expect((await linkNow(at))[0] === text, `the field ends with ${(await linkNow(at))[0]} ${when}`);
+};
+const closed = async (at, shut) => {
+  await shut(at);
+  await at.page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await edit(at, FIRST);
+};
+const LEAVES = {
+  tab: ({ page }) => page.keyboard.press('Tab'),
+  'shift and tab': ({ page }) => page.keyboard.press('Shift+Tab'),
+  'a press elsewhere': (at) => at.page.locator('#about-set-w-value, #about-set-w').first().click(),
+  'another window': ({ page }) => page.locator(LINK).evaluate((el) => {
+    el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    setTimeout(() => el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })), 60);
+  }),
+  'the done key': (at) => at.phone ? at.page.keyboard.press('Enter') : at.page.keyboard.press('Tab'),
+  'the cross': (at) => closed(at, ({ page }) => page.locator('#about-modal-close').click()),
+  escape: (at) => closed(at, ({ page }) => page.keyboard.press('Escape')),
+  'a press beside the window': (at) => closed(at, ({ page }) => page.mouse.click(4, 60))
+};
 const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE], ['https//shop.example', BAD_START], ['https://https://shop.example', TWO_STARTS]];
 const GOOD = 'https://shop.example/a';
 const WHY = '#about-set-href-why';
@@ -1129,7 +1157,7 @@ const fromLink = (word, free, arrives) => [{ md: spotted(free), href: `${SITE}wo
   await at.page.locator(LINK).fill(`${SITE}${word}`);
   const from = await pickInLink(at, SITE.length);
   await mouseDrag(at, from, await boxSpot(at, 'fern', 2));
-  expect((await at.page.locator(LINK).inputValue()) === `${SITE}${whole ? '' : word}`, `the link has ${await at.page.locator(LINK).inputValue()}`);
+  expect((await at.page.locator(LINK).inputValue()) === `${SITE}${whole ? '' : encodeURI(word)}`, `the link has ${await at.page.locator(LINK).inputValue()}`);
   await says(at, whole ? '' : CUT, whole ? 0 : 1);
   const now = await boxLetters(at);
   expect(now.startsWith(`moss lark fe${arrives}rn\n`), `the box has ${now.slice(0, 30)}`);
@@ -1812,6 +1840,105 @@ const tests = {
     sameJson(await publicLinks(at), ['https://shop.example/'], 'the links of the published page');
   }],
   'link: a page saved with a sign in the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_SITE }, (at) => keepsOld(at, OLD_SITE, BAD_SITE)],
+  'link: every engine marks the same site names': ['odd', async (at) => {
+    await edit(at, FIRST);
+    for (const [text, words, saved] of [['https://sh%21op.example/', BAD_SITE, ''], ['https://M\u00dcNCHEN.example/', '', 'https://xn--mnchen-3ya.example/'], ['https://sh*op.example/', BAD_SITE, ''], ['https://[::1])', '', 'https://[::1]/']]) {
+      await enterLink(at, text);
+      await link(at, text, words, saved);
+    }
+  }],
+  'link: the field shows the saved address once it is left, and what was typed while it is marked': ['odd', async (at) => {
+    const site = 'https://shop.example/';
+    const texts = ['https://shop.example)', '"https://shop.example"', 'shop.example', '\u200bhttps://shop.example/'];
+    await edit(at, FIRST);
+    for (const [i, [how, leave]] of Object.entries(LEAVES).entries()) {
+      const text = texts[i % texts.length];
+      await enterLink(at, '');
+      await typeLink(at, text);
+      await linkIs(at, [text, text.length, text.length, true], `before ${how}`);
+      await wait(1000);
+      await until(() => href(at) === site, `the link is saved before ${how}`);
+      const { saves } = at.api;
+      await leave(at);
+      await until(async () => (await linkNow(at))[0] === site, `the field shows the saved address after ${how}`);
+      await wait(900);
+      expect(at.api.saves === saves && href(at) === site, `${how} saved the link again`);
+    }
+    await typeLink(at, 'a');
+    await linkIs(at, [`${site}a`, site.length + 1, site.length + 1, true], 'typed on in');
+    await until(() => href(at) === `${site}a`, 'the letter behind the clean address is saved');
+    await enterLink(at, 'https//shop.example)');
+    await at.page.keyboard.press('Tab');
+    await link(at, 'https//shop.example)', BAD_START, '');
+  }],
+  'link: the letters and the caret stay while a closing sign is typed and typed on behind': ['odd', async (at) => {
+    const text = 'https://shop.example)';
+    await edit(at, FIRST);
+    await typeLink(at, text);
+    await wait(900);
+    await linkIs(at, [text, text.length, text.length, true], 'at rest with the caret in it');
+    await at.page.keyboard.press('ArrowLeft');
+    await at.page.keyboard.press('Shift+ArrowLeft');
+    await linkIs(at, [text, text.length - 2, text.length - 1, true], 'with a letter picked');
+    for (let i = 0; i < 2; i += 1) await at.page.keyboard.press('ArrowRight');
+    await at.page.keyboard.type('/a');
+    await link(at, `${text}/a`, BAD_SITE, '');
+    await at.page.keyboard.press('Tab');
+    await linkReads(at, `${text}/a`, 'left with a mark');
+    await at.page.locator(LINK).evaluate((el) => {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    for (let i = 0; i < 2; i += 1) await at.page.keyboard.press('Backspace');
+    await link(at, text, '', 'https://shop.example/');
+  }],
+  'link: one undo after the field was left brings the link before, one redo the clean one': [{ md: 'odd', href: GOOD }, async (at) => {
+    const site = 'https://shop.example/';
+    const { page } = at;
+    await edit(at, FIRST);
+    await page.locator(LINK).focus();
+    await page.keyboard.press('Tab');
+    await wait(900);
+    expect(at.api.saves === 0 && (await page.locator('#about-undo').isDisabled()), 'a look at the link made a step or a save');
+    const step = async (key, want) => {
+      await page.keyboard.press(key);
+      await until(() => href(at) === want, `${key} saves ${want}`);
+      await linkReads(at, want, `after ${key}`);
+    };
+    for (const text of ['https://shop.example)', '"https://shop.example"']) {
+      await page.locator(LINK).focus();
+      await page.locator(LINK).evaluate((el) => el.select());
+      await page.keyboard.insertText(text);
+      await until(() => href(at) === site, 'the link is saved');
+      await page.keyboard.press('Tab');
+      await linkReads(at, site, 'after tab');
+      await step(`${mod}+z`, GOOD);
+      expect(await page.locator('#about-undo').isDisabled(), 'the leave is a step of its own');
+      await step(`${mod}+Shift+z`, site);
+      await step(`${mod}+z`, GOOD);
+    }
+  }],
+  "link: the browser's undo and redo from the title bring a left link back and forth whole": [{ ...headed('title', 40), href: GOOD }, async (at) => {
+    const site = 'https://shop.example/';
+    const { page } = at;
+    await enterField(at, 'title', 0);
+    await page.keyboard.type('q');
+    await page.locator(LINK).focus();
+    await page.locator(LINK).evaluate((el) => el.select());
+    await page.keyboard.insertText('https://shop.example)');
+    await enterField(at, 'title', 3);
+    await until(async () => (await linkNow(at))[0] === site && href(at) === site, 'the clean address is shown and saved');
+    for (const [key, times, want] of [['z', 1, GOOD], ['Shift+z', 3, site], ['z', 3, GOOD], ['Shift+z', 1, site]]) {
+      for (let i = 0; i < times; i += 1) {
+        await page.keyboard.press(`${mod}+${key}`);
+        await wait(150);
+        const [now] = await linkNow(at);
+        expect([GOOD, site].includes(now), `the link is ${now} after ${key}`);
+      }
+      if (times === 3 || want === GOOD) await until(async () => (await linkNow(at))[0] === want, `${key} shows ${want}`);
+      await until(async () => (await linkNow(at))[0] === href(at), `${key} saves what is shown`);
+    }
+  }],
   'link: a start that is typed wrong is marked, and neither saved nor published': ['odd', async (at) => {
     await edit(at, FIRST);
     for (const enter of [typeLink, pasteLink]) {

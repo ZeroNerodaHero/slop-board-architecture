@@ -12,7 +12,7 @@ import {
 } from '@remixicon/react';
 import { type DragEvent, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
-import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, heldLink, linkFault, ownDrop } from '@/infra/about-blocks';
+import { type AboutBlock, ALIGNS, type BlockKind, FONT_WORD, FONTS, PAD_MAX, PAD_MIN, PAD_STEP, VALIGNS, WANTS, isVideo, LINK_MAX, heldLink, linkFault, ownDrop, shownLink } from '@/infra/about-blocks';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { Button } from '@/shared-components/Button';
 import { INPUT } from '@/shared-components/input';
@@ -26,6 +26,7 @@ import { cn } from '@/utils/cn';
 import { ColorPick } from './ColorPick';
 import { ColorPop, popFocusables } from './ColorPop';
 import { copies, takeFrom, useDragSource } from './drag-source.ts';
+import { LinkSteps } from './link-steps.ts';
 
 const ROW = 'grid grid-cols-[3rem_minmax(0,1fr)] items-center gap-2';
 const KEY = 'text-xs text-textTertiary';
@@ -135,16 +136,44 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
   );
 }
 
+const FINGER = '(hover: none) and (pointer: coarse)';
+
 type LinkPart = Pick<AboutBlock, 'href' | 'held'>;
 
 function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: string; value: string; held?: string; small: boolean; onChange: (part: LinkPart) => void; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const source = useDragSource(true);
   const dropped = useRef<LinkPart | null>(null);
+  const inside = useRef(false);
+  const dragged = useRef(false);
+  const [steps] = useState(() => new LinkSteps(shownLink(value)));
+  const show = (el: HTMLInputElement, text: string) => {
+    if (el.value === text) return;
+    el.value = text;
+    steps.wrote(text);
+  };
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && el.value !== value) el.value = value;
+    if (!el || (el.value === value && (inside.current || dragged.current))) return;
+    if (!inside.current) dragged.current = false;
+    show(el, inside.current ? value : shownLink(value));
   }, [value]);
+  const leave = () => {
+    inside.current = false;
+    setTimeout(() => {
+      const el = ref.current;
+      if (!el || inside.current || dragged.current) return;
+      show(el, shownLink(el.value));
+      steps.rests(el.value);
+    });
+  };
+  const enter = () => {
+    inside.current = true;
+  };
+  const byHand = () => {
+    dragged.current = false;
+  };
+  const change = (href: string) => onChange({ href, held: heldLink(href, dropped.current?.href === href ? dropped.current.held : held) });
   const fault = linkFault(value);
   const onDrop = (e: DragEvent<HTMLInputElement>) => {
     const el = e.currentTarget;
@@ -175,7 +204,30 @@ function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: s
         aria-describedby={fault ? `${id}-error` : undefined}
         defaultValue={value}
         placeholder="link"
-        onChange={({ target: { value: href } }) => onChange({ href, held: heldLink(href, dropped.current?.href === href ? dropped.current.held : held) })}
+        onInput={(e) => {
+          const el = e.currentTarget;
+          const { inputType } = e.nativeEvent as InputEvent;
+          if (inputType !== 'historyUndo' && inputType !== 'historyRedo') return steps.typed(el.value);
+          const text = steps.stepped(inputType === 'historyUndo' ? 'undo' : 'redo', el.value);
+          if (text === null) return;
+          el.value = text;
+          change(text);
+        }}
+        onChange={({ target, nativeEvent }) => {
+          const { value: href } = target;
+          const { inputType = '' } = nativeEvent as InputEvent;
+          if (!inside.current || source.current?.field === target || inputType === 'deleteByDrag') dragged.current = true;
+          else if (!inputType.startsWith('history')) dragged.current = false;
+          change(href);
+        }}
+        onFocus={enter}
+        onBlur={leave}
+        onPointerDown={byHand}
+        onKeyDown={(e) => {
+          if (e.metaKey || e.ctrlKey) return;
+          byHand();
+          if (e.key === 'Enter' && !shouldIgnore(e.nativeEvent) && window.matchMedia(FINGER).matches) e.currentTarget.blur();
+        }}
         onDrop={onDrop}
         className={cn(INPUT, 'h-7 min-w-0 flex-1 py-0 text-sm max-md:h-10', fault && 'border-decrease pr-7 focus:border-decrease')}
       />

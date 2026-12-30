@@ -830,6 +830,10 @@ export function cleanLink(raw: string): string | null {
   return startedFault(link) ? null : httpUrl(link.address);
 }
 
+export function shownLink(raw: string): string {
+  return cleanLink(raw) ?? raw;
+}
+
 export function heldLink(next: string, held?: string): string | undefined {
   return linkFault(next) ? (held ?? '') : undefined;
 }
