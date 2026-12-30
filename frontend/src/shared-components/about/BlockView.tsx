@@ -625,6 +625,8 @@ const DAY_ROW = cn(
   '[[data-letters]_&]:h-auto [[data-lines]_&]:rounded-card [[data-letters]_&]:min-w-min [[data-letters]_&]:grid-flow-row [[data-letters]_&]:auto-rows-[calc(1.75rem-2px)] [[data-letters]_&]:grid-cols-[repeat(var(--letters),minmax(min-content,1fr))]',
   '[[data-tight]_&>button]:px-px [[data-letters]_&>button]:transition-[color] [[data-letters]_&>span]:hidden [[data-letters]_&>[aria-checked=true]]:bg-backgroundTertiary [[data-letters]_&>[aria-checked=true]:not(:focus-visible)]:border-secondaryStroke'
 );
+const DAY_INKS =
+  '[&>button]:text-[rgb(var(--day-ink))] [&>button:hover:enabled]:text-[rgb(var(--picture-ink))] [&>[aria-checked=true]]:text-[rgb(var(--picture-ink))]';
 
 function DayRow({ children }: { children: ReactNode }) {
   const row = useRef<HTMLDivElement>(null);
@@ -700,7 +702,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
           value={WEEKDAYS[day] ?? 'mo'}
           onChange={(d) => setDay(Math.max(0, WEEKDAYS.indexOf(d)))}
           disabled={edit}
-          className={DAY_ROW}
+          className={cn(DAY_ROW, (b.fill === 'accent' || b.fill === 'image') && !b.ink && DAY_INKS)}
         />
       </DayRow>
       <div
