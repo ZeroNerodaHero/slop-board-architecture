@@ -3337,6 +3337,48 @@ for (const phone of [false, true])
         }
       ]);
     }
+const inserted = (page, words) => page.keyboard.insertText(words);
+const LINE_OVER = [
+  ['pasted over two words', 8, pasteWords, 'a b', [], 'a bq day out'],
+  ['pasted over one word', 3, pasteWords, 'a b', [], 'a bq tiny day out', 'tiny day'],
+  ['pasted over two words, undone', 8, pasteWords, 'a b', [UNDO], 'new tiny day out'],
+  ['pasted over two words, undone and redone', 8, pasteWords, 'a b', [UNDO, REDO], 'a bq day out'],
+  ['pasted over two words, undone and redone twice', 8, pasteWords, 'a b', [UNDO, REDO, UNDO, REDO], 'a bq day out'],
+  ['with a tab, pasted over two words', 8, pasteWords, 'a\tb', [], 'a bq day out'],
+  ['of emoji, pasted over two words', 8, pasteWords, '🎉 🎈', [], '🎉 🎈q day out'],
+  ['put in at once over two words', 8, inserted, 'a b', [], 'a bq day out'],
+  ['put in at once over two words, undone', 8, inserted, 'a b', [UNDO], 'new tiny day out'],
+  ['put in at once over two words, undone and redone', 8, inserted, 'a b', [UNDO, REDO], 'a bq day out'],
+  ['pasted over two words of a middle line', 8, pasteWords, 'a b', [], 'one|a bq day out|six', 'day', (line) => `one\n\n${line}\n\nsix`],
+  ['pasted over two words of a list', 8, pasteWords, 'a b', [], 'one|a bq day out|six', 'day', (line) => `- one\n- ${line}\n- six`]
+];
+for (const phone of [false, true])
+  for (const [what, picked, put, words, keys, rows, marked = 'day', around = (line) => line] of LINE_OVER)
+    for (const mark of phone || keys.length || rows.startsWith('one') ? GAP_MARKS.slice(0, 1) : GAP_MARKS) {
+      const rest = `${mark(marked)} out`;
+      const md = around(`${'new tiny '.slice(0, picked + 1)}${rest}`);
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: one line ${what} keeps the space behind it in ${JSON.stringify(md)}`,
+        async (browser, user) => {
+          const page = await edit(browser, user, phone, md, async ({ page, caret }) => {
+            await caret('new', 0);
+            await pressAll(page, Array(picked).fill('Shift+ArrowRight'));
+            const was = await wordsIn(page);
+            await put(page, words);
+            await pressAll(page, keys);
+            const now = await wordsIn(page);
+            expect(ENGINE !== 'chromium' || !now.includes('&nbsp;'), `the box holds ${now}`);
+            if (keys.at(-1) === UNDO) expect(now === was, `the undo leaves ${now}`);
+            else await page.keyboard.type('q');
+            const shown = await shownLines(page);
+            expect(shown === rows, `the box shows ${JSON.stringify(shown)}`);
+            return keys.at(-1) === UNDO ? md : around(`${words.replace('\t', ' ')}q ${rest}`);
+          });
+          const seen = page.split(/<\/(?:p|li)>/).map((row) => typedIn(row).trim()).filter(Boolean).join('|');
+          expect(seen === rows, `the page has ${page}`);
+        }
+      ]);
+    }
 const MANY_LINES = Array.from({ length: 1500 }, (_, i) => `line ${i + 1}`).join('\n');
 for (const [what, right, picked, end, md = 'we **love** summer'] of [
   ['behind the bold word', 7, 0, ' summer'],
