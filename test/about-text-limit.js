@@ -342,6 +342,7 @@ const ordered = (order) => ({
 const LINK = '#about-set-href';
 const TOO_LONG = 'too long: 500 characters at most';
 const NO_START = 'needs http or https';
+const BAD_SITE = 'check the site name';
 const address = (n, start = 'https://shop.example/item?track=') => `${start}${'k'.repeat(n - start.length - 7)}THE-END`;
 const href = ({ api }) => api.draft.blocks.find((b) => b.id === FIRST).href;
 
@@ -1234,6 +1235,18 @@ const tests = {
     }
     await enterLink(at, 'shop.example/a');
     await link(at, 'shop.example/a', '', 'https://shop.example/a');
+  }],
+  'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
+    await edit(at, FIRST);
+    for (const text of ['https://xn--a.example/', 'xn--abc.example']) {
+      await enterLink(at, text);
+      await link(at, text, BAD_SITE, '');
+    }
+    await at.page.locator(box(FIRST)).focus();
+    await at.page.keyboard.type('words ');
+    await until(() => /words/.test(md(at, FIRST)) && href(at) === '', 'the words are saved');
+    await enterLink(at, 'https://xn--mnchen-3ya.example/');
+    await link(at, 'https://xn--mnchen-3ya.example/', '', 'https://xn--mnchen-3ya.example/');
   }],
   'notice: a paste over the limit is told, and undo takes it back': ['odd', async (at) => {
     await edit(at, FIRST);
