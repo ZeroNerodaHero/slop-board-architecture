@@ -1,4 +1,4 @@
-import { type AboutBlock, across, biggest, gapFor, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sizeIn } from './about-blocks.ts';
+import { type AboutBlock, across, biggest, EDGE_PX, gapFor, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sideOf, sizeIn } from './about-blocks.ts';
 import { BREAKS_AFTER, FULL_WIDTH, HEAVIER, NEVER_FIRST, plainLetter, plainSpace, SPACE } from './about-letters.ts';
 import { inline } from './markdown.ts';
 
@@ -90,7 +90,6 @@ const LEAST_CELL_PX = 67;
 const WIDEST_CELL_PX = 135.4;
 const CELL_STEPS = 64;
 const TEXT_SIZES = [0.8, 1, 1.25];
-const EDGE_PX = 2;
 const PAD_PX = 12;
 const leastPad = (b: AboutBlock) => Math.min(4, Math.max(0, padOf(b.pad) - 4));
 const LEAST_ROOM_PX = 8;
@@ -303,7 +302,10 @@ function marginsIn(b: AboutBlock, room: number): Margins {
 type View = { cell: number; text: number; part: number };
 
 const pitchOf = (cols: number, cell: number) => (cell * SMALL - gapFor(SMALL) + gapFor(cols)) / cols;
-const roomOf = (b: AboutBlock, w: number, cols: number, { cell, text }: View) => (w * pitchOf(cols, cell) - gapFor(cols) - EDGE_PX - 2 * padOf(b.pad)) / text - (b.kind === 'heading' ? FACE_PX : 0);
+const roomOf = (b: AboutBlock, w: number, cols: number, { cell, text }: View) => {
+  const wide = w * pitchOf(cols, cell) - gapFor(cols);
+  return (wide - EDGE_PX - 2 * sideOf(b, wide)) / text - (b.kind === 'heading' ? FACE_PX : 0);
+};
 
 function wordsTall(b: AboutBlock, room: number): number | null {
   const pad = 2 * padOf(b.pad);

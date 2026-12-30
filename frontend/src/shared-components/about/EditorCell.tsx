@@ -1,6 +1,6 @@
 import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
-import { type AboutBlock, blockWord, hMax, type Rect } from '@/infra/about-blocks';
+import { type AboutBlock, blockPx, blockWord, hMax, type Rect, sideOf } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
 import { DropTarget } from '@/shared-components/FileDrop';
 import { UploadProgress } from '@/shared-components/UploadProgress';
@@ -112,7 +112,7 @@ export const EditorCell = memo(function EditorCell({
       >
         <div data-fit className="pointer-events-none h-full overflow-hidden">
           <UploadProgress kind="bucket" state={busy} className="h-full">
-            <CellRoom width={editorWidth(docked)} share={b.w / cols} pad={b.pad} limits={limits}>
+            <CellRoom width={editorWidth(docked)} share={b.w / cols} pad={sideOf(b, blockPx(editorWidth(docked), cols, b.w))} limits={limits}>
               <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-ink-${b.id}`, on: false, editable: false, bar: false, onPatch: NO_PATCH }} />
             </CellRoom>
           </UploadProgress>

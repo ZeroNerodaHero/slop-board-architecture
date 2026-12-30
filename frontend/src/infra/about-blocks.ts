@@ -204,13 +204,29 @@ export const SUB_MAX = 160;
 
 export interface TextFit {
   className: string;
-  style: { padding: string; '--fit-y': string; '--fit-min': string };
+  style: { padding: string; '--side': string; '--fit-y': string; '--fit-min': string };
   inset: string;
   band: string;
 }
 
 const GUIDE_GAP = 3;
 const FIT_MIN = 4;
+export const EDGE_PX = 2;
+const LEAST_WORDS_PX = 28;
+const KEPT_PX = EDGE_PX + LEAST_WORDS_PX;
+
+export function mostSide(wide: number): number {
+  return Math.max(0, (wide - KEPT_PX) / 2);
+}
+
+export function sideOf(b: Pick<AboutBlock, 'kind' | 'fill' | 'pad'>, wide: number): number {
+  const pad = padOf(b.pad);
+  return b.kind === 'text' && b.fill !== 'none' ? Math.min(pad, mostSide(wide)) : pad;
+}
+
+export function blockPx(width: number, cols: number, w: number): number {
+  return ((width + gapFor(cols)) * w) / cols - gapFor(cols);
+}
 
 const SPACE = "before:min-h-[var(--fit-min)] before:flex-[1_1_0px] before:content-[''] after:min-h-[var(--fit-min)] after:flex-[1_1_0px] after:content-['']";
 const VALIGN_CLASS: Record<VAlign, string> = { top: 'before:max-h-[var(--fit-y)]', middle: '', bottom: 'after:max-h-[var(--fit-y)]' };
@@ -218,13 +234,12 @@ const VALIGN_CLASS: Record<VAlign, string> = { top: 'before:max-h-[var(--fit-y)]
 export function textFit(b: Partial<Pick<AboutBlock, 'valign' | 'pad'>>): TextFit {
   const x = padOf(b.pad);
   const y = Math.max(0, x - 4);
-  const box = `${y}px ${x}px`;
-  const inset = `${Math.max(0, y - GUIDE_GAP)}px ${Math.max(0, x - GUIDE_GAP)}px`;
+  const side = `min(${x}px, var(--most-side, ${x}px))`;
   return {
     className: ['gap-0', SPACE, VALIGN_CLASS[valignOf(b.valign)]].filter(Boolean).join(' '),
-    style: { padding: `0px ${x}px`, '--fit-y': `${y}px`, '--fit-min': `${Math.min(y, FIT_MIN)}px` },
-    inset,
-    band: box
+    style: { padding: `0px min(${x}px, max(0px, calc((100% - ${KEPT_PX}px) / 2)))`, '--side': side, '--fit-y': `${y}px`, '--fit-min': `${Math.min(y, FIT_MIN)}px` },
+    inset: `${Math.max(0, y - GUIDE_GAP)}px max(0px, calc(${side} - ${GUIDE_GAP}px))`,
+    band: `${y}px ${side}`
   };
 }
 

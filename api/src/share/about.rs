@@ -13,6 +13,7 @@ const GAP: f32 = 8.0;
 const TIGHT_GAP: f32 = 4.0;
 const TIGHT_FROM: i64 = 32;
 const PAD: f32 = 12.0;
+const LEAST_WORDS: f32 = 28.0;
 const BG: &str = "#0f1115";
 const BG2: &str = "#181b22";
 const BG3: &str = "#20242e";
@@ -309,7 +310,8 @@ fn inner(r: Rect, b: &Block) -> Rect {
         return r;
     }
     let pad = b.pad.map_or(PAD, |p| p.clamp(0, 48) as f32);
-    Rect { x: r.x + pad, y: r.y + pad, w: (r.w - pad * 2.0).max(0.0), h: (r.h - pad * 2.0).max(0.0) }
+    let side = if b.kind == "text" { pad.min(((r.w - LEAST_WORDS) / 2.0).max(0.0)) } else { pad };
+    Rect { x: r.x + side, y: r.y + pad, w: (r.w - side * 2.0).max(0.0), h: (r.h - pad * 2.0).max(0.0) }
 }
 
 fn ink(b: &Block, light: bool, fallback: &str) -> String {

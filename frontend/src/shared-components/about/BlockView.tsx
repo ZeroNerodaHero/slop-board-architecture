@@ -16,7 +16,6 @@ import {
   isVideo,
   markdownToHtml,
   PAD_DEFAULT,
-  padOf,
   type TextFit,
   textFit,
   todayIndex
@@ -203,7 +202,7 @@ function Shell({
   className?: string;
 }) {
   const paint = look(b, b.fill !== 'none', b.fill === 'card');
-  const room = sideRoom(b.fill === 'none' ? 4 : fit ? padOf(b.pad) : PAD_DEFAULT);
+  const room = sideRoom(b.fill === 'none' ? 4 : PAD_DEFAULT);
   const back: CSSProperties =
     b.fill === 'accent'
       ? { backgroundImage: blendBg(b) }
