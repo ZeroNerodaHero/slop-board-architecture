@@ -35,6 +35,7 @@ const block = (id, row, more) => ({
   font: 'geist', align: 'left', valign: 'top', pad: 12, href: '', title: '', sub: '', md: '', file: 0, bg: 0, ...more
 });
 const WORDS = block('tttttttttt1', 1, { md: 'the otters swim at noon' });
+const OTHER = block('tttttttttt2', 8, { md: 'moss' });
 const SOUND = block('ssssssssss1', 6, { kind: 'sound', title: 'otter song', file: 5, h: 2 });
 const SMALL = block('ssssssssss2', 9, { kind: 'sound', title: 'short', file: 5, h: 2, w: 5, fill: 'accent', accent: '#ff8800' });
 const BAR_OF = '[role=slider][aria-label="position in the sound"]';
@@ -283,16 +284,17 @@ const aroundStrip = (page, step = 2) =>
     const r = el.getBoundingClientRect();
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     const top = r.top - 8;
-    const area = { x: r.left - rem * 0.75, right: r.right + rem * 0.75, y: top, bottom: top + Math.max(44, rem * 2.75) };
-    const whose = (under) => (under === el ? 'own' : under?.closest('#phone-profile-bar button') ? 'bar' : under?.closest('[id^="about-resize-"]') ? 'handle' : under?.closest('[data-block] > [role=button]') ? 'own' : under?.closest('#about-canvas') ? 'square' : 'none');
-    const seen = { own: [], bar: [], handle: [], square: [], none: [] };
+    const area = { x: r.left - rem * 0.75, right: r.right + rem * 0.75, y: top, bottom: r.bottom + 30 };
+    const whose = (under) => (under === el ? 'own' : under?.closest('#phone-profile-bar button') ? 'bar' : under?.closest('[id^="about-resize-"]') ? 'handle' : under?.closest('[data-block] > [role=button]') ? 'block' : under?.closest('#about-canvas') ? 'square' : 'none');
+    const seen = { own: [], bar: [], handle: [], block: [], square: [], none: [] };
     for (let y = area.y + 1.5; y < area.bottom - 1; y += by) {
       for (let x = area.x + 1.5; x < area.right - 1; x += by) {
         const [what, ...near] = [[0, 0], [-1.4, 0], [1.4, 0], [0, -1.4], [0, 1.4]].map(([dx, dy]) => whose(document.elementFromPoint(x + dx, y + dy)));
         if (near.every((other) => other === what)) seen[what].push([x, y]);
       }
     }
-    return { area, tall: area.bottom - area.y, ...seen };
+    const at = r.left + r.width / 2;
+    return { words: [[at, r.top + r.height / 2], [at, r.top - 4]], ...seen };
   }, step);
 const inner = (spots) => spots.filter(([x, y]) => [[-8, 0], [8, 0], [0, -8], [0, 8]].every(([dx, dy]) => spots.some((other) => Math.abs(other[0] - x - dx) < 0.1 && Math.abs(other[1] - y - dy) < 0.1)));
 const outer = (spots) => [(p) => p[1], (p) => -p[1], (p) => p[0], (p) => -p[0]].map((by) => spots.reduce((a, b) => (by(b) < by(a) ? b : a)));
@@ -316,7 +318,25 @@ const reasonShut = async (page, when) => {
 };
 const stripPlaces = async (page) => [...(await barPlaces(page)), ...(await places(page, [`[data-block="${WORDS.id}"]`])).slice(0, -1)];
 const signed = (strip, words) => {
-  same([strip.text, strip.sign, strip.name], [words, true, words], 'the strip with a reason behind it');
+  same([strip.text, strip.sign, strip.name], [words, true, `${words}, show why`], 'the strip with a reason behind it');
+};
+
+const wideTap = async (page, x, y) => {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y, radiusX: 12, radiusY: 12 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+};
+const underWords = (spots, words) => spots.filter(([x]) => Math.abs(x - words[0][0]) < 20).reduce((a, b) => (b[1] < a[1] ? b : a));
+const opensBlock = async ({ page, press }, [x, y], when, wide = false) => {
+  await wait(650);
+  if (wide) await wideTap(page, x, y);
+  else await page.touchscreen.tap(x, y);
+  await page.locator('#about-block-modal').waitFor();
+  await reasonShut(page, when);
+  await press('#about-modal-close');
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await reasonShut(page, `${when} and the x of the block`);
 };
 
 const EDGES = [...NARROW.slice(1, 3).map((one) => ({ ...one, col: 17 - one.w })), { ...NARROW[1], id: 'llllllllll1' }];
@@ -393,7 +413,7 @@ const tapPlay = async (page, i) => {
 };
 
 const CASES = {
-  'strip: a closed reason has a sign, and its area lies under the buttons and handles': {
+  'strip: a closed reason has a sign, and the buttons and handles by it keep their presses': {
     views: PHONES,
     how: { changed: true },
     async run(at) {
@@ -410,8 +430,8 @@ const CASES = {
       signed(strip, 'not published');
       same([strip.box, await stripPlaces(page), strip.ends < at.view.width], [plain.box, before, true], 'the words, the places and the end of the sign');
       const around = await aroundStrip(page);
-      same([around.tall >= 44, around.bar.length, around.handle.length > 0, around.own.length > around.handle.length], [true, 0, true, true], 'the area, its bar buttons, its handles');
-      for (const [x, y] of outer(inner(around.own))) {
+      same([around.bar.length, around.handle.length > 0, around.own.length > 0], [0, true, true], 'the bar buttons, the handles and the own place by the strip');
+      for (const [x, y] of [...around.words, ...outer(inner(around.own))]) {
         await page.touchscreen.tap(x, y);
         await page.locator('#about-status-notice-ok').waitFor();
         same([await page.locator('#about-status-notice-message').innerText(), await page.locator('#about-block-modal').count()], [GONE, 0], `a tap at ${x} ${y}`);
@@ -424,7 +444,7 @@ const CASES = {
       await page.mouse.down();
       await page.mouse.move(x - 60, y + 40, { steps: 6 });
       await page.mouse.up();
-      same([(await size()) < large - 15, await page.locator('#about-status-notice').count()], [true, 0], 'a drag of a handle in the area');
+      same([(await size()) < large - 15, await page.locator('#about-status-notice').count()], [true, 0], 'a drag of a handle by the strip');
       await wait(600);
       const { handle } = await aroundStrip(page);
       const [handleX, handleY] = handle.length ? outer(handle)[0] : [x, y];
@@ -457,7 +477,27 @@ const CASES = {
       await page.locator('#about-status-notice-ok').waitFor();
     }
   },
-  'strip: an empty square under its area still adds a block': {
+  'strip: a block right under it opens at a tap, picked or not': {
+    views: PHONES,
+    how: { changed: true, blocks: [WORDS, OTHER] },
+    async run(at) {
+      const { page, press } = at;
+      await press('#about-done');
+      await page.locator('#about-status-notice-ok').waitFor();
+      await okSheet(page);
+      const picked = await aroundStrip(page);
+      same([picked.handle.length > 0, picked.block.length > 0], [true, true], 'the handles and the place of the picked block');
+      for (const spot of outer(picked.block).slice(0, 3)) await opensBlock(at, spot, `a tap on the picked block at ${spot}`);
+      if (at.engine === 'chromium') await opensBlock(at, underWords(picked.block, picked.words), 'a wide finger on the picked block', true);
+      const { x, y, width, height } = await page.locator(`[data-block="${OTHER.id}"]`).boundingBox();
+      await opensBlock(at, [x + width / 2, y + height / 2], 'a tap on the block further down');
+      const { handle, words, block: free } = await aroundStrip(page);
+      same([handle.length, free.length > picked.block.length], [0, true], 'the handles and the place of the block that is not picked');
+      await opensBlock(at, at.engine === 'chromium' ? underWords(free, words) : outer(free)[0], 'a tap on the block that is not picked', at.engine === 'chromium');
+      signed(await stripOf(page), 'not published');
+    }
+  },
+  'strip: an empty square right under it still adds a block': {
     views: PHONES,
     how: { changed: true, blocks: [{ ...WORDS, row: 4 }] },
     async run(at) {
@@ -466,10 +506,17 @@ const CASES = {
       await page.locator('#about-status-notice-ok').waitFor();
       await okSheet(page);
       const around = await aroundStrip(page);
-      same([around.square.length > 0, around.own.length > 0], [true, true], 'squares and the own place in the area');
-      await page.touchscreen.tap(...outer(around.square)[0]);
-      await page.locator('[aria-label="add block"]').waitFor();
-      await reasonShut(page, 'a tap on an empty square');
+      same([around.square.length > 0, around.own.length > 0], [true, true], 'the squares and the own place by the strip');
+      const taps = [() => page.touchscreen.tap(...outer(around.square)[0])];
+      if (at.engine === 'chromium') taps.push(() => wideTap(page, ...underWords(around.square, around.words)));
+      for (const tap of taps) {
+        await wait(650);
+        await tap();
+        await page.locator('[aria-label="add block"]').waitFor();
+        await reasonShut(page, 'a tap on an empty square');
+        await page.keyboard.press('Escape');
+        await page.locator('[aria-label="add block"]').waitFor({ state: 'detached' });
+      }
     }
   },
   'strip: not saved has the sign too, too long has none': {
@@ -1000,7 +1047,7 @@ const CASES = {
         let at;
         try {
           at = await open(browser, view, CASES[name].how);
-          await CASES[name].run({ ...at, view: VIEWS[view] });
+          await CASES[name].run({ ...at, engine, view: VIEWS[view] });
           console.log(`ok   ${engine} ${view}: ${name}`);
         } catch (err) {
           failed += 1;
