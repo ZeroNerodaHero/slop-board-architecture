@@ -776,11 +776,11 @@ function shrinkLetters(quote: HTMLElement, room: number) {
   }
 }
 
-function useFlush(panel: RefObject<HTMLDivElement | null>, html: string, on: boolean) {
+function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
   useLayoutEffect(() => {
     const el = panel.current;
     const block = el?.parentElement;
-    if (!on || !el || !block) return;
+    if (!el || !block) return;
     const all = [...el.querySelectorAll<HTMLElement>('.about-md > :is(ul, ol, blockquote)')];
     if (all.length === 0) return;
     const widthAs = (one: HTMLElement, width: string) => {
@@ -803,7 +803,7 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string, on: boo
     const sized = new ResizeObserver(fit);
     for (const one of [block, ...all]) sized.observe(one);
     return () => sized.disconnect();
-  }, [panel, html, on]);
+  }, [panel, html]);
 }
 
 function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
@@ -812,7 +812,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
   const shows = dayShows(b, day);
   const panel = useRef<HTMLDivElement>(null);
   const html = shows === 'md' ? htmlOf(b) : '';
-  useFlush(panel, html, b.w === 1);
+  useFlush(panel, html);
   return (
     <Shell b={b} name={name} className="[[data-fitting]_&]:h-auto [[data-fitting]_&]:min-h-full">
       <DayRow>

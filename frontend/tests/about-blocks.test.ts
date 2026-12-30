@@ -927,6 +927,13 @@ test('text rich text round trips bold and regular', () => {
   assert.equal(htmlToMarkdown(markdownToHtml('')), '');
 });
 
+test('a copied large letter keeps its named size, whatever size the page drew it in', () => {
+  const copied = (style: string, size = ' data-size="2xl"') => `<blockquote><p><span${size} style="${style}">W</span> moss</p></blockquote>`;
+  assert.equal(htmlToMarkdown(copied('font-size: 19.3px;')), '> {2xl|W} moss');
+  assert.equal(htmlToMarkdown(copied('color: rgb(1, 2, 3); font-size: 11px; font-weight: 400; display: inline;')), '> {2xl|W} moss');
+  assert.equal(htmlToMarkdown(copied('font-size: 19.3px;', '')), '> W moss');
+});
+
 test('text rich text never passes raw html through', () => {
   const html = markdownToHtml('<img src=x onerror=alert(1)> **ok** <script>x</script>');
   assert.doesNotMatch(html, /<img|<script/);

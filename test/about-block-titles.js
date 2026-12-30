@@ -93,6 +93,7 @@ const WARES = Object.entries(PAINTS).flatMap(([name, more], i) => Object.entries
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
 const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- ${WIDEST}`, `9. ${WIDEST}\n10. ${WIDEST}`, `> ${WIDEST}`, '> {lg|W} moss'].map((md, j) => block(`${font}list${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
+const TWO = INDENTED.map((b, i) => ({ ...b, w: 2, h: 60, col: 1 + i * 2 }));
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
@@ -124,7 +125,7 @@ const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'h
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
 
-async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null }) {
+async function open(browser, view, { blocks, cols = 16, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null }) {
   const { width, height, touch, size } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme });
   await context.addInitScript(([text, name, corners]) => {
@@ -138,7 +139,7 @@ async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const whole = { cols: 16, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined: null, avatar, socials: LINKS };
+  const whole = { cols, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined: null, avatar, socials: LINKS };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -584,6 +585,16 @@ const CASES = {
     async run({ page }) {
       const found = await cutOf(page, GRID);
       same(found.flatMap(({ cut }, i) => (cut.length ? [`${INDENTED[i].id}: ${cut}`] : [])).slice(0, 4), [], 'letters cut');
+    }
+  },
+  'page: a list and a quote of two columns give up an indent that does not fit': {
+    views: ['tablet at 125', 'tablet'],
+    how: { blocks: TWO, cols: 32 },
+    async run({ page, view }) {
+      const found = await cutOf(page, PAGE);
+      same(found.flatMap(({ cut }, i) => (cut.length ? [`${TWO[i].id}: ${cut}`] : [])).slice(0, 4), [], 'letters cut');
+      const lists = view.size === 125 ? ['ul 0 disc', 'ol 0 decimal'] : ['ul 20 disc', 'ol 20 decimal'];
+      same((await indentsOf(page, PAGE)).slice(0, 4), [...lists, 'blockquote 12 2px', 'blockquote 12 2px'], 'indents');
     }
   },
   'page: a list and a quote in a day keep an indent that fits': {
