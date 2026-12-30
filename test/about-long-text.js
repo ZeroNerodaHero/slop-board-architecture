@@ -188,8 +188,8 @@ const lookIn = (box) =>
     return [...lines.slice(0, -1), lines.at(-1).split('<br>')[0], spotOf(anchorNode, anchorOffset), spotOf(focusNode, focusOffset)].join('\n');
   });
 
-const countWrites = (box) =>
-  box.evaluate(() => {
+const countWrites = (tab) =>
+  tab.evaluate(() => {
     const run = document.execCommand;
     window.writes = 0;
     document.execCommand = function (...how) {
@@ -205,9 +205,9 @@ const sameBothWays = async ({ api, tab, press, edit, reload }) => {
   api.draft.blocks = [5, 45].map((below, i) => ({ ...first, id: `held${i + 1}`, row: 1 + i * first.h, md: textOf(below) }));
   await reload();
   await edit();
+  await countWrites(tab);
   const pasteAll = async (id) => {
     const box = await openBox({ tab, press }, id);
-    await countWrites(box);
     const made = {};
     for (const [over, ends] of Object.entries(PICKS))
       for (const [what, fresh] of Object.entries(TEXTS)) {
