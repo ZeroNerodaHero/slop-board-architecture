@@ -77,7 +77,7 @@ import {
 import { accountAtom, meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, loadChannelPins, reconnectChat, searchRoom, serverChat } from '@/infra/atoms/chat-atoms';
 import { friendsOpenAtom } from '@/infra/atoms/follow-atoms';
-import { presses } from '@/infra/atoms/group-presses';
+import { presses, shareRefusal } from '@/infra/atoms/group-presses';
 import { leftServer } from '@/infra/atoms/groups-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
@@ -2382,7 +2382,7 @@ function GroupShareDialog({ server, room, onClose }: { server: string; room: Gro
         if (live) setInvite(new URL(made.url, window.location.origin).href);
       },
       (err: unknown) => {
-        if (live) setError(messageOf(err));
+        if (live) setError(shareRefusal(err));
       }
     );
     return () => {

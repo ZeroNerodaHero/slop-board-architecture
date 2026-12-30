@@ -27,6 +27,9 @@ const presses = new Map<string, Out[]>();
 
 export class Overtaken extends Error {}
 
+const notDone = new WeakSet<Error>();
+export const surelyNotDone = (err: unknown): boolean => refusedForSure(err) || (err instanceof Error && notDone.has(err));
+
 export const looked = <T>(ask: () => Promise<T>): Promise<T> => inTime(ask, LOOK_MS);
 
 async function ending<T>({ doing = 'saved', send, look }: Asked<T>, isLast: () => boolean): Promise<T> {
@@ -41,7 +44,9 @@ async function ending<T>({ doing = 'saved', send, look }: Asked<T>, isLast: () =
     if (!isLast()) throw new Overtaken();
     if (done === undefined) throw err;
     if (done !== null) return done;
-    throw err instanceof NoAnswer ? new Error(`not ${doing}: ${err.message}`) : err;
+    const end = err instanceof NoAnswer ? new Error(`not ${doing}: ${err.message}`) : err;
+    if (end instanceof Error) notDone.add(end);
+    throw end;
   }
 }
 

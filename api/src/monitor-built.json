@@ -2479,7 +2479,7 @@
       "where": "a group, join; the door button (leave)",
       "date": "2026-10-24",
       "how": [
-        "You can be in up to 100 groups. On a group's page, a join or leave that got no answer for 20 seconds and was not done is told.",
+        "You can be in up to 100 groups. On a group's page, a join, a cancelled ask or a leave that got no answer for 20 seconds and was not done is told.",
         "A public group can be read before you join.",
         "The only owner has to hand the group over before leaving.",
         "If the last member leaves, the group is deleted and you land on the groups page. A box asks first."
@@ -2612,7 +2612,7 @@
       "pr": 572,
       "how": [
         "The card has the group's name, picture and banner.",
-        "For a private group only members see the button."
+        "For a private group only members see the button. If its link could not be made, the open window says so, also after 20 seconds without an answer. If the page cannot tell, it asks you to open it again."
       ],
       "also": [
         "invite link",

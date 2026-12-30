@@ -4,10 +4,11 @@ import { meAtom } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { DONE, kept, looked, press } from '@/infra/press';
+import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
+import { undone } from '@/infra/unsaved';
 
 type Found<T> = (room: GroupRoom) => T | null;
 
@@ -114,6 +115,8 @@ const reusableShare = (invite: GroupInvite): boolean =>
   !invite.auto_approve &&
   (invite.max_uses === null || invite.uses < invite.max_uses) &&
   (invite.expires_at ?? 0) > Date.now() + SHARE_KEEP_MS;
+
+export const shareRefusal = (err: unknown): string => (surelyNotDone(err) ? `link not made: ${undone('made', undefined, err).whys[0]}` : 'link not shown: open the window again');
 
 const alike = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((one) => b.includes(one));
 
