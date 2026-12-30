@@ -28,6 +28,7 @@ const SETTLES_PX = 12;
 const PHONE_BUTTON_PX = 80;
 const GLIDES_PX = 150;
 const STANDS_PX = 3;
+const BLINKS_MS = 500;
 const STOOD_MS = 1200;
 const MIDDLE_PX = 60;
 const PAGE_MS = 4000;
@@ -357,6 +358,16 @@ async function staysLanded(page, id, act = null, comes = null) {
         );
       const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
       window.atRest = window.landedDone = false;
+      const opens = (ids, on = true) => ids.forEach((id) => room.onWire({ type: 'embed', id, embed: on ? { url: 'https://a.example/', title: 'a page' } : null }, 'general'));
+      const blinks = (id, until, on = true) => {
+        opens([id], on);
+        if (performance.now() < until) requestAnimationFrame(() => setTimeout(() => blinks(id, until, !on)));
+      };
+      const come = () => {
+        if (!comes.ids) return window.landsOlder();
+        opens(comes.ids);
+        if (comes.blinks) blinks(comes.blinks, performance.now() + comes.long);
+      };
       void room.jumpToReply(id);
       let rest = null;
       let same = 0;
@@ -370,7 +381,7 @@ async function staysLanded(page, id, act = null, comes = null) {
           same = placed && top !== null && rest !== null && Math.abs(top - rest) < 1 ? same + 1 : 0;
           rest = top;
           window.atRest = same >= frames;
-          if (window.atRest && comes) setTimeout(() => (comes.ids ? comes.ids.forEach((id) => room.onWire({ type: 'embed', id, embed: { url: 'https://a.example/', title: 'a page' } }, 'general')) : window.landsOlder()), comes.wait);
+          if (window.atRest && comes) setTimeout(come, comes.wait);
         }
       }
       first.disconnect();
@@ -1044,6 +1055,16 @@ const CASES = {
       moves.push(await staysLanded(page, lineOf(n).id, null, { ids: [1, 3, 5].map((up) => lineOf(n - up).id), after: 3, wait, most: STANDS_PX }));
       const tall = await page.evaluate((id) => document.querySelector(`#chat-lines [data-id="${id}"]`).getBoundingClientRect().height, lineOf(n - 1).id);
       expect(tall > 50, `the line above is ${tall}px tall`);
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+    }
+    return `${moves.map((by) => by.toFixed(1)).join(', ')}px`;
+  },
+  'link previews that keep changing below the line of a jump do not take it away while those above it open': async ({ page }) => {
+    const moves = [];
+    for (const n of [230, 221, 212]) {
+      const ids = Array.from({ length: 7 }, (_, i) => lineOf(n - i - 1).id);
+      moves.push(await staysLanded(page, lineOf(n).id, null, { ids, blinks: lineOf(n + 1).id, long: BLINKS_MS, after: 1, wait: 0, most: STANDS_PX }));
       await tell(page, [{ resume: true }]);
       await page.waitForTimeout(1300);
     }
