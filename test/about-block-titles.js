@@ -80,6 +80,8 @@ const CONTROLS = {
 const WARES = Object.entries(PAINTS).flatMap(([name, more], i) => Object.entries(CONTROLS).map(([kind, one], j) => block(`${name}${kind}`, { ...one, ...more, w: 3, h: 5, col: 1 + j * 3, row: 1 + i * 6 })));
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
+const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- ${WIDEST}`, `9. ${WIDEST}\n10. ${WIDEST}`, `> ${WIDEST}`, '> {lg|W} moss'].map((md, j) => block(`${font}list${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
+const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
 const silence = () => {
   const file = Buffer.alloc(8044, 128);
   file.write('RIFF');
@@ -401,6 +403,14 @@ const cutOf = (page, where) =>
       }
       return { wide: Math.round(box.width), letters, cut: [...new Set(cut)] };
     }), where);
+const indentsOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].map((cell) =>
+      [...cell.querySelectorAll('[aria-live] :is(ul, ol, blockquote)')].map((el) => {
+        const { paddingLeft, borderLeftWidth, listStyleType } = getComputedStyle(el);
+        return `${el.localName} ${Math.round(parseFloat(paddingLeft) / parseFloat(getComputedStyle(document.documentElement).fontSize) * 16)} ${el.localName === 'blockquote' ? borderLeftWidth : listStyleType}`;
+      }).join(', ')
+    ), where);
 const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
   same(found.map(({ letters }) => letters), Array(count).fill(WIDEST.replaceAll(' ', '').length), `${what}: letters`);
@@ -431,6 +441,42 @@ const CASES = {
         await uncut(page, FACE, 1, `window of ${id}`);
         await closeWindow(page);
       }
+    }
+  },
+  'page: a list and a quote in a day give up an indent that does not fit': {
+    views: ['turned phone at 125', 'tablet at 125'],
+    how: { blocks: INDENTED },
+    async run({ page, view }) {
+      const clean = async (what) => {
+        const found = await cutOf(page, PAGE);
+        same(found.flatMap(({ cut }, i) => (cut.length ? [`${INDENTED[i].id}: ${cut}`] : [])).slice(0, 4), [], what);
+      };
+      await clean('letters cut');
+      const narrow = await indentsOf(page, PAGE);
+      same(narrow.filter((found, i) => !(i % 4 < 2 ? /^(ul (0|20) disc|ol (0|20) decimal)$/ : /^blockquote (8|12) 2px$/).test(found)), [], 'marks and bars');
+      same(narrow.slice(0, 4), ['ul 0 disc', 'ol 0 decimal', 'blockquote 12 2px', 'blockquote 8 2px'], 'indents that do not fit');
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      await clean('letters cut in a wide window');
+      same((await indentsOf(page, PAGE)).slice(0, 4), ['ul 20 disc', 'ol 20 decimal', 'blockquote 12 2px', 'blockquote 12 2px'], 'in a wide window');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      same(await indentsOf(page, PAGE), narrow, 'narrow again');
+    }
+  },
+  'grid: a list and a quote in a day give up an indent that does not fit': {
+    views: ['tablet at 125'],
+    how: { blocks: INDENTED, edit: true },
+    async run({ page }) {
+      const found = await cutOf(page, GRID);
+      same(found.flatMap(({ cut }, i) => (cut.length ? [`${INDENTED[i].id}: ${cut}`] : [])).slice(0, 4), [], 'letters cut');
+    }
+  },
+  'page: a list and a quote in a day keep an indent that fits': {
+    views: ALL,
+    how: { blocks: LOOSE },
+    async run({ page }) {
+      same(await indentsOf(page, PAGE), ['ul 20 disc', 'ul 20 disc', 'blockquote 12 2px', 'blockquote 12 2px'], 'indents');
     }
   },
   'page: the days of a painted schedule read in the light theme': {
