@@ -127,7 +127,6 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
   };
   const tabsTo = async (id) => {
     const now = () => page.evaluate(() => document.activeElement?.id);
-    await page.keyboard.press('Shift');
     for (let i = 0; i < 40 && (await now()) !== id; i += 1) await page.keyboard.press(browser.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
     same(await now(), id, 'where tab came to');
   };
