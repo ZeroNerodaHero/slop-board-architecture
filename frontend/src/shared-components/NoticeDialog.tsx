@@ -16,7 +16,7 @@ interface NoticeDialogProps {
 const NOTICE_ICONS: readonly [RegExp, RemixiconComponentType][] = [
   [/\b(mic|microphone)\b/, RiMicOffLine],
   [/\bcamera\b/, RiCameraOffLine],
-  [/^not\b|\b(did|does|do|could|would) not\b|\bcannot\b|\bcan't\b|\bfailed\b|\bblocked\b|\bbroke\b/, RiErrorWarningLine]
+  [/^not\b|^(join|leave): |\b(did|does|do|could|would) not\b|\bcannot\b|\bcan't\b|\bfailed\b|\bblocked\b|\bbroke\b/, RiErrorWarningLine]
 ];
 
 export function noticeIcon(title: string, message?: string): RemixiconComponentType | undefined {

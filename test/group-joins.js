@@ -155,6 +155,7 @@ const CASES = [];
 const row = (place, what, how, run) => CASES.push([`${place}: ${what}`, PLACES[place], how, run]);
 const lost = (place) => (PLACES[place].leaves ? 'not left' : 'not joined');
 const says = (place) => `garden · ${lost(place)} no answer`;
+const unknown = (place) => `garden · ${PLACES[place].leaves ? 'leave' : 'join'} no answer`;
 const sentOnce = async (it, place) => {
   await it.page.locator(place.busy).first().waitFor({ state: 'attached' });
   await it.page.locator(place.busy).first().evaluate((button) => button.click());
@@ -191,10 +192,10 @@ for (const name of PRESSED) {
     await wait(1200);
     same([it.at.asked.length, await it.tells(), await it.notices(), it.path()], [1, '', 0, place.to ?? place.path.split('?')[0]], 'sent, told and where');
   });
-  row(name, 'no answer and the group cannot be read: told that no answer came', { loses: 'answer' }, async (it) => {
+  row(name, 'no answer and the group cannot be read: told without a verdict', { loses: 'answer' }, async (it) => {
     it.at.readsFail = true;
     await place.go(it);
-    await it.told(says(name));
+    await it.told(unknown(name));
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   });
   row(name, 'left before the wait is over, no answer and not done: told once on the page you are on', {}, async (it) => {
@@ -265,6 +266,21 @@ CASES.push(['a leave on the page of the group, then a join in the list, both wit
   await closesIt(it);
   await wait(1500);
   same([it.at.asked, it.at.mine, await it.tells(), await it.notices()], [['garden/leave', 'garden/join'], false, '', 0], 'sent, stored and told');
+}]);
+
+CASES.push(['a join on the page of the group, no answer and the group cannot be read: told without a verdict', { path: '/groups/garden' }, { loses: 'answer' }, async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  await it.press('#group-join');
+  it.at.readsFail = true;
+  await it.told('join no answer');
+  same([await it.notices(), it.at.asked], [1, ['garden/join']], 'how many notices and what was sent');
+}]);
+CASES.push(['a leave on the page of the group, no answer and the group cannot be read: told without a verdict on the page you are on', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 5000 }, async (it, phone) => {
+  await leavesPage(it, phone);
+  it.at.readsFail = true;
+  await it.goes('/news');
+  await it.told('garden · leave no answer');
+  same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
 }]);
 
 const run = async () => {
