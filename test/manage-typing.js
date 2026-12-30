@@ -134,6 +134,10 @@ function site(crowd) {
       room.holders.r2 = [name];
       room.roster.find((one) => one.name === name).roles.push({ id: 'r2', name: 'keepers', color: '#58a6ff' });
     }],
+    [/^POST roles\/r1\/members$/, (_, { name }) => {
+      room.holders.r1 = [name];
+      room.roster.find((one) => one.name === name).roles = [{ id: 'r1', name: 'helpers', color: '#f85149' }];
+    }],
     [/^DELETE roles\/r1\/members\/(\w+)$/, (who) => {
       room.holders.r1 = [];
       room.roster.find(({ name }) => name === who).roles = [];
@@ -1606,6 +1610,31 @@ ENDLESS.push(
     await it.gone('group-manage');
     await within(() => tells(it), 'not kicked no answer', 'what is told', 16000);
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+  }],
+  ...['kick', 'ban'].map((kind) => [`${kind} in the chat, then in settings that stays open: no answer and not done: sent once, told once`, { ...FROM_LINE, waits: 12000 }, async (it) => {
+    await chatPress(it, FROM_CHAT[kind], 'request');
+    await it.settings();
+    await it.press('#manage-tab-members');
+    await it.press(`[aria-label="${kind} pal1"]`);
+    const words = `not ${kind === 'kick' ? 'kicked' : 'banned'} no answer`;
+    await within(() => tells(it), words, 'what is told', 16000);
+    await wait(500);
+    same([await tells(it), await it.page.locator('#group-action-error').count(), it.at.asked.length], [words, 0, 1], 'what is told, notices of the page and requests');
+  }]),
+  ['a role taken and given again in their info: no answer and the first gives up: the second stays on its way', { ...FROM_LINE, waits: 7000 }, async (it) => {
+    await chatPress(it, FROM_CHAT['take a role'], 'request');
+    const since = Date.now();
+    await wait(3000);
+    await it.press('#member-info-add-role');
+    await wait(NEXT_TAP_MS);
+    await it.press('[role=menuitem] >> text=helpers');
+    await within(async () => it.at.asked.length, 2, 'what was sent');
+    const chip = () => it.page.evaluate(() => document.querySelector('#member-info [data-role=helpers] button')?.disabled ?? null);
+    same(await chip(), true, 'the role is on its way');
+    await wait(since + 8000 - Date.now());
+    same([await chip(), await tells(it)], [true, ''], 'the role after the first press gave up');
+    await within(chip, false, 'the role after the second press ended');
+    same([await tells(it), it.at.asked.length], ['', 2], 'what is told and sent');
   }],
   ['ban in the chat: no answer and not done, the group was left for home: told once, with the name of the group', FROM_LINE, async (it) => {
     await it.fromList(false);

@@ -19,6 +19,7 @@ export interface Asked<T> {
 interface Out {
   wants: string;
   answer: Promise<unknown>;
+  asked: number;
   over: boolean;
 }
 
@@ -44,19 +45,25 @@ async function ending<T>({ doing = 'saved', send, look }: Asked<T>, isLast: () =
   }
 }
 
+function joined<T>(out: Out): Promise<T> {
+  const turn = (out.asked += 1);
+  return (out.answer as Promise<T>).catch((err: unknown) => {
+    throw turn === out.asked ? err : new Overtaken();
+  });
+}
+
 export function press<T>(asked: Asked<T>): Promise<T> {
   const key = JSON.stringify([store.get(meAtom), ...asked.at]);
   const wants = JSON.stringify(asked.wants ?? null);
   const line = presses.get(key) ?? [];
   const now = line.at(-1);
-  if (now && !now.over && now.wants === wants) return now.answer as Promise<T>;
-  const mine: Out = { wants, answer: Promise.resolve(), over: false };
+  if (now && !now.over && now.wants === wants) return joined(now);
+  const mine: Out = { wants, answer: Promise.resolve(), asked: 0, over: false };
   line.push(mine);
   presses.set(key, line);
-  const answer = ending(asked, () => line.at(-1) === mine).finally(() => {
+  mine.answer = ending(asked, () => line.at(-1) === mine).finally(() => {
     mine.over = true;
     if (line.every((one) => one.over)) presses.delete(key);
   });
-  mine.answer = answer;
-  return answer;
+  return joined(mine);
 }
