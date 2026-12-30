@@ -14,7 +14,7 @@ const STUBS: Record<string, string> = {
   'about/PresetParts.tsx': 'export const splitSide = (name) => name; export const SplitPublish = ({ children }) => children;',
   'about/AboutPreview.tsx': 'export const AboutPreview = () => null;',
   'about/AboutSettings.tsx': 'export const AboutSettings = () => null;',
-  'shared-components/Tooltip.tsx': 'export const TIP_CARD = ""; export const Tooltip = ({ children }) => children;',
+  'shared-components/Tooltip.tsx': 'export const TIP_CARD = ""; export const TIP_EDGE = 4; export const TIP_GAP = 8; export const Tooltip = ({ children }) => children;',
   'shared-components/MenuButton.tsx': 'export const MenuButton = () => null;'
 };
 

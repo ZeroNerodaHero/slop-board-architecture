@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { Tooltip, type TooltipAt } from '@/shared-components/Tooltip';
+import { Tooltip, type TooltipAt, type TooltipSpot } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 const STAY_MS = 3000;
@@ -14,13 +14,14 @@ interface TapReasonProps {
   id?: string;
   tip?: string;
   at?: TooltipAt;
-  tapAt?: TooltipAt | TooltipAt[];
+  tapAt?: TooltipAt | TooltipAt[] | TooltipSpot;
+  named?: boolean;
   className?: string;
   tapClassName?: string;
   children: ReactNode;
 }
 
-export function TapReason({ why, id, tip, at, tapAt, className, tapClassName, children }: TapReasonProps) {
+export function TapReason({ why, id, tip, at, tapAt, named = false, className, tapClassName, children }: TapReasonProps) {
   const control = useRef<HTMLSpanElement | null>(null);
   const down = useRef<{ finger: number; x: number; y: number } | null>(null);
   const [tap, setTap] = useState(0);
@@ -77,9 +78,10 @@ export function TapReason({ why, id, tip, at, tapAt, className, tapClassName, ch
     >
       <Tooltip
         content={open ? why : (tip ?? why)}
-        at={open && typeof tapAt === 'string' ? tapAt : at}
+        at={open && tapAt && !Array.isArray(tapAt) ? tapAt : at}
         sides={open && Array.isArray(tapAt) ? tapAt : undefined}
         open={open}
+        quiet={named && open}
         className={cn(className, open && FITS, open && tapClassName)}
       >
         {children}

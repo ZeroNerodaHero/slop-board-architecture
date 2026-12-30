@@ -39,6 +39,8 @@ const SOUND = block('ssssssssss1', 6, { kind: 'sound', title: 'otter song', file
 const SMALL = block('ssssssssss2', 9, { kind: 'sound', title: 'short', file: 5, h: 2, w: 5, fill: 'accent', accent: '#ff8800' });
 const BAR_OF = '[role=slider][aria-label="position in the sound"]';
 const NARROW = [1, 2, 3, 5, 8].map((w, i) => block(`nnnnnnnnnn${i}`, 12 + i * 3, { kind: 'sound', title: 'a song of otters', file: 5, h: 3, w }));
+const SLIM = { ...NARROW[1], row: 6 };
+const CROWD = [6, 8, 10, 12].flatMap((row, i) => Array.from({ length: 8 }, (_, j) => block(`c${i}${j}cccccccc`, row, { kind: 'sound', title: 'a song', file: 5, h: 2, w: 2, col: 1 + j * 2 })));
 const NO_LINKS = { layout: 'row', size: 'medium', links: [] };
 
 function wave() {
@@ -354,6 +356,42 @@ const edgesHold = async ({ page, view }) => {
   same([at.same, await page.evaluate(() => window.hit)], [true, 'what is drawn'], 'what lies beside the block, and what a tap there hits');
 };
 
+const TIP = '[role=tooltip]';
+const covers = (page, at) =>
+  page.evaluate(([tip, own]) => {
+    const el = document.querySelector(tip);
+    const label = el.getBoundingClientRect();
+    const button = document.elementFromPoint(own.x, own.y).closest('button');
+    const root = button.closest('[role=dialog]') ?? document.body;
+    const under = [];
+    const look = (what, r) => {
+      if (r.width && r.height && label.left < r.right && r.left < label.right && label.top < r.bottom && r.top < label.bottom) under.push(what);
+    };
+    const drawn = (one) => one.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    for (const one of root.querySelectorAll('button, a, input')) if (drawn(one) && !one.contains(button)) look(one.getAttribute('aria-label') ?? one.tagName, one.getBoundingClientRect());
+    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+      if (!text.data.trim() || el.contains(text) || text.parentElement.closest('p, li') || !drawn(text.parentElement)) continue;
+      range.selectNodeContents(text);
+      for (const r of range.getClientRects()) look(text.data, r);
+    }
+    const b = button.getBoundingClientRect();
+    const away = Math.hypot(Math.max(0, label.left - b.right, b.left - label.right), Math.max(0, label.top - b.bottom, b.top - label.bottom));
+    return { under, words: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: label.left >= 0 && label.right <= innerWidth && label.top >= 0 && label.bottom <= innerHeight, spoken: el.getAttribute('aria-hidden'), said: button.getAttribute('aria-label'), more: button.getAttribute('aria-describedby'), near: away < (innerHeight < 500 ? 200 : 90) ? true : away };
+  }, [TIP, at]);
+const TOLD = { under: [], words: BROKEN, whole: true, inside: true, spoken: 'true', said: BROKEN, more: null, near: true };
+const tapPlay = async (page, i) => {
+  const button = page.locator(`#profile-page button[aria-label="${BROKEN}"]`).nth(i);
+  await page.mouse.move(Math.round(page.viewportSize().width * 0.7), 6);
+  await button.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await wait(80);
+  const r = await button.boundingBox();
+  const at = { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  await page.touchscreen.tap(at.x, at.y);
+  return at;
+};
+
 const CASES = {
   'strip: a closed reason has a sign, and its area lies under the buttons and handles': {
     views: PHONES,
@@ -453,6 +491,111 @@ const CASES = {
       await page.touchscreen.tap(...outer(inner(own))[1]);
       await page.locator('#about-status-notice-ok').waitFor();
       same(await page.locator('#about-status-notice-message').innerText(), BAD_LINK, 'the reason after a tap');
+    }
+  },
+  'sound: a tap on play says why where no words fit': {
+    views: ['tablet', 'tablet at 125', 'turned phone'],
+    how: { edit: false, blocks: [WORDS, ...NARROW] },
+    async run({ page }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).nth(NARROW.length - 1).waitFor();
+      await wait(300);
+      const all = await inBars(page);
+      same(all.some((one) => one.words.length === 0) && all.some((one) => one.words.length === 1), true, 'blocks with and without words');
+      for (const [i, { words }] of all.entries()) {
+        const before = await places(page, SOUNDS);
+        same(await page.locator(TIP).count(), 0, 'a label before the tap');
+        const at = await tapPlay(page, i);
+        await wait(150);
+        if (words.length) same(await page.locator(TIP).count(), 0, `a label beside ${words}`);
+        else {
+          same(await covers(page, at), TOLD, `the label of block ${i}`);
+          const during = await places(page, SOUNDS);
+          await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
+          await page.locator(TIP).waitFor({ state: 'detached' });
+          same(await places(page, SOUNDS), during, 'places with the label');
+        }
+        same(before.length, (await places(page, SOUNDS)).length, 'the parts of the blocks');
+      }
+      await tapPlay(page, 0);
+      await wait(2000);
+      same(await page.locator(TIP).count(), 1, 'labels after two seconds');
+      await until(async () => (await page.locator(TIP).count()) === 0, 'the label goes by itself');
+    }
+  },
+  'sound: the label of a tap covers nothing in a crowd': {
+    views: ['tablet', 'tablet at 125', 'turned phone'],
+    how: { edit: false, blocks: [WORDS, ...CROWD] },
+    async run({ page }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).nth(CROWD.length - 1).waitFor();
+      await wait(300);
+      const wrong = [];
+      for (const i of [0, 3, 7, 8, 12, 15, 24, 28, 31]) {
+        const at = await tapPlay(page, i);
+        await page.locator(TIP).waitFor();
+        const told = await covers(page, at);
+        if (JSON.stringify(told) !== JSON.stringify(TOLD)) wrong.push([i, told]);
+        await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' })));
+        await page.locator(TIP).waitFor({ state: 'detached' });
+      }
+      same(wrong, [], 'labels that are wrong');
+    }
+  },
+  'sound: a wider block has its words or the label, never both': {
+    views: ['tablet'],
+    how: { edit: false, blocks: [WORDS, SLIM] },
+    async run({ page }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).waitFor();
+      await wait(300);
+      await tapPlay(page, 0);
+      await page.locator(TIP).waitFor();
+      const seen = await page.evaluate((tip) => {
+        const cell = document.querySelector('[data-kind=sound]');
+        cell.style.justifySelf = 'start';
+        const told = [];
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          const words = [...cell.querySelectorAll('[data-sound-why]')].filter((el) => getComputedStyle(el).visibility === 'visible').map((el) => el.textContent);
+          const now = [document.querySelectorAll(tip).length, words.length].join();
+          if (told.at(-1) !== now) told.push(now);
+        };
+        return new Promise((done) => {
+          let width = 90;
+          const step = () => {
+            if (width > 300) return setTimeout(() => done(told), 100);
+            cell.style.width = `${(width += 10)}px`;
+            channel.port2.postMessage(0);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      }, TIP);
+      same(seen, ['1,0', '0,1'], 'labels and words in each frame');
+    }
+  },
+  'sound: a tap on play in the editor does what it did': {
+    views: ['tablet'],
+    how: { blocks: [WORDS, SLIM] },
+    async run({ page }) {
+      const cell = page.locator(`[data-block="${SLIM.id}"]`);
+      const button = await cell.locator(`button[aria-label="${BROKEN}"]`).boundingBox();
+      const before = await places(page, ['#about-canvas [data-block]']);
+      await page.touchscreen.tap(button.x + button.width / 2, button.y + button.height / 2);
+      await page.locator('#about-modal-face').waitFor();
+      await wait(400);
+      same(await page.locator(TIP).count(), 0, 'labels on the grid');
+      const undo = await page.locator('#about-undo').isDisabled();
+      const held = () => page.evaluate(() => [document.activeElement?.id, document.querySelectorAll('#about-block-modal').length, getSelection().toString()]);
+      const face = await page.locator(`#about-modal-face button[aria-label="${BROKEN}"]`).boundingBox();
+      const at = { x: face.x + face.width / 2, y: face.y + face.height / 2 };
+      const [bar] = await inBars(page, '#about-modal-face');
+      await page.touchscreen.tap(at.x, at.y);
+      await wait(200);
+      same(await held(), ['', 1, ''], 'the focus, the window and the selection after a tap in the window');
+      if (bar.words.length) same(await page.locator(TIP).count(), 0, 'a label beside the words in the window');
+      else same({ ...(await covers(page, at)), near: true }, TOLD, 'the label in the window');
+      await page.keyboard.press('Escape');
+      await page.locator('#about-modal-face').waitFor({ state: 'detached' });
+      same([await page.locator('#about-undo').isDisabled(), await places(page, ['#about-canvas [data-block]'])], [undo, before], 'undo and the places of the blocks');
     }
   },
   'save: the first refusal says why in the bar, until a save lands': {
@@ -743,15 +886,20 @@ const CASES = {
   },
   'sound: a mouse has the tooltip': {
     views: ['computer'],
-    how: { edit: false, blocks: [WORDS, SOUND] },
+    how: { edit: false, blocks: [WORDS, SLIM] },
     async run({ page }) {
       await page.locator(`button[aria-label="${BROKEN}"]`).waitFor();
       await none(page, BROKEN);
       const box = await page.locator(`button[aria-label="${BROKEN}"]`).boundingBox();
+      await page.mouse.click(box.x + 8, box.y + 8);
+      await wait(150);
+      same(await page.locator('[role=tooltip]').count(), 0, 'a label at a click');
       await page.mouse.move(box.x + 8, box.y + 8);
       await page.mouse.move(box.x + 12, box.y + 12);
       await one(page, BROKEN);
       same(await page.locator('[role=tooltip]').allInnerTexts(), [BROKEN], 'the tooltip');
+      const tip = await spot(page, '[role=tooltip]');
+      same([Math.round(box.y - tip.bottom), Math.round((tip.x + tip.right) / 2 - box.x - box.width / 2)], [8, 0], 'the place of the tooltip');
     }
   },
   'bar: a page that is too long says why': {
