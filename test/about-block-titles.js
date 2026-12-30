@@ -48,6 +48,10 @@ const STRANGE = ODD.flatMap((title, i) => laid({ [`odd${i}x`]: { kind: 'sound', 
 const FITTING = laid(kindsOf(SHORT), [2, 6]);
 const DAYS = ['mo', 'tu', 'we', 'th', 'fr', 'sa', 'su'];
 const SCHEDULES = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}days`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 8, days: DAYS.map((d) => `moss ${d}`) } }, [1, 2, 3, 4, 6]).map((b) => ({ ...b, row: 1 + i * 9 })));
+const tilesFor = (n) => Array.from({ length: n }, (_, i) => ({ file: 0, label: [SHORT, 'moss', WORD][i % 3], href: i % 2 ? '' : LINK }));
+const galleries = (counts, widths) => counts.flatMap((n, i) => laid({ [`tiles${n}x`]: { kind: 'gallery', items: tilesFor(n) } }, widths).map((b) => ({ ...b, row: 1 + i * 5 })));
+const NARROW = galleries([1, 3, 12], [1, 2, 3]);
+const ROOMY = galleries([12], [6, 9]);
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
@@ -129,6 +133,40 @@ const linesOf = (page, where, wanted) =>
       return found;
     }), [where, wanted]);
 
+const tilesOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].flatMap((cell) => {
+      const list = cell.querySelector('ul');
+      if (!list) return [];
+      const edges = (el, by = 0) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left - by, right: r.right + by };
+      };
+      const face = list.parentElement;
+      const scale = face.getBoundingClientRect().width / face.offsetWidth;
+      const parts = [...list.children].flatMap((item, i) => {
+        const label = [...item.querySelectorAll('span')].find((el) => el.textContent);
+        const tile = label.parentElement;
+        const link = item.querySelector('a');
+        return [
+          { what: `tile ${i}`, ...edges(tile) },
+          { what: `label ${i}`, ...edges(label) },
+          ...(link ? [{ what: `ring ${i}`, ...edges(link, 4 * scale) }, { what: `shade ${i}`, ...edges(link.lastElementChild) }] : [])
+        ];
+      });
+      const tops = [...list.children].map((item) => Math.round(item.getBoundingClientRect().top));
+      return [{ box: edges(face), cell: edges(cell), room: edges(list), parts, tiles: tops.length, row: tops.filter((top) => top === tops[0]).length, least: 136 * (parseFloat(getComputedStyle(document.documentElement).fontSize) / 16) * scale, gap: parseFloat(getComputedStyle(list).columnGap) * scale }];
+    }), where);
+const tilesInside = (found, count, what) => {
+  same(found.length, count, `${what}: galleries found`);
+  const past = (part, box) => Math.max(part.right - box.right, box.left - part.left);
+  const out = found.flatMap(({ box, cell, room, parts, tiles }) =>
+    parts.flatMap((part) => {
+      const over = Math.max(past(part, box), past(part, cell), part.what.startsWith('ring') ? -1 : past(part, room));
+      return over > 0.5 ? [`${part.what} of ${tiles} in ${Math.round(box.right - box.left)} px: ${over.toFixed(1)} px over`] : [];
+    }));
+  same(out, [], `${what}: over the border`);
+};
 const inside = (found, count, what) => {
   same(found.length, count, `${what}: titles found`);
   const out = found.flatMap(({ text, box, lines }) => lines.filter((line) => line.right > box.right + 0.5 || line.left < box.left - 0.5).map((line) => `${text.slice(0, 12)} in ${Math.round(box.right - box.left)} px: "${line.text}" is ${(line.right - box.right).toFixed(1)} px over`));
@@ -325,6 +363,59 @@ const CASES = {
       }, WORD);
       same(missed, [], 'lines that are not the link');
       same(await page.getByRole('link', { name: WORD }).count(), BUTTONS.length, 'links read as one word');
+    }
+  },
+  'page: the tiles of a gallery stay inside their block': {
+    views: ALL,
+    how: { blocks: NARROW },
+    async run({ page }) {
+      tilesInside(await tilesOf(page, PAGE), NARROW.length, 'page');
+    }
+  },
+  'grid: the tiles of a gallery stay inside their block': {
+    views: ALL,
+    how: { blocks: NARROW, edit: true },
+    async run({ page }) {
+      tilesInside(await tilesOf(page, GRID), NARROW.length, 'grid');
+    }
+  },
+  'window: the tiles of a gallery stay inside their block': {
+    views: ['phone', 'tablet', 'tablet at 125'],
+    how: { blocks: NARROW, edit: true },
+    async run({ page }) {
+      for (const { id } of NARROW) {
+        await openWindow(page, id);
+        tilesInside(await tilesOf(page, FACE), 1, `window of ${id}`);
+        await closeWindow(page);
+      }
+    }
+  },
+  'page: a gallery with room puts as many tiles in a row as fit': {
+    views: ['turned phone', 'tablet at 125', 'computer'],
+    how: { blocks: ROOMY },
+    async run({ page }) {
+      const found = await tilesOf(page, PAGE);
+      tilesInside(found, ROOMY.length, 'page');
+      same(found.map(({ row }) => row), found.map(({ room, least, gap }) => Math.max(1, Math.floor((room.right - room.left + gap + 0.01) / (least + gap)))), 'tiles in the first row');
+    }
+  },
+  'page: a narrow tile is the link on its whole box': {
+    views: ['turned phone', 'tablet', 'computer'],
+    how: { blocks: NARROW },
+    async run({ page }) {
+      const missed = await page.evaluate(() => {
+        const out = [];
+        for (const link of document.querySelectorAll('[data-kind=gallery] a')) {
+          link.scrollIntoView({ block: 'center', behavior: 'instant' });
+          const r = link.getBoundingClientRect();
+          const tile = link.firstElementChild.getBoundingClientRect();
+          if (Math.abs(tile.width - r.width) > 0.5 || Math.abs(tile.height - r.height) > 0.5) out.push(`tile of ${tile.width} px in a link of ${r.width} px`);
+          for (const x of [0.2, 0.5, 0.8]) for (const y of [0.2, 0.5, 0.8]) if (document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)?.closest('a') !== link) out.push(`${Math.round(r.width)} px at ${x} ${y}`);
+        }
+        return out;
+      });
+      same(missed, [], 'places that are not the link');
+      same(await page.getByRole('link', { name: SHORT }).count(), NARROW.reduce((sum, { items }) => sum + items.filter(({ label, href }) => href && label === SHORT).length, 0), 'links read by their whole label');
     }
   }
 };

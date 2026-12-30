@@ -3595,7 +3595,7 @@
       "how": [
         "Panels, galleries, buttons, schedules, sounds, quotes and dividers still show on those pages.",
         "The owner can move, resize, restyle or delete them. They can not be added new.",
-        "A long word in a title breaks inside a narrow block and stays in it. The days of a narrow schedule are one letter each, on more lines where needed.",
+        "A long word in a title breaks inside a narrow block and stays in it. The days of a narrow schedule are one letter each, on more lines where needed. The pictures of a gallery shrink to fit a narrow block.",
         "A sound that cannot play says so beside its button on a phone, in fewer words or none where the block is narrow. Where it has none, a tap on the button says it. A very narrow one leaves out the time."
       ],
       "also": [

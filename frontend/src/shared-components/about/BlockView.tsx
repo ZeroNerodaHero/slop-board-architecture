@@ -548,7 +548,7 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
   if (items.length === 0) return null;
   return (
     <Shell b={b} name={name}>
-      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2 p-0">
+      <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-2 p-0">
         {items.map((item, i) => {
           const tile = (
             <div
@@ -558,7 +558,7 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
                     ? `linear-gradient(transparent 50%, rgb(0 0 0 / 0.65)), url("${fileSrc(name, item.file)}")`
                     : accentBg(ACCENTS[(i % (ACCENTS.length - 1)) + 1] ?? '')
               }}
-              className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-2 py-1.5"
+              className="flex h-[84px] items-end overflow-hidden rounded-card bg-cover bg-center px-[min(0.5rem,50%)] py-1.5"
             >
               {item.label && <span className="truncate text-xs font-semibold text-white">{signPieces(item.label)}</span>}
             </div>
