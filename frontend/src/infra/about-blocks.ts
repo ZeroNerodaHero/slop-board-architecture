@@ -2,7 +2,7 @@ import { longestTitleWord } from './about-letters.ts';
 import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
 import { brokenName } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
-import { insidePair, started, type Started, startFault, type StartFault } from './link-start.ts';
+import { beforeClosers, insidePair, isBareSite, started, type Started, startFault, type StartFault } from './link-start.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
 import { siteFault, type SiteFault } from './site-fault.ts';
 import type { Socials } from './socials.ts';
@@ -779,10 +779,14 @@ export function starterBlock(kind: BlockKind, cols: number): AboutBlock {
 
 export type LinkFault = UrlFault | SiteFault | StartFault;
 
+const SITE_NAME = /^(?:[a-z0-9._-]+|\[.+\])$/;
+
 function addressFault(address: string): LinkFault | null {
   const fault = urlFault(address);
   if (fault === 'start') return siteFault(address);
-  return fault ?? (brokenName(new URL(address).hostname) ? 'site' : null);
+  if (fault) return fault;
+  const { hostname } = new URL(address);
+  return !SITE_NAME.test(hostname) || brokenName(hostname) ? 'site' : null;
 }
 
 const PAIRS_MOST = 3;
@@ -793,15 +797,27 @@ function startedFault(link: Started): LinkFault | null {
   return fault === 'user' && !link.own ? 'start' : fault;
 }
 
+function isGood(link: Started): boolean {
+  return link.address !== '' && startedFault(link) === null;
+}
+
+function withoutClosers(raw: string): Started | null {
+  for (const site of beforeClosers(raw)) {
+    const link = started(site);
+    if (isBareSite(link.address) && isGood(link)) return link;
+  }
+  return null;
+}
+
 function read(raw: string): Started {
   let best: Started | null = null;
   let inner = insidePair(raw);
   for (let pairs = 0; inner !== null && pairs < PAIRS_MOST; pairs += 1) {
-    const link = started(inner);
-    if (link.address && startedFault(link) === null) best = link;
+    const link = withoutClosers(inner) ?? started(inner);
+    if (isGood(link)) best = link;
     inner = insidePair(inner);
   }
-  return best ?? started(raw);
+  return best ?? withoutClosers(raw) ?? started(raw);
 }
 
 export function linkFault(raw: string): LinkFault | null {
@@ -820,7 +836,8 @@ export function heldLink(next: string, held?: string): string | undefined {
 
 function savedBefore(href: string): string {
   const fault = linkFault(href);
-  return fault === 'begin' || fault === 'twice' ? (httpUrl(href) ?? '') : '';
+  const saved = fault === 'begin' || fault === 'twice' || fault === 'site' ? httpUrl(href) : null;
+  return saved && !brokenName(new URL(saved).hostname) ? saved : '';
 }
 
 export function ownDrop(link: string, at: number, dropped: string, held?: string): { words: string; href: string; held?: string; faulty: boolean } | null {

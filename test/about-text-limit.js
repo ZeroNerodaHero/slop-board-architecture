@@ -509,6 +509,24 @@ const publicLinks = async ({ page }) => {
 const sameJson = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}`);
 
 const OLD_LINK = 'https://https//shop.example/';
+const OLD_SITE = 'https://shop.example)/';
+const keepsOld = async (at, old, words) => {
+  await edit(at, SECOND);
+  await at.page.keyboard.type(' words');
+  await until(() => md(at, SECOND) === 'second words', 'the other block is saved');
+  sameJson(href(at), old, 'the saved link');
+  await publish(at);
+  sameJson(await publicLinks(at), [old], 'the links of the published page');
+  await at.page.locator('#about-edit').click();
+  await edit(at, FIRST);
+  await link(at, old, words, old);
+  await at.page.locator(LINK).focus();
+  await at.page.keyboard.press('End');
+  await at.page.keyboard.type('a');
+  await link(at, `${old}a`, words, '');
+  await enterLink(at, 'https://shop.example/');
+  await link(at, 'https://shop.example/', '', 'https://shop.example/');
+};
 const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE], ['https//shop.example', BAD_START], ['https://https://shop.example', TWO_STARTS]];
 const GOOD = 'https://shop.example/a';
 const WHY = '#about-set-href-why';
@@ -1778,6 +1796,20 @@ const tests = {
     await edit(at, FIRST);
     await link(at, wiki, '', wiki);
   }],
+  'link: a closing sign behind the site name is left out, and another sign in it is marked': ['odd', async (at) => {
+    const wrong = [['https://shop.example,', BAD_SITE, ''], ['https://sh(op.example/a', BAD_SITE, '']];
+    await edit(at, FIRST);
+    for (const enter of [typeLink, pasteLink]) {
+      for (const [text, words, saved] of [['shop.example"', '', 'https://shop.example/'], ...wrong, ['https://shop.example)', '', 'https://shop.example/']]) {
+        await enterLink(at, '');
+        await enter(at, text);
+        await link(at, text, words, saved);
+      }
+    }
+    await publish(at);
+    sameJson(await publicLinks(at), ['https://shop.example/'], 'the links of the published page');
+  }],
+  'link: a page saved with a sign in the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_SITE }, (at) => keepsOld(at, OLD_SITE, BAD_SITE)],
   'link: a start that is typed wrong is marked, and neither saved nor published': ['odd', async (at) => {
     await edit(at, FIRST);
     for (const enter of [typeLink, pasteLink]) {
@@ -1794,23 +1826,7 @@ const tests = {
     await publish(at);
     sameJson(await publicLinks(at), [], 'the links of the published page');
   }],
-  'link: a page saved with the start as the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_LINK }, async (at) => {
-    await edit(at, SECOND);
-    await at.page.keyboard.type(' words');
-    await until(() => md(at, SECOND) === 'second words', 'the other block is saved');
-    sameJson(href(at), OLD_LINK, 'the saved link');
-    await publish(at);
-    sameJson(await publicLinks(at), [OLD_LINK], 'the links of the published page');
-    await at.page.locator('#about-edit').click();
-    await edit(at, FIRST);
-    await link(at, OLD_LINK, TWO_STARTS, OLD_LINK);
-    await at.page.locator(LINK).focus();
-    await at.page.keyboard.press('End');
-    await at.page.keyboard.type('a');
-    await link(at, `${OLD_LINK}a`, TWO_STARTS, '');
-    await enterLink(at, 'https://shop.example/');
-    await link(at, 'https://shop.example/', '', 'https://shop.example/');
-  }],
+  'link: a page saved with the start as the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_LINK }, (at) => keepsOld(at, OLD_LINK, TWO_STARTS)],
   'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
     await edit(at, FIRST);
     for (const text of ['https://xn--a.example/', 'xn--abc.example']) {
