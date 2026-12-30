@@ -746,7 +746,7 @@ function eitherOf(limit: AbortSignal, cut?: AbortSignal): AbortSignal {
 
 export interface SaveTurn {
   cut: AbortSignal;
-  ended: (lost: boolean) => void;
+  broke?: () => void;
   leaving?: unknown;
 }
 
@@ -757,11 +757,9 @@ const inItsTurn = (turn?: SaveTurn): RequestOptions => ({
 
 async function heardInTurn<T>(sent: Promise<T>, turn?: SaveTurn): Promise<T> {
   try {
-    const answer = await sent;
-    turn?.ended(false);
-    return answer;
+    return await sent;
   } catch (err) {
-    if (err instanceof ApiError || err instanceof TypeError) turn?.ended(err instanceof TypeError || statusOf(err) === 404);
+    if (err instanceof TypeError) turn?.broke?.();
     throw err;
   }
 }

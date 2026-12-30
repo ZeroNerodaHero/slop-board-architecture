@@ -35,7 +35,6 @@ interface Book {
   owed: Map<string, Owed>;
   known: Map<string, string>;
   presses: number;
-  again?: boolean;
   tell: Tell;
   same: () => boolean;
 }
@@ -168,15 +167,7 @@ export async function saveInTurn<P>(
       key,
       async (waited, turn) => {
         first ||= !waited;
-        if (turn.leaving && !books.has(key)) {
-          books.set(key, book);
-          book.again = true;
-          tell(null);
-        }
         await go(pressOf(book, press, by), waited, turn);
-        if (!book.again || press < book.presses) return;
-        book.again = false;
-        close(key, book);
       },
       false,
       { by, holds }

@@ -15,6 +15,7 @@ async function standIn() {
   const at = site();
   at.slow = null;
   at.refuses = null;
+  at.breaks = null;
   at.came = [];
   at.done = [];
   at.told = 0;
@@ -35,6 +36,7 @@ async function standIn() {
       if (/^\/(api|chat|rt)\//.test(path)) {
         if (req.method === 'GET' || !path.includes('/garden/')) return say(...at.read(path));
         at.came.push(`${req.method} ${path}`);
+        if (at.breaks === 'every' || (at.breaks === 'the first' && !req.headers['cache-control'])) return req.socket.destroy();
         if (at.refuses) {
           res.on('finish', () => (at.told += 1));
           return say(at.refuses, { error: 'not allowed' });
@@ -74,6 +76,10 @@ async function open(browser, phone) {
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
+    new MutationObserver(() => {
+      const words = document.querySelector('#group-manage-error, #group-manage-notice')?.textContent;
+      if (words) console.log(`told: ${words}`);
+    }).observe(document, { childList: true, subtree: true, characterData: true });
   });
   await context.routeWebSocket(/.*/, (socket) => {
     socket.onMessage((raw) => {
@@ -85,6 +91,8 @@ async function open(browser, phone) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const asked = [];
+  const told = [];
+  page.on('console', (line) => line.text().startsWith('told: ') && told.push(line.text()));
   page.on('dialog', (question) => {
     asked.push(question.message());
     void question.accept();
@@ -106,6 +114,7 @@ async function open(browser, phone) {
     phone,
     press,
     asked,
+    told,
     until,
     shut: async () => {
       await context.close();
@@ -153,7 +162,8 @@ const leave = async (it, go) => {
   for (const answer of held) answer();
   await wait(100);
 };
-const cameOnce = ({ at }, how, comes) => {
+const cameOnce = ({ at, told }, how, comes) => {
+  same(told, [], 'what was told of a save that was sent');
   same(at.done.filter((part, i) => at.done.indexOf(part) !== i), [], `what was stored twice after the page was left (${at.came})`);
   if (how !== 'a slow site is opened') same(at.came.length, comes, 'saves that came after the page was left');
 };
@@ -235,6 +245,32 @@ Object.entries(FIELDS).forEach(([what, [tab, row, id, now]], i) =>
     };
   })
 );
+const fields = Object.entries(FIELDS);
+Object.entries(LEAVES).forEach(([how, go], i) =>
+  [1, 5, 29].forEach((secs, j) => {
+    const [what, [tab, row, id, now]] = fields[(i * 3 + j) % fields.length];
+    CASES[`${what}: broken off and told as not saved, it is not sent when ${how} ${secs} s later`] = async (it) => {
+      const was = now(it.at.room);
+      it.at.breaks = 'every';
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.page.locator('#group-manage-error:not(:empty), #group-manage-notice').first().waitFor();
+      it.at.breaks = null;
+      await wait(secs * 1000);
+      await leave(it, go);
+      same([it.at.came, now(it.at.room)], [[], was], 'saves that came after the page was left, and what is stored');
+    };
+  })
+);
+for (const [what, [tab, row, id, now]] of fields)
+  CASES[`${what}: broken off once while the page stays, it is stored and nothing is told`] = async (it) => {
+    it.at.breaks = 'the first';
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => now(it.at.room), 'one', 'what is stored');
+    await wait(400);
+    same([it.at.done.length, it.told], [1, []], 'how often it was stored, and what is told');
+  };
 CASES['about: what one account pressed is not sent as the next one when the page is loaded again'] = async (it) => {
   const was = it.at.room.about;
   it.at.slow = 'on its way';

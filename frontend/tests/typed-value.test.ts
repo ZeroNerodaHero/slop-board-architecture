@@ -116,13 +116,13 @@ test('a line is free again after one that broke', async () => {
 const page = () => {
   const sent: string[] = []
   const lets = new Map<string, (lost?: boolean) => void>()
-  const go = (name: string) => async (_: boolean, { cut, ended, leaving }: Turn<string>) => {
+  const go = (name: string) => async (_: boolean, { cut, broke, leaving }: Turn<string>) => {
     leaving?.cut()
     sent.push(leaving ? `${[...leaving.before, name].join('+')} at the end` : name)
     await new Promise<void>((next) => {
-      const broke = () => (sent.push(`${name} cut`), next())
-      cut.addEventListener('abort', broke)
-      lets.set(name, (lost = false) => (cut.removeEventListener('abort', broke), ended(lost), next()))
+      const cuts = () => (sent.push(`${name} cut`), next())
+      cut.addEventListener('abort', cuts)
+      lets.set(name, (lost = false) => (cut.removeEventListener('abort', cuts), (lost ? broke : undefined)?.(), next()))
     })
   }
   const ask = (key: string, name: string, by?: unknown, each = false) => void inTurn(key, go(name), each, { by, holds: () => name })
@@ -151,51 +151,52 @@ test('a page that goes away sends the last press once more, with all that has no
   assert.deepEqual(sent, [], 'nothing is sent again once it was answered')
 })
 
-for (const [when, ordinary] of [
-  ['at once: the waiting one is only sent at the end, so it cannot come in late', []],
-  ['half a second later, when the waiting one broke off too', ['b']]
-] as const)
-  test(`a press the browser cut before the page went is sent at its end, ${when}`, async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] })
-    const { sent, ask, ends } = page()
-    ask(when, 'a', 1)
-    ask(when, 'b', 1)
-    await ends('a', true)
-    t.mock.timers.tick(499)
-    await new Promise((next) => setImmediate(next))
-    if (ordinary.length) {
-      t.mock.timers.tick(1)
-      await new Promise((next) => setImmediate(next))
-      await ends('b', true)
-    }
-    leave()
-    assert.deepEqual(sent, ['a', ...ordinary, 'a+b at the end'])
-    t.mock.timers.tick(500)
-    await ends('b')
-    leave()
-    assert.equal(sent.length, 2 + ordinary.length)
-  })
-
-test('a lost press is forgotten once a later one is answered, a new one is asked for, or time has passed', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+test('a press whose request broke off is sent once more at once, holding all that wait, and not again when the page goes', async () => {
   const { sent, ask, ends } = page()
-  ask('old', 'a')
-  ask('old', 'b')
+  for (const [name, by] of [['a', 1], ['b', 1], ['c', 2]] as const) ask('breaks', name, by)
   await ends('a', true)
-  t.mock.timers.tick(500)
-  await new Promise((next) => setImmediate(next))
+  assert.deepEqual(sent, ['a', 'a+b+c at the end'])
+  leave()
+  await ends('c')
+  leave()
+  assert.equal(sent.length, 2)
+})
+
+test('a press that broke off twice is never sent again, neither when the page goes nor by a later press', async () => {
+  const { sent, ask, ends } = page()
+  ask('twice broken', 'a')
+  await ends('a', true)
+  await ends('a', true)
+  leave()
+  assert.deepEqual(sent, ['a', 'a at the end'])
+  sent.length = 0
+  ask('twice broken', 'b')
+  leave()
+  assert.deepEqual(sent, ['b', 'b cut', 'b at the end'])
   await ends('b')
+})
+
+test('a press made while a broken one is sent once more holds it too when the page goes', async () => {
+  const { sent, ask, ends } = page()
+  ask('newer', 'a')
+  await ends('a', true)
+  ask('newer', 'b')
   leave()
-  ask('old', 'c')
-  await ends('c', true)
-  ask('old', 'd')
-  await ends('d')
+  assert.deepEqual(sent, ['a', 'a at the end', 'a cut', 'a+b at the end'])
+  await ends('b')
+})
+
+test('in a line where each counts only the broken one is sent once more, and the next waits for it', async () => {
+  const { sent, ask, ends } = page()
+  for (const name of ['a', 'b', 'c']) ask('each breaks', name, undefined, true)
+  await ends('a', true)
+  assert.deepEqual(sent, ['a', 'a at the end'])
+  await ends('a', true)
+  assert.deepEqual(sent, ['a', 'a at the end', 'b'])
   leave()
-  ask('old', 'e')
-  await ends('e', true)
-  t.mock.timers.tick(30_000)
-  leave()
-  assert.deepEqual(sent, ['a', 'b', 'c', 'd', 'e'])
+  assert.deepEqual(sent.slice(3), ['b cut', 'b at the end', 'c at the end'])
+  await ends('b')
+  await ends('c')
 })
 
 test('a page that goes away twice before the answer sends the last press once, and a newer one after it', async () => {
@@ -233,15 +234,14 @@ test('in a line where each counts all are sent at the end, and one asked for aft
   await ends('d')
 })
 
-test('a page that came back and goes again sends what broke off once more, and cuts no save of a line where each counts', async () => {
+test('what broke off as the page went is not sent when it came back and goes again, and no save of a line where each counts is cut', async () => {
   const { sent, ask, ends } = page()
   ask('back', 'a')
   leave()
   await ends('a', true)
   sent.length = 0
   leave()
-  assert.deepEqual(sent, ['a at the end'])
-  await ends('a')
+  assert.deepEqual(sent, [])
 
   ask('back all', 'b', undefined, true)
   leave()
@@ -251,15 +251,4 @@ test('a page that came back and goes again sends what broke off once more, and c
   assert.deepEqual(sent, ['c at the end'])
   await ends('b')
   await ends('c')
-})
-
-test('a press that broke off is not sent any more once the person goes on with the page', async () => {
-  for (const what of ['pointerdown', 'keydown']) {
-    const { sent, ask, ends } = page()
-    ask(what, 'a', undefined, true)
-    await ends('a', true)
-    events.dispatchEvent(new Event(what))
-    leave()
-    assert.deepEqual(sent, ['a'])
-  }
 })

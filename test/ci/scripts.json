@@ -115,7 +115,7 @@
     { "script": "ask-keepers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 130 } },
     { "script": "group-asks", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
     { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 50 } },
-    { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 365 } },
+    { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 345, "webkit": 440 } },
     { "script": "manage-reasons", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 220, "webkit": 310 } },
     { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 450 }, "variant": "fields part 1 of 2", "env": { "ONLY": "^(?!.*: no answer and )", "PART": "1/2" } },
     { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 270, "webkit": 450 }, "variant": "fields part 2 of 2", "env": { "ONLY": "^(?!.*: no answer and )", "PART": "2/2" } },

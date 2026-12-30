@@ -1249,8 +1249,11 @@ test('what a failed channel save did not bring over is sent again', async () => 
   assert.equal(has('channel-name'), false)
 })
 
+const noLink = (): Response => {
+  throw new TypeError('Failed to fetch')
+}
 const NO_ANSWER: [string, () => Response][] = [
-  ['a lost link', () => { throw new TypeError('Failed to fetch') }],
+  ['a lost link', noLink],
   ['a 503', () => says(503, { error: 'database error' })],
   ['half an answer', () => new Response('{"cha', { status: 200 })]
 ]
@@ -1272,7 +1275,7 @@ for (const [part, press1, arrived, sent, back, again, theirs] of TAKEN_BACK) {
         await openOne()
         await press(`channel-${press1}`)
         await saveLost(part, answer)
-        assert.deepEqual([puts.splice(0), has('channel-name')], [[sent], true])
+        assert.deepEqual([puts.splice(0), has('channel-name')], [answer === noLink ? [sent, sent] : [sent], true])
         if (heardAt === 'before') await elsewhere(arrived)
         await press(`channel-${back}`)
         if (heardAt === 'after') await elsewhere(arrived)
@@ -1292,7 +1295,7 @@ for (const [part, press1, arrived, sent, back, again, theirs] of TAKEN_BACK) {
     assert.equal(keys.save!.dirty, false)
     type('channel-name', 'solo')
     await submit('channel-name')
-    assert.deepEqual([puts, has('channel-name')], [[sent, 'one "solo"'], false])
+    assert.deepEqual([puts, has('channel-name')], [[sent, sent, 'one "solo"'], false])
   })
 
   test(`${part}: a choice taken back after a clear refusal is not sent`, async () => {
@@ -1318,7 +1321,7 @@ for (const [part, press1, arrived, sent, back, again, theirs] of TAKEN_BACK) {
     refused = new RegExp(`/${part}$`)
     await submit('channel-name')
     refused = null
-    assert.deepEqual([puts.splice(0), keys.save!.dirty], [[sent, again, again], true])
+    assert.deepEqual([puts.splice(0), keys.save!.dirty], [[sent, sent, again, again], true])
     await saveKey()
     assert.equal(keys.save!.dirty, false)
     await elsewhere(arrived)
@@ -2667,32 +2670,26 @@ for (const [what, open, id, path, stored, [, two]] of PRESSED) {
   })
 }
 
-for (const [what, words, answers] of [
-  ['the next one', 'news', 2],
-  ['the old name', 'one', 1]
-] as const)
-  test(`channel: ${what} is sent by uid when the page goes away after the browser broke off a rename that was stored`, async () => {
+for (const [what, words] of [['the next one', 'news'], ['the old name', 'one']] as const)
+  test(`channel: ${what} is sent by uid at once when the browser broke off a rename that was stored`, async () => {
     await openOne()
     type('channel-name', 'first')
     slow = /\/channels\/one$/
     await submit('channel-name')
     type('channel-name', words)
     await submit('channel-name')
-    let asked = 0
+    puts.length = 0
     lost = [
       /\/channels\/one$/,
       () => {
-        asked += 1
-        if (asked === 1) throw new TypeError('Load failed')
-        return says(404, { error: 'no such channel' })
+        lost = null
+        throw new TypeError('Load failed')
       }
     ]
     await land()
-    await pass(500)
-    assert.equal(asked, answers)
-    lost = null
+    assert.deepEqual([puts, meantFor], [['one "first"', `one "${words}"`], 'one'])
     await pageEnds()
-    assert.deepEqual([puts, meantFor], [[`one "${words}"`], 'one'])
+    assert.deepEqual([puts, stage.shown.join()], [[], ''])
   })
 
 test('about: the page stays until what it sent at its end is handed over, and only when it sent something', async () => {
@@ -2731,17 +2728,26 @@ test('channel: all parts of a press go at once, by uid, when the page goes away 
   assert.deepEqual([puts, parts, meantFor], [['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], [{ add: ['red'], remove: [] }], 'one'])
 })
 
-for (const [what, tab, id, path] of [['filter word', 'automod', 'automod-word', /\/words$/], ['ban', 'bans', 'ban-name', /\/ban$/]] as const)
-  for (const stays of [true, false])
-    test(`${what}: one that broke off is ${stays ? 'not ' : ''}sent when the page goes away ${stays ? 'after something else was pressed' : 'right after'}`, async () => {
+for (const [what, tab, id, path, notice] of [['filter word', 'automod', 'automod-word', /\/words$/, 'automod-error-dialog'], ['ban', 'bans', 'ban-name', /\/ban$/, 'bans-error-dialog']] as const)
+  for (const breaks of [1, 2])
+    test(`${what}: one that broke off ${breaks === 1 ? 'is stored by the one sent in its place' : 'twice is told'}, and not sent when the page goes away`, async () => {
       await manage('/groups/slop', tab)
-      lost = [path, () => { throw new TypeError('Load failed') }]
+      let asked = 0
+      lost = [
+        new RegExp(`^POST .*${path.source}`),
+        () => {
+          asked += 1
+          if (asked <= breaks) throw new TypeError('Load failed')
+          return says(what === 'ban' ? 200 : 409, { error: 'that word is already on the list' })
+        }
+      ]
       type(id, 'pal1')
       await submit(id)
+      await pass(300)
       lost = null
-      if (stays) globalThis.dispatchEvent(new Event('pointerdown'))
+      assert.deepEqual([asked, stage.shown.some((one) => one?.startsWith(`${notice}: `)), has('automod-already-dialog')], [2, breaks === 2, false])
       await pageEnds()
-      assert.equal(fieldSaves.length, stays ? 0 : 1)
+      assert.deepEqual(fieldSaves, [])
     })
 
 test('group-name: words saved before an empty field was saved are sent when the page goes away', async () => {

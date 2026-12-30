@@ -274,12 +274,14 @@ export const presses = {
       send: () => api.kickMember(server, name),
       look: () => shown(server, isMember(server, name).then((stays) => kept(!stays)))
     }),
-  ban: async (server: string, name: string, reason: string, turn?: SaveTurn): Promise<object | null> => {
-    if (turn?.leaving) return api.banMember(server, name, reason, turn);
-    const done = await press<object | null>({ at: [server, 'ban', name], wants: ['ban', reason], doing: 'banned', send: () => api.banMember(server, name, reason, turn), look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason))) });
-    turn?.ended(false);
-    return done;
-  },
+  ban: (server: string, name: string, reason: string, turn?: SaveTurn) =>
+    press<object | null>({
+      at: [server, 'ban', name, ...(turn?.leaving ? ['once more'] : [])],
+      wants: ['ban', reason],
+      doing: 'banned',
+      send: () => api.banMember(server, name, reason, turn),
+      look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason)))
+    }),
   unban: (server: string, name: string) =>
     press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
   voiceMute: (server: string, name: string, muted: boolean) => {
