@@ -19,12 +19,13 @@ const REFUSED = `not published: ${GONE}`;
 const NOTHING = 'nothing to publish';
 const LONGEST = Array.from({ length: 6 }, () => GONE).join(', ');
 const BROKEN = 'cannot play this sound';
+const SHORT = 'cannot play';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
 };
 const until = async (is, what) => {
-  for (const end = Date.now() + 10000; !(await is()); await wait(50)) if (Date.now() > end) throw new Error(`never: ${what}`);
+  for (const end = Date.now() + 10000; !(await is()); await wait(50)) if (Date.now() > end) throw new Error(`never: ${typeof what === 'string' ? what : await what()}`);
 };
 const block = (id, row, more) => ({
   id, kind: 'text', col: 1, row, w: 16, h: 4, phone: 'full', fill: 'card', accent: '', paint: '', ink: '', edge: '', tint: '', from: '', to: '',
@@ -32,7 +33,9 @@ const block = (id, row, more) => ({
 });
 const WORDS = block('tttttttttt1', 1, { md: 'the otters swim at noon' });
 const SOUND = block('ssssssssss1', 6, { kind: 'sound', title: 'otter song', file: 5, h: 2 });
-const SMALL = block('ssssssssss2', 9, { kind: 'sound', title: 'short', file: 5, h: 2, w: 4, fill: 'accent', accent: '#ff8800' });
+const SMALL = block('ssssssssss2', 9, { kind: 'sound', title: 'short', file: 5, h: 2, w: 5, fill: 'accent', accent: '#ff8800' });
+const BAR_OF = '[role=slider][aria-label="position in the sound"]';
+const NARROW = [1, 2, 3, 5, 8].map((w, i) => block(`nnnnnnnnnn${i}`, 12 + i * 3, { kind: 'sound', title: 'a song of otters', file: 5, h: 3, w }));
 const NO_LINKS = { layout: 'row', size: 'medium', links: [] };
 
 function wave() {
@@ -170,19 +173,48 @@ const unfolds = (line, spots, apart = 0) => async (at) => {
     const el = document.querySelector(all);
     const from = document.querySelector(one).getBoundingClientRect();
     const r = el.getBoundingClientRect();
-    return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right - (apart && 5) && r.top <= from.top && r.bottom >= from.bottom, near: [from.left - r.left, apart ? from.top - r.top : r.bottom - from.bottom].map(Math.round), clear: !apart || tools.left - r.right >= apart - 0.05, spoken: el.getAttribute('aria-hidden') };
+    return { text: el.textContent, whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight, over: r.left <= from.left && r.right >= from.right - (apart && 5) && r.top <= from.top && r.bottom >= from.bottom, near: [from.left - r.left, apart ? from.top - r.top : r.bottom - from.bottom].concat(apart ? [] : r.right - from.right).map(Math.round), drawn: getComputedStyle(document.querySelector(one)).opacity, clear: !apart || tools.left - r.right >= apart - 0.05, spoken: el.getAttribute('aria-hidden') };
   }, [line, whole, TOOLS, apart]);
-  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: [5, 5], clear: true, spoken: 'true' }, 'the whole line');
+  same(seen, { text: REFUSED, whole: true, inside: true, over: true, near: apart ? [5, 5] : [5, 5, 5], drawn: apart ? '0' : '1', clear: true, spoken: 'true' }, 'the whole line');
   same(await places(page, spots), before, 'places with the whole line open');
   await wait(600);
   await press(whole);
   await page.locator(whole).waitFor({ state: 'detached' });
+  same(await page.locator(line).evaluate((el) => getComputedStyle(el).opacity), '1', 'the line is drawn after a tap on the whole line');
   await wait(600);
   await press(line);
   await page.locator(whole).waitFor();
   await page.touchscreen.tap(at.view.width / 2, at.view.height / 2);
   await page.locator(whole).waitFor({ state: 'detached' });
+  same(await page.locator(line).evaluate((el) => getComputedStyle(el).opacity), '1', 'the line is drawn after it closed');
   same(await places(page, spots), before, 'places after it closed');
+};
+
+const inBars = (page, where = '#profile-page') =>
+  page.evaluate(([root, sound]) => [...document.querySelectorAll(`${root} ${sound}`)].map((bar) => {
+    const row = bar.parentElement;
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, right: r.right, y: r.top, bottom: r.bottom };
+    };
+    const title = document.createRange();
+    title.selectNodeContents(row.parentElement.querySelector('h3'));
+    const shown = [...row.querySelectorAll('[data-sound-why]')].filter((el) => el.checkVisibility({ visibilityProperty: true }));
+    return {
+      words: shown.map((el) => el.textContent), labels: shown.map(box), bar: box(bar), title: box(title), time: box(row.querySelector('[role=slider] ~ span:not([data-sound-why])')), button: box(row.querySelector('button')),
+      quiet: shown.every((el) => el.getAttribute('aria-hidden') === 'true' && el.scrollWidth <= el.clientWidth), own: shown.every((el) => getComputedStyle(el).color === getComputedStyle(document.body).color), said: row.querySelector('button').getAttribute('aria-label')
+    };
+  }), [where, BAR_OF]);
+
+const rightInBars = async (page, where, tall = true) => {
+  for (const { labels: shown, bar, title, time, button, quiet, own, said, words } of await inBars(page, where)) {
+    const name = JSON.stringify(words);
+    same([quiet, own, said], [true, true, BROKEN], `${name}: hidden and whole, its colour, what is read aloud`);
+    for (const label of shown) {
+      same([label.x >= bar.x - 0.1, label.right <= bar.right + 0.1, !tall || (label.y >= bar.y - 0.1 && label.bottom <= bar.bottom + 0.1)], [true, true, true], `${name} lies in the bar`);
+      same([title, time, button].map((other) => overlap(label, other)), [false, false, false], `${name} covers the title, the time or the button`);
+    }
+  }
 };
 
 const CASES = {
@@ -222,35 +254,106 @@ const CASES = {
   'sound: one that cannot play says so': {
     views: [...PHONES, 'tablet'],
     how: { edit: false, blocks: [WORDS, SOUND, SMALL] },
-    async run({ page }) {
-      await until(async () => (await labels(page, BROKEN)).length === 2, 'both sounds say it');
-      const rows = await page.evaluate(() => [...document.querySelectorAll('[data-sound-why]')].map((el) => {
-        const r = el.getBoundingClientRect();
-        const cell = el.closest('[data-kind]').getBoundingClientRect();
-        const button = el.parentElement.querySelector('button').getBoundingClientRect();
-        return { whole: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight, inside: r.left >= cell.left && r.right <= cell.right && r.top >= cell.top && r.bottom <= cell.bottom, free: r.left >= button.right, color: getComputedStyle(el).color === getComputedStyle(document.body).color, spoken: el.getAttribute('aria-hidden'), said: el.parentElement.querySelector('button').getAttribute('aria-label') };
-      }));
-      same(rows, [0, 1].map(() => ({ whole: true, inside: true, free: true, color: true, spoken: 'true', said: BROKEN })), 'the words');
+    async run({ page, view }) {
+      const wide = view.width === 320 && view.size ? SHORT : BROKEN;
+      const small = view.width < 560 ? wide : SHORT;
+      await until(async () => JSON.stringify((await inBars(page)).map((one) => one.words)) === JSON.stringify([[wide], [small]]), async () => `the words: ${JSON.stringify(await inBars(page))}`);
+      await rightInBars(page);
       const before = await places(page, SOUNDS);
       await without(page, '[data-sound-why]');
       same(await places(page, SOUNDS), before, 'places without the words');
     }
   },
-  'sound: the window of a block has it at full size': {
-    views: ['phone', 'tablet'],
-    how: { blocks: [WORDS, SOUND] },
+  'sound: a narrow block has fewer words or none': {
+    views: ['tablet', 'tablet at 125'],
+    how: { edit: false, blocks: [WORDS, ...NARROW] },
     async run({ page }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).nth(NARROW.length - 1).waitFor();
+      await wait(300);
+      same((await inBars(page)).map((one) => one.words), [[], [], [], [SHORT], [BROKEN]], 'the words of blocks of 1, 2, 3, 5 and 8 columns');
+      await rightInBars(page);
+    }
+  },
+  'sound: the words are right in every frame of a new width': {
+    views: ['tablet'],
+    how: { edit: false, blocks: [WORDS, SOUND, SMALL] },
+    async run({ page }) {
+      await until(async () => (await inBars(page)).filter((one) => one.words.length === 1).length === 2, 'the words');
+      await page.evaluate(() => {
+        const cell = document.querySelectorAll('[data-kind=sound]')[1];
+        cell.style.justifySelf = 'start';
+        window.wrong = [];
+        window.told = new Set();
+        const look = () => {
+          const bar = cell.querySelector('[role=slider]').getBoundingClientRect();
+          const all = [...cell.querySelectorAll('[data-sound-why]')];
+          const shown = all.filter((el) => getComputedStyle(el).visibility === 'visible');
+          const fits = all.find((el) => el.getBoundingClientRect().width <= bar.width);
+          window.told.add(shown.map((el) => el.textContent).join());
+          if (shown.length > 1 || shown[0] !== fits) window.wrong.push([bar.width, shown.map((el) => el.textContent)]);
+        };
+        const channel = new MessageChannel();
+        channel.port1.onmessage = look;
+        return new Promise((done) => {
+          let width = 280;
+          const step = () => {
+            if (width < 60) return done();
+            cell.style.width = `${(width -= 10)}px`;
+            channel.port2.postMessage(0);
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      });
+      await wait(200);
+      same(await page.evaluate(() => [window.wrong, [...window.told]]), [[], [BROKEN, SHORT, '']], 'frames with wrong words, and the words told');
+    }
+  },
+  'sound: the words follow a turn of the device': {
+    views: ['tablet'],
+    how: { edit: false, blocks: [WORDS, SOUND, SMALL] },
+    async run({ page }) {
+      const words = async () => JSON.stringify((await inBars(page)).map((one) => one.words));
+      await until(async () => (await words()) === JSON.stringify([[BROKEN], [SHORT]]), 'the words of a wide tablet');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await until(async () => (await words()) === JSON.stringify([[BROKEN], [BROKEN]]), 'the words of a phone');
+      await rightInBars(page);
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await until(async () => (await words()) === JSON.stringify([[BROKEN], [SHORT]]), 'the words of a wide tablet again');
+      await rightInBars(page);
+    }
+  },
+  'sound: the window of a block has it at full size': {
+    views: ['phone', 'narrow phone', 'narrow phone at 125', 'tablet'],
+    how: { blocks: [WORDS, SOUND] },
+    async run({ page, view }) {
       await page.locator(`[data-block="${SOUND.id}"] > [role=button]`).focus();
       await page.keyboard.press('Enter');
-      await page.locator('#about-modal-face [data-sound-why]').waitFor();
+      await page.locator('#about-modal-face [data-sound-why]').first().waitFor({ state: 'attached' });
       await wait(400);
-      const label = await page.evaluate(() => {
+      same((await inBars(page, '#about-modal-face')).map((one) => one.words), [[BROKEN]], 'the words in the window');
+      await rightInBars(page, '#about-modal-face', false);
+      const size = await page.evaluate(() => {
         const el = document.querySelector('#about-modal-face [data-sound-why]');
-        const r = el.getBoundingClientRect();
-        const face = document.querySelector('#about-modal-face').getBoundingClientRect();
-        return { size: Math.abs(r.height - el.offsetHeight) < 0.6 && Math.abs(r.width - el.offsetWidth) < 0.6, inside: r.left >= face.left && r.right <= face.right && r.top >= face.top && r.bottom <= face.bottom };
+        return el.getBoundingClientRect().height / el.offsetHeight;
       });
-      same(label, { size: true, inside: true }, 'the words in the window');
+      same(view.width === 320 ? size > 0.75 && size <= 1.01 : Math.abs(size - 1) < 0.03, true, `the size of the words, ${size}`);
+      const inside = SOUNDS.map((spot) => spot.replace('[data-kind=sound]', '#about-modal-face')).concat('#about-modal-block', '#about-block-settings');
+      const before = await places(page, inside);
+      same(before.length, inside.length + 1, 'the places in the window');
+      await without(page, '#about-modal-face [data-sound-why]');
+      same(await places(page, inside), before, 'places in the window without the words');
+    }
+  },
+  'sound: the grid of the editor keeps it in the bar': {
+    views: ['phone', 'tablet'],
+    how: { blocks: [WORDS, SOUND, ...NARROW] },
+    async run({ page }) {
+      await page.locator('#about-canvas [data-sound-why]').first().waitFor({ state: 'attached' });
+      await wait(500);
+      const all = await inBars(page, '#about-canvas');
+      same([all.length, all[0].words, all[2].words], [6, [BROKEN], []], 'the words on the grid');
+      await rightInBars(page, '#about-canvas');
     }
   },
   'sound: one that plays says nothing': {
