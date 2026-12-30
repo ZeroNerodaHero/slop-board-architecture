@@ -117,6 +117,7 @@ import {
   ownsPictures,
   type Run,
   channelNameFault,
+  shortNameFault,
   MoreRow,
   type ManageTab,
   GroupShareCard,
@@ -1635,10 +1636,20 @@ function SeersMark({ roles, hidden }: { roles: GroupRole[]; hidden?: boolean }) 
   );
 }
 
-const WHY = 'pointer-events-none absolute z-[1] hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex';
-const WHY_BELOW = 'inset-x-0 top-full h-[1.875rem] [align-items:safe_center] justify-end';
-const WHY_ABOVE = 'bottom-full left-0 right-[5.75rem] mb-0.5';
-const LONG_FAULT = 44;
+const WHY = 'pointer-events-none absolute inset-y-0 hidden items-center slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex';
+const WHY_ROOM = 'slim:pr-[7.25rem] [@media(hover:none)_and_(pointer:coarse)]:pr-[7.25rem]';
+const WHY_LONG_ROOM = 'slim:pr-[8.375rem] [@media(hover:none)_and_(pointer:coarse)]:pr-[8.375rem]';
+const LONG_WORDS = 10;
+
+function NameWhy({ words, className }: { words: string; className: string }) {
+  return (
+    <span aria-hidden className={cn(WHY, className)}>
+      <span id="channel-name-why" className={cn(TIP_CARD, 'min-w-0 truncate py-0 leading-[0.875rem]')}>
+        {words}
+      </span>
+    </span>
+  );
+}
 
 type ChannelReorder = ReturnType<typeof useReorder<string>>;
 
@@ -1897,6 +1908,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (open?.from === name) {
       const clean = cleanName(open.name);
       const fault = clean === name ? '' : channelNameFault(clean, channels);
+      const short = shortNameFault(fault);
+      const longWords = short.length > LONG_WORDS;
       const ok = isValidName(clean) && fault === '';
       const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
       const shown = room.roles.filter((role) => open.roles.includes(role.id));
@@ -1966,7 +1979,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                       selected.current = e.currentTarget;
                       e.currentTarget.select();
                     }}
-                    className={cn(INPUT, isVoice(item) ? 'pl-8' : 'pl-7', fault && 'border-decrease pr-8 focus:border-decrease motion-safe:animate-shake')}
+                    className={cn(INPUT, isVoice(item) ? 'pl-8' : 'pl-7', fault && 'border-decrease pr-8 focus:border-decrease motion-safe:animate-shake', fault && !orders && (longWords ? WHY_LONG_ROOM : WHY_ROOM))}
                   />
                   {fault && (
                     <>
@@ -1978,23 +1991,22 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                           <RiErrorWarningLine size={15} aria-hidden />
                         </span>
                       </Tooltip>
-                      <span aria-hidden className={cn(WHY, orders ? WHY_BELOW : WHY_ABOVE)}>
-                        <span
-                          id="channel-name-why"
-                          className={cn(TIP_CARD, 'py-0 leading-[0.875rem]', fault.length > LONG_FAULT ? cn('break-all', orders && 'max-w-[calc(100%+0.625rem)] shrink-0') : orders && 'max-w-[max(13rem,calc(100%-4.75rem))]')}
-                        >
-                          {fault}
-                        </span>
-                      </span>
+                      {!orders && <NameWhy words={short} className="right-7 max-w-[6.5rem]" />}
                     </>
                   )}
                 </div>
               </div>
               {orders && (
                 <div className="flex flex-col gap-1">
-                  <span id="channel-seers-label" className="select-none text-xs font-semibold text-textSecondary">
-                    who sees it
-                  </span>
+                  <div className="relative flex slim:[container-type:inline-size]">
+                    <span
+                      id="channel-seers-label"
+                      className={cn('select-none text-xs font-semibold text-textSecondary', longWords && 'slim:[@container(max-width:11.25rem)]:invisible')}
+                    >
+                      who sees it
+                    </span>
+                    {fault && <NameWhy words={short} className={cn('right-0 max-w-[calc(100%-4.75rem)]', longWords && 'slim:[@container(max-width:11.25rem)]:max-w-full')} />}
+                  </div>
                   <div role="group" aria-labelledby="channel-seers-label" className="flex flex-wrap gap-1.5">
                     <Tooltip content={isHome ? `${name} stays everyone's` : null}>
                       <Button
