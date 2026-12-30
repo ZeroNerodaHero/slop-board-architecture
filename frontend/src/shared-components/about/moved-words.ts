@@ -54,12 +54,6 @@ function lastOf(part: Node): Node {
   return node;
 }
 
-function firstText(part: HTMLElement): Text | null {
-  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
-  while (walk.nextNode()) if (!wordless(walk.currentNode)) return walk.currentNode as Text;
-  return null;
-}
-
 function join(before: HTMLElement, after: HTMLElement): HTMLElement {
   const [a, b] = [before.lastChild, after.firstChild];
   if (a instanceof HTMLElement && b instanceof HTMLElement && sameMark(a, b)) {
@@ -70,12 +64,54 @@ function join(before: HTMLElement, after: HTMLElement): HTMLElement {
   return before;
 }
 
-function close(before: HTMLElement, after: HTMLElement, spaced: boolean): HTMLElement {
-  const first = firstText(after);
-  const open = /(?:^|[ \n])\u200b*$/.test(plainRows(before));
-  if (first && open) first.data = first.data.replace(/^(\u200b*)[ \u00a0]+/, '$1');
-  else if (first && spaced && !/^\u200b*[ \u00a0]/.test(first.data)) first.data = ` ${first.data}`;
-  return join(before, dropEmpty(after));
+function trimEdge(part: HTMLElement, end: boolean, keep: string) {
+  const walk = document.createTreeWalker(part, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const nodes: Node[] = [];
+  while (walk.nextNode()) nodes.push(walk.currentNode);
+  let left = keep;
+  for (const node of end ? nodes.reverse() : nodes) {
+    if (node.nodeName === 'BR') break;
+    if (!(node instanceof Text)) continue;
+    const edge = (end ? /[ \u00a0\u200b]*$/ : /^[ \u00a0\u200b]*/).exec(node.data)?.[0] ?? '';
+    const rest = end ? node.data.slice(0, node.data.length - edge.length) : node.data.slice(edge.length);
+    const bare = edge.replace(/[ \u00a0]/g, '');
+    const kept = bare === edge ? '' : left;
+    if (kept) left = '';
+    node.data = end ? `${rest}${bare}${kept}` : `${kept}${bare}${rest}`;
+    if (rest) break;
+  }
+  dropEmpty(part);
+}
+
+function putSpace(before: HTMLElement, after: HTMLElement, front: boolean) {
+  const [a, b] = [before.lastChild, after.firstChild];
+  if (a instanceof HTMLElement && b instanceof HTMLElement && sameMark(a, b)) putSpace(a, b, front);
+  else if (front) before.append(' ');
+  else after.insertBefore(document.createTextNode(' '), b);
+}
+
+const startsSpaced = (row: string) => /^\u200b* /.test(row);
+
+const endsSpaced = (row: string) => / \u200b*$/.test(row);
+
+const atStart = (row: string, whole: boolean) => (whole ? /(?:^|\n)[ \u200b]*$/ : /\n[ \u200b]*$/).test(row);
+
+const atEnd = (row: string, whole: boolean) => (whole ? /^[ \u200b]*(?:\n|$)/ : /^[ \u200b]*\n/).test(row);
+
+type Seam = { spaced: boolean; starts?: boolean; ends?: boolean; front?: boolean };
+
+function fitSpaces(before: HTMLElement, after: HTMLElement, { spaced, starts = true, ends = true, front = true }: Seam) {
+  const [above, below] = [plainRows(before), plainRows(after)];
+  const apart = !atStart(above, starts) && !atEnd(below, ends);
+  const has = endsSpaced(above);
+  trimEdge(before, true, apart && has ? ' ' : '');
+  trimEdge(after, false, apart && !has && startsSpaced(below) ? ' ' : '');
+  if (apart && !has && !startsSpaced(below) && spaced) putSpace(before, after, front);
+}
+
+function close(before: HTMLElement, after: HTMLElement, seam: Seam): HTMLElement {
+  fitSpaces(before, after, seam);
+  return join(before, after);
 }
 
 function rowsOf(part: HTMLElement, last: boolean): HTMLElement[] {
@@ -140,23 +176,33 @@ export function moveWords(root: HTMLElement, pick: Range, spot: Range, lost: Los
   if (isEmpty(rest) && lastOf(end).nodeName === 'BR') lastOf(end).parentNode?.removeChild(lastOf(end));
   if (onlyBreak(rest)) rest.replaceChildren();
   const untouched = isEmpty(end);
-  const spaced = !copy && pickOver(root, pick, lost)?.spaced === true;
+  const [opening, closing] = [plainRows(lined[0] ?? end), plainRows(end)];
+  const carried = startsSpaced(opening) || endsSpaced(closing);
+  const spaced = carried || (!copy && pickOver(root, pick, lost)?.spaced === true);
   const behind = !copy && at.line === to.line && place > 0;
   const ahead = !copy && at.line === from.line && place < 0;
   const between = behind ? partOf(at.line, to, at) : ahead ? partOf(at.line, at, from) : null;
   if (between && isEmpty(between)) return false;
-  const before = behind && between ? close(start, between, spaced) : partOf(at.line, null, at);
-  const after = ahead && between ? close(between, rest, spaced) : partOf(at.line, at, null);
+  const before = behind && between ? close(start, between, { spaced, ends: false }) : partOf(at.line, null, at);
+  const after = ahead && between ? close(between, rest, { spaced, starts: false }) : partOf(at.line, at, null);
   if (onlyBreak(after)) after.replaceChildren();
   const inPlace = behind || ahead;
   if (!inPlace && !copy) {
     const lifts = untouched || (to.line.matches(KINDS) && !from.line.matches(KINDS));
     const kept = isEmpty(start) && lifts ? to.line : from.line;
+    fitSpaces(start, rest, { spaced });
     const open = isEmpty(rest);
-    const left = close(start, rest, spaced);
+    const left = join(start, rest);
     const gone = isEmpty(left);
     if (!gone) fillRows(rowsFor(kept, left, open), open);
     for (const line of picked) if (gone || line !== kept) dropLine(root, line);
+  }
+  if (lined.some((part) => plainRows(part).trim())) {
+    const [above, below] = [plainRows(before), plainRows(after)];
+    const free = atStart(above, true) || atEnd(below, true) || endsSpaced(above) || startsSpaced(below);
+    const whole = lined.length > 1;
+    fitSpaces(before, lined[0] ?? end, { spaced: carried && free, ends: whole });
+    fitSpaces(end, after, { spaced: carried && free, starts: whole, front: false });
   }
   const rows = lined.flatMap((part, i) => rowsFor((inPlace && picked[i]) || at.line, part, part === end));
   const [first, last] = [rows[0], rows.at(-1)];

@@ -150,3 +150,102 @@ test('lines moved inside a full box that stay as long arrive', () => {
   assert.ok(text().startsWith('moss lark otter stofern\n\nriverne\n\naaa'));
   assert.deepEqual(told, []);
 });
+
+const TAKEN: [string, Spot, Spot][] = [
+  ['no space', [1, 2], [1, 10]],
+  ['the space before it', [1, 1], [1, 10]],
+  ['the space behind it', [1, 2], [1, 11]],
+  ['both spaces', [1, 1], [1, 11]]
+];
+
+for (const [taken, from, to] of TAKEN)
+  for (const [what, md, want] of [
+    ['plain words', 'moss\n\nx the **bold** y', 'x y'],
+    ['marked words', 'moss\n\n~~x~~ the **bold** *y*', '~~x~~ *y*'],
+    ['words of one look', 'moss\n\n**x** the **bold** **y**', '**x** **y**'],
+    ['the parts of one link', 'moss\n\n[x the **bold** y](https://x.example/a)', '[x y](https://x.example/a)']
+  ])
+    test(`a pick that took ${taken} leaves one space between ${what}`, () => {
+      open(md);
+      drag(from, to, [0, 2]);
+      assert.equal(text().split('\n\n')[1], want);
+    });
+
+for (const [taken, md, from, to, want] of [
+  ['the space behind it, at the start of a line', 'moss\n\nthe **bold** y', [1, 0], [1, 9], 'y'],
+  ['no space, at the start of a line', 'moss\n\nthe **bold** y', [1, 0], [1, 8], 'y'],
+  ['the space before it, at the end of a line', 'moss\n\nx the **bold**', [1, 1], [1, 10], 'x'],
+  ['no space, at the end of a line', 'moss\n\nx the **bold**', [1, 2], [1, 10], 'x'],
+  ['no space, at the end of a row', 'moss\n\nx the **bold**\ny', [1, 2], [1, 10], 'x\ny'],
+  ['both spaces, over a break', 'moss\n\nx lark\n\nfern y', [1, 1], [2, 5], 'x y'],
+  ['no space, out of the middle of two words', 'moss\n\nxthe **bold**y', [1, 1], [1, 9], 'xy'],
+  ['no space, between two spaces on each side', 'moss\n\nx  the **bold**  y', [1, 3], [1, 11], 'x y']
+] as [string, string, Spot, Spot, string][])
+  test(`a pick that took ${taken} leaves no space too many`, () => {
+    open(md);
+    drag(from, to, [0, 2]);
+    const left = html().slice(html().indexOf('</p>') + 4 + (/lark/.test(md) ? html().slice(html().indexOf('</p>') + 4).indexOf('</p>') + 4 : 0));
+    assert.equal(left.replace(/<p>|<\/p>/g, '').replace('<br>', '\n'), want);
+  });
+
+const THE = 'the **bold**';
+for (const [taken, from, to, wants] of TAKEN.map((one, i) => [
+  ...one,
+  [
+    [`la${THE}rk`, `moss${THE} lark`, `moss ${THE}lark`, `${THE}moss lark`, `moss lark${THE}`],
+    [`la ${THE}rk`, `moss ${THE} lark`, `moss ${THE} lark`, `${THE} moss lark`, `moss lark ${THE}`],
+    [`la${THE} rk`, `moss ${THE} lark`, `moss ${THE} lark`, `${THE} moss lark`, `moss lark ${THE}`],
+    [`la ${THE} rk`, `moss ${THE} lark`, `moss ${THE} lark`, `${THE} moss lark`, `moss lark ${THE}`]
+  ][i]!.map((want, k) => (k ? want : `moss ${want}`))
+] as [string, Spot, Spot, string[]]))
+  for (const [k, place, spot] of [
+    [0, 'inside a word', 7],
+    [1, 'between two words, before their space', 4],
+    [2, 'between two words, behind their space', 5],
+    [3, 'at a line start', 0],
+    [4, 'at a line end', 9]
+  ] as [number, string, number][])
+    for (const [what, line, marked] of [
+      ['plain', 'moss lark', (one: string) => one],
+      ['marked', '~~moss~~ *lark*', (one: string) => one.replace('moss', '~~moss~~').replace(/lark/, '*lark*').replace(/ la(.*)rk$/, ' *la*$1*rk*')]
+    ] as [string, string, (one: string) => string][])
+      test(`a pick that took ${taken} lands ${place} beside ${what} words with each space once`, () => {
+        open(`${line}\n\nx the **bold** y`);
+        drag(from, to, [0, spot]);
+        const now = html().slice(3, html().indexOf('</p>')).replace(/<(\/?)(strong|em|s)>/g, (_, _end, name: string) => ({ strong: '**', em: '*', s: '~~' })[name]!);
+        assert.equal(now, marked(wants[k]!));
+        assert.equal(text(), `${marked(wants[k]!)}\n\nx y`);
+        assert.equal(words().trim(), 'the bold');
+      });
+
+for (const [what, md, from, to] of [
+  ['over a line break', TWO, [0, 10], [1, 5]],
+  ['of several looks', 'moss **lark** fern\n\nriver otter stone', [0, 0], [0, 9]]
+] as [string, string, Spot, Spot][])
+  test(`a pick ${what} that is written again during its drag is not moved, and nothing breaks`, () => {
+    open(md);
+    pick(from, to);
+    const kinds = Object.getPrototypeOf(document.createRange()) as Range & { from: unknown; to: unknown };
+    const clone = kinds.cloneRange;
+    const live: (typeof kinds)[] = [];
+    kinds.cloneRange = function () {
+      const twin = clone.call(this) as typeof kinds;
+      live.push(twin);
+      return twin;
+    };
+    tell('dragstart', {});
+    kinds.cloneRange = clone;
+    const was = html();
+    box().innerHTML = was;
+    for (const range of live) range.from = range.to = [box(), 0];
+    page.caretRangeFromPoint = () => {
+      pick([1, 15]);
+      return getSelection()!.getRangeAt(0).cloneRange();
+    };
+    assert.ok(live.length > 0);
+    assert.equal(tell('drop', {}), false);
+    tell('dragend', {});
+    assert.equal(html(), was);
+    assert.equal(text(), md);
+    assert.deepEqual(told, []);
+  });
