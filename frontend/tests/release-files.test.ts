@@ -16,21 +16,23 @@ const PER_RELEASE = ['index.html', 'og-shell.html', 'version.json'];
 const temp = mkdtempSync(join(tmpdir(), 'release-files-'));
 after(() => rmSync(temp, { recursive: true, force: true }));
 
+type Change = readonly [file: string, from: string, to: string];
 const ROOM = 'src/app/explore/ServerRoom.tsx';
-const NEW_WORD = ['pinned messages: ', 'pinned lines: '] as const;
-const NEW_CLASS = ['className="flex justify-end"', 'className="flex justify-end pt-[1.2345rem]"'] as const;
+const NEW_WORD: Change = [ROOM, 'pinned messages: ', 'pinned lines: '];
+const NEW_CLASS: Change = [ROOM, 'className="flex justify-end"', 'className="flex justify-end pt-[1.2345rem]"'];
+const NEW_API: Change = ['src/infra/api.ts', 'voice message too big. ', 'voice message too large. '];
 
-function changedCopy(id: string, [from, to]: readonly [string, string]): string {
+function changedCopy(id: string, [file, from, to]: Change): string {
   const copy = join(temp, `${id}-code`);
   cpSync(root, copy, { recursive: true, filter: (path) => !['node_modules', 'dist'].includes(relative(root, path)) });
   symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'));
-  const code = readFileSync(join(copy, ROOM), 'utf8');
-  assert.equal(code.split(from).length, 2, `one place to change in ${ROOM}`);
-  writeFileSync(join(copy, ROOM), code.replace(from, to));
+  const code = readFileSync(join(copy, file), 'utf8');
+  assert.equal(code.split(from).length, 2, `one place to change in ${file}`);
+  writeFileSync(join(copy, file), code.replace(from, to));
   return copy;
 }
 
-async function release(id: string, change?: readonly [string, string]): Promise<Map<string, Buffer>> {
+async function release(id: string, change?: Change): Promise<Map<string, Buffer>> {
   const out = join(temp, id);
   await promisify(execFile)(process.execPath, [vite, 'build', '--outDir', out, '--logLevel', 'error'], {
     cwd: change ? changedCopy(id, change) : root,
@@ -42,7 +44,7 @@ async function release(id: string, change?: readonly [string, string]): Promise<
   return new Map(files.map((file) => [join(file.parentPath, file.name).slice(out.length + 1), readFileSync(join(file.parentPath, file.name))]));
 }
 
-const builds = Promise.all([release('0ldbu1d'), release('nextbu1d'), release('ed1tbu1d', NEW_WORD), release('sty1bu1d', NEW_CLASS)]);
+const builds = Promise.all([release('0ldbu1d'), release('nextbu1d'), release('ed1tbu1d', NEW_WORD), release('sty1bu1d', NEW_CLASS), release('ap1bu1d0', NEW_API)]);
 const sum = (file: Buffer) => createHash('sha256').update(file).digest('hex');
 const textOf = (files: Map<string, Buffer>, name: string) => files.get(name)!.toString();
 const namedIn = (text: string) => [...new Set([...text.matchAll(/assets\/[\w.~-]+\.(?:js|css)/g)].map((found) => found[0]))];
@@ -110,6 +112,29 @@ test('a release that adds a class gives only that page, the stylesheet and the b
     const sheet = stylesheetOf(files)!;
     assert.equal(textOf(files, sheet).includes('1.2345rem'), styled, `${sheet} is the stylesheet of its own release`);
     assert.ok(partsOf(files).__partFiles('ServerRoom').includes(sheet), 'a lazy part asks for the same stylesheet as the page');
+  }
+});
+
+const REACT = ['react', 'react-dom', 'scheduler'];
+
+function reactOf(files: Map<string, Buffer>) {
+  const maps = [...files].filter(([name]) => name.endsWith('.js.map')).map(([name, map]) => [name.slice(0, -4), (JSON.parse(map.toString()) as { sources: string[] }).sources] as const);
+  return REACT.map((lib) => {
+    const holders = maps.filter(([, sources]) => sources.some((source) => source.includes(`/node_modules/${lib}/`))).map(([name]) => name);
+    assert.equal(holders.length, 1, `${lib} is in ${holders.join(', ')}`);
+    return holders[0]!;
+  });
+}
+
+test('a release that changes a file nearly everything imports leaves the file with React its name', async () => {
+  const [old, , , , next] = await builds;
+  const main = (files: Map<string, Buffer>) => /<script type="module"[^>]* src="\/([^"]+)"/.exec(textOf(files, 'index.html'))![1]!;
+  assert.notEqual(main(next), main(old));
+  assert.deepEqual(reactOf(next), reactOf(old));
+  for (const files of [old, next]) {
+    const [file, ...others] = new Set(reactOf(files));
+    assert.deepEqual(others, []);
+    assert.ok(namedIn(textOf(files, 'index.html')).includes(file!), `${file} is not in the first load`);
   }
 });
 
