@@ -1261,6 +1261,101 @@ const fullWhileSaving = (way) => async (at) => {
   same((await told(page)).bar === FULL_WORDS, false, 'the word of a full page with 59 blocks');
   land();
 };
+const fullEnds = async (page, before, after, asked = 1) => {
+  await until(async () => (await barHeard(page)).length === 3 && (await told(page)).bar === after, `${after} after the word of a full page`);
+  const heard = await barHeard(page);
+  same([heard.map(([said]) => said), heard[1][1] > 2500 + (asked - 1) * 1200 && heard[1][1] < 7000], [[before, FULL_WORDS, after], true], `the words of the bar, ${heard[1][1]} ms for a full page`);
+};
+const barBox = (page) => page.evaluate(() => document.querySelector('#about-draft').getBoundingClientRect().toJSON());
+const saysAloud = (page, said) => page.evaluate((words) => [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off' && el.textContent.includes(words)).length, said);
+const REFUSED = 'not published: down';
+const fullRefused = (way) => async (at) => {
+  const { api, phone } = at;
+  api.full = true;
+  const { page, answer } = await pressThen(at, REFUSALS['a server error']);
+  const openFirst = async () => {
+    const first = page.locator('#about-editor [data-block]').first().locator('[role="button"]').first();
+    await (phone ? first.tap() : first.click());
+    await page.locator('#about-block-modal').waitFor();
+    await wait(650);
+  };
+  if (phone) {
+    await openFirst();
+    answer();
+    await until(async () => (await told(page)).strip === 'not published', 'the strip');
+    await page.locator('#about-duplicate').tap();
+    await until(async () => (await told(page)).sheet === `${FULL_WORDS} ok`, 'the notice of a full page');
+    await wait(3500);
+    same((await told(page)).sheet, `${FULL_WORDS} ok`, 'the notice until it is closed');
+    if (way === 'taps') await tapsAt(page, '#about-status-notice-ok', [150]);
+    else await LEAVES[way === 'cross' ? 'x' : 'ok'](page);
+    await isTold(page, true, 'after the notice of a full page');
+    same([(await told(page)).sheet, await saysAloud(page, REFUSED)], ['not published down ok', 0], 'the reason after the notice');
+    if (way === 'taps') return;
+    await wait(650);
+    await LEAVES.ok(page);
+    await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+    return;
+  }
+  answer();
+  await isTold(page, false, 'at first');
+  await openFirst();
+  await page.locator('#about-modal-close').click();
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await wait(300);
+  const box = await barBox(page);
+  await barTimes(page);
+  const copy = page.locator('#about-cell-duplicate');
+  await copy.click();
+  await until(async () => (await told(page)).bar === FULL_WORDS, 'the word of a full page');
+  if (way === 'less') {
+    await page.locator('#about-editor [data-block]').last().locator('[role="button"]').first().focus();
+    await page.keyboard.press('Delete');
+    await until(async () => (await told(page)).bar === REFUSED, 'the reason with 59 blocks');
+    const heard = await barHeard(page);
+    same([heard.map(([said]) => said), heard[1][1] < 2500], [[REFUSED, FULL_WORDS, REFUSED], true], 'the words around the delete');
+    await wait(3500);
+    same([(await told(page)).bar, (await barHeard(page)).length], [REFUSED, 3], 'the reason later');
+  } else {
+    if (way === 'twice') {
+      await wait(1500);
+      await copy.click();
+    }
+    await fullEnds(page, REFUSED, REFUSED, way === 'twice' ? 2 : 1);
+  }
+  await wait(300);
+  same([await barBox(page), await saysAloud(page, REFUSED), await page.locator('#about-editor [data-block]').count()], [box, 1, way === 'less' ? 59 : 60], 'the place of the reason, who says it and the blocks');
+};
+const fullSaved = (cut, after) => async (at) => {
+  at.api.cut = cut;
+  const { page, copy } = await writeThen(at, async (on) => {
+    await until(async () => at.api.tried === 1 && (await told(on)).bar === after, 'the save');
+    await wait(300);
+  });
+  await barTimes(page);
+  await copy();
+  await fullEnds(page, after, after);
+};
+const fullThenFails = (held) => async (at) => {
+  const { api } = at;
+  let land;
+  const { page, copy } = await writeThen(at, async (on) => {
+    await until(async () => api.tried === 1 && (await told(on)).bar === 'draft', 'the first save');
+    if (!held) return;
+    api.held = new Promise((done) => (land = done));
+    await type(on, ' y');
+    await until(() => api.tried === 2, 'the save hangs');
+  });
+  const { bar } = await told(page);
+  await barTimes(page);
+  await copy();
+  await until(async () => (await told(page)).bar === FULL_WORDS, 'the word of a full page');
+  land?.();
+  if (held) await wait(300);
+  api.broken = 503;
+  await type(page, ' z');
+  await fullEnds(page, bar, 'not saved');
+};
 const fullPick = async (at) => {
   const { api, open } = at;
   api.full = true;
@@ -2075,6 +2170,15 @@ const CASES = {
   'a kind picked after an undo filled the page again says 60 blocks at most': Object.assign(fullPick, { views: ['computer'] }),
   'a press on duplicate on a full page that is not saved says 60 blocks at most, then not saved': fullUnsaved,
   'a press on duplicate on a full page says 60 blocks at most when a save lands right after': fullWhileSaving('lands'),
+  'the reason of a refused publish is back after 60 blocks at most': fullRefused('ok'),
+  'the reason of a refused publish is back after the cross on 60 blocks at most': Object.assign(fullRefused('cross'), { views: ['phone'] }),
+  'the reason of a refused publish stays after two quick taps on ok of 60 blocks at most': Object.assign(triedAgain(fullRefused('taps')), { views: ['phone'] }),
+  'the reason of a refused publish is back after two presses on duplicate on a full page': Object.assign(fullRefused('twice'), { views: ['computer'] }),
+  'the reason of a refused publish is back at once with a deleted block': Object.assign(fullRefused('less'), { views: ['computer'] }),
+  'draft is back after 60 blocks at most on a full page that is saved': Object.assign(fullSaved(false, 'draft'), { views: ['computer'] }),
+  'the line of a page that is too long is back after 60 blocks at most': Object.assign(fullSaved(true, 'too long'), { views: ['computer'] }),
+  'a save that fails right after a press on duplicate on a full page is told after the words': Object.assign(fullThenFails(false), { views: ['computer'] }),
+  'a change that fails after a save landed under the words of a full page is told after them': Object.assign(fullThenFails(true), { views: ['computer'] }),
   'the word of a full page goes with a deleted block, also while a save hangs': Object.assign(fullWhileSaving('less'), { views: ['computer'] }),
   'a retry refused for one block picks it and shows it': showsBlamed,
   'a retry of a publish refused for one block picks it and shows it': showsBlamedPublish,
