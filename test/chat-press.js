@@ -299,16 +299,33 @@ CASES.push(
         const row = (id) => document.querySelector(`#chat-lines [data-id="${id}"]`);
         const last = [...document.querySelectorAll('#chat-lines [data-id]')].at(-1);
         const tops = [];
+        const kick = document.createElement('div');
+        kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+        let deep = kick;
+        for (let i = 0; i < 120; i += 1) deep = deep.appendChild(document.createElement('div'));
+        deep.style.cssText = 'width:1px;height:1px';
+        document.body.appendChild(kick);
+        let frame = 0;
+        const first = new ResizeObserver(() => (deep.style.width = kick.style.width));
+        const painted = new ResizeObserver(() => (tops[frame] = last.getBoundingClientRect().top));
+        first.observe(kick);
+        painted.observe(deep);
         const end = performance.now() + most;
         for (let back = 0; back < 30 && performance.now() < end; back += row(own) ? 1 : 0) {
-          await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-          tops.push(last.getBoundingClientRect().top);
+          await new Promise(requestAnimationFrame);
+          frame += 1;
+          kick.style.width = frame % 2 ? '2px' : '1px';
         }
+        await new Promise(requestAnimationFrame);
+        first.disconnect();
+        painted.disconnect();
+        kick.remove();
         const ids = [...document.querySelectorAll('#chat-lines [data-id]')].map((one) => one.dataset.id);
-        return { tops, order: ids.indexOf(own) - ids.indexOf(before) };
+        return { tops: tops.filter((top) => top !== undefined), order: ids.indexOf(own) - ids.indexOf(before) };
       },
       [at.own, before, LONG]
     );
+    same(tops.length > 30, true, 'enough frames were read');
     const off = Math.max(...tops.map((top) => Math.abs(top - tops[0])));
     same([off <= MOST_OFF_PX, order], [true, 1], `the last line was at most ${off.toFixed(2)}px off, and the message is under the line before it`);
   }],
