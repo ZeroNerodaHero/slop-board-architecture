@@ -682,6 +682,8 @@ const SOUND_WHY = cn(
   'py-0 !text-textPrimary'
 );
 
+const SOUND_TIME = "-mx-px flex h-[1lh] max-w-[calc(100%-1.5rem+2px)] shrink-0 flex-wrap content-start overflow-hidden px-px text-xs tabular-nums before:h-[1lh] before:content-['']";
+
 function SoundWhy({ bar, onTight }: { bar: RefObject<HTMLDivElement | null>; onTight: (tight: boolean) => void }) {
   const labels = useRef<(HTMLSpanElement | null)[]>([]);
   const scale = useContext(FaceScale);
@@ -765,7 +767,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           onError={() => setBroken(true)}
         />
       )}
-      <div className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
+      <div className="flex items-center justify-center max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
         {broken && tight ? (
           <TapReason why={SOUND_BROKEN} tapAt={UNDER_PLAY} named>
             {play}
@@ -773,6 +775,7 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
         ) : (
           <Tooltip content={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}>{play}</Tooltip>
         )}
+        <i aria-hidden className="w-2 min-w-0" />
         <div
           ref={bar}
           role="slider"
@@ -795,7 +798,12 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
         >
           <div className="h-full bg-primaryBlue/40" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
         </div>
-        <span className="shrink-0 text-xs tabular-nums text-textTertiary">{fmtClock(length ? length - time : 0)}</span>
+        <i aria-hidden className="w-2 min-w-0" />
+        <span className={SOUND_TIME}>
+          <span data-sound-time="" className="text-textTertiary">
+            {fmtClock(length ? length - time : 0)}
+          </span>
+        </span>
         {broken && <SoundWhy bar={bar} onTight={setTight} />}
       </div>
     </Shell>
