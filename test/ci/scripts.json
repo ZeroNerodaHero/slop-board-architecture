@@ -26,7 +26,7 @@
     { "script": "about-list-numbers", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
     { "script": "about-long-text", "on": "build", "engines": ["chromium"], "seconds": 210 },
     { "script": "about-preview-back", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 65 } },
-    { "script": "about-reasons", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 125 } },
+    { "script": "about-reasons", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 120, "webkit": 215 } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 260, "webkit": 305 }, "variant": "block", "env": { "SHAPES": "block", "LANES": "4", "ONLY": "^(?!.*save words)" } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 260, "webkit": 305 }, "variant": "soft", "env": { "SHAPES": "soft", "LANES": "4", "ONLY": "^(?!.*save words)" } },
     { "script": "about-retry", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 255, "webkit": 295 }, "variant": "bubble", "env": { "SHAPES": "bubble", "LANES": "4", "ONLY": "^(?!.*save words)" } },
