@@ -1629,7 +1629,7 @@ const tests = {
     const wiki = 'https://shop.example/moss_(plant)';
     await edit(at, FIRST);
     for (const enter of [typeLink, pasteLink]) {
-      for (const [text, saved] of [['"https://shop.example"', 'https://shop.example/'], ['\u201chttps://shop.example\u201d', 'https://shop.example/'], [`(${wiki})`, wiki]]) {
+      for (const [text, saved] of [['("shop.example")', 'https://shop.example/'], ['\u201chttps://shop.example\u201d', 'https://shop.example/'], [`(${wiki})`, wiki]]) {
         await enterLink(at, '');
         await enter(at, text);
         await link(at, text, '', saved);

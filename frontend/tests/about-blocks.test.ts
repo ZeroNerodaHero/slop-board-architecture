@@ -238,7 +238,16 @@ test('a pair of quotes or brackets around a whole good block link is left out of
     '(https://[::1]/)': 'https://[::1]/',
     '[shop.example:8080]': 'https://shop.example:8080/',
     '("https://shop.example")': site,
-    '(((https://shop.example)))': site
+    '(((https://shop.example)))': site,
+    '("shop.example")': site,
+    '"(shop.example)"': site,
+    '("shop.example/a")': 'https://shop.example/a',
+    '(shop.example/a)': 'https://shop.example/a',
+    '(\u201cshop.example\u201d)': site,
+    '\u201c(shop.example)\u201d': site,
+    '[("shop.example")]': site,
+    '("[::1]")': 'https://[::1]/',
+    '("https://moss.example/wiki/Fern_(plant)")': 'https://moss.example/wiki/Fern_(plant)'
   };
   for (const [raw, href] of Object.entries(kept)) assert.deepEqual(typedLink(raw), [null, href, href], raw);
   const marked = {
@@ -251,7 +260,7 @@ test('a pair of quotes or brackets around a whole good block link is left out of
   for (const [fault, all] of Object.entries(marked)) for (const raw of all) assert.deepEqual(typedLink(raw), [fault, null, ''], raw.slice(0, 60));
   const longest = longLink(LINK_MAX);
   assert.deepEqual(typedLink(`"${longest}"`), [null, longest, longest]);
-  for (const raw of ['"shop.example"', '(shop.example/a)', '\u201cshop.example\u201d']) for (let n = 1; n <= raw.length; n += 1) assert.equal(linkFault(raw.slice(0, n)), null, raw.slice(0, n));
+  for (const raw of ['"shop.example"', '(shop.example/a)', '\u201cshop.example\u201d', '("shop.example")']) for (let n = 1; n <= raw.length; n += 1) assert.equal(linkFault(raw.slice(0, n)), null, raw.slice(0, n));
 });
 
 test('no letter on the way of a right block link is marked, but for the empty site name', () => {

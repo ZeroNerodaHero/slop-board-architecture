@@ -794,13 +794,14 @@ function startedFault(link: Started): LinkFault | null {
 }
 
 function read(raw: string): Started {
+  let best: Started | null = null;
   let inner = insidePair(raw);
   for (let pairs = 0; inner !== null && pairs < PAIRS_MOST; pairs += 1) {
     const link = started(inner);
-    if (link.address && startedFault(link) === null) return link;
+    if (link.address && startedFault(link) === null) best = link;
     inner = insidePair(inner);
   }
-  return started(raw);
+  return best ?? started(raw);
 }
 
 export function linkFault(raw: string): LinkFault | null {
