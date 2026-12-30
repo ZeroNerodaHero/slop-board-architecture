@@ -69,10 +69,12 @@ const outside = async (tab, where, count) => {
     all.map((block) => {
       const box = block.getBoundingClientRect();
       const range = document.createRange();
-      const lines = [...block.querySelectorAll('p, li')].flatMap((line) => {
-        range.selectNodeContents(line);
-        return [...range.getClientRects()].filter((r) => r.width);
-      });
+      const lines = [];
+      const texts = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) {
+        range.selectNodeContents(texts.currentNode);
+        lines.push(...[...range.getClientRects()].filter((r) => r.width));
+      }
       return { md: block.innerText.trim().slice(0, 4), found: lines.length, over: Math.max(...lines.map((r) => Math.max(r.right - box.right, box.left - r.left))) };
     })
   );
