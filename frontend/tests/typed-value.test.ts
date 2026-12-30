@@ -176,6 +176,19 @@ test('a press that broke off twice is never sent again, neither when the page go
   await ends('b')
 })
 
+test('a press that broke off twice is not told yet while a newer one is out, so that one holds it too when the page goes', async () => {
+  const { sent, ask, ends } = page()
+  ask('untold', 'a', 1)
+  ask('untold', 'b', 2)
+  await ends('a', true)
+  ask('untold', 'c', 3)
+  await ends('b', true)
+  assert.equal(sent.at(-1), 'c')
+  leave()
+  assert.deepEqual(sent, ['a', 'a+b at the end', 'c', 'c cut', 'a+b+c at the end'])
+  await ends('c')
+})
+
 test('a press made while a broken one is sent once more holds it too when the page goes', async () => {
   const { sent, ask, ends } = page()
   ask('newer', 'a')

@@ -20,6 +20,7 @@ interface Press extends How<unknown> {
 interface Line {
   out: Press | null;
   waiting: Press[];
+  untold: Press[];
   each: boolean;
 }
 
@@ -47,7 +48,7 @@ export async function inTurn<P>(key: string, go: Go<P>, each = false, how: How<P
     running.waiting = [...(each ? running.waiting : running.waiting.filter(({ by }) => by !== how.by)), press];
     return;
   }
-  const line: Line = { out: null, waiting: [], each };
+  const line: Line = { out: null, waiting: [], untold: [], each };
   lines.set(key, line);
   await runLine(key, line, press);
 }
@@ -57,12 +58,15 @@ function sendNow(line: Line, press: Press, before: Press[]): Press {
   const { out } = line;
   const cut = new AbortController();
   const leaving = { before: before.map(({ holds }) => holds?.()), cut: () => (line.each && out?.sent ? undefined : out?.cut.abort()) };
-  const sent = press.go(true, { cut: cut.signal, leaving });
+  const broke = () => {
+    if (!line.each && !cut.signal.aborted) line.untold = [...before, press];
+  };
+  const sent = press.go(true, { cut: cut.signal, broke, leaving });
   sent.catch(() => undefined);
   return { ...press, cut, go: () => sent, sent: true };
 }
 
-const allNow = (line: Line, all: Press[]): Press[] => (line.each ? all.map((press) => sendNow(line, press, [])) : all.slice(-1).map((press) => sendNow(line, press, all.slice(0, -1))));
+const allNow = (line: Line, all: Press[]): Press[] => (line.each ? all.map((press) => sendNow(line, press, [])) : all.slice(-1).map((press) => sendNow(line, press, [...line.untold, ...all.slice(0, -1)])));
 
 function sentOnceMore(line: Line, press: Press): void {
   if (press.cut.signal.aborted) return;
