@@ -1319,8 +1319,9 @@ const closedStays = (leave) => async (at) => {
 const comesUnderFull = async (at) => {
   const { page, answer } = await refusedOnPhone(at, false);
   await copyInBlock(page);
+  same(await page.locator('#about-done').getAttribute('aria-label'), 'publishing…', 'the button under the notice');
   answer();
-  await until(async () => (await page.locator('#about-not-published').count()) === 1, 'the refusal');
+  await until(async () => (await page.locator('#about-done').getAttribute('aria-label')) !== 'publishing…', 'the refusal');
   await wait(400);
   same((await told(page)).sheet, `${FULL_WORDS} ok`, 'the notice while the refusal comes');
   await LEAVES.ok(page);

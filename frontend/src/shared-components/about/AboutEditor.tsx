@@ -370,7 +370,7 @@ export function AboutEditor({
           const unsent = why.startsWith(NOT_PUBLISHED);
           setRefusal(unsent ? why : '');
           setShut('');
-          setStatus(unsent ? '' : why);
+          setStatus((s) => (!unsent ? why : keepNotice ? unreadFull(s) : ''));
         },
         landed: (page) => {
           published.current = page;
