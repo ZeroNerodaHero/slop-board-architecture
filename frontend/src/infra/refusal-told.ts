@@ -2,7 +2,7 @@ import { atom } from 'jotai';
 
 import { messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
-import { Overtaken } from '@/infra/press';
+import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
 import { NAMES_THE_PRESS, undone, type Unsaved, withMore } from '@/infra/unsaved';
 
@@ -31,6 +31,7 @@ interface Edges {
 
 const NONE: Refusal = { error: null, unsaved: null };
 const ROUNDING = 1;
+const ASKS: Record<string, string> = { joined: 'join', left: 'leave' };
 
 export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved: 'line' }, quiet: false };
 
@@ -135,7 +136,7 @@ export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
 export function tellEnd(group: string, doing: string, what: string | undefined, err: unknown, refused?: (why: string) => void): void {
   if (err instanceof Overtaken) return;
   if (refused && refusedForSure(err)) refused(messageOf(err));
-  else tellAfterLeaving(group, undone(doing, what, err));
+  else tellAfterLeaving(group, undone(doing, what, err, surelyNotDone(err) ? undefined : ASKS[doing]));
 }
 
 export const closeLeft = (group: string, press = false): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group || isPress(one) !== press));

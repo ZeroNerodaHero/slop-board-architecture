@@ -15,7 +15,7 @@ import { heldFailure, keepStay, refreshComesBack, stillRead } from '@/infra/firs
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
 import { forgetOwn } from '@/infra/last-who';
 import { lastLogin } from '@/infra/login-mark';
-import { kept, press } from '@/infra/press';
+import { kept, press, surelyNotDone } from '@/infra/press';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
 import { nameGroup, tellEnd } from '@/infra/refusal-told';
@@ -633,7 +633,7 @@ export function forgetMyServers() {
 const unanswered =
   (name: string, doing: string, title?: string | null) =>
   (err: unknown): boolean => {
-    if (statusOf(err) !== undefined) return false;
+    if (statusOf(err) !== undefined && surelyNotDone(err)) return false;
     nameHeld(name, title);
     tellEnd(name, doing, undefined, err);
     return true;

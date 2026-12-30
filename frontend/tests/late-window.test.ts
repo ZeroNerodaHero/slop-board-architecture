@@ -46,6 +46,7 @@ const { store } = await import('../src/infra/store.ts')
 let notice: { group?: string; lead?: string; close?: () => void } = {}
 Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
 const { waitingAtom } = await import('../src/infra/refusal-told.ts')
+const { refusalWords } = await import('../src/infra/unsaved.ts')
 const leave = () => {
   leavePage()
   store.set(waitingAtom, [])
@@ -1751,6 +1752,22 @@ test('the featured group: no answer after the page was left is told by name, and
   }
 })
 
+for (const [what, start, ask, after, group] of [
+  ['the featured group', joinLate, JOIN_OPEN, 'join', 'open'],
+  ['the page of the group', joinHere, /^POST .*\/slop\/join$/, 'join', 'slop']
+] as const)
+  test(`${what}: no answer and the group cannot be read is told without a verdict`, async () => {
+    await start()
+    const { answer } = stage
+    stage.answer = (path) => (path === `/api/groups/${group}` ? says(500, { error: 'broke' }) : answer(path))
+    try {
+      await givesUp(ask)
+      assert.deepEqual(store.get(waitingAtom).map((one) => 'unsaved' in one && [one.group, refusalWords(one.unsaved, true).lead, one.unsaved.whys]), [[group, after, ['no answer']]])
+    } finally {
+      stage.answer = answer
+    }
+  })
+
 const LEAVE_SLOP = /^POST .*\/slop\/leave$/
 for (const [how, answer, inside, status, told] of [
   ['refused', () => says(403, { error: 'broke' }), true, 'not left: broke', 0],
@@ -1765,6 +1782,19 @@ for (const [how, answer, inside, status, told] of [
     await pass(500)
     assert.deepEqual([await left, store.get(servers.groupsStatusAtom).replace(/^not loaded.*/, ''), store.get(waitingAtom).length, store.get(servers.groupsBusyAtom)], [!inside, status, told, false])
   })
+
+test('a leave in the groups tab, broken and the group cannot be read: told once, without a verdict', async () => {
+  const { answer } = stage
+  stage.answer = () => says(500, { error: 'broke' })
+  try {
+    const left = servers.leaveGroup('slop')
+    await pass(500)
+    assert.deepEqual([await left, store.get(servers.groupsStatusAtom)], [false, ''])
+    assert.deepEqual(store.get(waitingAtom).map((one) => 'unsaved' in one && refusalWords(one.unsaved, true)), [{ text: 'leave: broke', lead: 'leave' }])
+  } finally {
+    stage.answer = answer
+  }
+})
 
 test('the last member who leaves without an answer goes to the groups once the group is gone', async () => {
   await lastLeaves()
