@@ -57,7 +57,8 @@ const LINK_FAULT = {
   start: 'needs http or https',
   user: 'take out the name before @',
   space: 'no spaces in the site name',
-  port: 'needs a port up to 65535',
+  port: 'check the port',
+  empty: 'add the site name',
   site: 'check the site name',
   long: `too long: ${LINK_MAX} characters at most`
 };
