@@ -339,8 +339,16 @@ const CASES = {
       await reasonShut(page, 'a tap on a handle');
       await page.keyboard.press('Escape');
       const lowest = async (what) => {
-        const box = await page.locator(what).boundingBox();
-        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height - 1);
+        const at = await page.locator(what).evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          const own = (x, y) => el.contains(document.elementFromPoint(x, y)) && el.contains(document.elementFromPoint(x, y + 0.9));
+          for (let y = Math.floor(r.bottom); y > r.top; y -= 1) {
+            for (let x = Math.ceil(r.left) + 1; x < r.right - 1; x += 1) if (own(x, y)) return [x, y, r.bottom - y];
+          }
+          return [0, 0, r.height];
+        });
+        same(at[2] < 3, true, `the lowest place of ${what}, ${at[2]} px over its edge`);
+        await page.touchscreen.tap(at[0], at[1]);
       };
       await lowest('#about-save-preset');
       await page.locator('[role=menu]').first().waitFor();
