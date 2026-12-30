@@ -52,13 +52,15 @@ const tilesFor = (n) => Array.from({ length: n }, (_, i) => ({ file: 0, label: [
 const galleries = (counts, widths) => counts.flatMap((n, i) => laid({ [`tiles${n}x`]: { kind: 'gallery', items: tilesFor(n) } }, widths).map((b) => ({ ...b, row: 1 + i * 5 })));
 const NARROW = galleries([1, 3, 12], [1, 2, 3]);
 const ROOMY = galleries([12], [6, 9]);
+const PAINTS = { plain: {}, orange: { fill: 'accent', accent: '#ff8800' }, blue: { fill: 'accent' }, picture: { fill: 'image', bg: 7 } };
+const PAINTED = Object.entries(PAINTS).flatMap(([name, more], i) => laid({ [name]: { kind: 'schedule', days: DAYS, h: 8, ...more } }, [1, 2, 3, 4, 6]).map((b) => ({ ...b, row: 1 + i * 9 })));
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
 const roomy = (found, view) => (view.size > 100 ? found.filter(({ all, box }) => !(all.startsWith('—') && box.right - box.left < 45)) : found);
 
-async function open(browser, view, { blocks, edit = false }) {
-  const { width, height, touch, size, theme = 'dark' } = VIEWS[view];
+async function open(browser, view, { blocks, edit = false, theme = VIEWS[view].theme || 'dark' }) {
+  const { width, height, touch, size } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme });
   await context.addInitScript(([text, name]) => {
     if (location.protocol === 'about:') return;
@@ -232,7 +234,67 @@ const apart = (rows, count, what) => {
   same(wrong, [], what);
 };
 
+const inksOf = (page, where) =>
+  page.evaluate((spots) => {
+    const seen = (el) => getComputedStyle(el).backgroundColor;
+    const parts = (color) => color.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const light = (color) => parts(color).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0.05);
+    return [...document.querySelectorAll(spots)].map((cell) =>
+      [...cell.querySelectorAll('[role=radio]')].map((day) => {
+        const word = [...day.children].find((el) => el.getClientRects().length);
+        const mark = day.parentElement.querySelector(':scope > span');
+        const grounds = [seen(day), ...(day.ariaChecked === 'true' && getComputedStyle(mark).display !== 'none' ? [seen(mark)] : []), seen(day.parentElement)];
+        const ground = grounds.find((color) => !/, 0\)$|transparent/.test(color));
+        const ink = getComputedStyle(word).color;
+        const [a, b] = [light(ink), light(ground)];
+        return { name: day.getAttribute('aria-label'), ink, ground, contrast: Math.max(a, b) / Math.min(a, b) };
+      })
+    );
+  }, where);
+const readable = async (page, where, what) => {
+  await wait(250);
+  const rows = await inksOf(page, where);
+  same(rows.length, PAINTED.length, `${what}: schedules`);
+  const wrong = rows.flatMap((days, i) =>
+    days.flatMap(({ name, ink, ground, contrast }, j) => {
+      const plain = rows[i % 5][j];
+      return contrast < 4.5 || ink !== plain.ink || ground !== plain.ground ? [`${PAINTED[i].id.replace(/0+$/, '')} ${name}: ${ink} on ${ground} is ${contrast.toFixed(1)}, ${plain.ink} on a plain block`] : [];
+    })
+  );
+  same(wrong.slice(0, 4), [], what);
+};
+
 const CASES = {
+  'page: the days of a painted schedule read in the light theme': {
+    views: ['turned phone', 'tablet', 'tablet at 125', 'computer at 80', 'computer'],
+    how: { blocks: PAINTED, theme: 'light' },
+    async run({ page }) {
+      await readable(page, PAGE, 'as it opens');
+      for (const d of ['mo', 'sa']) {
+        await page.evaluate((name) => document.querySelectorAll(`[data-kind] [role=radio][aria-label=${name}]`).forEach((day) => day.click()), d);
+        await readable(page, PAGE, `${d} picked`);
+      }
+      for (const [i, { id }] of PAINTED.entries()) {
+        if (i < 5) continue;
+        await page.locator(PAGE).nth(i).getByRole('radio', { name: 'sa', exact: true }).focus();
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(() => document.activeElement.matches(':focus-visible[aria-label=su]'));
+        const pick = async () => {
+          const rows = await inksOf(page, PAGE);
+          return [rows[i][6].ink === rows[0][5].ink, rows[i][6].contrast >= 4.5];
+        };
+        for (let tries = 0; tries < 20 && !(await pick()).every(Boolean); tries += 1) await wait(100);
+        same(await pick(), [true, true], `su with focus in ${id}`);
+      }
+    }
+  },
+  'grid: the days of a painted schedule read in the light theme': {
+    views: ['phone', 'tablet', 'computer'],
+    how: { blocks: PAINTED, edit: true, theme: 'light' },
+    async run({ page }) {
+      await readable(page, GRID, 'grid');
+    }
+  },
   'page: the days of a schedule stand apart, and a tap picks each': {
     views: ALL,
     how: { blocks: SCHEDULES },
