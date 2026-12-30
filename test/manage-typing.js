@@ -1,5 +1,5 @@
 const playwright = process.env.LIST ? null : require('./browser');
-const { ENDS, OUTSIDE, site } = require('./manage-mock');
+const { becomes, ENDS, OUTSIDE, site } = require('./manage-mock');
 const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
@@ -105,24 +105,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
       await page.waitForURL((url) => (to === 'home' ? url.pathname === '/' : url.pathname.startsWith(to === 'own profile' ? '/profile/ann' : '/groups/moss')));
       await wait(phone ? 600 : 200);
     },
-    becomes: async (name) => {
-      const panel = async () => {
-        if (phone && !(await page.locator('#user-drawer-open[aria-expanded=true]').count())) await press('#user-drawer-open:visible');
-        if (!phone) await page.mouse.move(30, 300);
-      };
-      await panel();
-      await press('#logout');
-      await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
-      await panel();
-      await press('#login-link:visible, #account-login:visible');
-      await page.locator('#auth-name').fill(name);
-      await page.locator('#auth-password').fill('a-password-1!');
-      await press('#auth-submit');
-      await page.locator('#auth-dialog').waitFor({ state: 'detached' });
-      if (!phone) return page.mouse.move(900, 6);
-      if (await page.locator('#user-drawer-open[aria-expanded=true]').count()) await page.keyboard.press('Escape');
-      await wait(600);
-    },
+    becomes: (name) => becomes({ page, press, phone }, name),
     large: () => page.evaluate(() => localStorage.setItem('settings.textSize', '125')),
     fits: () => page.evaluate(() => {
       const notice = document.getElementById('group-action-error');

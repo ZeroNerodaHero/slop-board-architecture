@@ -198,6 +198,27 @@ test('a lost press is forgotten once a later one is answered, a new one is asked
   assert.deepEqual(sent, ['a', 'b', 'c', 'd', 'e'])
 })
 
+test('a page that goes away twice before the answer sends the last press once, and a newer one after it', async () => {
+  const { sent, ask, ends } = page()
+  ask('twice', 'a')
+  ask('twice', 'b')
+  leave()
+  leave()
+  await new Promise((next) => setImmediate(next))
+  leave()
+  assert.deepEqual(sent, ['a', 'a cut', 'a+b at the end'])
+  ask('twice', 'c')
+  leave()
+  assert.equal(sent.at(-1)!.endsWith('c at the end'), true)
+  leave()
+  assert.equal(sent.filter((one) => one.endsWith('c at the end')).length, 1)
+  await ends('c')
+  await ends('b')
+  sent.length = 0
+  leave()
+  assert.deepEqual(sent, [])
+})
+
 test('in a line where each counts all are sent at the end, and one asked for afterwards waits for them', async () => {
   const { sent, ask, ends } = page()
   for (const name of ['a', 'b', 'c']) ask('all', name, undefined, true)
