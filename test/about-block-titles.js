@@ -335,14 +335,20 @@ const facesOf = (page, where) =>
       const scale = line.width / row.offsetWidth;
       const side = parseFloat(getComputedStyle(row).paddingLeft) * scale;
       const most = 3.5 * parseFloat(getComputedStyle(document.documentElement).fontSize) * scale;
-      return { cell: box.width, left: at.left - line.left - side, right: line.right - side - at.right, top: at.top - box.top, bottom: box.bottom - at.bottom, wide: at.width, high: at.height, want: Math.min(most, line.width - 2 * side), out: Math.max(box.left - line.left, line.right - box.right) };
+      const circle = cell.querySelector('svg circle');
+      const drawn = circle?.getBoundingClientRect();
+      const banner = row.closest('a')?.parentElement ?? row.parentElement;
+      const spare = circle ? (banner.clientWidth * scale - (most * 10.25) / 3.5) / scale : null;
+      return { spare, circle: drawn?.width ? { left: drawn.left, right: drawn.right, top: drawn.top, bottom: drawn.bottom } : null, face: { left: at.left, right: at.right, top: at.top, bottom: at.bottom }, cell: box.width, left: at.left - line.left - side, right: line.right - side - at.right, top: at.top - box.top, bottom: box.bottom - at.bottom, wide: at.width, high: at.height, want: Math.min(most, line.width - 2 * side), out: Math.max(box.left - line.left, line.right - box.right) };
     }), where);
 const facesFit = (found, count, what) => {
   same(found.length, count, `${what}: headings`);
-  const wrong = found.flatMap(({ cell, left, right, top, bottom, wide, high, want, out }, i) => {
+  const wrong = found.flatMap(({ spare, circle, face, cell, left, right, top, bottom, wide, high, want, out }, i) => {
     const at = `${i + 1}. of ${Math.round(cell)} px`;
     return [
       ...(Math.min(left, right, top, bottom, -out) < -0.5 ? [`${at}: passes the room by ${(-Math.min(left, right, top, bottom, -out)).toFixed(1)} px`] : []),
+      ...(circle && circle.left < face.right && circle.right > face.left && circle.top < face.bottom && circle.bottom > face.top ? [`${at}: lies over the circle`] : []),
+      ...(spare !== null && Math.abs(spare) >= 1 && spare > 0 !== Boolean(circle) ? [`${at}: ${circle ? 'a' : 'no'} circle with ${spare.toFixed(1)} px to spare`] : []),
       ...(Math.abs(wide - high) > 0.5 ? [`${at}: ${wide.toFixed(1)} by ${high.toFixed(1)} px`] : []),
       ...(Math.abs(wide - want) > 0.5 ? [`${at}: ${wide.toFixed(1)} px wide, not ${want.toFixed(1)}`] : [])
     ];

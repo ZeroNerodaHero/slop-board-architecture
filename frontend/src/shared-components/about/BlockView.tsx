@@ -96,6 +96,8 @@ const HEADING_UNDER: Record<AboutBlock['align'], string> = {
 const HEADING_WORDS = cn('min-w-0', BREAKS, '[@container(max-width:5.25rem)]:w-full [@container(max-width:5.25rem)]:flex-none');
 const HEADING_TITLE = '[@container(max-width:5.25rem)]:text-[length:clamp(0.875rem,100cqw,1.5rem)]';
 const BESIDE_ART = 'pr-[clamp(0.75rem,100%_-_4.25rem,6rem)]';
+const ART_ROOM = 'pointer-events-none absolute inset-0 [container-type:inline-size]';
+const ART = 'absolute right-12 top-4 size-10 [@container(width<10.25rem)]:hidden';
 const ONE_COLUMN =
   'flex-col gap-0.5 rounded-card px-0 py-1.5 text-center [font-variant-ligatures:none] [[data-stack]_&]:flex-row [[data-stack]_&]:gap-1.5 [[data-stack]_&]:rounded-control [[data-stack]_&]:data-[lines]:rounded-card [[data-stack]_&]:px-3 [[data-stack]_&]:[text-align:inherit] [[data-stack]_&]:[font-variant-ligatures:normal]';
 const LINK_LINES = 'data-[lines]:rounded-card';
@@ -295,9 +297,11 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
   return (
     <Shell b={b} name={name} pad={!banner}>
       {art && (
-        <svg aria-hidden viewBox="0 0 40 40" className="absolute right-12 top-4 size-10">
-          <circle cx="20" cy="20" r="20" fill="#f3e3a3" />
-        </svg>
+        <div aria-hidden className={ART_ROOM}>
+          <svg viewBox="0 0 40 40" className={ART}>
+            <circle cx="20" cy="20" r="20" fill="#f3e3a3" />
+          </svg>
+        </div>
       )}
       {b.href && !ink ? (
         <ExternalLink href={b.href} from={FROM} className="block">
