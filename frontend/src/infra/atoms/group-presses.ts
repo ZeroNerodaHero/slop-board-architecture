@@ -1,8 +1,9 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, type SaveTurn, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, refusedForSure, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
-import { meAtom } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
+import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
@@ -117,12 +118,15 @@ const outside =
     return kept((here !== null && gone(here)) || gone(await orDeleted(asMe(server))));
   };
 
-const membership = (room: GroupRoom): { pending: boolean } | null => (room.mine || room.join?.pending ? { pending: !room.mine } : null);
+const inside =
+  (server: string, asks = true) =>
+  async (): Promise<{ pending: boolean } | null> => {
+    const membership = (room: GroupRoom) => (room.mine || (asks && room.join?.pending) ? { pending: !room.mine } : null);
+    const here = roomHere(server);
+    return (here && membership(here)) ?? membership(await asMe(server));
+  };
 
-const inside = (server: string) => async (): Promise<{ pending: boolean } | null> => {
-  const here = roomHere(server);
-  return (here && membership(here)) ?? membership(await asMe(server));
-};
+const unheardInvites = new Set<string>();
 
 const reusableShare = (invite: GroupInvite): boolean =>
   invite.created_by === store.get(meAtom) &&
@@ -151,6 +155,29 @@ const timeoutOf = (server: string, name: string): number | null => roomHere(serv
 export const presses = {
   join: (server: string) =>
     press<{ pending?: boolean } | null>({ at: [server, 'membership'], wants: 'join', doing: 'joined', send: () => api.joinGroup(server), look: inside(server) }),
+  joinByCode: (server: string, code: string, letsIn: boolean) => {
+    const invite = JSON.stringify([store.get(meAtom), code]);
+    const look = inside(server, !letsIn);
+    return press<{ pending?: boolean }>({
+      at: [server, 'membership'],
+      wants: ['join', code],
+      doing: 'joined',
+      send: async () => {
+        const same = sameAccount();
+        try {
+          return await groupApi.joinByCode(code);
+        } catch (err) {
+          if (!refusedForSure(err)) unheardInvites.add(invite);
+          else if (same() && unheardInvites.has(invite) && !isIpBanned(err)) {
+            const done = await look().catch(() => null);
+            if (same() && done) return done;
+          }
+          throw err;
+        }
+      },
+      look
+    });
+  },
   cancelJoin: (server: string) =>
     press<object | null>({
       at: [server, 'membership'],

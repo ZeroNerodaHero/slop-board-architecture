@@ -1762,7 +1762,8 @@ test('the featured group: no answer after the page was left is told by name, and
 
 for (const [what, start, ask, after, group] of [
   ['the featured group', joinLate, JOIN_OPEN, 'join', 'open'],
-  ['the page of the group', joinHere, /^POST .*\/slop\/join$/, 'join', 'slop']
+  ['the page of the group', joinHere, /^POST .*\/slop\/join$/, 'join', 'slop'],
+  ['an invite link', joinByCode, /^POST .*\/join\/code$/, 'join', 'club']
 ] as const)
   test(`${what}: no answer and the group cannot be read is told without a verdict`, async () => {
     await start()
@@ -1775,6 +1776,46 @@ for (const [what, start, ask, after, group] of [
       stage.answer = answer
     }
   })
+
+const JOIN_CODE = /^POST .*\/join\/code$/
+const INVITED = { mine: false, shield: null, public: false }
+for (const [what, inside, end] of [
+  ['in the group', { mine: true }, [[], [], '/groups/club', false]],
+  ['with the ask in', { ...INVITED, join: { pending: true } }, [[], [], '/join/code', true]],
+  ['not in', { ...INVITED, join: { pending: false } }, [['club'], [], '/join/code', false]],
+  ['and the group cannot be read', null, [['club'], [], '/join/code', false]]
+] as const)
+  test(`an invite link: no answer, ${what}: sent once, given up after 20 seconds`, async () => {
+    room = { ...room, ...inside } as never
+    await joinByCode()
+    if (!inside) lost = [/^GET .*\/club$/, () => says(500, { error: 'broke' })]
+    await pass(19_000)
+    assert.deepEqual([waits.length, store.get(waitingAtom), stage.shown, at], [1, [], [], '/join/code'])
+    await pass(2_000)
+    assert.deepEqual([store.get(waitingAtom).map((one) => one.group), stage.shown, at, has('join-sent')], end)
+    if (!end[3] && at === '/join/code') assert.equal(propsAt('join-go').disabled, false)
+    assert.equal(sentTo(JOIN_CODE), 1)
+  })
+
+test('an invite link: no answer after the page was left is told by name, and never to the next account', async () => {
+  room = { ...room, ...INVITED, join: { pending: false } } as never
+  for (const next of ['ann', 'eve']) {
+    store.set(auth.meAtom, 'ann')
+    await joinByCode()
+    await move('/home')
+    store.set(auth.meAtom, next)
+    await givesUp(JOIN_CODE)
+    assert.deepEqual(stage.shown, next === 'ann' ? ['group-action-error: not joined: no answer'] : [])
+    if (next === 'ann') assert.deepEqual([notice.group, notice.lead], ['club', 'not joined'])
+    leave()
+  }
+})
+
+test('an invite link: the button is free for the next account while the press of the last one is out', async () => {
+  await joinByCode()
+  await become('eve')
+  assert.equal(propsAt('join-go').disabled, false)
+})
 
 const LEAVE_SLOP = /^POST .*\/slop\/leave$/
 for (const [how, answer, inside, status, told] of [

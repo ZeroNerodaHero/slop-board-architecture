@@ -527,6 +527,33 @@ for (const [what, held, pending] of [
     assert.deepEqual(found, { pending })
   })
 
+const USED_UP = () => json({ error: 'that invite is used up' }, 410)
+const PENDING = roomOf({ ...OUT, join: { pending: true } })
+const NOT_IN = roomOf({ ...OUT, join: { pending: false } })
+for (const [i, [what, letsIn, first, held, told, looks]] of (
+  [
+    ['refused at once: told without a look', true, null, roomOf({ mine: true }), 'that invite is used up', 0],
+    ['an answer lost, then refused while you are in: joined', true, late, roomOf({ mine: true }), null, 1],
+    ['an answer lost, then refused while your ask is in: asked', false, late, PENDING, null, 1],
+    ['an answer lost, then refused while you are not in: the refusal', true, late, NOT_IN, 'that invite is used up', 1],
+    ['an answer lost, then refused while only an older ask is in: the refusal', true, late, PENDING, 'that invite is used up', 1],
+    ['an answer lost, then refused and the group cannot be read: the refusal', true, late, null, 'that invite is used up', 1]
+  ] as [string, boolean, (() => Error) | null, object | null, string | null, number][]
+).entries())
+  test(`an invite, ${what}`, async () => {
+    const code = `code${i}`
+    if (first)
+      assert.equal((await answered(() => presses.joinByCode('garden', code, letsIn), (ask) => {
+        if (ask.startsWith('POST')) throw first()
+        return json(NOT_IN)
+      }))[0], 'not joined: no answer')
+    const end = await answered(
+      () => presses.joinByCode('garden', code, letsIn),
+      (ask) => (ask.startsWith('POST') ? USED_UP() : held ? json(held) : json({ error: 'server trouble' }, 500))
+    )
+    assert.deepEqual([end[0], (end[1] as string[]).filter((ask) => ask.startsWith('GET /api/groups/garden')).length], [told, looks])
+  })
+
 const MINE = roomOf({ mine: true })
 const ASKED = roomOf({ ...OUT, join: { pending: true } })
 const AWAY = roomOf({ ...OUT, join: { pending: false } })

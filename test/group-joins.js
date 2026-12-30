@@ -245,6 +245,105 @@ row('the featured group', 'no answer: nothing is told before 20 seconds are over
   same(await it.tells(), '', 'what is told after 18.5 seconds');
   await it.told(says('the featured group'));
 });
+const INVITE = 'an invite link';
+const LINK = PLACES[INVITE];
+const LATER = [410, { error: 'that invite is used up' }];
+for (const [kind, auto] of [['lets you in', true], ['asks', false]]) {
+  const shown = auto ? LINK.in : LINK.asked;
+  const where = auto ? '/groups/garden' : '/join/abc';
+  row(INVITE, `one that ${kind}, no answer and not done: told once, sent once, and it can be pressed again`, { auto }, async (it) => {
+    await LINK.go(it);
+    await sentOnce(it, LINK);
+    await it.told(says(INVITE));
+    same([await it.notices(), it.at.asked.length, it.at.reads], [1, 1, 1], 'how many notices, requests and looks');
+    await closesIt(it);
+    it.at.loses = '';
+    await LINK.go(it);
+    await it.page.locator(shown).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+    same([it.at.asked.length, await it.tells(), it.path()], [2, '', where], 'sent, told and where after the second press');
+  });
+  row(INVITE, `one that ${kind}, no answer and done: it goes on as after an answer and nothing is told`, { auto, loses: 'answer' }, async (it) => {
+    await LINK.go(it);
+    await sentOnce(it, LINK);
+    await it.page.locator(shown).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+    await wait(800);
+    same([it.at.asked.length, await it.tells(), await it.notices(), it.path()], [1, '', 0, where], 'sent, told and where');
+  });
+  row(INVITE, `one that ${kind}, told, then it lands late and spends the invite: a second press shows it and tells no refusal`, { auto }, async (it) => {
+    await LINK.go(it);
+    await it.told(says(INVITE));
+    await closesIt(it);
+    it.at.lands();
+    it.at.ends.push(LATER);
+    await LINK.go(it);
+    await it.page.locator(shown).first().waitFor({ state: 'attached', timeout: PATIENT_MS });
+    await wait(800);
+    same([it.at.asked.length, await it.tells(), await it.notices(), it.path()], [2, '', 0, where], 'sent, told and where after the second press');
+  });
+}
+row(INVITE, 'an ask is in already and one that lets you in gets no answer: told as not joined, the button stays', {}, async (it) => {
+  it.at.pending = true;
+  await LINK.go(it);
+  await it.told(says(INVITE));
+  same([await it.page.locator(LINK.free).count(), await it.page.locator(LINK.asked).count()], [1, 0], 'the button and the word sent');
+});
+row(INVITE, 'told, then a second press on a spent invite you are not in by: the refusal is told', {}, async (it) => {
+  await LINK.go(it);
+  await it.told(says(INVITE));
+  await closesIt(it);
+  it.at.ends.push(LATER);
+  await LINK.go(it);
+  await it.told('that invite is used up');
+  same([await it.notices(), it.at.asked.length], [1, 2], 'how many notices and requests');
+});
+row(INVITE, 'no answer and the group cannot be read: told without a verdict', { loses: 'answer' }, async (it) => {
+  it.at.readsFail = true;
+  await LINK.go(it);
+  await it.told(unknown(INVITE));
+  same([await it.notices(), it.at.asked.length, await it.page.locator(LINK.free).count()], [1, 1, 1], 'how many notices, requests and free buttons');
+});
+row(INVITE, 'refused: told at once in the words of the page', { answers: [LATER] }, async (it) => {
+  await LINK.go(it);
+  await it.told('that invite is used up', 1500);
+  same([await it.notices(), it.at.asked.length, it.at.reads], [1, 1, 0], 'how many notices, requests and looks');
+});
+for (const [loses, words] of [['request', says(INVITE)], ['answer', '']])
+  row(INVITE, `left before the wait is over, no answer and ${words ? 'not done: told once on the page you are on' : 'done: nothing is told'}`, { loses }, async (it) => {
+    await LINK.go(it);
+    await goesAway(it, LINK);
+    if (!words) await wait(GIVEN_UP_MS + 1500);
+    await it.told(words);
+    if (words) await closesIt(it);
+    await wait(800);
+    same([it.at.asked.length, it.at.reads, await it.tells(), it.path()], [1, 1, '', '/news'], 'sent, looked up, told and where at the end');
+  });
+row(INVITE, 'pressed again after the page was left and opened, no answer and not done: sent once, told once', { waits: 9000 }, async (it) => {
+  await LINK.go(it);
+  await it.goes('/news');
+  await it.page.locator('#join-go').waitFor({ state: 'detached' });
+  await it.goes('/join/abc');
+  await LINK.go(it);
+  await it.told(says(INVITE), 14000);
+  await closesIt(it);
+  await wait(800);
+  same([it.at.asked.length, await it.tells()], [1, ''], 'sent, and told after ok');
+});
+row(INVITE, 'the page was left and opened, no answer and the group cannot be read: told without a verdict on the page you came back to', { loses: 'answer', waits: 5000 }, async (it) => {
+  it.at.readsFail = true;
+  await LINK.go(it);
+  await it.goes('/news');
+  await it.page.locator('#join-go').waitFor({ state: 'detached' });
+  await it.goes('/join/abc');
+  await it.page.locator('#join-go').waitFor();
+  await it.told(unknown(INVITE));
+  same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+});
+row(INVITE, 'no answer: nothing is told before 20 seconds are over', { waits: 20000 }, async (it) => {
+  await LINK.go(it);
+  await wait(18500);
+  same(await it.tells(), '', 'what is told after 18.5 seconds');
+  await it.told(says(INVITE));
+});
 const leavesPage = async (it, phone) => {
   if (phone) await it.press('#group-drawer-open');
   await it.press('#room-leave');

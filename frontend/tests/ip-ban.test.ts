@@ -61,7 +61,7 @@ test('every join path sends an ip ban to the modal instead of an inline line', (
   const room = ['app/explore/ServerRoom.tsx', 'app/explore/ManageSections.tsx', 'app/explore/room-parts.tsx'].map(src).join('\n');
   assert.match(room, /await presses\.join\(server\);[\s\S]{0,200}catch \(err\) \{\s*if \(same\(\) && !showIpBan\(err, server\)\) tellEnd\(server, 'joined'/);
   const invite = src('app/join/JoinPage.tsx');
-  assert.match(invite, /catch \(err\) \{\s*if \(same\(\) && !showIpBan\(err, preview\.group, preview\.title\)\) setError\(messageOf\(err\)\);/);
+  assert.match(invite, /catch \(err\) \{\s*if \(!same\(\) \|\| showIpBan\(err, preview\.group, preview\.title\)\) return;/);
   const atoms = src('infra/atoms/groups-atoms.ts');
   assert.match(atoms, /if \(!same\(\) \|\| !showIpBan\(err, name, title\)\) throw err;\s*banned = true;/);
   assert.match(atoms, /return ok && !banned \? \{ pending \} : null;/, 'a banned join does not navigate');
