@@ -83,7 +83,7 @@ export function PageView({ blocks, cols, meta, name, id }: { blocks: readonly Ab
   }, [shown, wide, stack, cols]);
   const waits = useMemo(() => waitingHeights(shown, (b) => roomOf(wide, stack ? 1 : b.w / cols, sideOf(b), limits)), [shown, wide, stack, cols, limits]);
   return (
-    <div ref={setFrame} data-stack={stack || undefined}>
+    <div ref={setFrame}>
       {stack ? (
         <div className="flex flex-col gap-2">
           {readingOrder(shown).map((b) => (
