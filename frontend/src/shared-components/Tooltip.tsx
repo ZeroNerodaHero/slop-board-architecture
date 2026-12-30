@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 
 import { watchAim } from '@/infra/aim';
 import { keepUnderDrawers } from '@/infra/drawers';
+import { KNOWS_POPOVER } from '@/infra/popover';
 import { isMacLike, shouldIgnore } from '@/infra/save-shortcut';
 import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
@@ -16,6 +17,7 @@ const EDGE = TIP_EDGE;
 const OPPOSITE: Record<TooltipAt, TooltipAt> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
 export const TIP_CARD = 'overflow-hidden rounded-card border border-primaryStroke bg-backgroundSecondary px-2 py-1 text-xs font-semibold text-textPrimary';
 const TIP = `pointer-events-none fixed left-0 top-0 z-[70] whitespace-nowrap motion-safe:transition-opacity motion-safe:duration-150 motion-safe:[@starting-style]:opacity-0 ${TIP_CARD}`;
+const HOSTS = KNOWS_POPOVER ? 'dialog:modal, [popover]:popover-open' : 'dialog:modal';
 const TIP_DELAY_MS = 400;
 const TIP_SKIP_MS = 300;
 const CARD_LINGER_MS = 250;
@@ -102,7 +104,7 @@ function spotInside(wrapper: HTMLElement, tip: HTMLElement, row: Box): [number, 
 }
 
 function hostOf(wrapper: HTMLElement): HTMLElement {
-  return wrapper.closest<HTMLElement>('dialog:modal, [popover]:popover-open') ?? document.body;
+  return wrapper.closest<HTMLElement>(HOSTS) ?? document.body;
 }
 
 const behindDialog = (el: HTMLElement | null) => {

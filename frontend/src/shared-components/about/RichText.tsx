@@ -4,6 +4,7 @@ import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHt
 import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, sameWords, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-state';
+import { KNOWS_POPOVER } from '@/infra/popover';
 import { type Full, leavesOut } from '@/infra/title-edit';
 import { cn } from '@/utils/cn';
 
@@ -587,7 +588,7 @@ function FormatBar({ spot, state, link, onChange, kit }: { spot: Spot; state: To
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (!el.matches(':popover-open')) el.showPopover();
+    if (KNOWS_POPOVER && !el.matches(':popover-open')) el.showPopover();
     const w = el.offsetWidth;
     el.style.left = `${Math.max(spot.min, Math.min(spot.x, spot.max - w))}px`;
     el.style.top = `${spot.y - el.offsetHeight - 6}px`;

@@ -168,3 +168,22 @@ test('tab with option enters a card with buttons in it on a mac, the way back ne
   assert.equal(enters(onWindows, 'Tab', OPTION), false);
   assert.equal(enters(onWindows, 'Tab'), true);
 });
+
+test('a browser that does not know popovers is not asked about them, and shows the tooltip', () => {
+  const asked: string[] = [];
+  Object.assign(button, {
+    closest: (selector: string) => {
+      asked.push(selector);
+      if (selector.includes(':popover-open')) throw new SyntaxError(`'${selector}' is not a valid selector.`);
+      return null;
+    }
+  });
+  try {
+    const it = onMac();
+    it.key('Tab');
+    assert.equal(it.shownAtFocus(), true);
+    assert.deepEqual(asked, ['dialog:modal']);
+  } finally {
+    Object.assign(button, { closest: () => null });
+  }
+});

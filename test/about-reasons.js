@@ -1,3 +1,4 @@
+const { join } = require('node:path');
 const playwright = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
@@ -24,6 +25,7 @@ const NOTHING = 'nothing to publish';
 const LONGEST = Array.from({ length: 6 }, () => GONE).join(', ');
 const BROKEN = 'cannot play this sound';
 const SHORT = 'cannot play';
+const OLD = join(__dirname, 'browser/old-safari.js');
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
@@ -73,7 +75,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     localStorage.setItem('settings.shape', '"bubble"');
     localStorage.setItem('settings.textSize', String(text));
   }, size);
-  if (old) await context.addInitScript(() => delete Element.prototype.checkVisibility);
+  if (old) await context.addInitScript({ path: OLD });
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -103,6 +105,9 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     return json(null, req.method() === 'GET' ? 404 : 403);
   });
   const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (err) => err.message.startsWith('ResizeObserver loop') || errors.push(err.message));
+  page.on('console', (line) => line.type() === 'error' && !/^(Failed to load resource|ResizeObserver loop)/.test(line.text()) && errors.push(line.text().slice(0, 200)));
   page.setDefaultTimeout(15000);
   await page.goto(`${BASE}/profile/ann`, { waitUntil: 'domcontentloaded' });
   if (edit) {
@@ -116,7 +121,7 @@ async function open(browser, view, { cut = false, changed = false, blocks = [WOR
     if (touch) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
   };
-  return { context, page, press, touch, api };
+  return { context, page, press, touch, api, errors };
 }
 
 const labels = (page, words) =>
@@ -480,6 +485,35 @@ const tapPlay = async (page, i, block = 'center') => {
   return at;
 };
 
+const newer = (page) => page.evaluate(() => [['checkVisibility', Element.prototype], ['showPopover', HTMLElement.prototype]].filter(([name, on]) => name in on).map(([name]) => name).concat(CSS.supports('selector(:popover-open)') ? 'the selector' : []));
+const dockWorks = async ({ page, view, press, errors }) => {
+  const dock = '#about-block-dock';
+  await page.locator(dock).waitFor();
+  const { width, height } = view;
+  const { x, right, bottom } = await spot(page, dock);
+  same([x, right, bottom], [0, width, height], 'the bar at the foot of the screen');
+  const tools = await page.evaluate(([bar, all]) => all.map((one) => {
+    const r = document.querySelector(one).getBoundingClientRect();
+    return r.width >= 40 && r.height >= 40 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(`${bar} ${one}`) !== null;
+  }), [dock, ['#about-cell-duplicate', '#about-delete']]);
+  same(tools, [true, true], 'the buttons of the bar take a press');
+  const blocks = () => page.locator('#about-canvas [data-block]').count();
+  same(await blocks(), 2, 'blocks');
+  await press('#about-cell-duplicate');
+  await until(async () => (await blocks()) === 3, 'a second one after duplicate');
+  await wait(600);
+  await press('#about-delete');
+  await until(async () => (await blocks()) === 2, 'it is gone after delete');
+  await wait(600);
+  await press(`[data-block="${WORDS.id}"]`);
+  await page.locator('#about-modal-close').waitFor();
+  same(await page.locator(dock).count(), 0, 'bars under the open block');
+  await wait(650);
+  await press('#about-modal-close');
+  await page.locator(dock).waitFor();
+  same(errors, [], 'errors');
+};
+
 const listens = (page) =>
   page.evaluate(() => {
     const words = () => new Map([...document.querySelectorAll('[role=alert], [role=status], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off').map((el) => [el, el.textContent.trim()]));
@@ -786,20 +820,60 @@ const CASES = {
   'sound: a tap on play in an older Safari leaves the page there': {
     views: ['tablet', 'turned phone'],
     how: { edit: false, old: true, blocks: [WORDS, ...CROWD] },
-    async run({ page }) {
-      const errors = [];
-      page.on('pageerror', (err) => err.message.startsWith('ResizeObserver loop') || errors.push(err.message));
-      page.on('console', (line) => line.type() === 'error' && !/^(Failed to load resource|ResizeObserver loop)/.test(line.text()) && errors.push(line.text().slice(0, 200)));
+    async run({ page, errors }) {
       await page.locator(`button[aria-label="${BROKEN}"]`).nth(CROWD.length - 1).waitFor();
       await noBars(page);
       await wait(300);
-      const parts = () => page.evaluate(() => ['checkVisibility' in Element.prototype, document.querySelectorAll('#profile-title').length, document.querySelectorAll('[data-kind=sound]').length]);
+      const parts = () => page.evaluate(() => [document.querySelectorAll('#profile-title').length, document.querySelectorAll('[data-kind=sound]').length]);
       const whole = await parts();
-      same(whole, [false, 1, CROWD.length], 'the method, the header and the blocks');
+      same([await newer(page), whole], [[], [1, CROWD.length]], 'what the browser knows, the header and the blocks');
       const at = await tapPlay(page, 0);
       await wait(200);
       same([await parts(), errors, await page.locator(TIP).count()], [whole, [], 1], 'the page after a tap, its errors, and the label');
       same(placed(await labelAt(page, at)), TOLD, 'the label');
+    }
+  },
+  'sound: a mouse has the tooltip in an older Safari': {
+    views: ['computer'],
+    how: { edit: false, old: true, blocks: [WORDS, SLIM] },
+    async run({ page, errors }) {
+      const button = page.locator(`button[aria-label="${BROKEN}"]`);
+      await button.hover();
+      await page.locator(TIP).waitFor();
+      const box = await button.boundingBox();
+      const tip = await spot(page, TIP);
+      same([await newer(page), await page.locator(TIP).allInnerTexts(), errors], [[], [BROKEN], []], 'what the browser knows, the tooltip and the errors');
+      same([Math.round(box.y - tip.bottom), Math.round((tip.x + tip.right) / 2 - box.x - box.width / 2)], [8, 0], 'the place of the tooltip');
+    }
+  },
+  'older Safari: the phone editor opens and the bar of the picked block works': {
+    views: ['phone', 'narrow phone at 125'],
+    how: { old: true, blocks: [WORDS, OTHER] },
+    run: dockWorks
+  },
+  'the bar of the picked block works on a phone': {
+    views: ['phone'],
+    how: { blocks: [WORDS, OTHER] },
+    run: dockWorks
+  },
+  'older Safari: a block follows the mouse and lands': {
+    views: ['computer'],
+    how: { old: true, blocks: [WORDS, OTHER] },
+    async run({ page, errors }) {
+      const cell = page.locator(`[data-block="${WORDS.id}"]`);
+      const from = await cell.boundingBox();
+      const [x, y] = [from.x + from.width / 2, from.y + from.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + 30, { steps: 3 });
+      await page.mouse.move(x, y + 130, { steps: 3 });
+      await until(async () => (await page.locator('#about-lifted').count()) === 1, 'the block is lifted');
+      const lifted = await page.locator('#about-lifted').boundingBox();
+      same([Math.abs(lifted.x - from.x) < 2, Math.abs(lifted.y - from.y - 130) < 2, lifted.width], [true, true, from.width], 'the lifted block under the mouse');
+      await page.mouse.up();
+      await page.locator('#about-lifted').waitFor({ state: 'detached' });
+      await until(async () => (await cell.boundingBox()).y > from.y + 100, 'the block stands lower');
+      same([await newer(page), errors], [[], []], 'what the browser knows, and the errors');
     }
   },
   'sound: a wider block has its words or the label, never both': {
