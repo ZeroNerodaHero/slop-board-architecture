@@ -1178,6 +1178,86 @@ const fullCopy = (button) => async (at) => {
   await okay(page);
   same((await told(page)).sheet, '', 'after ok');
 };
+const writeThen = async ({ api, open, phone }, sent) => {
+  api.full = true;
+  const page = await open();
+  const press = (what) => (phone ? what.tap() : what.click());
+  const openFirst = async () => {
+    await press(page.locator('#about-editor [data-block]').first().locator('[role="button"]').first());
+    await page.locator('#about-block-modal').waitFor();
+    await wait(650);
+  };
+  await openFirst();
+  await type(page, ' x');
+  await sent(page);
+  return { page, copy: () => press(page.locator('#about-duplicate')) };
+};
+const FULL_WORDS = '60 blocks at most';
+const barTimes = (page) =>
+  page.evaluate(() => {
+    const bar = document.querySelector('#about-draft');
+    window.barWords = [[bar.textContent, performance.now()]];
+    new MutationObserver(() => {
+      const now = document.querySelector('#about-draft').textContent;
+      if (now !== window.barWords.at(-1)[0]) window.barWords.push([now, performance.now()]);
+    }).observe(bar.closest('header') ?? document.body, { subtree: true, childList: true, characterData: true });
+  });
+const barHeard = async (page) => {
+  const heard = await page.evaluate(() => window.barWords);
+  return heard.map(([words, from], i) => [words, i + 1 < heard.length ? Math.round(heard[i + 1][1] - from) : null]);
+};
+const fullUnsaved = async (at) => {
+  const { api, phone } = at;
+  const { page, copy } = await writeThen(at, async (on) => {
+    api.broken = 503;
+    await type(on, ' y');
+    await until(async () => (await told(on)).bar === 'not saved', 'not saved');
+  });
+  await barTimes(page);
+  await copy();
+  if (phone) {
+    await until(async () => (await told(page)).sheet === `${FULL_WORDS} ok`, 'the notice of a full page');
+    await wait(4000);
+    same((await told(page)).sheet, `${FULL_WORDS} ok`, 'the notice until ok');
+    await okay(page);
+  } else {
+    await until(async () => (await barHeard(page)).at(-1)[0] === 'not saved' && (await barHeard(page)).length === 3, 'not saved after the word of a full page');
+    const [, [words, ms]] = await barHeard(page);
+    same([words, ms > 2500 && ms < 6000], [FULL_WORDS, true], `the word of a full page for ${ms} ms`);
+  }
+  same([(await told(page)).bar, await page.locator('#about-editor [data-block]').count()], ['not saved', 60], 'after the words');
+  api.broken = false;
+  await page.locator('#about-retry-save').click();
+  await until(async () => (await told(page)).bar === 'draft', 'the save');
+  await wait(400);
+  same((await told(page)).sheet, '', 'the sheet after the save');
+};
+const fullWhileSaving = (way) => async (at) => {
+  const { api, phone } = at;
+  let land;
+  const { page, copy } = await writeThen(at, async (on) => {
+    await until(() => api.tried === 1, 'the first save');
+    api.held = new Promise((done) => (land = done));
+    await type(on, ' y');
+    await until(() => api.tried === 2, 'the save hangs');
+  });
+  await copy();
+  await until(async () => (await told(page))[phone ? 'sheet' : 'bar'].startsWith(FULL_WORDS), 'the word of a full page');
+  if (way !== 'less') land();
+  if (way === 'lands') {
+    await wait(1200);
+    same((await told(page))[phone ? 'sheet' : 'bar'], phone ? `${FULL_WORDS} ok` : FULL_WORDS, 'the word right after the save');
+    if (phone) await okay(page);
+    await until(async () => (await told(page)).bar === 'draft', 'draft after the word');
+    return;
+  }
+  await page.locator('#about-editor [data-block]').last().locator('[role="button"]').first().focus();
+  await page.keyboard.press('Delete');
+  await until(async () => (await page.locator('#about-editor [data-block]').count()) === 59, 'one block less');
+  await wait(200);
+  same((await told(page)).bar === FULL_WORDS, false, 'the word of a full page with 59 blocks');
+  land();
+};
 const fullPick = async (at) => {
   const { api, open } = at;
   api.full = true;
@@ -1883,6 +1963,9 @@ const CASES = {
   'a press on duplicate in the window on a full page says 60 blocks at most': fullCopy('#about-duplicate'),
   'a press on duplicate on the picked block on a full page says 60 blocks at most': fullCopy('#about-cell-duplicate'),
   'a kind picked after an undo filled the page again says 60 blocks at most': Object.assign(fullPick, { views: ['computer'] }),
+  'a press on duplicate on a full page that is not saved says 60 blocks at most, then not saved': fullUnsaved,
+  'a press on duplicate on a full page says 60 blocks at most when a save lands right after': fullWhileSaving('lands'),
+  'the word of a full page goes with a deleted block, also while a save hangs': Object.assign(fullWhileSaving('less'), { views: ['computer'] }),
   'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),

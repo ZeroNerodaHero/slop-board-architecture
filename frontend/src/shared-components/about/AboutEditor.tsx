@@ -113,6 +113,8 @@ const NO_GRAB_SOLE = 'input, textarea, select, button, a, [role=slider], [role=t
 const TOUCH_CELL = 28;
 const PAGE_SIDES_REM = 2;
 const COALESCE_MS = 1000;
+const FULL = `${BLOCKS_MAX} blocks at most`;
+const FULL_MS = 3000;
 const EDGE = 64;
 const CELL = '[data-block] > [role=button]';
 type Newer = 'alone' | 'yours kept' | null;
@@ -177,6 +179,8 @@ export function AboutEditor({
   const [finishes, setFinishes] = useState(false);
   const [status, setStatus] = useState('');
   const [refusal, setRefusal] = useState(() => desk.unsent());
+  const full = useRef<{ timer: number; saved: boolean } | null>(null);
+  useEffect(() => () => window.clearTimeout(full.current?.timer), []);
   const uploads = useUploads();
   const cellUpload = (id: string) => [uploads.states[`${id}:file`], uploads.states[`${id}:bg`]].find(uploadBusy) ?? null;
   const [unsaved, setUnsaved] = useState(desk.unsaved);
@@ -317,6 +321,8 @@ export function AboutEditor({
     };
   }, [dropOn]);
 
+  const unreadFull = (s: string) => (s === FULL && latest.current.length >= BLOCKS_MAX && (keepNotice || full.current !== null) ? s : '');
+
   useLayoutEffect(
     () =>
       desk.open({
@@ -328,7 +334,8 @@ export function AboutEditor({
           setChanged(desk.changed);
           setCut(desk.cut);
           setUnsaved(desk.unsaved);
-          if (desk.unsaved && !failed.current) setStatus('');
+          if (desk.unsaved && !failed.current) setStatus(unreadFull);
+          else if (latest.current.length < BLOCKS_MAX) setStatus((s) => (s === FULL ? '' : s));
           failed.current = desk.unsaved;
           if (differed.current && !desk.changed) setRefusal('');
           differed.current = desk.changed;
@@ -341,7 +348,8 @@ export function AboutEditor({
           setPublishing(desk.finishing);
         },
         saved: () => {
-          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : ''));
+          if (full.current) full.current.saved = true;
+          setStatus((s) => (keepNotice && s !== NOT_SAVED ? s : unreadFull(s)));
         },
         place: (id, part) => placed.current?.(id, part),
         stopped: (why) => {
@@ -522,7 +530,14 @@ export function AboutEditor({
 
   const isFull = () => {
     if (latest.current.length < BLOCKS_MAX) return false;
-    setStatus(`${BLOCKS_MAX} blocks at most`);
+    setStatus(FULL);
+    window.clearTimeout(full.current?.timer);
+    const said = { saved: false, timer: 0 };
+    full.current = said;
+    said.timer = window.setTimeout(() => {
+      full.current = null;
+      if (!keepNotice && (desk.unsaved || desk.sending || said.saved)) setStatus((s) => (s === FULL ? '' : s));
+    }, FULL_MS);
     return true;
   };
   const addAt = (kind: BlockKind, rect: Rect): AboutBlock | null => {
@@ -1800,7 +1815,7 @@ export function AboutEditor({
   const keepsNewer = useUnreadSheet('about-newer-draft', true, newer !== null);
   const keepsPreset = useUnreadSheet('about-preset-error', true, presetError !== '');
   const unpublished = told !== '' && told === refusal;
-  const sayNow = unsaved && !unpublished ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
+  const sayNow = unsaved && !unpublished && told !== FULL ? NOT_SAVED : told || (cut ? TOO_LONG : changed ? 'draft' : '');
   const retryButton = unsaved && (
     <Button id="about-retry-save" size="sm" className={act} onClick={retry}>
       retry
@@ -1922,7 +1937,7 @@ export function AboutEditor({
     </span>
   );
   const quiet = sayNow === 'draft' || !sayNow;
-  const saves = quiet || (unsaved && sending && !unpublished);
+  const saves = quiet || (unsaved && sending && !unpublished && told !== FULL);
   const apart = tight || shape === 'bubble';
   const reason = apart && unpublished ? sayNow.slice(NOT_PUBLISHED.length) : '';
   const barNote = (
@@ -1933,7 +1948,7 @@ export function AboutEditor({
         </span>
       )}
       <Tooltip content={saves ? null : long ? TOO_LONG_WHY : sayNow} className={unpublished ? 'max-w-xs whitespace-normal [overflow-wrap:anywhere]' : undefined}>
-        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && tight ? 'min-[961px]:flex min-[961px]:h-[1lh] min-[961px]:flex-wrap' : undefined), !tight && sayNow === NOT_PUBLISHED && 'max-[779px]:bubble:tracking-[-0.4px]')} aria-label={long ? longLabel : undefined}>
+        <span id="about-draft" role="status" className={saves ? 'sr-only' : cn('min-w-0 truncate font-code text-[11px] text-decrease', long && sending && 'opacity-0', long || (unsaved && !unpublished && told !== FULL) ? 'shrink-0' : cn('grow basis-[92.5px]', reason && tight ? 'min-[961px]:flex min-[961px]:h-[1lh] min-[961px]:flex-wrap' : undefined), !tight && sayNow === NOT_PUBLISHED && 'max-[779px]:bubble:tracking-[-0.4px]')} aria-label={long ? longLabel : undefined}>
           {reason ? (
             <>
               <span className="shrink-0">{NOT_PUBLISHED}</span>

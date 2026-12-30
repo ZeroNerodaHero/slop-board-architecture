@@ -39,5 +39,5 @@ test('a save that works on a phone says nothing new and leaves an open notice', 
   const end = editor.slice(editor.indexOf('const barEnd = compact'), editor.indexOf('id="about-editor" className'));
   assert.doesNotMatch(end, /saving…/);
   assert.match(editor, /const keepNotice = bar\?\.compact === true;/);
-  assert.match(editor, /setStatus\(\(s\) => \(keepNotice && s !== NOT_SAVED \? s : ''\)\);/);
+  assert.match(editor, /setStatus\(\(s\) => \(keepNotice && s !== NOT_SAVED \? s : unreadFull\(s\)\)\);/);
 });
