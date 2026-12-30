@@ -7,7 +7,8 @@
     "clip": "the video of picture-turn and video-stop",
     "copy-check": "part of dms",
     "monitor-fake": "the server monitor-mock starts",
-    "monitor-page": "its checks run inside monitor-mock"
+    "monitor-page": "its checks run inside monitor-mock",
+    "save-key": "the save keys of manage-focus, manage-typing and notice-typing"
   },
   "skipped": {
     "monitor": "the stats page only lets in a real GitHub sign-in (since #1143), which needs a person's account; its page checks run in monitor-mock"

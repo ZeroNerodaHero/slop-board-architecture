@@ -45,6 +45,7 @@ function answer(p, me) {
   if (p === '/api/groups/club') return room;
   if (p === '/api/groups/club/messages') return { general: Array.from({ length: 12 }, (_, i) => line(i)) };
   if (p === '/api/groups/club/members') return { members, next: null };
+  if (p.startsWith('/api/groups/club/members/')) return members.find(({ name }) => p.endsWith(`/${name}`));
   if (p === '/api/groups/club/timeouts') return { timeouts: [], next: null };
   if (p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
   if (p.endsWith('/pins')) return { pins: [] };
@@ -492,29 +493,46 @@ const REFUSED = {
   'joining a group': [{ size: DESK, path: '/groups' }, /\/join$/, '#groups-join-error', presses('#featured-join')],
   'kicking a member': [CLUB, /\/kick$/, '#group-action-error', presses(MANAGE, '#manage-tab-members', '[aria-label="kick fo3"]')]
 };
-for (const [name, [box, path, notice, press]] of Object.entries(REFUSED))
+const refusedLate = async (begin, name, next) => {
+  const [box, path, , press] = REFUSED[name];
+  const page = await begin('ann', box);
+  const { server } = page;
+  let answerNow;
+  Object.assign(server, { open: true, refuses: path, answered: new Promise((done) => (answerNow = done)) });
+  if (name === 'joining a group') {
+    await page.reload();
+    await page.locator('#featured-join').waitFor();
+  }
+  const asked = page.waitForRequest((r) => r.method() === 'POST' && path.test(r.url()));
+  await press(page);
+  await asked;
+  if (next !== 'ann') await elsewhere(page, next);
+  else if (name === 'kicking a member') await presses('#group-manage-close')(page);
+  answerNow();
+  return page;
+};
+const toldIn = async (begin, name) => {
+  const page = await refusedLate(begin, name, 'ann');
+  const since = Date.now();
+  const notice = page.locator(REFUSED[name][2]);
+  await notice.waitFor().catch(() => expect(false, 'nothing is said'));
+  const took = Date.now() - since;
+  await wait(500);
+  expect((await notice.count()) === 1, `${await notice.count()} notices`);
+  return took;
+};
+for (const name of Object.keys(REFUSED))
   for (const [next, who] of [
     ['ann', 'the same account'],
     ['bob', 'another account'],
     [null, 'nobody']
   ])
     TESTS[`${name}, refused late: ${who} is ${next === 'ann' ? '' : 'not '}told`] = async (begin) => {
-      const page = await begin('ann', box);
-      const { server } = page;
-      let answerNow;
-      Object.assign(server, { open: true, refuses: path, answered: new Promise((done) => (answerNow = done)) });
-      if (name === 'joining a group') {
-        await page.reload();
-        await page.locator('#featured-join').waitFor();
-      }
-      const asked = page.waitForRequest((r) => r.method() === 'POST' && path.test(r.url()));
-      await press(page);
-      await asked;
-      if (next !== 'ann') await elsewhere(page, next);
-      else if (name === 'kicking a member') await presses('#group-manage-close')(page);
-      answerNow();
-      await wait(1500);
-      expect((await page.locator(notice).count()) === (next === 'ann' ? 1 : 0), next === 'ann' ? 'nothing is said' : 'the notice is there');
+      const took = await toldIn(begin, name);
+      if (next === 'ann') return;
+      const page = await refusedLate(begin, name, next);
+      await wait(Math.max(1500, took * 2));
+      expect((await page.locator(REFUSED[name][2]).count()) === 0, 'the notice is there');
     };
 
 const WRITES = {
