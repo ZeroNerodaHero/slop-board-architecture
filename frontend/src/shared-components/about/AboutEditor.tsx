@@ -85,6 +85,7 @@ import { AboutSettings } from './AboutSettings';
 import { BlockActions } from './BlockActions';
 import { BlockDock } from './BlockDock';
 import { BlockModal } from './BlockModal';
+import { inStripArea } from './strip-area';
 import { caretToEnd } from './text-room';
 import { PHONE_SEG_TOOL, SEG_TOOL, TOOL } from './tool';
 import { useSteadyWidth } from './useBarShift';
@@ -119,6 +120,8 @@ const FULL_MS = 3000;
 const LOOK_MS = 250;
 const OVER_PAGE = 'dialog[open]:not(#about-preview-modal), [data-drawer-open], [role="menu"], #friend-chat, #notifications-panel';
 const STRIP = 'whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease';
+const STRIP_OPENS =
+  "relative cursor-pointer before:absolute before:-inset-x-3 before:-bottom-[2px] before:-top-[8px] after:absolute after:left-[calc(100%-0.25rem+0.4em)] after:top-0 after:content-['›']";
 const WHY = `pointer-events-none absolute whitespace-nowrap ${TIP_CARD} py-0`;
 const RING_ROOM = 8;
 const EDGE = 64;
@@ -1544,7 +1547,8 @@ export function AboutEditor({
   };
   const cellClick = (e: MouseEvent<HTMLDivElement>, b: AboutBlock) => {
     if (!tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) return;
-    openModal(b.id);
+    if (toldBefore && e.detail !== 0 && inStripArea(document.getElementById(stripId), e.clientX, e.clientY)) openReason();
+    else openModal(b.id);
   };
   const sizeTo = (id: string, r: Rect) => {
     const el = gridRef.current?.querySelector<HTMLElement>(`[data-block="${CSS.escape(id)}"]`);
@@ -2030,6 +2034,7 @@ export function AboutEditor({
     </WholeLine>
   );
   const stripId = wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long';
+  const openReason = () => (unpublished ? setShut('') : setRead(''));
   const phoneNote = (
     <div className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
       {!stripSays && (
@@ -2041,8 +2046,11 @@ export function AboutEditor({
         <button
           id={stripId}
           type="button"
-          onClick={() => (unpublished ? setShut('') : setRead(''))}
-          className={cn(STRIP, 'relative cursor-pointer before:absolute before:-inset-x-3 before:-bottom-0.5 before:-top-2')}
+          aria-label={stripSays}
+          onClick={(e) => {
+            if (e.detail === 0 || tapOpens(e.timeStamp, dragged.current, stray.current, scaled)) openReason();
+          }}
+          className={cn(STRIP, STRIP_OPENS)}
         >
           {stripSays}
         </button>

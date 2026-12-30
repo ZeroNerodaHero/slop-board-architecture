@@ -928,7 +928,7 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
   await wait(600);
   same([await bar(), await sheet()], ['not published: down', ''], 'the words after ok, on the wide layout');
   await turn(true);
-  await wait(600);
+  for (const end = Date.now() + 3500; Date.now() < end; await wait(100)) same(await sheet(), '', 'the closed reason after a turn back');
   same(await told(page), { sheet: '', strip: 'not published', bar: 'not published: down' }, 'the words after ok, back on the phone');
 };
 const cropOpens = async (page) => {
