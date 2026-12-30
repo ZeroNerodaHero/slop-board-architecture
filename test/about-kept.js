@@ -926,7 +926,10 @@ const turnedAfterRefusal = async ({ api, open, phone }) => {
   await page.locator('#about-status-notice').waitFor({ state: 'detached' });
   await turn(false);
   await wait(600);
-  same([await bar(), await sheet()], ['', ''], 'the words after ok');
+  same([await bar(), await sheet()], ['not published: down', ''], 'the words after ok, on the wide layout');
+  await turn(true);
+  await wait(600);
+  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published: down' }, 'the words after ok, back on the phone');
 };
 const cropOpens = async (page) => {
   const picture = await page.evaluate(() => Object.assign(document.createElement('canvas'), { width: 600, height: 400 }).toDataURL('image/png').split(',')[1]);
@@ -2234,7 +2237,7 @@ const CASES = {
   'a save that lands by itself after a failed press on publish publishes nothing and says only not published': landsAlone,
   'a failed press on publish whose save lands while words are typed opens no sheet': typingGoesOn,
   'a failed press in the preview whose save lands by itself says not published there': landsInPreview,
-  'the reason of a refused publish stays when the screen is turned, until ok': turnedAfterRefusal,
+  'the reason of a refused publish stays when the screen is turned, and ok closes only its sheet': turnedAfterRefusal,
   ...Object.fromEntries(Object.entries(REFUSALS).map(([what, refusal], i) => [`a publish refused while a block is typed in is told after the block, ${what}`, waitsForBlock(refusal, ['x', 'escape', 'back'][i % 3])])),
   'a refusal that waits for the open block stands in the bar while the screen is turned': Object.assign(waitsWhileTurned, { views: ['phone'] }),
   'a refusal that waits for the open block is dropped when the page turns out to be public': Object.assign(landsBehindBlock, { views: ['phone'] }),
