@@ -18,8 +18,10 @@ on:
       - 'test/ci/report.mjs'
       - 'test/ci/run.mjs'
       - 'test/ci/scripts.json'
+      - 'test/ci/titles-parts.test.mjs'
       - 'test/ci/typing-parts.test.mjs'
       - 'test/ci/why.mjs'
+      - 'test/about-block-titles.js'
       - 'test/manage-mock.js'
       - 'test/manage-typing.js'
       - 'test/notice-typing.js'
@@ -47,4 +49,4 @@ jobs:
         with:
           node-version: 24
 
-      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/chat-older-parts.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs test/ci/typing-parts.test.mjs
+      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/chat-older-parts.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs test/ci/titles-parts.test.mjs test/ci/typing-parts.test.mjs

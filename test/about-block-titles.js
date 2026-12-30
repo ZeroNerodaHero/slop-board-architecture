@@ -1,8 +1,10 @@
-const playwright = require('./browser');
+const playwright = process.env.LIST ? null : require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
+const [PART, PARTS] = (process.env.PART || '1/1').split('/').map(Number);
+if (!Number.isInteger(PART) || !(PART >= 1 && PART <= PARTS)) throw new Error(`no part "${process.env.PART}", the first of two is 1/2`);
 const VIEWS = {
   phone: { width: 390, height: 844, touch: true, size: 100 },
   'turned phone': { width: 740, height: 360, touch: true, size: 100 },
@@ -88,6 +90,8 @@ const WARES = Object.entries(PAINTS).flatMap(([name, more], i) => Object.entries
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
 const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- ${WIDEST}`, `9. ${WIDEST}\n10. ${WIDEST}`, `> ${WIDEST}`, '> {lg|W} moss'].map((md, j) => block(`${font}list${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
+const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
+const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
 const silence = () => {
   const file = Buffer.alloc(8044, 128);
@@ -500,6 +504,12 @@ const indentsOf = (page, where) =>
         return `${el.localName} ${Math.round(parseFloat(paddingLeft) / parseFloat(getComputedStyle(document.documentElement).fontSize) * 16)} ${el.localName === 'blockquote' ? borderLeftWidth : listStyleType}`;
       }).join(', ')
     ), where);
+const sizesOf = (page, where) =>
+  page.evaluate((spots) => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    return [...document.querySelectorAll(spots)].map((cell) => [...cell.querySelectorAll('[aria-live] [data-size]')].map((el) => Math.round((parseFloat(getComputedStyle(el).fontSize) / root) * 10) / 10));
+  }, where);
+const KERNED = /^W by (0\.\d|1\.0)$/;
 const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
   same(found.map(({ letters }) => letters), Array(count).fill(WIDEST.replaceAll(' ', '').length), `${what}: letters`);
@@ -566,6 +576,42 @@ const CASES = {
     how: { blocks: LOOSE },
     async run({ page }) {
       same(await indentsOf(page, PAGE), ['ul 20 disc', 'ul 20 disc', 'blockquote 12 2px', 'blockquote 12 2px'], 'indents');
+    }
+  },
+  'page: a large letter in the quote of a day fits beside the bar': {
+    views: ['turned phone at 125', 'tablet at 125', 'tablet'],
+    how: { blocks: LARGE },
+    async run({ page, view }) {
+      const clean = async (what) => {
+        const found = await cutOf(page, PAGE);
+        same(found.flatMap(({ cut }, i) => (cut.every((one) => i % 4 === 3 && KERNED.test(one)) ? [] : [`${LARGE[i].id}: ${cut}`])).slice(0, 4), [], what);
+        same((await indentsOf(page, PAGE)).filter((found) => !/^blockquote (8|12) 2px(, blockquote (8|12) 2px)?$/.test(found)), [], `${what}: bars`);
+      };
+      await clean('letters cut');
+      const narrow = await sizesOf(page, PAGE);
+      same(narrow.filter(([size]) => size < 14), [], 'smaller than the words');
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      same((await sizesOf(page, PAGE)).slice(0, 2), [[28], [21, 28]], 'sizes in a wide window');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      await clean('letters cut, narrow again');
+      same(await sizesOf(page, PAGE), narrow, 'sizes, narrow again');
+    }
+  },
+  'grid: a large letter in the quote of a day fits beside the bar': {
+    views: ['tablet at 125'],
+    how: { blocks: LARGE, edit: true },
+    async run({ page }) {
+      const found = await cutOf(page, GRID);
+      same(found.flatMap(({ cut }, i) => (cut.every((one) => i % 4 === 3 && KERNED.test(one)) ? [] : [`${LARGE[i].id}: ${cut}`])).slice(0, 4), [], 'letters cut');
+    }
+  },
+  'page: a large letter in the quote of a day that fits keeps its size': {
+    views: ALL,
+    how: { blocks: LARGE_FITS },
+    async run({ page }) {
+      same(await sizesOf(page, PAGE), [[28], [28], [21, 17.5], [21, 17.5]], 'sizes');
     }
   },
   'page: the play sign of a clip is white in every text colour': {
@@ -1048,11 +1094,18 @@ const CASES = {
 };
 
 (async () => {
+  const jobsOf = (engine) =>
+    Object.entries(CASES)
+      .flatMap(([name, { views }]) => views.map((view) => [name, view]))
+      .filter(([name, view]) => ONLY.test(`${engine} ${view}: ${name}`))
+      .filter((_, i) => i % PARTS === PART - 1);
+  if (process.env.LIST) return console.log(ENGINES.flatMap((engine) => jobsOf(engine).map(([name, view]) => `${engine} ${view}: ${name}`)).join('\n'));
   let failed = 0;
   let ran = 0;
   for (const engine of ENGINES) {
     const browser = await playwright[engine].launch();
-    const jobs = Object.entries(CASES).flatMap(([name, { views }]) => views.map((view) => [name, view])).filter(([name, view]) => ONLY.test(`${engine} ${view}: ${name}`));
+    const jobs = jobsOf(engine);
+    if (!jobs.length) failed += 1;
     await Promise.all(Array.from({ length: LANES }, async () => {
       for (let job = jobs.shift(); job; job = jobs.shift()) {
         const [name, view] = job;

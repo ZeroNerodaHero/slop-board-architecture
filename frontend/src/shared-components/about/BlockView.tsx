@@ -753,6 +753,29 @@ function DayText({ text }: { text: string }) {
 const FLUSH_WORDS =
   '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap [&_blockquote:is([data-flush],[data-flush]_*)]:pl-2';
 
+function shrinkLetters(quote: HTMLElement, room: number) {
+  const spans = [...quote.querySelectorAll<HTMLElement>('[data-size]')];
+  const widthsAs = (width: string) => {
+    for (const one of spans) one.style.width = width;
+    return spans.map((one) => parseFloat(getComputedStyle(one).width));
+  };
+  for (let round = 0; round < 4; round++) {
+    quote.style.width = `${room}px`;
+    for (const one of spans) one.style.display = 'inline-block';
+    const rooms = widthsAs('100%');
+    const least = widthsAs('min-content');
+    const sizes = spans.map((one) => parseFloat(getComputedStyle(one).fontSize));
+    quote.style.width = '';
+    for (const one of spans) one.style.display = one.style.width = '';
+    const wide = new Set(spans.filter((_, i) => least[i]! > rooms[i]! + 0.05));
+    if (wide.size === 0) return;
+    spans.forEach((one, i) => {
+      const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
+      if (wide.has(one) && !(outer && wide.has(outer))) one.style.fontSize = `${(sizes[i]! * rooms[i]!) / least[i]!}px`;
+    });
+  }
+}
+
 function useFlush(panel: RefObject<HTMLDivElement | null>, html: string, on: boolean) {
   useLayoutEffect(() => {
     const el = panel.current;
@@ -767,10 +790,13 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string, on: boo
       return px;
     };
     const fit = () => {
+      for (const one of all) for (const sized of one.querySelectorAll<HTMLElement>('[data-size]')) sized.style.fontSize = '';
       const room = widthAs(el, '100vw');
       for (const one of all) {
         one.removeAttribute('data-flush');
-        one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
+        const flush = widthAs(one, 'min-content') > room + 0.05;
+        one.toggleAttribute('data-flush', flush);
+        if (flush && one.matches('blockquote') && widthAs(one, 'min-content') > room + 0.05) shrinkLetters(one, room);
       }
     };
     fit();
