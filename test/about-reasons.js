@@ -166,6 +166,24 @@ const spot = (page, what) =>
   }, what);
 
 const TOOLS = '[aria-label="about tools"]';
+const atRest = (page, width, spots) =>
+  page.evaluate(([wide, all]) => new Promise((done, never) => {
+    const end = performance.now() + 10000;
+    let last = '';
+    let same = 0;
+    const look = () => {
+      const now = JSON.stringify(all.map((one) => {
+        const r = document.querySelector(one)?.getBoundingClientRect();
+        return r ? [r.x, r.y, r.width, r.height] : null;
+      }));
+      same = now === last && !now.includes('null') && innerWidth === wide ? same + 1 : 0;
+      last = now;
+      if (same >= 15) done();
+      else if (performance.now() > end) never(new Error(`never at rest at ${wide}: ${now}`));
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  }), [width, spots]);
 const unfolds = (line, spots, apart = 0, text = REFUSED) => async (at) => {
   const { page, press } = at;
   const whole = `${line}-whole`;
@@ -297,6 +315,43 @@ const reasonShut = async (page, when) => {
 const stripPlaces = async (page) => [...(await barPlaces(page)), ...(await places(page, [`[data-block="${WORDS.id}"]`])).slice(0, -1)];
 const signed = (strip, words) => {
   same([strip.text, strip.sign, strip.name], [words, true, words], 'the strip with a reason behind it');
+};
+
+const EDGES = [...NARROW.slice(1, 3).map((one) => ({ ...one, col: 17 - one.w })), { ...NARROW[1], id: 'llllllllll1' }];
+const edgesHold = async ({ page, view }) => {
+  await page.locator(`button[aria-label="${BROKEN}"]`).nth(2).waitFor();
+  await page.addStyleTag({ content: '*::-webkit-scrollbar { width: 0 !important; height: 0 !important; }' });
+  await wait(300);
+  const [wide, slid] = await page.evaluate(() => {
+    const root = document.scrollingElement;
+    const to = (x) => {
+      root.scrollLeft = x;
+      return root.scrollLeft;
+    };
+    return [root.scrollWidth, [-200, 200].map(to)];
+  });
+  same([Math.max(wide, view.width), slid], [view.width, [0, 0]], 'the width of the page, and where it is after a slide to the left and to the right');
+  const at = await page.evaluate((bar) => {
+    const row = [...document.querySelectorAll(bar)].map((el) => el.parentElement).reduce((a, b) => (b.getBoundingClientRect().left < a.getBoundingClientRect().left ? b : a));
+    row.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const words = [...row.querySelectorAll('[data-sound-why]')].map((el) => el.getBoundingClientRect());
+    const r = row.getBoundingClientRect();
+    const edge = row.parentElement.getBoundingClientRect().left;
+    const x = Math.max(1, edge - 5);
+    const y = r.top + r.height / 2;
+    const whys = [...document.querySelectorAll('[data-sound-why]')];
+    const over = document.elementFromPoint(x, y);
+    for (const el of whys) el.style.display = 'none';
+    const drawn = document.elementFromPoint(x, y);
+    for (const el of whys) el.style.display = '';
+    const cell = row.closest('[data-block], [data-kind]');
+    window.addEventListener('pointerdown', ({ target }) => (window.hit = target.closest('[data-sound-why]') ? 'the unseen words' : target === drawn || cell.contains(target) ? 'what is drawn' : target.outerHTML.slice(0, 200)), { capture: true, once: true });
+    return { x, y, same: over === drawn, past: Math.round(edge - Math.min(...words.map((w) => w.left))), grid: document.querySelector('#about-canvas') !== null };
+  }, BAR_OF);
+  same(at.past > 5 || at.grid, true, `the unseen words reach ${at.past} px past the left edge of the block`);
+  await wait(100);
+  await page.touchscreen.tap(at.x, at.y);
+  same([at.same, await page.evaluate(() => window.hit)], [true, 'what is drawn'], 'what lies beside the block, and what a tap there hits');
 };
 
 const CASES = {
@@ -610,15 +665,15 @@ const CASES = {
       same(await places(page, inside), before, 'places in the window without the words');
     }
   },
-  'sound: a narrow block at the edge leaves the page as wide as the screen': {
+  'sound: a narrow block at an edge leaves the page as wide as the screen': {
     views: ['tablet', 'turned phone'],
-    how: { edit: false, blocks: [WORDS, ...NARROW.slice(1, 3).map((one) => ({ ...one, col: 17 - one.w }))] },
-    async run({ page, view }) {
-      await page.locator(`button[aria-label="${BROKEN}"]`).nth(1).waitFor();
-      await wait(300);
-      const wide = await page.evaluate(() => document.scrollingElement.scrollWidth);
-      same(Math.max(wide, view.width), view.width, 'the width of the page');
-    }
+    how: { edit: false, blocks: [WORDS, ...EDGES] },
+    run: edgesHold
+  },
+  'sound: a narrow block at an edge leaves the editor as wide as the screen': {
+    views: ['tablet', 'turned phone'],
+    how: { blocks: [WORDS, ...EDGES] },
+    run: edgesHold
   },
   'sound: the words in the window follow its scale': {
     views: ['phone at 125', 'tablet'],
@@ -744,7 +799,7 @@ const CASES = {
     let opened = 0;
     for (const width of [768, 800, 834, 900, 960, 961, 1024, 1112, 1180, 1280, 1366]) {
       await page.setViewportSize({ width, height: width < 1000 ? 1024 : 600 });
-      await wait(120);
+      await atRest(page, width, ['#about-draft', TOOLS, '#about-done']);
       const before = await spot(page, '#about-draft');
       const tools = await spot(page, TOOLS);
       await at.press('#about-draft');
