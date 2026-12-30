@@ -124,7 +124,7 @@ function body(item: BulletinItem, place: StoryPlace): ReactNode {
   }
   return (
     <>
-      <Picture item={item} small className="h-[52px] w-full rounded-none border-0 border-b border-primaryStroke" />
+      <Picture item={item} small className="h-[78px] w-full rounded-none border-0 border-b border-primaryStroke" />
       <span className="flex min-h-0 flex-1 flex-col gap-[5px] px-2 pb-2 pt-[7px]">
         <Kick item={item} place={place} />
         <span className={cn(HEAD, 'text-[13px] font-semibold leading-tight tracking-[-0.005em]', headBreaks)}>{signPieces(head)}</span>
@@ -187,7 +187,7 @@ function FrontBones() {
       <div className="grid grid-cols-3 gap-px">
         {[0, 1, 2].map((at) => (
           <div key={at} className="flex flex-col pt-[3px]">
-            <Bone className="h-[52px] rounded-none" />
+            <Bone className="h-[78px] rounded-none" />
             <div className="flex flex-col gap-[5px] px-2 pb-2 pt-[7px]">
               <KickBones />
               <Bone className="h-[33px]" />
