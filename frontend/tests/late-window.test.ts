@@ -1793,7 +1793,7 @@ test('a leave in the groups tab, broken and the group cannot be read: told once,
     const left = servers.leaveGroup('slop')
     await pass(500)
     assert.deepEqual([await left, store.get(servers.groupsStatusAtom)], [false, ''])
-    assert.deepEqual(store.get(waitingAtom).map((one) => 'unsaved' in one && refusalWords(one.unsaved, true)), [{ text: 'leave: broke', lead: 'leave' }])
+    assert.deepEqual(store.get(waitingAtom).map((one) => 'unsaved' in one && refusalWords(one.unsaved, true)), [{ text: 'leave group: broke', lead: 'leave' }])
   } finally {
     stage.answer = answer
   }

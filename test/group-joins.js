@@ -272,7 +272,7 @@ CASES.push(['a join on the page of the group, no answer and the group cannot be 
   if (phone) await it.press('#group-drawer-open');
   await it.press('#group-join');
   it.at.readsFail = true;
-  await it.told('join no answer');
+  await it.told('join group no answer');
   same([await it.notices(), it.at.asked], [1, ['garden/join']], 'how many notices and what was sent');
 }]);
 CASES.push(['a leave on the page of the group, no answer and the group cannot be read: told without a verdict on the page you are on', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 5000 }, async (it, phone) => {
@@ -280,6 +280,16 @@ CASES.push(['a leave on the page of the group, no answer and the group cannot be
   it.at.readsFail = true;
   await it.goes('/news');
   await it.told('garden · leave no answer');
+  same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
+}]);
+CASES.push(['a leave on the page of the group, left and opened again, no answer and the group cannot be read: told without a verdict on that page', { path: '/groups/garden' }, { mine: true, waits: 7000 }, async (it, phone) => {
+  await leavesPage(it, phone);
+  await it.goes('/news');
+  await it.page.locator('#group-room').waitFor({ state: 'detached' });
+  await it.goes('/groups/garden');
+  await it.page.locator('#group-room').waitFor();
+  it.at.readsFail = true;
+  await it.told('leave group no answer', 12000);
   same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
 }]);
 
