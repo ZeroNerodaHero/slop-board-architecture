@@ -1463,7 +1463,7 @@ const dropAll = async (ctx, names) => {
     expect(puts.length === 0, `picking told the api before save: ${puts.join(', ')}`);
     await q.click('#channel-save');
     await closed();
-    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid, add: [staffersId], remove: [] })}, cooldown ${JSON.stringify({ seconds: 30 })}`, `the save sent ${puts.join(', ')}`);
+    expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid, add: [staffersId], remove: [] })}, cooldown ${JSON.stringify({ seconds: 30, uid: highlightsUid })}`, `the save sent ${puts.join(', ')}`);
     await q.waitForSelector('#group-channels [aria-label="only staffers"]', { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
     const keptRoom = await body(await manager.get(`/api/groups/${madeName}`));
@@ -1486,7 +1486,7 @@ const dropAll = async (ctx, names) => {
     await q.click('#channel-save');
     await closed();
     q.off('request', countPuts);
-    expect(puts.join(', ') === `cooldown ${JSON.stringify({ seconds: 0 })}`, `turning the cooldown off sent ${puts.join(', ')}`);
+    expect(puts.join(', ') === `cooldown ${JSON.stringify({ seconds: 0, uid: highlightsUid })}`, `turning the cooldown off sent ${puts.join(', ')}`);
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [data-cooldown="0"]', { timeout: 10000 });
     expect(/off$/.test((await q.textContent('#manage-channels li[data-channel="highlights"] [data-cooldown="0"]')).trim()), 'the channel row does not read off');
     expect(!(await q.$('#group-channels [data-cooldown]')), 'the page list still wears a clock');

@@ -565,6 +565,58 @@ for (const to of LEFT_FOR)
     await heard(it, /^garden · channel cooldown not saved the channel is gone$/);
     await closes(it, 'ok', path);
   };
+const LOOKS = {
+  refused: () => [503, { error: 'server trouble' }],
+  dropped: () => null
+};
+const TAKES_ITS_NAME = {
+  'its name went to another channel': (channels) => {
+    const [, music] = channels;
+    channels.push({ ...music, uid: 'u3' });
+    channels[1] = { ...music, name: 'tunes' };
+  },
+  'it was deleted and made again': (channels) => channels.splice(1, 1, { ...channels[1], uid: 'u9', cooldown: 0 })
+};
+const TWO_PARTS = {
+  name: [(it) => it.press('#channel-cooldown-30'), (it) => it.write('channel-name', 'two'), { name: 'two' }],
+  cooldown: [(it) => it.write('channel-name', 'one'), (it) => it.press('#channel-cooldown-30'), { cooldown: 30 }]
+};
+const savesAndLeaves = async (it, first, second) => {
+  await it.fromList();
+  await it.into('channels', 'channel-name', 'channel-open-music');
+  await first(it);
+  await it.press('#channel-save');
+  await it.out(1);
+  await second(it);
+  await it.press('#channel-save');
+  await it.leaves();
+};
+for (const [part, [first, second, wants]] of Object.entries(TWO_PARTS))
+  for (const [happens, takes] of Object.entries(TAKES_ITS_NAME))
+    for (const [end, look] of Object.entries(LOOKS))
+      CASES[`channel ${part}: waits, the group is left, ${happens}, the look is ${end}: no other channel is written`] = async (it) => {
+        const { channels } = it.at.room;
+        it.at.newsFirst = true;
+        await savesAndLeaves(it, first, second);
+        takes(channels);
+        const before = structuredClone(channels);
+        it.at.look = look;
+        await it.answer();
+        await it.out(1);
+        await it.answer();
+        same(channels, before.map((one) => (one.uid === 'u2' ? { ...one, ...wants } : one)), 'the channels');
+        await heard(it, before.some(({ uid }) => uid === 'u2') ? null : new RegExp(`^garden · channel ${part} not saved no such channel$`));
+      };
+CASES['channel name: saved twice, the group is left and the look still has the old name: the second press is stored'] = async (it) => {
+  const old = structuredClone(it.at.room);
+  await savesAndLeaves(it, (at) => at.write('channel-name', 'one'), (at) => at.write('channel-name', 'two'));
+  it.at.look = () => [200, old];
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+  same([it.at.sent, it.at.room.channels[1].name], [['one', 'two'], 'two'], 'what was sent and what is stored');
+  await heard(it, null);
+};
 const WAITS = {
   'its own refusal': [(it) => it.moss('/api/groups/moss/about'), 'about not saved', 'too long'],
   'its action error': [(it) => it.moss('/api/groups/moss/channels'), 'not added', 'name taken'],
