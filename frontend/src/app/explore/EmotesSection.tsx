@@ -4,7 +4,7 @@ import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef,
 import { api, inTime, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
-import { EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
+import { EMOTE_COLUMNS, EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { FADE_MS, HOLD_MS, uploadError, useUpload } from '@/infra/upload';
@@ -17,8 +17,8 @@ import { type Run, useLateError } from '@/shared-components/late-error';
 import { SHEET_CLOSE, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 import { PlainPicture } from '@/shared-components/PlainPicture';
-import { Tooltip } from '@/shared-components/Tooltip';
-import { UploadProgress } from '@/shared-components/UploadProgress';
+import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
+import { SAID_MS, UploadProgress } from '@/shared-components/UploadProgress';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
@@ -54,6 +54,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [error, setError] = useState('');
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
+  const failed = up.state?.phase === 'fail' ? up.state : null;
+  const failedId = failed?.id ?? null;
+  const [quiet, setQuiet] = useState<number | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [deleting, setDeleting] = useState<GroupEmote | null>(null);
@@ -89,6 +92,12 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       gone = true;
     };
   }, [server]);
+
+  useEffect(() => {
+    if (failedId === null) return;
+    const said = setTimeout(() => setQuiet(failedId), SAID_MS);
+    return () => clearTimeout(said);
+  }, [failedId]);
 
   useEffect(() => {
     const grid = gridRef.current;
@@ -155,7 +164,12 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const slots = emoteSlots(emotes ?? [], max, canAdd, rows);
   const viewed = emotes?.find((e) => e.id === viewing) ?? null;
   const hasAdd = slots.some((slot) => slot.kind === 'add');
+  const add = emotes?.length ?? 0;
+  const addRow = Math.floor(add / EMOTE_COLUMNS) + 1;
+  const addColumn = add % EMOTE_COLUMNS;
   const noticed = !hasAdd || viewed !== null;
+  const failedWords = quiet === failedId ? failed?.error : '';
+  const why = uploading && !failed ? '' : error || failedWords;
 
   return (
     <section id="manage-emotes" className="flex flex-col gap-3">
@@ -174,7 +188,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       <p id="emote-error" aria-live={noticed ? undefined : 'polite'} className="sr-only">
         {error}
       </p>
-      <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="grid w-full grid-cols-5 gap-2.5">
+      <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="relative grid w-full grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
@@ -265,6 +279,21 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             </li>
           );
         })}
+        {hasAdd && why && (
+          <li
+            aria-hidden
+            className={cn(
+              'pointer-events-none absolute inset-x-0 hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex',
+              addRow < rows ? 'top-0' : 'top-full mt-px',
+              addColumn < 2 ? 'justify-start' : addColumn > 2 ? 'justify-end' : 'justify-center'
+            )}
+            style={{ gridColumn: '1 / -1', gridRow: Math.min(addRow + 1, rows) }}
+          >
+            <span id="emote-add-why" className={cn(TIP_CARD, 'text-decrease [overflow-wrap:anywhere]', addRow >= rows && 'py-0')}>
+              {why}
+            </span>
+          </li>
+        )}
       </ul>
       {viewed && (
         <EmoteView

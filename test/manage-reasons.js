@@ -38,7 +38,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
     '/api/following': [],
     '/api/dms': []
   };
-  return { answers, sent: [] };
+  return { answers, sent: [], trouble: 'server trouble' };
 }
 
 async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, ...room }) {
@@ -56,7 +56,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     const method = route.request().method();
     const { pathname } = new URL(route.request().url());
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
-    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : [500, { error: 'server trouble' }];
+    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : [500, { error: at.trouble }];
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -160,6 +160,43 @@ for (const [name, [typed, reason]] of Object.entries(NAMES)) {
     same(await it.page.evaluate(() => document.getElementById(document.getElementById('channel-name').getAttribute('aria-describedby')).textContent), reason, 'what a screen reader hears');
   });
 }
+const FAIL = ['#manage-tab-emotes', '[data-emote=wave_0]', '#emote-view-delete', '#emote-delete-confirm button:has-text("delete")'];
+const PLACED = { 'in the third column': 2, 'in the last column': 4, 'in the last place of all': 49 };
+for (const [where, emotes] of Object.entries(PLACED)) {
+  for (const [size, how] of TOUCHED)
+    add(`an emote that failed, the plus ${where}: ${size}, the words stand while the mark is there`, { ...how, emotes }, async (it) => {
+      for (const step of FAIL) await it.press(step);
+      await it.page.locator('#emote-add').scrollIntoViewIfNeeded();
+      await it.page.locator('#emote-add-why').scrollIntoViewIfNeeded();
+      await stands(it, '#emote-add-why', 'server trouble');
+      same(await it.page.locator('#emote-add').getAttribute('aria-label'), 'add emote: server trouble', 'what a screen reader hears');
+    });
+  add(`an emote that failed, the plus ${where}: a computer has the tooltip alone`, { touch: false, emotes }, async (it) => {
+    for (const step of FAIL) await it.press(step);
+    await it.page.locator('#emote-add[aria-label*="server trouble"]').waitFor();
+    await hidden(it, '#emote-add-why');
+    await it.page.locator('#emote-add').hover();
+    await it.until(it.words, ['server trouble'], 'the tooltip');
+  });
+}
+
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+add('an upload that failed: a phone, the words follow those of the cross and stay, and a later failure is told too', {}, async (it) => {
+  await it.press('#manage-tab-emotes');
+  await it.page.locator('#emote-file').setInputFiles({ name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE });
+  await it.page.locator('#crop-use:not([disabled])').waitFor();
+  await it.press('#crop-use');
+  await it.page.locator('#manage-emotes [data-upload-phase=fail]').waitFor();
+  const cross = await it.page.locator('#manage-emotes [data-upload-phase=fail] [role=img]').getAttribute('aria-label');
+  await hidden(it, '#emote-add-why');
+  await it.page.locator('#emote-add-why').waitFor({ timeout: 5000 });
+  await it.until(it.words, [], 'the words of the cross');
+  same(await it.page.locator('#emote-add-why').innerText(), cross, 'the words under the cross');
+  it.at.trouble = 'try again later';
+  for (const step of FAIL.slice(1)) await it.press(step);
+  await stands(it, '#emote-add-why', 'try again later');
+});
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
