@@ -132,6 +132,11 @@ page() { curl -sk --max-time 20 --resolve "nodentity.xyz:$CADDY_PORT:127.0.0.1" 
 r="$(page /)"
 is_eq "a page with its head is shared for 60 s" "$(field "$r" cache-control)" "public, max-age=0, s-maxage=60, must-revalidate"
 is_eq "and carries the og tags" "$(grep -c 'og:title' "$D/page.b")" 1
+was="$(field "$(page /board/linux/why-debian-is)" cache-control)"
+r="$(page /board/linux/why-debian-is/44)"
+is_eq "a comment's own address answers like its thread" "$(field "$r" cache-control)" "$was"
+is_eq "and carries the og tags" "$(grep -c 'og:title' "$D/page.b")" 1
+is_eq "its head is kept by nginx" "$(field "$(direct /api/og/head/board/linux/why-debian-is/44)" x-edge-cache)" HIT
 r="$(page /login)"
 is_eq "a page whose head failed is not stored" "$(field "$r" cache-control)" "no-store"
 is_eq "and has the plain title" "$(grep -c '<title>nodentity</title>' "$D/page.b")" 1

@@ -24,6 +24,7 @@ use crate::{valid_name, AppState};
 
 mod about;
 mod bury;
+mod post;
 mod thread;
 
 const GEIST_BOLD: &[u8] = include_bytes!("share/Geist-Bold.ttf");
@@ -638,6 +639,7 @@ pub(crate) enum Route {
     About(String),
     Board(String),
     Thread(String, String),
+    Post(String, String, i64),
     Site,
 }
 
@@ -647,34 +649,14 @@ fn board_slug(raw: &str) -> Option<String> {
 }
 
 pub(crate) fn route_of(path: &str) -> Route {
-    let path = path.trim_matches('/');
-    let mut parts = path.split('/');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some("groups"), Some(slug), None) => {
-            let slug = slug.to_lowercase();
-            if valid_name(&slug) {
-                Route::Group(slug)
-            } else {
-                Route::Site
-            }
-        }
-        (Some("board"), Some(board), Some(slug)) if parts.next().is_none() => {
-            let (board, slug) = (board.to_lowercase(), slug.to_lowercase());
-            if thread::valid_board(&board) && thread::valid_slug(&slug) {
-                Route::Thread(board, slug)
-            } else {
-                Route::Site
-            }
-        }
-        (Some("about-me" | "profile"), Some(name), None) => {
-            let name = name.to_lowercase();
-            if valid_name(&name) {
-                Route::About(name)
-            } else {
-                Route::Site
-            }
-        }
-        (Some("board"), Some(slug), None) => board_slug(slug).map_or(Route::Site, Route::Board),
+    let path = path.trim_matches('/').to_lowercase();
+    let in_thread = |board: &str, slug: &str| thread::valid_board(board) && thread::valid_slug(slug);
+    match path.split('/').collect::<Vec<_>>().as_slice() {
+        ["groups", slug] if valid_name(slug) => Route::Group((*slug).to_owned()),
+        ["about-me" | "profile", name] if valid_name(name) => Route::About((*name).to_owned()),
+        ["board", slug] => board_slug(slug).map_or(Route::Site, Route::Board),
+        ["board", board, slug] if in_thread(board, slug) => Route::Thread((*board).to_owned(), (*slug).to_owned()),
+        ["board", board, slug, no] if in_thread(board, slug) => post::valid_no(no).map_or(Route::Site, |no| Route::Post((*board).to_owned(), (*slug).to_owned(), no)),
         _ => Route::Site,
     }
 }
@@ -779,6 +761,16 @@ async fn moved(s: &AppState, origin: &str, path: &str, query: Option<&str>) -> O
     Some(res)
 }
 
+async fn thread_tags(s: &AppState, origin: &str, board: &str, slug: &str) -> Response {
+    match thread::load(&s.db, board, slug).await {
+        Ok(card) => head_out(&thread::thread_head(origin, card.as_ref()), HEAD_CACHE),
+        Err(e) => {
+            log::warn!("postgres: share card for /{board}/{slug}: {e}");
+            head_out(&site_head(origin), NO_STORE)
+        }
+    }
+}
+
 async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&str>) -> Response {
     let origin = profile::origin(profile::public_url(), headers);
     if let Some(res) = moved(s, &origin, path, query).await {
@@ -801,10 +793,12 @@ async fn head_for(s: &AppState, headers: &HeaderMap, path: &str, query: Option<&
                 head_out(&site_head(&origin), NO_STORE)
             }
         },
-        Route::Thread(board, slug) => match thread::load(&s.db, &board, &slug).await {
-            Ok(card) => head_out(&thread::thread_head(&origin, card.as_ref()), HEAD_CACHE),
+        Route::Thread(board, slug) => thread_tags(s, &origin, &board, &slug).await,
+        Route::Post(board, slug, no) => match post::load(&s.db, &board, &slug, no).await {
+            Ok(Some(card)) => head_out(&post::post_head(&origin, &card), HEAD_CACHE),
+            Ok(None) => thread_tags(s, &origin, &board, &slug).await,
             Err(e) => {
-                log::warn!("postgres: share card for /{board}/{slug}: {e}");
+                log::warn!("postgres: share card for /{board}/{slug}/{no}: {e}");
                 head_out(&site_head(&origin), NO_STORE)
             }
         },
@@ -1735,6 +1729,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/og/about/{file}", get(about_image))
         .route("/api/og/board/{file}", get(board_image))
         .route("/api/og/threads/{board}/{file}", get(thread::thread_image))
+        .route("/api/og/threads/{board}/{slug}/{file}", get(post::post_image))
 }
 
 #[cfg(test)]

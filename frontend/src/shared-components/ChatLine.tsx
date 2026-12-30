@@ -163,7 +163,7 @@ function BarButton({ label, onClick, disabled, id, children }: { label: string; 
 
 export type LineMenuItem = MenuItem;
 
-const COPIED_MS = 1200;
+export const COPIED_MS = 1200;
 
 function MoreMenu({ items, note }: { items: LineMenuItem[]; note: string | null }) {
   return (

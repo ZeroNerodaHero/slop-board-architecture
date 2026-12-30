@@ -7,6 +7,7 @@ import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
+import { SharePost } from '@/app/board/share-post'
 import { closeThreadSearch, THREAD_SEARCH_OPENER, ThreadSearchBox, useThreadSearch } from '@/app/board/thread-search'
 import type { Author, Board, Post } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
@@ -158,6 +159,7 @@ export const PhonePost = memo(function PhonePost({
       >
         <LineActions
           onReply={() => onReply(post)}
+          extra={<SharePost post={post} phone />}
           text={post.text}
           menu={
             mine
