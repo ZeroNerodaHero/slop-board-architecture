@@ -793,7 +793,7 @@ export class ChatRoom {
     this.hearLine(channel, id, (line) => ({ ...line, embed }));
   }
 
-  private nameNowOf(channel: string): () => string {
+  nameNowOf(channel: string): () => string {
     const uid = this.uids.get(channel);
     return () => (uid && [...this.uids].find(([, one]) => one === uid)?.[0]) || channel;
   }
@@ -2823,7 +2823,7 @@ export class ChatRoom {
     return { lines: await chatGet(`/chat/${chatPath(`${this.server}/${channel}`)}/around/${encodeURIComponent(id)}`), next: null };
   }
 
-  private async lineNow(channel: string, id: string, seal: SealHooks | null): Promise<ChatLine | null> {
+  async lineNow(channel: string, id: string, seal: SealHooks | null): Promise<ChatLine | null> {
     if (!this.deleting.has(id) && store.get(this.deletedAtom).has(lineKey(channel, id))) return null;
     try {
       const { lines } = await looked(() => this.pageAround(channel, id, seal));

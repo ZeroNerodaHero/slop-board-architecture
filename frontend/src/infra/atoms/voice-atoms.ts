@@ -4,7 +4,8 @@ import rnnoiseWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise.wasm?url';
 import rnnoiseSimdWasmUrl from '@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm?url';
 import rnnoiseWorkletUrl from '@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js?url';
 
-import { api, type GroupRoom, statusOf } from '@/infra/api';
+import { api, type GroupRoom, inTime, statusOf } from '@/infra/api';
+import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, myIdAtom } from '@/infra/atoms/auth-atoms';
 import { trackSocket } from '@/infra/debug/sockets';
 import { socketUrl } from '@/infra/frames';
@@ -19,6 +20,7 @@ import {
   dropPlan,
   keepsScreen,
   isolationFailed,
+  JOIN_UNANSWERED,
   linesToWake,
   micLostAfter,
   micLostAfterWake,
@@ -271,10 +273,11 @@ async function tryJoin(server: string, channel: string): Promise<void> {
   let grant;
   for (;;) {
     try {
-      grant = await api.joinVoice(server, channel, TAB, rejoinSince !== null);
+      grant = await inTime(() => api.joinVoice(server, channel, TAB, rejoinSince !== null));
       break;
     } catch (err) {
       if (mine !== attempt) return;
+      if (err instanceof NoAnswer) return fail(mine, JOIN_UNANSWERED);
       const said = err instanceof Error ? err.message : String(err);
       if (statusOf(err) === 409 && said.includes('already in voice') && Date.now() - putDownAt < MOVE_MS) {
         await new Promise((done) => setTimeout(done, MOVE_ASK_MS));

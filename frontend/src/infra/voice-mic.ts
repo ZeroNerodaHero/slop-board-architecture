@@ -25,6 +25,7 @@ export const REJOIN_FOR_MS = 120_000;
 export const PARK_FOR_MS = 600_000;
 export const REJOIN_GAP_MS = 30_000;
 export const REJOIN_UNLINKED = 'voice dropped before the audio connected';
+export const JOIN_UNANSWERED = 'voice is unreachable: the join got no answer';
 export const SLEPT = 'voice dropped: the device slept';
 export const VIDEO_UNANSWERED = 'voice dropped: no answer to a video offer';
 export const VIDEO_FAILED = 'video failed: the offer was not taken';
@@ -57,7 +58,7 @@ export function rejoinsAfterPark(parkedMs: number): boolean {
 }
 
 export function retryStep(ask: RetryAsk): RetryStep {
-  if (!retryable(ask.error, ask.status)) return { kind: 'fail' };
+  if (!retryable(ask.error, ask.status) || (ask.error === JOIN_UNANSWERED && !ask.rejoin)) return { kind: 'fail' };
   if (ask.rejoin && !ask.online) return { kind: 'park' };
   const fast = retryDelay(ask.retry);
   if (fast !== null) return { kind: 'wait', ms: fast };

@@ -29,12 +29,13 @@ const CARD = { url: 'https://example.org/roses', site: 'example', title: 'roses 
 
 function site(ownAt) {
   const at = { loses: null, looksFail: false, asked: [], looks: 0 };
+  const held = new Promise((done) => (at.frees = done));
   const said = (n, more) => ({ id: `${START + n * 60000}-0`, from: n % 2 ? 'pal1' : 'pal2', text: `words number ${n}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: START + n * 60000, images: [], channel: 'general', reactions: [], ...more });
   const lines = { general: Array.from({ length: SAID }, (_, i) => said(i + 1)), music: [1, 2, 3].map((n) => said(n, { text: `song number ${n}`, channel: 'music' })) };
   lines.general[ownAt - 1] = said(ownAt, { from: 'ann', text: OWN });
   lines.general[SAID - 3] = said(SAID - 2, { from: 'ann', text: `look ${CARD.url}`, embed: CARD });
   const channel = (name, uid, home = false) => ({ name, uid, home, can_delete: !home, can_edit: true, about: '', cooldown: 0, hidden: false });
-  const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 3, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], favorite: false, public: true, owner: true, channels: [channel('general', 'u1', true), channel('music', 'u2')] };
+  const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 3, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], favorite: false, public: true, owner: true, channels: [channel('general', 'u1', true), channel('music', 'u2'), { ...channel('talk', 'u3'), kind: 'voice' }] };
   const person = (name, owner = false) => ({ name, owner, avatar: null, joined: START, roles: [], timeout: null });
   const room = { ...group, owner_role: 'owner', perms: PERMS, roles: [], holders: {}, roster: [person('ann', true), person('pal1'), person('pal2')], member_order: 'name', pins: {}, voice: {}, adult: false, adult_locked: false, tab_title: null };
   const own = lines.general[ownAt - 1].id;
@@ -48,7 +49,8 @@ function site(ownAt) {
     [/^PUT channels\/music\/mute$/, () => (room.muted = ['music'])],
     [/^DELETE channels\/music\/mute$/, () => (room.muted = [])],
     [/^POST favorite$/, () => (room.favorite = true)],
-    [/^DELETE favorite$/, () => (room.favorite = false)]
+    [/^DELETE favorite$/, () => (room.favorite = false)],
+    [/^POST voice\/talk\/join$/, () => undefined]
   ];
   const listed = () => ({ ...group, muted: room.muted, favorite: room.favorite });
   const answers = {
@@ -75,6 +77,7 @@ function site(ownAt) {
       at.asked.push(asks);
       if (at.loses === 'refused') return [403, { error: 'not allowed' }];
       if (at.loses !== 'request') does[1](does[0].exec(asks)[1]);
+      if (at.loses === 'held') return held.then(() => [200, { url: '/voice', grant: 'a'.repeat(64), ttl: 30 }]);
       return at.loses ? new Promise(() => undefined) : [200, {}];
     }
     const around = /^\/chat\/garden\/general\/around\/([\d-]+)$/.exec(path)?.[1];
@@ -95,6 +98,8 @@ async function open(browser, phone, ownAt) {
   await context.addInitScript(
     ([limit, given]) => {
       delete window.SharedWorker;
+      window.mics = 0;
+      if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = () => ((window.mics += 1), Promise.reject(new DOMException('no', 'NotAllowedError')));
       const timeout = AbortSignal.timeout.bind(AbortSignal);
       AbortSignal.timeout = (ms) => timeout(ms === limit ? given : ms);
     },
@@ -223,6 +228,14 @@ const PRESSES = {
 };
 
 const LONG = GIVEN_UP_MS + 6000;
+const joining = (it) => it.page.evaluate(() => document.getElementById('group-voice-pending')?.dataset.pending ?? null);
+const joins = async (it) => {
+  await it.drawer(true);
+  await it.press('#group-voice-talk');
+  await it.press('#voice-room-join');
+  await it.drawer(true);
+  await within(() => joining(it), 'joining', 'the seat', 3000);
+};
 const settled = async (it, asked, looks) => {
   await wait(1200);
   same([it.at.asked.length, it.at.looks], [asked, looks], 'the requests and the looks');
@@ -286,18 +299,51 @@ CASES.push(
         const row = (id) => document.querySelector(`#chat-lines [data-id="${id}"]`);
         const last = [...document.querySelectorAll('#chat-lines [data-id]')].at(-1);
         const tops = [];
+        const kick = document.createElement('div');
+        kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
+        let deep = kick;
+        for (let i = 0; i < 120; i += 1) deep = deep.appendChild(document.createElement('div'));
+        deep.style.cssText = 'width:1px;height:1px';
+        document.body.appendChild(kick);
+        let frame = 0;
+        const first = new ResizeObserver(() => (deep.style.width = kick.style.width));
+        const painted = new ResizeObserver(() => (tops[frame] = last.getBoundingClientRect().top));
+        first.observe(kick);
+        painted.observe(deep);
         const end = performance.now() + most;
         for (let back = 0; back < 30 && performance.now() < end; back += row(own) ? 1 : 0) {
-          await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-          tops.push(last.getBoundingClientRect().top);
+          await new Promise(requestAnimationFrame);
+          frame += 1;
+          kick.style.width = frame % 2 ? '2px' : '1px';
         }
+        await new Promise(requestAnimationFrame);
+        first.disconnect();
+        painted.disconnect();
+        kick.remove();
         const ids = [...document.querySelectorAll('#chat-lines [data-id]')].map((one) => one.dataset.id);
-        return { tops, order: ids.indexOf(own) - ids.indexOf(before) };
+        return { tops: tops.filter((top) => top !== undefined), order: ids.indexOf(own) - ids.indexOf(before) };
       },
       [at.own, before, LONG]
     );
+    same(tops.length > 30, true, 'enough frames were read');
     const off = Math.max(...tops.map((top) => Math.abs(top - tops[0])));
     same([off <= MOST_OFF_PX, order], [true, 1], `the last line was at most ${off.toFixed(2)}px off, and the message is under the line before it`);
+  }],
+  ['voice: no answer: ends, asked once, told once', async (it) => {
+    it.at.loses = 'request';
+    await joins(it);
+    await within(it.tells, "failed to join the voice server didn't answer. voice is unreachable: the join got no answer close retry", 'what is told', LONG);
+    await settled(it, 1, 0);
+    same(await it.page.evaluate(() => window.mics), 0, 'how often the mic was asked for');
+  }],
+  ['voice: left while joining, granted after that: stays out', async (it) => {
+    it.at.loses = 'held';
+    await joins(it);
+    await it.press('#group-voice-leave');
+    await within(() => joining(it), null, 'the seat');
+    it.at.frees();
+    await settled(it, 1, 0);
+    same([await joining(it), await it.tells(), await it.page.evaluate(() => window.mics)], [null, '', 0], 'the seat, told, the mic');
   }],
   ['star: pressed twice quickly: the last press wins', async (it) => {
     await PRESSES.star.go(it);

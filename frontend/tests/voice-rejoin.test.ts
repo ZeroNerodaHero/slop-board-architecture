@@ -5,6 +5,7 @@ import {
   type DropAsk,
   dropped,
   dropPlan,
+  JOIN_UNANSWERED,
   PARK_FOR_MS,
   rejoinHold,
   rejoinsAfterPark,
@@ -46,6 +47,14 @@ test('a first join keeps its four fast tries and then fails', () => {
   );
   assert.deepEqual(first({ retry: 5 }), { kind: 'fail' });
   assert.equal(retryDelay(5), null);
+});
+
+test('a first join that got no answer is not asked for again by itself, a dropped call is', () => {
+  for (const retry of [1, 2, 5]) assert.deepEqual(first({ error: JOIN_UNANSWERED, retry }), { kind: 'fail' });
+  assert.deepEqual(again({ error: JOIN_UNANSWERED }), { kind: 'wait', ms: RETRY_MS[0] });
+  assert.deepEqual(again({ error: JOIN_UNANSWERED, retry: 5, since: 1000 }), { kind: 'wait', ms: REJOIN_EVERY_MS });
+  assert.deepEqual(again({ error: JOIN_UNANSWERED, retry: 5, since: REJOIN_FOR_MS }), { kind: 'fail' });
+  assert.equal(voiceFailWords(JOIN_UNANSWERED), "the voice server didn't answer.");
 });
 
 test('a first join does not wait for the network', () => {

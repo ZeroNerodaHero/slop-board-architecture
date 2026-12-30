@@ -8,9 +8,11 @@ import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, sh
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
+import { press } from '@/infra/press';
+import { tellEnd } from '@/infra/refusal-told';
 import { groupApi, type SealedLine } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
-import { reactionsOf } from '@/shared-components/reaction-list';
+import { reacted, reactionsOf } from '@/shared-components/reaction-list';
 
 export type GroupKeysState = 'loading' | 'ready' | 'bad' | 'awaiting' | 'locked';
 export type GroupKeys = { group: string; state: GroupKeysState; stuck: boolean };
@@ -139,14 +141,26 @@ function hooksFor(group: string): SealHooks {
     open: (lines) => void openLines(group, lines, true),
     react: (channel, line, emoji, on, as) => {
       const same = sameAccount();
-      groupApi
-        .react(group, channel, line.id, emoji, on, as)
-        .then((r) => {
-          if (same()) chat.patchLine(channel, line.id, (l) => ({ ...l, reactions: reactionsOf(r.reactions) }));
-        })
-        .catch((err: unknown) => {
-          if (same()) chat.showNotice(messageOf(err));
-        });
+      const now = chat.nameNowOf(channel);
+      const { seal } = chat;
+      const doing = on ? 'added' : 'removed';
+      press<{ reactions?: unknown }>({
+        at: [group, 'reaction', channel, line.id, emoji],
+        wants: on,
+        doing,
+        send: () => groupApi.react(group, channel, line.id, emoji, on, as),
+        look: async () => {
+          const held = await chat.lineNow(now(), line.id, seal);
+          return !held || !!held.reactions?.some((r) => r.emoji === emoji && reacted(r, as)) === on ? (held ?? {}) : null;
+        }
+      }).then(
+        (r) => {
+          if (same()) chat.patchLine(now(), line.id, (l) => ({ ...l, reactions: reactionsOf(r.reactions) }));
+        },
+        (err: unknown) => {
+          if (same()) tellEnd(group, doing, 'reaction', err, (why) => chat.showNotice(why));
+        }
+      );
     },
     renew: (channel) => {
       loaded.delete(channel);
