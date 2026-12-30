@@ -69,7 +69,9 @@ const ICONS = [WORD, 'elm'].flatMap((label, i) => laid({ ...buttonsOf(label), ..
 const TAPPED = [...BUTTONS, ...ROWS.map((b) => ({ ...b, row: 6 }))];
 const QUOTE = { kind: 'quote', md: WORD, sub: WORD };
 const QUOTES = [...laid({ quote: QUOTE }, [1, 2, 3]), block('bare', { ...QUOTE, fill: 'none', w: 1, col: 9 })];
-const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]);
+const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
+  laid({ thin: { kind: 'heading', title: WORD, sub: SONG }, thinright: { kind: 'heading', title: SONG, sub: WORD, align: 'right' }, thinart: { kind: 'heading', title: WORD, sub: SONG, fill: 'accent' }, thinpaint: { kind: 'heading', title: SONG, sub: WORD, fill: 'accent', accent: '#ff8800', align: 'center' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 }))
+);
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
 const HEADERS = [block('header', { kind: 'panel', title: 'OTTER SONGS', md: 'moss\n\nfern', fill: 'accent', w: 3, h: 2 })];
@@ -95,11 +97,26 @@ const silence = () => {
   for (const [value, at] of [[1, 20], [1, 22], [1, 32], [8, 34]]) file.writeUInt16LE(value, at);
   return file;
 };
+const BANNER = { kind: 'heading', title: SONG, sub: WORD, fill: 'accent' };
+const FACES = [
+  { kind: 'heading', title: SONG, sub: SHORT, href: LINK },
+  { ...BANNER, accent: '#ff8800', align: 'right', href: LINK },
+  { ...BANNER, align: 'right' },
+  { ...BANNER, title: SHORT },
+  { ...BANNER, title: SHORT, align: 'center' },
+  { ...BANNER, fill: 'image', bg: 7, align: 'center' },
+  { kind: 'heading', title: SONG, align: 'right' },
+  { kind: 'heading', title: 'fern', fill: 'none', align: 'center' }
+].flatMap((more, i) => laid({ [`face${i}x`]: more }, [1, 2, 3, 6]).map((b) => ({ ...b, row: 1 + i * 5, phone: i % 2 ? 'half' : 'full' })));
+const FACE_WORDS = [SONG, SHORT, WORD];
+const wordsOf = ({ title, sub }) => [title, sub].filter((words) => FACE_WORDS.includes(words)).length;
+const WORDED = FACES.reduce((sum, b) => sum + wordsOf(b), 0);
+const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="green"/></svg>';
 const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'https://github.com/example', label: '' }] };
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
 
-async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[view].theme || 'dark' }) {
+async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null }) {
   const { width, height, touch, size } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme });
   await context.addInitScript(([text, name, corners]) => {
@@ -113,13 +130,14 @@ async function open(browser, view, { blocks, edit = false, shape, theme = VIEWS[
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const whole = { cols: 16, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined: null, avatar: null, socials: LINKS };
+  const whole = { cols: 16, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined: null, avatar, socials: LINKS };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    if (p === '/api/users/ann/avatar') return route.fulfill({ contentType: 'image/svg+xml', body: PICTURE });
     if (p === '/api/me') return json(edit ? { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true } : { id: null, name: null });
-    if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
+    if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar, presence: 'online', followers: 3 });
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') return json({ ...whole, ...req.postDataJSON(), changed: true });
     if (p === '/api/users/ann/about-blocks' || p === '/api/users/ann/about-blocks/draft') return json(whole);
     if (p === '/api/users/ann/about-blocks/presets') return json({ slots: [null, null, null] });
@@ -165,8 +183,8 @@ const linesOf = (page, where, wanted) =>
           const r = range.getBoundingClientRect();
           if (!r.width) continue;
           const line = lines.at(-1);
-          if (line && Math.abs(r.top - line.top) < r.height / 3) Object.assign(line, { text: line.text + letter, left: Math.min(line.left, r.left), right: Math.max(line.right, r.right) });
-          else lines.push({ text: letter, left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+          if (line && Math.abs(r.top - line.top) < r.height / 3) Object.assign(line, { text: line.text + letter, left: Math.min(line.left, r.left), right: Math.max(line.right, r.right), ink: letter.trim() ? Math.max(line.ink, r.right) : line.ink });
+          else lines.push({ text: letter, left: r.left, right: r.right, ink: letter.trim() ? r.right : r.left, top: r.top, bottom: r.bottom });
         }
         const el = node.parentElement;
         const css = getComputedStyle(el);
@@ -239,7 +257,7 @@ const tilesInside = (found, count, what) => {
 };
 const inside = (found, count, what) => {
   same(found.length, count, `${what}: titles found`);
-  const out = found.flatMap(({ text, box, lines }) => lines.filter((line) => line.right > box.right + 0.5 || line.left < box.left - 0.5).map((line) => `${text.slice(0, 12)} in ${Math.round(box.right - box.left)} px: "${line.text}" is ${(line.right - box.right).toFixed(1)} px over`));
+  const out = found.flatMap(({ text, box, lines }) => lines.filter((line) => line.ink > box.right + 0.5 || line.left < box.left - 0.5).map((line) => `${text.slice(0, 12)} in ${Math.round(box.right - box.left)} px: "${line.text}" is ${(line.ink - box.right).toFixed(1)} px over`));
   same(out, [], `${what}: lines over the border`);
 };
 const broken = (found) => found.filter(({ lines }) => lines.length > 1).length;
@@ -307,6 +325,29 @@ const gapsIn = (page, where) =>
       const gap = (((left - bar.left) / (bar.width / quote.offsetWidth) - 2) * 16) / parseFloat(getComputedStyle(document.documentElement).fontSize);
       return [...(gap < 7 ? [`${gap.toFixed(1)} px in ${Math.round(box.width)} px`] : []), ...(bar.left < box.left - 0.5 ? [`bar over the border in ${Math.round(box.width)} px`] : [])];
     }), where);
+const facesOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].map((cell) => {
+      const face = cell.querySelector('canvas, img');
+      const row = [face.parentElement, face.parentElement.parentElement].find((el) => parseFloat(getComputedStyle(el).minHeight) > 0);
+      const [box, line, at] = [cell, row, face].map((el) => el.getBoundingClientRect());
+      const scale = line.width / row.offsetWidth;
+      const side = parseFloat(getComputedStyle(row).paddingLeft) * scale;
+      const most = 3.5 * parseFloat(getComputedStyle(document.documentElement).fontSize) * scale;
+      return { cell: box.width, left: at.left - line.left - side, right: line.right - side - at.right, top: at.top - box.top, bottom: box.bottom - at.bottom, wide: at.width, high: at.height, want: Math.min(most, line.width - 2 * side), out: Math.max(box.left - line.left, line.right - box.right) };
+    }), where);
+const facesFit = (found, count, what) => {
+  same(found.length, count, `${what}: headings`);
+  const wrong = found.flatMap(({ cell, left, right, top, bottom, wide, high, want, out }, i) => {
+    const at = `${i + 1}. of ${Math.round(cell)} px`;
+    return [
+      ...(Math.min(left, right, top, bottom, -out) < -0.5 ? [`${at}: passes the room by ${(-Math.min(left, right, top, bottom, -out)).toFixed(1)} px`] : []),
+      ...(Math.abs(wide - high) > 0.5 ? [`${at}: ${wide.toFixed(1)} by ${high.toFixed(1)} px`] : []),
+      ...(Math.abs(wide - want) > 0.5 ? [`${at}: ${wide.toFixed(1)} px wide, not ${want.toFixed(1)}`] : [])
+    ];
+  });
+  same(wrong, [], `${what}: pictures`);
+};
 const openWindow = async (page, id) => {
   await page.locator(`[data-block="${id}"] > [role=button]`).focus();
   await page.keyboard.press('Enter');
@@ -836,6 +877,53 @@ const CASES = {
       same(await page.locator(GRID).evaluateAll((all) => all.map((el) => el.style.gridRow.split('span ')[1])), ['3'], 'rows');
     }
   },
+  ...Object.fromEntries([['a drawn face', null], ['a picture', 1]].flatMap(([face, avatar]) => [
+    [`page: ${face} in a heading is whole and round`, {
+      views: ALL,
+      how: { blocks: FACES, avatar },
+      async run({ page }) {
+        facesFit(await facesOf(page, PAGE), FACES.length, 'page');
+        inside(await linesOf(page, PAGE, FACE_WORDS), WORDED, 'page');
+        const hidden = await page.evaluate((spots) =>
+          [...document.querySelectorAll(spots)].flatMap((cell, i) => {
+            const face = cell.querySelector('canvas, img');
+            face.scrollIntoView({ block: 'center', behavior: 'instant' });
+            const r = face.getBoundingClientRect();
+            const link = cell.querySelector('a');
+            const spots = [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]].map(([x, y]) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y));
+            const linked = ([x, y]) => {
+              window.scrollBy({ top: link.getBoundingClientRect().top + link.offsetHeight * y - window.innerHeight / 2, behavior: 'instant' });
+              const box = link.getBoundingClientRect();
+              return document.elementFromPoint(box.left + box.width * x, box.top + box.height * y)?.closest('a') === link;
+            };
+            const ends = link ? [[0.02, 0.1], [0.98, 0.1], [0.5, 0.5], [0.02, 0.9], [0.98, 0.9]].map(linked) : [];
+            return [...(spots.some((el) => el !== face) ? [`${i + 1}. is covered`] : []), ...(ends.includes(false) ? [`${i + 1}. is not all link`] : [])];
+          }), PAGE);
+        same(hidden, [], 'pictures and links');
+      }
+    }],
+    [`grid: ${face} in a heading is whole and round`, {
+      views: ALL,
+      how: { blocks: FACES, edit: true, avatar },
+      async run({ page }) {
+        facesFit(await facesOf(page, GRID), FACES.length, 'grid');
+        inside(await linesOf(page, GRID, FACE_WORDS), WORDED, 'grid');
+      }
+    }],
+    [`window: ${face} in a heading is whole and round`, {
+      views: ['phone', 'turned phone', 'tablet', 'tablet at 125', 'computer at 80'],
+      how: { blocks: FACES, edit: true, avatar },
+      async run({ page }) {
+        for (const b of FACES.filter(({ id, w }) => w < 6 && /^face[1356]/.test(id) === Boolean(avatar))) {
+          const { id, w } = b;
+          await openWindow(page, id);
+          facesFit(await facesOf(page, FACE), 1, `window of ${id} of ${w}`);
+          inside(await linesOf(page, FACE, FACE_WORDS), wordsOf(b), `window of ${id} of ${w}`);
+          await closeWindow(page);
+        }
+      }
+    }]
+  ])),
   'page: every line of a broken button is the link': {
     views: ['turned phone', 'tablet', 'computer'],
     how: { blocks: TAPPED },
