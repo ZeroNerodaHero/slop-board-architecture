@@ -1,4 +1,5 @@
 const { expect, runAll, tooSlow, until, wait, wordsOf } = require('./about-mock');
+const { pressSave } = require('./save-key');
 
 const REST = ' and we go to the sea at ten';
 const LINE = 'we all go to the sea  ok';
@@ -15,10 +16,7 @@ const shut = async (at) => {
 };
 const focus = ({ tab }) => tab.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
 const inNotice = ({ tab }, id) => tab.evaluate((one) => document.getElementById(one)?.contains(document.activeElement) === true, id);
-const saveByKeys = async ({ tab }) => {
-  const mac = await tab.evaluate(() => /mac|iphone/i.test(navigator.userAgentData?.platform || `${navigator.platform} ${navigator.userAgent}`));
-  await tab.keyboard.press(mac ? 'Meta+s' : 'Control+s');
-};
+const saveByKeys = ({ tab }) => pressSave(tab);
 const go = ({ tab }, path) =>
   tab.evaluate((to) => {
     history.pushState(null, '', to);

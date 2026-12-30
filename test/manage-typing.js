@@ -1,4 +1,5 @@
 const playwright = require('./browser');
+const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -1673,7 +1674,7 @@ for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel
         await it.into(tab, row ? 'channel-name' : 'group-tab-title', row);
         await it.press(PICKS[what]);
       }
-      if (how === 'the keys') await it.keys('ControlOrMeta+s');
+      if (how === 'the keys') await pressSave(it.page);
       else if (how === 'enter' && id) await it.keys('Enter');
       else await it.press(save);
       await it.out(1);

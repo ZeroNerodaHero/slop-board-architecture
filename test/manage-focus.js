@@ -1,4 +1,5 @@
 const playwright = require('./browser');
+const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -313,8 +314,7 @@ const CASES = {
       await it.openChannel('music');
       await it.write('#channel-name', '-two');
       await it.page.keyboard.press('ArrowLeft');
-      const mac = await it.page.evaluate(() => /mac|iphone/i.test(navigator.userAgentData?.platform || `${navigator.platform} ${navigator.userAgent}`));
-      await it.page.keyboard.press(mac ? 'Meta+s' : 'Control+s');
+      await pressSave(it.page);
       await it.seen('[data-channel="music-two"][data-open]');
       await it.rests('channel-name', 'after the save');
       await it.page.keyboard.type('x');
