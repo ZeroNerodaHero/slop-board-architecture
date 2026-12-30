@@ -775,37 +775,54 @@ const FLUSH_WORDS =
 
 const DAY_NUMBERS = '[&_ol[data-mark]>li::marker]:text-[length:var(--mark)]';
 
-function shrinkMarks(panel: HTMLElement) {
-  const lists = [...panel.querySelectorAll<HTMLOListElement>('.about-md ol')];
-  for (const list of lists) list.removeAttribute('data-mark');
-  const measured = lists.flatMap((list) => {
-    const line = list.lastElementChild;
-    if (!line || list.closest('[data-flush]')) return [];
+const LEAST_MARK = 0.75;
+
+function fittingMarks(panel: HTMLElement, rows: { list: HTMLOListElement; line: Element; size: number; room: number }[]) {
+  const probes = rows.map(({ list, line, size }) => {
     const probe = document.createElement('span');
-    probe.textContent = `${list.start + list.children.length - 1}. `;
+    probe.textContent = `${list.start + list.children.length - 1}.${list.closest('[data-flush]') ? '' : ' '}`;
     probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-variant-numeric:tabular-nums';
     const { fontFamily, fontWeight, fontStyle, letterSpacing } = getComputedStyle(line);
-    Object.assign(probe.style, { fontFamily, fontWeight, fontStyle, letterSpacing, fontSize: getComputedStyle(line, '::marker').fontSize });
-    return [{ list, line, probe }];
+    Object.assign(probe.style, { fontFamily, fontWeight, fontStyle, letterSpacing, fontSize: `${size}px` });
+    return probe;
   });
-  for (const { probe } of measured) panel.append(probe);
-  const left = panel.getBoundingClientRect().left;
-  const rooms = measured.map(({ line }) => line.getBoundingClientRect().left - left);
-  const small = new Set<HTMLElement>();
+  panel.append(...probes);
   for (let round = 0; round < 4; round++) {
-    const wide = measured.map(({ probe }) => probe.getBoundingClientRect().width);
-    measured.forEach(({ probe }, i) => {
-      if (wide[i]! <= rooms[i]! + 0.05) return;
-      probe.style.fontSize = `${(parseFloat(probe.style.fontSize) * rooms[i]!) / wide[i]!}px`;
-      small.add(probe);
+    const wide = probes.map((probe) => probe.getBoundingClientRect().width);
+    probes.forEach((probe, i) => {
+      if (wide[i]! > rows[i]!.room + 0.05) probe.style.fontSize = `${(parseFloat(probe.style.fontSize) * rows[i]!.room) / wide[i]!}px`;
     });
   }
-  for (const { list, probe } of measured) {
-    probe.remove();
-    if (!small.has(probe)) continue;
-    list.style.setProperty('--mark', probe.style.fontSize);
+  for (const probe of probes) probe.remove();
+  return probes.map((probe) => parseFloat(probe.style.fontSize));
+}
+
+function shrinkMarks(panel: HTMLElement) {
+  const rows = [...panel.querySelectorAll<HTMLOListElement>('.about-md ol')].flatMap((list) => (list.lastElementChild ? [{ list, line: list.lastElementChild }] : []));
+  if (rows.length === 0) return;
+  for (const { list } of rows) list.removeAttribute('data-mark');
+  const setMark = (list: HTMLElement, size: number) => {
+    list.style.setProperty('--mark', `${size}px`);
     list.toggleAttribute('data-mark', true);
-  }
+  };
+  const sized = rows.map((row) => ({ ...row, words: parseFloat(getComputedStyle(row.line).fontSize), size: parseFloat(getComputedStyle(row.line, '::marker').fontSize) }));
+  const left = panel.getBoundingClientRect().left;
+  const indented = sized.filter(({ list }) => !list.closest('[data-flush]')).map((row) => ({ ...row, room: row.line.getBoundingClientRect().left - left }));
+  const tight = new Set<HTMLElement>();
+  fittingMarks(panel, indented).forEach((size, i) => {
+    const { list, words, size: drawn } = indented[i]!;
+    if (list.closest('[data-flush]')) return;
+    if (size < words * LEAST_MARK) {
+      list.toggleAttribute('data-flush', true);
+      tight.add(list);
+    } else if (size < drawn) setMark(list, size);
+  });
+  const full = sized.filter(({ list, words, size }) => tight.has(list) || (list.closest('[data-flush]') && size < words * LEAST_MARK));
+  for (const { list, words } of full) setMark(list, words);
+  const inside = full.map((row) => ({ ...row, size: row.words, room: row.line.getBoundingClientRect().width }));
+  fittingMarks(panel, inside).forEach((size, i) => {
+    if (size < inside[i]!.size) setMark(inside[i]!.list, size);
+  });
 }
 
 const LARGE = '[data-size],h2,h3';
@@ -851,10 +868,8 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
     const fit = () => {
       for (const one of large) one.style.fontSize = '';
       const room = widthAs(el, '100vw');
-      for (const one of inset) {
-        one.removeAttribute('data-flush');
-        one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
-      }
+      for (const one of view.querySelectorAll('[data-flush]')) one.removeAttribute('data-flush');
+      for (const one of inset) one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
       if (large.length > 0 && widthAs(view, 'min-content') > room + 0.05) shrinkLetters(view, large, room);
       shrinkMarks(el);
     };

@@ -106,6 +106,7 @@ const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- 
 const counted = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}. il`).join('\n');
 const NUMBERED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [counted(7, 9), counted(9, 11), counted(1, 11), counted(98, 100), `- moss\n${counted(98, 100).replace(/^/gm, '  ')}`, '- moss'].map((md, j) => block(`${font}mark${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: j === 3 ? 6 : 2, h: 12, col: 1 + (j < 4 ? j * 2 : (j - 4) * 2 + 12), row: 1 + i * 13 })));
 const TWO = INDENTED.map((b, i) => ({ ...b, w: 2, h: 60, col: 1 + i * 2 }));
+const FLOORED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [[counted(7, 9), 3], [counted(98, 100), 3], [`> ${counted(98, 100).replaceAll('\n', '\n> ')}`, 3], [`- moss\n${counted(98, 100).replace(/^/gm, '  ')}`, 3], [counted(9, 11), 1], [counted(98, 100), 1]].map(([md, w], j) => block(`${font}floor${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w, h: 12, col: 1 + (j < 5 ? j * 3 : 13 + (j - 4)), row: 1 + i * 13 })));
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
@@ -559,6 +560,14 @@ const cutOf = (page, where) =>
       }
       return { wide: Math.round(box.width), letters, cut: [...new Set(cut)] };
     }), where);
+const floorKept = (marks) => {
+  const named = (wrong) => marks.flatMap((mark, i) => (wrong(mark, i) ? [`${FLOORED[i].id}: ${JSON.stringify(mark)}`] : [])).slice(0, 6);
+  same(marks.length, FLOORED.length, 'lists');
+  same(named(({ over }) => over > 0.1), [], 'numbers cut');
+  same(named(({ over, share }) => share < 0.75 && over < -2.1), [], 'numbers too small');
+  same(named(({ flush }, i) => i % 6 === 0 && flush), [], 'one digit without an indent');
+  same(named(({ flush, share }, i) => i % 6 === 1 && !(flush && share === 1)), [], 'three digits not at full size');
+};
 const indentsOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) =>
@@ -579,16 +588,18 @@ const marksOf = (page, where) =>
       const panel = cell.querySelector('[aria-live]');
       const lists = [...panel.querySelectorAll('ol')];
       const list = lists.at(-1);
-      if (!list) return { over: 0, small: false };
+      if (!list) return { over: 0, flush: false, small: false, share: 1 };
       const line = list.lastElementChild;
       const { fontSize } = getComputedStyle(line, '::marker');
       const probe = document.createElement('span');
-      probe.textContent = `${list.start + list.children.length - 1}. `;
+      const flush = Boolean(list.closest('[data-flush]'));
+      probe.textContent = `${list.start + list.children.length - 1}.${flush ? '' : ' '}`;
       probe.style.cssText = `position:absolute;white-space:pre;font-variant-numeric:tabular-nums;font-size:${fontSize}`;
       line.append(probe);
-      const over = probe.getBoundingClientRect().width - (line.getBoundingClientRect().left - panel.getBoundingClientRect().left);
+      const row = line.getBoundingClientRect();
+      const over = probe.getBoundingClientRect().width - (flush ? row.width : row.left - panel.getBoundingClientRect().left);
       probe.remove();
-      return { over: Math.round(over * 10) / 10, small: list.hasAttribute('data-mark') };
+      return { over: Math.round(over * 10) / 10, flush, small: !flush && list.hasAttribute('data-mark'), share: Math.round((parseFloat(fontSize) / parseFloat(getComputedStyle(line).fontSize)) * 1000) / 1000 };
     }), where);
 const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
@@ -660,6 +671,20 @@ const CASES = {
       same(marks.flatMap(({ over }, i) => (over > 0.1 ? [`${NUMBERED[i].font} ${NUMBERED[i].md.slice(0, 4)} by ${over}`] : [])), [], 'numbers cut');
       same(marks.flatMap(({ over, small }, i) => (small && over < -2.1 ? [`${NUMBERED[i].font} ${NUMBERED[i].md.slice(0, 4)} by ${-over}`] : [])), [], 'numbers smaller than their room');
       same([marks[0].small, marks[1].small], [false, true], 'made smaller');
+    }
+  },
+  'page: numbers under three quarters of the words stand at full size without an indent': {
+    views: ['turned phone at 125', 'tablet at 125', 'computer', 'computer at 80'],
+    how: { blocks: FLOORED },
+    async run({ page }) {
+      floorKept(await marksOf(page, PAGE));
+    }
+  },
+  'grid: numbers under three quarters of the words stand at full size without an indent': {
+    views: ['tablet at 125', 'computer'],
+    how: { blocks: FLOORED, edit: true },
+    async run({ page }) {
+      floorKept(await marksOf(page, GRID));
     }
   },
   'grid: the numbers of a list in a day are not cut': {
