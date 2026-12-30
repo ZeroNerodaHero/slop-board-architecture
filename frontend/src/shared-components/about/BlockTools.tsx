@@ -53,7 +53,14 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
   bottom: <RiAlignBottom size={15} aria-hidden />
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
-const LINK_FAULT = { start: 'needs http or https', site: 'check the site name', long: `too long: ${LINK_MAX} characters at most` };
+const LINK_FAULT = {
+  start: 'needs http or https',
+  user: 'take out the name before @',
+  space: 'no spaces in the site name',
+  port: 'needs a port up to 65535',
+  site: 'check the site name',
+  long: `too long: ${LINK_MAX} characters at most`
+};
 const WHY = `pointer-events-none absolute bottom-full right-0 mb-[0.09375rem] whitespace-nowrap ${TIP_CARD} py-0`;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 

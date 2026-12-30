@@ -141,7 +141,7 @@ test('a block link that is too long says so and is never cut', () => {
     bad(longLink(n - 8, 'shop.example/item?id='), 'long');
     bad(longLink(n, 'ftp://shop.example/'), 'start');
     bad(longLink(n, 'javascript:alert(1)//'), 'start');
-    bad(longLink(n, 'https://ann:pw@shop.example/'), 'start');
+    bad(longLink(n, 'https://ann:pw@shop.example/'), 'user');
   }
 });
 
@@ -175,7 +175,15 @@ test('a block link whose coded site name does not decode is marked and saved as 
 
 test('a block link that cannot be an address keeps its own words', () => {
   for (const raw of ['', '   ', 'kit.co/wolf', 'http://kit.co']) assert.equal(linkFault(raw), null, raw);
-  for (const raw of ['ftp://x.example', 'javascript:alert(1)', 'https://', 'my shop.example', 'https://my%20shop.example/', 'https://ann@x.example']) assert.deepEqual([linkFault(raw), cleanLink(raw)], ['start', null], raw);
+  const why = {
+    start: ['ftp://x.example', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', 'VBScript:x', 'file:///a', 'mailto:ann@shop.example', 'shop.example:8080/a', 'shop.example:99999'],
+    user: ['https://ann:pw@shop.example/', 'https://ann@x.example', 'https://:pw@shop.example/', 'https://ann:pw@my shop.example:99999/', 'ann@shop.example', 'https:\\\\ann@shop.example'],
+    space: ['my shop.example', 'https://my shop.example/', 'https://my%20shop.example/', 'https://my shop.example:99999/', 'https://my\u00a0shop.example/'],
+    port: ['https://shop.example:99999/', 'https://shop.example:65536', 'http://shop.example:x/', 'https://shop.example:-1/', 'https://[::1]:99999/'],
+    site: ['https://', 'https:///', 'https://?a', 'https://1.2.3.999/', 'https://a|b.example/', 'https://[::1/', 'https://::1/', 'https://xn--a.example/']
+  };
+  for (const [fault, all] of Object.entries(why)) for (const raw of all) assert.deepEqual([linkFault(raw), cleanLink(raw)], [fault, null], raw);
+  for (const raw of ['https://shop.example:65535/', 'https://@shop.example/', 'https://:@shop.example/', 'https://shop.example:/', 'https://[::1]:80/', 'https://shop.example/a b@c:99999']) assert.equal(linkFault(raw), null, raw);
   assert.equal(httpUrl(longLink(LINK_MAX)), longLink(LINK_MAX));
   assert.equal(httpUrl(longLink(LINK_MAX + 1)), null);
 });
