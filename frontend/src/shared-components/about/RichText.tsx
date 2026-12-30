@@ -37,11 +37,14 @@ import {
   holdLast,
   holdLone,
   holdSpace,
+  boxed,
+  breakEdge,
   keepInText,
   keepLook,
   keepSpaces,
   keptSpace,
   keptSpot,
+  lastText,
   type Left,
   lineAt,
   lineBack,
@@ -409,6 +412,42 @@ function writeLine(root: HTMLElement, picks: Pick[], at: Range, first: HTMLEleme
   return writeOver(root, picks, at, over, html.slice(kept * 4), (line) => placeCaret(line, Math.max(0, lineSpot(line) - after)), spare);
 }
 
+const LONG_ROWS = 100;
+
+function putRow(root: HTMLElement, picks: Pick[], at: Range, line: HTMLElement, html: string, { before, after }: Picked): boolean {
+  const nth = before.querySelectorAll('br').length - 1;
+  const made = document.createElement('div');
+  made.innerHTML = html;
+  const above = made.querySelectorAll('br')[nth];
+  const br = line.querySelectorAll('br')[nth];
+  const row = document.createRange();
+  row.selectNodeContents(line);
+  if (br) row.setEndBefore(br);
+  const stands = br && wordsOf(boxed(row.cloneContents())) === wordsOf(before);
+  const edge = br && breakEdge(br, line);
+  if (!above || !stands || !edge?.parentNode || (edge.parentNode !== line && nth < LONG_ROWS)) {
+    if (!stands && nth >= LONG_ROWS) return false;
+    writeLine(root, picks, at, line, line, html, lineSpot(after));
+    return true;
+  }
+  row.selectNodeContents(made);
+  row.setStartAfter(above);
+  const put = boxed(row.cloneContents());
+  const over = { startContainer: edge.parentNode, startOffset: [...edge.parentNode.childNodes].indexOf(edge as ChildNode) + 1, endContainer: line, endOffset: line.childNodes.length };
+  writeOver(root, picks, at, over, put.innerHTML, (now) => placeCaret(now, Math.max(0, lineSpot(now) - lineSpot(after))), [], put.textContent ? 'insertHTML' : 'delete');
+  return true;
+}
+
+function joinRow(root: HTMLElement, picks: Pick[], at: Range, spot: Over, html: string, picked: Picked) {
+  const { first, last, rest } = picked;
+  const start = picks.length;
+  const end = lastText(first) ?? first;
+  const to = rest ? spot : { endContainer: last, endOffset: last.childNodes.length };
+  writeOver(root, picks, at, { startContainer: end, startOffset: end instanceof Text ? end.length : 0, endContainer: to.endContainer, endOffset: to.endOffset }, '', () => undefined, [], 'delete');
+  putRow(root, picks, at, first, html, picked);
+  oneStep(picks, start);
+}
+
 function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], lost: Lost, back: boolean): boolean {
   const at = spotIn(root);
   const line = at?.collapsed ? lineAt(root, at.startContainer) : null;
@@ -428,20 +467,23 @@ function joinLines(root: HTMLElement, splits: Split[], picks: Pick[], lost: Lost
   return true;
 }
 
-const liftsLine = ({ first, last, before }: Omit<Picked, 'after' | 'soft' | 'spaced'>) => !wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS);
+const headOf = ({ before, below }: Picked, text: string) => (below && !text ? `${before.innerHTML}<br>` : before.innerHTML);
 
-function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], lost: Lost, spot: Over, text: string): boolean {
-  const picked = pickOver(root, spot, lost);
+const liftsLine = ({ first, last, before }: Omit<Picked, 'after' | 'soft' | 'spaced' | 'below' | 'rest'>) => !wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS);
+
+function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], lost: Lost, spot: Over, text: string, pasted = false): boolean {
+  const picked = pickOver(root, spot, lost, pasted);
   const at = spotIn(root);
   if (!picked || !at) return false;
-  const { first, last, spaced } = picked;
-  const sides = [picked.before.innerHTML, picked.after.innerHTML, text] as const;
-  const html = spaced ? composedLine(...sides) : pickedLine(...sides, picked.soft);
+  const { first, last, spaced, below } = picked;
+  const sides = [headOf(picked, text), picked.after.innerHTML, text] as const;
+  const html = spaced || below ? composedLine(...sides) : pickedLine(...sides, picked.soft);
   if (html === null || liftsLine(picked)) return false;
   const fresh = spaced && first.nextElementSibling === last && splits.some((s) => sameWords(s, first.innerHTML, last.innerHTML));
   const second = fresh ? spotOf(root, last, 0) : null;
   const space = wordsOf(picked.before) ? null : keptSpace(root, spot, lost);
-  writeLine(root, picks, at, first, last, html, lineSpot(picked.after));
+  if (below) joinRow(root, picks, at, spot, html, picked);
+  else writeLine(root, picks, at, first, last, html, lineSpot(picked.after));
   if (space) moveSpace(root, space, lost);
   const pick = picks.at(-1);
   if (pick && second) Object.assign(pick, { from: second, to: second });
@@ -512,7 +554,7 @@ function heldPick(root: HTMLElement, lost: Lost): Held | null {
   if (!at || !picked || liftsLine(picked)) return null;
   const lines = linesOf(root);
   const line = lines.indexOf(picked.first);
-  return { line, left: lines.length - lines.indexOf(picked.last) + line, picked, gap: gapOf(root, at, lost) };
+  return { line, left: lines.length - lines.indexOf(picked.last) + line + (picked.rest ? 1 : 0), picked, gap: gapOf(root, at, lost) };
 }
 
 function joinComposed(root: HTMLElement, picks: Pick[], { line: spot, left, picked, gap }: Held, text: string, tooLong: (md: string) => boolean): boolean {
@@ -522,7 +564,8 @@ function joinComposed(root: HTMLElement, picks: Pick[], { line: spot, left, pick
   const typed = document.createElement('div');
   typed.textContent = text;
   if (!at || !line || lines.length !== left || wordsOf(line) !== wordsOf(picked.before, typed, picked.after)) return false;
-  const sides = [picked.before.innerHTML, picked.after.innerHTML, text && fitGap(text, gap)] as const;
+  const words = text && fitGap(text, gap);
+  const sides = [headOf(picked, words), picked.after.innerHTML, words] as const;
   const html = picked.soft ? pickedLine(...sides, true) : composedLine(...sides);
   if (html === null) return false;
   const copy = root.cloneNode(true) as HTMLElement;
@@ -530,6 +573,7 @@ function joinComposed(root: HTMLElement, picks: Pick[], { line: spot, left, pick
   if (place) place.innerHTML = html;
   const next = htmlToMarkdown(copy.innerHTML);
   if (tooLong(next) || sizedCount(copy) > Math.max(SPANS_MAX, sizedCount(root)) || next === htmlToMarkdown(root.innerHTML)) return false;
+  if (picked.below) return putRow(root, picks, at, line, html, picked);
   writeLine(root, picks, at, line, line, html, lineSpot(picked.after));
   return true;
 }
@@ -543,7 +587,7 @@ function cutBreak(root: HTMLElement, picks: Pick[], lost: Lost): boolean {
   const last = lineAt(root, at.endContainer);
   const end = at.cloneRange();
   end.collapse(false);
-  if (first === last || (first && last && !atEdge(first, at, false) && !atEdge(last, end, true))) return false;
+  if (first === last || (first && last && !atEdge(first, at, false) && !atEdge(last, end, true) && !pickOver(root, at, lost)?.below)) return false;
   if (!joinPicked(root, [], picks, lost, at, '')) writeOver(root, picks, at, at, '', () => undefined, [], 'delete');
   return true;
 }
@@ -803,8 +847,16 @@ export function RichText({
       whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, words));
       return [words, true];
     }
-    const pickBack = pickAgain(el, spot);
     const noted = picks.current.length;
+    const [head = ''] = words.split('\n');
+    if (picked?.below && head && whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, head, true))) {
+      const at = apart ? spotIn(el) : null;
+      if (!at) return [words, true];
+      const [more, fits] = putPaste(el, at, pasted.slice(head.length), max, tries);
+      oneStep(picks.current, noted, { at: caretSpot(el) });
+      return [head + more, fits];
+    }
+    const pickBack = pickAgain(el, spot);
     const spaces = [...lost.current].map(([line, space]) => [line, { ...space }] as const);
     kept.current = spot.collapsed && !apart ? null : keptSpace(el, spot, lost.current, apart);
     const spaced = apart && !words.endsWith('\n') && picked?.spaced && (picked.after.textContent ?? '').startsWith(' ');
@@ -1162,11 +1214,12 @@ export function RichText({
           const at = spotIn(el);
           kept.current = at && !at.collapsed ? keptSpace(el, at, lost.current) : null;
           const step = picks.current.length;
+          const pick = heldPick(el, lost.current);
           const joined = whole(() => cutBreak(el, picks.current, lost.current));
           composing.current = true;
           first.current = '';
           start.current = { was: shotOf(el.innerHTML), step };
-          held.current = heldPick(el, lost.current);
+          held.current = joined && !pick?.picked.below ? null : pick;
           inLine.current = joined ? null : spotInLine(el, looksNew(el));
         }}
         onCompositionEnd={(e) => {

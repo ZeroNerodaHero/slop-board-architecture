@@ -47,9 +47,7 @@ export function atEdge(line: HTMLElement, at: Range, start: boolean): boolean {
 export function lineSpot(line: HTMLElement, at?: Range): number {
   const part = at ? partOf(line, at, true) : line;
   const breaks = [...part.querySelectorAll('br')];
-  const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-  let last: Text | null = null;
-  while (walk.nextNode()) if ((walk.currentNode as Text).length) last = walk.currentNode as Text;
+  const last = lastText(line);
   const closing = !at && breaks.length > 0 && !(last && (breaks[breaks.length - 1] as Node).compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING);
   return (part.textContent ?? '').length + breaks.length - (closing ? 1 : 0);
 }
@@ -267,7 +265,7 @@ export function lineBack(root: HTMLElement, target: Spot): Spot | null {
   return /[^ \n\u200b]/.test(over.toString()) ? null : { startContainer, startOffset, endContainer, endOffset };
 }
 
-export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; soft: boolean; spaced: boolean };
+export type Picked = { first: HTMLElement; last: HTMLElement; before: HTMLElement; after: HTMLElement; soft: boolean; spaced: boolean; below: boolean; rest: HTMLElement | null };
 
 function trimmed(part: HTMLElement, end: boolean): HTMLElement {
   const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
@@ -303,21 +301,66 @@ export function dropEmpty(part: HTMLElement): HTMLElement {
 
 export const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
 
-export function pickOver(root: HTMLElement, spot: Spot, lost: Lost): Picked | null {
+export function lastText(part: HTMLElement): Text | null {
+  const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  while (walk.nextNode()) if ((walk.currentNode as Text).length) last = walk.currentNode as Text;
+  return last;
+}
+
+export function breakEdge(br: Node, line: HTMLElement): Node {
+  let edge = br;
+  while (edge.parentNode && edge.parentNode !== line && !edge.nextSibling) edge = edge.parentNode;
+  return edge;
+}
+
+function breakOut(part: HTMLElement): HTMLElement {
+  const br = [...part.querySelectorAll('br')].at(-1);
+  const edge = br && breakEdge(br, part);
+  if (edge && edge !== br) edge.parentNode?.insertBefore(br, edge.nextSibling);
+  return part;
+}
+
+function startsBelow(line: HTMLElement, at: Range, before: HTMLElement): boolean {
+  if (!/\n *$/.test(plainRows(before))) return false;
+  const rest = partOf(line, at, false);
+  return /[^\u200b]/.test(rest.textContent ?? '');
+}
+
+function rowEnd(line: HTMLElement, at: Range): HTMLElement | null {
+  const row = document.createRange();
+  row.selectNodeContents(line);
+  row.setStart(at.startContainer, at.startOffset);
+  const br = [...line.querySelectorAll('br')].find((el) => row.comparePoint(el, 0) === 0);
+  if (!br) return null;
+  row.setStartAfter(br);
+  const rest = partOf(line, row, false);
+  return /[^\u200b]/.test(rest.textContent ?? '') || rest.querySelector('br') ? br : null;
+}
+
+export function pickOver(root: HTMLElement, spot: Spot, lost: Lost, pasted = false): Picked | null {
   const first = lineAt(root, spot.startContainer);
   const last = lineAt(root, spot.endContainer);
   const soft = first === last;
   if (!first || !last || (soft && !overBreak(first, spot))) return null;
   const at = document.createRange();
   at.setStart(spot.startContainer, spot.startOffset);
-  const before = boxed(partOf(first, at, true));
+  const upTo = boxed(partOf(first, at, true));
+  const below = !soft && startsBelow(first, at, upTo);
+  if (below) toText(at);
+  const before = below ? breakOut(boxed(partOf(first, at, true))) : upTo;
   if (atEdge(first, at, false)) trimmed(before, true);
   at.setStart(spot.endContainer, spot.endOffset);
   const spaced = soft || !/[^ \n\u200b]\u200b*$/.test(plainRows(before)) ? null : restSpaced(last, at, lost);
-  if (spaced) return { first, last, before, after: spaced, soft, spaced: true };
-  const after = boxed(partOf(last, at, false));
-  if (atEdge(last, at, true)) trimmed(after, false);
-  return { first, last, before, after, soft, spaced: false };
+  if (spaced) return { first, last, before, after: spaced, soft, spaced: true, below, rest: null };
+  const edge = atEdge(last, at, true);
+  const all = boxed(partOf(last, at, false));
+  const sized = [...all.querySelectorAll(SIZED)].some((el) => /[^ \n\u200b]/.test(el.textContent ?? ''));
+  const rest = below && (pasted || !sized) ? rowEnd(last, at) : null;
+  if (rest) at.setEndBefore(rest);
+  const after = rest ? boxed(at.cloneContents()) : all;
+  if (edge) trimmed(after, false);
+  return { first, last, before, after: below ? dropEmpty(after) : after, soft, spaced: false, below, rest };
 }
 
 function rowsOf(part: HTMLElement, sign = '\n'): string {

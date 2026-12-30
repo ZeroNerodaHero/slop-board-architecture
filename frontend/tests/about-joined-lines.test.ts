@@ -104,6 +104,12 @@ test('composed words over the break keep the marks after it, with or without a s
   assert.equal(line(composedLine('<span data-size="lg">one t</span>', '<span data-size="sm"><strong>ten</strong></span>', '你好')), '{lg|one t你好}{sm|**ten**}');
 });
 
+test('a line break at the end of bold words is no empty mark', () => {
+  assert.equal(composedLine('<b>one<br></b>', 'dog', 'N'), '<strong>one<br>N</strong>dog');
+  assert.equal(composedLine('<b>one<br></b><em></em>', 'dog', ''), '<strong>one</strong>dog');
+  assert.equal(composedLine('<b>one<br></b><em></em>', ' dog', 'N'), '<strong>one<br></strong><em>N</em> dog');
+});
+
 const LINK = '<a href="https://x.example/a">';
 const STACKS = ['', 's', 'u', 'strong', 'span data-size="lg"', 'a href="https://x.example/a"'];
 const wrapped = (tags: readonly string[], words: string) => tags.reduceRight((html, tag) => (tag ? `<${tag}>${html}</${tag.split(' ')[0]}>` : html), words);
