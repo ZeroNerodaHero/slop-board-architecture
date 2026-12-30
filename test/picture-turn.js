@@ -1,4 +1,5 @@
 const http = require('node:http');
+const { stripVTControlCharacters } = require('node:util');
 const playwright = require('./browser');
 const CLIP = require('./clip');
 const BASE = new URL(process.env.BASE_URL || 'http://localhost:5173');
@@ -21,6 +22,19 @@ const until = async (ready, what, ms = 8000) => {
   for (const end = Date.now() + ms; Date.now() < end; await wait(25)) if (await ready()) return;
   throw new Error(`never: ${what}`);
 };
+const middleOf = (buttons) =>
+  buttons.map((button) => {
+    const { left, top, width, height } = button.getBoundingClientRect();
+    const [x, y] = [left + width / 2, top + height / 2];
+    const over = document.elementFromPoint(x, y);
+    const what = !over ? 'nothing' : button.contains(over) ? 'the button itself' : over.outerHTML.slice(0, 300);
+    return `at ${Math.round(x)}, ${Math.round(y)}, the middle of a button of ${Math.round(width)} by ${Math.round(height)} in a window of ${innerWidth} by ${innerHeight}, stands ${what}`;
+  });
+const click = (button) =>
+  button.click().catch(async (e) => {
+    const seen = await Promise.race([button.evaluateAll(middleOf), wait(5000).then(() => ['the page does not say what stands there'])]).catch((no) => [no.message]);
+    throw new Error([e.message.trimEnd(), ...(seen.length ? seen : ['there is no such button'])].join('\n'));
+  });
 const picture = (name) => {
   const n = Number(name.match(/\d+/)?.[0] ?? 0);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540"><rect width="960" height="540" fill="${COLORS[n % COLORS.length]}"/><circle cx="480" cy="270" r="150" fill="#fff" opacity=".8"/><rect x="60" y="420" width="840" height="60" fill="#fff" opacity=".4"/></svg>`;
@@ -158,11 +172,11 @@ const PRIVATE = {
   id: (n) => `${1000 + n}`,
   enter: async ({ page }) => {
     if (page.viewportSize().width < 768) {
-      await page.locator('#user-drawer-open').click();
-      await page.locator('#friend-fo3').click();
+      await click(page.locator('#user-drawer-open'));
+      await click(page.locator('#friend-fo3'));
     } else {
       await page.locator('#friend-fo3').hover();
-      await page.locator('#friend-chat-fo3').click();
+      await click(page.locator('#friend-chat-fo3'));
     }
     await page.locator('#friend-chat-log [data-id]').first().waitFor();
   },
@@ -213,7 +227,7 @@ const readBack = async (page, where, n) => {
 };
 const press = async (page, where, n, nth = 0) => {
   const button = page.locator(`${where.log} [data-id="${where.id(n)}"]`).locator('button[aria-label^="open image"], button[aria-label^="play video"]').nth(nth);
-  await button.click();
+  await click(button);
   await page.locator(VIEW).waitFor();
   await until(() => isUp(page), 'the picture opens');
 };
@@ -241,7 +255,7 @@ const back = async (page) => {
 const leaves = async (at, where) => {
   const { page } = at;
   if (where === PRIVATE) {
-    await page.locator('#friend-chat-close').click();
+    await click(page.locator('#friend-chat-close'));
     await page.locator('#friend-chat').waitFor({ state: 'detached' });
     await wait(400);
     if (await page.evaluate(() => !!document.querySelector('[data-drawer-open]'))) await back(page);
@@ -252,7 +266,7 @@ const leaves = async (at, where) => {
 };
 
 const CLOSERS = {
-  'the x': (page) => page.locator('#chat-picture-close').click(),
+  'the x': (page) => click(page.locator('#chat-picture-close')),
   escape: (page) => page.keyboard.press('Escape'),
   back
 };
@@ -312,7 +326,7 @@ const chatCases = (where) => ({
     await turn(page, to);
     const now = await state();
     same([now.marked, now.paused, now.at > was.at], [true, false, true], `the video after one turn, ${was.at} then ${now.at}`);
-    await page.locator('#chat-video-play').click();
+    await click(page.locator('#chat-video-play'));
     await wait(150);
     const held = await state();
     same(held.paused, true, 'paused');
@@ -358,14 +372,14 @@ const CASES = [
     where: GROUP,
     sizes: TURNS['on its side'],
     run: boardCase(async (page) => {
-      await page.locator('#group-pins-open').click();
-      await page.locator('[data-pin-pictures] button').first().click();
+      await click(page.locator('#group-pins-open'));
+      await click(page.locator('[data-pin-pictures] button').first());
     })
   },
-  { name: 'a board as a list, phone on its side: a picture stays open', where: BOARD, sizes: TURNS['on its side'], run: boardCase((page) => page.locator('#board-list button[aria-label="open picture"]').first().click()) },
+  { name: 'a board as a list, phone on its side: a picture stays open', where: BOARD, sizes: TURNS['on its side'], run: boardCase((page) => click(page.locator('#board-list button[aria-label="open picture"]').first())) },
   ...Object.entries(TURNS).flatMap(([kind, sizes]) => [
-    { name: `a comment, phone ${kind}: a picture stays open`, where: THREAD, sizes, run: boardCase((page) => page.locator('[data-post="2"] button:has(img)').first().click()) },
-    { name: `all pictures of a thread, phone ${kind}: a picture stays open`, where: THREAD, sizes, run: boardCase((page) => page.locator('#thread-pictures').click()) }
+    { name: `a comment, phone ${kind}: a picture stays open`, where: THREAD, sizes, run: boardCase((page) => click(page.locator('[data-post="2"] button:has(img)').first())) },
+    { name: `all pictures of a thread, phone ${kind}: a picture stays open`, where: THREAD, sizes, run: boardCase((page) => click(page.locator('#thread-pictures'))) }
   ])
 ];
 
@@ -388,7 +402,7 @@ const CASES = [
           console.log(`PASS  ${job.name}`);
         } catch (e) {
           failed += 1;
-          console.log(`FAIL  ${job.name}\n      ${String(e.message).split('\n')[0]}`);
+          console.log(`FAIL  ${job.name}\n      ${stripVTControlCharacters(String(e.message)).trimEnd().split('\n').join('\n      ')}`);
           if (at) await shot(at.page, `failed ${job.name}`).catch(() => undefined);
         } finally {
           await at?.context.close();

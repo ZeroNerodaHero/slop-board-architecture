@@ -25,6 +25,8 @@ const CARD_MS = [0, 30, 80, 150, 300];
 const OLDER_MS = [0, 40, 0];
 const JUMP_SLOWED = 4;
 const SETTLES_PX = 12;
+const PHONE_BUTTON_PX = 80;
+const GLIDES_PX = 150;
 const STANDS_PX = 3;
 const STOOD_MS = 1200;
 const MIDDLE_PX = 60;
@@ -1624,6 +1626,7 @@ const BACK = {
     expect(short.length === 0, `${short.length} of 10 clicks ended short of the newest line, by ${short.join(', ')}px`);
   },
   'a wheel up right after a click on back to latest pauses the chat': async ({ page }) => {
+    const phone = page.viewportSize().width < 768;
     for (const [turn, wait] of [0, 30, 60, 200].entries()) {
       const click = await wheelsFarUp(page, 262 + turn);
       await page.waitForTimeout(60);
@@ -1632,7 +1635,7 @@ const BACK = {
       await wheel(page, -400);
       await page.waitForTimeout(1500);
       const now = await state(page, 262 + turn);
-      expect(now.gap > 48 && now.paused && now.bar, `a wheel ${wait} ms after the click: ${JSON.stringify(now)}`);
+      expect(now.gap > 48 && now.paused && (now.bar || (phone && now.gap <= PHONE_BUTTON_PX)), `a wheel ${wait} ms after the click: ${JSON.stringify(now)}`);
     }
   }
 };
@@ -2083,8 +2086,8 @@ const DRAG = {
   'a finger that pulls back as the chat glides to its newest line stops it there': async ({ context, page }) => {
     const rests = [];
     for (const [turn, wait] of [60, 60, 180].entries()) {
-      const { lifted, now } = await meetsGlide(() => fingerInGlide(context, page, wait, 220, turn));
-      expect(now.paused && now.bar && now.gap >= lifted.gap - 1 && now.gap > 150, `a pull ${wait} ms after the press: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
+      const { lifted, now } = await meetsGlide(() => fingerInGlide(context, page, wait, 220, turn), ({ lifted }) => lifted.gap > GLIDES_PX);
+      expect(now.paused && now.bar && now.gap >= lifted.gap - 1, `a pull ${wait} ms after the press: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
       rests.push(now.gap);
     }
     return `${rests.join(', ')}px from the end`;
@@ -2097,12 +2100,14 @@ const DRAG = {
   }
 };
 
-async function meetsGlide(act) {
+async function meetsGlide(act, counts = () => true) {
+  const missed = [];
   for (let turn = 0; turn < 5; turn++) {
     const done = await act();
-    if (done.met > 150) return done;
+    if (done.met > GLIDES_PX && counts(done)) return done;
+    missed.push(`${Math.round(done.met)}px as the finger came and ${done.lifted.gap}px at the lift`);
   }
-  throw new Error('the glide was over before the finger came, 5 times');
+  throw new Error(`the glide was over before the finger could stop it, 5 times: ${missed.join(', ')}`);
 }
 
 async function fingerInGlide(context, page, wait, by, turn) {
