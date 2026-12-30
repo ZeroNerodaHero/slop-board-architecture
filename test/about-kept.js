@@ -11,6 +11,7 @@ const words = (md) => ({
 });
 const frame = { ...words(''), id: 'pppppppppp2', kind: 'image', row: 5 };
 const FILL = Array.from({ length: 59 }, (_, i) => ({ ...words(`small ${i}`), id: `ffffffff${String(i).padStart(3, '0')}`, col: 1 + (i % 4) * 4, row: 15 + Math.floor(i / 4) * 2, w: 4, h: 2 }));
+const LAST = FILL.at(-1).id;
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
@@ -29,7 +30,7 @@ function server() {
   api.save = (md, version) => Object.assign(api, { md, version, at: api.now() });
   api.says = () => ({
     blocks: [words(api.md), ...(api.picture ? [frame] : []), ...(api.full ? FILL : [])], cols: 16, pcols: 3, followers: 3, joined: null, avatar: null, socials: { layout: 'row', size: 'medium', links: [] },
-    changed: api.md !== api.live, ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
+    changed: api.md !== api.live, cut: api.cut, ...(api.bare ? {} : { version: api.version, owner: ID, age: api.now() - api.at, now: api.now() })
   });
   api.answer = async (route) => {
     const req = route.request();
@@ -44,9 +45,11 @@ function server() {
     if (p === '/api/users/ann') return json({ name: 'ann', bio: 'words', verified: true, avatar: null, presence: 'online', followers: 3 });
     if (p === '/api/users/ann/about-blocks' && req.method() === 'PUT') {
       api.tried += 1;
+      api.asked = req.postDataJSON().blocks;
       if (!api.up) return route.abort();
       if (api.who.name && api.who.name !== decodeURIComponent(req.headers()['x-page-account'] ?? api.who.name)) return json({ error: 'who you post as changed', code: 'post_as_changed' }, 409);
-      if (api.broken) return json({ error: 'refused' }, api.broken === true ? 400 : api.broken);
+      if (api.broken) await api.refused;
+      if (api.broken) return json({ error: 'refused', ...api.blames }, api.broken === true ? 400 : api.broken);
       api.first?.();
       api.first = null;
       const { blocks, stamp, over } = req.postDataJSON();
@@ -1276,6 +1279,113 @@ const fullPick = async (at) => {
   await page.locator('#about-pick-text').click();
   await saysFull(at, page, 'a kind picked after an undo', 2);
 };
+const placeOf = (page, id) =>
+  page.evaluate((wanted) => {
+    const cell = [...document.querySelectorAll('#about-editor [data-block]')].find((el) => el.dataset.block === wanted);
+    const { top, bottom } = cell.getBoundingClientRect();
+    const dock = document.querySelector('#about-block-dock');
+    const floor = dock?.matches(':popover-open') ? dock.getBoundingClientRect().top : window.innerHeight;
+    const strip = document.querySelector('#about-too-long')?.parentElement;
+    const heads = [...document.querySelectorAll('header')].map((el) => el.getBoundingClientRect()).filter((box) => box.top <= 0 && box.bottom > 0);
+    const roof = Math.max(...heads.map((box) => box.bottom), strip?.getBoundingClientRect().bottom ?? 0, 0);
+    return { clear: top >= roof && bottom <= floor, scroll: Math.round(window.scrollY) };
+  }, id);
+const picked = (page) => page.evaluate(() => [...document.querySelectorAll('#about-editor [data-block] > [aria-pressed="true"]')].map((el) => el.parentElement.dataset.block).join());
+const pressInPlace = async (page, phone, at) => {
+  const box = await page.locator(at).boundingBox();
+  const spot = [box.x + box.width / 2, box.y + box.height / 2];
+  await (phone ? page.touchscreen.tap(...spot) : page.mouse.click(...spot));
+};
+const refusedSave = async ({ api, open, phone }) => {
+  api.full = true;
+  const page = await open();
+  api.broken = 400;
+  await type(page, ' x');
+  await until(async () => (await told(page)).bar === 'not saved', 'not saved');
+  await wait(400);
+  await (phone ? page.locator('#about-modal-close').tap() : page.locator('#about-modal-close').click());
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await wait(650);
+  const broke = [];
+  page.on('pageerror', (err) => broke.push(err.message));
+  const retry = async (meanwhile, windows = 0) => {
+    const { tried } = api;
+    const refusal = page.waitForResponse((res) => res.request().method() === 'PUT' && res.status() === 400);
+    let answer;
+    api.refused = new Promise((done) => (answer = done));
+    await pressInPlace(page, phone, '#about-retry-save');
+    await until(() => api.tried === tried + 1, 'the retry');
+    await meanwhile?.();
+    answer();
+    await refusal;
+    await until(async () => (await told(page)).bar === 'not saved', 'not saved again');
+    await wait(500);
+    same([await page.locator('#about-block-modal').count(), broke], [windows, []], 'open blocks and errors');
+  };
+  return { page, retry };
+};
+const showsBlamed = async (at) => {
+  const { api, phone } = at;
+  const { page, retry } = await refusedSave(at);
+  const first = await picked(page);
+  api.blames = { block: LAST };
+  await type(page, ' y');
+  await page.keyboard.press('Escape');
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await until(async () => (await told(page)).bar === 'not saved', 'the save of the page itself');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await wait(1200);
+  same([await picked(page), (await placeOf(page, LAST)).scroll], [first, 0], 'a save the page sent by itself');
+  const before = JSON.stringify(api.asked);
+  await retry();
+  same([await picked(page), (await placeOf(page, LAST)).clear, await page.evaluate(() => document.activeElement?.closest('input, textarea, [contenteditable]') !== null)], [LAST, true, false], 'the block of the refusal');
+  same(JSON.stringify(api.asked), before, 'the page that is sent');
+  api.blames = { block: FILL[0].id };
+  await retry();
+  same([await picked(page), (await placeOf(page, FILL[0].id)).clear], [FILL[0].id, true], 'another block');
+  const { scroll } = await placeOf(page, LAST);
+  api.broken = false;
+  await pressInPlace(page, phone, '#about-retry-save');
+  await until(async () => (await told(page)).bar === 'draft', 'the save');
+  await wait(400);
+  same([await picked(page), (await placeOf(page, LAST)).scroll], [FILL[0].id, scroll], 'after a retry that is taken');
+};
+const showsBlamedPublish = async (at) => {
+  const { api, open, phone } = at;
+  Object.assign(api, { full: true, md: 'start more' });
+  const page = await open();
+  const was = await picked(page);
+  Object.assign(api, { broken: 400, blames: { block: LAST } });
+  const press = (id) => (phone ? page.locator(id).tap() : page.locator(id).click());
+  await press('#about-done');
+  await until(async () => (await told(page)).bar === 'not saved', 'the publish refused');
+  await wait(500);
+  same([await picked(page), (await placeOf(page, LAST)).scroll], [was, 0], 'after publish');
+  await press('#about-retry-save');
+  await until(async () => (await picked(page)) === LAST, 'the block after retry');
+  await wait(400);
+  same([(await placeOf(page, LAST)).clear, (await told(page)).bar, api.published], [true, 'not saved', []], 'after retry');
+};
+const showsUnderStrip = async (at) => {
+  at.api.cut = true;
+  const { page, retry } = await refusedSave(at);
+  at.api.blames = { block: FILL[0].id };
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await wait(300);
+  const { clear } = await placeOf(page, FILL[0].id);
+  same(clear, false, 'the block in sight before the retry');
+  await retry();
+  same([await page.locator('#about-too-long').count(), await picked(page), (await placeOf(page, FILL[0].id)).clear], [1, FILL[0].id, true], 'the block under the strip');
+};
+const keepsPlace = (blames, meanwhile, windows) => async (at) => {
+  const { api } = at;
+  const { page, retry } = await refusedSave(at);
+  const was = await picked(page);
+  api.blames = blames;
+  await retry(meanwhile && (() => meanwhile(page)), windows);
+  same([await picked(page), (await placeOf(page, LAST)).scroll], [was, 0], 'the pick and the place');
+};
 const middleOf = async (page, at) => {
   const box = await page.locator(at).boundingBox();
   return [box.x + box.width / 2, box.y + box.height / 2];
@@ -1966,6 +2076,14 @@ const CASES = {
   'a press on duplicate on a full page that is not saved says 60 blocks at most, then not saved': fullUnsaved,
   'a press on duplicate on a full page says 60 blocks at most when a save lands right after': fullWhileSaving('lands'),
   'the word of a full page goes with a deleted block, also while a save hangs': Object.assign(fullWhileSaving('less'), { views: ['computer'] }),
+  'a retry refused for one block picks it and shows it': showsBlamed,
+  'a retry of a publish refused for one block picks it and shows it': showsBlamedPublish,
+  ...Object.fromEntries(Object.entries({ 'no block': {}, 'an unknown block': { block: 'fern-9' }, 'a block of odd signs': { block: '"] , * <b>' }, 'a block that is no word': { block: { id: 1 } } }).map(([what, blames]) => [`a retry refused with ${what} moves nothing`, keepsPlace(blames)])),
+  'a retry refused for one block moves nothing while the cursor is in a field': Object.assign(keepsPlace({ block: LAST }, (page) => page.locator('#friends-search').click()), { views: ['computer'] }),
+  'a retry refused for one block moves nothing over an open question': keepsPlace({ block: LAST }, (page) => page.locator('#about-remove-all').click()),
+  'a retry refused for one block moves nothing over an open menu': Object.assign(keepsPlace({ block: LAST }, (page) => page.locator('#about-more').click()), { views: ['phone'] }),
+  'a retry refused for one block moves nothing over an open block': keepsPlace({ block: LAST }, (page) => page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().click(), 1),
+  'a retry refused for one block shows it below the strip of a page that is too long': Object.assign(showsUnderStrip, { views: ['phone'] }),
   'an ok right after the block is closed closes the reason sheet': Object.assign(quickOk, { views: ['phone'] }),
   'a publish refused with a picked block opens its sheet at once': Object.assign(refusedOver(null), { views: ['phone'] }),
   'a publish refused over the size sheet opens its sheet at once': Object.assign(refusedOver(['#about-settings', '#about-settings-dialog']), { views: ['phone'] }),

@@ -702,6 +702,10 @@ fn fresh_id() -> String {
     format!("b{:x}", OsRng.next_u64() >> 24)
 }
 
+fn blamed(err: ApiError, b: &Block) -> ApiError {
+    if good_id(&b.id) { err.block(&b.id) } else { err }
+}
+
 fn clean_all(blocks: &[Block], have: &Files, cols: i64) -> Result<Vec<Block>, ApiError> {
     if !good_cols(cols) {
         return Err(bad("bad grid size"));
@@ -709,21 +713,21 @@ fn clean_all(blocks: &[Block], have: &Files, cols: i64) -> Result<Vec<Block>, Ap
     if blocks.len() > BLOCKS_MAX {
         return Err(bad(format!("{BLOCKS_MAX} blocks at most")));
     }
-    let mut out = blocks.iter().map(|b| clean(b, have, true)).collect::<Result<Vec<_>, _>>()?;
-    if out.iter().any(|b| !on_grid(b, cols)) {
-        return Err(bad("block off the grid"));
+    let mut out = blocks.iter().map(|b| clean(b, have, true).map_err(|e| blamed(e, b))).collect::<Result<Vec<_>, _>>()?;
+    if let Some(b) = out.iter().find(|b| !on_grid(b, cols)) {
+        return Err(blamed(bad("block off the grid"), b));
     }
     let mut taken = Taken::new(cols);
     for b in &out {
         if !taken.free(b) {
-            return Err(bad("blocks overlap"));
+            return Err(blamed(bad("blocks overlap"), b));
         }
         taken.take(b);
     }
     let mut seen = HashSet::new();
     for b in &out {
         if good_id(&b.id) && !seen.insert(b.id.clone()) {
-            return Err(bad("a block is on the page twice"));
+            return Err(blamed(bad("a block is on the page twice"), b));
         }
     }
     for b in out.iter_mut().filter(|b| !good_id(&b.id)) {
@@ -2252,6 +2256,64 @@ mod tests {
             clean(&block("iframe"), &have, true).unwrap_err().message(),
             "bad kind. one of heading, text, panel, image, gallery, buttons, socials, schedule, clip, sound, stats, quote, divider"
         );
+    }
+
+    async fn answered(err: ApiError) -> (StatusCode, Value) {
+        let res = err.into_response();
+        let status = res.status();
+        (status, serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_the_block_it_is_about() {
+        let have = files();
+        let link = "not a link. it needs to be an http or https address";
+        let color = "not a color. it needs to be #rrggbb";
+        let kinds = format!("bad kind. one of {}", KINDS.join(", "));
+        type Spoil = fn(&mut Block);
+        let reasons: [(&str, &str, Spoil); 13] = [
+            ("text", link, |b| b.href = "https://xn--a.example/".into()),
+            ("panel", link, |b| b.link = "ftp://shop.example/".into()),
+            ("buttons", link, |b| b.items = vec![Item { file: 0, label: "fern".into(), href: "nowhere".into() }]),
+            ("buttons", "12 items in a block at most", |b| b.items = vec![Item::default(); ITEMS_MAX + 1]),
+            ("text", color, |b| b.paint = "red".into()),
+            ("text", "not a color. it needs to be #rrggbb or #rrggbbaa", |b| b.edge = "red".into()),
+            ("text", "bad vertical align. one of top, middle, bottom", |b| b.valign = "up".into()),
+            ("text", "padding is 0 to 48", |b| b.pad = Some(49)),
+            ("image", "no such file", |b| b.file = 99),
+            ("heading", "that file is a different kind", |b| {
+                b.fill = "image".into();
+                b.bg = 9;
+            }),
+            ("text", &kinds, |b| b.kind = "iframe".into()),
+            ("text", "block off the grid", |b| b.w = 99),
+            ("text", "blocks overlap", |b| b.row = 9),
+        ];
+        for (kind, want, spoil) in reasons {
+            for place in 0..4 {
+                for (id, named) in [("fern-1", true), ("NOT OK", false), ("", false), ("a-name-with-17-ab", false), ("<b>", false)] {
+                    let mut page: Vec<Block> = (0..4).map(|i| at("text", &format!("b{i}"), 1, 1 + i * 2, 4, 2)).collect();
+                    let mut spoiled = at(kind, id, 1, 1 + place * 2, 4, 2);
+                    spoil(&mut spoiled);
+                    page[usize::try_from(place).unwrap()] = spoiled;
+                    if want == "blocks overlap" {
+                        page.insert(0, at("text", "other", 1, 9, 4, 2));
+                    }
+                    let (status, said) = answered(clean_all(&page, &have, NEW_COLS).unwrap_err()).await;
+                    let body = if named { json!({ "error": want, "block": id }) } else { json!({ "error": want }) };
+                    assert_eq!((status, said), (StatusCode::BAD_REQUEST, body), "{want} at {place} as {id:?}");
+                }
+            }
+        }
+        let twins = [at("text", "fern-1", 1, 1, 4, 2), at("text", "b1", 1, 3, 4, 2), at("text", "fern-1", 1, 5, 4, 2)];
+        assert_eq!(answered(clean_all(&twins, &have, NEW_COLS).unwrap_err()).await.1, json!({ "error": "a block is on the page twice", "block": "fern-1" }));
+        assert_eq!(answered(clean_all(&twins, &have, 9).unwrap_err()).await.1, json!({ "error": "bad grid size" }));
+        let many: Vec<Block> = (0..=BLOCKS_MAX).map(|_| block("text")).collect();
+        assert_eq!(answered(clean_all(&many, &have, NEW_COLS).unwrap_err()).await.1, json!({ "error": "60 blocks at most" }));
+        let body = |id: &str| DraftBody { blocks: vec![Block { href: "nowhere".into(), ..at("text", id, 1, 1, 4, 2) }], cols: NEW_COLS, pcols: None, stamp: None, over: None };
+        assert_eq!(answered(preset_doc(body("fern-1"), &have).unwrap_err()).await.1, json!({ "error": link, "block": "fern-1" }));
+        assert_eq!(answered(draft_doc(body("fern-1"), &have).unwrap_err()).await.1, json!({ "error": link, "block": "fern-1" }));
+        assert_eq!(answered(bad("bad draft stamp").code("odd")).await.1, json!({ "error": "bad draft stamp", "code": "odd" }));
     }
 
     #[test]
