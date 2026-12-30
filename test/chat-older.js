@@ -2123,7 +2123,7 @@ const DRAG = {
   'a finger that taps or rests on the chat as it glides down does not keep it from the newest line': async ({ context, page }) => {
     let turn = 0;
     let next = 262;
-    for (const [hold, count] of [[40, 0], [40, 3], [900, 0], [900, 3]]) {
+    for (const [hold, count] of [[40, 0], [40, 3], [400, 3], [900, 0], [900, 3]]) {
       const { now } = await meetsGlide(() => {
         const lines = run(next, count);
         next += count;

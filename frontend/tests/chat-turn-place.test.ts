@@ -864,6 +864,62 @@ test('a finger that ends the glide, as in safari on a phone, pauses the chat whe
   draw()
 })
 
+const tapThenGlideEnds = (grows: number) => {
+  const row = new FakeElement('p')
+  readAt(410)
+  const el = log()
+  el.scrollTo = () => void (el.scrollTop += 100)
+  el.isConnected = true
+  act(() => room.resume(true))
+  draw(2)
+  delete (el as Record<string, unknown>).scrollTo
+  act(() => {
+    el.heard.pointerdown!.forEach((run) => run({ pointerType: 'touch' }))
+    el.heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
+  })
+  for (let left = 30; left > 0; left -= 1) {
+    el.scrollTop += 5
+    draw(1)
+  }
+  row.heard.touchend!.forEach((run) => run({ touches: [] }))
+  tellWindow('touchend')
+  delete (el as Record<string, unknown>).isConnected
+  draw(10)
+  assert.ok(gap() > 48)
+  act(() => mock.timers.tick(900))
+  assert.equal(gap(), 0, 'the end of the glide takes the chat to its end')
+  globalThis.opened = { from: COUNT, by: grows }
+  act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
+  act(() => globalThis.nearEnd(true))
+  draw(6)
+}
+
+test('a line drawn taller than expected just after a glide with a tap does not stay short of the end', () => {
+  for (const px of [2, 40]) {
+    tapThenGlideEnds(px)
+    draw(60)
+    assert.equal(gap(), 0, `${px} px taller`)
+    assert.ok(!store.get(room.pausedAtom))
+    globalThis.opened = { from: 0, by: 0 }
+    act(() => room.resume(false))
+    draw()
+  }
+})
+
+test('a hand that reads back just after a glide with a tap keeps its place', () => {
+  tapThenGlideEnds(40)
+  const left = gap() + 30
+  act(() => log().heard.touchstart!.forEach((run) => run({ target: new FakeElement('p'), touches: [{ clientY: 0 }] })))
+  log().scrollTop -= 30
+  draw(120)
+  assert.equal(gap(), left)
+  tellWindow('touchend')
+  clock += 1000
+  globalThis.opened = { from: 0, by: 0 }
+  act(() => room.resume(false))
+  draw()
+})
+
 let far = -400
 const OUTAGE = 10_000
 const between = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, n) => line(from + n))

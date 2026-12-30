@@ -1592,7 +1592,9 @@ const ChatLog = memo(function ChatLog({
       gliding.current = true;
       glideTimer.current = setTimeout(() => {
         stopGlide();
-        if (following.current) toBottom();
+        if (!following.current) return;
+        toBottom();
+        endGlide();
       }, GLIDE_MS);
       const el = scroller.current;
       if (el) forgetScroll(el);
@@ -1616,7 +1618,7 @@ const ChatLog = memo(function ChatLog({
         }
       } else if (plan !== 'keep') room.setFollowing(following.current);
     }
-  }, [room, lines, scrollTick, toBottom, stopGlide, aimAgain, aimAt, land, stopLanding]);
+  }, [room, lines, scrollTick, toBottom, stopGlide, endGlide, aimAgain, aimAt, land, stopLanding]);
 
   useEffect(
     () => () => {
