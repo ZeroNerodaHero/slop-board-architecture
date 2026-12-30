@@ -1,6 +1,6 @@
 import { longestTitleWord } from './about-letters.ts';
 import { type Align, type BlockKind, COLOR_KEYS, type ColorKey, type Fill, type Font, GRID_PRESETS, PAD_DEFAULT, padOf, type Phone, type VAlign, valignOf } from './about-shape.ts';
-import { brokenName } from './coded-name.ts';
+import { brokenName, inLetters } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
 import { beforeClosers, insidePair, isBareSite, started, type Started, startFault, type StartFault } from './link-start.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
@@ -831,7 +831,12 @@ export function cleanLink(raw: string): string | null {
 }
 
 export function shownLink(raw: string): string {
-  return cleanLink(raw) ?? raw;
+  const clean = cleanLink(raw);
+  if (!clean) return clean ?? raw;
+  const { hostname } = new URL(clean);
+  const at = clean.indexOf(hostname);
+  const shown = clean.slice(0, at) + inLetters(hostname) + clean.slice(at + hostname.length);
+  return cleanLink(shown) === clean ? shown : clean;
 }
 
 export function heldLink(next: string, held?: string): string | undefined {
@@ -853,14 +858,23 @@ export function ownDrop(link: string, at: number, dropped: string, held?: string
   return linkFault(put(` ${words} `)) ? { words, href, held: undefined, faulty: false } : null;
 }
 
+function sentLink(b: AboutBlock): string {
+  return cleanLink(b.href) ?? b.held ?? savedBefore(b.href);
+}
+
+export function withSentLink(b: AboutBlock): AboutBlock {
+  const href = sentLink(b);
+  return href === b.href ? b : { ...b, href };
+}
+
 export function wireBlock(b: AboutBlock): AboutBlock {
-  const { html: _html, held, ...rest } = b;
+  const { html: _html, held: _held, ...rest } = b;
   return {
     ...rest,
     valign: valignOf(b.valign),
     pad: padOf(b.pad),
     ...Object.fromEntries(COLOR_KEYS.map((k) => [k, cleanColor(b[k] ?? '', SEE_THROUGH_KEYS.has(k)) ?? ''])),
-    href: cleanLink(b.href) ?? held ?? savedBefore(b.href),
+    href: sentLink(b),
     title: noHalves(b.title),
     sub: noHalves(b.sub),
     md: noHalves(b.md)

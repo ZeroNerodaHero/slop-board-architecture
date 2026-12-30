@@ -159,6 +159,7 @@ function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: s
     show(el, inside.current ? value : shownLink(value));
   }, [value]);
   const leave = () => {
+    if (document.activeElement === ref.current) return;
     inside.current = false;
     setTimeout(() => {
       const el = ref.current;

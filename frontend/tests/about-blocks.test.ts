@@ -75,9 +75,11 @@ import {
   newId,
   WANTS,
   wireBlock,
+  withSentLink,
   grown,
   reach
 } from '../src/infra/about-blocks.ts';
+import { decoded, inLetters } from '../src/infra/coded-name.ts';
 
 test('markdown becomes the same tags the server allows', () => {
   assert.equal(
@@ -176,9 +178,12 @@ test('a block link whose coded site name does not decode is marked and saved as 
 
 const typedLink = (raw: string) => {
   const [clean, shown] = [cleanLink(raw), shownLink(raw)];
-  assert.equal(shown, clean ?? raw, raw.slice(0, 60));
-  if (clean !== null) assert.deepEqual([linkFault(shown), cleanLink(shown), shownLink(shown)], [null, clean, clean], raw.slice(0, 60));
-  return [linkFault(raw), clean, wireBlock(blankBlock('text', { md: 'hi', href: raw, held: heldLink(raw) })).href];
+  if (clean === null || !clean.includes('xn--')) assert.equal(shown, clean ?? raw, raw.slice(0, 60));
+  if (clean !== null) assert.deepEqual([linkFault(shown), cleanLink(shown), shownLink(shown), shownLink(clean)], [null, clean, shown, shown], raw.slice(0, 60));
+  const block = blankBlock('text', { md: 'hi', href: raw, held: heldLink(raw) });
+  const saved = wireBlock(block).href;
+  assert.deepEqual([withSentLink(block), block.href], [{ ...block, href: saved }, raw], raw.slice(0, 60));
+  return [linkFault(raw), clean, saved];
 };
 
 test('a sign nobody sees in the start of a block link is left out, and the link is saved as it is seen', () => {
@@ -322,7 +327,6 @@ test('a block link that was left shows the address that is saved, and a marked o
     'shop.example:8080/a': 'https://shop.example:8080/a',
     'https://shop.example': site,
     'HTTPS://Shop.Example/A': 'https://shop.example/A',
-    'm\u00fcnchen.example': 'https://xn--mnchen-3ya.example/',
     'https://shop.example/a b': 'https://shop.example/a%20b',
     '  ': ''
   };
@@ -333,6 +337,65 @@ test('a block link that was left shows the address that is saved, and a marked o
   }
   for (const raw of ['https://shop.example)/a', 'https//shop.example', '"https://shop.example', 'https://sh,op.example/ ', 'ftp://shop.example', longLink(LINK_MAX + 1)]) assert.equal(shownLink(raw), raw);
   for (const old of ['https://https//shop.example/', 'https://shop.example)/']) assert.equal(shownLink(old), old);
+});
+
+test('a block link that was left shows its site name in letters and saves the coded one', () => {
+  const rows = [
+    ['m\u00fcnchen.example', 'm\u00fcnchen.example', 'xn--mnchen-3ya.example'],
+    ['M\u00dcNCHEN.example', 'm\u00fcnchen.example', 'xn--mnchen-3ya.example'],
+    ['mu\u0308nchen.example', 'm\u00fcnchen.example', 'xn--mnchen-3ya.example'],
+    ['xn--mnchen-3ya.example', 'm\u00fcnchen.example', 'xn--mnchen-3ya.example'],
+    ['XN--MNCHEN-3YA.example', 'm\u00fcnchen.example', 'xn--mnchen-3ya.example'],
+    ['stra\u00dfe.example', 'stra\u00dfe.example', 'xn--strae-oqa.example'],
+    ['\u65e5\u672c\u8a9e.example', '\u65e5\u672c\u8a9e.example', 'xn--wgv71a119e.example'],
+    ['\u043c\u043e\u0441\u043a\u0432\u0430.example', '\u043c\u043e\u0441\u043a\u0432\u0430.example', 'xn--80adxhks.example'],
+    ['\u03b5\u03bb\u03bb\u03ac\u03b4\u03b1.example', '\u03b5\u03bb\u03bb\u03ac\u03b4\u03b1.example', 'xn--hxakic4aa.example'],
+    ['\u{1f43a}.example', '\u{1f43a}.example', 'xn--fp8h.example'],
+    ['sh\u201dop.example', 'sh\u201dop.example', 'xn--shop-hb7a.example'],
+    ['sh\u043ep.example', 'xn--shp-ted.example', 'xn--shp-ted.example'],
+    ['sh\u03bfp.example', 'xn--shp-bzc.example', 'xn--shp-bzc.example'],
+    ['m\u00fcnchen.sh\u043ep.example', 'm\u00fcnchen.xn--shp-ted.example', 'xn--mnchen-3ya.xn--shp-ted.example'],
+    ['\u0646\u0627\u0645\u0647\u200c\u0627\u06cc.example', '\u0646\u0627\u0645\u0647\u200c\u0627\u06cc.example', 'xn--mgba3gch31f060k.example'],
+    ['\u043c\u043e\u0441\u043a\u0432\u0430.shop.example', '\u043c\u043e\u0441\u043a\u0432\u0430.shop.example', 'xn--80adxhks.shop.example']
+  ] as const;
+  for (const [typed, name, host] of rows) {
+    for (const [before, behind, end] of [['', '', '/'], ['https://', ')', '/'], ['http://', ':8080/a b?m\u00fc#xn--a', ':8080/a%20b?m%C3%BC#xn--a']] as const) {
+      const raw = before + typed + behind;
+      const start = before === 'http://' ? before : 'https://';
+      typedLink(raw);
+      assert.deepEqual([shownLink(raw), cleanLink(raw), cleanLink(shownLink(raw))], [start + name + end, start + host + end, start + host + end], raw);
+    }
+    const old = blankBlock('text', { md: 'hi', href: `https://${host}/` });
+    assert.deepEqual([shownLink(old.href), wireBlock(old).href], [`https://${name}/`, old.href], host);
+  }
+});
+
+test('the preview gets the link a save sends, and an unchanged block stays the same one', () => {
+  const lead = (href: string, held?: string) => {
+    const block = blankBlock('text', { md: 'hi', href, held });
+    return [withSentLink(block).href, withSentLink(block) === block];
+  };
+  const site = 'https://shop.example/';
+  assert.deepEqual([lead(''), lead(site), lead('shop.example')], [['', true], [site, true], [site, false]]);
+  assert.deepEqual([lead('https//shop.example', site), lead('https//shop.example', ''), lead('https//shop.example')], [[site, false], ['', false], ['', false]]);
+  assert.deepEqual([lead('https://https//shop.example/'), lead('https://shop.example)/')], [['https://https//shop.example/', true], ['https://shop.example)/', true]]);
+});
+
+test('a coded site name is read as its standard says', () => {
+  const samples = {
+    egbpdaj6bu4bxfgehfvwxn: '\u0644\u064a\u0647\u0645\u0627\u0628\u062a\u0643\u0644\u0645\u0648\u0634\u0639\u0631\u0628\u064a\u061f',
+    ihqwcrb4cv8a8dqg056pqjye: '\u4ed6\u4eec\u4e3a\u4ec0\u4e48\u4e0d\u8bf4\u4e2d\u6587',
+    ihqwctvzc91f659drss3x8bo0yb: '\u4ed6\u5011\u7232\u4ec0\u9ebd\u4e0d\u8aaa\u4e2d\u6587',
+    n8jok5ay5dzabd5bym9f0cm5685rrjetr6pdxa: '\u306a\u305c\u307f\u3093\u306a\u65e5\u672c\u8a9e\u3092\u8a71\u3057\u3066\u304f\u308c\u306a\u3044\u306e\u304b',
+    b1abfaaepdrnnbgefbadotcwatmq2g4l: '\u043f\u043e\u0447\u0435\u043c\u0443\u0436\u0435\u043e\u043d\u0438\u043d\u0435\u0433\u043e\u0432\u043e\u0440\u044f\u0442\u043f\u043e\u0440\u0443\u0441\u0441\u043a\u0438',
+    '2-u9tlzr9756bt3uc0v': '\u3072\u3068\u3064\u5c4b\u6839\u306e\u4e0b2',
+    'de-jg4avhby1noc0d': '\u30d1\u30d5\u30a3\u30fcde\u30eb\u30f3\u30d0',
+    d9juau41awczczp: '\u305d\u306e\u30b9\u30d4\u30fc\u30c9\u3067',
+    '-> $1.00 <--': '-> $1.00 <-'
+  };
+  for (const [code, name] of Object.entries(samples)) assert.equal(decoded(code), name, code);
+  assert.deepEqual(['shop.example', '[::1]', 'xn--a.example', 'a.xn--shp-ted'].map(inLetters), ['shop.example', '[::1]', 'xn--a.example', 'a.xn--shp-ted']);
+  assert.deepEqual(['xn--shop-y76a.example', 'xn--mgba3gch31f060k.example'].map(inLetters), ['xn--shop-y76a.example', '\u0646\u0627\u0645\u0647\u200c\u0627\u06cc.example']);
 });
 
 test('no letter on the way of a right block link is marked, but for the empty site name', () => {
