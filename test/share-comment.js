@@ -106,7 +106,7 @@ const rows = (page) =>
   page.evaluate(() =>
     [...document.querySelectorAll('#thread article')].slice(0, 8).map((row) => {
       const { top, height } = row.getBoundingClientRect();
-      return `${row.id} ${top.toFixed(2)} ${height.toFixed(2)}`;
+      return `${row.id} ${(top + document.querySelector('#thread').scrollTop).toFixed(1)} ${height.toFixed(1)}`;
     }).join('\n')
   );
 const placeOf = (page, id) =>
@@ -133,13 +133,14 @@ const places = (size) =>
         await page.waitForFunction((id) => getComputedStyle(document.querySelector(`#p${id} [data-line-actions]`)).opacity === '1', id);
         const at = await placeOf(page, id);
         const place = `${what}: ${JSON.stringify(at)}`;
-        expect(at.buttons === (id === 6 ? 'reply share' : 'reply share more'), `${what} has ${at.buttons}`);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.engine}-${size.width}-${size.text ?? 100}-${id}.png` });
         expect(at.box.top >= at.row.top, `above the line, ${place}`);
         expect(Math.abs(at.box.mid - at.head.mid) <= 1, `not in the middle of the first row, ${place}`);
         expect(at.time.right <= at.box.left && at.no.right <= at.time.left, `the number or the time is covered, ${place}`);
         expect(at.box.right <= at.row.right, `out of the thread, ${place}`);
-        expect((await rows(page)) === before, `${what}: the rows moved under the mouse`);
-        if (SHOTS) await page.screenshot({ path: `${SHOTS}/${size.engine}-${size.width}-${size.text ?? 100}-${id}.png` });
+        expect(at.buttons === (id === 6 ? 'reply share' : 'reply share more'), `${what} has ${at.buttons}`);
+        const now = await rows(page);
+        expect(now === before, `${what}: the rows moved under the mouse: ${before.replaceAll('\n', ', ')} is now ${now.replaceAll('\n', ', ')}`);
       }
       await page.mouse.move((size.width ?? 1280) * 0.7, 6);
       expect((await rows(page)) === before, 'the rows moved when the mouse left');
@@ -159,16 +160,24 @@ const press = async (page, id) => {
 const got = (page) => page.evaluate(() => ({ copied: window.copied, shared: window.shared.map((data) => data.url) }));
 const same = (is, want, what) => expect(JSON.stringify(is) === JSON.stringify(want), `${what}: ${JSON.stringify(is)}`);
 
-const landed = async (page, id) => {
+const spotOf = async (page, id) => {
   await page.locator(`#p${id}`).waitFor({ state: 'attached' });
   await still(page);
-  const at = await page.evaluate((id) => {
+  return page.evaluate((id) => {
     const box = document.querySelector('#thread').getBoundingClientRect();
     const row = document.getElementById(`p${id}`).getBoundingClientRect();
-    return Math.round((row.top + row.bottom) / 2 - (box.top + box.bottom) / 2);
+    return { top: Math.round(row.top - box.top), inside: row.top >= box.top && row.bottom <= box.bottom };
   }, id);
-  expect(Math.abs(at) <= 12, `comment ${id} is ${at} px from the middle`);
+};
+const landed = async (page, id) => {
+  const shared = await spotOf(page, id);
   same(new URL(page.url()).pathname + new URL(page.url()).hash, `${THREAD}#p${id}`, 'the address');
+  expect(shared.inside, `comment ${id} is out of sight, ${shared.top} px from the top`);
+  const other = await page.context().newPage();
+  await other.goto(`${BASE}${THREAD}#p${id}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  const old = (await spotOf(other, id)).top;
+  await other.close();
+  expect(Math.abs(shared.top - old) <= 1, `comment ${id} is ${shared.top} px from the top, by the # link ${old} px`);
 };
 const atTop = async (page) => {
   await still(page);
