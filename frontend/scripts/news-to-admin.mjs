@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 export const SHARED = [
   'app/home/news-text.tsx',
   'infra/about-letters.ts',
+  'infra/font-arrivals.ts',
   'infra/markdown.ts',
   'infra/signed-fonts.ts',
   'shared-components/about/HtmlView.tsx',
+  'shared-components/about/cut-words.ts',
   'shared-components/about/directions.ts',
   'shared-components/about/cheap-drawing.ts',
   'shared-components/about/drawing-cost.ts',

@@ -36,6 +36,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
 import { cheapPieces } from './cheap-drawing.ts';
+import { apart, joins, useCutWords } from './cut-words.ts';
 import { plainWeight, tooDear } from './drawing-cost.ts';
 import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
@@ -1108,6 +1109,17 @@ function Stats({ b, name, meta }: { b: AboutBlock; name: string; meta: PageMeta 
   );
 }
 
+function QuoteName({ text, className }: { text: string; className: string }) {
+  const root = useRef<HTMLElement>(null);
+  const signs = useSigns(text);
+  const cut = useCutWords(root, text, joins(text));
+  return (
+    <figcaption ref={root} className={cn('pl-3 text-xs text-textTertiary', className, BREAKS)}>
+      — {apart(signPieces(text, signs), cut)}
+    </figcaption>
+  );
+}
+
 function Quote({ b, name }: { b: AboutBlock; name: string }) {
   const html = htmlOf(b);
   if (!html) return null;
@@ -1115,11 +1127,11 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
   return (
     <Shell b={b} name={name}>
       <div className={ROOM}>
-        <figure className={cn('flex flex-col gap-1.5', b.font === 'serif' ? '[--widest:1.2rem]' : '[--widest:1.1rem]', bare ? cn('tight:[font-variant-ligatures:none]', b.w === 1 && '[@container(max-width:12rem)]:[font-variant-ligatures:none]') : 'tight:ml-[max(-0.25rem,min(0px,calc((100%+0.75rem-2px-var(--widest))*99)))]')}>
+        <figure className={cn('flex flex-col gap-1.5', b.font === 'serif' ? '[--widest:1.2rem]' : '[--widest:1.1rem]', !bare && 'tight:ml-[max(-0.25rem,min(0px,calc((100%+0.75rem-2px-var(--widest))*99)))]')}>
           <blockquote className={cn('border-l-2 border-primaryBlue pl-3', bare ? 'tight:pl-[clamp(0.25rem,calc(100%-2px-var(--widest)),0.5rem)]' : 'tight:-ml-2 tight:pl-[clamp(0.25rem,calc(100%+1.25rem-2px-var(--widest)),0.5rem)]')} style={sideRoom(NEVER_SMALLER)}>
             <HtmlView html={html} className="text-base italic text-textPrimary" />
           </blockquote>
-          {b.sub && <figcaption className={cn('pl-3 text-xs text-textTertiary', bare ? 'tight:pl-2' : 'tight:pl-0', BREAKS)}>— {signPieces(b.sub)}</figcaption>}
+          {b.sub && <QuoteName text={b.sub} className={bare ? 'tight:pl-2' : 'tight:pl-0'} />}
         </figure>
       </div>
     </Shell>
