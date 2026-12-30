@@ -174,12 +174,77 @@ test('a block link whose coded site name does not decode is marked and saved as 
   assert.deepEqual(ownDrop('https://mnchen-3y.example/', 8, 'xn--'), { words: 'xn--', href: 'https://xn--mnchen-3y.example/', held: 'https://mnchen-3y.example/', faulty: true });
 });
 
+const typedLink = (raw: string) => [linkFault(raw), cleanLink(raw), wireBlock(blankBlock('text', { md: 'hi', href: raw, held: heldLink(raw) })).href];
+
+test('a sign nobody sees in the start of a block link is left out, and the link is saved as it is seen', () => {
+  const dropped = ['\t', '\n', '\r', '\u200b', '\u00ad', '\u2060', '\ufeff', '\ufe00', '\ufe0f', '\u{e0100}', '\u180b', '\u180e', '\u034f', '\u115f', '\u3164', '\u2061', '\u2063', '\u2064', '\u206a'];
+  const refused = ['\u200c', '\u200d', '\u200e', '\u200f', '\u202a', '\u202c', '\u202e', '\u2066', '\u2069', '\u061c', '\u{e0020}', '\x01', '\x7f', '\x85'];
+  const site = 'https://shop.example/';
+  for (const sign of [...dropped, ...refused]) {
+    const code = sign.codePointAt(0)!.toString(16);
+    for (const raw of [`${sign}${site}`, `ht${sign}tps://shop.example/`, `https${sign}://shop.example/`, `https:${sign}//shop.example/`, `https:/${sign}/shop.example/`, `${sign} ${sign}h${sign}ttps${sign}:${sign}/${sign}/shop.example/`]) {
+      assert.deepEqual(typedLink(raw), [null, site, site], `${code} at ${raw.indexOf(sign)}`);
+    }
+    assert.deepEqual(typedLink(`${sign}ftp://shop.example/`), ['start', null, ''], code);
+    assert.deepEqual(typedLink(`${sign}https//shop.example/`), ['begin', null, ''], code);
+    assert.deepEqual(typedLink(`${sign}https://ann@shop.example/`), ['user', null, ''], code);
+  }
+  for (const sign of dropped) for (const raw of [`https://${sign}shop.example/`, `https://sh${sign}op.example/`, `${sign}shop.example`]) assert.deepEqual(typedLink(raw), [null, site, site], raw);
+  for (const sign of refused) for (const raw of [`https://${sign}shop.example/`, `https://sh${sign}op.example/`, `${sign}shop.example`]) assert.deepEqual(typedLink(raw), ['site', null, ''], raw);
+  assert.equal(cleanLink(`${site}\u200b`), `${site}%E2%80%8B`);
+  assert.deepEqual(typedLink('java\u200bscript:alert(1)'), ['start', null, '']);
+});
+
+test('a start of a block link that is typed wrong never becomes the site name', () => {
+  const begin = [
+    ['https//shop.example', 'http//shop.example', 'HTTPS//shop.example', 'https/shop.example', 'https\\\\shop.example', 'https/', 'https?a', 'https#a', 'https//ann@shop.example'],
+    [';', '.', ',', '-', '_', "'", '"', '+', '=', '|', '\uff1a', '\u2236'].map((sign) => `https${sign}//shop.example`),
+    ['https;shop.example/a', 'https,shop.example', 'https=shop.example', 'https:;shop.example/a', 'https:.shop.example', 'https;/shop.example', 'https:;//shop.example', 'https:.//shop.example', ';//shop.example', './/shop.example', '\uff48\uff54\uff54\uff50\uff53://shop.example'],
+    ['htps//shop.example', 'ttp//shop.example', 'httpss//shop.example', 'ftp//shop.example', 'www//shop.example', 'www.https//shop.example', 'localhost//a'],
+    ['"', '\u201c', '(', '<', '-', '\u2022', '\u{1f517}', 'url=', '1', '1.'].map((front) => `${front}https://shop.example`)
+  ].flat();
+  const twice = [
+    ['https://https://shop.example', 'https:https://shop.example', 'http://https://shop.example', 'https://http://shop.example', 'https://https://https://shop.example', 'https://https://ann@shop.example'],
+    ['https://https//shop.example', 'https://http//shop.example', 'https://https;//shop.example', 'https://https;shop.example', 'https//https://shop.example', 'https://https/shop.example', 'https://https/', 'https://https:8080/', 'https://www.https://shop.example', 'https://ftp://shop.example']
+  ].flat();
+  for (const raw of begin) assert.deepEqual(typedLink(raw), ['begin', null, ''], raw);
+  for (const raw of twice) assert.deepEqual(typedLink(raw), ['twice', null, ''], raw);
+  const told = { empty: ['https::/shop.example', 'https:://shop.example', '://shop.example'], space: ['https ://shop.example', 'https: //shop.example', 'https //shop.example'], long: [longLink(LINK_MAX + 1, 'https//shop.example/')], port: ['https://https:shop.example'] };
+  for (const [fault, all] of Object.entries(told)) for (const raw of all) assert.deepEqual(typedLink(raw), [fault, null, ''], raw.slice(0, 60));
+  for (const raw of ['https://web.example/https://shop.example', 'https://localhost//a', 'https://[::]/', 'https://[::1]//a', 'https://xn--fp8h/']) assert.deepEqual(typedLink(raw), [null, raw, raw], raw);
+  for (const raw of ['shop\u3002example//a', 'shop\uff61example//a', 'shop\uff0eexample//a']) assert.deepEqual(typedLink(raw), [null, 'https://shop.example//a', 'https://shop.example//a'], raw);
+  assert.equal(linkFault(`https://${'|'.repeat(200_000)}a/`), 'site');
+});
+
+test('no letter on the way of a right block link is marked, but for the empty site name', () => {
+  for (const whole of ['https://shop.example/a', 'http://shop.example', 'shop.example:8080/page', 'https.example/a', 'https-shop.example/a', 'https://https.example/a', 'https://http-shop.example/a', 'www.shop.example/a//b']) {
+    for (let n = 1; n <= whole.length; n += 1) {
+      const raw = whole.slice(0, n);
+      assert.equal(linkFault(raw), /^https?:\/{0,2}$/.test(raw) ? 'empty' : null, raw);
+    }
+  }
+});
+
+test('a page that was saved with the start as the site name keeps that link until it is changed', () => {
+  for (const [old, fault] of [['https://https//shop.example/', 'twice'], ['https://https;//shop.example', 'twice'], ['http://https//shop.example', 'twice'], ['https://xn--https-uj6b//shop.example', null], ['https://ftp//shop.example', null], ['https://;//shop.example', 'begin']] as const) {
+    const block = blankBlock('text', { md: 'hi', href: old });
+    assert.deepEqual([linkFault(old), wireBlock(block).href, wireBlock(wireBlock(block)).href], [fault, old, old], old);
+  }
+  const old = 'https://https//shop.example/';
+  const changed = (href: string) => wireBlock(blankBlock('text', { md: 'hi', href, held: heldLink(href) })).href;
+  assert.equal(ownDrop(old, old.length, 'moss')?.held, old);
+  assert.equal(ownDrop(old, old.length, 'moss', '')?.held, '');
+  assert.deepEqual([changed(`${old}a`), changed(''), changed('https://shop.example/')], ['', '', 'https://shop.example/']);
+  assert.equal(wireBlock(blankBlock('text', { md: 'hi', href: 'https://https//shop.example/a^b' })).href, 'https://https//shop.example/a%5Eb');
+  assert.equal(wireBlock(blankBlock('text', { md: 'hi', href: old, held: 'https://fern.example/' })).href, 'https://fern.example/');
+});
+
 test('a block link that cannot be an address keeps its own words', () => {
   for (const raw of ['', '   ', 'kit.co/wolf', 'http://kit.co']) assert.equal(linkFault(raw), null, raw);
   const why = {
-    start: ['ftp://x.example', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', 'VBScript:x', 'file:///a', 'mailto:ann@shop.example', 'shop.example:8080/a', 'shop.example:99999', 'localhost:3000', 'ann@shop.example', '//ann@shop.example', 'ann@my shop.example', 'ann@xn--a.example'],
+    start: ['ftp://x.example', 'javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'data:text/html,hi', 'VBScript:x', 'file:///a', 'mailto:ann@shop.example', 'shop.example://page', 'com.fern.app://open', 'see:https://shop.example', 'www.https://shop.example', 'htps://shop.example', 'localhost:3000', 'ann@shop.example', '//ann@shop.example', 'ann@my shop.example', 'ann@xn--a.example'],
     user: ['https://ann:pw@shop.example/', 'https://ann@x.example', 'https://:pw@shop.example/', 'https://ann:pw@my shop.example:99999/', 'https:\\\\ann@shop.example', 'HTTPS://ann@shop.example/', 'https:/ann@shop.example', 'https:ann@shop.example'],
-    port: ['https://shop.example:99999/', 'https://shop.example:65536', 'http://shop.example:x/', 'https://shop.example:-1/', 'https://[::1]:99999/', 'https://shop.example: 80/', 'https://shop.example:80 /', 'https://shop.example: 99999/', 'https://shop.example:80:80/', 'https://[::1]:80:80/', 'https://my shop.example:99999/', 'https://::1/', '1.2.3.4:99999'],
+    port: ['https://shop.example:99999/', 'https://shop.example:65536', 'http://shop.example:x/', 'https://shop.example:-1/', 'https://[::1]:99999/', 'https://shop.example: 80/', 'https://shop.example:80 /', 'https://shop.example: 99999/', 'https://shop.example:80:80/', 'https://[::1]:80:80/', 'https://my shop.example:99999/', 'https://::1/', '1.2.3.4:99999', 'shop.example:99999', 'shop.example:x'],
     space: ['my shop.example', 'https://my shop.example/', 'https://my%20shop.example/', 'https://my\u00a0shop.example/', 'https://my\u2003shop.example/', 'https://my shop.example:80/'],
     empty: ['https://', 'https:///', 'https://?a', 'http://', 'https:', 'https://:80/', 'https://@/'],
     site: ['xn--a.example', '1.2.3.999', 'https://1.2.3.999/', 'https://a|b.example/', 'https://[::1/', 'https://xn--a.example/', 'https://shop%09.example/', 'https://shop%0A.example/', 'https://shop%0D.example/']
@@ -188,10 +253,11 @@ test('a block link that cannot be an address keeps its own words', () => {
   const clear = [
     ['https://shop.example:65535/', 'https://@shop.example/', 'https://:@shop.example/', 'https://shop.example:/', 'https://[::1]:80/', 'https://shop.example/a b@c:99999'],
     ['https://shop.example/?to=ann@shop.example', 'https://shop.example?ann@fern.example', 'https://shop.example/#ann@fern.example', 'https://shop.example#ann@fern.example'],
-    ['//shop.example', 'https:shop.example', 'HTTPS://shop.example/', 'https:\\\\shop.example', 'https:////shop.example/', 'ht\ttps://shop.example/', 'https\t://shop.example/', 'https://shop\n.example/', 'https://shop\u3002example/', 'https://shop\uff0eexample/', '\u00a0https://shop.example/\u00a0']
+    ['//shop.example', 'https:shop.example', 'HTTPS://shop.example/', 'https:\\\\shop.example', 'https:////shop.example/', 'https://shop\n.example/', 'https://shop\u3002example/', 'https://shop\uff0eexample/', '\u00a0https://shop.example/\u00a0']
   ].flat();
   for (const raw of clear) assert.equal(linkFault(raw), null, raw);
   assert.equal(cleanLink('//shop.example'), 'https://shop.example/');
+  assert.deepEqual(['shop.example:8080', 'shop.example:8080/page', 'shop.example:/page', '\u200bshop.example:8080'].map(typedLink), ['https://shop.example:8080/', 'https://shop.example:8080/page', 'https://shop.example/page', 'https://shop.example:8080/'].map((href) => [null, href, href]));
   assert.equal(httpUrl(longLink(LINK_MAX)), longLink(LINK_MAX));
   assert.equal(httpUrl(longLink(LINK_MAX + 1)), null);
 });
