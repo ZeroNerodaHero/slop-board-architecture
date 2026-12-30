@@ -20,7 +20,7 @@ import { useSheetBack } from '@/shared-components/MobileSheet';
 import { Segmented } from '@/shared-components/Segmented';
 import { Select } from '@/shared-components/Select';
 import { Stepper } from '@/shared-components/Stepper';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { cn } from '@/utils/cn';
 
 import { ColorPick } from './ColorPick';
@@ -54,6 +54,7 @@ const VALIGN_ICON: Record<AboutBlock['valign'], ReactNode> = {
 };
 const TILE = 'relative size-3.5 shrink-0 overflow-hidden rounded-[min(var(--r-control),3px)] max-md:size-4';
 const LINK_FAULT = { start: 'needs http or https', site: 'check the site name', long: `too long: ${LINK_MAX} characters at most` };
+const WHY = `pointer-events-none absolute bottom-full right-0 mb-[0.09375rem] whitespace-nowrap ${TIP_CARD} py-0`;
 export type Size = { w: number; h: number; maxW: number; maxH: number };
 
 function PadBox({ id, b, disabled, onPatch }: { id: (part: string) => string; b: AboutBlock; disabled: boolean; onPatch: (part: Partial<AboutBlock>) => void }) {
@@ -126,7 +127,7 @@ function Row({ id, label, htmlFor, children }: { id?: string; label: string; htm
 
 type LinkPart = Pick<AboutBlock, 'href' | 'held'>;
 
-function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; value: string; held?: string; onChange: (part: LinkPart) => void; label?: string }) {
+function LinkInput({ id, value, held, small, onChange, label = 'link' }: { id: string; value: string; held?: string; small: boolean; onChange: (part: LinkPart) => void; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   const source = useDragSource(true);
   const dropped = useRef<LinkPart | null>(null);
@@ -178,6 +179,9 @@ function LinkInput({ id, value, held, onChange, label = 'link' }: { id: string; 
               <RiErrorWarningLine size={15} aria-hidden />
             </span>
           </Tooltip>
+          <span id={`${id}-why`} aria-hidden className={cn(WHY, !small && 'hidden [@media(hover:none)_and_(pointer:coarse)]:block')}>
+            {LINK_FAULT[fault]}
+          </span>
         </>
       )}
     </div>
@@ -188,6 +192,7 @@ export function BlockSettings({
   block: b,
   onPatch,
   size,
+  small,
   onDuplicate,
   onPicture,
   onRemove,
@@ -196,6 +201,7 @@ export function BlockSettings({
   block: AboutBlock;
   onPatch: (part: Partial<AboutBlock>) => void;
   size?: Size;
+  small: boolean;
   onDuplicate: () => void;
   onPicture: () => void;
   onRemove: () => void;
@@ -338,7 +344,7 @@ export function BlockSettings({
       <section id="about-block-footer" aria-label="block" className={cn(SECTION, 'mt-auto')}>
         {link && (
           <Row id={id('link-row')} label="link" htmlFor={id('href')}>
-            <LinkInput id={id('href')} value={b.href} held={b.held} onChange={onPatch} />
+            <LinkInput id={id('href')} value={b.href} held={b.held} small={small} onChange={onPatch} />
           </Row>
         )}
         {size && (

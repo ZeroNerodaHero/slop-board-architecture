@@ -251,6 +251,7 @@ export function BlockModal({
               block={b}
               onPatch={onPatch}
               size={size}
+              small={small}
               onDuplicate={onDuplicate}
               onPicture={onPicture}
               onRemove={onRemove}
