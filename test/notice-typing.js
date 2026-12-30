@@ -2618,7 +2618,7 @@ const SAYS = {
 };
 const came = (what) => `${LANDS[what].id}-said, alert: ${SAYS[what]}`;
 const again = (what) => `${LANDS[what].id}-again, polite: ${SAYS[what]}`;
-const NEWS = { reason: ['about-draft, polite: draft'] };
+const NEWS = { reason: ['about-draft, polite: not published'] };
 const heardInTurn = (field, whats) => async (at) => {
   const { sel, open } = FIELDS[field];
   const { tab } = at;

@@ -772,7 +772,7 @@ for (const compact of [false, true]) {
     await retyped('edited');
     await until(() => !desk.unsaved, 'the save landed');
     await settle();
-    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, MOVED, 'publish']);
+    assert.deepEqual([publishes().length, spoken(), at('about-done')?.textContent], [0, compact ? 'not published' : MOVED, 'publish']);
     assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent], [null, compact ? 'not published' : undefined]);
   });
 }
@@ -1052,7 +1052,7 @@ test('ok on the sheet of a failed publish closes it for good, and the strip goes
   await okay();
   assert.equal(at('about-status-notice'), null);
   await retyped('later');
-  assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent, spoken()], [null, 'not published', 'not published: down']);
+  assert.deepEqual([at('about-status-notice'), at('about-not-published')?.textContent, spoken(), at('about-draft')?.attrs.has('aria-live')], [null, 'not published', 'not published', false]);
 });
 
 const asksNoMore = async (what: string) => {
