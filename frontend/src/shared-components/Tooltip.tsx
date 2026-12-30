@@ -3,7 +3,7 @@ import { createPortal, flushSync } from 'react-dom';
 
 import { watchAim } from '@/infra/aim';
 import { keepUnderDrawers } from '@/infra/drawers';
-import { shouldIgnore } from '@/infra/save-shortcut';
+import { isMacLike, shouldIgnore } from '@/infra/save-shortcut';
 import { CARD_SIDE_ATTR, placeCard } from '@/shared-components/group-card';
 import { cn } from '@/utils/cn';
 
@@ -22,13 +22,15 @@ const CARD_LINGER_MS = 250;
 const AIM_MS = 60;
 const warm = { until: 0 };
 const typed = { last: false };
+const MAC = typeof navigator !== 'undefined' && isMacLike(navigator);
+const plain = (e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey'>) => !e.metaKey && !e.ctrlKey && (!e.altKey || (MAC && e.key === 'Tab'));
 const lone: { hide: (() => void) | null; aiming: (() => boolean) | null } = { hide: null, aiming: null };
 
 if (typeof document !== 'undefined') {
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!e.metaKey && !e.ctrlKey && !e.altKey) typed.last = true;
+      if (plain(e)) typed.last = true;
     },
     true
   );
@@ -350,7 +352,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
             setHover(false);
             setFocus(false);
           }
-          if (reach !== undefined && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'ArrowDown' || e.key === 'Tab')) enter(e);
+          if (reach !== undefined && !e.shiftKey && plain(e) && (e.key === 'ArrowDown' || e.key === 'Tab')) enter(e);
         }}
       >
         {children}
