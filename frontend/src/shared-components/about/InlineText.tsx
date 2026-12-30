@@ -277,7 +277,7 @@ export function InlineText({
             pick(el, at, at);
             document.execCommand('insertText', false, cut);
             if (taken && taken.field !== el && wordsOf(el) !== was && !leavesOut(all, cut) && !copies(e.nativeEvent, taken)) {
-              takeFrom(taken);
+              takeFrom(taken, el);
               el.focus({ preventScroll: true });
               pick(el, at + cut.length, at + cut.length);
             }
