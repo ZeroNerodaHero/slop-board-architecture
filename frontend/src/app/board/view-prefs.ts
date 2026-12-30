@@ -4,16 +4,19 @@ import type { ThreadCard } from '@/contracts/model'
 
 export type BoardView = 'catalog' | 'list'
 export type BoardSort = 'bump' | 'new' | 'replies'
+export type PhoneView = 'rows' | 'cards' | 'columns'
 
 export interface ViewPrefs {
   view: BoardView
   sort: BoardSort
+  phone: PhoneView
 }
 
 export const VIEW_KEY = 'boards:view'
 export const SORT_KEY = 'boards:sort'
+export const PHONE_KEY = 'boards:phone-view'
 
-export const DEFAULT_PREFS: ViewPrefs = { view: 'catalog', sort: 'bump' }
+export const DEFAULT_PREFS: ViewPrefs = { view: 'catalog', sort: 'bump', phone: 'rows' }
 
 const listeners = new Set<() => void>()
 let raw = ''
@@ -39,12 +42,14 @@ function write(key: string, value: string | null) {
 export function readViewPrefs(): ViewPrefs {
   const view = read(VIEW_KEY)
   const sort = read(SORT_KEY)
-  const key = `${view}|${sort}`
+  const phone = read(PHONE_KEY)
+  const key = `${view}|${sort}|${phone}`
   if (key === raw) return snap
   raw = key
   snap = {
     view: view === 'list' ? 'list' : 'catalog',
-    sort: sort === 'new' || sort === 'replies' ? sort : 'bump'
+    sort: sort === 'new' || sort === 'replies' ? sort : 'bump',
+    phone: phone === 'cards' || phone === 'columns' ? phone : 'rows'
   }
   return snap
 }
@@ -58,7 +63,7 @@ function emit() {
 function subscribe(fn: () => void) {
   listeners.add(fn)
   const storage = (e: StorageEvent) => {
-    if (e.key === VIEW_KEY || e.key === SORT_KEY) fn()
+    if (e.key === VIEW_KEY || e.key === SORT_KEY || e.key === PHONE_KEY) fn()
   }
   window.addEventListener('storage', storage)
   return () => {
@@ -74,6 +79,11 @@ export function setView(view: BoardView) {
 
 export function setSort(sort: BoardSort) {
   write(SORT_KEY, sort === 'bump' ? null : sort)
+  emit()
+}
+
+export function setPhoneView(view: PhoneView) {
+  write(PHONE_KEY, view === 'rows' ? null : view)
   emit()
 }
 

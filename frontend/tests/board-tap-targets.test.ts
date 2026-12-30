@@ -43,7 +43,8 @@ test('hide words is a 28px circle on phones, not a tall pill', () => {
 
 test('the view menu is 44px on phones, its rows and sort too', () => {
   assert.match(segmented, /reach = false/)
-  assert.match(viewMenu, /RAIL_BUTTON, 'max-md:h-11 max-md:w-11'/)
+  assert.match(viewMenu, /phone \? buttonClassName\('secondary', BAR_BUTTON, 'sm'\)/)
+  assert.match(viewMenu, /'flex min-h-11 min-w-0 select-none flex-col /)
   assert.match(viewMenu, /max-md:h-11 max-md:text-base'/)
   assert.match(viewMenu, /max-md:h-10 max-md:text-sm/)
 })

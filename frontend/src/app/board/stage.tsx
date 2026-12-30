@@ -24,7 +24,7 @@ import { useForgetThreadSearch } from '@/app/board/thread-search'
 import { ThreadPage } from '@/app/board/ThreadPage'
 import { ThreadSidebar } from '@/app/board/ThreadSidebar'
 import { ViewMenu } from '@/app/board/view-menu'
-import { useViewPrefs } from '@/app/board/view-prefs'
+import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { BoardField } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
 import { starredOf } from '@/infra/favorites'
@@ -66,6 +66,7 @@ export function BoardStage() {
   const allowedCards = useMemo(() => (mobile || !ready ? [] : source.filter((card) => card.slug === thread || listAllows(card, filters))), [mobile, ready, source, thread, filters])
   const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, filters })
   const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
+  const phoneCards = useMemo(() => (mobile && ready ? arrange(source.filter((card) => listAllows(card, filters)), prefs) : []), [mobile, ready, source, filters, prefs])
   const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
   const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
@@ -124,11 +125,12 @@ export function BoardStage() {
     </>
   )
   if (mobile) {
+    const phoneTotal = !listReady || listFailure || (archive && archived.unloaded) ? null : source.length
     return withComposer(
       <PageFrame
         fit
         titleId={titleId}
-        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{late && pictures}{star}{!late && pictures}</PhoneThreadBar> : <PhoneBoardBar key={searchPlace} place={searchPlace} board={board} archive={archive} onCompose={() => setComposing({ board: slug, file: null })} />}
+        phoneBar={open ? <PhoneThreadBar board={board} place={place}>{late && pictures}{star}{!late && pictures}</PhoneThreadBar> : <PhoneBoardBar key={searchPlace} place={searchPlace} board={board} archive={archive} shown={phoneCards.length} total={phoneTotal} onCompose={() => setComposing({ board: slug, file: null })} />}
       >
         <div className={PHONE_STAGE}>
           {open && board ? (
@@ -139,7 +141,7 @@ export function BoardStage() {
             <PhoneThreadBones />
           ) : board ? (
             <PhoneBoardUnder key={searchPlace} place={searchPlace} page={board}>
-              <PhoneBoard key={location.key} place={`${searchPlace} ${location.key}`} loading={!listReady} failed={!!listFailure} cards={archive ? archived.cards : active.cards} more={archive && archived.more} next={archived.next} />
+              <PhoneBoard key={location.key} place={`${searchPlace} ${location.key}`} hue={board.hue} loading={!listReady} failed={!!listFailure} cards={phoneCards} total={source.length} unloaded={archive && archived.unloaded} more={archive && archived.more} next={archived.next} />
             </PhoneBoardUnder>
           ) : (
             <PhoneBoardBones />

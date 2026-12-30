@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { arrange, DEFAULT_PREFS } from '../src/app/board/view-prefs.ts'
+import { arrange, DEFAULT_PREFS, readViewPrefs, setPhoneView, setView } from '../src/app/board/view-prefs.ts'
 import { STACK_IDS } from '../src/infra/window-stack.ts'
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
@@ -53,9 +53,27 @@ test('hide images is gone and its saved pref is cleared', () => {
   assert.match(prefsSrc, /write\('boards:no-images', null\)/)
 })
 
+test('the display of a phone is remembered in a key of its own', () => {
+  const kept = new Map<string, string>()
+  Object.assign(globalThis, { localStorage: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value), removeItem: (key: string) => void kept.delete(key) } })
+  assert.deepEqual(readViewPrefs(), { view: 'catalog', sort: 'bump', phone: 'rows' })
+  setPhoneView('cards')
+  assert.deepEqual([...kept], [['boards:phone-view', 'cards']])
+  assert.deepEqual(readViewPrefs(), { view: 'catalog', sort: 'bump', phone: 'cards' })
+  setView('list')
+  setPhoneView('columns')
+  assert.deepEqual(readViewPrefs(), { view: 'list', sort: 'bump', phone: 'columns' })
+  setView('catalog')
+  assert.equal(readViewPrefs().phone, 'columns')
+  setPhoneView('rows')
+  assert.deepEqual([...kept], [['boards:view', 'catalog']])
+  kept.set('boards:phone-view', 'nonsense')
+  assert.equal(readViewPrefs().phone, 'rows')
+})
+
 test('on a phone the view menu stays above the keyboard', () => {
   assert.match(menu, /const unwatch = watchKeyboard\(\(now\) => \{\s*kb = now\s*place\(\)/)
-  assert.match(menu, /if \(phone && kb\?\.keyboard\) \{\s*const lo = kb\.top \+ EDGE\s*const hi = kb\.top \+ kb\.height - EDGE/)
+  assert.match(menu, /if \(narrow && kb\?\.keyboard\) \{\s*const lo = kb\.top \+ EDGE\s*const hi = kb\.top \+ kb\.height - EDGE/)
   assert.match(menu, /el\.style\.maxHeight = `\$\{Math\.max\(0, hi - top\)\}px`/)
   assert.match(menu, /\[&>\*\]:shrink-0/)
 })

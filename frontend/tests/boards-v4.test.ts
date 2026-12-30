@@ -138,7 +138,7 @@ test('a post file sits in the attachments row and opens in the shared viewers', 
 test('board catalog is the default dense grid and the list stays a divider', () => {
   assert.doesNotMatch(board, /FiltersBar|BOARDS\.map|hide word|aspect-\[4\/3\]|drop or pick/i)
   assert.doesNotMatch(board, /HideWordsButton|Segmented/)
-  assert.match(viewMenu, /<RiEqualizer2Line aria-hidden size=\{RAIL_ICON\} \/>/)
+  assert.match(viewMenu, /<RiEqualizer2Line aria-hidden size=\{phone \? BUTTON_ICON : RAIL_ICON\} \/>/)
   assert.doesNotMatch(board, /\/archive/)
   assert.match(catalog, /\/archive`\} aria-label="archive"/)
   assert.doesNotMatch(board, /ARCHIVE/)

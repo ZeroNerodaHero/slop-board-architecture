@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 
 import { BoardError, failureOf } from '@/app/board/failure'
 import { useFilters } from '@/app/board/prefs'
-import { type BoardSort, type BoardView, setSort, setView, useViewPrefs } from '@/app/board/view-prefs'
+import { type BoardSort, type BoardView, type PhoneView, setPhoneView, setSort, setView, useViewPrefs } from '@/app/board/view-prefs'
 import { wordOk } from '@/contracts/board-filters'
 import { type Keyboard, watchKeyboard } from '@/infra/keyboard'
 import { MOBILE_QUERY } from '@/infra/mobile'
@@ -12,6 +12,9 @@ import { shouldIgnore } from '@/infra/save-shortcut'
 import { buttonClassName } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
 import { INPUT } from '@/shared-components/input'
+import { useSheetBack } from '@/shared-components/MobileSheet'
+import { BAR_BUTTON } from '@/shared-components/PhoneBar'
+import { BUTTON_ICON } from '@/shared-components/search-turn'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { useStackedWindow } from '@/shared-components/useStackedWindow'
 import { cn } from '@/utils/cn'
@@ -25,14 +28,77 @@ const VIEWS: { value: BoardView; icon: ReactNode }[] = [
   { value: 'list', icon: <RiListUnordered aria-hidden size={16} /> }
 ]
 
+type Rect = [x: number, y: number, width: number, height: number]
+
+const PHONE_VIEWS: { value: PhoneView; name: string; pictures: Rect[]; lines: Rect[] }[] = [
+  {
+    value: 'rows',
+    name: 'rows',
+    pictures: [0, 15, 30].map((y) => [0, y, 11, 11]),
+    lines: [0, 15, 30].flatMap((y): Rect[] => [
+      [15, y + 1, 26, 3],
+      [15, y + 7, 41, 3]
+    ])
+  },
+  {
+    value: 'cards',
+    name: 'cards',
+    pictures: [[0, 0, 56, 26]],
+    lines: [
+      [0, 30, 34, 3],
+      [0, 36, 56, 3]
+    ]
+  },
+  {
+    value: 'columns',
+    name: 'two columns',
+    pictures: [0, 30].flatMap((x): Rect[] => [
+      [x, 0, 26, 14],
+      [x, 22, 26, 14]
+    ]),
+    lines: [0, 30].flatMap((x): Rect[] => [
+      [x, 16, 18, 3],
+      [x, 38, 18, 3]
+    ])
+  }
+]
+
 const SORTS: BoardSort[] = ['bump', 'new', 'replies']
 
 const HEAD = 'px-2.5 pb-1 pt-2 font-code text-[11px] font-semibold tracking-wide text-textTertiary'
 const ROW =
   'flex h-[34px] w-full items-center gap-2.5 rounded-control border border-transparent px-2.5 text-left text-sm text-textPrimary hover:bg-backgroundTertiary focus-visible:bg-backgroundTertiary focus-visible:outline-none max-md:h-11 max-md:text-base'
 const LINE = 'mx-1 my-1.5 h-px bg-primaryStroke'
+const TILE =
+  'flex min-h-11 min-w-0 select-none flex-col items-center gap-1.5 rounded-control border px-1 pb-1.5 pt-2 text-xs font-medium [-webkit-touch-callout:none] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue'
 
-export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: string; archived: boolean; shown: number; total: number | null }) {
+function Sketch({ pictures, lines }: { pictures: Rect[]; lines: Rect[] }) {
+  const draw = (rects: Rect[], className: string) => rects.map(([x, y, width, height]) => <rect key={`${x} ${y}`} x={x} y={y} width={width} height={height} className={className} />)
+  return (
+    <svg aria-hidden viewBox="0 0 56 41" className="h-auto w-full max-w-[70px]">
+      {draw(pictures, 'fill-textTertiary')}
+      {draw(lines, 'fill-secondaryStroke')}
+    </svg>
+  )
+}
+
+function eatClick() {
+  const off = new AbortController()
+  const listen = { capture: true, signal: off.signal }
+  window.addEventListener(
+    'click',
+    (e) => {
+      if (e.detail === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      off.abort()
+    },
+    listen
+  )
+  window.addEventListener('pointerdown', () => off.abort(), listen)
+}
+
+export function ViewMenu({ id = 'board-view', archived, shown, total, phone = false, disabled }: { id?: string; archived: boolean; shown: number; total: number | null; phone?: boolean; disabled?: boolean }) {
   const prefs = useViewPrefs()
   const { filters, change } = useFilters()
   const [open, setOpen] = useState(false)
@@ -41,6 +107,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
   const button = useRef<HTMLButtonElement | null>(null)
   const pop = useRef<HTMLDivElement | null>(null)
   useStackedWindow(pop, 'board-view', open)
+  useSheetBack(() => setOpen(false), phone && open, 'board-view')
   const on = filters.words.length > 0 || prefs.sort !== 'bump'
   const next = word.trim().toLowerCase()
   const bad = next !== '' && !wordOk(next)
@@ -65,9 +132,9 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       if (!a) return
       const vw = document.documentElement.clientWidth
       const vh = document.documentElement.clientHeight
-      const phone = window.matchMedia(MOBILE_QUERY).matches
+      const narrow = window.matchMedia(MOBILE_QUERY).matches
       el.style.maxHeight = ''
-      if (phone && kb?.keyboard) {
+      if (narrow && kb?.keyboard) {
         const lo = kb.top + EDGE
         const hi = kb.top + kb.height - EDGE
         const top = Math.max(lo, Math.min(a.bottom + GAP, hi - el.scrollHeight))
@@ -84,7 +151,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       el.style.top = up ? '' : `${a.bottom + GAP}px`
       el.style.bottom = up ? `${vh - a.top + GAP}px` : ''
       el.style.maxHeight = `${Math.max(0, up ? above : below)}px`
-      if (phone) {
+      if (narrow) {
         el.style.left = `${PHONE_INSET}px`
         el.style.right = `${PHONE_INSET}px`
       } else {
@@ -110,6 +177,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       if (!(e.target instanceof Node)) return
       if (pop.current?.contains(e.target) || button.current?.contains(e.target)) return
       if (e.target instanceof Element && e.target.closest(`[id="${id}-failed"]`)) return
+      if (phone) eatClick()
       close()
     }
     const escape = (e: globalThis.KeyboardEvent) => {
@@ -135,7 +203,22 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
       return
     }
     const typing = e.target instanceof HTMLInputElement
-    if (!typing && !archived && (e.key === '1' || e.key === '2')) {
+    if (phone && !typing) {
+      const picked = PHONE_VIEWS[Number(e.key) - 1]
+      if (picked) {
+        e.preventDefault()
+        setPhoneView(picked.value)
+        return
+      }
+      const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+      const group = e.target instanceof Element ? e.target.closest('[role="radiogroup"]') : null
+      if (step && group) {
+        e.preventDefault()
+        const near = Array.from(group.querySelectorAll<HTMLElement>('[role="radio"]'))
+        near[(near.indexOf(document.activeElement as HTMLElement) + step + near.length) % near.length]?.focus()
+        return
+      }
+    } else if (!typing && !archived && (e.key === '1' || e.key === '2')) {
       e.preventDefault()
       setView(e.key === '1' ? 'catalog' : 'list')
       return
@@ -159,16 +242,17 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
           ref={button}
           id={id}
           type="button"
+          disabled={disabled}
           aria-label={on ? 'view options, filter on' : 'view options'}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? `${id}-menu` : undefined}
           data-on={on || undefined}
           onClick={() => setOpen((was) => !was)}
-          className={cn(buttonClassName('secondary', cn('relative shrink-0', RAIL_BUTTON, 'max-md:h-11 max-md:w-11')), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
+          className={cn(phone ? buttonClassName('secondary', BAR_BUTTON, 'sm') : buttonClassName('secondary', cn('relative shrink-0', RAIL_BUTTON)), open && 'border-primaryBlue bg-backgroundTertiary text-textPrimary')}
         >
-          <RiEqualizer2Line aria-hidden size={RAIL_ICON} />
-          {on && <span id={`${id}-on`} aria-hidden className="pointer-events-none absolute right-1.5 top-1 h-[7px] w-[7px] rounded-avatar bg-primaryBlue max-md:right-2.5 max-md:top-2" />}
+          <RiEqualizer2Line aria-hidden size={phone ? BUTTON_ICON : RAIL_ICON} />
+          {on && <span id={`${id}-on`} aria-hidden className="pointer-events-none absolute right-1.5 top-1 h-[7px] w-[7px] rounded-avatar bg-primaryBlue" />}
         </button>
       </Tooltip>
       {open &&
@@ -179,9 +263,31 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
             role="dialog"
             aria-label="view options"
             onKeyDown={keys}
-            className="fixed flex w-[300px] flex-col overflow-y-auto overscroll-contain rounded-panel border border-secondaryStroke bg-backgroundSecondary p-1.5 text-sm max-md:w-auto [&>*]:shrink-0"
+            className="fixed flex w-[300px] flex-col overflow-y-auto overscroll-contain rounded-panel border border-secondaryStroke bg-backgroundSecondary p-1.5 text-sm max-md:ml-auto max-md:w-auto max-md:max-w-[26rem] [&>*]:shrink-0"
           >
-            {!archived && (
+            {phone && (
+              <>
+                <p className={HEAD}>display</p>
+                <div role="radiogroup" aria-label="display" className="grid grid-cols-3 gap-1.5 px-1 pb-1.5 pt-0.5">
+                  {PHONE_VIEWS.map(({ value, name, pictures, lines }) => (
+                    <button
+                      key={value}
+                      id={`${id}-${value}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={prefs.phone === value}
+                      onClick={() => setPhoneView(value)}
+                      className={cn(TILE, prefs.phone === value ? 'border-primaryBlue bg-background text-textPrimary' : 'border-primaryStroke bg-background text-textSecondary')}
+                    >
+                      <Sketch pictures={pictures} lines={lines} />
+                      <span className="max-w-full">{name}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className={LINE} />
+              </>
+            )}
+            {!phone && !archived && (
               <>
                 <p className={HEAD}>view</p>
                 <div role="radiogroup" aria-label="view">
@@ -215,7 +321,7 @@ export function ViewMenu({ id = 'board-view', archived, shown, total }: { id?: s
                   aria-checked={prefs.sort === sort}
                   onClick={() => setSort(sort)}
                   className={cn(
-                    "h-8 flex-1 rounded-control border text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:relative max-md:h-10 max-md:text-sm max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[3px] max-md:after:content-['']",
+                    "h-8 flex-1 select-none rounded-control border text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primaryBlue max-md:relative max-md:h-10 max-md:text-sm max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[3px] max-md:after:content-['']",
                     prefs.sort === sort
                       ? 'border-primaryBlue bg-primaryBlue text-background'
                       : 'border-primaryStroke bg-background text-textSecondary hover:border-secondaryStroke hover:text-textPrimary'
