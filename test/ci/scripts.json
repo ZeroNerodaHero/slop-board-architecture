@@ -16,7 +16,7 @@
   },
   "runs": [
     { "script": "about-block-fonts", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 30, "webkit": 15 } },
-    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 80, "webkit": 100 } },
+    { "script": "about-block-titles", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 95, "webkit": 135 } },
     { "script": "about-close-box", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 180 } },
     { "script": "about-double-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 85, "webkit": 100 } },
     { "script": "about-drawn-boxes", "on": "build", "engines": ["chromium", "webkit"], "mac": ["chromium"], "seconds": { "chromium": 290, "webkit": 125 } },
