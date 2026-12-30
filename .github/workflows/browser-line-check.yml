@@ -11,6 +11,7 @@ on:
       - 'test/ci/browsers.sh'
       - 'test/ci/browsers.test.mjs'
       - 'test/ci/notice-parts.test.mjs'
+      - 'test/ci/chat-older-parts.test.mjs'
       - 'test/ci/job-time.test.mjs'
       - 'test/ci/mac-again.test.mjs'
       - 'test/ci/plan.mjs'
@@ -19,6 +20,7 @@ on:
       - 'test/ci/scripts.json'
       - 'test/ci/why.mjs'
       - 'test/notice-typing.js'
+      - 'test/chat-older.js'
   push:
     branches: [main]
     paths: *paths
@@ -41,4 +43,4 @@ jobs:
         with:
           node-version: 24
 
-      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs
+      - run: node --test test/ci/browser-line.test.mjs test/ci/browsers.test.mjs test/ci/chat-older-parts.test.mjs test/ci/job-time.test.mjs test/ci/mac-again.test.mjs test/ci/notice-parts.test.mjs test/ci/passed-over.test.mjs

@@ -1,5 +1,4 @@
 const { createPrivateKey, createPublicKey, randomBytes } = require('node:crypto');
-const { fullChromium: chromium, webkit } = require('./browser');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const NAME = 'older';
 const PAGE = 50;
@@ -11,6 +10,8 @@ const MOST_UNDER_HAND = 600;
 const STILL_PX = 20;
 const LATE_STILL_PX = 7;
 const LATE_MS = 1500;
+const BACK_MS = 20000;
+const CUT_MS = 1800;
 const PULL_LINES = 10;
 const WHEEL_PULL_LINES = 3;
 const PICTURE_MS = 250;
@@ -1215,6 +1216,8 @@ const CASES = {
       await page.waitForFunction((id) => !document.querySelector(`#chat-lines [data-id="${id}"]`), above.at(-1));
       await page.waitForTimeout(300);
       refuse();
+      const back = page.waitForFunction((id) => document.querySelector(`#chat-lines [data-id="${id}"]`), above.at(-1), { timeout: BACK_MS });
+      await back.catch(() => expect(false, `the line did not come back in ${BACK_MS / 1000} s`));
     });
     const { tops } = await lands(page, read, [[{ type: 'own', id: above.at(-1) }]], 30, 60);
     expect((await drawnAbove(page)).at(-1) === above.at(-1), 'the line did not come back');
@@ -1972,16 +1975,19 @@ const AWAY = {
       page.loses([id]);
       const start = Date.now();
       const watch = page.evaluate(
-        async ([name, first, ms]) => {
+        async ([name, first, limit, ms]) => {
           const room = (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name);
           const { store } = await import('/src/infra/store.ts');
           const list = document.querySelector('#chat-lines [data-virtuoso-scroller]');
-          const end = performance.now() + ms;
+          let end = performance.now() + limit;
           let cut = null;
           let landed = false;
           const off = store.sub(room.linesAtom, () => {
             const held = new Set(store.get(room.linesAtom).map((line) => line.id));
-            landed ||= !held.has(first) || store.get(room.linesAtom)[0].id !== first;
+            if (!landed && (!held.has(first) || store.get(room.linesAtom)[0].id !== first)) {
+              landed = true;
+              end = performance.now() + ms;
+            }
             const box = list.getBoundingClientRect();
             const gone = [...list.querySelectorAll('[data-id]')].filter((row) => {
               const { top, bottom } = row.getBoundingClientRect();
@@ -1994,7 +2000,7 @@ const AWAY = {
           off();
           return { cut, landed };
         },
-        [NAME, had[0], 1800]
+        [NAME, had[0], BACK_MS, CUT_MS]
       );
       await page.waitForFunction(() => window.watchesCuts);
       open();
@@ -2003,7 +2009,7 @@ const AWAY = {
       await comeToRest(page);
       const now = await held();
       ends.push(`${numberOf(had[0])}-${numberOf(had.at(-1))} to ${numberOf(id)}, ${frames} frames: sees ${await firstSeen(page)}, holds ${numberOf(now[0])}-${numberOf(now.at(-1))}${cut ? `, cut ${cut.map(numberOf).join(' ')}` : ''}, ${Date.now() - start} ms`);
-      expect(landed, `the older page did not arrive: ${ends.join('; ')}`);
+      expect(landed, `the older page did not arrive in ${BACK_MS / 1000} s: ${ends.join('; ')}`);
       expect(!cut, ends.join('; '));
       net.gate = null;
     }
@@ -2732,8 +2738,11 @@ const UNEVEN = {
   'an older page of uneven lines that lands right after a scroll down does not move the line being read': (all) => landsOnUneven(all, 40, false)
 };
 
+const { PART } = process.env;
+const [part, parts] = (PART || '1/1').split('/').map(Number);
+if (!Number.isInteger(part) || !(part >= 1 && part <= parts)) throw new Error(`no part "${PART}", the first of three is 1/3`);
+
 (async () => {
-  const browser = process.env.WEBKIT ? await webkit.launch() : await chromium.launch();
   const runs = [];
   for (const [cases, count, hasty, texts] of [
     [CASES, 262],
@@ -2770,7 +2779,7 @@ const UNEVEN = {
       ]) {
         const title = `${view} ${mobile ? 'phone' : 'desktop'}: ${name}`;
         if ((process.env.WEBKIT && mobile) || ([DRAG, SLOW_DRAG, HELD].includes(cases) && !mobile) || ([LATE, LOW, REACH].includes(cases) && mobile) || (process.env.ONLY && !title.includes(process.env.ONLY))) continue;
-        runs.push(() =>
+        const go = () =>
           step(title, async () => {
             const opened = [SEALED, ZERO, UNSTORED].includes(cases) ? await openSealed(browser, view, mobile, count, cases === ZERO ? ZERO_KEYS : undefined) : await open(browser, view, mobile, count, hasty, texts);
             try {
@@ -2778,11 +2787,15 @@ const UNEVEN = {
             } finally {
               await opened.context.close();
             }
-          })
-        );
+          });
+        runs.push({ title, go });
       }
+  const mine = runs.filter((_, at) => at % parts === part - 1);
+  if (process.env.LIST) return mine.forEach(({ title }) => console.log(title));
+  const { fullChromium, webkit } = require('./browser');
+  const browser = await (process.env.WEBKIT ? webkit : fullChromium).launch();
   const next = async () => {
-    for (let run = runs.shift(); run; run = runs.shift()) await run();
+    for (let run = mine.shift(); run; run = mine.shift()) await run.go();
   };
   await Promise.all(Array.from({ length: Number(process.env.LANES || 4) }, next));
   await browser.close();
