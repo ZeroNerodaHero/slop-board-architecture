@@ -2479,7 +2479,7 @@
       "where": "a group, join; the door button (leave)",
       "date": "2026-10-24",
       "how": [
-        "You can be in up to 100 groups.",
+        "You can be in up to 100 groups. On a group's page, a join or leave that got no answer for 20 seconds and was not done is told.",
         "A public group can be read before you join.",
         "The only owner has to hand the group over before leaving.",
         "If the last member leaves, the group is deleted and you land on the groups page. A box asks first."

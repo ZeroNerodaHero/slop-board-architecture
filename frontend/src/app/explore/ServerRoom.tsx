@@ -148,7 +148,6 @@ import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { groupKeysAtom } from '@/infra/atoms/shield-group-atoms';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import type { SheetPlace } from '@/infra/sheet-back';
-import { groupApi } from '@/infra/shield/group-api';
 import { Face } from '@/shared-components/Face';
 import { type DropSink, DropSinkContext, DropTarget, useFileDrop } from '@/shared-components/FileDrop';
 import { RailFace } from '@/shared-components/Friends';
@@ -881,12 +880,12 @@ export function ServerPage({ server }: { server: string }) {
     setActionError('');
     const same = sameAccount();
     try {
-      await api.joinGroup(server);
+      await presses.join(server);
       reconnectChat();
       void loadMyEmotes();
       await reloadRoom();
     } catch (err) {
-      if (same() && !showIpBan(err, server)) setActionError(messageOf(err));
+      if (same() && !showIpBan(err, server)) tellEnd(server, 'joined', undefined, err);
     } finally {
       setBusy(false);
     }
@@ -895,11 +894,12 @@ export function ServerPage({ server }: { server: string }) {
   async function cancelJoin() {
     setBusy(true);
     setActionError('');
+    const same = sameAccount();
     try {
-      await groupApi.cancel(server);
+      await presses.cancelJoin(server);
       await reloadRoom();
     } catch (err) {
-      tellError(messageOf(err));
+      if (same()) tellEnd(server, 'cancelled', undefined, err);
     } finally {
       setBusy(false);
     }
@@ -911,7 +911,7 @@ export function ServerPage({ server }: { server: string }) {
     setLeaveError('');
     const same = sameAccount();
     try {
-      await api.leaveGroup(server);
+      await presses.leave(server);
       reconnectChat();
       void loadMyEmotes();
       if (!same()) return;
@@ -924,8 +924,8 @@ export function ServerPage({ server }: { server: string }) {
       setLeaving(false);
     } catch (err) {
       if (!same()) return;
-      if (leaveUp.current) setLeaveError(messageOf(err));
-      else setActionError(`not left: ${messageOf(err)}`);
+      if (leaveUp.current && !(err instanceof Overtaken)) setLeaveError(messageOf(err));
+      else tellEnd(server, 'left', undefined, err);
     } finally {
       setBusy(false);
     }
@@ -2374,7 +2374,7 @@ function GroupShareDialog({ server, room, onClose }: { server: string; room: Gro
   useEffect(() => {
     if (!invites) return;
     let live = true;
-    groupApi.shareInvite(server).then(
+    presses.shareInvite(server).then(
       (made) => {
         if (live) setInvite(new URL(made.url, window.location.origin).href);
       },
