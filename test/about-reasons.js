@@ -15,6 +15,7 @@ const PHONES = ['phone', 'narrow phone', 'phone at 125', 'narrow phone at 125'];
 const PART = 'visitors see part of it';
 const GONE = 'the picture in block 12 is gone, pick it again and publish once more';
 const REFUSED = `not published: ${GONE}`;
+const NOTHING = 'nothing to publish';
 const BROKEN = 'cannot play this sound';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (got, want, what) => {
@@ -181,6 +182,39 @@ const unfolds = (line, spots) => async (at) => {
 };
 
 const CASES = {
+  'preview: publish that is off says why at a tap': {
+    views: [...PHONES, 'tablet'],
+    async run({ page, press }) {
+      const publish = page.locator('#about-preview-publish');
+      await toPreview({ page });
+      const before = await places(page, FOOT);
+      await none(page, NOTHING);
+      same(await publish.evaluate((el) => [el.getAttribute('aria-disabled'), document.getElementById(el.getAttribute('aria-describedby'))?.textContent]), ['true', NOTHING], 'what is read aloud');
+      let sent = 0;
+      page.on('request', (req) => (sent += req.url().endsWith('/publish') ? 1 : 0));
+      await press('#about-preview-publish');
+      const label = await one(page, NOTHING);
+      for (const what of ['#about-preview-publish', '#about-preview-save-preset', '#about-preview-copy', '#about-preview-open', '#about-preview-close']) same(overlap(label, await spot(page, what)), false, `the words lie on ${what}`);
+      same(await places(page, FOOT), before, 'places with the words');
+      await wait(1500);
+      await one(page, NOTHING);
+      await until(async () => (await labels(page, NOTHING)).length === 0, 'the words go by themselves');
+      same([sent, await page.locator('#about-preview-modal').count(), await places(page, FOOT)], [0, 1, before], 'publishes, the preview and places');
+    }
+  },
+  'preview: a mouse has the tooltip of publish that is off': {
+    views: ['computer'],
+    async run({ page, press }) {
+      await toPreview({ page });
+      await none(page, NOTHING);
+      await press('#about-preview-publish');
+      await one(page, NOTHING);
+      await wait(3500);
+      await one(page, NOTHING);
+      await page.mouse.move(450, 300);
+      await until(async () => (await labels(page, NOTHING)).length === 0, 'the tooltip goes with the mouse');
+    }
+  },
   'sound: one that cannot play says so': {
     views: [...PHONES, 'tablet'],
     how: { edit: false, blocks: [WORDS, SOUND, SMALL] },

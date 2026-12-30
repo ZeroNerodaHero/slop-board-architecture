@@ -43,7 +43,7 @@ test('preview shows the draft through the real about and profile parts', () => {
     assert.match(modal, new RegExp(`value: '${v}', label: '${l}'`));
   assert.match(modal, /https:\/\/nodentity\.xyz/);
   assert.match(modal, /'\/about-me\/'|\/about-me\//);
-  assert.match(modal, /content="nothing to publish"/);
+  assert.match(modal, /<TapReason id="about-preview-why" why=\{nothing \? 'nothing to publish' : null\}/);
   assert.doesNotMatch(modal, /<div inert|\binert\b/);
   assert.doesNotMatch(modal, /stream/);
   assert.match(modal, /useState<PreviewView>\('profile'\)/);
