@@ -1,6 +1,7 @@
 import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { useCut } from '@/app/profile/PhoneBio';
 import { api, inTime, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
@@ -45,6 +46,53 @@ const SLOT = 'flex aspect-square min-h-0 w-full items-center justify-center over
 const PRESS = 'transition-[border-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none';
 const NAME_BAR =
   'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100';
+
+function AddWhy({ words, row, rows, column }: { words: string; row: number; rows: number; column: number }) {
+  const label = useRef<HTMLSpanElement>(null);
+  const [line, setLine] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const cut = useCut(line, words) || open;
+  const under = row >= rows;
+
+  useEffect(() => {
+    if (!open) return;
+    label.current?.scrollIntoView({ block: 'nearest' });
+    const away = (e: Event) => {
+      if (!(e.target instanceof Node && label.current?.contains(e.target))) setOpen(false);
+    };
+    const close = () => setOpen(false);
+    window.addEventListener('pointerdown', away, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', away, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  return (
+    <li
+      aria-hidden
+      className={cn(
+        'pointer-events-none absolute inset-x-0 z-[1] hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex',
+        'group-has-[[data-shown]]/grid:invisible',
+        under ? 'top-full mt-px' : 'top-0',
+        column < 2 ? 'justify-start' : column > 2 ? 'justify-end' : 'justify-center'
+      )}
+      style={{ gridColumn: '1 / -1', gridRow: Math.min(row + 1, rows) }}
+    >
+      <span
+        ref={label}
+        id="emote-add-why"
+        onClick={() => setOpen(!open)}
+        className={cn(TIP_CARD, 'min-w-0', cut && 'pointer-events-auto cursor-pointer', under && 'py-0')}
+      >
+        <span ref={setLine} className={cn('block', open ? '[overflow-wrap:anywhere]' : 'truncate')}>
+          {words}
+        </span>
+      </span>
+    </li>
+  );
+}
 
 export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const late = useLateError(run);
@@ -188,7 +236,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       <p id="emote-error" aria-live={noticed ? undefined : 'polite'} className="sr-only">
         {error}
       </p>
-      <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="relative grid w-full grid-cols-5 gap-2.5">
+      <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="group/grid relative grid w-full grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
           if (slot.kind === 'emote') {
             const emote = slot.emote;
@@ -279,21 +327,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             </li>
           );
         })}
-        {hasAdd && why && (
-          <li
-            aria-hidden
-            className={cn(
-              'pointer-events-none absolute inset-x-0 hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex',
-              addRow < rows ? 'top-0' : 'top-full mt-px',
-              addColumn < 2 ? 'justify-start' : addColumn > 2 ? 'justify-end' : 'justify-center'
-            )}
-            style={{ gridColumn: '1 / -1', gridRow: Math.min(addRow + 1, rows) }}
-          >
-            <span id="emote-add-why" className={cn(TIP_CARD, 'text-decrease [overflow-wrap:anywhere]', addRow >= rows && 'py-0')}>
-              {why}
-            </span>
-          </li>
-        )}
+        {hasAdd && why && <AddWhy key={why} words={why} row={addRow} rows={rows} column={addColumn} />}
       </ul>
       {viewed && (
         <EmoteView
