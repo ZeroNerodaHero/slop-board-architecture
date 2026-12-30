@@ -29,6 +29,8 @@ pub(crate) const SLOW_DOWN: &str = "too many uploads, slow down";
 pub(crate) const UNCHECKED: &str = "this picture was never checked, send it again";
 pub(crate) const TOO_BIG_TO_CHECK: &str = "picture too big to check. 20 mb at most";
 pub(crate) const HIDDEN: &str = "hidden";
+const LOST_A_FRAME: &str = "lost a frame";
+const NO_FRAMES: &str = "no frames";
 const TEXT_REJECTED: &str = "text rejected by moderation";
 const TEXT_CHECKS_DOWN: &str = "text checks are down, try again later";
 
@@ -221,6 +223,14 @@ pub(crate) fn read_answer(status: u16, body: &str) -> Result<Flags, Down> {
     })
 }
 
+fn works(answer: &Result<Flags, Down>) -> Option<bool> {
+    match answer {
+        Ok(_) => Some(true),
+        Err(Down::TooBig(_) | Down::Busy | Down::Status(400 | 413 | 415 | 422) | Down::Malformed(LOST_A_FRAME | NO_FRAMES)) => None,
+        Err(_) => Some(false),
+    }
+}
+
 pub(crate) fn decide(policy: Policy, answer: &Result<Flags, Down>) -> Decision {
     let Ok(f) = answer else { return Decision::Unavailable };
     let mut because = Vec::new();
@@ -270,6 +280,16 @@ pub(crate) fn warn_if_keyless() {
     }
 }
 
+#[cfg(not(test))]
+fn address() -> String {
+    ENDPOINT.to_owned()
+}
+
+#[cfg(test)]
+fn address() -> String {
+    tests::STAND_IN.lock().unwrap().clone().unwrap_or_else(|| ENDPOINT.to_owned())
+}
+
 fn client() -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     CLIENT
@@ -305,7 +325,7 @@ async fn send(what: &str, input: Value) -> Result<Flags, Down> {
         _ => return Err(Down::Busy),
     };
     let body = json!({ "model": MODEL, "input": input });
-    answer_of(what, client.post(ENDPOINT).bearer_auth(key.trim()).json(&body)).await
+    answer_of(what, client.post(address()).bearer_auth(key.trim()).json(&body)).await
 }
 
 async fn answer_of(what: &str, req: reqwest::RequestBuilder) -> Result<Flags, Down> {
@@ -314,7 +334,7 @@ async fn answer_of(what: &str, req: reqwest::RequestBuilder) -> Result<Flags, Do
 }
 
 pub(crate) async fn ask_frames(frames: &[Vec<u8>]) -> Result<Flags, Down> {
-    let lost = || Err(Down::Malformed("lost a frame"));
+    let lost = || Err(Down::Malformed(LOST_A_FRAME));
     let mut answers = Vec::with_capacity(frames.len());
     let mut running = tokio::task::JoinSet::new();
     for frame in frames.iter().cloned() {
@@ -336,7 +356,7 @@ pub(crate) fn combine(answers: Vec<Result<Flags, Down>>) -> Result<Flags, Down> 
     for answer in answers {
         all.push(answer?);
     }
-    let mut merged = all.pop().ok_or(Down::Malformed("no frames"))?;
+    let mut merged = all.pop().ok_or(Down::Malformed(NO_FRAMES))?;
     for f in all {
         merged.sexual |= f.sexual;
         merged.graphic |= f.graphic;
@@ -432,6 +452,7 @@ async fn judge(s: &AppState, up: Upload<'_>, bytes: &[u8], frames: Option<Vec<Ve
         Some(frames) => ask_frames(frames).await,
         None => ask(up.mime, bytes).await,
     };
+    s.outside.picture.heard(works(&answer));
     let decision = if up.kind.sealed() { sealed_decide(&answer) } else { decide(policy(up.kind), &answer) };
     let kind = match &frames {
         Some(frames) => format!("{} ({} frames)", up.kind.word(), frames.len()),
@@ -470,6 +491,7 @@ pub(crate) async fn check_text(s: &AppState, up: Upload<'_>, text: &str) -> Resu
     limit(s, &up).await?;
     let from = format!("{sha} from {}", up.ip.unwrap_or("?"));
     let answer = ask_text(text).await;
+    s.outside.picture.heard(works(&answer));
     let flags = match &answer {
         Ok(f) => f,
         Err(why) => {
@@ -658,6 +680,8 @@ fn base64(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    pub(super) static STAND_IN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
     fn answer(categories: Value) -> String {
         json!({ "id": "modr-1", "model": MODEL, "results": [{ "flagged": true, "categories": categories, "category_scores": { "sexual": 0.5 } }] }).to_string()
     }
@@ -710,6 +734,18 @@ mod tests {
         assert_eq!(read_answer(200, r#"{"results":[{"categories":{"sexual":"yes"}}]}"#), Err(Down::Malformed("no sexual")));
         assert_eq!(decide(PUBLIC, &Err(Down::NoKey)), Decision::Unavailable);
         assert_eq!(decide(CHAT, &Err(Down::Unreachable("timed out".into()))), Decision::Unavailable);
+    }
+
+    #[test]
+    fn only_a_fault_of_the_check_counts_as_one() {
+        for fault in [Down::NoKey, Down::NoClient, Down::Unreachable("connect".into()), Down::Status(401), Down::Status(404), Down::Status(429), Down::Status(500), Down::Malformed("not json")] {
+            assert_eq!(works(&Err(fault.clone())), Some(false), "{fault:?}");
+        }
+        for unclear in [Down::TooBig(1), Down::Busy, Down::Status(400), Down::Status(413), Down::Status(415), Down::Status(422)] {
+            assert_eq!(works(&Err(unclear.clone())), None, "{unclear:?}");
+        }
+        assert_eq!(works(&combine(vec![])), None, "a clip without a frame");
+        assert_eq!(works(&read_answer(200, &answer(with("sexual")))), Some(true), "a refused picture");
     }
 
     #[test]
@@ -1081,5 +1117,101 @@ mod tests {
         assert!(faults.iter().filter(|f| f.code == "timeout").all(|f| f.ms >= 350.0), "a reply that stalls halfway counts its whole wait");
         let kept = format!("{faults:?}");
         assert!(!kept.contains("sk-test-key") && !kept.contains("private-words") && !kept.contains("127.0.0.1"), "{kept}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn health_names_a_picture_check_that_fails_and_stays_ok() {
+        use axum::extract::Request;
+        use std::sync::atomic::{AtomicU16, Ordering::SeqCst};
+        use std::sync::Arc;
+
+        if std::env::var_os("OUTSIDE_FRESH_PROCESS").is_none() {
+            let name = "moderate::tests::health_names_a_picture_check_that_fails_and_stays_ok";
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--ignored", "--nocapture"])
+                .envs([("OUTSIDE_FRESH_PROCESS", "1"), ("MODERATION_ENABLED", "true"), ("OPENAI_API_KEY", "private-key"), ("BOARD_ANON_KEY", "board-test-key-0123456789"), ("BOARD_POSTER_KEY", "board-test-key-0123456789")])
+                .output()
+                .unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+
+        async fn serve(app: axum::Router) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            format!("http://{at}")
+        }
+        let status = Arc::new(AtomicU16::new(200));
+        let flagged = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (says, flags) = (status.clone(), flagged.clone());
+        let openai = serve(axum::Router::new().fallback(move || {
+            let sexual = flags.load(SeqCst);
+            let body = answer(json!({ "sexual": sexual, "violence": false }));
+            let status = StatusCode::from_u16(says.load(SeqCst)).unwrap();
+            async move { (status, body) }
+        }))
+        .await;
+        let closed = {
+            let gone = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/", gone.local_addr().unwrap())
+        };
+        let at = |url: &str| *STAND_IN.lock().unwrap() = Some(url.to_owned());
+
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        s.s3.endpoint = serve(axum::Router::new().fallback(|_: Request| async { StatusCode::OK })).await;
+        let site = serve(crate::router(s)).await;
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().unwrap();
+        let ip = format!("2001:db8:{:x}:{:x}::1", rand::random::<u16>(), rand::random::<u16>());
+        let upload = || async {
+            let side = 40 + u32::from(rand::random::<u8>());
+            let mut png = Vec::new();
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(side, 40, |_, _| image::Rgb(rand::random()))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+            let res = http.post(format!("{site}/api/board-images")).header("x-forwarded-for", &ip).body(png).send().await.unwrap();
+            (res.status().as_u16(), res.text().await.unwrap())
+        };
+        let health = || async {
+            let res = http.get(format!("{site}/api/health")).send().await.unwrap();
+            assert_eq!(res.status(), 200);
+            let body = res.text().await.unwrap();
+            for private in ["private-key", ip.as_str(), closed.trim_start_matches("http://").trim_end_matches('/'), "openai"] {
+                assert!(!body.contains(private), "{private} is in {body}");
+            }
+            let v: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(v["ok"], json!(true), "{v}");
+            v["outside_checks"]["picture"].clone()
+        };
+
+        assert_eq!(health().await["working"], Value::Null, "nobody asked yet");
+        at(&closed);
+        let (code, said) = upload().await;
+        assert_eq!(code, 503, "{said}");
+        assert!(said.contains(IMAGE_CHECKS_DOWN), "{said}");
+        let one = health().await;
+        assert_eq!((&one["working"], &one["failed_in_a_row"]), (&json!(false), &json!(1)), "{one}");
+        assert!(one["last_failed_at"].is_string(), "{one}");
+        assert_eq!(health().await, one, "asking for health asks nobody else");
+
+        at(&openai);
+        status.store(500, SeqCst);
+        assert_eq!(upload().await.0, 503);
+        let two = health().await;
+        assert_eq!(two["failed_in_a_row"], json!(2), "{two}");
+        status.store(400, SeqCst);
+        assert_eq!(upload().await.0, 503);
+        assert_eq!(health().await, two, "one picture the check cannot read is not the check's fault");
+
+        status.store(200, SeqCst);
+        let (code, said) = upload().await;
+        assert_eq!(code, 201, "{said}");
+        let clear = health().await;
+        assert_eq!((&clear["working"], &clear["failed_in_a_row"]), (&json!(true), &json!(0)), "{clear}");
+        assert_eq!(clear["last_failed_at"], two["last_failed_at"], "when it last failed stays readable");
+
+        flagged.store(true, SeqCst);
+        assert_eq!(upload().await.0, 422);
+        assert_eq!(health().await, clear, "a refused picture is an answer");
     }
 }
