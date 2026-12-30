@@ -18,10 +18,11 @@ const VIEWS = {
   'small tablet at 125': { width: 800, height: 1000, touch: true, size: 125 },
   'small computer': { width: 1060, height: 900, touch: false, size: 100 },
   computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' },
+  'computer at 125': { width: 1280, height: 800, touch: false, size: 125 },
   'wide computer': { width: 1920, height: 1000, touch: false, size: 100 }
 };
 const SMALLEST = 'small tablet at 125';
-const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'wide computer'].includes(view));
+const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'computer at 125', 'wide computer'].includes(view));
 const WORD = 'extraordinarilylongottersong';
 const SHORT = 'a song of otters';
 const LINK = 'https://example.com/';
@@ -100,13 +101,14 @@ const PAIRS = ['figfinfigfinfigfinfig', 'flowflagflowflagflow', '-->-->-->-->-->
   [{ kind: 'quote', md, sub: md }, { kind: 'quote', md, sub: md, font: 'serif' }, { kind: 'text', md, fill: 'none' }, { kind: 'text', md, fill: 'none', font: 'serif' }].map((b, j) => block(`pair${i}${j}`, { ...b, w: 1, h: 10, row: 1 + i * 10, col: 1 + j * 2 }))
 );
 const FITTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['off', 'otter', 'fit fly', 'puff'].map((md, j) => block(`fitted${i}${j}`, { kind: 'quote', md, sub: md, font, fill: 'none', w: 1, h: 6, row: 1 + (i >> 1) * 6, col: 1 + (i % 2) * 5 + j })));
+const LETTERED = ['geist', 'mono', 'serif'].flatMap((font, i) => laid({ [`${font}text`]: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK, font } }, [2, 3, 4]).map((b) => ({ ...b, row: 1, col: b.col + i * 10 })));
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
   ['geist', 'mono', 'serif', 'display'].flatMap((font, i) =>
     laid({ [`${font}a`]: { kind: 'heading', title: WIDE, sub: SONG, font, fill: ['card', 'none'][i % 2], align: ['left', 'right', 'center'][i % 3] }, [`${font}b`]: { kind: 'heading', title: WORD, sub: WIDE, font, fill: ['none', 'accent'][i % 2] } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 + i * 5 }))
   )
 );
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
-const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
+const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 })), block('sroomy', { kind: 'panel', title: 'a', md: 'moss', label: 'elm', link: LINK, w: 6, row: 16 })];
 const ROOMS = [
   ...laid(labelledOf(SONG), [2, 3]),
   ...laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: SONG, link: LINK, href: LINK }, quote: { kind: 'quote', md: SONG, sub: 'moss' }, bare: { kind: 'quote', md: SONG, sub: 'moss', fill: 'none' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 6 })),
@@ -415,6 +417,7 @@ const formsIn = (page, where) =>
       const links = [...cell.querySelectorAll('[data-link]')];
       const quote = cell.querySelector('blockquote');
       const width = cell.getBoundingClientRect().width;
+      const most = Math.min(14 + 3.7 * rem, 76);
       const face = cell.offsetWidth - (links.length || cell.querySelector('.p-3') ? 2 + rem * 1.5 : 0);
       const forms = links.length ? links.map((link) => getComputedStyle(link).flexDirection === 'column') : [parseFloat(getComputedStyle(quote).paddingLeft) < rem * 0.6];
       const over = links.filter((link) => {
@@ -423,7 +426,7 @@ const formsIn = (page, where) =>
         words.selectNodeContents(link);
         return [...words.getClientRects()].some((one) => one.width && (one.right > r.right + 0.5 || one.left < r.left - 0.5));
       });
-      return { width: Math.round(width), room: face > 14 + 2.625 * rem, close: Math.abs(face - 14 - 2.625 * rem) < 1, narrow: new Set(forms).size === 1 ? forms[0] : 'mixed', over: over.length };
+      return { width: Math.round(width), room: face > most, close: Math.abs(face - most) < 1, narrow: new Set(forms).size === 1 ? forms[0] : 'mixed', over: over.length };
     });
   }, where);
 const formed = (found, what) => {
@@ -1371,7 +1374,7 @@ const CASES = {
       shaped(found, 'window');
     }
   },
-  'page: a block without room for a letter beside the icon has the narrow form, at any number of columns': {
+  'page: a block without room for four letters beside the icon has the narrow form, at any number of columns': {
     views: ['turned phone at 125', 'tablet', SMALLEST, 'computer'],
     how: { blocks: ROOMS, cols: 32 },
     async run({ page }) {
@@ -1380,15 +1383,24 @@ const CASES = {
       formed(found, 'page');
     }
   },
-  'grid: a block without room for a letter beside the icon has the narrow form, at any number of columns': {
+  'grid: a block without room for four letters beside the icon has the narrow form, at any number of columns': {
     views: ['tablet', SMALLEST, 'computer'],
     how: { blocks: ROOMS, cols: 32, edit: true },
     async run({ page }) {
       formed(await formsIn(page, GRID), 'grid');
     }
   },
-  'page: a block of one column with room looks like any other': {
+  'page: a button with its icon beside the words has at least four letters to a line': {
     views: ['computer', 'wide computer'],
+    how: { blocks: LETTERED, cols: 32 },
+    async run({ page }) {
+      const found = await linesOf(page, PAGE, [WORD]);
+      same(found.length, LETTERED.length, 'labels');
+      same(found.map(({ lines }) => lines.slice(0, -1).map(({ text }) => text).filter((text) => text.length < 4)).flat(), [], 'short lines');
+    }
+  },
+  'page: a block of one column with room looks like any other': {
+    views: ['computer', 'computer at 125', 'wide computer'],
     how: { blocks: SMALL, cols: 8 },
     async run({ page }) {
       const found = await formsIn(page, PAGE);
