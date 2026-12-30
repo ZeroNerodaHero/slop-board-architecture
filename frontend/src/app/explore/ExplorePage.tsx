@@ -338,7 +338,7 @@ function FeaturedGroup({ group }: { group: Server }) {
     const here = samePage();
     const same = sameAccount();
     setBusy(true);
-    const joined = await joinGroup(group.name);
+    const joined = await joinGroup(group.name, group.title);
     setBusy(false);
     if (joined && same() && here()) navigate(groupPath(group.name));
   }

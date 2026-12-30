@@ -666,7 +666,7 @@ export function setGroupListed(name: string, isPublic: boolean): Promise<boolean
   return act(isPublic ? 'public' : 'private', () => api.setGroupPublic(name, isPublic), false);
 }
 
-export async function joinGroup(name: string): Promise<{ pending: boolean } | null> {
+export async function joinGroup(name: string, title?: string | null): Promise<{ pending: boolean } | null> {
   const same = sameAccount();
   store.set(joinErrorAtom, '');
   let pending = false;
@@ -677,7 +677,7 @@ export async function joinGroup(name: string): Promise<{ pending: boolean } | nu
       try {
         pending = (await api.joinGroup(name))?.pending === true;
       } catch (err) {
-        if (!same() || !showIpBan(err, name)) throw err;
+        if (!same() || !showIpBan(err, name, title)) throw err;
         banned = true;
       }
     },

@@ -7,8 +7,9 @@ import { NoAnswer } from '@/infra/ask-beside';
 import { accountAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
 import { looked, press } from '@/infra/press';
+import { titleOf } from '@/infra/refusal-told';
 import { store } from '@/infra/store';
-import { refusalWords, undone } from '@/infra/unsaved';
+import { NAMES_THE_PRESS } from '@/infra/unsaved';
 import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { ConfirmDialog } from '@/shared-components/ConfirmDialog';
 import { TextNotice } from '@/shared-components/NoticeDialog';
@@ -20,8 +21,14 @@ interface Ask {
 
 interface Refused {
   group: string;
-  error: string;
+  title: string;
+  why: string;
+  unsent: boolean;
 }
+
+class NotSent extends Error {}
+
+const AGAIN = 'you can ask again';
 
 const askKeepers = async (group: string) => {
   let missing = false;
@@ -40,7 +47,7 @@ const askKeepers = async (group: string) => {
   try {
     await answer;
   } catch (err) {
-    throw missing || refusedForSure(err) ? new Error(refusalWords(undone('sent', undefined, err), false).text) : err;
+    throw missing || refusedForSure(err) ? new NotSent(messageOf(err).replace(NAMES_THE_PRESS, '')) : err;
   }
 };
 
@@ -50,7 +57,7 @@ export function IpBannedDialog() {
   const [asks, setAsks] = useState<readonly Ask[]>([]);
   const [refused, setRefused] = useState<readonly Refused[]>([]);
   const told = group === null ? refused[0] : refused.find((one) => one.group === group);
-  const error = told?.error ?? '';
+  const error = !told ? '' : told.unsent ? `not sent: ${told.why}` : `${told.why}: ${AGAIN}`;
   const forget = (group: string) => setRefused((now) => now.filter((one) => one.group !== group));
   const keeps = useUnreadSheet('ip-banned-late-error', true, group === null && error !== '');
   useLayoutEffect(() => onAccountLeft(() => setRefused([])), []);
@@ -64,7 +71,7 @@ export function IpBannedDialog() {
       await askKeepers(group);
       if (same() && store.get(ipBannedAtom) === group) closeIpBan();
     } catch (err) {
-      if (same()) setRefused((now) => [...now.filter((one) => one.group !== group), { group, error: messageOf(err) }]);
+      if (same()) setRefused((now) => [...now.filter((one) => one.group !== group), { group, title: titleOf(group), why: messageOf(err), unsent: err instanceof NotSent }]);
     } finally {
       setAsks((now) => now.filter((one) => one !== mine));
     }
@@ -75,7 +82,18 @@ export function IpBannedDialog() {
     if (group !== null) forget(group);
   }
 
-  if (group === null && told) return <TextNotice key={told.group} id="ip-banned-late-error" text={error} keeps={keeps} onClose={() => forget(told.group)} />;
+  if (group === null && told)
+    return (
+      <TextNotice
+        key={told.group}
+        id="ip-banned-late-error"
+        group={told.title}
+        text={`${told.unsent ? 'ask not sent' : 'ask to keepers'}: ${told.why}`}
+        more={told.unsent ? undefined : AGAIN}
+        keeps={keeps}
+        onClose={() => forget(told.group)}
+      />
+    );
   if (group === null) return null;
   return (
     <ConfirmDialog

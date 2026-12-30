@@ -171,7 +171,7 @@ function useJoin(group: FoundGroup) {
     if (!me || busy || asked) return
     const same = sameAccount()
     setBusy(true)
-    const done = await joinGroup(group.name)
+    const done = await joinGroup(group.name, group.title)
     if (!same()) return
     setBusy(false)
     if (!done) {

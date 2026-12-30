@@ -126,9 +126,9 @@ test('a note of the ban window that is already on the page leaves with the accou
     await settle()
     store.set(ipBannedAtom, null)
     await land()
-    assert.deepEqual(stage.shown, ['ip-banned-late-error: not sent: broke'])
+    assert.deepEqual(stage.shown, ['ip-banned-late-error: ask not sent: broke'])
     await become(next)
-    assert.deepEqual(stage.shown, next === 'anna' ? ['ip-banned-late-error: not sent: broke'] : [])
+    assert.deepEqual(stage.shown, next === 'anna' ? ['ip-banned-late-error: ask not sent: broke'] : [])
     leave()
   }
 })

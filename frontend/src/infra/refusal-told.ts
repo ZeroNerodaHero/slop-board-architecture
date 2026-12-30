@@ -105,7 +105,7 @@ export const awayOf = (front: Waiting | null): LeftRefusal | null => (front && i
 
 const titles = new Map<string, string>();
 
-const titleOf = (group: string): string => titles.get(group) ?? group;
+export const titleOf = (group: string): string => titles.get(group) ?? group;
 
 const change = (edit: (now: readonly Waiting[]) => readonly Waiting[]): void => store.set(waitingAtom, edit(store.get(waitingAtom)));
 

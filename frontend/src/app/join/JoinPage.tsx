@@ -57,7 +57,7 @@ export function JoinPage() {
       reconnectChat();
       if (same() && here()) navigate(groupPath(preview.group));
     } catch (err) {
-      if (same() && !showIpBan(err, preview.group)) setError(messageOf(err));
+      if (same() && !showIpBan(err, preview.group, preview.title)) setError(messageOf(err));
     } finally {
       setBusy(false);
     }
