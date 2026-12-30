@@ -784,7 +784,7 @@ const pickInBox = ({ page }, first, last, place = box(FIRST)) =>
 
 const pickedWords = ({ page }) => page.evaluate(() => getSelection().toString().replace(/\s+/g, ' '));
 
-const mouseDrag = async ({ page }, from, to) => {
+const mouseDrag = async ({ page }, from, to, during = async () => {}) => {
   await page.evaluate(() => {
     window.dropped = false;
     addEventListener('drop', () => (window.dropped = true), true);
@@ -794,6 +794,7 @@ const mouseDrag = async ({ page }, from, to) => {
   await page.mouse.down();
   await wait(400);
   await page.mouse.move(from.x + 9, from.y + 3, { steps: 5 });
+  await during();
   await page.mouse.move(to.x, to.y, { steps: 8 });
   await wait(100);
   await page.mouse.up();
@@ -838,6 +839,7 @@ const inBox = (first, last, to, moved, saves = true) => [spotted(0), async (at) 
   expect(back === was, `the undo leaves ${JSON.stringify(back.slice(0, 60))}`);
   if (moved) await at.page.keyboard.press(`${mod}+Shift+z`);
   await kept(at, FIRST, saves);
+  if (!saves) expect(at.api.saves === 0, `a refused move was sent ${at.api.saves} times`);
   const saved = md(at, FIRST);
   expect(saved.length <= MAX && (moved ?? /^moss lark fern\n\nthe \*\*bold elk\*\* end\n/).test(saved), `saved ${saved.slice(0, 50)}`);
 }];
@@ -1129,7 +1131,7 @@ const draggedIn = {
   ]))
 };
 
-const moveInBox = ({ start, first, last, to, letter = 2, after, copy = false }) => [start, async (at) => {
+const moveInBox = ({ start, first, last, grab = first, to, letter = 2, after, lands, copy = false }) => [start, async (at) => {
   const { page } = at;
   const shown = () => page.locator(box(FIRST)).evaluate((el) => [...el.querySelectorAll('p,li,blockquote')].map((line) => line.innerText.replace(/\s+/g, ' ').trim()).join('|'));
   const lines = (text) => text.replace(/\[([^\]]*)\]\([^)]*\)|\{lg\|([^}]*)\}/g, '$1$2').split(/\n\n|\n(?=- )/).map((line) => line.replace(/^(?:- |> )|\*\*|~~/g, '').replace(/\s+/g, ' ').trim()).join('|');
@@ -1141,7 +1143,7 @@ const moveInBox = ({ start, first, last, to, letter = 2, after, copy = false }) 
   };
   await edit(at, FIRST);
   await listen(at);
-  const spot = await boxSpot(at, first, 1);
+  const spot = await boxSpot(at, grab, 1);
   await pickInBox(at, first, last);
   const chosen = await pickedWords(at);
   const key = copy && (await page.evaluate(() => (/Mac/i.test(navigator.platform) ? 'Alt' : 'Control')));
@@ -1149,7 +1151,7 @@ const moveInBox = ({ start, first, last, to, letter = 2, after, copy = false }) 
   await mouseDrag(at, spot, await boxSpot(at, to, letter));
   if (key) await page.keyboard.up(key);
   await holds(after, 'the words are where they were dropped');
-  expect((await pickedWords(at)) === chosen, `picked is ${await pickedWords(at)}`);
+  expect((await pickedWords(at)) === (lands ?? chosen), `picked is ${await pickedWords(at)}`);
   await says(at, '', 0);
   await page.keyboard.press(`${mod}+z`);
   await holds(start, 'one undo brings the words back');
@@ -1160,7 +1162,28 @@ const moveInBox = ({ start, first, last, to, letter = 2, after, copy = false }) 
 
 const MARKED = 'moss lark fern\n\nthe **bold elk** end';
 const OVER_BREAK = { first: 'fern', last: 'river' };
+const BOTH_SPACES = { start: 'moss ~~the~~ bold end\n\nriver otter', first: ' ', last: ' bold ', grab: 'the', to: 'otter' };
 const movedInBox = {
+  'plain and struck words dragged away with the space on both sides leave one space': moveInBox({ ...BOTH_SPACES, after: 'moss end\n\nriver ot ~~the~~ bold ter' }),
+  'words over a line break dragged away with the space on both sides leave one space': moveInBox({ start: 'moss lark\n\nfern elk\n\nriver otter', first: ' lark', last: 'fern ', to: 'otter', after: 'moss elk\n\nriver ot lark\n\nfern ter' }),
+  'plain and struck words dragged with their spaces between two words stand one space apart': moveInBox({ ...BOTH_SPACES, letter: 0, lands: 'the bold ', after: 'moss end\n\nriver ~~the~~ bold otter' }),
+  'words over a line break that are written again while they are dragged stay': [TWO_LINES, async (at) => {
+    await edit(at, FIRST);
+    const { page } = at;
+    await page.evaluate(() => {
+      window.thrown = [];
+      addEventListener('error', (e) => window.thrown.push(e.message));
+    });
+    const was = await boxLetters(at);
+    const [from, to] = [await boxSpot(at, 'fern', 1), await boxSpot(at, 'stone', 2)];
+    await pickInBox(at, 'fern', 'river');
+    await mouseDrag(at, from, to, () => page.locator(box(FIRST)).evaluate((el) => el.replaceChildren(...[...el.childNodes].map((line) => line.cloneNode(true)))));
+    expect((await boxLetters(at)) === was, `the box has ${await boxLetters(at)}`);
+    const thrown = await page.evaluate(() => window.thrown);
+    expect(thrown.length === 0, `the page threw ${thrown}`);
+    await kept(at, FIRST, false);
+    expect(at.api.saves === 0 && md(at, FIRST) === TWO_LINES, `saved is ${md(at, FIRST)}`);
+  }],
   'words over a line break dragged further on in their last line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'stone', after: 'moss lark otter stfern\n\nriverone' }),
   'words over a line break dragged into the next word of their last line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'otter', letter: 1, after: 'moss lark ofern\n\nrivertter stone' }),
   'words over a line break dragged into their first line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'lark', after: 'moss lafern\n\nriverrk otter stone' }),
