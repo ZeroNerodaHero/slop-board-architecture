@@ -56,7 +56,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     const method = route.request().method();
     const { pathname } = new URL(route.request().url());
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
-    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : [500, { error: at.trouble }];
+    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [500, { error: at.trouble }] : [200, {}];
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -81,7 +81,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
   const places = () =>
     page.evaluate(() =>
       [document.documentElement, ...document.querySelectorAll('#group-manage, #group-manage *')]
-        .filter((one) => !one.closest('[role=tooltip]') && !one.matches('[id$=-why], :has(> [id$=-why])'))
+        .filter((one) => !one.closest('[role=tooltip]') && !one.closest('[id$=-why]') && !one.matches(':has(> [id$=-why])'))
         .map((one) => {
           const { x, y, width: w, height: h } = one.getBoundingClientRect();
           const scrolls = /auto|scroll/.test(getComputedStyle(one).overflowY);
@@ -149,7 +149,7 @@ const stands = async (it, label, reason) => {
   const onTop = await it.page.locator(label).evaluate((one) => {
     one.style.pointerEvents = 'auto';
     const { left, right, top, bottom } = one.getBoundingClientRect();
-    const all = [left + 12, (left + right) / 2, right - 12].flatMap((x) => [top + 4, bottom - 4].map((y) => document.elementFromPoint(x, y) === one));
+    const all = [left + 12, (left + right) / 2, right - 12].flatMap((x) => [top + 4, bottom - 4].map((y) => one.contains(document.elementFromPoint(x, y))));
     one.style.pointerEvents = '';
     return all.every(Boolean);
   });
@@ -238,14 +238,27 @@ for (const [name, [typed, reason, short]] of Object.entries(NAMES)) {
     });
 }
 const FAIL = ['#manage-tab-emotes', '[data-emote=wave_0]', '#emote-view-delete', '#emote-delete-confirm button:has-text("delete")'];
-const PLACED = { 'in the third column': 2, 'in the last column': 4, 'in the last place of all': 49 };
+const LONG_WORDS = 'the server could not save this change right now, try it again in a few minutes';
+const PLACED = { 'in the third column': 2, 'in the last column': 4, 'in the first column': 5, 'first in the last row': 45, 'in the last place of all': 49 };
+const LOW = ['a low window', { height: 420 }];
+const clearOfEmotes = (it) =>
+  it.page.evaluate(() => {
+    const why = document.getElementById('emote-add-why').getBoundingClientRect();
+    return [...document.querySelectorAll('[data-emote-slot]:not([data-emote-slot=empty])')].every((one) => {
+      const { left, right, top, bottom } = one.getBoundingClientRect();
+      return right <= why.left || left >= why.right || bottom <= why.top || top >= why.bottom;
+    });
+  });
 for (const [where, emotes] of Object.entries(PLACED)) {
-  for (const [size, how] of TOUCHED)
+  for (const [size, how] of [...TOUCHED, LOW])
     add(`an emote that failed, the plus ${where}: ${size}, the words stand while the mark is there`, { ...how, emotes }, async (it) => {
       for (const step of FAIL) await it.press(step);
       await it.page.locator('#emote-add').scrollIntoViewIfNeeded();
       await it.page.locator('#emote-add-why').scrollIntoViewIfNeeded();
       await stands(it, '#emote-add-why', 'server trouble');
+      same(await clearOfEmotes(it), true, 'the words lie over no emote and not over the plus');
+      const [ink, plain] = await it.page.evaluate(() => ['emote-add-why', 'group-manage-title'].map((id) => getComputedStyle(document.getElementById(id)).color));
+      same(ink, plain, 'the colour of the words');
       same(await it.page.locator('#emote-add').getAttribute('aria-label'), 'add emote: server trouble', 'what a screen reader hears');
     });
   add(`an emote that failed, the plus ${where}: a computer has the tooltip alone`, { touch: false, emotes }, async (it) => {
@@ -256,6 +269,63 @@ for (const [where, emotes] of Object.entries(PLACED)) {
     await it.until(it.words, ['server trouble'], 'the tooltip');
   });
 }
+for (const [where, emotes] of [['in the first row', 2], ['in the last place of all', 49]])
+  add(`an emote that failed, the plus ${where}: a narrow window with a mouse, the label gives way to the tooltip`, { touch: false, width: 600, emotes }, async (it) => {
+    for (const step of FAIL) await it.press(step);
+    await it.page.mouse.move(2, 2);
+    await it.page.locator('#emote-add-why').scrollIntoViewIfNeeded();
+    await stands(it, '#emote-add-why', 'server trouble');
+    const label = () => it.page.locator('#emote-add-why').evaluate((one) => one.checkVisibility({ visibilityProperty: true }));
+    await it.page.locator('#emote-add').hover();
+    await it.until(it.words, ['server trouble'], 'the tooltip');
+    same(await label(), false, 'the label while the tooltip is open');
+    await it.page.mouse.move(2, 2);
+    await it.until(it.words, [], 'the tooltip after the mouse left');
+    same(await label(), true, 'the label after the mouse left');
+  });
+add('an emote that failed: a phone, a change that works takes the words away', {}, async (it) => {
+  for (const step of FAIL) await it.press(step);
+  await stands(it, '#emote-add-why', 'server trouble');
+  it.at.trouble = '';
+  for (const step of FAIL.slice(1)) await it.press(step);
+  await it.until(() => it.page.locator('#emote-add-why').count(), 0, 'the words after a change that worked');
+  same(it.at.sent.filter((one) => one.startsWith('DELETE')).length, 2, 'deletes that were sent');
+  same(await it.page.locator('#emote-add').getAttribute('aria-label'), 'add emote', 'what a screen reader hears');
+});
+const LOW_SMALL = ['a low window, 320 wide, text 125', { width: 320, height: 420, text: 125 }];
+const SMALL = TOUCHED[3];
+const CUT = [['in the last column', 4, TOUCHED.slice(0, 4)], ['in the first column', 5, [SMALL]], ['in a middle row', 22, [SMALL, LOW_SMALL]], ['in the last place of all', 49, TOUCHED.slice(0, 4)]];
+for (const [where, emotes, sizes] of CUT)
+  for (const [size, how] of sizes)
+    add(`a long sentence for an emote, the plus ${where}: ${size}, it is cut, a tap opens it and the next closes it`, { ...how, emotes }, async (it) => {
+      it.at.trouble = LONG_WORDS;
+      for (const step of FAIL) await it.press(step);
+      const label = it.page.locator('#emote-add-why');
+      await label.scrollIntoViewIfNeeded();
+      const cut = async () => (await drawn(it.page, '#emote-add-why')).cut;
+      await it.until(cut, true, 'the sentence is cut');
+      const { over, lines } = await drawn(it.page, '#emote-add-why');
+      same([over, lines, await clearOfEmotes(it)], [[], 1, true], 'the cut sentence lies over nothing, on one line');
+      const before = await it.places();
+      const sent = () => it.at.sent.filter((one) => !one.startsWith('HEAD'));
+      const first = sent();
+      await it.press('#emote-add-why');
+      await it.until(cut, false, 'the opened sentence');
+      same([await it.whole('#emote-add-why'), await clearOfEmotes(it), (await drawn(it.page, '#emote-add-why')).over], [true, true, []], 'the opened sentence is whole and over nothing');
+      await it.press('#emote-add-why');
+      await it.until(cut, true, 'the sentence after a second tap');
+      same((await it.places()) === before, true, 'everything stands where it stood');
+      await it.press('#emote-add-why');
+      await it.until(cut, false, 'the sentence opened again');
+      await it.press('#group-manage-title');
+      await it.until(cut, true, 'the sentence after a tap elsewhere');
+      same(sent(), first, 'what was sent');
+    });
+add('an emote that failed in a full group: a phone, there is no plus and a notice says why', { emotes: 50 }, async (it) => {
+  for (const step of FAIL) await it.press(step);
+  await it.page.locator('#emote-error-dialog').waitFor();
+  same([(await it.page.locator('#emote-error-dialog').innerText()).includes('server trouble'), await it.page.locator('#emote-add, #emote-add-why').count()], [true, 0], 'the notice and no label');
+});
 
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 add('an upload that failed: a phone, the words follow those of the cross and stay, and a later failure is told too', {}, async (it) => {
@@ -272,6 +342,22 @@ add('an upload that failed: a phone, the words follow those of the cross and sta
   it.at.trouble = 'try again later';
   for (const step of FAIL.slice(1)) await it.press(step);
   await stands(it, '#emote-add-why', 'try again later');
+});
+add('an upload that failed: a phone, the tap on the cross that starts the next upload takes the words away', {}, async (it) => {
+  const leaf = { name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE };
+  const uploads = () => it.at.sent.filter((one) => one.startsWith('POST') || one.startsWith('PUT')).length;
+  await it.press('#manage-tab-emotes');
+  await it.page.locator('#emote-file').setInputFiles(leaf);
+  await it.press('#crop-use:not([disabled])');
+  await it.page.locator('#emote-add-why').waitFor({ timeout: 8000 });
+  same(uploads(), 1, 'uploads that were sent');
+  it.at.trouble = '';
+  const asked = it.page.waitForEvent('filechooser');
+  await it.press('#manage-emotes [data-upload-phase=fail] [role=img]');
+  await (await asked).setFiles(leaf);
+  await it.press('#crop-use:not([disabled])');
+  await it.until(() => it.page.locator('#emote-add-why').count(), 0, 'the words after the next upload began');
+  await it.until(uploads, 2, 'uploads that were sent');
 });
 
 (async () => {
