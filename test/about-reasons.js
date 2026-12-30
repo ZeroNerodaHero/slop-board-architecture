@@ -8,6 +8,7 @@ const VIEWS = {
   'narrow phone': { width: 320, height: 640, touch: true },
   'phone at 125': { width: 390, height: 844, touch: true, size: 125 },
   'narrow phone at 125': { width: 320, height: 640, touch: true, size: 125 },
+  'turned phone': { width: 740, height: 360, touch: true },
   tablet: { width: 1024, height: 768, touch: true },
   'tablet at 125': { width: 1024, height: 768, touch: true, size: 125 },
   computer: { width: 1280, height: 800, touch: false }
@@ -455,6 +456,62 @@ const CASES = {
       same(before.length, inside.length + 1, 'the places in the window');
       await without(page, '#about-modal-face [data-sound-why]');
       same(await places(page, inside), before, 'places in the window without the words');
+    }
+  },
+  'sound: a narrow block at the edge leaves the page as wide as the screen': {
+    views: ['tablet', 'turned phone'],
+    how: { edit: false, blocks: [WORDS, ...NARROW.slice(1, 3).map((one) => ({ ...one, col: 17 - one.w }))] },
+    async run({ page, view }) {
+      await page.locator(`button[aria-label="${BROKEN}"]`).nth(1).waitFor();
+      await wait(300);
+      const wide = await page.evaluate(() => document.scrollingElement.scrollWidth);
+      same(Math.max(wide, view.width), view.width, 'the width of the page');
+    }
+  },
+  'sound: the words in the window follow its scale': {
+    views: ['phone at 125', 'tablet'],
+    how: { blocks: [WORDS, ...NARROW] },
+    async run({ page, view }) {
+      const steps = view.width < 768 ? [[340, 844], [320, 640], [360, 740], [430, 932], [480, 844], [560, 844], [640, 844], [740, 360], [390, 844]] : [[900, 768], [800, 768], [780, 1024], [820, 1180], [1180, 820], [1366, 1024], [1024, 500], [1024, 768]];
+      await page.evaluate((sound) => {
+        window.wrong = [];
+        const look = () => {
+          const bar = document.querySelector(`#about-modal-face ${sound}`);
+          if (!bar) return;
+          const all = [...bar.parentElement.querySelectorAll('[data-sound-why]')];
+          const room = bar.getBoundingClientRect();
+          const time = bar.nextElementSibling.getBoundingClientRect();
+          const shown = all.filter((el) => getComputedStyle(el).visibility === 'visible');
+          const fits = all.find((el) => el.getBoundingClientRect().width <= room.width + 0.01);
+          const late = shown.length > 0 && shown[0].getBoundingClientRect().right > time.left;
+          if (shown.length > 1 || shown[0] !== fits || late) window.wrong.push([window.step, shown.map((el) => el.textContent).join(), fits?.textContent ?? '', late]);
+          window.told?.add(shown.map((el) => el.textContent).join());
+        };
+        const channel = new MessageChannel();
+        channel.port1.onmessage = look;
+        const frame = () => {
+          channel.port2.postMessage(0);
+          requestAnimationFrame(frame);
+        };
+        window.told = new Set();
+        requestAnimationFrame(frame);
+      }, BAR_OF);
+      const wrong = [];
+      for (const { id, w } of NARROW.slice(1, 4)) {
+        await page.locator(`[data-block="${id}"] > [role=button]`).focus();
+        await page.keyboard.press('Enter');
+        await page.locator('#about-modal-face [data-sound-why]').first().waitFor({ state: 'attached' });
+        await wait(300);
+        for (const [width, height] of steps) {
+          await page.evaluate((now) => (window.step = now), `${w} columns, ${width} x ${height}`);
+          await page.setViewportSize({ width, height });
+          await wait(120);
+          wrong.push(...(await page.evaluate(() => window.wrong.splice(0).map((one) => one.join(' | ')))));
+        }
+        await page.keyboard.press('Escape');
+        await page.locator('#about-modal-face').waitFor({ state: 'detached' });
+      }
+      same([[...new Set(wrong)], await page.evaluate(() => [...window.told].sort())], [[], ['', SHORT, BROKEN]], 'steps with wrong words, and the words told');
     }
   },
   'sound: the grid of the editor keeps it in the bar': {
