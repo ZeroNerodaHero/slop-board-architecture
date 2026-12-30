@@ -27,7 +27,7 @@ const STUBS: Record<string, string> = {
   'shared-components/ConfirmDialog.tsx': `export const ConfirmDialog = ${NOTHING};`,
   'shared-components/MenuButton.tsx': `export const MenuButton = ${NOTHING};`,
   'shared-components/NoticeDialog.tsx': `export const NoticeDialog = ${NOTHING}; export const TextNotice = ${NOTHING};`,
-  'shared-components/Tooltip.tsx': `export const Tooltip = ${NOTHING};`
+  'shared-components/Tooltip.tsx': `export const TIP_CARD = ''; export const Tooltip = ${NOTHING};`
 };
 
 registerHooks({

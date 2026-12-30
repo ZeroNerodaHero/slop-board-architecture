@@ -1,5 +1,5 @@
 import { RiCloseLine } from '@remixicon/react';
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { type AboutBlock, kindWord } from '@/infra/about-blocks';
@@ -230,7 +230,7 @@ export function BlockModal({
               >
                 <div
                   id="about-modal-face"
-                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left' }}
+                  style={{ width: fit.w, height: fit.h, transform: `scale(${fit.k})`, transformOrigin: 'top left', '--why-zoom': 1 / fit.k } as CSSProperties}
                   className="overflow-hidden"
                 >
                   <BlockView b={b} name={name} meta={meta} edit ink={{ id: `about-modal-ink-${b.id}`, on: true, editable: true, bar: false, onPatch, onFull }} />

@@ -28,7 +28,7 @@ import { Face } from '@/shared-components/Face';
 import { PlainPicture } from '@/shared-components/PlainPicture';
 import { Segmented } from '@/shared-components/Segmented';
 import { SOCIAL_ICON } from '@/shared-components/Socials';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TIP_CARD, Tooltip } from '@/shared-components/Tooltip';
 import { signPieces, useSigns } from '@/shared-components/direction-marks';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
 import { cn } from '@/utils/cn';
@@ -670,6 +670,13 @@ function Clip({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boo
   );
 }
 
+const SOUND_BROKEN = 'cannot play this sound';
+const SOUND_WHY = cn(
+  'pointer-events-none absolute left-8 top-1/2 hidden w-max min-w-min max-w-[calc((100%_-_2rem)/var(--why-zoom,1))] origin-left -translate-y-1/2 scale-[var(--why-zoom,1)] text-balance text-left font-sans max-md:block [@media(hover:none)_and_(pointer:coarse)]:block',
+  TIP_CARD,
+  'py-0 !text-textPrimary'
+);
+
 function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -698,11 +705,11 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           onError={() => setBroken(true)}
         />
       )}
-      <div className="flex items-center gap-2">
-        <Tooltip content={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}>
+      <div className="flex items-center gap-2 max-md:relative [@media(hover:none)_and_(pointer:coarse)]:relative">
+        <Tooltip content={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}>
           <button
             type="button"
-            aria-label={broken ? 'cannot play this sound' : playing ? 'pause' : 'play'}
+            aria-label={broken ? SOUND_BROKEN : playing ? 'pause' : 'play'}
             disabled={broken || still}
             onClick={(e) => {
               e.stopPropagation();
@@ -738,6 +745,11 @@ function Sound({ b, name, edit, still }: { b: AboutBlock; name: string; edit: bo
           <div className="h-full bg-primaryBlue/40" style={{ width: `${length ? (time / length) * 100 : 0}%` }} />
         </div>
         <span className="shrink-0 text-xs tabular-nums text-textTertiary">{fmtClock(length ? length - time : 0)}</span>
+        {broken && (
+          <span aria-hidden data-sound-why="" className={SOUND_WHY}>
+            {SOUND_BROKEN}
+          </span>
+        )}
       </div>
     </Shell>
   );
