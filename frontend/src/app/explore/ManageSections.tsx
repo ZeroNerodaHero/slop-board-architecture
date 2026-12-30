@@ -1865,7 +1865,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           await orTried(
             savedInRoom(
               server,
-              api.setChannelCooldown(server, open.from, open.cooldown, undefined, turn),
+              api.setChannelCooldown(server, open.from, open.cooldown, open.uid, turn),
               (change) => change.what === 'channel_cooldown' && change.channel === open.from && change.cooldown === open.cooldown,
               (now) => ({ ...now, channels: now.channels?.map((c) => (c === channelOf(now.channels, open) ? { ...c, cooldown: open.cooldown } : c)) })
             ),
@@ -1874,7 +1874,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         press.done('cooldown');
         if (!same()) return;
         inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
-        if (clean !== open.from) await editChannel(server, open.from, { name: clean }, true, turn);
+        if (clean !== open.from) await editChannel(server, open.from, { name: clean, uid: open.uid }, true, turn);
         press.done('name');
         last.current = { draft: open, saved: true };
         if (!stay) close();

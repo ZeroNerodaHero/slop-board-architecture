@@ -30,6 +30,10 @@ function site(crowd) {
   at.news = (what, more) => {
     for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what, ...more }));
   };
+  const channelAt = (path, uid) => {
+    const named = /\/channels\/([\w-]+)/.exec(path)[1];
+    return room.channels.findIndex((one) => (uid ? one.uid === uid : one.name === named));
+  };
   const SAVES = [
     [/^PUT .*\/garden\/about$/, ({ about }) => ((room.about = about), ['about', { about }, { about }])],
     [/^PUT .*\/garden\/tab-title$/, ({ tab_title }) => ((room.tab_title = tab_title), ['tab_title', { tab_title }, { tab_title }])],
@@ -44,16 +48,18 @@ function site(crowd) {
       return ['badge', { badge, badge_changed_at: room.badge_changed_at }, { badge, badge_changed_at: room.badge_changed_at }];
     }],
     [/^PUT .*\/garden\/owner-role$/, ({ name }) => ((room.owner_role = name), ['owner_role', { name }, { name }])],
-    [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name }) => {
-      const channel = room.channels[1].name;
-      room.channels[1] = { ...room.channels[1], name };
+    [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name, uid }, path) => {
+      const i = channelAt(path, uid);
+      const channel = room.channels[i].name;
+      room.channels[i] = { ...room.channels[i], name };
       room.roles = room.roles.map((role) => ({ ...role, channels: role.channels.map((one) => (one === channel ? name : one)) }));
-      return ['channel_renamed', { channel, name, uid: 'u2' }, room.channels[1]];
+      return ['channel_renamed', { channel, name, uid: room.channels[i].uid }, room.channels[i]];
     }],
     [/^PATCH .*\/garden\/roles\/r1$/, ({ perms, ...part }) => ((room.roles[0] = { ...room.roles[0], ...part, perms: { ...room.roles[0].perms, ...perms } }), ['role', { role: room.roles[0] }, room.roles[0]])],
-    [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds }) => {
-      room.channels[1] = { ...room.channels[1], cooldown: seconds };
-      return ['channel_cooldown', { channel: room.channels[1].name, cooldown: seconds }, { cooldown: seconds }];
+    [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds, uid }, path) => {
+      const i = channelAt(path, uid);
+      room.channels[i] = { ...room.channels[i], cooldown: seconds };
+      return ['channel_cooldown', { channel: room.channels[i].name, cooldown: seconds }, { cooldown: seconds }];
     }],
     [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ add, remove = [] }) => {
       const { name } = room.channels[1];
@@ -65,7 +71,7 @@ function site(crowd) {
   ];
   const me = { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   at.theirs = (path, body) => {
-    const [what, news] = SAVES.find(([ask]) => ask.test(path))[1](body);
+    const [what, news] = SAVES.find(([ask]) => ask.test(path))[1](body, path);
     at.news(what, news);
   };
   const answers = {
@@ -195,6 +201,7 @@ function site(crowd) {
       if (who) return member ? [200, member] : [404, { error: 'they are not in the group' }];
       if (at.deleted) return [404, { error: 'no such group' }];
     }
+    if (at.look && method === 'GET' && path === '/api/groups/garden') return at.look();
     const around = /^\/chat\/garden\/general\/around\/([\d-]+)$/.exec(path)?.[1];
     if (around) return lists.lines.some(({ id }) => id === around) ? [200, { lines: lists.lines }] : [404, { error: 'no such line' }];
     const asks = `${method} ${path.replace(/^\/api\/groups\/garden\/?/, '')}`;
@@ -220,15 +227,15 @@ function site(crowd) {
     }
     if (!at.newsFirst) await hold;
     const channel = /\/channels\/([\w-]+)/.exec(path)?.[1];
-    if (channel && !room.channels.some(({ name }) => name === channel)) return [404, { error: `no such channel: ${channel}` }];
-    const [what, news, done] = save[1](body);
+    if (channel && channelAt(path, body.uid) < 0) return [404, { error: 'no such channel' }];
+    const [what, news, done] = save[1](body, path);
     at.before?.();
     if (what) at.news(what, news);
     if (at.newsFirst) await hold;
     return [200, done];
   };
   at.read = (path) => (path in answers ? [200, answers[path]] : [404, null]);
-  at.store = (method, path, body) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body)[2];
+  at.store = (method, path, body) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body, path)[2];
   return at;
 }
 
