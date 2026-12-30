@@ -2095,7 +2095,7 @@ const cropOver = (field) => async (at) => {
   await until(() => box9(at).file === 99, 'the cut picture is saved');
   const { blocks } = api.draft;
   same([box9(at).href, blocks.find((b) => b.id === 'held1').md, blocks.filter((b) => b.file).length], field === 'link' ? [`https://${CROP_LINK}`, 'old words', 1] : ['', CROP_LINE, 1], 'the saved draft');
-  same(`#${await focus(at)}`, sel, 'the cursor after the crop');
+  same([await valueOf(at, sel), `#${await focus(at)}`], [line, sel], 'the words and the cursor after the crop');
 };
 const cropAtRest = async (at) => {
   const land = await asksCrop(at);

@@ -33,7 +33,7 @@ async function open(browser, phone, md) {
   const host = new URL(BASE).host;
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const live = { cols: 16, pcols: 3, blocks: [typeof md === 'string' ? block(FIRST, 1, md) : { ...block(FIRST, 1, ''), ...md }, block(SECOND, 9, 'second')] };
+  const live = { cols: 16, pcols: 3, blocks: Array.isArray(md) ? md : [typeof md === 'string' ? block(FIRST, 1, md) : { ...block(FIRST, 1, ''), ...md }, block(SECOND, 9, 'second')] };
   const api = { draft: live, saves: 0, refused: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
@@ -546,14 +546,56 @@ const LEAVES = {
   tab: ({ page }) => page.keyboard.press('Tab'),
   'shift and tab': ({ page }) => page.keyboard.press('Shift+Tab'),
   'a press elsewhere': (at) => at.page.locator('#about-set-w-value, #about-set-w').first().click(),
-  'another window': ({ page }) => page.locator(LINK).evaluate((el) => {
-    el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-    setTimeout(() => el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })), 60);
-  }),
   'the done key': (at) => at.phone ? at.page.keyboard.press('Enter') : at.page.keyboard.press('Tab'),
   'the cross': (at) => closed(at, ({ page }) => page.locator('#about-modal-close').click()),
   escape: (at) => closed(at, ({ page }) => page.keyboard.press('Escape')),
   'a press beside the window': (at) => closed(at, ({ page }) => page.mouse.click(4, 60))
+};
+const awayAndBack = async ({ context, page }, look) => {
+  const other = await context.newPage();
+  await other.goto('about:blank');
+  await other.bringToFront();
+  await wait(200);
+  await look('with another page in front');
+  await page.bringToFront();
+  await other.close();
+  await look('with the page back in front');
+  const tell = (away) => page.locator(LINK).evaluate((el, gone) => {
+    const names = gone ? ['blur', 'focusout'] : ['focus', 'focusin'];
+    for (const name of names) el.dispatchEvent(new FocusEvent(name, { bubbles: name.startsWith('focus') && name !== 'focus' }));
+    if (gone) window.dispatchEvent(new Event('blur'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (gone ? 'hidden' : 'visible') });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, away);
+  await tell(true);
+  await wait(200);
+  await look('while the window is away');
+  await tell(false);
+  await look('after the window is back');
+};
+const CODED = 'https://xn--mnchen-3ya.example/';
+const LETTERED = 'https://m\u00fcnchen.example/';
+const PREVIEWED = [
+  ['shop.example', 'https://shop.example/'], ['https://shop.example)', 'https://shop.example/'], ['"https://shop.example"', 'https://shop.example/'], ['(https://shop.example/moss_(plant))', 'https://shop.example/moss_(plant)'],
+  ['\u200bhttps://shop.example/', 'https://shop.example/'], ['SHOP.example/A b', 'https://shop.example/A%20b'], ['https://shop.example/a|b', `https://shop.example/a${ENGINE === 'chromium' ? '%7C' : '|'}b`], ['https://shop.example\\a', 'https://shop.example/a'],
+  ['m\u00fcnchen.example', CODED, LETTERED], ['mu\u0308nchen.example', CODED, LETTERED], ['M\u00dcNCHEN.example', CODED, LETTERED], [CODED, CODED, LETTERED], ['sh\u043ep.example', 'https://xn--shp-ted.example/'],
+  ['https://shop.example/?a=[1]', 'https://shop.example/?a=[1]'], ['shop.example.', 'https://shop.example./'], ['https://shop.example:443/', 'https://shop.example/'], ['https://shop.example:80/', 'https://shop.example:80/'],
+  ['shop.example/a#b', 'https://shop.example/a#b'], ['https://shop.example/%41%c3%bc', 'https://shop.example/%41%c3%bc'], ['https://[::1])', 'https://[::1]/'],
+  ['https//shop.example', ''], ['https://https://shop.example', ''], ['https://sh(op.example/a', ''], ['ftp://shop.example/a', ''], ['https://xn--a.example/', '']
+];
+const rowId = (i) => `rrrrrrrr${100 + i}`;
+const previewLinks = async ({ page, phone }) => {
+  if (await page.locator('#about-modal-close').count()) await page.locator('#about-modal-close').click();
+  await page.locator('#about-block-modal').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => !history.state?.mobileSheet);
+  if (phone) await page.locator('#about-more').click();
+  await page.locator('#about-preview').click();
+  await page.locator('#about-preview-close').waitFor();
+  await wait(300);
+  const links = await page.locator('#about-preview-close').evaluate(() => [...document.querySelectorAll('a[data-text-link]')].map((one) => [one.id.replace('about-text-link-', ''), one.getAttribute('href')]));
+  await page.locator('#about-preview-close').click();
+  await page.locator('#about-preview-close').waitFor({ state: 'detached' });
+  return links;
 };
 const REASONS = [['ftp://shop.example/a', NO_START], ['https://xn--a.example/', BAD_SITE], [address(501), TOO_LONG], ['https://ann@shop.example/', 'take out the name before @'], ['https://my shop.example/', SPACED], ['https://shop.example:99999/', BAD_PORT], ['https://', NO_SITE], ['https//shop.example', BAD_START], ['https://https://shop.example', TWO_STARTS]];
 const GOOD = 'https://shop.example/a';
@@ -1725,6 +1767,27 @@ const movedInBox = {
   'cdp: plain and bold words dragged with the copy key do not break the line': moveInBox({ start: MARKED, first: 'the', last: 'bold', to: 'lark', copy: true, after: `moss lathe **bold**rk fern\n\nthe **bold elk** end` })
 };
 
+const fromTitle = (text, site, saved = site) => [{ ...headed('title', 40), href: GOOD }, async (at) => {
+  const { page } = at;
+  await enterField(at, 'title', 0);
+  await page.keyboard.type('q');
+  await page.locator(LINK).focus();
+  await page.locator(LINK).evaluate((el) => el.select());
+  await page.keyboard.insertText(text);
+  await enterField(at, 'title', 3);
+  await until(async () => (await linkNow(at))[0] === site && href(at) === saved, 'the clean address is shown and saved');
+  for (const [key, times, want] of [['z', 1, GOOD], ['Shift+z', 3, site], ['z', 3, GOOD], ['Shift+z', 1, site]]) {
+    for (let i = 0; i < times; i += 1) {
+      await page.keyboard.press(`${mod}+${key}`);
+      await wait(150);
+      const [now] = await linkNow(at);
+      expect([GOOD, site].includes(now), `the link is ${now} after ${key}`);
+    }
+    if (times === 3 || want === GOOD) await until(async () => (await linkNow(at))[0] === want, `${key} shows ${want}`);
+    await until(async () => href(at) === ((await linkNow(at))[0] === site ? saved : GOOD), `${key} saves what is shown`);
+  }
+}];
+
 const signs = Object.fromEntries(
   [['flag', FLAG], ['family', FAMILY], ['dark thumb', '\u{1F44D}\u{1F3FF}'], ['loose accent', 'e\u0301'], ['key cap', '1\ufe0f\u20e3']].map(([name, sign]) => [
     `a ${name} at the limit goes in whole or not at all`,
@@ -1893,51 +1956,111 @@ const tests = {
     await link(at, text, '', 'https://shop.example/');
   }],
   'link: one undo after the field was left brings the link before, one redo the clean one': [{ md: 'odd', href: GOOD }, async (at) => {
-    const site = 'https://shop.example/';
     const { page } = at;
     await edit(at, FIRST);
     await page.locator(LINK).focus();
     await page.keyboard.press('Tab');
     await wait(900);
     expect(at.api.saves === 0 && (await page.locator('#about-undo').isDisabled()), 'a look at the link made a step or a save');
-    const step = async (key, want) => {
+    const step = async (key, want, kept = want) => {
       await page.keyboard.press(key);
-      await until(() => href(at) === want, `${key} saves ${want}`);
+      await until(() => href(at) === kept, `${key} saves ${kept}`);
       await linkReads(at, want, `after ${key}`);
     };
-    for (const text of ['https://shop.example)', '"https://shop.example"']) {
+    for (const [text, site, saved = site] of [['https://shop.example)', 'https://shop.example/'], ['M\u00dcNCHEN.example', LETTERED, CODED]]) {
       await page.locator(LINK).focus();
       await page.locator(LINK).evaluate((el) => el.select());
       await page.keyboard.insertText(text);
-      await until(() => href(at) === site, 'the link is saved');
+      await until(() => href(at) === saved, 'the link is saved');
       await page.keyboard.press('Tab');
       await linkReads(at, site, 'after tab');
       await step(`${mod}+z`, GOOD);
       expect(await page.locator('#about-undo').isDisabled(), 'the leave is a step of its own');
-      await step(`${mod}+Shift+z`, site);
+      await step(`${mod}+Shift+z`, site, saved);
       await step(`${mod}+z`, GOOD);
     }
   }],
-  "link: the browser's undo and redo from the title bring a left link back and forth whole": [{ ...headed('title', 40), href: GOOD }, async (at) => {
-    const site = 'https://shop.example/';
+  "link: the browser's undo and redo from the title bring a left link back and forth whole": fromTitle('https://shop.example)', 'https://shop.example/'),
+  "link: the browser's undo and redo from the title bring a site name in letters back and forth": fromTitle('m\u00fcnchen.example', LETTERED, CODED),
+  'link: another window takes the focus and gives it back, and the letters, the caret and the undo stay': ['odd', async (at) => {
+    const text = 'shop.example';
     const { page } = at;
-    await enterField(at, 'title', 0);
-    await page.keyboard.type('q');
+    await edit(at, FIRST);
+    await typeLink(at, text);
+    await wait(900);
+    await awayAndBack(at, (when) => linkIs(at, [text, text.length, text.length, true], when));
+    await page.keyboard.press('Shift+ArrowLeft');
+    await awayAndBack(at, (when) => linkIs(at, [text, text.length - 1, text.length, true], `with a letter picked, ${when}`));
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.type('/a');
+    await link(at, `${text}/a`, '', `https://${text}/a`);
+    await page.keyboard.press(`${mod}+z`);
+    await wait(900);
+    const [now] = await linkNow(at);
+    expect(now !== `${text}/a` && text.startsWith(now), `the undo leaves ${now}`);
+    expect(href(at) === (now && `https://${now}/`), `the undo is saved as ${href(at)}`);
+  }],
+  'link: a left field shows the site name in letters, and the coded one is saved': [{ md: 'odd', href: CODED }, async (at) => {
+    const { page } = at;
+    const mixed = 'https://xn--shp-ted.example/';
+    await edit(at, FIRST);
+    await linkReads(at, LETTERED, 'on an old page');
     await page.locator(LINK).focus();
-    await page.locator(LINK).evaluate((el) => el.select());
-    await page.keyboard.insertText('https://shop.example)');
-    await enterField(at, 'title', 3);
-    await until(async () => (await linkNow(at))[0] === site && href(at) === site, 'the clean address is shown and saved');
-    for (const [key, times, want] of [['z', 1, GOOD], ['Shift+z', 3, site], ['z', 3, GOOD], ['Shift+z', 1, site]]) {
-      for (let i = 0; i < times; i += 1) {
-        await page.keyboard.press(`${mod}+${key}`);
-        await wait(150);
-        const [now] = await linkNow(at);
-        expect([GOOD, site].includes(now), `the link is ${now} after ${key}`);
-      }
-      if (times === 3 || want === GOOD) await until(async () => (await linkNow(at))[0] === want, `${key} shows ${want}`);
-      await until(async () => (await linkNow(at))[0] === href(at), `${key} saves what is shown`);
+    await page.keyboard.press('Tab');
+    await wait(900);
+    await linkReads(at, LETTERED, 'after a look');
+    expect(at.api.saves === 0 && (await page.locator('#about-undo').isDisabled()), 'a look at the old link made a step or a save');
+    for (const [enter, text, shown, saved] of [[typeLink, 'sh\u043ep.example', mixed, mixed], [typeLink, 'm\u00fcnchen.example', LETTERED, CODED], [pasteLink, mixed, mixed, mixed], [pasteLink, 'xn--mnchen-3ya.example', LETTERED, CODED], [typeLink, 'M\u00dcNCHEN.example/a b', `${LETTERED}a%20b`, `${CODED}a%20b`]]) {
+      await enterLink(at, '');
+      await enter(at, text);
+      await link(at, text, '', saved);
+      const { saves } = at.api;
+      await page.keyboard.press('Tab');
+      await linkReads(at, shown, 'after tab');
+      await wait(800);
+      expect(at.api.saves === saves && href(at) === saved, 'the leave was saved');
     }
+  }],
+  'link: the preview leads where a save leads, for every kind of link': [[{ ...block(FIRST, 1, 'odd'), href: OLD_SITE }, ...PREVIEWED.map((_, i) => ({ ...block(rowId(i), 1, `row ${i}`), row: 5 + 4 * i }))], async (at) => {
+    const { page, api } = at;
+    const leaves = async (text) => {
+      await enterLink(at, text);
+      await page.keyboard.press('Tab');
+    };
+    for (const [i, [text, saved, shown = saved || text]] of PREVIEWED.entries()) {
+      await edit(at, rowId(i));
+      for (const words of [text, shown, text]) {
+        await leaves(words);
+        await linkReads(at, shown, `after ${words}`);
+      }
+    }
+    const want = [[FIRST, OLD_SITE], ...PREVIEWED.flatMap(([, saved], i) => (saved ? [[rowId(i), saved]] : []))];
+    const drafted = () => api.draft.blocks.filter((b) => b.href).map((b) => [b.id, b.href]);
+    sameJson(await previewLinks(at), want, 'the links of the preview');
+    await until(() => JSON.stringify(drafted()) === JSON.stringify(want), `the saved links are those of the preview, they are ${JSON.stringify(drafted())}`);
+    await wait(900);
+    const { saves } = api;
+    sameJson(await previewLinks(at), want, 'the links of the preview once all is saved');
+    await wait(900);
+    expect(api.saves === saves, 'the preview saved something');
+  }],
+  'link: the preview leads where a save leads after undo, redo and a duplicate': [{ md: 'odd', href: GOOD }, async (at) => {
+    const { page } = at;
+    const leads = async (want, when) => sameJson((await previewLinks(at)).map(([, to]) => to), want, `the preview ${when}`);
+    const site = 'https://shop.example/';
+    await edit(at, FIRST);
+    await enterLink(at, 'https://shop.example)');
+    await page.keyboard.press('Tab');
+    await linkReads(at, site, 'after tab');
+    await leads([site], 'after a leave');
+    await page.locator('#about-undo').click();
+    await leads([GOOD], 'after an undo');
+    await page.locator('#about-redo').click();
+    await leads([site], 'after a redo');
+    await edit(at, FIRST);
+    await page.locator('#about-duplicate').click();
+    await leads([site, site], 'after a duplicate');
+    await until(() => at.api.draft.blocks.filter((b) => b.href === site).length === 2, 'both links are saved');
   }],
   'link: a start that is typed wrong is marked, and neither saved nor published': ['odd', async (at) => {
     await edit(at, FIRST);

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { ProfileEmpty } from '@/app/profile/PhoneProfile';
 import { PhoneBarSample } from '@/app/profile/PhoneProfileSample';
-import { type AboutBlock, shownBlocks, withoutSocials } from '@/infra/about-blocks';
+import { type AboutBlock, shownBlocks, withoutSocials, withSentLink } from '@/infra/about-blocks';
 import type { PresetSlots } from '@/infra/about-presets';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { copyText } from '@/infra/copy-text';
@@ -211,7 +211,7 @@ export function AboutPreview({
   const small = useIsMobile();
   const tight = useAtomValue(textSizeAtom) > 100;
   const peek = useProfileCard(name);
-  const doc = useMemo(() => ({ blocks, cols, meta }), [blocks, cols, meta]);
+  const doc = useMemo(() => ({ blocks: blocks.map(withSentLink), cols, meta }), [blocks, cols, meta]);
   useStackedWindow(root, 'about-preview');
   useLooseEscape(root, 'about-preview', onClose);
   useSheetBack(onClose, true, 'about-preview');
