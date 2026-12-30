@@ -21,6 +21,7 @@ const OLDER_PX = 900;
 const LAND_MS = 3000;
 const STAY_MS = 700;
 const CARD_MS = [0, 30, 80, 150, 300];
+const OLDER_MS = [0, 40, 0];
 const JUMP_SLOWED = 4;
 const SETTLES_PX = 12;
 const STANDS_PX = 3;
@@ -319,9 +320,9 @@ async function reaches(page, n, start) {
 const jumpsTo = (page, how, n) =>
   landsOn(page, n, () => page.evaluate(async ([name, how, id]) => (await import('/src/infra/atoms/chat-atoms.ts')).serverChat(name)[how](id), [NAME, how, lineOf(n).id]));
 
-async function staysLanded(page, id, act = null, cards = null) {
+async function staysLanded(page, id, act = null, comes = null) {
   const watch = page.evaluate(
-    async ([name, id, frames, middle, limit, cards]) => {
+    async ([name, id, frames, middle, limit, comes]) => {
       const kick = document.createElement('div');
       kick.style.cssText = 'position:fixed;left:-50px;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none';
       let deep = kick;
@@ -366,7 +367,7 @@ async function staysLanded(page, id, act = null, cards = null) {
           same = placed && top !== null && rest !== null && Math.abs(top - rest) < 1 ? same + 1 : 0;
           rest = top;
           window.atRest = same >= frames;
-          if (window.atRest && cards) setTimeout(() => cards.ids.forEach((id) => room.onWire({ type: 'embed', id, embed: { url: 'https://a.example/', title: 'a page' } }, 'general')), cards.wait);
+          if (window.atRest && comes) setTimeout(() => (comes.ids ? comes.ids.forEach((id) => room.onWire({ type: 'embed', id, embed: { url: 'https://a.example/', title: 'a page' } }, 'general')) : window.landsOlder()), comes.wait);
         }
       }
       first.disconnect();
@@ -376,15 +377,15 @@ async function staysLanded(page, id, act = null, cards = null) {
       window.atRest = false;
       return { most: rested ? most : 'never at rest', places };
     },
-    [NAME, id, cards ? 3 : 6, MIDDLE_PX, 30000, cards]
+    [NAME, id, comes ? comes.after : 6, MIDDLE_PX, 30000, comes]
   );
   watch.catch(() => {});
   await page.waitForFunction(() => window.atRest, null, { timeout: 10000 });
   await act?.();
-  await page.waitForTimeout(cards ? cards.wait + STOOD_MS : STAY_MS);
+  await page.waitForTimeout(comes ? comes.wait + STOOD_MS : STAY_MS);
   await page.evaluate(() => (window.landedDone = true));
   const { most, places } = await watch;
-  expect(most < (cards ? STANDS_PX : SETTLES_PX), `the line jumped to moved ${most}${typeof most === 'number' ? 'px' : ''}, painted at ${places.join(', ')}px`);
+  expect(most < (comes ? comes.most : SETTLES_PX), `the line jumped to moved ${most}${typeof most === 'number' ? 'px' : ''}, painted at ${places.join(', ')}px`);
   return most;
 }
 
@@ -1037,7 +1038,7 @@ const CASES = {
     const moves = [];
     for (const [turn, wait] of CARD_MS.entries()) {
       const n = 230 - turn * 9;
-      moves.push(await staysLanded(page, lineOf(n).id, null, { ids: [1, 3, 5].map((up) => lineOf(n - up).id), wait }));
+      moves.push(await staysLanded(page, lineOf(n).id, null, { ids: [1, 3, 5].map((up) => lineOf(n - up).id), after: 3, wait, most: STANDS_PX }));
       const tall = await page.evaluate((id) => document.querySelector(`#chat-lines [data-id="${id}"]`).getBoundingClientRect().height, lineOf(n - 1).id);
       expect(tall > 50, `the line above is ${tall}px tall`);
       await tell(page, [{ resume: true }]);
@@ -1891,6 +1892,20 @@ async function olderLands(page, had, open) {
   }
   return Date.now() - start;
 }
+const holdsOlder = (page) =>
+  page.evaluate(() => {
+    const real = window.fetch;
+    window.landsOlder = null;
+    window.fetch = async (input, init) => {
+      const res = await real(input, init);
+      if (!String(input).includes('/before')) return res;
+      window.fetch = real;
+      const lines = await res.arrayBuffer();
+      await new Promise((done) => (window.landsOlder = done));
+      return new Response(lines, { status: res.status, headers: res.headers });
+    };
+  });
+
 const midRests = (page, id) =>
   page.waitForFunction(
     (id) => {
@@ -1927,6 +1942,18 @@ const AWAY = {
     }
     expect(moves.every((by) => Math.abs(by) <= EDGE_PX), `the line moved by ${moves.join(', ')} px`);
     return `moved by ${moves.join(', ')} px`;
+  },
+  'an older page that lands as a jump lands does not take its line away for a frame': async ({ page }) => {
+    const moves = [];
+    for (const wait of OLDER_MS) {
+      await holdsOlder(page);
+      expect(await wheelUntil(page, () => page.evaluate(() => !!window.landsOlder)), 'no older page was asked for');
+      await comeToRest(page);
+      const { first } = await heldBy(page);
+      moves.push(await staysLanded(page, lineOf((await firstSeen(page)) + 35).id, null, { after: 1, wait, most: EDGE_PX }));
+      expect(numberOf((await heldBy(page)).first) < numberOf(first), 'the older page did not arrive');
+    }
+    return `${moves.map((by) => by.toFixed(1)).join(', ')}px`;
   },
   'a jump to a line that was just deleted cuts no line on screen': async ({ page, net }) => {
     const ends = [];
