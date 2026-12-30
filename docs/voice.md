@@ -189,7 +189,7 @@ media is udp only, on one port, 7883 (`VOICE_UDP_PORT`; the websocket is 7881, `
 
 ## turning it on
 
-**needs Billy's approval first. nothing here is done on the live box until he says so.** voice is in compose under the `voice` profile, so a plain `up -d` never starts it. deploy.sh starts it only once `VOICE_SECRET` is set in `.env`: then a full deploy or a changed docker-compose.yml brings voice up too, and `./scripts/deploy.sh voice` does just voice. without the secret it says voice is off and skips it.
+**this is done on the live box. it needed Billy's approval first.** voice is in compose under the `voice` profile, so a plain `up -d` never starts it. deploy.sh starts it only once `VOICE_SECRET` is set in `.env`: then a full deploy or a changed docker-compose.yml brings voice up too, and `./scripts/deploy.sh voice` does just voice. without the secret it says voice is off and skips it.
 
 1. a secret in `.env`: `VOICE_SECRET=` set to the output of `openssl rand -hex 32`. the api and the voice container both read it ([docker-compose.yml](../docker-compose.yml)); never commit or paste it.
 2. 7883 is in `UDP_PORTS` in [scripts/deploy.sh](../scripts/deploy.sh) (`"7883"`), so ufw and the firewall reminder have it.
