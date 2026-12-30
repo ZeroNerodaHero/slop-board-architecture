@@ -1447,7 +1447,7 @@ const MEMBERSHIP = {
   leave: { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', holds: '#room-leave-confirm-no' },
   'leave a private group': { crowd: 'private', go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', only: 'once' },
   'leave as the last one': { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: ({ room }) => Object.assign(room, { members: 1 }), says: 'not left', stored: ({ room }) => !room.mine, shows: '#groups-search', to: '/groups', only: 'done' },
-  'share a private group': { crowd: 'private', go: inHead('#group-share-open'), says: 'not made', stored: ({ lists }) => lists.invites.length === 2, shows: '#group-share-dialog-preview', only: 'here' }
+  'share a private group': { crowd: 'private', go: inHead('#group-share-open'), says: 'link not made', stored: ({ lists }) => lists.invites.length === 2, shows: '#group-share-dialog-preview', only: 'here' }
 };
 for (const [what, one] of Object.entries(MEMBERSHIP)) {
   const size = { crowd: one.crowd ?? 'public', waits: GIVEN_UP_MS, set: one.set, path: '/groups/garden', ready: '#group-room' };
@@ -1495,6 +1495,37 @@ ENDLESS.push(['leave: no answer and not done, the group was left for home: told 
   await within(() => tells(it), 'garden · not left no answer', 'what is told', 14000);
   same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
 }]);
+const SHARE = { crowd: 'private', waits: GIVEN_UP_MS, path: '/groups/garden', ready: '#group-room' };
+const shares = async (it) => {
+  await it.press('#group-share-error-ok');
+  await it.gone('group-share-dialog');
+  await it.context.route('**/api/groups/garden/invites/share', (route) => {
+    it.at.asked.push('again');
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ code: 'share', url: '/join/share' }) });
+  });
+  await wait(NEXT_TAP_MS);
+  await MEMBERSHIP['share a private group'].go(it);
+  await it.page.locator('#group-share-dialog-preview').first().waitFor({ state: 'attached' });
+  same([await tells(it), it.at.asked.length], ['', 2], 'what is told and sent when the window is opened again');
+};
+ENDLESS.push(
+  ['share a private group, not a keeper: no answer and not known: the link is not shown, opened again it is', { ...SHARE, set: ({ room }) => Object.assign(room, { owner: false, shield: { ...room.shield, keeper: false } }) }, async (it) => {
+    await chatPress(it, MEMBERSHIP['share a private group'], 'answer');
+    await within(() => tells(it), 'link not shown open the window again', 'what is told');
+    same([it.at.asked.length, it.at.reads], [1, 0], 'what was sent and read');
+    await shares(it);
+  }],
+  ['share a private group: refused: told at once over the reason, opened again it is asked again', SHARE, async (it) => {
+    await it.context.route('**/api/groups/garden/invites/share', (route) => {
+      it.at.asked.push('first');
+      return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: 'not allowed' }) });
+    });
+    await MEMBERSHIP['share a private group'].go(it);
+    await within(() => tells(it), 'link not made not allowed', 'what is told', 2000);
+    same(it.at.asked.length, 1, 'what was sent');
+    await shares(it);
+  }]
+);
 const WIDE = [
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),

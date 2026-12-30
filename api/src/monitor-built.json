@@ -2612,7 +2612,7 @@
       "pr": 572,
       "how": [
         "The card has the group's name, picture and banner.",
-        "For a private group only members see the button."
+        "For a private group only members see the button. If its link could not be made, the window says so; if the page cannot tell, it asks you to open the window again."
       ],
       "also": [
         "invite link",

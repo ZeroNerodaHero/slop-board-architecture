@@ -6,7 +6,7 @@ import './alias.ts'
 const { api, ApiError, messageOf } = await import('../src/infra/api.ts')
 const { NoAnswer } = await import('../src/infra/ask-beside.ts')
 const { Overtaken, press } = await import('../src/infra/press.ts')
-const { presses } = await import('../src/infra/atoms/group-presses.ts')
+const { presses, shareRefusal } = await import('../src/infra/atoms/group-presses.ts')
 const { roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
 const { refusalWords, undone } = await import('../src/infra/unsaved.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
@@ -331,9 +331,10 @@ const NOT_THE_SHARE = [
 ]
 for (const [who, keeper, list, told] of [
   ['a keeper, made', true, [...NOT_THE_SHARE, share('mine')], '/join/mine'],
-  ['a keeper, not made', true, NOT_THE_SHARE, 'not made: no answer'],
-  ['a keeper, whose list is as long as the server sends', true, Array.from({ length: 100 }, (_, i) => share(`old${i}`, { revoked: true })), 'no answer'],
-  ['a member, who cannot read the list', false, [share('mine')], 'no answer']
+  ['a keeper, not made', true, NOT_THE_SHARE, 'link not made: no answer'],
+  ['a keeper, whose list is as long as the server sends', true, Array.from({ length: 100 }, (_, i) => share(`old${i}`, { revoked: true })), 'link not shown: open the window again'],
+  ['a keeper, whose look is not answered', true, null, 'link not shown: open the window again'],
+  ['a member, who cannot read the list', false, [share('mine')], 'link not shown: open the window again']
 ] as const)
   test(`share invite without an answer: ${who}`, async () => {
     store.set(roomAtom, roomOf({ mine: true, shield: { id: 's1', keepers: [], keeper } }) as never)
@@ -342,16 +343,40 @@ for (const [who, keeper, list, told] of [
     const asked: string[] = []
     globalThis.fetch = (async (path: string, init: RequestInit) => {
       asked.push(`${init.method} ${path}`)
-      if (init.method !== 'GET') throw late()
+      if (init.method !== 'GET' || !list) throw late()
       return new Response(JSON.stringify(list), { status: 200 })
     }) as typeof fetch
     try {
-      assert.equal(await presses.shareInvite('garden').then(({ url }) => url, messageOf), told)
+      assert.equal(await presses.shareInvite('garden').then(({ url }) => url, shareRefusal), told)
       assert.deepEqual(asked, ['POST /api/groups/garden/invites/share', ...(keeper ? ['GET /api/groups/garden/invites'] : [])])
     } finally {
       globalThis.fetch = fetch
       store.set(roomAtom, null)
     }
+  })
+
+for (const [what, keeper, how, told] of [
+  ['refused', false, () => new Response(JSON.stringify({ error: 'too many invites' }), { status: 429 }), 'link not made: too many invites'],
+  ['cut, a keeper who can look', true, () => { throw new TypeError('Failed to fetch') }, 'link not made: could not reach the server'],
+  ['cut, a member who cannot', false, () => { throw new TypeError('Failed to fetch') }, 'link not shown: open the window again'],
+  ['a broken server, a keeper who can look', true, () => new Response(JSON.stringify({ error: 'server trouble' }), { status: 500 }), 'link not made: server trouble'],
+  ['a broken server, a member who cannot', false, () => new Response(JSON.stringify({ error: 'server trouble' }), { status: 500 }), 'link not shown: open the window again']
+] as const)
+  test(`the words of a share window without a link: ${what}, also in a window opened again meanwhile`, async (t) => {
+    const page = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: new URL('http://local/groups/garden') })
+    t.after(() => (page ? Object.defineProperty(globalThis, 'location', page) : Reflect.deleteProperty(globalThis, 'location')))
+    store.set(roomAtom, roomOf({ mine: true, shield: { id: 's1', keepers: [], keeper } }) as never)
+    const [words] = await answered(
+      async () => {
+        const first = presses.shareInvite('garden').catch((err: unknown) => err)
+        const second = presses.shareInvite('garden').then(() => 'made', shareRefusal)
+        assert.ok((await first) instanceof Overtaken)
+        throw new Error(await second)
+      },
+      (ask) => (ask.startsWith('POST') ? how() : json([]))
+    )
+    assert.equal(words, told)
   })
 
 test('a join says nothing once the person left again', async () => {
