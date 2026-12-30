@@ -139,7 +139,8 @@ async fn siteverify(check: &Check, req: reqwest::RequestBuilder) -> Result<(), A
         unreachable()
     })?;
     if !(200..300).contains(&status) {
-        check.heard(Some(false));
+        let said = Answer::read(&body).ok().filter(|_| (400..500).contains(&status));
+        check.heard(said.map_or(Some(false), |answer| answer.works()));
         log::warn!("turnstile: siteverify: http {status}");
         return Err(unreachable());
     }
@@ -358,6 +359,9 @@ mod tests {
             assert_eq!(now["failed_in_a_row"], json!(i + 2), "{answer:?}: {now}");
         }
         let failing = health(up.clone()).await;
+        *says.lock().unwrap() = (400, r#"{"success":false,"error-codes":["bad-request"]}"#);
+        assert_eq!(login(up.clone()).await, 503);
+        assert_eq!(health(up.clone()).await, failing, "whatever status it says that with");
         *says.lock().unwrap() = (200, r#"{"success":false,"error-codes":["bad-request"]}"#);
         assert_eq!(login(up.clone()).await, 403);
         assert_eq!(health(up.clone()).await, failing, "an ask it could not read says nothing about the check");

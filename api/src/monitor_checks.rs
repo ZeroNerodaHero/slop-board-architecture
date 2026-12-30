@@ -22,7 +22,7 @@ const STORAGE_WHY: &str = "pictures and uploads fail";
 const OUTSIDE: [(&str, fn(&Told) -> &Count, &str); 2] = [("picture check", |t| &t.picture, "picture uploads fail"), ("human check", |t| &t.human, "log in and sign up fail")];
 const OUTSIDE_FAILED: u32 = 3;
 const OUTSIDE_FRESH: TimeDelta = TimeDelta::hours(1);
-const OUTSIDE_GONE: TimeDelta = TimeDelta::minutes(5);
+const OUTSIDE_GONE: TimeDelta = TimeDelta::minutes(15);
 const LOOP_WHY: &str = "it keeps restarting";
 const UNWELL_WHY: &str = "it runs but fails its health check";
 
@@ -258,7 +258,7 @@ pub(crate) fn storage(watch: &mut Watch, name: &str, answer: Option<bool>, now: 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Failing {
     in_a_row: u32,
-    grew: DateTime<Utc>,
+    failed_at: DateTime<Utc>,
     seen: DateTime<Utc>,
 }
 
@@ -267,29 +267,36 @@ struct Failing {
 pub(crate) struct OutsideWatch {
     watch: Watch,
     failing: BTreeMap<DateTime<Utc>, Failing>,
+    failed_at: Option<DateTime<Utc>>,
+    worked_since: bool,
+}
+
+fn failures<'a>(rows: impl Iterator<Item = &'a Failing>) -> u32 {
+    rows.fold(0, |all, row| all.saturating_add(row.in_a_row))
 }
 
 impl OutsideWatch {
     fn see(&mut self, answers: &[(DateTime<Utc>, &Count)], now: DateTime<Utc>, why: &str) {
         for (api, count) in answers {
             if count.working != Some(false) {
-                self.failing.remove(api);
+                let recovered = self.failing.remove(api).is_some();
+                let started_later = self.failed_at.is_some_and(|failed| *api > failed);
+                self.worked_since |= count.working == Some(true) && (recovered || started_later);
                 continue;
             }
-            let row = self.failing.entry(*api).or_insert(Failing { in_a_row: 0, grew: now, seen: now });
-            if row.in_a_row != count.failed_in_a_row {
-                row.in_a_row = count.failed_in_a_row;
-                row.grew = now;
+            let failed_at = count.last_failed_at.map_or(now, |at| at.min(now));
+            self.failing.insert(*api, Failing { in_a_row: count.failed_in_a_row, failed_at, seen: now });
+            if self.failed_at.is_none_or(|last| failed_at > last) {
+                self.failed_at = Some(failed_at);
+                self.worked_since = false;
             }
-            row.seen = now;
         }
-        let works = answers.iter().any(|(_, count)| count.working == Some(true));
-        let fresh = |row: &Failing| now - row.grew < OUTSIDE_FRESH;
-        self.failing.retain(|_, row| now - row.seen < OUTSIDE_GONE || (fresh(row) && !works));
-        let failed = self.failing.values().filter(|row| fresh(row)).fold(0u32, |all, row| all.saturating_add(row.in_a_row));
-        if failed >= OUTSIDE_FAILED {
+        let fresh = |row: &Failing| now - row.failed_at < OUTSIDE_FRESH;
+        let worked = self.worked_since;
+        self.failing.retain(|_, row| now - row.seen < OUTSIDE_GONE || (fresh(row) && !worked));
+        if failures(self.failing.values().filter(|row| fresh(row))) >= OUTSIDE_FAILED {
             self.watch.see(now, &Seen::Failed(why.into()));
-        } else if failed == 0 && works {
+        } else if worked && failures(self.failing.values()) < OUTSIDE_FAILED {
             self.watch.see(now, &Seen::Ok);
         }
     }
@@ -481,18 +488,20 @@ mod tests {
         now: i64,
         watches: BTreeMap<String, OutsideWatch>,
         said: Vec<String>,
+        dice: u64,
     }
 
     impl Site {
         fn new() -> Site {
-            let mut site = Site { apis: vec![], starts: 0, now: 0, watches: BTreeMap::new(), said: vec![] };
+            let mut site = Site { apis: vec![], starts: 0, now: 0, watches: BTreeMap::new(), said: vec![], dice: 7 };
             (0..3).for_each(|i| site.start(i));
             site
         }
 
         fn start(&mut self, i: usize) {
             self.starts += 1;
-            let fresh = Told { since: at(self.starts - 100_000), picture: Count::default(), human: Count::default() };
+            let since = at(self.now) + TimeDelta::milliseconds(self.starts);
+            let fresh = Told { since, picture: Count::default(), human: Count::default() };
             if i < self.apis.len() {
                 self.apis[i] = fresh;
             } else {
@@ -504,6 +513,16 @@ mod tests {
             let human = &mut self.apis[i].human;
             human.working = Some(works);
             human.failed_in_a_row = if works { 0 } else { human.failed_in_a_row + 1 };
+            if !works {
+                human.last_failed_at = Some(at(self.now) + TimeDelta::milliseconds(900));
+            }
+        }
+
+        fn any(&mut self, rounds: usize) {
+            for _ in 0..rounds {
+                self.dice = self.dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                self.poll(Some((self.dice >> 33) as usize % 3));
+            }
         }
 
         fn poll(&mut self, api: Option<usize>) {
@@ -606,6 +625,94 @@ mod tests {
         site.ask(0, true);
         site.polls(9);
         assert_eq!(site.said.len(), 2, "{:?}", site.said);
+    }
+
+    #[test]
+    fn an_answer_from_before_the_outage_does_not_end_it() {
+        for restart in [true, false] {
+            let mut site = Site::new();
+            (0..3).for_each(|i| site.ask(i, true));
+            site.any(40);
+            (0..4).for_each(|_| site.ask(0, false));
+            site.any(40);
+            if restart {
+                site.start(0);
+            }
+            site.any(500);
+            assert_eq!(site.said, [HUMAN_DOWN], "restart {restart}, nobody tried again");
+            for _ in 0..15 {
+                site.ask(1, false);
+                site.any(270);
+            }
+            assert_eq!(site.said, [HUMAN_DOWN], "restart {restart}, a try every 67 minutes");
+            (0..3).for_each(|i| site.ask(i, true));
+            site.any(100);
+            assert_eq!(site.said.len(), 2, "restart {restart}: {:?}", site.said);
+        }
+    }
+
+    #[test]
+    fn failures_of_long_ago_are_not_new_after_a_gap_or_a_lost_file() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, true));
+        (0..3).for_each(|_| site.ask(0, false));
+        site.any(40);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.any(1000);
+        (0..100).for_each(|_| site.poll(None));
+        site.poll(Some(1));
+        site.any(5000);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        site.watches.clear();
+        site.any(5000);
+        assert_eq!(site.said, [HUMAN_DOWN], "the file is new, the failures are old");
+    }
+
+    #[test]
+    fn one_api_that_goes_on_failing_for_a_month_is_one_alert_in_any_order_of_answers() {
+        for minutes in [10, 67] {
+            let mut site = Site::new();
+            for _ in 0..30 * 24 * 60 / minutes {
+                site.ask(0, false);
+                site.ask(1, true);
+                site.ask(2, true);
+                site.any(minutes * 4);
+            }
+            assert_eq!(site.said, [HUMAN_DOWN], "a try every {minutes} minutes");
+            site.ask(0, true);
+            site.any(100);
+            assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        }
+    }
+
+    #[test]
+    fn a_replaced_api_leaves_no_alert_behind_once_a_new_one_works() {
+        let mut site = Site::new();
+        (0..3).for_each(|i| site.ask(i, false));
+        site.any(20);
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        for i in 0..3 {
+            site.start(i);
+            site.any(4);
+        }
+        site.ask(2, true);
+        site.any(100);
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        let kept = &site.watches["human check"];
+        assert!(kept.failing.is_empty(), "{kept:?}");
+    }
+
+    #[test]
+    fn an_api_that_restarts_all_day_in_an_outage_does_not_fill_the_file() {
+        let mut site = Site::new();
+        for _ in 0..3000 {
+            site.start(0);
+            site.ask(0, false);
+            site.polls(3);
+        }
+        assert_eq!(site.said, [HUMAN_DOWN]);
+        let rows = site.watches["human check"].failing.len();
+        assert!(rows <= 240, "{rows}");
     }
 
     #[test]
