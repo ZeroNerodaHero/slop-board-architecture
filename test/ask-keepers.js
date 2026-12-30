@@ -11,6 +11,7 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 };
 const NO_POWER = { appearance: false, roles: false, channels: false, kick: false, ban: false, emotes: false, filter: false };
+const CANNOT_KNOW = 'no answer you can ask again';
 const PLACES = {
   'the page of the group': { path: '/groups/moss', join: '#group-join', drawer: true },
   'the list of groups': { path: '/groups', join: '#featured-join' },
@@ -22,12 +23,12 @@ const ENDS = {
   cut: null
 };
 
-async function open(browser, phone, place, { open: isOpen = false, loses = 'request', waits = GIVEN_UP_MS } = {}) {
+async function open(browser, phone, place, { kind = 'encrypted', loses = 'request', waits = GIVEN_UP_MS } = {}) {
   const at = { asks: 0, filed: false };
   const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }];
-  const group = { name: 'moss', slug: 'moss', title: 'green moss', tag: 7, badge: 'MO', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: 3, mine: false, owner: false, public: isOpen, made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] };
-  const room = () => ({ ...group, owner_role: 'owner', perms: NO_POWER, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, holders: {}, roster: [{ name: 'pal1', owner: true, avatar: null, joined: 1, roles: [], timeout: null }], roster_next: null, shield: null, join: isOpen ? null : { pending: at.filed } });
-  const fern = () => ({ ...room(), name: 'fern', slug: 'fern', title: 'fern', tag: 8, badge: 'FE', public: true, join: null });
+  const group = { name: 'moss', slug: 'moss', title: 'green moss', tag: 7, badge: 'MO', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: 3, mine: false, owner: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] };
+  const room = () => ({ ...group, owner_role: 'owner', perms: NO_POWER, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, holders: {}, roster: [{ name: 'pal1', owner: true, avatar: null, joined: 1, roles: [], timeout: null }], roster_next: null, shield: null, join: kind === 'encrypted' ? { pending: at.filed } : null });
+  const fern = () => ({ ...room(), name: 'fern', slug: 'fern', title: 'fern', tag: 8, badge: 'FE', public: false, join: null });
   const answers = {
     '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
     '/api/config/turnstile': { enabled: false, siteKey: null },
@@ -119,11 +120,15 @@ async function open(browser, phone, place, { open: isOpen = false, loses = 'requ
   };
 }
 
-const PRIVATE_LATE = (title) => `${title} · ask not sent no answer`;
-const PUBLIC_LATE = (title) => `${title} · ask to keepers no answer you can ask again`;
+const UNSENT_LATE = (title) => `${title} · ask not sent no answer`;
+const UNKNOWN_LATE = (title) => `${title} · ask to keepers ${CANNOT_KNOW}`;
+const UNKNOWN = {
+  'the page of the group': [['public', 'answer', 'but filed'], ['private, not encrypted', 'answer', 'but filed'], ['private, not encrypted', 'request', 'and not filed']],
+  'the list of groups': [['public', 'answer', 'but filed']]
+};
 const CASES = {};
 for (const [where, place] of Object.entries(PLACES)) {
-  CASES[`${where}, private: no answer and not filed: told as not sent, sent once, and it can be sent again`] = [place, {}, async (it) => {
+  CASES[`${where}, encrypted: no answer and not filed: told as not sent, sent once, and it can be sent again`] = [place, {}, async (it) => {
     await it.press('#ip-banned-yes');
     await wait(400);
     same([it.at.asks, await it.off(), await it.tells()], [1, true, ''], 'while it waits');
@@ -135,25 +140,26 @@ for (const [where, place] of Object.entries(PLACES)) {
     await it.page.locator('#ip-banned').waitFor({ state: 'detached' });
     same([it.at.asks, await it.tells()], [2, ''], 'after the second press');
   }];
-  CASES[`${where}, private: no answer but filed: the window goes as after an answer`] = [place, { loses: 'answer' }, async (it) => {
+  CASES[`${where}, encrypted: no answer but filed: the window goes as after an answer`] = [place, { loses: 'answer' }, async (it) => {
     await it.press('#ip-banned-yes');
     await it.page.locator('#ip-banned').waitFor({ state: 'detached' });
     await wait(500);
     same([it.at.asks, await it.tells()], [1, ''], 'what was sent and told');
   }];
-  CASES[`${where}, public: no answer: it says so and lets you press again`] = [place, { open: true, loses: 'answer' }, async (it) => {
-    await it.press('#ip-banned-yes');
-    await it.told('no answer you can ask again');
-    await it.press('#ip-banned-error-dialog-ok');
-    same([it.at.asks, await it.off()], [1, false], 'what was sent, and the button');
-  }];
-  const isOpen = place === PLACES['the list of groups'];
-  CASES[`${where}, ${isOpen ? 'public' : 'private'}: closed before the wait was over, no answer: told once on the page you are on, with the name of the group`] = [place, { open: isOpen, waits: LATER_MS }, async (it) => {
+  for (const [kind, loses, filed] of UNKNOWN[where] ?? [])
+    CASES[`${where}, ${kind}: no answer ${filed}: it says so, the window stays and lets you press again`] = [place, { kind, loses }, async (it) => {
+      await it.press('#ip-banned-yes');
+      await it.told(CANNOT_KNOW);
+      await it.press('#ip-banned-error-dialog-ok');
+      same([it.at.asks, it.at.filed, await it.off()], [1, loses === 'answer', false], 'what was sent and filed, and the button');
+    }];
+  const kind = place === PLACES['the list of groups'] ? 'public' : 'encrypted';
+  CASES[`${where}, ${kind}: closed before the wait was over, no answer: told once on the page you are on, with the name of the group`] = [place, { kind, waits: LATER_MS }, async (it) => {
     await it.press('#ip-banned-yes');
     await it.shuts();
     await it.goes('/');
     await it.page.locator('#group-room, #featured-group, #join-go').first().waitFor({ state: 'detached' });
-    await it.told(isOpen ? PUBLIC_LATE('green moss') : PRIVATE_LATE('green moss'), LATER_MS);
+    await it.told(kind === 'public' ? UNKNOWN_LATE('green moss') : UNSENT_LATE('green moss'), LATER_MS);
     await it.press('#ip-banned-late-error-ok');
     await wait(500);
     same([it.at.asks, await it.tells()], [1, ''], 'what was sent, and told after ok');
@@ -167,12 +173,12 @@ for (const [end, words] of [['no', 'not sent not allowed'], ['broken', 'not sent
   }];
 
 for (const [end, words] of [['no', 'not sent not allowed'], ['broken', 'server trouble you can ask again'], ['cut', 'could not reach the server you can ask again']])
-  CASES[`a public group, a server that says ${end}: told at once, not sent only when it is known`] = [PLACES['an invite link'], { open: true, loses: end }, async (it) => {
+  CASES[`a public group, a server that says ${end}: told at once, not sent only when it is known`] = [PLACES['the page of the group'], { kind: 'public', loses: end }, async (it) => {
     await it.press('#ip-banned-yes');
     await it.told(words, 2000);
     same(it.at.asks, 1, 'what was sent');
   }];
-CASES['two groups, a private and a public one, both windows closed, no answer: told one after the other, each with its own name'] = [PLACES['the page of the group'], { waits: LATER_MS }, async (it) => {
+CASES['two groups, an encrypted one and a private one that is not, both windows closed, no answer: told one after the other, each with its own name'] = [PLACES['the page of the group'], { waits: LATER_MS }, async (it) => {
   await it.press('#ip-banned-yes');
   await it.shuts();
   await it.goes('/groups/fern');
@@ -180,9 +186,9 @@ CASES['two groups, a private and a public one, both windows closed, no answer: t
   await it.joins();
   await it.press('#ip-banned-yes');
   await it.shuts();
-  await it.told(PRIVATE_LATE('green moss'), LATER_MS);
+  await it.told(UNSENT_LATE('green moss'), LATER_MS);
   await it.press('#ip-banned-late-error-ok');
-  await it.told(PUBLIC_LATE('fern'), LATER_MS);
+  await it.told(UNKNOWN_LATE('fern'), LATER_MS);
   await it.press('#ip-banned-late-error-ok');
   await wait(500);
   same([it.at.asks, await it.tells()], [2, ''], 'what was sent, and told after both');
@@ -195,12 +201,12 @@ CASES['a late notice is up when the window of another group comes: it is told ag
   let answer;
   it.at.joinWaits = new Promise((done) => (answer = done));
   await it.pressesJoin();
-  await it.told(PRIVATE_LATE('green moss'), LATER_MS);
+  await it.told(UNSENT_LATE('green moss'), LATER_MS);
   answer();
   await it.page.locator('#ip-banned[open]').waitFor();
   same(await it.tells(), '', 'what is told under the window of the other group');
   await it.shuts();
-  await it.told(PRIVATE_LATE('green moss'));
+  await it.told(UNSENT_LATE('green moss'));
   await it.press('#ip-banned-late-error-ok');
   await wait(500);
   same([it.at.asks, await it.tells()], [1, ''], 'what was sent, and told after ok');
