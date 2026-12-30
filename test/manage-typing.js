@@ -1715,7 +1715,69 @@ ENDLESS.push(['a channel deleted and made again under its name while its window 
   same([it.at.sent, other.name], [[], 'music'], 'any other save, and the name of the other channel');
   same([await it.page.locator('#channel-edit[open]').count(), await it.page.locator('#channel-edit-about').inputValue()], [1, 'the best bits'], 'the window and its words');
 }]);
+const seersOf = ({ roles }) => roles.filter(({ channels }) => channels.length).map(({ id }) => id).join();
+const words = (what, old) => {
+  const [tab, id, , row] = FIELDS[what];
+  return { into: (it) => it.into(tab, id, row), put: (it, value) => (value ? it.write(id, value) : it.page.locator(`#${id}`).fill('')), values: [old, 'one', 'three'], now: STORED[what] };
+};
+const musicPart = (values, put, now) => ({ into: FORMS.channel.into, put, values, now, save: '#channel-save', enter: '#channel-name' });
+const KEYS_SAVE = {
+  'channel name': musicPart(['music', 'one', 'three'], (it, value) => it.write('channel-name', value), (room) => room.channels[1].name),
+  'channel cooldown': musicPart([0, 30, 60], (it, value) => it.press(`#channel-cooldown-${value}`), (room) => room.channels[1].cooldown),
+  'channel visibility': musicPart(['', 'r1', 'r1,r2'], async (it, value) => {
+    await it.press('#channel-seers-everyone');
+    for (const id of value.split(',').filter(Boolean)) await it.press(`#channel-role-${id}`);
+  }, seersOf),
+  about: words('about', 'a place to talk'),
+  'tab title': words('tab title', ''),
+  'owner role': words('owner role', 'owner'),
+  'role name': words('role name', 'helpers'),
+  color: { into: (it) => it.press('#manage-tab-about'), put: (it, value) => it.press(`[data-swatch="${value}"]`), values: ['#3fb950', '#f85149', '#f2cc60'], now: (room) => room.color }
+};
+const saveWith = {
+  'the keys': (it) => pressSave(it.page),
+  enter: (it, { enter }) => it.page.locator(enter).press('Enter'),
+  'the button': (it, { save }) => it.press(save)
+};
+const FIRST_SAVE = { 'on its way': false, 'stored and not answered': true };
+const KEYS_ROWS = [];
+for (const [what, part] of Object.entries(KEYS_SAVE)) {
+  const { into, put, values, now } = part;
+  const [old, one, other] = values;
+  const row = (name, how, seq, begins, ends) =>
+    KEYS_ROWS.push([`${what}: ${name}, saved with ${how}: the last press is stored`, {}, async (it) => {
+      await begins?.(it);
+      await into(it);
+      for (const [i, value] of seq.entries()) {
+        await put(it, value);
+        await saveWith[how](it, part);
+        if (i === 0) await within(() => it.at.sent.length, 1, 'saves sent');
+      }
+      await ends(it);
+      const last = seq.at(-1);
+      same([now(it.at.room), it.at.sent.length, it.at.held.length], [last, last === one ? 1 : 2, 0], 'what is stored, how many saves and how many without an answer');
+      await heard(it, null);
+    }]);
+  const answers = (n) => async (it) => {
+    for (let i = 0; i < n; i += 1) {
+      await it.out(1);
+      await it.answer();
+    }
+  };
+  for (const [held, newsFirst] of Object.entries(FIRST_SAVE))
+    for (const how of part.save ? Object.keys(saveWith) : ['the keys']) {
+      const begins = (it) => (it.at.newsFirst = newsFirst);
+      row(`the old value again, the first save ${held}`, how, [one, old], begins, answers(2));
+      row(`another value and the first one again, the first save ${held}`, how, [one, other, one], begins, answers(1));
+    }
+  if (part.save)
+    row('the old value again, the first answer 4 seconds late', 'the keys', [one, old], (it) => it.at.slowly = 4000, async (it) => {
+      await within(() => it.at.sent.length, 2, 'saves sent');
+      await wait(400);
+    });
+}
 const WIDE = [
+  ...KEYS_ROWS,
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
   ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone])),
@@ -1723,11 +1785,11 @@ const WIDE = [
 ];
 
 const rowInk = (row) => row.querySelector('[style*="background-color"]').style.backgroundColor;
-const words = (row) => row.textContent.trim();
+const wordsIn = (row) => row.textContent.trim();
 const TWO = {
   'role name': ['roles', 'role-name', 'role-row-r1', '#role-save', ['PATCH /garden/roles/r1', { color: '#3fb950' }], '#role-row-r1', rowInk, 'rgb(63, 185, 80)', '#role-cancel', '#role-color', (field) => field.value, '#3fb950'],
   about: ['about', 'group-about', null, '#group-about ~ * button, #group-about ~ button', ['PUT /garden/about', { about: 'a place to talk' }], '#group-about', (field) => field.value, 'a place to talk'],
-  'owner role': ['roles', 'owner-role-name', 'role-row-owner', '#owner-role-save', ['PUT /garden/owner-role', { name: 'boss' }], '#group-roles [data-owner]', words, 'boss', '#owner-role-cancel'],
+  'owner role': ['roles', 'owner-role-name', 'role-row-owner', '#owner-role-save', ['PUT /garden/owner-role', { name: 'boss' }], '#group-roles [data-owner]', wordsIn, 'boss', '#owner-role-cancel'],
   color: ['about', null, null, '#group-color-save', ['PUT /garden/color', { color: '#3fb950' }], '#group-color', (field) => field.value, '#3fb950'],
   'who sees a channel': ['channels', null, 'channel-open-music', '#channel-save', ['PUT /garden/channels/music/roles', { add: [], remove: ['r1'] }], '#group-manage li[data-channel="music"]', (row) => /everyone/.test(row.textContent), true, '#channel-cancel', '#channel-seers-everyone', (button) => button.ariaPressed, 'true']
 };
