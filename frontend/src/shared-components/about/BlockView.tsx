@@ -130,6 +130,8 @@ function Title({ b, children, className }: { b: AboutBlock; children: ReactNode;
   return <h3 className={cn(TITLE, b.font === 'display' && 'font-extrabold uppercase tracking-wide', className)}>{children}</h3>;
 }
 
+const paintedGround = (b: AboutBlock) => b.fill === 'accent' || b.fill === 'image' || (b.fill === 'card' && b.paint !== '');
+
 function titled(b: AboutBlock, ink?: Inline): boolean {
   return Boolean(b.title) || Boolean(ink?.editable);
 }
@@ -144,6 +146,7 @@ function TitleText({ b, ink, word = 'title' }: { b: AboutBlock; ink?: Inline; wo
       label={word}
       placeholder={word}
       editable={ink.editable}
+      painted={paintedGround(b)}
       onChange={(title) => ink.onPatch({ title })}
     />
   );
@@ -239,6 +242,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
               label="heading"
               placeholder="heading"
               editable={ink.editable}
+              painted={paintedGround(b)}
               next={`${ink.id}-sub`}
               onChange={(title) => ink.onPatch({ title })}
             />
@@ -251,6 +255,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
               label="tagline"
               placeholder="tagline"
               editable={ink.editable}
+              painted={paintedGround(b)}
               onChange={(sub) => ink.onPatch({ sub })}
             />
           </p>

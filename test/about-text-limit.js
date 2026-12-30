@@ -696,6 +696,96 @@ const full = (field) => {
   };
 };
 
+const GROUNDS = {
+  red: { paint: '#b91c1c' },
+  banner: { fill: 'accent' },
+  picture: { fill: 'image', bg: 7 }
+};
+
+const plateOf = ({ page }, field) =>
+  page.evaluate((what) => {
+    const line = document.querySelector(what);
+    const count = line.nextElementSibling;
+    const plate = line.closest('[data-plate]');
+    const parts = (color) => color.match(/[\d.]+/g).map(Number);
+    const light = (color) => {
+      const [r, g, b] = color.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrast = (one, two) => {
+      const [more, less] = [light(one), light(two)].sort((a, b) => b - a);
+      return (more + 0.05) / (less + 0.05);
+    };
+    const theme = (name) => parts(getComputedStyle(document.documentElement).getPropertyValue(name));
+    const card = theme('--background-secondary');
+    const back = plate && parts(getComputedStyle(plate).backgroundColor);
+    const over = (ground) => back.slice(0, 3).map((v, i) => v * (back[3] ?? 1) + ground[i] * (1 - (back[3] ?? 1)));
+    const reads = (el, plain) => !back || [[0, 0, 0], [185, 28, 28], [255, 255, 255]].every((ground) => contrast(parts(getComputedStyle(el).color), over(ground)) >= contrast(theme(plain), card) - 0.05);
+    const box = plate?.getBoundingClientRect();
+    const holds = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const r = range.getBoundingClientRect();
+      const row = count.getBoundingClientRect();
+      return !box || (box.left < r.left && box.right > r.right && box.top < row.top && box.bottom > row.bottom);
+    };
+    const shown = [...line.children].find((one) => getComputedStyle(one).opacity === '1');
+    return {
+      count: count?.textContent ?? '',
+      line: shown?.textContent ?? '',
+      plate: Boolean(plate),
+      reads: !count || (reads(count, '--text-tertiary') && reads(line, '--decrease')),
+      holds: !count || (holds(count) && (!shown || holds(shown)))
+    };
+  }, lineOf(field));
+
+const platesFor = (field) => {
+  const max = TITLE_LIMITS[field];
+  const near = max * 0.8;
+  const free = max - near + 1;
+  const walk = async (at, plate) => {
+    const is = async (count, line, stands) => {
+      const want = JSON.stringify({ count, line, plate: stands, reads: true, holds: true });
+      let seen = '';
+      await until(async () => (seen = JSON.stringify(await plateOf(at, field))) === want, `the plate of the ${field} is ${want}`).catch((e) => {
+        throw new Error(`${e.message}, it is ${seen}`);
+      });
+    };
+    for (const theme of ['dark', 'light']) {
+      at.api.draft = { ...at.api.draft, blocks: at.api.draft.blocks.map((b) => (b.id === FIRST ? { ...b, [field]: headed(field, free)[field] } : b)) };
+      await at.page.evaluate((name) => localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name })), theme);
+      await enter(at);
+      await enterField(at, field, 10);
+      await is('', '', false);
+      await at.page.keyboard.type('!');
+      await is(`${near}/${max}`, '', plate);
+      await pasteInto(at, field, words(max - near));
+      await is(`${max}/${max}`, '', plate);
+      await at.page.keyboard.type('?');
+      await is(`${max}/${max}`, FULL, plate);
+      await at.page.keyboard.press('Backspace');
+      await is(`${max - 1}/${max}`, '', plate);
+      await until(() => [...at.api.draft.blocks.find((b) => b.id === FIRST)[field]].length === max - 1, 'the words were saved');
+    }
+  };
+  return {
+    ...Object.fromEntries(Object.entries(GROUNDS).map(([ground, look]) => [`plate: the count of a ${field} on a ${ground} heading is read on a plate, with its line`, [{ ...headed(field, free), ...look }, (at) => walk(at, true)]])),
+    [`plate: the count of a ${field} on a plain heading has none`]: [headed(field, free), (at) => walk(at, false)]
+  };
+};
+
+const plates = {
+  ...platesFor('title'),
+  ...platesFor('sub'),
+  'plate: a full text box has none, also on red': [{ md: words(MAX), paint: '#b91c1c' }, async (at) => {
+    await edit(at, FIRST, 10);
+    await listen(at);
+    await at.page.keyboard.type('!');
+    await says(at, FULL);
+    expect((await at.page.locator('[data-plate]').count()) === 0, 'there is a plate');
+  }]
+};
+
 const pointAt = ({ page }, field, at) =>
   page.evaluate(([what, n]) => {
     const range = document.createRange();
@@ -1222,6 +1312,7 @@ const tests = {
   ...titles('sub'),
   ...full('title'),
   ...full('sub'),
+  ...plates,
   ...dropped,
   ...draggedIn,
   ...movedInBox,
