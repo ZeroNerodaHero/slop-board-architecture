@@ -96,6 +96,7 @@ import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
 import { DESIGN_WIDTH } from './drawing-cost';
 import { editorLimits } from './editor-room';
+import { markLines } from './link-lines';
 import { tapOpens, whileHeld } from './gesture';
 import { SplitPublish, splitSide } from './PresetParts';
 import { buzz, CellCursor, CellPicker, drawFoot, drawHoverKnock, drawKnock, Footprint, geoOf, HoverMark, MarkerLayer } from './GridParts';
@@ -1444,6 +1445,7 @@ export function AboutEditor({
       el.style.height = `${h * pt - gap}px`;
     };
     if (boxes.some(({ b }) => clips(b))) g.dataset.fitting = '';
+    g.querySelectorAll<HTMLElement>('[data-link-words]').forEach(markLines);
     for (const { b, el, held } of boxes) if (held) size(el, b.h);
     const need = new Map<string, number>();
     for (let left = boxes; left.length > 0; ) {
