@@ -662,15 +662,15 @@ function useRowCtx(
   return { room, shape, flash, me, roleColor, ...extra };
 }
 
-function rowAim(el: HTMLElement, id: string): { off: number; gap: number; high: number; seen: boolean } | null {
+function rowAim(el: HTMLElement, id: string, owed = 0): { off: number; gap: number; high: number; seen: boolean } | null {
   const row = el.querySelector(`[data-id="${CSS.escape(id)}"]`);
   if (!row) return null;
   const box = el.getBoundingClientRect();
   const at = row.getBoundingClientRect();
   const most = el.scrollHeight - el.clientHeight;
-  const off = (at.top + at.bottom - box.top - box.bottom) / 2;
-  const shown = Math.min(at.bottom, box.bottom) - Math.max(at.top, box.top);
-  return { off, gap: Math.min(most, most - el.scrollTop - off), high: at.height, seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
+  const off = (at.top + at.bottom - box.top - box.bottom) / 2 - owed;
+  const shown = Math.min(at.bottom - owed, box.bottom) - Math.max(at.top - owed, box.top);
+  return { off, gap: Math.min(most, most - el.scrollTop - off - owed), high: at.height, seen: shown >= Math.min(at.bottom - at.top, box.bottom - box.top) * MOSTLY };
 }
 
 function atEnd(el: HTMLElement): boolean {
@@ -1229,7 +1229,8 @@ const ChatLog = memo(function ChatLog({
       unplace.current = () => beforePaint.disconnect();
       const look = () => {
         const el = scroller.current;
-        const row = el && rowAim(el, id);
+        const owes = el && landedOn.current === id && holding.current ? offPlace(el, holding.current.was) : null;
+        const row = el && rowAim(el, id, owes ?? 0);
         const off = row ? (painted ?? row.off) : null;
         const held = !!el && pressing(el);
         if (held && row?.seen) letGo();
@@ -1239,7 +1240,6 @@ const ChatLog = memo(function ChatLog({
         const undrawn = !!el && !row && !held && !hand.current && shown.current.some((l) => l.id === id);
         const still = off !== null && was !== null ? Math.abs(off - was) < 1 : off === was;
         calm = still ? calm + 1 : 0;
-        const owes = el && landedOn.current === id && holding.current ? offPlace(el, holding.current.was) : null;
         const slip = owes ?? (row && off !== null && calm >= CALM_FRAMES ? row.off - off : 0);
         if (!still) rested = now;
         was = off;

@@ -92,7 +92,7 @@ class FakeElement {
     return this.getBoundingClientRect().height
   }
   get scrollHeight() {
-    return Math.max(VIEW, this.lines.length * globalThis.row)
+    return Math.max(VIEW, this.lines.length * globalThis.row + globalThis.opened.by)
   }
   get scrollTop() {
     return this.scrolled
@@ -112,7 +112,7 @@ class FakeElement {
   addEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] ??= []).push(run)
   removeEventListener = (type: string, run: (e: unknown) => void) => void (this.heard[type] = this.heard[type]?.filter((one) => one !== run) ?? [])
   focus = nothing
-  closest = () => null
+  closest = (what: string) => (what === '[data-index]' ? this.item : null)
   matches = () => false
   contains = () => false
   animate = () => ({ cancel: nothing, finished: Promise.resolve() })
@@ -138,7 +138,8 @@ class FakeElement {
   }
   getBoundingClientRect = () => {
     const list = this.item?.parentElement
-    const top = list ? list.children.indexOf(this.item!) * globalThis.row - list.parentElement!.scrollTop : 0
+    const index = list ? list.children.indexOf(this.item!) : 0
+    const top = list ? index * globalThis.row + (index >= globalThis.opened.from ? globalThis.opened.by : 0) - list.parentElement!.scrollTop : 0
     const height = this.attributes.id === 'scroller' ? VIEW : globalThis.row
     return { top, bottom: top + height, left: 0, width: 0, height }
   }
@@ -147,6 +148,7 @@ class FakeElement {
 declare global {
   var row: number
   var short: number
+  var opened: { from: number; by: number }
   var jumps: number
   var ended: string[]
   var nearEnd: (near: boolean) => void
@@ -179,6 +181,7 @@ page.createTextNode = () => ({ nodeType: 3, ownerDocument: page })
 Object.assign(globalThis, {
   row: 20,
   short: 0,
+  opened: { from: 0, by: 0 },
   jumps: 0,
   ended: [],
   window: globalThis,
@@ -325,6 +328,7 @@ const crossTo = (width: number, row: number) => {
 
 beforeEach(() => {
   globalThis.short = 0
+  globalThis.opened = { from: 0, by: 0 }
   globalThis.ended = []
   turn(1280, 20)
   act(() => room.resume(false))
@@ -425,6 +429,24 @@ test('a jump that lands is not aimed twice', () => {
   log().scrollTop = middleOf(20) + 60
   draw(20)
   assert.equal(log().scrollTop, middleOf(20) + 60, 'a line still on screen is left alone')
+})
+
+test('a jump leaves its line alone while the lines around it keep changing height', () => {
+  const embed = { url: 'https://a.example/', title: 'a page' }
+  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+  jumpTo(20)
+  draw(3)
+  for (let i = 0; i < 24; i += 1) {
+    act(() => talks.onWire({ type: 'embed', id: line(21).id, embed: i % 2 ? null : embed }, 'talk'))
+    globalThis.opened = { from: 20, by: VIEW }
+    draw(1)
+    assert.equal(log().scrollTop, middleOf(20), `turn ${i}`)
+  }
+  act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
+  draw(1)
+  assert.equal(log().scrollTop, middleOf(20) + VIEW, 'the height that came above is paid once')
+  act(() => room.resume(false))
+  draw()
 })
 
 test('a hand on the wheel, a finger, or a key ends the jump where it is', () => {
