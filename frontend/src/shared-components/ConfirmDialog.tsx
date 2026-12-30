@@ -26,7 +26,7 @@ interface ConfirmDialogProps {
   heroIcon?: RemixiconComponentType;
   heroDanger?: boolean;
   closable?: boolean;
-  message?: string;
+  message?: ReactNode;
   children?: ReactNode;
   footerStart?: ReactNode;
   yes: string;

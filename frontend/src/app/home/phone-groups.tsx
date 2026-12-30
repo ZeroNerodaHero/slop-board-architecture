@@ -130,7 +130,7 @@ function JoinButton({ group, title, onJoin }: { group: Listed; title: string; on
     const same = sameAccount()
     setBusy(true)
     onJoin()
-    const done = await joinGroup(group.name)
+    const done = await joinGroup(group.name, group.title)
     if (!same()) return
     if (done?.pending) setAsked(true)
     else if (done) {

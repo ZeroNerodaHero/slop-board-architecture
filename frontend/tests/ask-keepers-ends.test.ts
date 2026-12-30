@@ -6,7 +6,7 @@ import { leave, link, openPage, pass, says, setStage, settle, stage } from './fa
 await setStage(
   [
     [/ConfirmDialog\.tsx$/, 'export const ConfirmDialog = ({ error, busy, onYes, onNo }) => { shows(error ? `window: ${error}` : ""); globalThis.box = { busy, onYes, onNo }; return null }'],
-    [/NoticeDialog\.tsx$/, 'export const TextNotice = ({ text, onClose }) => { shows(`notice: ${text}`); globalThis.notice = { onClose }; return null }']
+    [/NoticeDialog\.tsx$/, 'export const TextNotice = ({ text, group, more, onGone, onClose }) => { useEffect(() => onGone ?? onClose, []); shows(`notice: ${group} · ${text}${more ? ` / ${more}` : ""}`); globalThis.notice = { onClose }; return null }']
   ],
   '/groups',
   /\/IpBannedDialog\.tsx$/
@@ -15,12 +15,14 @@ const { flushSync } = await import('react-dom')
 const { createElement } = await import('react')
 const { IpBannedDialog } = await import('../src/shared-components/IpBannedDialog.tsx')
 const { closeIpBan, ipBannedAtom } = await import('../src/infra/atoms/ip-ban-atoms.ts')
+const { nameGroup } = await import('../src/infra/refusal-told.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 const seen = globalThis as unknown as { box: { busy: boolean; onYes: () => void; onNo: () => void }; notice: { onClose: () => void } }
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_700_000_000_000 })
 link(true)
+nameGroup('moss', 'green moss')
 
 let asks: ((end: Error | Response) => void)[] = []
 let room: object = { join: { pending: false } }
@@ -61,7 +63,7 @@ for (const [what, held, told, up] of [
   ['a private group, not filed', { join: { pending: false } }, ['window: not sent: no answer'], 'moss'],
   ['a private group, filed', { join: { pending: true } }, [], null],
   ['let in meanwhile', { mine: true, join: null }, [], null],
-  ['a public group, which does not tell', { public: true, join: null }, ['window: no answer'], 'moss']
+  ['a public group, which does not tell', { public: true, join: null }, ['window: no answer: you can ask again'], 'moss']
 ] as const)
   test(`an ask without an answer: ${what}`, async () => {
     await start()
@@ -75,10 +77,26 @@ test('closed while it waits: told once, and gone once it is closed', async () =>
   await start()
   await flush(() => seen.box.onNo())
   await end(0, late())
-  assert.deepEqual(stage.shown, ['notice: not sent: no answer'])
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
   await flush(() => seen.notice.onClose())
   assert.deepEqual(stage.shown, [])
 })
+
+for (const [what, held, how, told] of [
+  ['a public group, no answer', { public: true, join: null }, late, 'ask to keepers: no answer / you can ask again'],
+  ['a public group, cut', { public: true, join: null }, () => new TypeError('Failed to fetch'), 'ask to keepers: could not reach the server / you can ask again'],
+  ['a public group, a broken server', { public: true, join: null }, () => says(500, { error: 'server trouble' }), 'ask to keepers: server trouble / you can ask again'],
+  ['a public group, refused', { public: true, join: null }, () => says(403, { error: 'not allowed' }), 'ask not sent: not allowed'],
+  ['a private group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'ask not sent: could not reach the server']
+] as const)
+  test(`closed while it waits, told with the name of the group: ${what}`, async () => {
+    await start()
+    await flush(() => seen.box.onNo())
+    room = held
+    await end(0, how())
+    assert.deepEqual(stage.shown, [`notice: green moss · ${told}`])
+    await flush(() => seen.notice.onClose())
+  })
 
 test('an ask for one group is not told in the window of another, but after it', async () => {
   await start()
@@ -88,7 +106,20 @@ test('an ask for one group is not told in the window of another, but after it', 
   await end(0, late())
   assert.deepEqual(stage.shown, [])
   await flush(() => seen.box.onNo())
-  assert.deepEqual(stage.shown, ['notice: not sent: no answer'])
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+})
+
+test('a notice that another window takes away comes back after it', async () => {
+  await start()
+  await flush(() => seen.box.onNo())
+  await end(0, late())
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+  await banned('fern')
+  assert.deepEqual(stage.shown, [])
+  await flush(() => seen.box.onNo())
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+  await flush(() => seen.notice.onClose())
+  assert.deepEqual(stage.shown, [])
 })
 
 test('opened again while the first ask is out: the button is off and nothing is sent twice', async () => {
@@ -119,8 +150,8 @@ test('the next account in the tab hears nothing and can ask for itself', async (
 })
 
 for (const [what, held, how, told] of [
-  ['a public group, cut', { public: true, join: null }, () => new TypeError('Failed to fetch'), 'could not reach the server'],
-  ['a public group, a broken server', { public: true, join: null }, () => says(500, { error: 'server trouble' }), 'server trouble'],
+  ['a public group, cut', { public: true, join: null }, () => new TypeError('Failed to fetch'), 'could not reach the server: you can ask again'],
+  ['a public group, a broken server', { public: true, join: null }, () => says(500, { error: 'server trouble' }), 'server trouble: you can ask again'],
   ['a public group, refused', { public: true, join: null }, () => says(403, { error: 'not allowed' }), 'not sent: not allowed'],
   ['a private group, cut and not filed', { join: { pending: false } }, () => new TypeError('Failed to fetch'), 'not sent: could not reach the server']
 ] as const)
@@ -140,7 +171,32 @@ test('two asks that failed are both told, one after the other', async () => {
   await end(1, says(403, { error: 'not allowed' }))
   assert.deepEqual(stage.shown, ['window: not sent: not allowed'])
   await flush(() => seen.box.onNo())
-  assert.deepEqual(stage.shown, ['notice: not sent: no answer'])
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
   await flush(() => seen.notice.onClose())
   assert.deepEqual(stage.shown, [])
+})
+
+test('two asks that end after both windows are closed are told one after the other, each with its own name', async () => {
+  await start()
+  await flush(() => seen.box.onNo())
+  await banned('fern')
+  await flush(() => seen.box.onYes())
+  await flush(() => seen.box.onNo())
+  await end(0, late())
+  room = { public: true, join: null }
+  await end(1, late())
+  assert.deepEqual(stage.shown, ['notice: green moss · ask not sent: no answer'])
+  await flush(() => seen.notice.onClose())
+  assert.deepEqual(stage.shown, ['notice: fern · ask to keepers: no answer / you can ask again'])
+  await flush(() => seen.notice.onClose())
+  assert.deepEqual(stage.shown, [])
+})
+
+test('the window of a list or an invite brings the title of the group for the notice', async () => {
+  const { showIpBan } = await import('../src/infra/atoms/ip-ban-atoms.ts')
+  const { titleOf } = await import('../src/infra/refusal-told.ts')
+  assert.equal(showIpBan({ data: { code: 'ip_banned' } }, 'reed-4', 'tall reed'), true)
+  assert.equal(titleOf('reed-4'), 'tall reed')
+  assert.equal(showIpBan(new Error('not allowed'), 'reed-4', 'another'), false)
+  assert.equal(titleOf('reed-4'), 'tall reed')
 })
