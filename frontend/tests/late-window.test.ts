@@ -201,7 +201,8 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     return says(200, { ...was, ...body, id: roleId, perms: { ...was.perms, ...body.perms } })
   }
   if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) {
-    const { name } = JSON.parse(String(init.body))
+    const { name, uid: meant } = JSON.parse(String(init.body))
+    if (meant) meantFor = meant
     const uid = uidAt(ask)
     renamed.set(name, uid)
     return says(200, channelOf(name, { uid }))
@@ -2596,6 +2597,238 @@ test('about: the old words saved while a save is out are sent when the group was
   await land()
   assert.deepEqual(fieldSaves, ['about: beats', 'about: '])
 })
+
+const pageEnds = async () => {
+  slow = null
+  puts.length = 0
+  fieldSaves.length = 0
+  roleSaves.length = 0
+  parts.length = 0
+  meantFor = undefined
+  globalThis.dispatchEvent(new Event('pagehide'))
+  await settle()
+}
+for (const [what, open, id, path, stored, [, two]] of PRESSED) {
+  const [first, second] = what === 'channel' ? ['one1', 'two2'] : ['one', 'two']
+  for (const [when, closes] of [['', false], [', settings closed', true]] as const)
+    test(`${what}: the last press is sent when the page goes away while the one before is out${when}`, async () => {
+      await open()
+      type(id, first)
+      slow = path
+      await submit(id)
+      type(id, second)
+      await submit(id)
+      type(id, 'later')
+      if (closes) await shut()
+      await pageEnds()
+      assert.deepEqual(stored(), [two])
+      assert.equal(stage.shown.join(), '')
+      await pageEnds()
+      assert.deepEqual(stored(), [])
+    })
+
+  test(`${what}: a value put back is sent when the page goes away while the one before is out`, async () => {
+    await open()
+    const was = shows(id)
+    type(id, first)
+    slow = path
+    await submit(id)
+    type(id, was)
+    await submit(id)
+    await pageEnds()
+    assert.deepEqual(stored(), [two.replace(second, was)])
+  })
+
+  test(`${what}: the only press is sent once more when the page goes away before its answer`, async () => {
+    await open()
+    type(id, second)
+    slow = path
+    await submit(id)
+    await pageEnds()
+    assert.deepEqual(stored(), [two])
+  })
+}
+
+for (const [what, words, answers] of [
+  ['the next one', 'news', 2],
+  ['the old name', 'one', 1]
+] as const)
+  test(`channel: ${what} is sent by uid when the page goes away after the browser broke off a rename that was stored`, async () => {
+    await openOne()
+    type('channel-name', 'first')
+    slow = /\/channels\/one$/
+    await submit('channel-name')
+    type('channel-name', words)
+    await submit('channel-name')
+    let asked = 0
+    lost = [
+      /\/channels\/one$/,
+      () => {
+        asked += 1
+        if (asked === 1) throw new TypeError('Load failed')
+        return says(404, { error: 'no such channel' })
+      }
+    ]
+    await land()
+    await pass(500)
+    assert.equal(asked, answers)
+    lost = null
+    await pageEnds()
+    assert.deepEqual([puts, meantFor], [[`one "${words}"`], 'one'])
+  })
+
+test('about: the page stays until what it sent at its end is handed over, and only when it sent something', async () => {
+  const handedOver: string[][] = []
+  Object.defineProperty(document, 'cookie', {
+    configurable: true,
+    get: () => {
+      handedOver.push([...fieldSaves])
+      return ''
+    }
+  })
+  try {
+    await openField('group-about')
+    await pageEnds()
+    assert.deepEqual(handedOver, [])
+    type('group-about', 'beats')
+    slow = /\/slop\/about$/
+    await submit('group-about')
+    await pageEnds()
+    await pageEnds()
+    assert.deepEqual(handedOver, [['about: beats']])
+  } finally {
+    Reflect.deleteProperty(document, 'cookie')
+  }
+})
+
+test('channel: all parts of a press go at once, by uid, when the page goes away during the first of them', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await press('channel-cooldown-30')
+  type('channel-name', 'news')
+  slow = /\/one\/roles$/
+  await submit('channel-name')
+  assert.deepEqual([waits.length, puts], [1, []])
+  await pageEnds()
+  assert.deepEqual([puts, parts, meantFor], [['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], [{ add: ['red'], remove: [] }], 'one'])
+})
+
+for (const [what, tab, id, path] of [['filter word', 'automod', 'automod-word', /\/words$/], ['ban', 'bans', 'ban-name', /\/ban$/]] as const)
+  for (const stays of [true, false])
+    test(`${what}: one that broke off is ${stays ? 'not ' : ''}sent when the page goes away ${stays ? 'after something else was pressed' : 'right after'}`, async () => {
+      await manage('/groups/slop', tab)
+      lost = [path, () => { throw new TypeError('Load failed') }]
+      type(id, 'pal1')
+      await submit(id)
+      lost = null
+      if (stays) globalThis.dispatchEvent(new Event('pointerdown'))
+      await pageEnds()
+      assert.equal(fieldSaves.length, stays ? 0 : 1)
+    })
+
+test('group-name: words saved before an empty field was saved are sent when the page goes away', async () => {
+  await inAbout()
+  type('group-name', 'moss')
+  slow = /\/slop\/name$/
+  await submit('group-name')
+  type('group-name', '')
+  await submit('group-name')
+  await pageEnds()
+  assert.deepEqual(fieldSaves, ['name: moss'])
+})
+
+test('channel: when the page comes back only the part that was refused is told, and the stored cooldown can be put back', async () => {
+  await openOne()
+  await press('channel-cooldown-30')
+  type('channel-name', 'news')
+  slow = /\/one\/cooldown$/
+  await submit('channel-name')
+  type('channel-name', 'later')
+  lost = [/\/channels\/one$/, () => says(409, { error: 'name taken' })]
+  slow = null
+  await pageEnds()
+  await pass(300)
+  lost = null
+  assert.equal(inWindow(), 'name taken')
+  puts.length = 0
+  await press('channel-cooldown-0')
+  await submit('channel-name')
+  await pass(300)
+  assert.equal(puts.includes('one/cooldown 0'), true)
+})
+
+test('channel: roles picked in a form opened again are added to the ones that wait when the page goes away', async () => {
+  await openOne()
+  type('channel-name', 'news')
+  slow = /\/one$/
+  await submit('channel-name')
+  await press('channel-role-red')
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await submit('channel-name')
+  await pageEnds()
+  assert.deepEqual([puts, parts], [['one/roles ["blue"]', 'one "news"'], [{ add: ['red', 'blue'], remove: [] }]])
+})
+
+test('role: every press of a form that was opened again goes in one save when the page goes away', async () => {
+  await openRole()
+  type('role-name', 'crew')
+  slow = /\/roles\/red$/
+  await submit('role-name')
+  await press('role-cooldown-15')
+  await press('role-perm-ban')
+  await submit('role-name')
+  await press('role-cancel')
+  await press('role-row-red')
+  type('role-name', 'team')
+  await press('role-perm-kick')
+  await submit('role-name')
+  await pageEnds()
+  assert.deepEqual(roleSaves.map(([, part]) => part), [{ name: 'team', cooldown: 15, perms: { ban: false, kick: false } }])
+})
+
+for (const [what, tab, id, path, sent] of [['filter word', 'automod', 'automod-word', /\/words$/, 'words'], ['ban', 'bans', 'ban-name', /\/ban$/, 'ban']] as const)
+  test(`${what}: all that wait are sent when the page goes away`, async () => {
+    await manage('/groups/slop', tab)
+    slow = path
+    for (const name of ['pal1', 'fo3', 'kit']) {
+      type(id, name)
+      await submit(id)
+    }
+    await pageEnds()
+    assert.deepEqual(fieldSaves, ['pal1', 'fo3', 'kit'].map((name) => `${sent}: ${name}`))
+  })
+
+for (const id of ['group-name', 'group-badge'])
+  test(`${id}: the last press is sent when the page goes away while the one before is out`, async () => {
+    await inAbout()
+    type(id, 'A')
+    slow = /\/slop\/(name|badge)$/
+    await submit(id)
+    type(id, 'B')
+    await submit(id)
+    await pageEnds()
+    assert.deepEqual(fieldSaves, [`${id.slice(6)}: B`])
+  })
+
+for (const [what, open, id, path, stored, [, two]] of PRESSED) {
+  const [first, second] = what === 'channel' ? ['one1', 'two2'] : ['one', 'two']
+  test(`${what}: the last press is sent at once when the page goes away after the group was left`, async () => {
+    await open()
+    type(id, first)
+    slow = path
+    await submit(id)
+    type(id, second)
+    await submit(id)
+    await AWAY()
+    said.length = 0
+    await pageEnds()
+    assert.deepEqual(stored(), [two])
+    assert.equal(said.some((ask) => /^GET .*\/slop$/.test(ask)), false)
+  })
+}
 
 test('role: a save that waited sends only what the press before it did not store', async () => {
   await openRole()

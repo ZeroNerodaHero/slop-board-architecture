@@ -3,6 +3,9 @@ import { test } from 'node:test'
 
 import './alias.ts'
 
+const events = new EventTarget()
+Object.assign(globalThis, { addEventListener: events.addEventListener.bind(events) })
+
 const { ApiError } = await import('../src/infra/api.ts')
 const { namesOf, saveInTurn, unsavedText, withMore } = await import('../src/infra/unsaved.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
@@ -162,4 +165,34 @@ test('names are short, and two notices become one', () => {
   const one = (what: string, why: string) => ({ whats: [what], whys: [why], alone: true })
   assert.deepEqual(withMore(one('about', 'a'), one('tab title', 'b')), { whats: ['about', 'tab title'], whys: ['a', 'b'], alone: false })
   assert.deepEqual(withMore(null, one('about', 'a')), one('about', 'a'))
+})
+
+test('a save asked for while the page came back and the last one is sent again is told only when it ends', async () => {
+  for (const end of ['stored', 'refused'] as const) {
+    const told: Unsaved[] = []
+    const lets: (() => void)[] = []
+    let now = 'old'
+    const press = (value: string, ends: 'lost' | 'stored' | 'refused') =>
+      void saveInTurn(`back ${end}`, (next) => void (next && told.push(next)), [{ field: 'name', what: 'role name', value, stored: () => now === value }], 1, async (one: Press, _, turn) => {
+        one.owes([{ field: 'name', what: 'role name', value, stored: () => now === value }])
+        await new Promise<void>((go) => lets.push(go))
+        if (ends === 'lost' && !turn.leaving) return turn.ended(true), one.failed(new TypeError('Load failed'))
+        if (ends === 'refused') return one.failed(new ApiError('refused', 403))
+        now = value
+        one.done('name')
+      })
+    const answer = async () => {
+      lets.shift()!()
+      for (let i = 0; i < 5; i += 1) await new Promise((next) => setImmediate(next))
+    }
+    press('one', 'lost')
+    await answer()
+    told.length = 0
+    events.dispatchEvent(new Event('pagehide'))
+    press('two', end)
+    await answer()
+    assert.deepEqual(told, [])
+    await answer()
+    assert.deepEqual(told.map((one) => unsavedText(one)), end === 'stored' ? [] : ['not saved: refused'])
+  }
 })

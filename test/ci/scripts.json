@@ -6,6 +6,7 @@
     "about-mock": "the page and the api of about-held-draft, about-left-press, about-list-numbers, about-long-text and notice-typing",
     "clip": "the video of picture-turn and video-stop",
     "copy-check": "part of dms",
+    "manage-mock": "the group and the api of manage-leave and manage-typing",
     "monitor-fake": "the server monitor-mock starts",
     "monitor-page": "its checks run inside monitor-mock",
     "save-key": "the save keys of manage-focus, manage-typing and notice-typing"
@@ -105,6 +106,7 @@
     { "script": "second-tap", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 100, "webkit": 120 } },
     { "script": "group-asks", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 10, "webkit": 30 } },
     { "script": "manage-focus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },
+    { "script": "manage-leave", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 180, "webkit": 215 } },
     { "script": "manage-reasons", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 65 } },
     { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 415, "webkit": 435 }, "variant": "fields", "env": { "ONLY": "^(?!.*: no answer and )" } },
     { "script": "manage-typing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 510, "webkit": 520 }, "variant": "presses", "env": { "ONLY": ": no answer and " } },

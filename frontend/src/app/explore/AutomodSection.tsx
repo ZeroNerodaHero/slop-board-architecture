@@ -175,16 +175,17 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
     sending.current = word;
     void inTurn(
       turnKey(server, 'word'),
-      async () => {
+      async (_, turn) => {
+        turn.leaving?.cut();
         setAdding(word);
         try {
           if (!same()) return;
-          const made = await api.addBannedWord(server, word);
+          const made = await api.addBannedWord(server, word, turn);
           if (draftNow.current !== draft) return setAgain((n) => n + 1);
           words.putFull((list) => withFirst(list, made, wordKey));
           setDraft('');
         } catch (err) {
-          if (toldLate(err)) return;
+          if (turn.cut.aborted || toldLate(err)) return;
           if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
           else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
           else setError(messageOf(err));

@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { inTurn } from '../src/infra/in-turn.ts'
+import type { Turn } from '../src/infra/in-turn.ts'
 import { alikeWords, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '../src/infra/typed-value.ts'
+
+const events = new EventTarget()
+Object.assign(globalThis, { addEventListener: events.addEventListener.bind(events) })
+const leave = () => events.dispatchEvent(new Event('pagehide'))
+const { inTurn } = await import('../src/infra/in-turn.ts')
 
 const type = (from: ReturnType<typeof untouched<string>>, stored: string, words: string) => typedOn(from, stored, words, alikeWords)
 const inHand = () => held(untouched('old'))
@@ -106,4 +111,134 @@ test('a line is free again after one that broke', async () => {
   let ran = false
   await inTurn('broke', async () => void (ran = true))
   assert.equal(ran, true)
+})
+
+const page = () => {
+  const sent: string[] = []
+  const lets = new Map<string, (lost?: boolean) => void>()
+  const go = (name: string) => async (_: boolean, { cut, ended, leaving }: Turn<string>) => {
+    leaving?.cut()
+    sent.push(leaving ? `${[...leaving.before, name].join('+')} at the end` : name)
+    await new Promise<void>((next) => {
+      const broke = () => (sent.push(`${name} cut`), next())
+      cut.addEventListener('abort', broke)
+      lets.set(name, (lost = false) => (cut.removeEventListener('abort', broke), ended(lost), next()))
+    })
+  }
+  const ask = (key: string, name: string, by?: unknown, each = false) => void inTurn(key, go(name), each, { by, holds: () => name })
+  const ends = async (name: string, lost = false) => {
+    lets.get(name)!(lost)
+    await new Promise((next) => setImmediate(next))
+  }
+  return { sent, ask, ends }
+}
+
+test('a page that goes away sends the last press once more, with all that has no answer', async () => {
+  const { sent, ask, ends } = page()
+  ask('leaves', 'a')
+  leave()
+  assert.deepEqual(sent, ['a', 'a cut', 'a at the end'])
+  await ends('a')
+
+  sent.length = 0
+  for (const [name, by] of [['a', 1], ['b', 1], ['c', 2]] as const) ask('leaves', name, by)
+  leave()
+  assert.deepEqual(sent, ['a', 'a cut', 'a+b+c at the end'])
+  await ends('c')
+
+  sent.length = 0
+  leave()
+  assert.deepEqual(sent, [], 'nothing is sent again once it was answered')
+})
+
+for (const [when, ordinary] of [
+  ['at once: the waiting one is only sent at the end, so it cannot come in late', []],
+  ['half a second later, when the waiting one broke off too', ['b']]
+] as const)
+  test(`a press the browser cut before the page went is sent at its end, ${when}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { sent, ask, ends } = page()
+    ask(when, 'a', 1)
+    ask(when, 'b', 1)
+    await ends('a', true)
+    t.mock.timers.tick(499)
+    await new Promise((next) => setImmediate(next))
+    if (ordinary.length) {
+      t.mock.timers.tick(1)
+      await new Promise((next) => setImmediate(next))
+      await ends('b', true)
+    }
+    leave()
+    assert.deepEqual(sent, ['a', ...ordinary, 'a+b at the end'])
+    t.mock.timers.tick(500)
+    await ends('b')
+    leave()
+    assert.equal(sent.length, 2 + ordinary.length)
+  })
+
+test('a lost press is forgotten once a later one is answered, a new one is asked for, or time has passed', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 })
+  const { sent, ask, ends } = page()
+  ask('old', 'a')
+  ask('old', 'b')
+  await ends('a', true)
+  t.mock.timers.tick(500)
+  await new Promise((next) => setImmediate(next))
+  await ends('b')
+  leave()
+  ask('old', 'c')
+  await ends('c', true)
+  ask('old', 'd')
+  await ends('d')
+  leave()
+  ask('old', 'e')
+  await ends('e', true)
+  t.mock.timers.tick(30_000)
+  leave()
+  assert.deepEqual(sent, ['a', 'b', 'c', 'd', 'e'])
+})
+
+test('in a line where each counts all are sent at the end, and one asked for afterwards waits for them', async () => {
+  const { sent, ask, ends } = page()
+  for (const name of ['a', 'b', 'c']) ask('all', name, undefined, true)
+  leave()
+  assert.deepEqual(sent, ['a', 'a cut', 'a at the end', 'b at the end', 'c at the end'])
+  ask('all', 'd', undefined, true)
+  await ends('a')
+  await ends('b')
+  assert.equal(sent.includes('d'), false)
+  await ends('c')
+  assert.equal(sent.at(-1), 'd')
+  await ends('d')
+})
+
+test('a page that came back and goes again sends what broke off once more, and cuts no save of a line where each counts', async () => {
+  const { sent, ask, ends } = page()
+  ask('back', 'a')
+  leave()
+  await ends('a', true)
+  sent.length = 0
+  leave()
+  assert.deepEqual(sent, ['a at the end'])
+  await ends('a')
+
+  ask('back all', 'b', undefined, true)
+  leave()
+  ask('back all', 'c', undefined, true)
+  sent.length = 0
+  leave()
+  assert.deepEqual(sent, ['c at the end'])
+  await ends('b')
+  await ends('c')
+})
+
+test('a press that broke off is not sent any more once the person goes on with the page', async () => {
+  for (const what of ['pointerdown', 'keydown']) {
+    const { sent, ask, ends } = page()
+    ask(what, 'a', undefined, true)
+    await ends('a', true)
+    events.dispatchEvent(new Event(what))
+    leave()
+    assert.deepEqual(sent, ['a'])
+  }
 })

@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
 
-import { type GroupRoom, refusedForSure } from '@/infra/api';
+import { type GroupRoom, refusedForSure, type SaveTurn } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { roomAtom } from '@/infra/atoms/room-atoms';
+import type { Turn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
 import { saveInTurn, type Tell } from '@/infra/unsaved';
@@ -54,7 +55,7 @@ export function useKeptField<T>({
   read: (room: GroupRoom) => T;
   alike: Alike<T>;
   tell: Tell;
-  send: (value: T) => Promise<unknown>;
+  send: (value: T, turn: SaveTurn) => Promise<unknown>;
   fits?: (value: T) => boolean;
 }): KeptField<T> {
   const stored = read(room);
@@ -69,31 +70,35 @@ export function useKeptField<T>({
     const pressed = shownOf(asked, live());
     const value = typeof pressed === 'string' ? pressed.trim() : JSON.stringify(pressed).toLowerCase();
     const part = { field: what, what: named, value, stored: () => alike(shownOf(asked, live()), live()) };
-    void saveInTurn(turnKey(room.name, what), tell, [part], 0, async (press, waited) => {
+    void saveInTurn(turnKey(room.name, what), tell, [part], 0, async (press, waited, turn: Turn<T>) => {
+      const { cut, leaving } = turn;
       if (!same()) return;
       const live = roomFollowed(room.name);
       const now = live ? read(live) : stored;
-      const value = shownOf(asked, now);
+      const shown = shownOf(asked, now);
+      const value = leaving && !fits(shown) ? ([...leaving.before].reverse().find(fits) ?? shown) : shown;
       const done = () => {
         if (box.current.now === null || alike(box.current.now, value)) whenDone?.();
       };
       const before = last.current;
-      if (waited && before && alike(value, before.value)) {
+      if (waited && !leaving && before && alike(value, before.value)) {
         if (!before.saved) return;
         press.owes([]);
         return done();
       }
-      if (waited && live && !asked.unsure && !box.current.unsure && alike(value, now)) {
+      if (waited && !leaving && live && !asked.unsure && !box.current.unsure && alike(value, now)) {
         press.owes([]);
         return done();
       }
       if (waited && !fits(value)) return;
+      leaving?.cut();
       put((is) => sending(is, value));
       press.owes([part]);
       last.current = { value, saved: false };
       try {
-        await send(value);
+        await send(value, turn);
       } catch (err) {
+        if (cut.aborted) return;
         put((is) => missed(is, refusedForSure(err), alike));
         return press.failed(err);
       }
@@ -102,7 +107,7 @@ export function useKeptField<T>({
       if (!same()) return;
       put((is) => landed(is, value, alike));
       done();
-    });
+    }, () => shownOf(asked, live()));
   }
 
   return {
