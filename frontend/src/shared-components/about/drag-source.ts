@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 
 import { spotIn } from './text-room';
 
-type Source = { field: HTMLElement; pick: () => void };
+type Source = { field: HTMLElement; pick: () => void; over?: Range };
 
 const isField = (el: unknown) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
 
@@ -15,7 +15,7 @@ function sourceOf(target: EventTarget | null): Source | null {
   const field = el?.closest<HTMLElement>('[contenteditable]:not([contenteditable="false"])');
   const at = field && spotIn(field)?.cloneRange();
   if (!field || !at) return null;
-  return { field, pick: () => window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset) };
+  return { field, over: at, pick: () => window.getSelection()?.setBaseAndExtent(at.startContainer, at.startOffset, at.endContainer, at.endOffset) };
 }
 
 export function takeFrom({ field, pick }: Source) {

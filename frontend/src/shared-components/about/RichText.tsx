@@ -14,6 +14,7 @@ import { applySize, type Kit, NO_TOOLS, SIZE_EVENT, sizedCount, steppedSize, typ
 import { FormatTools, useLinkEdit } from './FormatTools';
 import { SIZED } from './HtmlView';
 import { heldViews, writeRows } from './long-paste.ts';
+import { moveWords, ownMove } from './moved-words.ts';
 import { ownSteps } from './own-steps';
 import { useRoom } from './room';
 import { signFace, signsIn, wrapSigns } from './sign-font.ts';
@@ -851,6 +852,24 @@ export function RichText({
   const sizeTo = (el: HTMLElement, level: number) => {
     if (ownStep(el, () => resize(el, level, () => tellFull('look')))) emit();
   };
+  const moveInside = (el: HTMLElement, pick: Range, spot: Range, copy: boolean) => {
+    finishStep();
+    el.focus({ preventScroll: true });
+    window.getSelection()?.setBaseAndExtent(pick.startContainer, pick.startOffset, pick.endContainer, pick.endOffset);
+    dragged.current = false;
+    let full = false;
+    const sizes = Math.max(SPANS_MAX, sizedCount(el));
+    const moved = ownStep(el, () => {
+      if (!moveWords(el, pick, spot, lost.current, copy)) return false;
+      full = tooLong(htmlToMarkdown(el.innerHTML)) || sizedCount(el) > sizes;
+      return !full;
+    });
+    if (full) tellFull('look');
+    if (!moved) return;
+    ahead.current = [];
+    followLines(el, lost.current);
+    emit();
+  };
   const markTyped = (el: HTMLElement) => {
     const mark = typedMark(kit);
     return mark !== null && ownStep(el, mark);
@@ -1163,11 +1182,13 @@ export function RichText({
           const el = e.currentTarget;
           const taken = source.current;
           const words = e.dataTransfer.getData('text/plain');
-          if (!taken || taken.field === el || !words) return;
+          const own = taken?.field === el ? taken.over : null;
+          if (!taken || (own ? !ownMove(el, own) : !words || taken.field === el)) return;
           e.preventDefault();
           const copy = copies(e.nativeEvent, taken);
           const at = spotUnder(el, e.clientX, e.clientY);
           if (!at) return;
+          if (own) return moveInside(el, own, at, copy);
           el.focus({ preventScroll: true });
           if (!putDrop(el, at, words) || copy) return;
           const caret = spotIn(el)?.cloneRange();

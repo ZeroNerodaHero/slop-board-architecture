@@ -268,12 +268,12 @@ export function onlyBreak(root: HTMLElement, spot: Spot): boolean {
   return lineAt(root, spot.startContainer) !== lineAt(root, spot.endContainer) || over.cloneContents().querySelector('br') !== null;
 }
 
-function dropEmpty(part: HTMLElement): HTMLElement {
+export function dropEmpty(part: HTMLElement): HTMLElement {
   for (const el of [...part.querySelectorAll('*')].reverse()) if (el.nodeName !== 'BR' && !el.textContent && !el.querySelector('br')) el.remove();
   return part;
 }
 
-const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
+export const boxed = (part: Node) => inside(document.createElement('div'), part) as HTMLElement;
 
 export function pickOver(root: HTMLElement, spot: Spot, lost: Lost): Picked | null {
   const first = lineAt(root, spot.startContainer);
@@ -341,7 +341,7 @@ type Seen = { rows: number; spaces: { spot: number; held: boolean; space: Omit<S
 
 export type Times = { at: number; seen: Seen[] };
 
-const plainRows = (part: Node) => rowsOf(boxed(part.cloneNode(true))).replace(/\u00a0/g, ' ');
+export const plainRows = (part: Node) => rowsOf(boxed(part.cloneNode(true))).replace(/\u00a0/g, ' ');
 
 const wordRows = (line: Node) => plainRows(line).replace(/[ \n]+$/, '');
 

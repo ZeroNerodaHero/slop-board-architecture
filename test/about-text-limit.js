@@ -741,6 +741,8 @@ const SITE = 'https://fern.example/';
 const FEW = 'moss lark fern\n\nthe **bold elk** end\n\n### big head\n\n';
 const spotted = (free, few = FEW) => `${few}${words(MAX - few.length - free)}`;
 
+const TWO_LINES = 'moss lark fern\n\nriver otter stone';
+
 const boxSpot = ({ page }, word, letter, place = box(FIRST)) =>
   page.evaluate(([what, text, at]) => {
     const walk = document.createTreeWalker(document.querySelector(what), NodeFilter.SHOW_TEXT);
@@ -818,7 +820,7 @@ const fromLink = (word, free, arrives) => [{ md: spotted(free), href: `${SITE}wo
   await until(() => href(at) === new URL(`${SITE}${whole ? '' : word}`).href || href(at) === `${SITE}${whole ? '' : word}`, `the link is saved, not ${href(at)}`);
 }];
 
-const inBox = (first, last, to, moved) => [spotted(0), async (at) => {
+const inBox = (first, last, to, moved, saves = true) => [spotted(0), async (at) => {
   await edit(at, FIRST);
   await listen(at);
   const was = await boxLetters(at);
@@ -835,7 +837,7 @@ const inBox = (first, last, to, moved) => [spotted(0), async (at) => {
   const back = await boxLetters(at);
   expect(back === was, `the undo leaves ${JSON.stringify(back.slice(0, 60))}`);
   if (moved) await at.page.keyboard.press(`${mod}+Shift+z`);
-  await kept(at, FIRST);
+  await kept(at, FIRST, saves);
   const saved = md(at, FIRST);
   expect(saved.length <= MAX && (moved ?? /^moss lark fern\n\nthe \*\*bold elk\*\* end\n/).test(saved), `saved ${saved.slice(0, 50)}`);
 }];
@@ -1082,7 +1084,16 @@ const draggedIn = {
   'words dragged from the link with a flag that does not fit stay whole': fromLink(`elk${FLAG}`, 6, 'elk'),
   'a bold word dragged inside a full text box stays when it would get too long': inBox('elk', 'elk', 'fern'),
   'a word dragged into a heading of a full text box stays when it would get too long': inBox('lark', 'lark', 'head'),
-  'lines dragged inside a full text box stay when they would get too long': inBox('lark', 'elk', 'head'),
+  'lines dragged inside a full text box stay when they would get too long': inBox('lark', 'bold', 'head', undefined, false),
+  'lines dragged inside a full text box move when they get no longer': inBox('lark', 'elk', 'head', /^moss end\n+\**big he\**lark fern\n+the \**bold elkad\**\n/),
+  'a double-clicked word dragged inside the text keeps the spaces of the browser': [TWO_LINES, async (at) => {
+    await edit(at, FIRST);
+    const spot = await boxSpot(at, 'lark', 1);
+    await at.page.mouse.dblclick(spot.x, spot.y);
+    await wait(700);
+    await mouseDrag(at, spot, await boxSpot(at, 'otter', 2));
+    await until(() => /^moss fern\n\nriver ot ?lark ?ter stone$/.test(md(at, FIRST)), `the word moved, saved is ${md(at, FIRST)}`);
+  }],
   'a plain word dragged inside a full text box moves': inBox('lark', 'lark', 'end', /^moss[ \u00a0]{1,2}fern\n+the \**bold elk\** e\w*lark\w*d\n/),
   ...Object.fromEntries([['a word', 'lark', 'moss fern\n'], ['all of a bold text', 'bold elk', 'moss lark fern\n\nthe end\n']].map(([what, word, left]) => [
     `${what} dragged from the text box into the link is saved in both`,
@@ -1118,6 +1129,56 @@ const draggedIn = {
   ]))
 };
 
+const moveInBox = ({ start, first, last, to, letter = 2, after, copy = false }) => [start, async (at) => {
+  const { page } = at;
+  const shown = () => page.locator(box(FIRST)).evaluate((el) => [...el.querySelectorAll('p,li,blockquote')].map((line) => line.innerText.replace(/\s+/g, ' ').trim()).join('|'));
+  const lines = (text) => text.replace(/\[([^\]]*)\]\([^)]*\)|\{lg\|([^}]*)\}/g, '$1$2').split(/\n\n|\n(?=- )/).map((line) => line.replace(/^(?:- |> )|\*\*|~~/g, '').replace(/\s+/g, ' ').trim()).join('|');
+  const holds = async (text, what) => {
+    await until(() => md(at, FIRST) === text, what).catch((e) => {
+      throw new Error(`${e.message}, saved is ${JSON.stringify(md(at, FIRST).slice(0, 80))}`);
+    });
+    expect((await shown()) === lines(text), `${what}, the box shows ${(await shown()).slice(0, 80)}`);
+  };
+  await edit(at, FIRST);
+  await listen(at);
+  const spot = await boxSpot(at, first, 1);
+  await pickInBox(at, first, last);
+  const chosen = await pickedWords(at);
+  const key = copy && (await page.evaluate(() => (/Mac/i.test(navigator.platform) ? 'Alt' : 'Control')));
+  if (key) await page.keyboard.down(key);
+  await mouseDrag(at, spot, await boxSpot(at, to, letter));
+  if (key) await page.keyboard.up(key);
+  await holds(after, 'the words are where they were dropped');
+  expect((await pickedWords(at)) === chosen, `picked is ${await pickedWords(at)}`);
+  await says(at, '', 0);
+  await page.keyboard.press(`${mod}+z`);
+  await holds(start, 'one undo brings the words back');
+  expect((await pickedWords(at)) === chosen, `after the undo picked is ${await pickedWords(at)}`);
+  await page.keyboard.press(`${mod}+Shift+z`);
+  await holds(after, 'the redo moves the words again');
+}];
+
+const MARKED = 'moss lark fern\n\nthe **bold elk** end';
+const OVER_BREAK = { first: 'fern', last: 'river' };
+const movedInBox = {
+  'words over a line break dragged further on in their last line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'stone', after: 'moss lark otter stfern\n\nriverone' }),
+  'words over a line break dragged into the next word of their last line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'otter', letter: 1, after: 'moss lark ofern\n\nrivertter stone' }),
+  'words over a line break dragged into their first line arrive': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'lark', after: 'moss lafern\n\nriverrk otter stone' }),
+  'words over two line breaks dragged further on in their last line arrive': moveInBox({ start: 'moss lark\n\nfern\n\nriver otter', first: 'lark', last: 'river', to: 'otter', after: 'moss otlark\n\nfern\n\nriverter' }),
+  'words over a line break in one paragraph dragged further on arrive': moveInBox({ start: 'moss lark\nriver otter', first: 'lark', last: 'river', to: 'otter', after: 'moss otlark\nriverter' }),
+  'words over two list items dragged further on in the second arrive': moveInBox({ start: '- moss lark\n- river otter\n- last', first: 'lark', last: 'river', to: 'otter', after: '- moss otlark\n- riverter\n- last' }),
+  'words over a quote and a line dragged further on in the line arrive': moveInBox({ start: '> moss lark\n\nriver otter', first: 'lark', last: 'river', to: 'otter', after: '> moss otlark\n\nriverter' }),
+  'words over a line break dragged further on inside a full text box arrive': moveInBox({ start: `${TWO_LINES}\n\n${words(MAX - TWO_LINES.length - 2)}`, ...OVER_BREAK, to: 'stone', after: `moss lark otter stfern\n\nriverone\n\n${words(MAX - TWO_LINES.length - 2)}` }),
+  'cdp: words over a line break dragged with the copy key stay in their place too': moveInBox({ start: TWO_LINES, ...OVER_BREAK, to: 'stone', copy: true, after: 'moss lark fern\n\nriver otter stfern\n\nriverone' }),
+  'plain and bold words dragged into another line do not break it': moveInBox({ start: MARKED, first: 'the', last: 'bold', to: 'lark', after: 'moss lathe **bold**rk fern\n\n**elk** end' }),
+  'bold and plain words dragged into another line do not break it': moveInBox({ start: MARKED, first: 'elk', last: 'end', to: 'lark', after: 'moss la**elk** endrk fern\n\nthe **bold**' }),
+  'plain and struck words dragged into a bold word do not break its line': moveInBox({ start: 'the ~~elk~~ end\n\nmoss **lark** fern', first: 'the', last: 'elk', to: 'lark', after: 'end\n\nmoss **la**the ~~elk~~**rk** fern' }),
+  'plain and bold words dragged into a link do not break its line': moveInBox({ start: 'the **elk** end\n\nmoss [lark](https://fern.example/a) fern', first: 'the', last: 'elk', to: 'lark', after: 'end\n\nmoss [la](https://fern.example/a)the **elk**[rk](https://fern.example/a) fern' }),
+  'plain and sized words dragged into another line do not break it': moveInBox({ start: 'the {lg|elk} end\n\nmoss lark', first: 'the', last: 'elk', to: 'lark', after: 'end\n\nmoss lathe {lg|elk}rk' }),
+  'plain and bold words dragged along their own line do not break it': moveInBox({ start: 'the **bold elk** end moss', first: 'the', last: 'bold', to: 'moss', after: '**elk** end mothe **bold**ss' }),
+  'cdp: plain and bold words dragged with the copy key do not break the line': moveInBox({ start: MARKED, first: 'the', last: 'bold', to: 'lark', copy: true, after: `moss lathe **bold**rk fern\n\nthe **bold elk** end` })
+};
+
 const signs = Object.fromEntries(
   [['flag', FLAG], ['family', FAMILY], ['dark thumb', '\u{1F44D}\u{1F3FF}'], ['loose accent', 'e\u0301'], ['key cap', '1\ufe0f\u20e3']].map(([name, sign]) => [
     `a ${name} at the limit goes in whole or not at all`,
@@ -1139,6 +1200,7 @@ const tests = {
   ...full('sub'),
   ...dropped,
   ...draggedIn,
+  ...movedInBox,
   ...signs,
   'link: an address over the limit stays whole, is marked and is not saved': ['odd', async (at) => {
     await edit(at, FIRST);
