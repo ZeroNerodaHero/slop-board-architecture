@@ -118,6 +118,7 @@ const FULL = `${BLOCKS_MAX} blocks at most`;
 const FULL_MS = 3000;
 const LOOK_MS = 250;
 const OVER_PAGE = 'dialog[open]:not(#about-preview-modal), [data-drawer-open], [role="menu"], #friend-chat, #notifications-panel';
+const STRIP = 'whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease';
 const WHY = `pointer-events-none absolute whitespace-nowrap ${TIP_CARD} py-0`;
 const RING_ROOM = 8;
 const EDGE = 64;
@@ -193,10 +194,12 @@ export function AboutEditor({
   const [sending, setSending] = useState(desk.sending);
   const [refused, setRefused] = useState(desk.why);
   const [read, setRead] = useState('');
+  const [shut, setShut] = useState('');
   const [trying, setTrying] = useState(false);
   const [free, setFree] = useState(false);
   const finger = usePressGuard();
   const { setFailed: failedPress, free: freePress } = finger;
+  const heardOut = keepNotice && refusal !== '' && refusal === shut;
   const [asking, setAsking] = useState<number | null>(null);
   const failed = useRef(desk.unsaved);
   const differed = useRef(desk.changed);
@@ -366,6 +369,7 @@ export function AboutEditor({
         stopped: (why) => {
           const unsent = why.startsWith(NOT_PUBLISHED);
           setRefusal(unsent ? why : '');
+          setShut('');
           setStatus(unsent ? '' : why);
         },
         landed: (page) => {
@@ -718,7 +722,7 @@ export function AboutEditor({
     const login = lastLogin();
     const { turns } = desk;
     wish.current = null;
-    setRefusal('');
+    if (!heardOut) setRefusal('');
     if (again) {
       setStatus('');
       setRead('');
@@ -1849,7 +1853,8 @@ export function AboutEditor({
   const stuck = unsaved && !unpublished && told !== FULL;
   const why = stuck ? refused : '';
   const unheard = compact && why !== '' && why !== read && !sending && !trying && newer === null;
-  const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || modalBlock !== undefined);
+  const wordOnly = compact && refusal !== '' && (refusal === NOT_PUBLISHED || heardOut || modalBlock !== undefined);
+  const toldBefore = compact && (unpublished ? heardOut && refusal !== NOT_PUBLISHED : why !== '' && why === read);
   const sheetSays = unheard && free ? notSaved(why) : !compact || newer !== null || told === NOT_SAVED || (told === refusal && wordOnly) ? '' : told;
   const stripSays = wordOnly ? NOT_PUBLISHED : compact && why !== '' && sheetSays === '' ? NOT_SAVED : '';
   useEffect(() => {
@@ -2024,16 +2029,28 @@ export function AboutEditor({
       )}
     </WholeLine>
   );
+  const stripId = wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long';
   const phoneNote = (
-    <div aria-hidden className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
+    <div className="absolute inset-x-0 top-full -mt-px flex justify-end border-b border-primaryStroke bg-backgroundSecondary px-4 pb-px pt-px">
       {!stripSays && (
-        <span id="about-too-long-why" className={cn(WHY, 'bottom-0 right-20')}>
+        <span id="about-too-long-why" aria-hidden className={cn(WHY, 'bottom-0 right-20')}>
           {TOO_LONG_WHY}
         </span>
       )}
-      <span id={wordOnly ? 'about-not-published' : stripSays ? 'about-not-saved' : 'about-too-long'} className="whitespace-nowrap px-1 font-code text-[0.6875rem] leading-none text-decrease">
-        {stripSays || TOO_LONG}
-      </span>
+      {toldBefore && stripSays ? (
+        <button
+          id={stripId}
+          type="button"
+          onClick={() => (unpublished ? setShut('') : setRead(''))}
+          className={cn(STRIP, 'relative cursor-pointer before:absolute before:-inset-x-3 before:-bottom-0.5 before:-top-2')}
+        >
+          {stripSays}
+        </button>
+      ) : (
+        <span id={stripId} aria-hidden className={STRIP}>
+          {stripSays || TOO_LONG}
+        </span>
+      )}
     </div>
   );
   const barStart = (
@@ -2048,7 +2065,7 @@ export function AboutEditor({
   );
   const barEnd = compact ? (
     <>
-      <span id="about-draft" role="status" className="sr-only" aria-live={sheetSays || unheard ? 'off' : undefined}>
+      <span id="about-draft" role="status" className="sr-only" aria-live={sheetSays || unheard || toldBefore ? 'off' : undefined}>
         {long ? longLabel : sayNow}
       </span>
       {doneButton}
@@ -2091,7 +2108,7 @@ export function AboutEditor({
           busy={publishing || unsaved}
           held={finger.held}
           failed={failing}
-          note={unpublished ? (compact && !wordOnly ? '' : told) : unsaved && !sending ? (compact ? NOT_SAVED : notSaved(why)) : ''}
+          note={unpublished ? (compact && refusal !== NOT_PUBLISHED ? '' : told) : unsaved && !sending ? (compact ? NOT_SAVED : notSaved(why)) : ''}
           sending={unsaved && sending && !unpublished}
           publishWord={publishWord}
           presets={presets}
@@ -2169,7 +2186,7 @@ export function AboutEditor({
               return;
             }
             setStatus('');
-            if (told === refusal) setRefusal('');
+            if (told === refusal) setShut(refusal);
           }}
         />
       )}

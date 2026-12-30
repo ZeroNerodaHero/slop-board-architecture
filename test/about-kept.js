@@ -1086,8 +1086,9 @@ const waitsForBlock = (refusal, shut) => async (at) => {
   await isTold(page, phone, 'after the block');
   if (refusal[1]) same((phone ? (await told(page)).sheet : (await told(page)).bar).includes(refusal[1]), true, 'the reason');
   if (!phone) return;
+  const { bar } = await told(page);
   await okay(page);
-  same(await told(page), { sheet: '', strip: '', bar: 'draft' }, 'after ok');
+  same(await told(page), { sheet: '', strip: 'not published', bar }, 'after ok');
   same(api.live, 'start', 'public');
 };
 const waitsWhileTurned = async (at) => {
@@ -1132,7 +1133,7 @@ const refusedOver = (sheet) => async (at) => {
   await wait(800);
   await isTold(page, true, 'until ok');
   await okay(page);
-  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: '', bar: 'draft' }, 1], 'after ok');
+  same([await told(page), sheet ? await page.locator(sheet[1]).count() : 1], [{ sheet: '', strip: 'not published', bar: 'not published: down' }, 1], 'after ok');
 };
 const fullPage = failedPress(async ({ api, page, cut }) => {
   await cut(false);
@@ -1269,6 +1270,65 @@ const fullEnds = async (page, before, after, asked = 1) => {
 const barBox = (page) => page.evaluate(() => document.querySelector('#about-draft').getBoundingClientRect().toJSON());
 const saysAloud = (page, said) => page.evaluate((words) => [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')].filter((el) => el.getAttribute('aria-live') !== 'off' && el.textContent.includes(words)).length, said);
 const REFUSED = 'not published: down';
+const stripStays = async (page, when) => {
+  await wait(700);
+  same([await told(page), await saysAloud(page, 'down')], [{ sheet: '', strip: 'not published', bar: REFUSED }, 0], when);
+};
+const copyInBlock = async (page) => {
+  await page.locator('#about-editor [data-block]').first().locator('[role="button"]').first().tap();
+  await page.locator('#about-block-modal').waitFor();
+  await wait(650);
+  await page.locator('#about-duplicate').tap();
+  await until(async () => (await told(page)).sheet === `${FULL_WORDS} ok`, 'the notice of a full page');
+  await wait(650);
+};
+const refusedOnPhone = async (at, seen = true) => {
+  at.api.full = true;
+  const { page, answer } = await pressThen(at, REFUSALS['a server error']);
+  if (!seen) return { page, answer };
+  answer();
+  await isTold(page, true, 'at first');
+  await wait(650);
+  return { page };
+};
+const closedStays = (leave) => async (at) => {
+  const { api } = at;
+  const { page } = await refusedOnPhone(at);
+  await LEAVES[leave](page);
+  await stripStays(page, `after ${leave} on the reason`);
+  await copyInBlock(page);
+  if (leave === 'x') await LEAVES.x(page);
+  else await tapsAt(page, '#about-status-notice-ok', [150]);
+  await stripStays(page, 'after ok on the notice of a full page');
+  same([await page.locator('dialog[open]').count(), await page.locator('#about-editor [data-block]').count()], [0, 60], 'what the taps opened, and the blocks');
+  await page.locator('#about-not-published').tap();
+  await isTold(page, true, 'after a tap on the strip');
+  await wait(650);
+  await LEAVES[leave](page);
+  await stripStays(page, 'after the second look');
+  await page.locator('#about-done').tap();
+  await isTold(page, true, 'after the next press that is refused');
+  await wait(650);
+  await LEAVES[leave](page);
+  await stripStays(page, 'after the second refusal');
+  api.refuses = false;
+  await page.locator('#about-done').tap();
+  await page.locator('#about-undo').waitFor({ state: 'detached' });
+  same([await page.locator('#about-not-published').count(), api.live], [0, 'start mine'], 'the strip and public after a publish that lands');
+};
+const comesUnderFull = async (at) => {
+  const { page, answer } = await refusedOnPhone(at, false);
+  await copyInBlock(page);
+  answer();
+  await until(async () => (await page.locator('#about-not-published').count()) === 1, 'the refusal');
+  await wait(400);
+  same((await told(page)).sheet, `${FULL_WORDS} ok`, 'the notice while the refusal comes');
+  await LEAVES.ok(page);
+  await isTold(page, true, 'after the notice');
+  await wait(650);
+  await LEAVES.ok(page);
+  await stripStays(page, 'after ok on the reason');
+};
 const fullRefused = (way) => async (at) => {
   const { api, phone } = at;
   api.full = true;
@@ -1290,11 +1350,12 @@ const fullRefused = (way) => async (at) => {
     if (way === 'taps') await tapsAt(page, '#about-status-notice-ok', [150]);
     else await LEAVES[way === 'cross' ? 'x' : 'ok'](page);
     await isTold(page, true, 'after the notice of a full page');
-    same([(await told(page)).sheet, await saysAloud(page, REFUSED)], ['not published down ok', 0], 'the reason after the notice');
+    same([(await told(page)).sheet, await saysAloud(page, 'down')], ['not published down ok', 0], 'the reason after the notice');
     if (way === 'taps') return;
     await wait(650);
     await LEAVES.ok(page);
     await page.locator('#about-status-notice').waitFor({ state: 'detached' });
+    await stripStays(page, 'after ok on the reason');
     return;
   }
   answer();
@@ -1779,10 +1840,11 @@ const staysThenLeaves = async (at, page, leave) => {
   await isTold(page, true, 'after the first press');
   await wait(700);
   await isTold(page, true, 'a second later');
+  const { bar } = await told(page);
   await LEAVES[leave](page);
   await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
   await wait(500);
-  same([await told(page), await page.locator('#about-editor').count(), at.api.published.length, at.api.live], [{ sheet: '', strip: '', bar: 'draft' }, 1, 1, 'start'], `after ${leave}`);
+  same([await told(page), await page.locator('#about-editor').count(), at.api.published.length, at.api.live], [{ sheet: '', strip: 'not published', bar }, 1, 1, 'start'], `after ${leave}`);
 };
 const blockLeftBy = (press, leave) => async (at) => {
   const { page, answer } = await pressThen(at, REFUSALS['a server that is down']);
@@ -1817,7 +1879,7 @@ const quickOk = async (at) => {
   await page.locator('#about-status-notice-ok').tap();
   await page.locator('#about-status-notice').waitFor({ state: 'detached', timeout: 3000 });
   await wait(300);
-  same(await told(page), { sheet: '', strip: '', bar: 'draft' }, 'after ok');
+  same(await told(page), { sheet: '', strip: 'not published', bar: 'not published: down' }, 'after ok');
 };
 const backTwice = (page) =>
   inTime(page, 'popstate', 2, () =>
@@ -2185,6 +2247,9 @@ const CASES = {
   'the reason of a refused publish is back after 60 blocks at most': fullRefused('ok'),
   'the reason of a refused publish is back after the cross on 60 blocks at most': Object.assign(fullRefused('cross'), { views: ['phone'] }),
   'the reason of a refused publish stays after two quick taps on ok of 60 blocks at most': Object.assign(triedAgain(fullRefused('taps')), { views: ['phone'] }),
+  'a reason closed by ok stays closed after 60 blocks at most, and a tap on the strip opens it': Object.assign(triedAgain(closedStays('ok')), { views: ['phone'] }),
+  'a reason closed by the cross stays closed after 60 blocks at most, and a tap on the strip opens it': Object.assign(closedStays('x'), { views: ['phone'] }),
+  'a refusal that comes under 60 blocks at most opens after ok': Object.assign(comesUnderFull, { views: ['phone'] }),
   'the reason of a refused publish is back after two presses on duplicate on a full page': Object.assign(fullRefused('twice'), { views: ['computer'] }),
   'the reason of a refused publish is back at once with a deleted block': Object.assign(fullRefused('less'), { views: ['computer'] }),
   'draft is back after 60 blocks at most on a full page that is saved': Object.assign(fullSaved(false, 'draft'), { views: ['computer'] }),
