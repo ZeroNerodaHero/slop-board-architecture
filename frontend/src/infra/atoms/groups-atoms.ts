@@ -8,14 +8,16 @@ import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilVi
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
-import { hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
+import { groupNow, hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { onEvents } from '@/infra/events';
 import { heldFailure, keepStay, refreshComesBack, stillRead } from '@/infra/first-load';
 import { marksNow, pressMark, withFavorite, withOwnMarks } from '@/infra/own-marks';
 import { forgetOwn } from '@/infra/last-who';
 import { lastLogin } from '@/infra/login-mark';
+import { kept, press } from '@/infra/press';
 import { resetOnSignChange } from '@/infra/private-read';
 import { queryClient } from '@/infra/query-client';
+import { nameGroup, tellEnd } from '@/infra/refusal-told';
 import { CHECK_SPREAD_MS } from '@/infra/rt/core';
 import { NO_DRAFT_KEPT_MS, sendKey } from '@/infra/send-key';
 import { store } from '@/infra/store';
@@ -139,15 +141,32 @@ function markFavorite(name: string, favorite: boolean) {
 }
 
 export async function setGroupFavorite(name: string, favorite: boolean): Promise<boolean> {
+  const same = sameAccount();
   const settle = pressMark(name, null, favorite, !favorite);
+  const end = (done: boolean) => {
+    const now = settle(done);
+    if (now) markFavorite(name, now.on);
+    return done;
+  };
   markFavorite(name, favorite);
-  const kept = await (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name)).then(
-    () => true,
-    () => false
-  );
-  const now = settle(kept);
-  if (now) markFavorite(name, now.on);
-  return kept;
+  const doing = favorite ? 'favorited' : 'unfavorited';
+  try {
+    await press<object | null>({
+      at: [name, 'favorite'],
+      wants: favorite,
+      doing,
+      send: () => (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name)),
+      look: () => groupNow(name).then((now) => kept(!!now.favorite === favorite))
+    });
+    return end(true);
+  } catch (err) {
+    end(false);
+    if (!same()) return false;
+    const title = [...(store.get(myServersAtom) ?? []), ...store.get(groupsAtom)].find((g) => g.name === name)?.title;
+    if (title) nameGroup(name, title);
+    tellEnd(name, doing, undefined, err, () => undefined);
+    return false;
+  }
 }
 
 let roomColor: { name: string; color: string; ink: string | null } | null = null;

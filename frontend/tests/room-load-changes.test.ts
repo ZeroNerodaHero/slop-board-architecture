@@ -975,7 +975,7 @@ for (const on of [true, false]) {
       await openThenAsk()
       await pressBoth(on)
       if (first === 'the answer') await asks[0]!.answer()
-      for (const one of clicks) await one.says(500)
+      for (const one of clicks) await one.says(403)
       if (first === 'the refusal') await asks[0]!.answer()
       assert.deepEqual(marks(), was)
       assert.equal(asks.length, 1)
@@ -991,7 +991,7 @@ test('a refused click whose change another device made meanwhile: the page keeps
   void reloadRoom()
   await settle()
   await asks[0]!.answer()
-  for (const one of clicks) await one.says(500)
+  for (const one of clicks) await one.says(403)
   assert.deepEqual(marks(), BOTH)
 })
 
@@ -1000,7 +1000,7 @@ test('one refused mute leaves the other mute alone', async () => {
   await mute('side', true)
   await mute('general', true)
   await clicks[1]!.says()
-  await clicks[0]!.says(500)
+  await clicks[0]!.says(403)
   assert.deepEqual(shown()?.muted, ['general'])
 })
 
@@ -1014,7 +1014,7 @@ test('muted, then unmuted before the first is done, while the group reloads: the
   assert.deepEqual(shown()?.muted, [])
   await asks[0]!.answer()
   assert.deepEqual(shown()?.muted, [])
-  await clicks[1]!.says(500)
+  await clicks[1]!.says(403)
   assert.deepEqual(shown()?.muted, ['side'])
 })
 
@@ -1044,7 +1044,7 @@ test('pressed, left and opened again while the click is on its way: the group st
   await arrive(true)
   await asks[0]!.answer()
   assert.deepEqual(marks(), BOTH)
-  for (const one of clicks) await one.says(500)
+  for (const one of clicks) await one.says(403)
   assert.deepEqual(marks(), NEITHER)
 })
 

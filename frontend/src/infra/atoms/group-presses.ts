@@ -1,17 +1,16 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, messageOf, type Page, type RoleBody, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom } from '@/infra/atoms/auth-atoms';
-import { NO_SUCH_LINE, serverChat } from '@/infra/atoms/chat-atoms';
+import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { looked, press } from '@/infra/press';
+import { DONE, kept, looked, press } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
 
 type Found<T> = (room: GroupRoom) => T | null;
 
-const DONE = {};
 const LONGEST_PAGE = 100;
 const TIMEOUT_SLACK_SECS = 120;
 const CLOCK_SLACK_SECS = 300;
@@ -58,8 +57,6 @@ const listed =
         return done(item);
       })
     );
-
-const kept = (yes: boolean) => (yes ? DONE : null);
 
 const named = (name: string) => (item: { name: string }) => item.name === name;
 
@@ -209,17 +206,7 @@ export const presses = {
       send: () => api.voiceDisconnect(server, name),
       look: whether(server, (room) => voiceSeatOf(room, name) === null)
     }),
-  deleteMessage: (server: string, channel: string, id: string) =>
-    press<object | null>({
-      at: [server, 'message', channel, id],
-      doing: 'deleted',
-      send: () =>
-        api.deleteGroupMessage(server, channel, id).catch((err: unknown) => {
-          if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return DONE;
-          throw err;
-        }),
-      look: () => serverChat(server).hasLine(channel, id).then((has) => kept(!has))
-    }),
+  deleteMessage: (server: string, channel: string, id: string) => serverChat(server).askDelete(channel, id),
   transfer: (server: string, name: string) =>
     press<object | null>({ at: [server, 'transfer'], wants: name, doing: 'transferred', send: () => api.transferOwnership(server, name), look: whether(server, (room) => !room.owner) }),
   revokeOwner: (server: string, name: string) =>

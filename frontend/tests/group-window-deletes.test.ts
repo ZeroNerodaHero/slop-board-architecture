@@ -109,7 +109,7 @@ function askDelete(path: string): Promise<Response> {
   const [, , , , , channel, , id] = path.split('/')
   return new Promise((done, lose) =>
     deletes.push(async (how) => {
-      if (how === 'refused') done(says(503, { error: 'down' }))
+      if (how === 'refused') done(says(403, { error: 'not allowed' }))
       else if (!chans[channel!]) done(says(404, { error: 'no such channel' }))
       else if (!unsay(channel!, number(id!))) done(says(404, { error: 'no such line' }))
       else if (how === 'done') done(new Response(null, { status: 204 }))
@@ -135,6 +135,8 @@ const { enterRoom, leaveRoom } = await import('../src/infra/atoms/room-atoms.ts'
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { accountAtom, meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
+const { waitingAtom } = await import('../src/infra/refusal-told.ts')
+const { refusalWords } = await import('../src/infra/unsaved.ts')
 
 const pass = async (ms: number) => {
   const step = ms > 60_000 ? 1_000 : 50
@@ -186,6 +188,7 @@ async function enter() {
 const lineAt = (at: number) => store.get(chat().linesAtom).find((line) => line.at === at)!
 const isGone = (at: number, channel = 'general') => store.get(chat().deletedAtom).has(`${channel}/${at}-0`)
 const notice = () => store.get(chat().noticeAtom)?.words
+const told = () => store.get(waitingAtom).map((one) => ('unsaved' in one ? refusalWords(one.unsaved, one.title !== null).text : one.error))
 const loses = (at: number) => chat().deleteOwn(lineAt(at))
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_800_000_000_000 })
@@ -197,6 +200,7 @@ beforeEach(async () => {
   said = 1000
   chans = { general: Array.from({ length: 900 }, () => lineOf(++said)), other: Array.from({ length: 10 }, () => lineOf(++said)) }
   refuses = null
+  store.set(waitingAtom, [])
   holds = null
   waiting = []
   deletes = []
@@ -258,7 +262,7 @@ test('a message whose delete and answer were both lost comes back, and the secon
   await deletes[0]!('lost')
   assert.equal(held().includes(1890), true)
   assert.equal(isGone(1890), false)
-  assert.match(notice()!, /not deleted/)
+  assert.deepEqual([notice(), told()], [undefined, ['not deleted: could not reach the server']])
   loses(1890)
   await deletes[1]!('done')
   assert.equal(held().includes(1890), false)

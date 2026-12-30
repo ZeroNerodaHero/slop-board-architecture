@@ -40,6 +40,7 @@
     { "script": "attach-panel", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 85 } },
     { "script": "attach-rows", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 45 } },
     { "script": "chat-jitter", "on": "dev", "engines": ["chromium"], "seconds": 85 },
+    { "script": "chat-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 90, "webkit": 100 } },
     { "script": "chat-older", "on": "dev", "engines": ["chromium"], "seconds": 725, "variant": "desktop", "env": { "ONLY": "desktop:" } },
     { "script": "chat-older", "on": "dev", "engines": ["chromium"], "seconds": 680, "variant": "phone", "env": { "ONLY": "phone:" } },
     { "script": "chat-older", "on": "dev", "engines": ["webkit"], "seconds": 590, "variant": "blocks", "env": { "LANES": "2", "ONLY": "blocks desktop:" } },
