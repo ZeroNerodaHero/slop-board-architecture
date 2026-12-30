@@ -138,6 +138,20 @@ function cutout(pal: BuryPal): HTMLCanvasElement | null {
   return c;
 }
 
+function silhouette(figure: HTMLCanvasElement, d: number, color: string, crisp: boolean): HTMLCanvasElement | null {
+  if (d <= 0) return null;
+  const canvas = surface(d, d);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.imageSmoothingEnabled = !crisp;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(figure, 0, 0, d, d);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, d, d);
+  return canvas;
+}
+
 function drawBury(
   ctx: CanvasRenderingContext2D,
   dpr: number,
@@ -146,9 +160,8 @@ function drawBury(
   y: number,
   size: number,
   flip: boolean,
-  outline: number,
-  outlineColor: string,
-  crisp: boolean
+  crisp: boolean,
+  outline: HTMLCanvasElement | null = null
 ) {
   const d = Math.round(size * dpr);
   if (d <= 0) return;
@@ -158,18 +171,8 @@ function drawBury(
   ctx.imageSmoothingEnabled = !crisp;
   ctx.imageSmoothingQuality = 'high';
   if (outline) {
-    const t = surface(d, d);
-    const tc = t.getContext('2d');
-    if (tc) {
-      tc.imageSmoothingEnabled = !crisp;
-      tc.imageSmoothingQuality = 'high';
-      tc.drawImage(src, 0, 0, d, d);
-      tc.globalCompositeOperation = 'source-in';
-      tc.fillStyle = outlineColor;
-      tc.fillRect(0, 0, d, d);
-      const o = Math.round(outline * dpr);
-      for (const [dx, dy] of rim(o)) ctx.drawImage(t, -d / 2 + dx, -d / 2 + dy);
-    }
+    const o = Math.round(OUTLINE_PX * dpr);
+    for (const [dx, dy] of rim(o)) ctx.drawImage(outline, -d / 2 + dx, -d / 2 + dy);
   }
   ctx.drawImage(src, -d / 2, -d / 2, d, d);
   ctx.restore();
@@ -208,9 +211,12 @@ export function paintBuryWall(ctx: CanvasRenderingContext2D, dpr: number, w: num
   const { size, items } = buryLayout(w, h, seed);
   const px = size * dpr;
   const crisp = px % N === 0 || N % px === 0;
+  let outline: HTMLCanvasElement | null = null;
   for (const it of items) {
     const src = cutout(it.pal);
-    if (src) drawBury(ctx, dpr, src, it.x, it.y, size, it.flip, OUTLINE_PX, color, crisp);
+    if (!src) continue;
+    outline ??= silhouette(src, Math.round(px), color, crisp);
+    drawBury(ctx, dpr, src, it.x, it.y, size, it.flip, crisp, outline);
   }
 }
 
@@ -218,7 +224,7 @@ export function paintBuryMark(ctx: CanvasRenderingContext2D, dpr: number, w: num
   ctx.fillStyle = pastel(color);
   ctx.fillRect(0, 0, w * dpr, h * dpr);
   const src = cutout(buryMarkPal(seed));
-  if (src) drawBury(ctx, dpr, src, -w * 0.6, -w * 0.62, w * 2, false, 0, color, true);
+  if (src) drawBury(ctx, dpr, src, -w * 0.6, -w * 0.62, w * 2, false, true);
 }
 
 export type BuryBox = { w: number; h: number };
@@ -245,6 +251,24 @@ function drawSized(canvas: Element, draw: Draw): () => void {
   };
 }
 
+let easel: OffscreenCanvas | null = null;
+
+function drawFinished(canvas: HTMLCanvasElement, draw: (ctx: CanvasRenderingContext2D) => void) {
+  if (!canvas.width || !canvas.height) return;
+  if (typeof OffscreenCanvas !== 'undefined') easel ??= new OffscreenCanvas(1, 1);
+  const away = easel?.getContext('2d') as CanvasRenderingContext2D | null | undefined;
+  const shown = away ? canvas.getContext('bitmaprenderer') : null;
+  if (easel && away && shown) {
+    easel.width = canvas.width;
+    easel.height = canvas.height;
+    draw(away);
+    shown.transferFromImageBitmap(easel.transferToImageBitmap());
+    return;
+  }
+  const ctx = canvas.getContext('2d');
+  if (ctx) draw(ctx);
+}
+
 function BuryCanvas({ fallback, color, className, paint, box }: { fallback: string; color: string; className?: string; paint: Paint; box?: BuryBox }): ReactElement {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const bw = box?.w;
@@ -256,10 +280,10 @@ function BuryCanvas({ fallback, color, className, paint, box }: { fallback: stri
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      if (bw && bh) paint(ctx, (dpr * w) / bw, bw, bh);
-      else paint(ctx, dpr, w, h);
+      drawFinished(canvas, (ctx) => {
+        if (bw && bh) paint(ctx, (dpr * w) / bw, bw, bh);
+        else paint(ctx, dpr, w, h);
+      });
     });
   }, [canvas, paint, bw, bh]);
   return el('canvas', {
