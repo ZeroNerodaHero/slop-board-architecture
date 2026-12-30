@@ -1548,7 +1548,7 @@ for (const [what, first, second, asked, waits] of [
   ['leave, then join', 'leave', 'join', ['POST leave', 'POST join'], 20000],
   ['cancel an ask, then ask again', 'cancel an ask to join', 'ask to join a private group', ['DELETE join-requests/mine', 'POST join'], 9000]
 ])
-  ENDLESS.push([`${what}, the first still out: no answer and both done: the page shows the last one and nothing is told`, { crowd: MEMBERSHIP[first].crowd ?? 'public', waits, set: MEMBERSHIP[first].set, ready: '#group-room' }, async (it, phone) => {
+  ENDLESS.push([`${what}, the first still out: no answer and both done: the page shows the last one and nothing is told`, { crowd: MEMBERSHIP[first].crowd ?? 'public', waits, set: MEMBERSHIP[first].set, path: '/groups/garden', ready: '#group-room' }, async (it, phone) => {
     const since = Date.now();
     await turnsBack(it, phone, MEMBERSHIP[first], MEMBERSHIP[second]);
     await wait(Math.max(0, since + waits + 4000 - Date.now()));
