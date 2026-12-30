@@ -63,6 +63,7 @@ import { useCardMod } from '@/shared-components/GroupMod';
 import { PersonCard } from '@/shared-components/PersonCard';
 import { usePeek } from '@/shared-components/peek';
 import { ProfileLink } from '@/shared-components/ProfileLink';
+import { TapReason } from '@/shared-components/TapReason';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { HeardMutedMark, useHeardUid, VoiceLevel } from '@/shared-components/VoiceLevel';
 import { cn } from '@/utils/cn';
@@ -306,12 +307,13 @@ export function VoicePanel({
         })}
         {onAdd && (
           <li>
-            <Tooltip content={addFull ? `${VOICE_CHANNEL_CAP} voice channels at most` : null}>
+            <TapReason id="group-voice-add-why" why={addFull ? `${VOICE_CHANNEL_CAP} voice channels at most` : null}>
               <button
                 id="group-voice-add"
                 type="button"
                 aria-haspopup={addFull ? undefined : 'dialog'}
                 aria-disabled={addFull || undefined}
+                aria-describedby={addFull ? 'group-voice-add-why' : undefined}
                 onClick={() => {
                   if (!addFull) onAdd();
                 }}
@@ -323,7 +325,7 @@ export function VoicePanel({
                 <RiAddLine aria-hidden size={14} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate">add voice channel</span>
               </button>
-            </Tooltip>
+            </TapReason>
           </li>
         )}
       </ul>

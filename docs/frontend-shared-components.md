@@ -1076,6 +1076,15 @@ drawer could not take it. Nobody reads a chat by 12% of its width, so an open dr
 the whole page (`data-covers`, lines-covered.ts), however wide the strip is: a line that comes under it stays unread.
 Without `strip` nothing changes.
 
+## `frontend/src/shared-components/TapReason.tsx`
+
+`export function TapReason`: The reason a control is off (`why`, null when it is on), for a mouse, a keyboard and a finger. It is a
+`Tooltip` that also opens on a tap on a touch device (`hover: none` and `pointer: coarse`), because a finger never opens a tooltip.
+It goes after 3 seconds, on a scroll of what holds the control, on a press elsewhere, and when the control is on again or out of
+sight. A second tap starts the time again. A button inside that works does not open it. `id` puts the words in a hidden element for
+the control's `aria-describedby`; leave it out where the control already has the words as its name. The state is in this piece
+alone, so a tap does not draw the room or the window again.
+
 ## `frontend/src/shared-components/Tooltip.tsx`
 
 `export type TooltipAt`: Which side of the children the tooltip goes on.
