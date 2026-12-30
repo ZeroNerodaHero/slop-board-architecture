@@ -1463,11 +1463,11 @@ const ChatLog = memo(function ChatLog({
   }, [pre, holdResized]);
 
   const landHere = useCallback(
-    (el: HTMLElement, id: string) => {
+    (el: HTMLElement, id: string, rides = true) => {
       if (!landing.current || hand.current || pressing(el) || !rowAim(el, id)?.seen) return false;
       const by = offCentre(el, id);
       dropAim();
-      if (Math.abs(by) > RIDES_PX) el.scrollTop += by;
+      if (rides && Math.abs(by) > RIDES_PX) el.scrollTop += by;
       landedOn.current = id;
       return true;
     },
@@ -1548,8 +1548,12 @@ const ChatLog = memo(function ChatLog({
 
   useEffect(() => {
     const is = (hand: (el: HTMLElement) => boolean) => () => !!scroller.current && hand(scroller.current);
-    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), rests: () => (touch ? null : turnEnds(scroller.current)), seen: (holds) => (aim.current && holds(aim.current) ? { first: aim.current, last: aim.current } : seenRows(scroller.current)), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), touch });
-  }, [room, touch]);
+    const settles = () => {
+      const el = scroller.current;
+      if (el && aim.current) landHere(el, aim.current, el.scrollTop === lastTop.current);
+    };
+    return room.watchList({ handOn: is(handOn), held: is(pressing), glides: is(glidesOn), rests: () => (touch ? null : turnEnds(scroller.current)), seen: (holds) => (aim.current && holds(aim.current) ? { first: aim.current, last: aim.current } : seenRows(scroller.current)), draws: (id) => !!scroller.current?.querySelector(`[data-id="${CSS.escape(id)}"]`), settles, touch });
+  }, [room, touch, landHere]);
 
   const channel = useAtomValue(room.channelAtom);
   useLayoutEffect(() => {

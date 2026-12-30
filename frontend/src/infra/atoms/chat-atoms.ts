@@ -260,6 +260,7 @@ export interface ShownList {
   seen: (holds: (id: string) => boolean) => Seen | null;
   draws?: (id: string) => boolean;
   rests?: () => Promise<void> | null;
+  settles?: () => void;
   touch: boolean;
 }
 
@@ -1390,6 +1391,7 @@ export class ChatRoom {
     const lines = store.get(this.linesAtom);
     const cut = this.following ? lines.length - WINDOW_LINES : olderToDrop(lines, this.seen());
     if (cut <= 0) return;
+    this.list.settles?.();
     this.noMoreOlder = false;
     store.set(this.linesAtom, this.trim(this.channel, lines, lines.length - cut));
   }
@@ -2569,6 +2571,7 @@ export class ChatRoom {
   }
 
   private planKeep() {
+    this.list.settles?.();
     if (this.scrollPlan === null || (typeof this.scrollPlan === 'string' && !this.following)) this.scrollPlan = 'keep';
   }
 

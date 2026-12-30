@@ -523,9 +523,16 @@ test('a press still held when the jump starts is a hand, the press that asked is
   }
 })
 
-test('older lines aim at the line of a jump again only while it is not at rest and has no hand', async () => {
+test('older lines aim at the line of a jump again only while it is out of sight and has no hand', async () => {
   let first = 0
-  for (const [name, frames, hand, jumps] of [['on its way', 2, false, 2], ['at rest', 20, false, 1], ['a hand', 2, true, 1]] as const) {
+  for (const [name, short, frames, hand, jumps] of [
+    ['out of sight', 15, 2, false, 2],
+    ['on screen', 0, 2, false, 1],
+    ['at rest', 0, 20, false, 1],
+    ['a hand', 0, 2, true, 1]
+  ] as const) {
+    globalThis.short = short
+    globalThis.ended.length = 0
     let land: (lines: unknown[]) => void = nothing
     older = new Promise((done) => (land = done))
     Object.assign(room, { noMoreOlder: false })
@@ -540,9 +547,11 @@ test('older lines aim at the line of a jump again only while it is not at rest a
     for (let turn = 0; turn < 5 || log().lines.length < COUNT + 50; turn += 1) await new Promise((done) => setImmediate(done))
     draw(1)
     assert.equal(globalThis.jumps, jumps, name)
+    assert.deepEqual(globalThis.ended, short ? [] : ['smooth'], `${name}: what the list still does for the jump`)
     act(() => room.resume(false))
     draw()
   }
+  globalThis.short = 0
   older = Promise.resolve([])
 })
 
