@@ -4,7 +4,7 @@ import { useAtomValue } from 'jotai';
 import { type PanelSide, type SidebarList, moveSidebarList, panelSideAtom, setPanelSide, setSidebarListOn, sidebarListsAtom } from '@/infra/atoms/settings-atoms';
 import { useIsMobile } from '@/infra/mobile';
 import { DragHandle, useReorder } from '@/shared-components/Reorderable';
-import { Tooltip } from '@/shared-components/Tooltip';
+import { TapReason } from '@/shared-components/TapReason';
 import { Checkbox, FIELDSET, OptionCard, ROW_CARD, ROW_ICON, ROW_LIST, ROW_NAME, SECTION_TITLE } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
 
@@ -75,7 +75,7 @@ function SidebarLists() {
               <span className="flex min-w-0 flex-1 flex-col gap-0.5 slim:basis-auto">
                 <span className={cn(ROW_NAME, on ? 'text-textPrimary' : 'text-textTertiary')}>{label}</span>
               </span>
-              <Tooltip content={last ? 'one list stays' : null}>
+              <TapReason id={`sidebar-list-${list}-why`} why={last ? 'one list stays' : null}>
                 <label
                   className={cn(
                     'flex shrink-0 items-center gap-2 text-xs font-semibold slim:relative slim:ml-auto slim:after:absolute slim:after:-inset-x-3 slim:after:-inset-y-3.5',
@@ -83,10 +83,10 @@ function SidebarLists() {
                     last ? 'cursor-default' : 'cursor-pointer'
                   )}
                 >
-                  <Checkbox id={`sidebar-list-${list}-on`} checked={on} disabled={last} onChange={(e) => setSidebarListOn(list, e.target.checked)} />
+                  <Checkbox id={`sidebar-list-${list}-on`} checked={on} disabled={last} aria-describedby={last ? `sidebar-list-${list}-why` : undefined} onChange={(e) => setSidebarListOn(list, e.target.checked)} />
                   {on ? 'shown' : 'hidden'}
                 </label>
-              </Tooltip>
+              </TapReason>
             </li>
           );
         })}

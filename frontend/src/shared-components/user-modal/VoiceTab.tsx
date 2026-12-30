@@ -45,6 +45,7 @@ import { modeOffered } from '@/infra/voice-mic';
 import { Button } from '@/shared-components/Button';
 import { LevelMeter } from '@/shared-components/LevelMeter';
 import { Slider } from '@/shared-components/Slider';
+import { TapReason } from '@/shared-components/TapReason';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { Block, Checkbox, Info, Status } from '@/shared-components/user-modal/parts';
 import { cn } from '@/utils/cn';
@@ -133,7 +134,7 @@ export function VoiceTab() {
 
         <div className="min-w-0 pt-4 sm:pl-4 sm:pt-0">
           <Block title="output">
-            <Tooltip content={SINK_SUPPORTED ? null : 'not supported in ' + HERE}>
+            <TapReason id="voice-output-why" why={SINK_SUPPORTED ? null : 'not supported in ' + HERE}>
               <DeviceList
                   id="voice-output"
                   label="output"
@@ -142,9 +143,10 @@ export function VoiceTab() {
                   options={SINK_SUPPORTED && devices.micNamed ? optionsOf(devices.outputs) : [{ value: DEFAULT_DEVICE, label: 'default' }]}
                   onChange={setVoiceOutput}
                   disabled={!SINK_SUPPORTED}
+                  describedBy={SINK_SUPPORTED ? undefined : 'voice-output-why'}
                   test
               />
-            </Tooltip>
+            </TapReason>
           </Block>
         </div>
       </div>
@@ -184,17 +186,17 @@ function Toggle({
         </label>
         {tip && <Info tip={tip} />}
         {warn && (
-          <Tooltip content={warn}>
+          <TapReason why={warn}>
             <span
               id={`${id}-warn`}
               role="img"
               aria-label={warn}
               tabIndex={0}
-              className="inline-flex rounded-control text-decrease slim:relative focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
+              className="inline-flex rounded-control text-decrease slim:relative [@media(hover:none)_and_(pointer:coarse)]:relative [@media(hover:none)_and_(pointer:coarse)]:after:absolute [@media(hover:none)_and_(pointer:coarse)]:after:-inset-x-2 [@media(hover:none)_and_(pointer:coarse)]:after:-inset-y-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
             >
               <RiErrorWarningLine aria-hidden size={14} />
             </span>
-          </Tooltip>
+          </TapReason>
         )}
       </span>
       <Checkbox id={id} checked={checked} onChange={(e) => onChange(e.target.checked)} />
@@ -576,6 +578,7 @@ function DeviceList({
   options,
   onChange,
   disabled = false,
+  describedBy,
   test = false
 }: {
   id: string;
@@ -585,6 +588,7 @@ function DeviceList({
   options: readonly CameraOption[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  describedBy?: string;
   test?: boolean;
 }) {
   const list = useRef<HTMLDivElement>(null);
@@ -640,6 +644,7 @@ function DeviceList({
       role="listbox"
       aria-label={label}
       aria-disabled={disabled || undefined}
+      aria-describedby={describedBy}
       tabIndex={disabled ? -1 : 0}
       aria-activedescendant={active < 0 ? undefined : id + '-' + active}
       onFocus={() => setActive(chosen)}

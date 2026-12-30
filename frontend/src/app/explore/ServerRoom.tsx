@@ -182,6 +182,7 @@ import { SwipeDrawer } from '@/shared-components/SwipeDrawer';
 import { useStackPlace } from '@/shared-components/useStackedWindow';
 import { FavoriteButton } from '@/shared-components/FavoriteButton';
 import { lazyPart } from '@/shared-components/lazy-part';
+import { TapReason } from '@/shared-components/TapReason';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { useWindowUp } from '@/shared-components/window-hold';
@@ -1402,12 +1403,13 @@ function ChannelList({
         })}
       </ul>
       {canAdd && (
-        <Tooltip content={full ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
+        <TapReason id="group-channel-add-why" why={full ? `${CHANNEL_CAP} text channels max. delete one first.` : null}>
           <button
             id="group-channel-add"
             type="button"
             aria-haspopup={full ? undefined : 'dialog'}
             aria-disabled={full || undefined}
+            aria-describedby={full ? 'group-channel-add-why' : undefined}
             onClick={() => {
               if (!full) onAdd();
             }}
@@ -1420,7 +1422,7 @@ function ChannelList({
             <RiAddLine aria-hidden size={14} />
             add channel
           </button>
-        </Tooltip>
+        </TapReason>
       )}
     </nav>
   );
