@@ -191,7 +191,7 @@ CASES['a late notice is up when the window of another group comes: it is told ag
   await it.press('#ip-banned-yes');
   await it.shuts();
   await it.goes('/groups/fern');
-  await it.page.locator('#group-room').getByText('fern').first().waitFor({ state: 'attached' });
+  await it.page.getByText('fern').first().waitFor({ state: 'attached' });
   let answer;
   it.at.joinWaits = new Promise((done) => (answer = done));
   await it.pressesJoin();
