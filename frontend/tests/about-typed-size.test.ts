@@ -55,4 +55,8 @@ test('the size mark of a paste is out while the paste is undone, and the same on
   assert.equal(root.innerHTML, '<p>one</p><p><strong><span data-size="lg">two</span></strong></p>');
   assert.equal(root.querySelector('span'), span);
   assert.equal(style.fontSize, '');
+  pastes.takeRest(box, false);
+  assert.equal(root.innerHTML, '<p>one</p><p><strong>two</strong></p>');
+  assert.equal(pastes.putOn(box), true);
+  assert.equal(root.innerHTML, '<p>one</p><p><strong><span data-size="lg">two</span></strong></p>');
 });

@@ -2,7 +2,7 @@ import { type Composed, isHalfComposed, rowsOf, seenHtml } from '@/infra/about-l
 
 export type Place = [line: number, spot: number];
 
-export type Pick = { was: number; now: number; halves: number[]; rows?: number[]; start?: Place; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
+export type Pick = { was: number; now: number; halves: number[]; rows?: number[]; ends?: [was: number, now: number]; stop?: number; start?: Place; from?: Place; to?: Place; at?: Place; word?: Composed; still?: boolean };
 
 export function shotOf(html: string): number {
   const seen = seenHtml(html);
@@ -19,6 +19,8 @@ export function shotOf(html: string): number {
 
 export const rowsShot = (html: string) => shotOf(rowsOf(html));
 
+export const halfShot = (html: string) => shotOf(rowsOf(html).replace(/[ \u200b]+/g, ''));
+
 export function knows(picks: Pick[], ahead: Pick[], html: string): boolean {
   const now = shotOf(html);
   return [...picks, ...ahead].some((p) => p.was === now || p.now === now || p.halves.includes(now));
@@ -33,14 +35,28 @@ export function oneStep(picks: Pick[], start: number, more: Partial<Pick> = {}) 
 export function stepTo(picks: Pick[], ahead: Pick[], old: string, html: string, back: boolean): 'half' | { to: Pick; passed: Pick[] } | null {
   const now = shotOf(html);
   const [left, gone] = back ? [picks, ahead] : [ahead, picks];
+  const rows = left.some((p) => p.rows) ? halfShot(html) : 0;
   const shown = (p: Pick) => (back ? p.was : p.now) === now;
-  const rows = left.some((p) => p.rows) ? rowsShot(html) : 0;
-  const at = left.findLastIndex((p) => shown(p) || p.halves.includes(now) || p.rows?.includes(rows));
+  const ended = (p: Pick) => shown(p) || p.ends?.[back ? 0 : 1] === rows;
+  const stops = (p: Pick, stop: number) => p.rows?.[back ? 2 - stop : stop - 1] === rows;
+  const top = left.at(-1);
+  const stop = top?.stop ?? 0;
+  if (top) top.stop = 0;
+  if (top && stop === 1 && stops(top, 2)) {
+    top.stop = 2;
+    return 'half';
+  }
+  const done = top && stop === 2 && ended(top);
+  const at = done ? left.length - 1 : left.findLastIndex((p) => ended(p) || p.halves.includes(now) || stops(p, 1) || stops(p, 2));
   const to = left[at];
   if (to) {
-    const passed = left.splice(shown(to) ? at : at + 1).reverse();
+    const first = !done && stops(to, 1);
+    const whole = !first && ended(to);
+    const passed = left.splice(whole ? at : at + 1).reverse();
     gone.push(...passed);
-    return shown(to) ? { to, passed } : 'half';
+    if (whole) return { to, passed };
+    to.stop = first ? 1 : stops(to, 2) ? 2 : 0;
+    return 'half';
   }
   const before = shotOf(old);
   const last = back ? picks.findLast((p) => p.word && p.now === before) : undefined;

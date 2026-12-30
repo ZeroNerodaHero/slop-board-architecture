@@ -68,7 +68,7 @@ import {
 } from './text-room';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
-import { knows, oneStep, type Pick, type Place, rowsShot, shotOf, stepTo } from './undo-steps.ts';
+import { halfShot, knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
 
 export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
 
@@ -761,7 +761,7 @@ export function RichText({
       const el = ref.current;
       if (el && inChromium() && !nested) {
         start = caretSpot(el);
-        rows = writeRows(el, text, () => rowsShot(el.innerHTML));
+        rows = writeRows(el, text, () => halfShot(el.innerHTML));
       } else document.execCommand('insertText', false, text);
     } finally {
       inserting.current = nested;
@@ -771,7 +771,7 @@ export function RichText({
       if (ref.current && heads) fits = plainHeads(ref.current, heads);
       const html = ref.current && !nested ? noteStep(ref.current) : undefined;
       const made = rows.length ? picks.current.at(-1) : undefined;
-      if (made && ref.current) Object.assign(made, { rows, start, at: caretSpot(ref.current) });
+      if (made && html) Object.assign(made, { rows, ends: [halfShot(good.current), halfShot(html)], start, at: ref.current && caretSpot(ref.current) });
       emit(later, false, 'words', html);
     }
     return fits;
@@ -841,7 +841,7 @@ export function RichText({
       const { html, back } = half.current;
       half.current = null;
       if (el.innerHTML !== html) break;
-      if (back) pastes.takeRest(el);
+      pastes.takeRest(el, back);
       document.execCommand(back ? 'undo' : 'redo');
     }
     views.show(undone);
