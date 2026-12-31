@@ -456,6 +456,7 @@ function useColorDraft({ server, room, tell }: FieldProps): ColorDraft {
   const { value, changed, type, save } = useKeptField({
     what: 'color',
     field: 'color',
+    takesOver: true,
     room,
     read: colorsOf,
     alike: alikeColors,
@@ -707,6 +708,7 @@ function AboutSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'about',
     field: 'about',
+    takesOver: true,
     room,
     read: aboutOf,
     alike: alikeWords,
@@ -749,6 +751,7 @@ function TabTitleSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'tab title',
     field: 'tab_title',
+    takesOver: true,
     room,
     read: tabTitleOf,
     alike: alikeWords,
