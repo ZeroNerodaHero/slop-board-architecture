@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 
 import { box, drawn, html, open } from './fake-editor.ts';
 
-const { cutRules } = await import('../src/shared-components/about/typed-cut-words.ts');
+const { cutRules, placesIn } = await import('../src/shared-components/about/typed-cut-words.ts');
 
 type Known = Parameters<typeof cutRules>[1];
 
@@ -80,4 +80,21 @@ test('only a line that changed is measured again', () => {
   box().children[2]!.replaceChildren(document.createTextNode('fluff') as never);
   assert.equal(look(known), `#box>:nth-child(1),#box>:nth-child(3)${APART}`);
   assert.deepEqual(measured, ['fluff']);
+});
+
+test('the places of the words are found in one pass over the texts', () => {
+  let read = 0;
+  const texts = Array.from({ length: 400 }, () => ({
+    get length() {
+      read += 1;
+      return 4;
+    }
+  })) as unknown as Text[];
+  const place = placesIn(texts);
+  for (let word = 0; word < 400; word++) {
+    const [first, from] = place(word * 4 + 1);
+    const [last, to] = place(word * 4 + 4);
+    assert.deepEqual([texts.indexOf(first), from, texts.indexOf(last), to], [word, 1, word, 4]);
+  }
+  assert.ok(read < 400 * 10, `${read} looks at 400 texts`);
 });

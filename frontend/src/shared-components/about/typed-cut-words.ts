@@ -2,7 +2,7 @@ import { type RefObject, useContext, useLayoutEffect, useRef } from 'react';
 
 import { onFontArrives } from '@/infra/font-arrivals';
 
-import { breaksInside, drawsJoined, forgetWithFonts, joins, lettersThatFit, longestStretch, Refit, runsIn } from './cut-words.ts';
+import { breaksInside, drawsJoined, forgetWithFonts, joins, lettersThatFit, longestStretch, Refit, runsIn, unspaced } from './cut-words.ts';
 
 export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[] }>;
 
@@ -15,21 +15,22 @@ function textsFrom(first: Text): Text[] {
   return texts;
 }
 
-function placeIn(texts: Text[], at: number): [Text, number] {
-  let left = at;
-  for (const text of texts) {
-    if (left <= text.length) return [text, left];
-    left -= text.length;
-  }
-  const last = texts.at(-1)!;
-  return [last, last.length];
+export function placesIn(texts: readonly Text[]): (at: number) => [Text, number] {
+  let on = 0;
+  let before = 0;
+  return (at) => {
+    while (on < texts.length - 1 && at > before + texts[on]!.length) before += texts[on++]!.length;
+    return [texts[on]!, Math.min(at - before, texts[on]!.length)];
+  };
 }
 
-function holdsCut(texts: Text[]): boolean {
+function holdsCut(texts: Text[], whole: string, from: number, fits: number): boolean {
   const range = document.createRange();
+  const place = placesIn(texts);
   const broken = runsIn(texts.map(({ data }) => data).join('')).filter(({ index, 0: run }) => {
-    range.setStart(...placeIn(texts, index));
-    range.setEnd(...placeIn(texts, index + run.length));
+    if (unspaced(whole, from + index, from + index + run.length, fits) <= fits) return false;
+    range.setStart(...place(index));
+    range.setEnd(...place(index + run.length));
     return breaksInside(range);
   });
   return broken.length > 0 && drawsJoined(texts[0]!.parentElement!, broken.map(([run]) => run)).includes(true);
@@ -90,8 +91,15 @@ export function cutRules(box: HTMLElement, known: Known, drawn: boolean, write: 
   if (fresh.length === 0) return write(rules);
   if (drawn) write(`${rules}#${CSS.escape(box.id)}{min-height:${box.offsetHeight}px}`);
   for (const [line, texts] of fresh) {
-    if (longestStretch(line.textContent ?? '') <= lettersThatFit(line as HTMLElement)) continue;
-    const starts = texts.filter((text) => !(text.previousSibling instanceof Text) && holdsCut(textsFrom(text)));
+    const fits = lettersThatFit(line as HTMLElement);
+    if (longestStretch(line.textContent ?? '') <= fits) continue;
+    const whole = texts.map(({ data }) => data).join('');
+    let at = 0;
+    const starts = texts.filter((text) => {
+      const from = at;
+      at += text.length;
+      return !(text.previousSibling instanceof Text) && holdsCut(textsFrom(text), whole, from, fits);
+    });
     known.get(line)!.cut = Array.from(new Set(starts.map((text) => text.parentElement!)));
   }
   write(rulesFor(box, known));

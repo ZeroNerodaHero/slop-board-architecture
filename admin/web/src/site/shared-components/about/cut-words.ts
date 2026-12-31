@@ -75,7 +75,7 @@ function askFaces(asked: ReadonlyMap<string, { face: Face; pair: string }>): voi
 
 export const longestStretch = (text: string): number => Math.max(...text.split(SPACE).map(({ length }) => length)) + MARKER;
 
-function unspaced(text: string, from: number, to: number, enough: number): number {
+export function unspaced(text: string, from: number, to: number, enough: number): number {
   let start = from;
   let end = to;
   while (start > 0 && end - start <= enough && !SPACE.test(text[start - 1]!)) start--;
