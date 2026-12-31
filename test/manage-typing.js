@@ -1883,39 +1883,76 @@ const AGAIN_ROWS = Object.entries(KEYS_SAVE).flatMap(([what, { into, put, values
       await heard(it, null);
     }]));
 });
-const OWNER = KEYS_SAVE['owner role'];
+const besides = (id) => `#${id} ~ * button, #${id} ~ button`;
+const HANDS = {
+  'owner role': ['#owner-role-save', '#owner-role-name'],
+  'role name': ['#role-save', '#role-name'],
+  'channel name': ['#channel-save', '#channel-name'],
+  about: [besides('group-about'), '#group-about'],
+  'tab title': [besides('group-tab-title'), '#group-tab-title'],
+  color: ['#group-color-save']
+};
+const handsOf = ([save, enter]) => ({
+  'the save keys': (it) => pressSave(it.page),
+  'the button': async (it) => ((await it.page.locator(save).isDisabled()) ? undefined : it.press(save)),
+  ...(enter && { enter: (it) => it.page.locator(enter).press('Enter') })
+});
+const savedAndOpenedAgain = async (it, what, typed) => {
+  const { into, put } = KEYS_SAVE[what];
+  await into(it);
+  for (const value of typed) {
+    await put(it, value);
+    await pressSave(it.page);
+  }
+  await within(() => it.at.sent.length, 1, 'saves sent');
+  await it.press(CANCELS[what.split(' ')[0]] ?? '#manage-tab-members');
+  await into(it);
+};
+const bothAnswered = async (it) => {
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+};
 const UNTOUCHED = {
-  'while a second save waits': [['one', 'two'], async (it) => {
-    await it.answer();
-    await it.out(1);
-    await it.answer();
-  }, 'two', 2, null],
-  'then the group is left': [['one'], async (it) => {
+  'while a second save waits': [([, one, other]) => [one, other], bothAnswered, 2, null],
+  'then the group is left': [([, one]) => [one], async (it) => {
     await it.leaves();
     await it.answer();
-  }, 'one', 1, null],
-  'then the save is refused': [['one'], (it) => it.answer(), 'owner', 1, /^not allowed$/]
+  }, 1, null],
+  'then the save is refused': [([, one]) => [one], (it) => it.answer(), 1, /not allowed$/]
 };
-for (const [how, [typed, goes, last, sent, says]] of Object.entries(UNTOUCHED))
-  for (const [held, newsFirst] of Object.entries(FIRST_SAVE).filter(([held]) => !says || held === 'on its way'))
-    AGAIN_ROWS.push([`owner role: closed and opened again, the save keys on the untouched form, ${how}, the first save ${held}: it ends as pressed`, {}, async (it) => {
-      it.at.newsFirst = newsFirst;
-      it.at.ends = says ? ['refused'] : [];
-      await OWNER.into(it);
-      for (const value of typed) {
-        await OWNER.put(it, value);
-        await pressSave(it.page);
-      }
-      await within(() => it.at.sent.length, 1, 'saves sent');
-      await it.press('#owner-role-cancel');
-      await OWNER.into(it);
-      await pressSave(it.page);
-      await wait(200);
-      await goes(it);
-      await wait(400);
-      same([OWNER.now(it.at.room), it.at.sent.length, it.at.held.length], [last, sent, 0], 'what is stored, how many saves and how many without an answer');
-      await heard(it, says);
-    }]);
+for (const [what, selectors] of Object.entries(HANDS))
+  for (const [hand, acts] of Object.entries(handsOf(selectors))) {
+    const { values, now, put } = KEYS_SAVE[what];
+    const own = what === 'owner role';
+    if (!own && hand === 'the save keys') continue;
+    for (const [how, [typed, goes, sent, says]] of Object.entries(UNTOUCHED))
+      for (const [held, newsFirst] of Object.entries(FIRST_SAVE).filter(([held]) => (own && !says) || held === 'on its way'))
+        AGAIN_ROWS.push([`${what}: closed and opened again, ${hand} on the untouched form, ${how}, the first save ${held}: it ends as pressed`, {}, async (it) => {
+          it.at.newsFirst = newsFirst;
+          it.at.ends = says ? ['refused'] : [];
+          await savedAndOpenedAgain(it, what, typed(values));
+          await acts(it);
+          await wait(200);
+          await goes(it);
+          await wait(400);
+          same([now(it.at.room), it.at.sent.length, it.at.held.length], [says ? values[0] : typed(values).at(-1), sent, 0], 'what is stored, how many saves and how many without an answer');
+          await heard(it, says);
+        }]);
+    if (own)
+      for (const [held, newsFirst] of Object.entries(FIRST_SAVE))
+        AGAIN_ROWS.push([`${what}: closed and opened again, the old name typed back, ${hand}, the first save ${held}: the old name is stored`, {}, async (it) => {
+          it.at.newsFirst = newsFirst;
+          await savedAndOpenedAgain(it, what, [values[1]]);
+          await put(it, values[0]);
+          await acts(it);
+          await wait(200);
+          await bothAnswered(it);
+          await wait(400);
+          same([now(it.at.room), it.at.sent.length, it.at.held.length], [values[0], 2, 0], 'what is stored, how many saves and how many without an answer');
+          await heard(it, null);
+        }]);
+  }
 const WIDE = [
   ...KEYS_ROWS,
   ...AGAIN_ROWS,

@@ -249,22 +249,33 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS))
           same(it.asked, [], 'questions');
           cameOnce(it, how, 1);
         };
-for (const [how, go] of Object.entries(LEAVES))
-  for (const slow of SLOW)
-    CASES[`owner role: opened again and the save keys pressed on the untouched form, the only press is stored when ${how}, the first one ${slow}`] = async (it) => {
-      const [tab, row, id, now] = FIELDS['owner role'];
-      it.at.slow = slow;
-      await it.into(tab, row);
-      await it.write(id, 'one');
-      await it.until(() => it.at.held.length, 1, 'saves on their way');
-      await it.press('#owner-role-cancel');
-      await it.press(row);
-      await pressSave(it.page);
-      await wait(150);
-      await leave(it, go);
-      await it.until(() => now(it.at.room), 'one', 'what is stored');
-      cameOnce(it, how, 1);
-    };
+const HANDS = {
+  'the save keys': (it) => pressSave(it.page),
+  enter: (it, id) => it.page.locator(`#${id}`).press('Enter'),
+  'the button': (it, id, save) => it.press(save)
+};
+const BUTTONS = { 'owner role': '#owner-role-save', 'role name': '#role-save', 'channel name': '#channel-save' };
+for (const [what, [tab, row, id, now]] of Object.entries(FIELDS))
+  for (const [how, go] of Object.entries(LEAVES))
+    for (const slow of SLOW)
+      for (const [hand, acts] of Object.entries(HANDS)) {
+        const own = what === 'owner role';
+        const pressable = what === 'channel name' ? 'on its way' : 'stored';
+        if (!own && (hand !== 'the button' || slow !== pressable || how !== 'the page is loaded again')) continue;
+        CASES[`${what}: opened again and ${hand} pressed on the untouched form, the only press is stored when ${how}, the first one ${slow}`] = async (it) => {
+          it.at.slow = slow;
+          await it.into(tab, row);
+          await it.write(id, 'one');
+          await it.until(() => it.at.held.length, 1, 'saves on their way');
+          await it.press(row ? `#${what === 'owner role' ? 'owner-role' : tab.slice(0, -1)}-cancel` : '#manage-tab-members');
+          await it.into(tab, row);
+          await acts(it, id, BUTTONS[what] ?? `#${id} ~ * button, #${id} ~ button`);
+          await wait(150);
+          await leave(it, go);
+          await it.until(() => now(it.at.room), 'one', 'what is stored');
+          cameOnce(it, how, 1);
+        };
+      }
 for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
   for (const [how, go] of Object.entries(LEAVES)) {
     CASES[`${what}: the last press stays when ${how} and the api ends the first one after it`] = async (it) => {
