@@ -403,7 +403,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           onSave={(name) => {
             const wrong = nameFault(name, emotes ?? [], viewed.id);
             if (wrong) {
-              setFault({ line: wrong, notice: `rename emote ${viewed.name}: ${wrong}` });
+              setFault(plain(wrong));
               return;
             }
             setRenaming(null);
