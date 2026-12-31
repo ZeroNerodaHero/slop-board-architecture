@@ -46,6 +46,12 @@ const PRESS = 'transition-[border-color,color,transform] duration-100 active:sca
 const NAME_BAR =
   'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100 [clip-path:inset(-1px_-1px_-1px_max(-1px,(6rem_-_2.02px_-_100%)*99999))]';
 
+function outOfView(one: Element): boolean {
+  const pane = (one.closest('[role="tabpanel"]') ?? document.documentElement).getBoundingClientRect();
+  const { top, bottom } = one.getBoundingClientRect();
+  return bottom <= Math.max(pane.top, 0) || top >= Math.min(pane.bottom, window.innerHeight);
+}
+
 function AddWhy({ words, row, rows, column }: { words: string; row: number; rows: number; column: number }) {
   const under = row >= rows;
   return (
@@ -59,7 +65,7 @@ function AddWhy({ words, row, rows, column }: { words: string; row: number; rows
       )}
       style={{ gridColumn: '1 / -1', gridRow: Math.min(row + 1, rows) }}
     >
-      <span id="emote-add-why" className={cn(TIP_CARD, 'min-w-0', under && 'py-0')}>
+      <span id="emote-add-why" className={cn(TIP_CARD, 'min-w-0')}>
         <span className="block [overflow-wrap:anywhere]">{words}</span>
       </span>
     </li>
@@ -72,6 +78,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
   const [error, setError] = useState('');
+  const [unseen, setUnseen] = useState(false);
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
   const failed = up.state?.phase === 'fail' ? up.state : null;
@@ -138,11 +145,15 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   async function act(work: () => Promise<unknown>, doing: string, what: string) {
     const toldLate = late(doing, what);
     setError('');
+    setUnseen(false);
     try {
       await work();
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
-      if (!toldLate(err)) setError(messageOf(err));
+      if (toldLate(err)) return;
+      const plus = gridRef.current?.querySelector('#emote-add');
+      setUnseen(Boolean(plus && outOfView(plus)));
+      setError(messageOf(err));
     }
   }
 
@@ -187,7 +198,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const add = emotes?.length ?? 0;
   const addRow = Math.floor(add / EMOTE_COLUMNS) + 1;
   const addColumn = add % EMOTE_COLUMNS;
-  const noticed = !hasAdd || viewed !== null;
+  const noticed = !hasAdd || viewed !== null || unseen;
   const failedWords = quiet === failedId ? failed?.error : '';
   const why = uploading && !failed ? '' : error || failedWords;
 
@@ -299,7 +310,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             </li>
           );
         })}
-        {hasAdd && why && <AddWhy key={why} words={why} row={addRow} rows={rows} column={addColumn} />}
+        {hasAdd && why && !(error && unseen) && <AddWhy key={why} words={why} row={addRow} rows={rows} column={addColumn} />}
       </ul>
       {viewed && (
         <EmoteView
