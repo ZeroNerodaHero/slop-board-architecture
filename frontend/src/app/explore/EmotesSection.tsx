@@ -1,7 +1,7 @@
 import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { closeFirst, type Fault, linesOf, LIST, listRead, NOTHING_TOLD, plusGone, pressed, tell, UPLOAD, uploadTurn } from '@/app/explore/emote-notices';
+import { closeFirst, type Fault, linesOf, LIST, listRead, NOTHING_TOLD, plusGone, pressed, spoken, tell, UPLOAD, uploadTurn } from '@/app/explore/emote-notices';
 import { api, inTime, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
@@ -122,7 +122,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
   const [told, setTold] = useState(NOTHING_TOLD);
-  const [hushed, setHushed] = useState(false);
+  const hushed = told.plus?.hushed === true;
   const placeless = useRef(false);
   const reads = useRef({ asked: 0, shown: 0 });
   const picks = useRef(0);
@@ -184,7 +184,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
 
   useEffect(() => {
     if (!hushed) return;
-    const soon = setTimeout(() => setHushed(false), QUIET_MS);
+    const soon = setTimeout(() => setTold(spoken), QUIET_MS);
     return () => clearTimeout(soon);
   }, [hushed]);
 
@@ -272,7 +272,6 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   function closeNotice() {
     const hidden = placeless.current || plusHidden();
     setTold((now) => closeFirst(now, hidden));
-    setHushed(closeFirst(told, hidden).plus !== told.plus);
   }
 
   function closeView(id: string) {

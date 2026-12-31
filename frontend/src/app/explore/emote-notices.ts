@@ -6,7 +6,7 @@ export interface Fault {
 }
 
 export interface Told {
-  plus: Fault | null;
+  plus: (Fault & { hushed?: boolean }) | null;
   notices: readonly (Fault & { id: number })[];
 }
 
@@ -21,10 +21,10 @@ export const linesOf = ({ notices }: Told): readonly Fault[] => notices.filter((
 export function tell(now: Told, fault: Fault, placeless: boolean): Told {
   const [up] = now.notices;
   if (!up && !fault.unseen && !placeless) return { ...now, plus: fault };
+  if (up?.about === fault.about && up.notice === fault.notice) return now;
   const next = { ...fault, id: ++made };
   const plus = fault.about === UPLOAD ? now.plus : null;
   if (now.notices.some((one) => one !== up && one.about === fault.about)) return { plus, notices: now.notices.map((one) => (one !== up && one.about === fault.about ? next : one)) };
-  if (up?.about === fault.about && up.notice === fault.notice) return now;
   return { plus, notices: [...now.notices, next] };
 }
 
@@ -34,8 +34,10 @@ export function closeFirst(now: Told, hidden: boolean): Told {
   const [next, ...more] = now.notices.slice(1);
   if (!next) return { ...now, notices: [] };
   const atPlus = more.length === 0 && !hidden && (next.about === LIST || !next.unseen);
-  return atPlus ? { plus: next, notices: [] } : { ...now, notices: [next, ...more] };
+  return atPlus ? { plus: { ...next, hushed: true }, notices: [] } : { ...now, notices: [next, ...more] };
 }
+
+export const spoken = (now: Told): Told => (now.plus?.hushed ? { ...now, plus: { ...now.plus, hushed: false } } : now);
 
 const withoutWaiting = ({ notices }: Told, about: string): Told['notices'] => notices.filter((one, i) => i === 0 || one.about !== about);
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { closeFirst, type Fault, LIST, listRead, NOTHING_TOLD, plusGone, pressed, tell, type Told, UPLOAD, uploadTurn } from '../src/app/explore/emote-notices.ts';
+import { closeFirst, type Fault, LIST, listRead, NOTHING_TOLD, plusGone, pressed, spoken, tell, type Told, UPLOAD, uploadTurn } from '../src/app/explore/emote-notices.ts';
 
 const fault = (about: string, notice: string, unseen = true): Fault => ({ about, line: notice, notice, unseen });
 const after = (faults: Fault[], placeless = false) => faults.reduce((now, one) => tell(now, one, placeless), NOTHING_TOLD);
@@ -27,7 +27,7 @@ test('a newer failure takes the place of a waiting one about the same thing, nev
 
 test('the words that are up are not told a second time', () => {
   assert.deepEqual(words(after([list, list])), [null, ['emotes']]);
-  assert.deepEqual(words(after([a, fault('a', 'delete a'), a])), [null, ['rename a', 'rename a']]);
+  assert.deepEqual(words(after([a, fault('a', 'delete a'), a])), [null, ['rename a', 'delete a']]);
 });
 
 test('with the plus in view the words stand there, unless a notice is up', () => {
@@ -47,6 +47,13 @@ test('at ok the last one waiting goes to the plus when that is in view, a change
   assert.deepEqual(words(closeFirst(after([a, seen]), true)), [null, ['delete b']]);
   assert.deepEqual(words(closeFirst(after([a, b]), false)), [null, ['delete b']]);
   assert.deepEqual(words(closeFirst(after([a, upload]), false)), [null, ['upload']]);
+});
+
+test('words that go to the plus at ok are quiet first, those that fail with it in view are not', () => {
+  const closed = closeFirst(after([a, list]), false);
+  assert.deepEqual([closed.plus?.hushed, spoken(closed).plus?.hushed, words(spoken(closed))], [true, false, ['emotes', []]]);
+  assert.equal(after([fault('a', 'rename a', false)]).plus?.hushed, undefined);
+  assert.equal(closeFirst(after([fault('a', 'rename a', false), upload]), false).plus?.hushed, undefined);
 });
 
 test('a list that is read, a next upload and a next press end what they answer', () => {
