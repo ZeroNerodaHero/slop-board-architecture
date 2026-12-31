@@ -129,7 +129,7 @@ function QuoteBody({ post }: { post: Post | undefined }) {
           </Tooltip>
         </span>
       </div>
-      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap text-sm text-textPrimary">{signPieces(previewText(post.text))}</p>}
+      {post.text && <p className="mt-1 line-clamp-6 whitespace-pre-wrap break-words text-sm text-textPrimary">{signPieces(previewText(post.text))}</p>}
     </div>
   )
 }

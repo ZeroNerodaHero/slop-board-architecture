@@ -113,6 +113,7 @@
     { "script": "phone-board-view", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 45 } },
     { "script": "phone-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 50 } },
     { "script": "thread-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 55 } },
+    { "script": "post-addresses", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
     { "script": "thread-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 35 } },
     { "script": "press-twice", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "last-row-press", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 30 } },

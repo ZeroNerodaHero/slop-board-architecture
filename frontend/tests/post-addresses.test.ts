@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ts from 'typescript'
+
+registerHooks({
+  resolve(specifier, context, next) {
+    return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
+  },
+  load(url, context, next) {
+    if (!url.endsWith('.tsx')) return next(url, context)
+    const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
+    return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
+  }
+})
+await import('./alias.ts')
+Object.assign(globalThis, { location: new URL('https://nodentity.xyz/board/tech') })
+
+const { PostText } = await import('../src/app/board/quotes.tsx')
+const { ThreadPreview } = await import('../src/app/board/thread-preview.tsx')
+
+const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_long_title_of_a_page_that_never_ends_here/'
+const posted = (text: string) => renderToStaticMarkup(createElement(PostText, { text, known: new Map(), onJump: () => undefined }))
+const previewed = (text: string) => {
+  const all = renderToStaticMarkup(createElement(ThreadPreview, { boardTitle: 'tech', subject: 'a', text, tiles: [], name: null, onPlay: () => undefined }))
+  return all.slice(all.indexOf('flow-root'))
+}
+const words = (html: string) => html.replace(/<[^>]*>/g, '')
+const linked = (html: string) => Array.from(html.matchAll(/<a [^>]*>(.*?)<\/a>/g), (found) => words(found[1] ?? ''))
+const blue = (html: string) => Array.from(html.matchAll(/<span class="text-primaryBlue[^>]*>((?:[^<]|<span class="text-textTertiary">[^<]*<\/span>)*)<\/span>/g), (found) => words(found[1] ?? ''))
+
+const TEXTS: Record<string, string[]> = {
+  [LONG]: [LONG],
+  [`[${LONG}]${LONG})`]: [LONG, LONG],
+  [`it is gone.\n\n>see ${LONG}\n# www.example.com`]: [LONG, 'www.example.com'],
+  '**bold https://example.com/a** and *www.example.com/b*': ['https://example.com/a', 'www.example.com/b'],
+  '[words](https://example.com/c) (https://example.com/d).': ['words', 'https://example.com/d'],
+  'https://\u0430pple.com': ['https://\u0430pple.com (xn--pple-43d.com)'],
+  '>https://user:password@example.com https://127.0.0.1/ https://nodentity.xyz/api/x': [],
+  [`https://example.com/${'a'.repeat(600)}`]: []
+}
+
+test('the preview is blue exactly where the post has a link', () => {
+  for (const [text, want] of Object.entries(TEXTS)) {
+    assert.deepEqual(linked(posted(text)), want, text)
+    assert.deepEqual(blue(previewed(text)), want, text)
+    assert.doesNotMatch(previewed(text), /<a /, text)
+  }
+})
+
+test('a posted address opens like a written link and www opens as https', () => {
+  const [plain, written] = ['https://example.com/a', '[https://example.com/a](https://example.com/a)'].map(posted)
+  assert.equal(plain, written)
+  assert.match(posted('www.example.com/a'), /<a data-site="www\.example\.com" class="[^"]*" href="https:\/\/www\.example\.com\/a" target="_blank" rel="noopener noreferrer nofollow ugc">www\.example\.com\/a<\/a>/)
+})
+
+test('hundreds of addresses in one text draw fast', () => {
+  const text = 'www.a.co https://b.example/c '.repeat(400)
+  let best = Infinity
+  for (let k = 0; k < 3; k++) {
+    const start = performance.now()
+    assert.equal(linked(posted(text)).length, 800)
+    best = Math.min(best, performance.now() - start)
+  }
+  assert.ok(best < 1500, `${best} ms`)
+})

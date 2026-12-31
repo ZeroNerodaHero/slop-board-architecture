@@ -82,9 +82,9 @@ test('old text with stars between quotes, a tab after # or a star after a backsl
   assert.equal(parseInline('"*b*"')[1]?.kind, 'em')
 })
 
-test('the preview keeps a green line all green', () => {
+test('the preview draws a green line with the same links as any other line', () => {
   const preview = read('app/board/thread-preview.tsx')
-  assert.match(preview, /renderInline\(parsed\.parts, parsed\.kind === 'green' \? GREEN : INERT\)/)
+  assert.match(preview, /renderInline\(parsed\.parts, INERT\)/)
 })
 
 test('quote ids are kept per text and the replied-to words per reply', () => {

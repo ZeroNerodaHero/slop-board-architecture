@@ -808,7 +808,7 @@
       "date": "2026-12-18",
       "pr": 934,
       "how": [
-        "It shows the subject, text and formatting as you type.",
+        "It shows the subject, text and formatting as you type. What is blue there is a link after posting.",
         "A picked video shows a frame, and a press plays it."
       ],
       "also": [
@@ -1098,7 +1098,7 @@
       "how": [
         "Write *italic*, **bold**, [link](https://example.com), # header or >greentext.",
         "A link shows its site in brackets when its words could mislead.",
-        "A bare web address stays plain text and cannot be pressed."
+        "A plain web address is a link too, also one that starts with www."
       ],
       "also": [
         "formatting",
