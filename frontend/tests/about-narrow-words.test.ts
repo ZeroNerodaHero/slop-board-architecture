@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { atOnce, settleLater, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
+import { atOnce, settleLater, settleSome, settleSoon, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
 
 function* block(name: string, rounds: number, log: string[]): Steps<string> {
   for (let i = 0; i < rounds; i++) {
@@ -62,4 +62,29 @@ test('a block that fails leaves no other block half done', () => {
   settleLater(job('a', 1, log));
   settleWords();
   assert.deepEqual(log, ['put back', 'read a', 'write a']);
+});
+
+test('after a change of width a page settles in turns, and a block waits only once', (t) => {
+  const frames: (() => void)[] = [];
+  globalThis.requestAnimationFrame = (run) => frames.push(() => run(0));
+  t.after(() => Reflect.deleteProperty(globalThis, 'requestAnimationFrame'));
+  const log: number[] = [];
+  let ms = 0;
+  const jobs = Array.from({ length: 30 }, (_, i) =>
+    function* (): Steps {
+      log.push(i);
+      ms += 0.5;
+      yield 'read';
+    }
+  );
+  for (const job of [...jobs, ...jobs]) settleSoon(job);
+  settleSome(() => ms);
+  assert.deepEqual(log, jobs.slice(0, 12).map((_, i) => i));
+  assert.equal(frames.length, 1);
+  settleSoon(jobs[0]!);
+  settleWords();
+  assert.deepEqual(log, [...jobs.keys(), 0]);
+  frames.shift()!();
+  assert.equal(log.length, 31);
+  assert.equal(frames.length, 0);
 });

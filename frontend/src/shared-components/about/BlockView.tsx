@@ -40,12 +40,12 @@ import { compactCount } from '@/utils/count';
 
 import { cheapPieces } from './cheap-drawing.ts';
 import { apart, joins, useCutWords } from './cut-words.ts';
-import { plainWeight, tooDear } from './drawing-cost.ts';
+import { plainWeight, tooDear, weightOf } from './drawing-cost.ts';
 import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { markLines } from './link-lines';
-import { atOnce, onResize, settleLater, type Steps } from './narrow-words.ts';
+import { atOnce, forgetSoon, onResize, settleLater, settleSoon, type Steps } from './narrow-words.ts';
 import { RichText } from './RichText';
 import { useRoom } from './room';
 
@@ -536,7 +536,7 @@ const LINKED_CARD = 'hover:[&>div]:border-primaryBlue focus-visible:[&>div]:bord
 function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const html = htmlOf(b);
   const frame = useRef<HTMLDivElement>(null);
-  const whole = useWholeWords(frame, `${b.font} ${b.fill} ${ink ? b.md : html}`, b.fill === 'none' ? 0 : padOf(b.pad), !ink?.editable);
+  const whole = useWholeWords(frame, html, `${b.font} ${b.fill} ${ink ? b.md : html}`, b.fill === 'none' ? 0 : padOf(b.pad), !ink?.editable);
   if (!html && !edit) return null;
   const linked = Boolean(b.href) && !ink && !edit;
   const fit = b.fill !== 'none' ? textFit(b) : undefined;
@@ -612,7 +612,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const label = b.label ?? '';
   const html = htmlOf(b);
   const frame = useRef<HTMLDivElement>(null);
-  const whole = useWholeWords(frame, `${b.font} ${b.fill} ${html}`, b.fill === 'none' ? 0 : PAD_DEFAULT);
+  const whole = useWholeWords(frame, html, `${b.font} ${b.fill} ${html}`, b.fill === 'none' ? 0 : PAD_DEFAULT);
   return (
     <div
       ref={frame}
@@ -985,7 +985,7 @@ function inkOf(texts: Text[], size: number): Ink {
   };
 }
 
-function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): Steps<Map<HTMLElement, string>> {
+function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, own: Map<HTMLElement, number>, facts: Facts): Steps<Map<HTMLElement, string>> {
   const fitted = new Map<HTMLElement, string>();
   const widthsAs = function* (width: string): Steps<number[]> {
     for (const one of large) one.style.width = width;
@@ -994,14 +994,17 @@ function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): 
     yield 'write';
     return widths;
   };
+  const how = flushes(view);
   for (let round = 0; round < 4; round++) {
-    yield 'read';
-    const sizes = large.map((one) => parseFloat(getComputedStyle(one).fontSize));
-    yield 'write';
     view.style.width = `${room}px`;
     for (const one of large) one.style.display = 'inline-block';
-    const rooms = yield* widthsAs('100%');
-    const least = yield* widthsAs('min-content');
+    for (const one of large) one.style.width = '100%';
+    yield 'read';
+    const sizes = round === 0 ? large.map((one) => own.get(one)!) : large.map(sizeOf);
+    const rooms = large.map((one) => parseFloat(getComputedStyle(one).width));
+    yield 'write';
+    const least = (round === 0 && facts.letters.get(how)) || (yield* widthsAs('min-content'));
+    if (round === 0) facts.letters.set(how, least);
     view.style.width = '';
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
@@ -1078,7 +1081,21 @@ function* fitPlain(view: HTMLElement, own: Map<HTMLElement, number>, letters: Ma
   }
 }
 
-function* markDay(el: HTMLElement, view: HTMLElement, plain = false): Steps<Map<HTMLElement, string>> {
+const flushes = (view: HTMLElement) => [...view.querySelectorAll(INSET)].map((one) => Number(one.hasAttribute('data-flush'))).join('');
+
+function* narrowest(view: HTMLElement, facts: Facts): Steps<number> {
+  const how = flushes(view);
+  const known = facts.narrowest.get(how) ?? (yield* widthAs(view, 'min-content'));
+  facts.narrowest.set(how, known);
+  return known;
+}
+
+type Facts = { reach?: () => number; least?: number[]; narrowest: Map<string, number>; letters: Map<string, number[]> };
+
+const noFacts = (): Facts => ({ narrowest: new Map(), letters: new Map() });
+
+function* markDay(el: HTMLElement, view: HTMLElement, wide?: number, facts = noFacts()): Steps<Map<HTMLElement, string>> {
+  const plain = wide !== undefined;
   const inset = [...view.querySelectorAll<HTMLElement>(INSET)];
   const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
   for (const one of large) one.style.fontSize = '';
@@ -1089,21 +1106,21 @@ function* markDay(el: HTMLElement, view: HTMLElement, plain = false): Steps<Map<
   yield 'read';
   const own = new Map(large.map((one) => [one, sizeOf(one)]));
   yield 'write';
-  const room = yield* widthAs(el, '100vw');
+  const room = wide ?? (yield* widthAs(el, '100vw'));
   for (const one of view.querySelectorAll('[data-flush]')) one.removeAttribute('data-flush');
+  const known: number[] = facts.least ?? [];
   const each = Math.ceil(inset.length / MOST_GROUPS);
-  for (let at = 0; at < inset.length; at += each) {
+  for (let at = known.length; at < inset.length; at += each) {
     const group = inset.slice(at, at + each);
     for (const one of group) one.style.width = 'min-content';
     yield 'read';
-    const least = group.map((one) => parseFloat(getComputedStyle(one).width));
+    known.push(...group.map((one) => parseFloat(getComputedStyle(one).width)));
     yield 'write';
-    group.forEach((one, i) => {
-      one.style.width = '';
-      one.toggleAttribute('data-flush', least[i]! > room + 0.05);
-    });
+    for (const one of group) one.style.width = '';
   }
-  const letters = large.length > 0 && (yield* widthAs(view, 'min-content')) > room + 0.05 ? yield* shrinkLetters(view, large, room) : new Map<HTMLElement, string>();
+  facts.least = known;
+  inset.forEach((one, i) => one.toggleAttribute('data-flush', known[i]! > room + 0.05));
+  const letters = large.length > 0 && (yield* narrowest(view, facts)) > room + 0.05 ? yield* shrinkLetters(view, large, room, own, facts) : new Map<HTMLElement, string>();
   yield* fitCited(view, own, room, letters);
   if (plain) yield* fitPlain(view, own, letters);
   yield* shrinkMarks(el, plain);
@@ -1210,15 +1227,20 @@ function thinCopy<T extends Node>(from: T): T {
   return copy;
 }
 
-function* fitsAsDrawn(view: HTMLElement, left: number, right: number, scale: number, numbers: boolean): Steps<boolean> {
+function* reachOf(view: HTMLElement, scale: number): Steps<() => number> {
   yield 'read';
   const from = view.getBoundingClientRect().left;
-  const reach = (line: HTMLElement) => {
+  const parts = partsOf(view).map(({ one, line, ink }) => {
     const { paddingLeft, borderLeftWidth } = getComputedStyle(line);
-    return right - (line.getBoundingClientRect().left - from) / scale - parseFloat(paddingLeft) - parseFloat(borderLeftWidth);
-  };
-  if (partsOf(view).some((part) => lackAt(part, sizeOf(part.one), reach(part.line)) > SLIVER)) return false;
-  if (!numbers) return true;
+    return { ink, size: sizeOf(one), at: (line.getBoundingClientRect().left - from) / scale + parseFloat(paddingLeft) + parseFloat(borderLeftWidth) };
+  });
+  let most: number | undefined;
+  return () => (most ??= Math.max(0, ...parts.map(({ ink, size, at }) => at + ink(0) * size - SLIVER)));
+}
+
+function* numbersFit(view: HTMLElement, left: number, scale: number): Steps<boolean> {
+  yield 'read';
+  const from = view.getBoundingClientRect().left;
   const rows = [...view.querySelectorAll<HTMLOListElement>('ol')].flatMap((list) => {
     const line = list.lastElementChild;
     return line ? [{ list, line, size: parseFloat(getComputedStyle(line, '::marker').fontSize), room: line.getBoundingClientRect().left - from + (left + SLIVER) * scale }] : [];
@@ -1226,7 +1248,7 @@ function* fitsAsDrawn(view: HTMLElement, left: number, right: number, scale: num
   return (yield* fittingMarks(view.parentElement!, rows, '')).every((size, i) => size >= rows[i]!.size - 0.01);
 }
 
-function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
+function* fitWords(frame: HTMLElement, view: HTMLElement, facts: Facts): Steps {
   const body = view.parentElement!;
   const { width, borderLeftWidth, borderRightWidth, paddingLeft } = getComputedStyle(frame);
   const inner = parseFloat(width) - parseFloat(borderLeftWidth) - parseFloat(borderRightWidth);
@@ -1236,7 +1258,13 @@ function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
   const room = Math.max(0, roomOf(body));
   const untouched = view.style.width === '';
   const long = view.textContent.length > LONG;
-  if (!(inner > 0) || (untouched && !numbers && !long && (yield* fitsAsDrawn(view, left, inner - left, scale, false)))) return;
+  if (!(inner > 0)) return;
+  if (untouched && !long) facts.reach ??= yield* reachOf(view, scale);
+  if (!numbers && facts.reach && facts.reach() <= inner - left) {
+    yield 'write';
+    if (!untouched) dropMarks(view);
+    return;
+  }
   yield 'write';
   const cover = document.createElement('div');
   cover.style.cssText = `${APART};width:${inner}px`;
@@ -1248,7 +1276,8 @@ function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
   holder.append(copy);
   cover.append(holder);
   body.append(cover);
-  const fits = (!untouched || numbers || long) && (yield* fitsAsDrawn(copy, left, inner - left, scale, numbers));
+  facts.reach ??= yield* reachOf(copy, scale);
+  const fits = facts.reach() <= inner - left && (!numbers || (yield* numbersFit(copy, left, scale)));
   yield 'write';
   if (fits) {
     cover.remove();
@@ -1256,9 +1285,9 @@ function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
     return;
   }
   holder.style.width = holder.style.maxWidth = `${inner}px`;
-  const letters = yield* markDay(holder, copy, true);
+  const letters = yield* markDay(holder, copy, inner, facts);
   yield 'write';
-  const wide = letters.size > 0 || copy.querySelector('[data-flush]') ? inner : Math.min(inner, Math.max(room, yield* widthAs(copy, 'min-content')));
+  const wide = letters.size > 0 || copy.querySelector('[data-flush]') ? inner : Math.min(inner, Math.max(room, yield* narrowest(copy, facts)));
   const at = Math.min(inner - wide, Math.max(0, left - (wide - room) / 2));
   cover.remove();
   takeMarks(copy, view, letters);
@@ -1267,8 +1296,9 @@ function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
   view.style.marginLeft = `${at - left}px`;
 }
 
-function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, side: number, on = true): string | undefined {
+function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, words: string, side: number, on = true): string | undefined {
   const room = useRoom();
+  const cheap = useMemo(() => (tooDear(weightOf(html), room) ? room : null), [html, room]);
   const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
   useLayoutEffect(() => {
     const el = frame.current;
@@ -1278,6 +1308,9 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, s
     const most = (view.querySelector(LARGE) || RARE.test(view.textContent) ? ROOMY : PLAIN) + (view.querySelector(INSET) ? INDENT : 0);
     let seen = '';
     let small = false;
+    let over = false;
+    let drawn = false;
+    let facts = noFacts();
     const long = view.textContent.length > LONG;
     const rest = (tall: number) => {
       view.style.setProperty('content-visibility', 'hidden');
@@ -1286,29 +1319,33 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, s
     const measure = function* (width: number): Steps {
       const was = small;
       small = width - 2 * side <= most * sizeOf(document.documentElement);
-      if (small) yield* fitWords(el, view);
+      if (small) yield* fitWords(el, view, facts);
       else if (was) {
         yield 'write';
         dropMarks(view);
       }
     };
     const steps = function* (): Steps {
+      if (over) return;
       try {
-        if (long && !seen) {
+        if (long && !drawn) {
           yield 'write';
           rest(0);
           yield 'read';
         }
         const { width } = getComputedStyle(cell);
-        const now = `${width} ${sizeOf(document.documentElement)}`;
+        const rem = `${sizeOf(document.documentElement)}`;
+        const now = `${width} ${rem}`;
         if (seen === now) return;
-        if (long && seen) {
+        if (!seen.endsWith(` ${rem}`)) facts = noFacts();
+        if (long && drawn) {
           const tall = view.offsetHeight;
           yield 'write';
           rest(tall);
           yield 'read';
         }
         seen = now;
+        drawn = true;
         yield* measure(parseFloat(width));
       } finally {
         if (long) for (const name of RESTING) view.style.removeProperty(name);
@@ -1316,7 +1353,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, s
     };
     const fit = () => settleLater(steps());
     fit();
-    const stops = [cell, view].map((one) => onResize(one, fit));
+    const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps)));
     const stop = onFontArrives(() => {
       if (!small) return;
       scanned.clear();
@@ -1324,10 +1361,12 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, s
       fit();
     });
     return () => {
+      over = true;
+      forgetSoon(steps);
       for (const end of [...stops, stop]) end();
       if (small) dropMarks(view);
     };
-  }, [frame, words, side, near, room]);
+  }, [frame, words, side, near, cheap]);
   return near ? WHOLE_WORDS : undefined;
 }
 
