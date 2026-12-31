@@ -1,3 +1,6 @@
+import type { PhoneView } from '@/app/board/view-prefs'
+import { hashed } from '@/infra/about-kept'
+
 export interface ListSpot {
   top: number
   slug: string | null
@@ -8,6 +11,12 @@ export interface ListSpot {
 type Shown = Pick<ListSpot, 'look' | 'sort'> & { slugs: string[] }
 
 const EDGE_PX = 1
+const WORDS_SUM = 4
+
+export function lookOf(view: PhoneView, width: number, words: string[]): string {
+  const sum = hashed(words.join(' ')).slice(-WORDS_SUM)
+  return view === 'rows' ? `${view} ${sum}` : `${view} ${width} ${sum}`
+}
 
 export function firstBelow(ends: number, endOf: (at: number) => number, edge: number): number {
   let [low, high] = [0, ends]

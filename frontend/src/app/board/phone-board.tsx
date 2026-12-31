@@ -7,7 +7,7 @@ import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { NewThreadButton } from '@/app/board/new-thread-button'
-import { type ListSpot, spotAt, spotTop } from '@/app/board/phone-spot'
+import { type ListSpot, lookOf, spotAt, spotTop } from '@/app/board/phone-spot'
 import { useFilters } from '@/app/board/prefs'
 import { ViewMenu } from '@/app/board/view-menu'
 import { type PhoneView, useViewPrefs } from '@/app/board/view-prefs'
@@ -242,7 +242,7 @@ export function PhoneBoard({
   next: () => unknown
 }) {
   const { phone: view, sort } = useViewPrefs()
-  const words = useFilters().filters.words.join(' ')
+  const { words } = useFilters().filters
   const scroller = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const gathers = unloaded && sort !== 'bump' && !failed
@@ -250,18 +250,24 @@ export function PhoneBoard({
   const slugs = cards.map((card) => card.slug)
   const before = useRef(slugs)
   const stood = useRef(-1)
-  const now = (box: HTMLElement) => ({ look: view === 'rows' ? `${view} ${words}` : `${view} ${box.clientWidth} ${words}`, sort, slugs })
+  const here = useRef<ListSpot | undefined>(undefined)
+  const now = (box: HTMLElement) => ({ look: lookOf(view, box.clientWidth, words), sort, slugs })
+  const spotHere = () => spots.get(place) ?? here.current
+  const note = (spot: ListSpot) => {
+    here.current = spot
+    spots.set(place, spot)
+  }
   const stand = () => {
     const box = scroller.current
     if (loading || !box) return
-    const spot = spots.get(place)
+    const spot = spotHere()
     const shown = now(box)
     box.scrollTop = spot ? spotTop(spot, box, list.current, before.current, shown) : 0
     stood.current = box.scrollTop
-    if (spot) spots.set(place, { ...spot, top: box.scrollTop, look: shown.look, sort })
+    if (spot) note({ ...spot, top: box.scrollTop, look: shown.look, sort })
   }
   const latest = useRef(stand)
-  useLayoutEffect(stand, [place, loading, failed, view, sort, words])
+  useLayoutEffect(stand, [place, loading, failed, view, sort, words.join(' ')])
   useLayoutEffect(() => {
     before.current = slugs
     latest.current = stand
@@ -281,10 +287,10 @@ export function PhoneBoard({
   const keep = (box: HTMLElement) => {
     if (loading || box.scrollTop === stood.current) return
     const shown = now(box)
-    const spot = spots.get(place)
+    const spot = spotHere()
     if (spot && spot.look !== shown.look) return stand()
     stood.current = -1
-    spots.set(place, spotAt(box, list.current, shown))
+    note(spotAt(box, list.current, shown))
   }
   const loadNext = () => {
     const box = scroller.current

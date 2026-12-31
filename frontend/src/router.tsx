@@ -4,6 +4,7 @@ import { type Location, Navigate, Outlet, createBrowserRouter, redirect, useLoca
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
+import '@/app/board/seen-filters';
 import { type AccountOver, overArrived } from '@/infra/atoms/account-over';
 import { authDialogAtom, closeAuthDialog, onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { cropRequestAtom, dropCrop } from '@/infra/atoms/crop-atoms';
