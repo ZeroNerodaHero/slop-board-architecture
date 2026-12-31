@@ -28,6 +28,7 @@ function removedLive(slug: string, postId: number) {
 const PAGE = 200
 const server = new Map<string, number[]>()
 const numbers = new Map<string, { replies: number; images: number; lastPostAt: number }>()
+const pastTheCache = new Map<string, { replies: number; images: number; lastPostAt: number }>()
 const asked: string[] = []
 let edge: ((path: string) => number[] | undefined) | null = null
 let broken = false
@@ -40,7 +41,9 @@ function answer(path: string): Response {
   const slug = url.pathname.split('/').at(-1)!
   const after = Number(url.searchParams.get('after'))
   const left = (edge?.(path) ?? server.get(slug) ?? []).filter((id) => id > after)
-  const thread = { subject: slug, archived: false, closed: false, posts: left.slice(0, PAGE).map(post), hasMoreAfter: left.length > PAGE, ...numbers.get(slug) }
+  const now = pastTheCache.get(slug)
+  const count = now && Number(url.searchParams.get('seen')) >= now.lastPostAt ? now : numbers.get(slug)
+  const thread = { subject: slug, archived: false, closed: false, posts: left.slice(0, PAGE).map(post), hasMoreAfter: left.length > PAGE, ...count }
   return new Response(JSON.stringify({ board: { slug: 'tech', title: 'tech' }, thread }))
 }
 
@@ -91,6 +94,7 @@ afterEach(async () => {
   broken = false
   onItsWay = null
   numbers.clear()
+  pastTheCache.clear()
   await open(null)
   queryClient.clear()
 })
@@ -238,6 +242,7 @@ test('a reply to a long thread stays counted when it beats the first answer, and
   onItsWay = new Promise((done) => (land = done))
   const first = open('count')
   while (asked.length === 0) await new Promise((done) => setTimeout(done, 1))
+  pastTheCache.set('count', { replies: 250, images: 0, lastPostAt: 7251 })
   takePost('tech', 'count', post(7251))
   land()
   await first
