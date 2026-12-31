@@ -55,7 +55,7 @@ const PLACES = {
 
 async function open(browser, phone, place, { kind = place.kind ?? 'public', auto = true, loses = 'request', waits = GIVEN_UP_MS, answers: ends = [], mine = !!place.leaves, height, music = false } = {}) {
   const at = { asked: [], reads: 0, loses, mine, pending: false, ends: [...ends], kind, held: {}, me: 1 };
-  const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }, ...(music ? [{ name: 'music', uid: 'u2', home: false, about: '', cooldown: 0, hidden: false }] : [])];
+  const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }, ...(music ? ['music', ...(music === 'and art' ? ['art'] : [])] : []).map((name, i) => ({ name, uid: `u${i + 2}`, home: false, about: '', cooldown: 0, hidden: false }))];
   const group = () => ({ name: 'garden', slug: 'garden', title: 'garden', tag: 7, badge: 'GR', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: at.mine ? 4 : 3, mine: at.mine, owner: false, primary: false, favorite: false, adult: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] });
   const person = (name, owner = false) => ({ name, owner, avatar: null, joined: 1, roles: [], timeout: null });
   const room = () => ({ ...group(), owner_role: 'owner', perms: NO_POWER, roles: [], tab_title: null, pins: {}, voice: {}, holders: {}, roster: [person('pal1', true), ...(at.mine ? [person('ann')] : [])], roster_next: null, shield: null, join: kind === 'public' || at.mine ? null : { pending: at.pending } });
@@ -531,6 +531,28 @@ CASES.push(['the own error of the page, a newer one while it is up: the first ke
   await closesIt(it);
   await wait(800);
   same([await it.tells(), (await noticed(it)).map(({ words }) => words).filter(Boolean)], ['', ['not allowed', 'no such channel']], 'what is told at the end and what was told in all');
+}]);
+CASES.push(['three presses whose errors come one after the other once all are pressed: the first keeps its words, after ok only the newest, then nothing', { path: '/groups/garden' }, { mine: true, music: 'and art', waits: 20000 }, async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  for (const name of ['general', 'music', 'art']) await mutes(it, name);
+  await watches(it);
+  const gone = (name) => it.page.waitForResponse((res) => res.url().endsWith(`/${name}/mute`));
+  it.at.held.general([403, { error: 'not allowed' }]);
+  await it.told('not allowed');
+  const first = await HEARD(it);
+  for (const [name, error] of [['music', 'no such channel'], ['art', 'channel is locked']]) {
+    const came = gone(name);
+    it.at.held[name]([404, { error }]);
+    await came;
+    await wait(300);
+    same([await HEARD(it), await it.notices()], [first, 1], `the open notice once ${name} is refused`);
+  }
+  await it.press(`${NOTICE}-ok`);
+  await it.told('channel is locked');
+  same([(await HEARD(it))[2].split(' / ')[0], await it.notices()], ['channel is locked', 1], 'the name of the second notice and how many');
+  await closesIt(it);
+  await wait(800);
+  same([await it.tells(), (await noticed(it)).map(({ words }) => words).filter(Boolean)], ['', ['not allowed', 'channel is locked']], 'what is told at the end and what was told in all');
 }]);
 CASES.push(['a mute that was not done and another account within 300 ms: nothing is told, not even for a moment', { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
   if (phone) await it.press('#group-drawer-open');
