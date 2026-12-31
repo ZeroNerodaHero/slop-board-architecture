@@ -16,6 +16,7 @@ import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
 const BUSY_AFTER_MS = 300;
+const RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue';
 
 interface ConfirmDialogProps {
   id: string;
@@ -34,7 +35,7 @@ interface ConfirmDialogProps {
   no?: string | null;
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
-  opensOn?: 'no' | 'yes';
+  opensOn?: 'close' | 'no' | 'yes';
   stayOpen?: boolean;
   waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;
@@ -217,7 +218,7 @@ function ConfirmBox({
         {title}
       </h2>
       {closable && (
-        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={pressed} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={pressed} className={cn(TOOL, 'absolute right-3.5 top-3.5', opensOn === 'close' && RING)}>
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}

@@ -124,6 +124,7 @@ export function ShieldOptinScreen({ name }: { name: string }) {
       yesVariant={footer.yesVariant}
       no={footer.no}
       onNoClick={footer.onNoClick}
+      opensOn={mode === 'pending-theirs' ? 'close' : 'no'}
       onYes={footer.onYes}
       onNo={close}
       footer="split"
