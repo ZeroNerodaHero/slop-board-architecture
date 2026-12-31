@@ -9,6 +9,7 @@ import {
   SUB_MAX,
   TITLE_MAX,
   WEEKDAYS,
+  asFilled,
   blockStyle,
   dayShows,
   fileSrc,
@@ -211,7 +212,7 @@ function Shell({
   const back: CSSProperties =
     b.fill === 'accent'
       ? { backgroundImage: blendBg(b) }
-      : b.fill === 'image' && b.bg > 0
+      : b.fill === 'image'
         ? { backgroundImage: `linear-gradient(rgb(0 0 0 / 0.55), rgb(0 0 0 / 0.55)), url("${fileSrc(name, b.bg)}")` }
         : {};
   const style = { ...room, ...back };
@@ -225,7 +226,6 @@ function Shell({
         b.fill === 'card' && CARD,
         (b.fill === 'accent' || b.fill === 'image') &&
           'overflow-hidden rounded-card border border-transparent bg-cover bg-center text-white [&_*]:text-inherit [[data-fitting]_&]:overflow-visible',
-        b.fill === 'image' && b.bg === 0 && 'border-primaryStroke bg-backgroundTertiary',
         pad && b.fill !== 'none' && !fit && 'p-3',
         fit?.className,
         paint.className,
@@ -600,7 +600,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const headStyle: CSSProperties =
     b.file > 0
       ? { backgroundImage: `linear-gradient(transparent 40%, rgb(0 0 0 / 0.6)), url("${fileSrc(name, b.file)}")` }
-      : { backgroundImage: b.fill === 'image' && b.bg > 0 ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
+      : { backgroundImage: b.fill === 'image' ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
   const label = b.label ?? '';
   return (
@@ -1342,7 +1342,7 @@ function Divider({ b }: { b: AboutBlock }) {
 }
 
 export function BlockView({
-  b,
+  b: stored,
   name,
   meta,
   edit = false,
@@ -1356,6 +1356,7 @@ export function BlockView({
   ink?: Inline;
   still?: boolean;
 }) {
+  const b = asFilled(stored);
   switch (b.kind) {
     case 'heading':
       return <Heading b={b} name={name} meta={meta} ink={ink} />;

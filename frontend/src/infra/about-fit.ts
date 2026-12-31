@@ -1,4 +1,4 @@
-import { type AboutBlock, across, biggest, EDGE_PX, gapFor, hMax, NEAREST, padOf, rescaled, type Round, type Rows, rowsMax, sideOf, sizeIn } from './about-blocks.ts';
+import { type AboutBlock, across, biggest, EDGE_PX, gapFor, hMax, NEAREST, padOf, painted, rescaled, type Round, type Rows, rowsMax, sideOf, sizeIn } from './about-blocks.ts';
 import { BREAKS_AFTER, FULL_WIDTH, HEAVIER, NEVER_FIRST, plainLetter, plainSpace, SPACE } from './about-letters.ts';
 import { inline } from './markdown.ts';
 
@@ -33,12 +33,12 @@ export function sameLayout(a: readonly AboutBlock[], b: readonly AboutBlock[]): 
   return a === b || (a.length === b.length && a.every((x, i) => same(x, b[i])));
 }
 
-export function clips(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
-  return b.fill === 'accent' || b.fill === 'image' || b.kind === 'panel' || b.kind === 'schedule' || b.kind === 'buttons';
+export function clips(b: Pick<AboutBlock, 'kind' | 'fill' | 'bg'>): boolean {
+  return painted(b) || b.kind === 'panel' || b.kind === 'schedule' || b.kind === 'buttons';
 }
 
-export function growsHereOnly(b: Pick<AboutBlock, 'kind' | 'fill'>): boolean {
-  return b.kind === 'heading' && (b.fill === 'accent' || b.fill === 'image');
+export function growsHereOnly(b: Pick<AboutBlock, 'kind' | 'fill' | 'bg'>): boolean {
+  return b.kind === 'heading' && painted(b);
 }
 
 export function savedHeight(b: AboutBlock, shown: number, asked: number): number {
@@ -288,7 +288,7 @@ function tallOf(lines: Line[], wide: number): number {
 
 const guessed = new WeakMap<AboutBlock, boolean>();
 
-const largeTitled = (b: AboutBlock) => b.kind === 'panel' && (b.fill === 'accent' || b.fill === 'image');
+const largeTitled = (b: AboutBlock) => b.kind === 'panel' && painted(b);
 
 function marginsIn(b: AboutBlock, room: number): Margins {
   if (b.kind === 'heading') return GUESSED;
@@ -310,7 +310,7 @@ const roomOf = (b: AboutBlock, w: number, cols: number, { cell, text }: View) =>
 function wordsTall(b: AboutBlock, room: number): number | null {
   const pad = 2 * padOf(b.pad);
   const plain = (part: string, text: string | undefined, type: Type) => (text ? tallOf(readOnce(b, part, () => plainLines(text, type, b.font)), room) : 0);
-  if (b.kind === 'heading') return Math.max(FACE_PX, Math.min(plain('title', b.title && b.title.slice(0, HEADING_LETTERS), HEADING), HEADING_LINES * HEADING.line) + plain('sub', b.sub, PLAIN)) + (b.fill === 'accent' || b.fill === 'image' ? pad : 0);
+  if (b.kind === 'heading') return Math.max(FACE_PX, Math.min(plain('title', b.title && b.title.slice(0, HEADING_LETTERS), HEADING), HEADING_LINES * HEADING.line) + plain('sub', b.sub, PLAIN)) + (painted(b) ? pad : 0);
   if (b.kind === 'text') return tallOf(linesOf(b), room);
   if (b.kind === 'quote') return tallOf(linesOf(b), room - QUOTE_INDENT_PX) + (b.sub ? PARTS_GAP_PX + plain('sub', `— ${b.sub}`, SIGNED) : 0);
   if (b.kind === 'schedule') return 2 * PLAIN.line + Math.max(0, ...(b.days ?? []).map((day, i) => plain(`day ${i}`, day, PLAIN)));
