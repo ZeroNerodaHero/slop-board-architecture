@@ -1,5 +1,6 @@
 import { DOUBLE_MS } from './press-guard.ts';
 import { SAME_PLACE_PX } from './press-row.ts';
+import { shouldIgnore } from './save-shortcut.ts';
 
 export function pressTime(e: { timeStamp: number }): number {
   const now = performance.now();
@@ -160,7 +161,8 @@ if (typeof window !== 'undefined') {
   window.addEventListener(
     'keydown',
     (e) => {
-      const ok = e.target instanceof Element && (e.key === 'Enter' || e.key === ' ') ? e.target.closest(OK) : null;
+      if (shouldIgnore(e)) return;
+      const ok = (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element ? e.target.closest(OK) : null;
       if (!okKey.again(e.key, ok?.closest<HTMLElement>(WINDOW) ?? null, pressTime(e), e.repeat)) return;
       e.preventDefault();
       e.stopPropagation();

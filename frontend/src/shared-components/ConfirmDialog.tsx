@@ -249,7 +249,7 @@ function ConfirmBox({
       {error && error !== closedError && <TextNotice id={`${id}-error-dialog`} text={error} onClose={() => setClosedError(error)} />}
       {alone ? (
         <div className={cn(FOOT, (HeroIcon || message || children) && 'mt-5')}>
-          <Button id={`${id}-ok`} data-ok="" size="sm" variant={yesVariant === 'secondary' ? 'secondary' : 'primary'} onClick={pressed}>
+          <Button id={`${id}-ok`} size="sm" variant={yesVariant === 'secondary' ? 'secondary' : 'primary'} data-ok="" onClick={pressed}>
             {yes}
           </Button>
         </div>
