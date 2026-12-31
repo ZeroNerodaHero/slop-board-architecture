@@ -1,11 +1,11 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, type RoleBody, refusedForSure, type SaveTurn, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, leftUnwritten, type Page, type RoleBody, refusedForSure, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
 import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } from '@/infra/atoms/room-atoms';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
+import { DONE, kept, looked, Overtaken, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { clockGap } from '@/infra/server-clock';
@@ -152,6 +152,14 @@ const roleOf = (server: string, id: string): string => {
 
 const timeoutOf = (server: string, name: string): number | null => roomHere(server)?.roster?.find(named(name))?.timeout ?? null;
 
+const newest = new Map<string, number>();
+
+function overtakenIn(at: string[], fields: string[], n: number): () => boolean {
+  const keys = fields.map((field) => JSON.stringify([store.get(meAtom), ...at, field]));
+  for (const key of keys) newest.set(key, Math.max(n, newest.get(key) ?? 0));
+  return () => keys.every((key) => (newest.get(key) ?? 0) > n);
+}
+
 export const presses = {
   join: (server: string) =>
     press<{ pending?: boolean } | null>({ at: [server, 'membership'], wants: 'join', doing: 'joined', send: () => api.joinGroup(server), look: inside(server) }),
@@ -233,8 +241,9 @@ export const presses = {
       send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
-  editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>) => {
+  editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>, turn?: SaveTurn) => {
     const fields = (Object.keys(edit) as (keyof Words)[]).sort();
+    const isOvertaken = turn && overtakenIn([server, now.uid ?? now.name], fields, turn.pressed.n);
     const own = (room: GroupRoom) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
     const holds = (channel: Channel | undefined, words: Partial<Words>) => fields.filter((field) => channel?.[field] === words[field]).length;
     const saved = (room: GroupRoom) => (holds(own(room), edit) === fields.length && own(room)) || null;
@@ -243,15 +252,17 @@ export const presses = {
       orUnknown(done !== null || holds(own(room), was) > 0);
       return done;
     };
-    return editChannel(server, now.name, { ...edit, uid: now.uid }, false, undefined, (send) =>
+    return editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn, (send) =>
       press<Channel>({
-        at: [server, 'edit channel', now.uid ?? now.name, ...fields],
-        wants: edit,
+        at: [server, 'edit channel', now.uid ?? now.name, ...fields, ...(turn?.leaving ? ['once more'] : [])],
+        wants: turn ? [edit, turn.pressed.n] : edit,
         tries: `save channel ${now.name}`,
         send,
         look: inRoom(server, saved, savedOrNot)
       })
-    );
+    ).catch((err: unknown) => {
+      throw isOvertaken?.() && (leftUnwritten(err) || !refusedForSure(err)) ? new Overtaken() : err;
+    });
   },
   setChannelOrder: (server: string, order: string[]) =>
     setChannelOrder(server, order, (send) =>

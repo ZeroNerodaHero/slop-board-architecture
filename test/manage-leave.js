@@ -145,14 +145,14 @@ function handsOf(page, phone) {
   };
 }
 
-async function open(browser, phone, from) {
+async function open(browser, phone, from, inWindow) {
   const at = await standIn();
   const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' } });
   await context.addInitScript(() => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
     new MutationObserver(() => {
-      const words = document.querySelector('#group-manage-error, #group-manage-notice')?.textContent;
+      const words = document.querySelector('#group-manage-error, #group-manage-notice, #group-action-error, #channel-edit-status')?.textContent;
       if (words) console.log(`told: ${words}`);
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
@@ -175,8 +175,8 @@ async function open(browser, phone, from) {
   });
   if (from) await page.goto(`${at.url.replace('127.0.0.1', 'localhost')}/${from}`);
   const entries = await page.evaluate(() => history.length);
-  await page.goto(`${at.url}/groups/garden?manage`);
-  await page.locator('#manage-tab-bans').waitFor();
+  await page.goto(`${at.url}/groups/garden${inWindow ? '' : '?manage'}`);
+  await page.locator(inWindow ? '#group-drawer-open:visible, #group-channels:visible' : '#manage-tab-bans').first().waitFor();
   const until = async (read, want, what) => {
     const end = Date.now() + 4000;
     while (JSON.stringify(read()) !== JSON.stringify(want) && Date.now() < end) await wait(20);
@@ -947,6 +947,111 @@ for (const slow of SLOW)
     await leave(it, LEAVES['the page is loaded again']);
     same(it.at.came, [], 'saves that came after the log out');
   };
+const WINDOW = {
+  about: ['channel-edit-about', (room) => room.channels[1].about],
+  name: ['channel-edit-name', (room) => room.channels[1].name]
+};
+const windowPress = async (it, what, slow, words = 'one') => {
+  it.at.slow = slow;
+  if (it.phone && !(await it.page.locator('#channel-edit-music').isVisible())) {
+    await it.press('#group-drawer-open');
+    await wait(400);
+  }
+  if (!it.phone) await it.page.locator('#group-channels li', { hasText: '#music' }).hover();
+  await it.press('#channel-edit-music');
+  await it.write(WINDOW[what][0], words);
+};
+const windowOut = async (it, what, slow) => {
+  await windowPress(it, what, slow);
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+};
+const windowButton = (it) => it.page.locator('#channel-edit-submit').innerText();
+for (const [what, [id, now]] of Object.entries(WINDOW)) {
+  Object.entries(LEAVES).forEach(([how, go], i) => {
+    for (const slow of SLOW)
+      CASES[`channel window, ${what}: the only press is stored when ${how}, the first one ${slow}`] = async (it) => {
+        await windowOut(it, what, slow);
+        same(await windowButton(it), 'saving\u2026', 'the button');
+        await it.press(`#${id}`);
+        await it.page.keyboard.type('later');
+        await leave(it, go);
+        await it.until(() => now(it.at.room), 'one', 'what is stored');
+        same(it.asked, [], 'questions');
+        cameOnce(it, how, 1);
+      };
+    CASES[`channel window, ${what}: refused with ${REFUSALS[i % 3]}, it is not sent again when ${how}`] = async (it) => {
+      const was = now(it.at.room);
+      it.at.refuses = REFUSALS[i % 3];
+      await windowPress(it, what, null);
+      await it.until(() => it.at.told, 1, 'refusals');
+      await it.page.locator('#channel-edit-status').filter({ hasText: 'not allowed' }).waitFor();
+      it.at.refuses = null;
+      await leave(it, go);
+      same([it.at.came, now(it.at.room)], [[], was], 'saves that came after the page was left, and what is stored');
+    };
+  });
+  CASES[`channel window, ${what}: nothing is sent when the page is loaded again and the press was answered`] = async (it) => {
+    await windowPress(it, what, null);
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    await leave(it, LEAVES['the page is loaded again']);
+    same([it.at.came, now(it.at.room), it.told], [[], 'one', []], 'saves that came after the page was left, what is stored, and what is told');
+  };
+  CASES[`channel window, ${what}: broken off once while the page stays, it is stored, nothing is told and its button stays off`] = async (it) => {
+    it.at.breaks = 'the first';
+    await windowOut(it, what, 'on its way');
+    await wait(200);
+    same([await windowButton(it), await it.page.locator('#channel-edit-submit').isDisabled()], ['saving\u2026', true], 'the button until the answer');
+    it.at.slow = null;
+    it.at.held.splice(0).forEach((answer) => answer());
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    await wait(400);
+    same([now(it.at.room), it.at.done.length, it.told], ['one', 1, []], 'what is stored, how often, and what is told');
+  };
+  CASES[`channel window, ${what}: broken off twice it is told in the window and not sent when the page is loaded again`] = async (it) => {
+    const was = now(it.at.room);
+    it.at.breaks = 'every';
+    await windowPress(it, what, null);
+    await it.page.locator('#channel-edit-status').filter({ hasText: 'could not reach the server' }).waitFor();
+    same([new Set(it.told).size, await it.page.locator(`#${id}`).inputValue(), await windowButton(it)], [1, 'one', 'save'], 'what is told, the field, and the button');
+    it.at.breaks = null;
+    await leave(it, LEAVES['the page is loaded again']);
+    same([it.at.came, now(it.at.room)], [[], was], 'saves that came after the page was left, and what is stored');
+  };
+  CASES[`channel window, ${what}: what one account pressed is not sent as the next one when the page is loaded again`] = async (it) => {
+    const was = now(it.at.room);
+    await windowOut(it, what, 'on its way');
+    await it.press('#channel-edit button:has-text("cancel")');
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    if (it.phone) await it.page.goBack();
+    await becomes(it, 'pal1');
+    await leave(it, LEAVES['the page is loaded again']);
+    same([it.at.came, now(it.at.room)], [[], was], 'saves that came after the page was left, and what is stored');
+  };
+  for (const slow of SLOW)
+    CASES[`channel window, ${what}: a log out waits until it is stored, the first one ${slow}`] = async (it) => {
+      const storedAtLogOut = [];
+      it.at.onLogOut = () => storedAtLogOut.push(now(it.at.room));
+      await windowOut(it, what, slow);
+      await it.press('#channel-edit button:has-text("cancel")');
+      await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+      if (it.phone) await it.page.goBack();
+      await pressLogOut(it);
+      await wait(500);
+      same([storedAtLogOut, it.at.held.length], [[], 1], 'log outs before the answer, and saves on their way');
+      it.at.slow = null;
+      it.at.held.splice(0).forEach((answer) => answer());
+      await it.page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+      same([storedAtLogOut, now(it.at.room), it.told], [['one'], 'one', []], 'what was stored at the log out, what is stored, and what is told');
+    };
+}
+CASES["channel window, name: what another manager saved stays when the page is loaded again and the press is sent once more"] = async (it) => {
+  await windowOut(it, 'name', 'stored');
+  same(it.at.room.channels[1].name, 'one', 'what is stored first');
+  anotherSaves(it, 'channel name');
+  await leave(it, LEAVES['the page is loaded again']);
+  await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+  same(it.at.room.channels[1].name, 'theirs', 'what is stored');
+};
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
@@ -963,7 +1068,7 @@ for (const slow of SLOW)
             const at = `${engine}-${phone ? 390 : 1280}`;
             let it;
             try {
-              it = await open(browser, phone, name.startsWith('filter') && 'elsewhere');
+              it = await open(browser, phone, name.startsWith('filter') && 'elsewhere', name.startsWith('channel window'));
               await run(it, phone);
               console.log(`PASS  ${at}: ${name}`);
             } catch (e) {

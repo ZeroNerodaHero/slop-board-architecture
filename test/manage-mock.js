@@ -50,12 +50,13 @@ function site(crowd) {
       return ['badge', { badge, badge_changed_at: room.badge_changed_at }, { badge, badge_changed_at: room.badge_changed_at }];
     }],
     [/^PUT .*\/garden\/owner-role$/, ({ name }) => ((room.owner_role = name), ['owner_role', { name }, { name }])],
-    [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name, uid }, path) => {
+    [/^PUT .*\/garden\/channels\/[\w-]+$/, ({ name, about, uid }, path) => {
       const i = channelAt(path, uid);
-      const channel = room.channels[i].name;
-      room.channels[i] = { ...room.channels[i], name };
+      const { name: channel, uid: own, about: words } = room.channels[i];
+      room.channels[i] = { ...room.channels[i], name: name ?? channel, about: about ?? words };
+      if (name === undefined) return ['channel_about', { channel, about }, room.channels[i]];
       room.roles = room.roles.map((role) => ({ ...role, channels: role.channels.map((one) => (one === channel ? name : one)) }));
-      return ['channel_renamed', { channel, name, uid: room.channels[i].uid }, room.channels[i]];
+      return ['channel_renamed', { channel, name, uid: own }, room.channels[i]];
     }],
     [/^PATCH .*\/garden\/roles\/r1$/, ({ perms, ...part }) => ((room.roles[0] = { ...room.roles[0], ...part, perms: { ...room.roles[0].perms, ...perms } }), ['role', { role: room.roles[0] }, room.roles[0]])],
     [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds, uid }, path) => {
