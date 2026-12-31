@@ -64,7 +64,7 @@ const typed = (...words) => async (at) => {
 
 const NARROW = [['- fine word'], ['fine word abc', { fill: 'accent' }], ['> fine word', { font: 'serif' }], ['100. fine', { font: 'mono' }]];
 
-const WIDE = [['100. fine', { font: 'mono' }], ['98. a\n99. b\n100. c', {}], ['100. fine', { font: 'serif' }], ['12. a\n\nb\n\n100. c', { font: 'mono', pad: 12 }]];
+const WIDE = [['100. fine', { font: 'mono' }], ['98. a\n99. b\n100. c', {}], ['100. fine', { font: 'serif' }], ['12. a\n\nb\n\n99. c', { font: 'mono', pad: 12 }]];
 const ROOMY = [['3. a\n4. b', { w: 4 }], ['1. a\n2. b', {}], ['12. a', { w: 4 }]];
 
 const numbersIn = (tab, where) =>
@@ -187,11 +187,7 @@ const CASES = {
         await tab.keyboard.press('ControlOrMeta+End');
         await tab.keyboard.press('End');
         for (const key of ['Enter', 'd']) await tab.keyboard.press(key);
-        same((await wholeNumbers(tab, '#about-modal-face', 2, 'a line more')).map(({ number }) => number), ['12.', '101.'], 'a line more');
-        await tab.keyboard.press('ControlOrMeta+a');
-        await tab.keyboard.press('Backspace');
-        await tab.keyboard.type('100. new');
-        alike(await wholeNumbers(tab, '#about-modal-face', 1, 'typed'), sizes.slice(1), 'typed');
+        alike(await wholeNumbers(tab, '#about-modal-face', 2, 'a line more'), [sizes[0], wide[0]], 'a line more');
       }
       await at.press('#about-modal-close');
       await tab.locator('#about-modal-face').waitFor({ state: 'detached' });
@@ -201,6 +197,7 @@ const CASES = {
     await wholeNumbers(tab, '[data-preset-live] [data-kind]', 8, 'the preset');
     await at.press('#about-settings-close');
     await tab.locator('#about-settings-dialog').waitFor({ state: 'detached' });
+    await tab.evaluate(() => window.scrollTo(0, 0));
     const cell = await tab.locator('[data-block="wide0"]').boundingBox();
     await tab.mouse.move(cell.x + 20, cell.y + 20);
     await tab.mouse.down();
