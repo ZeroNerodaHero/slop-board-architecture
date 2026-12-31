@@ -1188,6 +1188,7 @@ const NARROW_PX = 14;
 const NARROW_REM = 3.7;
 
 const LONG = 400;
+const PIECES = 200;
 const EACH_ALONE = /^[\t-~\u{a0}-\u{ac}\u{ae}-\u{2ff}\u{370}-\u{482}\u{48a}-\u{52f}\u{2010}-\u{2027}\u{2030}-\u{205e}\u{3000}-\u{3029}\u{3041}-\u{3096}\u{309b}-\u{30ff}\u{4e00}-\u{9fff}\u{ac00}-\u{d7a3}\u{ff01}-\u{ff60}]*$/u;
 
 const RESTING = ['display', 'content-visibility', 'contain-intrinsic-height'];
@@ -1318,6 +1319,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     let over = false;
     let facts = noFacts();
     const long = view.textContent.length > LONG;
+    const weight = long ? 1 + view.querySelectorAll(MARKED).length / PIECES : 1;
     const rest = (tall: number) => {
       view.style.setProperty('content-visibility', 'hidden');
       view.style.setProperty('contain-intrinsic-height', `${tall}px`);
@@ -1355,10 +1357,10 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
         if (long) wake();
       }
     };
-    const fit = () => (long ? settleInTurns(steps) : settleLater(steps()));
+    const fit = () => (long ? settleInTurns(steps, weight) : settleLater(steps()));
     if (long && !drawn.current) view.style.display = 'none';
     fit();
-    const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps)));
+    const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps, weight)));
     const stop = onFontArrives(() => {
       if (!small) return;
       scanned.clear();

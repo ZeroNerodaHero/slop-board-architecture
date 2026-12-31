@@ -5,7 +5,7 @@ export type Steps<T = void> = Generator<Turn, T, undefined>;
 const watched = new Map<Element, () => void>();
 let watcher: ResizeObserver | null = null;
 let waiting: Steps[] = [];
-let late = new Set<() => Steps>();
+let late = new Map<() => Steps, number>();
 let frame = 0;
 let soon = false;
 
@@ -42,9 +42,21 @@ function settleFirst(): void {
 
 export function settleWords(): void {
   for (const ask of watched.values()) ask();
-  waiting.push(...[...late].map((job) => job()));
-  late = new Set();
+  waiting.push(...[...late.keys()].map((job) => job()));
+  late = new Map();
   settleFirst();
+}
+
+function nextTurn(): (() => Steps)[] {
+  const jobs: (() => Steps)[] = [];
+  let weight = 0;
+  for (const [job, own] of late) {
+    if (jobs.length > 0 && weight + own > AT_ONCE) break;
+    jobs.push(job);
+    weight += own;
+  }
+  for (const job of jobs) late.delete(job);
+  return jobs;
 }
 
 export function settleSome(now = () => performance.now()): void {
@@ -52,9 +64,7 @@ export function settleSome(now = () => performance.now()): void {
   let spent = 0;
   let last = 0;
   while (late.size > 0 && spent + last <= FRAME_MS) {
-    const jobs = [...late].slice(0, AT_ONCE);
-    for (const job of jobs) late.delete(job);
-    runTogether(jobs.map((job) => job()));
+    runTogether(nextTurn().map((job) => job()));
     last = now() - from - spent;
     spent += last;
   }
@@ -65,12 +75,12 @@ export function settleSome(now = () => performance.now()): void {
   });
 }
 
-export function settleSoon(job: () => Steps): void {
-  late.add(job);
+export function settleSoon(job: () => Steps, weight = 1): void {
+  late.set(job, weight);
 }
 
-export function settleInTurns(job: () => Steps): void {
-  settleSoon(job);
+export function settleInTurns(job: () => Steps, weight = 1): void {
+  settleSoon(job, weight);
   if (soon) return;
   soon = true;
   queueMicrotask(() => {
