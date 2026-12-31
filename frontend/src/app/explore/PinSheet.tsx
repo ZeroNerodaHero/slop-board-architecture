@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { messageOf, type PinnedLine } from '@/infra/api';
 import { loadChannelPins, serverChat } from '@/infra/atoms/chat-atoms';
 import { pinsTickAtom, roleColorsAtom } from '@/infra/atoms/room-atoms';
+import { hearFinger } from '@/infra/hear-finger';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { Badge } from '@/shared-components/Badge';
 import { pictureSrc } from '@/infra/chat-video';
@@ -266,16 +267,7 @@ export function PinSheet({
       setDrag(null);
     }
 
-    el.addEventListener('touchstart', begin, { passive: true });
-    el.addEventListener('touchmove', move, { passive: false });
-    el.addEventListener('touchend', end);
-    el.addEventListener('touchcancel', cancel);
-    return () => {
-      el.removeEventListener('touchstart', begin);
-      el.removeEventListener('touchmove', move);
-      el.removeEventListener('touchend', end);
-      el.removeEventListener('touchcancel', cancel);
-    };
+    return hearFinger(el, { begin, move, end, cancel });
   }, []);
 
   const shown = open || sliding;

@@ -1,3 +1,5 @@
+import { hearFinger } from './hear-finger.ts';
+
 const QUIET_MS = 150;
 const RENEW_MS = 300;
 const NOTCH_PX = 4;
@@ -174,15 +176,9 @@ export function listenSteps(el: HTMLElement, step: (by: Step) => void, hand: Han
   };
 
   el.addEventListener('wheel', wheel, { passive: false });
-  el.addEventListener('touchstart', begin, { passive: false });
-  el.addEventListener('touchmove', move, { passive: false });
-  el.addEventListener('touchend', end);
-  el.addEventListener('touchcancel', cancel);
+  const unhear = hearFinger(el, { begin, move, end, cancel }, { passive: false });
   return () => {
     el.removeEventListener('wheel', wheel);
-    el.removeEventListener('touchstart', begin);
-    el.removeEventListener('touchmove', move);
-    el.removeEventListener('touchend', end);
-    el.removeEventListener('touchcancel', cancel);
+    unhear();
   };
 }

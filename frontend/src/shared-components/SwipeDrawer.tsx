@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { afterSlide } from '@/infra/after-slide';
 import { drawDrawer, drawerOpens } from '@/infra/drawers';
 import { FOCUSABLE, shouldRestore, tabWrap } from '@/infra/focus-trap';
+import { hearFinger } from '@/infra/hear-finger';
 import { EASE_OUT_CLASS } from '@/infra/motion';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { type StackId, subscribeStack } from '@/infra/window-stack';
@@ -157,16 +158,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
       setDrag(null);
     }
 
-    el.addEventListener('touchstart', begin, { passive: true });
-    el.addEventListener('touchmove', move, { passive: false });
-    el.addEventListener('touchend', end);
-    el.addEventListener('touchcancel', cancel);
-    return () => {
-      el.removeEventListener('touchstart', begin);
-      el.removeEventListener('touchmove', move);
-      el.removeEventListener('touchend', end);
-      el.removeEventListener('touchcancel', cancel);
-    };
+    return hearFinger(el, { begin, move, end, cancel });
   }, [side]);
 
   const shown = open || sliding;
