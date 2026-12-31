@@ -6344,13 +6344,16 @@
     return { on: raw.on === true, at: str(raw.next_at), changes: nz(raw.changes), waiting: str(raw.waiting), last: { at: str(last.at), version: str(last.version), kind: TRAIN_KINDS[last.kind] || 'train' } };
   }
 
-  function trainTime(iso, dated) {
+  function trainTime(iso) {
     const d = new Date(iso || '');
     if (!iso || Number.isNaN(d.getTime())) return '—';
-    const day = (x, o) => x.toLocaleDateString('en-US', { timeZone: CHICAGO, ...o });
-    const far = dated && day(d) !== day(new Date(srvNow()));
-    const time = d.toLocaleTimeString('en-US', { timeZone: CHICAGO, hour: 'numeric', minute: '2-digit' });
-    return `${far ? `${day(d, { month: 'short', day: 'numeric' })} ` : ''}${time}`.replace(/\u202f/g, ' ').toLowerCase();
+    return d.toLocaleTimeString('en-US', { timeZone: CHICAGO, hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ').toLowerCase();
+  }
+
+  function trainDay(iso) {
+    const at = Date.parse(iso);
+    if (Number.isNaN(at) || chicagoDay(at) === chicagoDay(srvNow())) return '';
+    return new Date(at).toLocaleDateString('en-US', { timeZone: CHICAGO, month: 'short', day: 'numeric' }).toLowerCase();
   }
 
   function trainLines(t) {
@@ -6368,7 +6371,7 @@
     };
     if (t.on) line('s-next', `next train ${trainTime(t.at)}`, t.changes ? `${count(t.changes)} change${t.changes === 1 ? '' : 's'}` : 'nothing new', shortTag(t.waiting));
     else line('s-next', t.lost ? 'next train —' : 'next train off', '', '');
-    line('s-last', `last ${t.last.kind} ${trainTime(t.last.at, true)}`, t.last.version, '');
+    line('s-last', `last ${t.last.kind} ${trainTime(t.last.at)}`, [trainDay(t.last.at), t.last.version].filter(Boolean).join(' · '), '');
     return box;
   }
 

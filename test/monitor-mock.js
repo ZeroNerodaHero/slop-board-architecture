@@ -972,7 +972,7 @@ async function mainShowsItsTrain(browser) {
   const cases = [
     [train, 'next train 6:00 pm · 12 changes', 'last train 2:00 pm · v700', marked],
     [{ ...train, changes: 1, last: { ...train.last, kind: 'hotfix' } }, 'next train 6:00 pm · 1 change', 'last hotfix 2:00 pm · v700', marked],
-    [{ ...train, changes: 0, last: { at: '2026-12-31T04:15:00Z', version: 'v700', kind: 'rollback' } }, 'next train 6:00 pm · nothing new', 'last rollback dec 30 10:15 pm · v700', marked],
+    [{ ...train, changes: 0, last: { at: '2026-12-31T04:15:00Z', version: 'v700', kind: 'rollback' } }, 'next train 6:00 pm · nothing new', 'last rollback 10:15 pm · dec 30 · v700', marked],
     [{ ...train, last: { ...train.last, kind: 'hand' } }, 'next train 6:00 pm · 12 changes', 'last by hand 2:00 pm · v700', marked],
     [{ ...train, on: false }, 'next train off', 'last train 2:00 pm · v700', none],
     [{ on: true }, 'next train — · nothing new', 'last train —', marked],
