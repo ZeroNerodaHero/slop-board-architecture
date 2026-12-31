@@ -1,4 +1,5 @@
 import type { ChatVideo } from './chat-video.ts';
+import type { PictureSizes } from './picture-size.ts';
 
 export interface Sender {
   from: string;
@@ -6,15 +7,21 @@ export interface Sender {
   at: number;
 }
 
-export type MediaItem = ({ kind: 'picture'; id: string } | { kind: 'video'; video: ChatVideo }) & { sender?: Sender };
+export type MediaItem = ({ kind: 'picture'; id: string; ratio?: number } | { kind: 'video'; video: ChatVideo }) & { sender?: Sender };
 
 export interface MediaLine {
   from: string;
   avatar?: number | null;
   at: number;
   images?: readonly string[] | null;
+  sizes?: PictureSizes | null;
   video?: ChatVideo | null;
   call?: unknown;
+}
+
+export function pictureItem(id: string, sizes?: PictureSizes | null): MediaItem {
+  const size = sizes?.[id];
+  return size ? { kind: 'picture', id, ratio: size[0] / size[1] } : { kind: 'picture', id };
 }
 
 export function mediaKey(item: MediaItem): string {
@@ -35,7 +42,7 @@ export function mediaOf(line: MediaLine): MediaItem[] {
     out.push(item);
   };
   const sender = { from: line.from, avatar: line.avatar ?? null, at: line.at };
-  for (const id of line.images ?? []) add({ kind: 'picture', id, sender });
+  for (const id of line.images ?? []) add({ ...pictureItem(id, line.sizes), sender });
   if (line.video) add({ kind: 'video', video: line.video, sender });
   return out;
 }

@@ -783,6 +783,24 @@ drawn part of the chat counts as there, so new messages that push it away do not
 
 `MediaView` gives `useSheetBack` its last argument, so once the phone layout was on screen back closes the window in the computer layout too.
 
+## `frontend/src/shared-components/MediaSlide.tsx`
+
+`export function MediaSlide`: One picture or video of the viewer with the room around it. `MediaView` draws one on a computer and, on a
+touch screen, one before and one after the open one too, never more than three. A neighbour is `inert`, so no key, press or screen reader
+gets to it.
+
+- Before the first touch the track and the slide are `display: contents`, so a computer lays out and draws the picture as if they were not
+  there. The first touch draws the neighbours at once (`flushSync`), before the glide reads the width.
+- A slide is keyed by its place in the row and not by its picture, so the neighbour that comes in is the element that stays, already loaded
+  and decoded.
+- It has its last size before it comes in: from the sizes of the message or the post (`ratio` of a `MediaItem`), else from its small
+  version. Until the picture is decoded a tile of that size stands there, with the small version where there is one (boards).
+- A sensitive neighbour is the same cover as the open one, and its picture is not asked for past the refusal of the api. One that is gone
+  is its note.
+- A video beside is its thumbnail with a play mark and empty room for the controls. The `<video>` is made when the glide has landed
+  (`moving`), under the thumbnail, which goes at the first frame. An open one pauses when a swipe begins, stays until the glide away from it
+  has landed, and goes on when the finger comes back.
+
 ## `frontend/src/shared-components/PageFrame.tsx`
 
 Crossing 768 px (a turned phone, a window made narrow) draws another tree, so what is inside `PageFrame` starts anew. A window with typed

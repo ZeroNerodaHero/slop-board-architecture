@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { type ChatVideo, type MediaGone, pictureSrc, shownSrc, whyGone } from '@/infra/chat-video';
 import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
-import { mediaKey, type MediaItem } from '@/infra/media-gallery';
+import { mediaKey, type MediaItem, pictureItem } from '@/infra/media-gallery';
 import { rowTiles, thumbWidth } from '@/infra/media-row';
 import type { PictureSizes } from '@/infra/picture-size';
 import { sealedSensitive } from '@/infra/sealed-urls';
@@ -109,7 +109,7 @@ export function ChatMediaRow({ ids, video, sizes, small = false }: { ids: string
       else if (w) setGone((all) => ({ ...all, [id]: { why: w, access } }));
     });
   const shown = () => [...Object.keys(sensitive).filter((k) => sensitive[k]), ...(video && videoShown ? [video.poster] : [])];
-  const items: MediaItem[] = tiles.map((tile) => (tile.kind === 'picture' ? { kind: 'picture', id: tile.id } : { kind: 'video', video: tile.video }));
+  const items: MediaItem[] = tiles.map((tile) => (tile.kind === 'picture' ? pictureItem(tile.id, sizes) : { kind: 'video', video: tile.video }));
   const open = (i: number, el: HTMLElement) => {
     const item = items[i];
     if (item && openMedia?.(mediaKey(item), shown())) return;

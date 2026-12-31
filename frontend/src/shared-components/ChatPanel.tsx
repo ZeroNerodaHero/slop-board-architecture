@@ -35,7 +35,7 @@ import { type ChatVideo, type MediaGone, pictureSrc, shownSrc, whyGone } from '@
 import { boxStyle, type PictureSize, type PictureSizes } from '@/infra/picture-size';
 import { type GoneMark, goneNow, useMediaAccess } from '@/infra/media-access';
 import { sealedSensitive } from '@/infra/sealed-urls';
-import { pictureKey } from '@/infra/media-gallery';
+import { pictureItem, pictureKey } from '@/infra/media-gallery';
 import { usesRow } from '@/infra/media-row';
 import { Badge } from '@/shared-components/Badge';
 import { Button } from '@/shared-components/Button';
@@ -264,7 +264,7 @@ export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes
     view &&
     createPortal(
       <MediaView
-        items={ids.map((id) => ({ kind: 'picture', id }))}
+        items={ids.map((id) => pictureItem(id, sizes))}
         at={view.at}
         shown={Object.keys(sensitive).filter((k) => sensitive[k])}
         onStep={(by) => setView((cur) => (cur ? { ...cur, at: (cur.at + by + ids.length) % ids.length } : cur))}

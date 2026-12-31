@@ -961,6 +961,29 @@ the last try's reason, '' for none; `retry` is which retry this is, 0 for the fi
 
 `export function setHeardLevel`: Moves `uid`'s level, live on the call. Back at the default, nothing is kept for them.
 
+## `media-glide.ts`, `media-steps.ts`
+
+`media-steps.ts` hears the finger and the wheel of the picture viewer, `media-glide.ts` moves the pictures.
+
+- `listenSteps` tells a `Hand` three things: `hold` (a finger is down), `follow` (it is sure to go sideways, so many px) and `leave`
+  (it is up, with the step `swipeStep` decided and the speed of its last 80 ms, `paceOf`). A finger that goes up or down, a second one
+  and a lost touch leave with no step. The first 10 px decide the direction and are not made up for, so nothing jumps.
+- `mediaGlide` is that hand. It owns the `transform` of one element, the track, and sets it at most once per frame. It draws nothing in
+  React while the finger moves. The width is read once, when the finger comes down.
+- On `leave` the glide is worked out in advance (`glideTo`: from where the picture is, at the speed of the finger, never past its end, at
+  most 480 ms) and handed to the browser as one animation, so a busy page does not hold it up. The count, the strip and the name change
+  at that moment, not when the picture lands.
+- A new finger stops the glide where it is and goes on from there; a tap that only stopped it presses nothing under it. Every swipe
+  counts: with quick ones the pictures may be more than one behind, and then the three that are drawn are the older ones (`leanOf`),
+  until the glide is back within one.
+- Past the first or the last one the picture gives way less and less, 120 px at most (`followed`), and `reachOf` is the way back from it.
+- On landing the three pictures are laid out around the open one and the `transform` and the `will-change` go. At rest there is neither,
+  so an open picture stands on whole pixels.
+- The landing is a timer started in the touch, not the end of the animation: Safari carries the permission of a touch through a short timer
+  only. An iPhone may still refuse the sound of a video that was swiped to; it then plays without.
+- A step that did not come from the finger (arrow, wheel, strip, a new list) ends the swipe and shows its picture at once. So does a turned
+  phone. With reduced motion the picture follows the finger and lands with no glide.
+
 ## `chat-video.ts`
 
 `export interface ChatVideo`: A video on a chat line (chat_videos.rs, docs/chat.md "videos"): its id and its poster's, a chat picture the api drew from a frame.

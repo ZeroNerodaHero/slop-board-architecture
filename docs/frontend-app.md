@@ -659,7 +659,8 @@ one for a flick with its whole tail (`wheelSteps`). A second flick over the tail
 rest steps again. The rest is counted while the page can hear the wheel (`heardClock`), so a page that stands still
 after a step does not take the tail for a second flick. Both keep the event from the page, a touch that starts at the
 screen's edge too, so neither goes back a page. With two fingers or a zoomed page they do nothing. The viewer loads only
-the next and the previous one ahead, a video's poster and not the video.
+the next and the previous one ahead, a video's poster and not the video. On a touch screen the pictures follow the finger:
+`media-glide.ts` in `docs/frontend-infra.md` and `MediaSlide.tsx` in `docs/frontend-shared-components.md`.
 
 `shared-components/MediaStrip.tsx` is the row at the bottom: an arrow at each end and between them as many small pictures as
 fit, an odd number, 21 at most. `infra/media-strip.ts` does the counting:
