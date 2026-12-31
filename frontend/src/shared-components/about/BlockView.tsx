@@ -1215,7 +1215,7 @@ function thinCopy<T extends Node>(from: T): T {
     }
     const inner = thin instanceof Text ? thin : thin.childNodes.length === 1 && thin.firstChild instanceof Text ? thin.firstChild : null;
     const alone = inner !== null && inner.data !== '' && EACH_ALONE.test(inner.data);
-    const shape = thin instanceof Element ? (alone ? (thin.cloneNode(false) as Element) : thin).outerHTML : alone ? '' : inner?.data;
+    const shape = thin instanceof Element ? new XMLSerializer().serializeToString(alone ? thin.cloneNode(false) : thin) : alone ? '' : inner?.data;
     const kind = `${alone} ${shape}`;
     const same = kept.get(kind);
     if (!same) kept.set(kind, copy.appendChild(thin));
