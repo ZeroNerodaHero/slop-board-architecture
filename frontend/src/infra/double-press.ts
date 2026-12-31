@@ -24,7 +24,10 @@ const friends = new DoublePress();
 type Cross = Pick<Node, 'isConnected'>;
 type Over = Cross & { open?: boolean };
 
+const isGone = (over: Over): boolean => !over.isConnected || over.open === false;
+
 const WINDOW = 'dialog, [data-notice-room], [data-modal-layer]';
+const OK = '[data-ok]';
 const SHADE = 'dialog, [data-notice-room], [data-window-shade]';
 
 export class RowPress {
@@ -33,6 +36,7 @@ export class RowPress {
   private actedAt = -Infinity;
   private cross: Cross | null = null;
   private over: Over | null = null;
+  private onOk = false;
   private sheets = false;
   private broken = false;
   private swiped = false;
@@ -42,7 +46,11 @@ export class RowPress {
   }
 
   get windowGone(): boolean {
-    return this.over !== null && (!this.over.isConnected || this.over.open === false);
+    return this.over !== null && isGone(this.over);
+  }
+
+  get noticeGone(): boolean {
+    return this.onOk && this.windowGone;
   }
 
   get sheetMoved(): boolean {
@@ -90,8 +98,10 @@ export class RowPress {
     this.cross = cross;
   }
 
-  pressedIn(over: Over | null) {
-    if (!this.windowGone) this.over = over;
+  pressedIn(over: Over | null, onOk = false) {
+    if (this.windowGone) return;
+    this.over = over;
+    this.onOk = onOk;
   }
 
   moveSheet() {
@@ -105,6 +115,21 @@ export class RowPress {
   }
 }
 
+export class OkKey {
+  private last: { key: string; notice: Over; at: number } | null = null;
+
+  again(key: string, notice: Over | null, at: number, repeat: boolean): boolean {
+    const { last } = this;
+    if (!last || last.key !== key || (!repeat && at - last.at >= DOUBLE_MS)) {
+      this.last = notice && { key, notice, at };
+      return false;
+    }
+    last.at = at;
+    return notice !== null && isGone(last.notice);
+  }
+}
+
+const okKey = new OkKey();
 const rows = new RowPress();
 let held = false;
 let fingerAgain = false;
@@ -127,8 +152,18 @@ if (typeof window !== 'undefined') {
       const again = rows.down(e.clientX, e.clientY, pressTime(e));
       const at = e.target instanceof Element ? e.target : null;
       fingerAgain = again && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && rows.windowGone && at !== null && at.matches(SHADE));
-      rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null);
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(OK) !== null)));
+      rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(OK) ?? null) !== null);
+    },
+    { capture: true }
+  );
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const ok = e.target instanceof Element && (e.key === 'Enter' || e.key === ' ') ? e.target.closest(OK) : null;
+      if (!okKey.again(e.key, ok?.closest<HTMLElement>(WINDOW) ?? null, pressTime(e), e.repeat)) return;
+      e.preventDefault();
+      e.stopPropagation();
     },
     { capture: true }
   );
