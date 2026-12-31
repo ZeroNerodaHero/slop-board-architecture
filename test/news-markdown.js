@@ -43,7 +43,6 @@ async function open(browser, width, path) {
     const p = new URL(route.request().url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (p === '/api/news') return json({ posts: POSTS });
-    if (p.startsWith('/api/news/')) return json({ post: POSTS.find((post) => p.endsWith(post.slug)) });
     if (p === '/api/boards') return json({ boards: [BOARD], totals: BOARD, at: 1 });
     if (p === '/api/feed') return json({ posts: [] });
     if (p === '/api/board-threads') return json({ boards: [] });
@@ -81,14 +80,9 @@ async function run(engine, type) {
     check(`${at}: a link out asks first`, (await page.locator('#leave-site').count()) === 1);
     await page.keyboard.press('Escape');
     await page.click('#news-list > li:nth-child(2) h2 a');
-    await page.waitForSelector('#news-post');
-    check(`${at}: a press on a title opens its post`, page.url().endsWith('/news/moar-news'), page.url());
-    await page.context().close();
-    page = await open(browser, width, '/news/new-look');
-    await page.waitForSelector('#news-post-body a');
-    const post = await page.$eval('#news-post', drawn);
-    check(`${at}: the post draws every mark, no chip`, post.tags.length === 0 && !post.text.includes('nodentity.xyz'), post.tags.join());
-    await page.click('#news-post-body a[href="/board/tech"]');
+    await page.waitForURL(/\/news#moar-news$/);
+    check(`${at}: a press on a title stays in the list`, (await page.locator('#news-list > li').count()) === POSTS.length, page.url());
+    await page.click('#news-list a[href="/board/tech"]');
     check(`${at}: a site link stays in the tab`, new URL(page.url()).pathname === '/board/tech', page.url());
     await page.context().close();
     if (width < 768) continue;

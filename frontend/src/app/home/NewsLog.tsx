@@ -1,6 +1,7 @@
-import { type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
+import { useNewsJump } from '@/app/home/news-jump'
 import { byMonth, newsAgo, newsDay, newsMoment } from '@/app/home/news-log'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
@@ -14,7 +15,7 @@ export const NEWS_PAGE =
 export const LOG =
   'relative min-h-64 before:absolute before:bottom-0 before:left-[calc(6.25rem+3px)] before:top-1.5 before:w-px before:bg-primaryStroke max-md:before:hidden'
 const ENTRY =
-  'relative grid scroll-mt-8 grid-cols-[7.5rem_minmax(0,1fr)] pb-7 before:absolute before:left-[6.25rem] before:top-2.5 before:size-[9px] before:border max-md:block max-md:border-b max-md:border-primaryStroke max-md:px-4 max-md:pb-4 max-md:pt-3 max-md:last:border-b-0 max-md:before:hidden'
+  'relative grid scroll-mt-8 max-md:scroll-mt-0 grid-cols-[7.5rem_minmax(0,1fr)] pb-7 before:absolute before:left-[6.25rem] before:top-2.5 before:size-[9px] before:border max-md:block max-md:border-b max-md:border-primaryStroke max-md:px-4 max-md:pb-4 max-md:pt-3 max-md:last:border-b-0 max-md:before:hidden'
 const NODES = {
   plain: 'before:border-secondaryStroke before:bg-background',
   new: 'before:border-primaryBlue before:bg-primaryBlue',
@@ -29,7 +30,6 @@ const TITLE =
 export const NOTE = 'text-[0.9375rem] leading-7 text-textSecondary'
 export const NOTE_STRONG = 'text-base font-semibold leading-7 text-textPrimary'
 export const NEWS_BUTTON = 'h-8 text-[0.8125rem] font-medium max-md:h-11 max-md:px-4 max-md:text-sm'
-export const STEP_BUTTON = cn(NEWS_BUTTON, 'border-secondaryStroke bg-transparent text-textSecondary hover:text-textPrimary disabled:opacity-[0.35]')
 
 export function NewsAgo({ at, now }: { at: number; now: number }) {
   return (
@@ -81,14 +81,13 @@ function BoneLine({ box, bone }: { box: string; bone: string }) {
   )
 }
 
-export function NewsBones({ as, title, last, post = false }: { as?: 'li' | 'div'; title: string; last: string; post?: boolean }) {
+export function NewsBones({ title, last }: { title: string; last: string }) {
   return (
     <NewsEntry
-      as={as}
       date={<BoneLine box="h-7 max-md:h-5" bone="h-3 w-11" />}
       ago={<BoneLine box="h-4 max-md:h-5" bone="h-2.5 w-16" />}
     >
-      <BoneLine box={post ? 'mb-2 h-7 max-md:mb-2.5 max-md:mt-2' : 'h-7 max-md:h-[44px]'} bone={cn(post ? 'h-5' : 'h-3.5', title)} />
+      <BoneLine box="h-7 max-md:h-[44px]" bone={cn('h-3.5', title)} />
       <BoneLine box="h-6" bone="h-3 w-full" />
       <BoneLine box="h-6" bone="h-3 w-[92%] max-md:w-[70%]" />
       <BoneLine box="h-6 max-md:hidden" bone={cn('h-3', last)} />
@@ -112,13 +111,8 @@ const RAIL_MONTH = 'mt-2 shrink-0 border-t border-primaryStroke pt-1 font-code t
 const RAIL_ROW =
   'grid h-8 shrink-0 grid-cols-[3.5rem_minmax(0,1fr)] items-center rounded-card border-l px-2 text-[0.8125rem] hover:bg-backgroundSecondary hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 
-interface NewsRailProps {
-  posts: SiteNewsPost[]
-  current: string | undefined
-  onPick?: (e: MouseEvent<HTMLAnchorElement>, id: string) => void
-}
-
-export function NewsRail({ posts, current, onPick }: NewsRailProps) {
+export function NewsJumpRail({ posts }: { posts: SiteNewsPost[] }) {
+  const current = useNewsJump(posts)
   const rail = useRef<HTMLElement | null>(null)
   const months = useMemo(() => byMonth(posts), [posts])
   useEffect(() => {
@@ -130,7 +124,6 @@ export function NewsRail({ posts, current, onPick }: NewsRailProps) {
     if (at.top < view.top) box.scrollTop -= view.top - at.top + at.height
     else if (at.bottom > view.bottom) box.scrollTop += at.bottom - view.bottom + at.height
   }, [current, posts])
-  if (posts.length === 0) return null
   return (
     <nav ref={rail} id="news-rail" aria-labelledby="news-rail-title" className={RAIL}>
       <h2 id="news-rail-title" className="shrink-0 font-code text-[0.6875rem] font-medium leading-7 text-textTertiary">
@@ -146,7 +139,6 @@ export function NewsRail({ posts, current, onPick }: NewsRailProps) {
                 key={post.id}
                 to={newsPath(post)}
                 aria-current={on || undefined}
-                onClick={onPick && ((e) => onPick(e, post.id))}
                 className={cn(RAIL_ROW, on ? 'border-primaryBlue bg-backgroundSecondary text-textPrimary' : 'border-transparent text-textSecondary')}
               >
                 <span className="font-code text-[0.6875rem] text-textTertiary">{newsDay(post.publishedAt)}</span>
@@ -158,54 +150,4 @@ export function NewsRail({ posts, current, onPick }: NewsRailProps) {
       ))}
     </nav>
   )
-}
-
-const entries = () => [...document.querySelectorAll<HTMLElement>('#news-list > [data-entry]')]
-const READING_ROOM = 48
-
-export function NewsJumpRail({ posts }: { posts: SiteNewsPost[] }) {
-  const [current, setCurrent] = useState(posts[0]?.id)
-  const jumped = useRef<string | null>(null)
-  useEffect(() => {
-    let frame = 0
-    const read = () => {
-      frame = 0
-      if (jumped.current) return
-      const line = (parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0) + READING_ROOM
-      let at = posts[0]?.id
-      for (const entry of entries()) {
-        if (entry.getBoundingClientRect().top > line) break
-        at = entry.dataset.entry
-      }
-      setCurrent(at)
-    }
-    const soon = () => {
-      if (!frame) frame = requestAnimationFrame(read)
-    }
-    const byHand = () => {
-      jumped.current = null
-    }
-    read()
-    window.addEventListener('scroll', soon, { passive: true })
-    window.addEventListener('resize', soon)
-    const HAND = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const
-    for (const kind of HAND) window.addEventListener(kind, byHand, { passive: true })
-    return () => {
-      cancelAnimationFrame(frame)
-      window.removeEventListener('scroll', soon)
-      window.removeEventListener('resize', soon)
-      for (const kind of HAND) window.removeEventListener(kind, byHand)
-    }
-  }, [posts])
-  const pick = (e: MouseEvent<HTMLAnchorElement>, id: string) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-    const entry = entries().find((one) => one.dataset.entry === id)
-    if (!entry) return
-    e.preventDefault()
-    jumped.current = id
-    setCurrent(id)
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    entry.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' })
-  }
-  return <NewsRail posts={posts} current={current} onPick={pick} />
 }

@@ -23,10 +23,10 @@ export function newsParts(body: string): string[] {
     .filter((part) => part.trim())
 }
 
-export const NewsBody = memo(function NewsBody({ id, body }: { id?: string; body: string }) {
+export const NewsBody = memo(function NewsBody({ body }: { body: string }) {
   const parts = useMemo(() => newsParts(body).map(siteMarkdownToHtml), [body])
   return (
-    <div id={id} className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3">
       {parts.map((html, i) => (
         <HtmlView key={i} site html={html} from={FROM} className={PART} />
       ))}

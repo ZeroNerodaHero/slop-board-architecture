@@ -12,14 +12,6 @@ export interface GetSiteNewsResponse {
   posts: SiteNewsPost[]
 }
 
-export interface GetNewsPostResponse {
-  post: SiteNewsPost
-}
-
 export function getSiteNews(options?: RequestOptions): Promise<GetSiteNewsResponse> {
   return request<GetSiteNewsResponse>('GET', '/api/news', undefined, options)
-}
-
-export function getNewsPost(slug: string, options?: RequestOptions): Promise<GetNewsPostResponse> {
-  return request<GetNewsPostResponse>('GET', `/api/news/${encodeURIComponent(slug)}`, undefined, options)
 }

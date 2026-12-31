@@ -284,7 +284,6 @@ const HomePage = lazyPage(() => loadHomePage().then((m) => ({ default: m.HomePag
 const BoardStage = lazyPage(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
 const BoardIndex = lazyPage(() => import('@/app/board/index-page').then((m) => ({ default: m.BoardIndex })));
 const NewsPage = lazyPage(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
-const NewsPostPage = lazyPage(() => import('@/app/home/NewsPostPage').then((m) => ({ default: m.NewsPostPage })));
 const ExplorePage = lazyPage(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const ServerPage = lazyPage(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
 const AuthPage = lazyPage(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
@@ -362,8 +361,7 @@ export const router = createBrowserRouter([
         errorElement: <CrashPage />,
         children: [
           { path: '/', handle: HomePage.load, element: <HomePage /> },
-          { path: '/news', handle: NewsPage.load, element: <NewsPage /> },
-          { path: '/news/:slug', handle: NewsPostPage.load, element: <NewsPostPage /> },
+          { path: '/news/:slug?', handle: NewsPage.load, element: <NewsPage /> },
           { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
           {
             path: '/board/:board',

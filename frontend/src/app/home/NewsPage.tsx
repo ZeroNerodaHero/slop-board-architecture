@@ -1,5 +1,6 @@
 import { useNow } from '@/app/board/clock'
 import { useSiteNews } from '@/app/home/boards-feed'
+import { useNewsAddress } from '@/app/home/news-jump'
 import { newsSlot } from '@/app/home/news-slot'
 import { LOG, NEWS_BUTTON, NEWS_PAGE, NewsBones, NewsJumpRail, NewsRow, NewsToday, NOTE, NOTE_STRONG } from '@/app/home/NewsLog'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -19,9 +20,10 @@ export function NewsPage() {
   const { posts, loading, failed, retrying, retry } = useSiteNews()
   const now = useNow()
   const slot = newsSlot({ loading, failed, count: posts.length })
+  const stay = useNewsAddress(slot !== 'list')
   return (
     <PageFrame wide shell bleed title="site news" titleId="news-title">
-      <div className={NEWS_PAGE}>
+      <div className={NEWS_PAGE} onClickCapture={stay}>
         {slot === 'loading' && (
           <Skeleton id="news-loading">
             <ol className={LOG}>

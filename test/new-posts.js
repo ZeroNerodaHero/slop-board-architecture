@@ -459,8 +459,8 @@ async function newsCard(browser, engine, width, height) {
   await titled(NEWS[0].title);
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForURL(/\/news\/a-list$/);
-  check(`${at}: a press opens the post and the card goes`, !(await when(({ cards }) => cards.length === 0)).late);
+  await page.waitForURL(/\/news#a-list$/);
+  check(`${at}: a press opens the news and the card goes`, !(await when(({ cards }) => cards.length === 0)).late);
   await context.close();
 }
 async function newsLate(browser, engine) {
@@ -561,7 +561,7 @@ async function newsTap(browser, engine) {
     new MutationObserver(() => (window.__cards += document.querySelectorAll('[data-preview]').length)).observe(document.body, { childList: true, subtree: true });
   });
   await page.locator('#home-news a').first().tap();
-  await page.waitForURL(/\/news\/a-list$/);
+  await page.waitForURL(/\/news#a-list$/);
   await page.waitForTimeout(700);
   const cards = await page.evaluate(() => window.__cards);
   check(`${engine}: a tap opens the news with no card`, cards === 0, `${cards}`);

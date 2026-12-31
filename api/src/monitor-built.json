@@ -332,7 +332,7 @@
       "how": [
         "It is a small table with the title, first words and age of 8 posts.",
         "Rest the mouse on a row to see a preview on the left.",
-        "Press a row to read the whole post.",
+        "Press a row to open all news at that post.",
         "Press the \"site news\" heading to see all news."
       ],
       "also": [
@@ -354,8 +354,8 @@
       "pr": 1812,
       "how": [
         "Dates and \"ago\" times run down the left side.",
-        "On a computer a \"latest\" list on the right is grouped by month and marks the post you are reading.",
-        "Press a title in that list to jump to it.",
+        "On a computer a \"latest\" list on the right marks the post you are reading. Press a title in it to jump there.",
+        "Each post has a link you can share. It opens this page at that post, and older links still work.",
         "It shows up to the 200 newest posts."
       ],
       "also": [
@@ -364,26 +364,9 @@
         "changelog gutter",
         "patch notes",
         "whats new",
-        "updates page"
-      ]
-    },
-    {
-      "id": "news-post-page",
-      "group": "home",
-      "name": "news post page",
-      "what": "Each news post has its own page and link you can share.",
-      "where": "home or the news page, press a news post",
-      "date": "2026-12-19",
-      "pr": 1121,
-      "how": [
-        "The buttons \"newer\" and \"older\" step through the posts, and \"all news\" goes back to the list.",
-        "A link to a post that is gone says \"no such news\"."
-      ],
-      "also": [
+        "updates page",
         "news link",
-        "read news",
-        "single news",
-        "announcement page"
+        "read news"
       ]
     },
     {
@@ -396,7 +379,7 @@
       "date": "2026-12-24",
       "pr": 1803,
       "how": [
-        "News is written in markdown and shown the same way on the news page and on its own page.",
+        "News is written in markdown and shown the same way on the news page and in the admin preview.",
         "The post itself holds any links, so there is no separate link button.",
         "A numbered list starts at the number that was typed, also after an empty line."
       ],
@@ -7171,6 +7154,17 @@
     }
   ],
   "removed": [
+    {
+      "id": "news-post-page",
+      "name": "separate page for each news post",
+      "what": "One post alone, with newer and older buttons. Links to a post now open all news at that post.",
+      "date": "2026-12-31",
+      "pr": 2955,
+      "also": [
+        "single news",
+        "announcement page"
+      ]
+    },
     {
       "id": "public-group-requests-tab",
       "name": "requests tab in a public group's settings",

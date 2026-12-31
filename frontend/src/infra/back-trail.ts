@@ -68,17 +68,12 @@ export function groupOfPage(path: string): string | null {
   return parts[0] === 'groups' ? (parts[1] ?? null) : null;
 }
 
-function isNewsPost(path: string): boolean {
-  return /^\/news\/[^/]/.test(path);
-}
-
 export function pageTrailFor(prev: Location | null, next: Location, action: Action, known: (key: string) => Trail | undefined, onSheet = false): Trail | null {
   const path = next.pathname;
   if (!prev || action === 'POP' || path === '/' || isProfile(path) || boardOfThread(path) !== null || boardOfPage(path) !== null) return null;
   const before = known(prev.key);
   if (action === 'REPLACE') return before ?? null;
-  const sameKind = groupOfPage(path) !== null ? groupOfPage(prev.pathname) !== null : isNewsPost(path) && isNewsPost(prev.pathname);
-  if (sameKind) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
+  if (groupOfPage(path) !== null && groupOfPage(prev.pathname) !== null) return before ? { ...before, depth: before.depth + (onSheet ? 2 : 1) } : null;
   return { origin: prev.pathname + prev.search + prev.hash, depth: 1 };
 }
 
@@ -163,7 +158,7 @@ export function phoneParent(path: string): PhoneBack {
   const thread = boardOfThread(path);
   const board = boardOfPage(path);
   const archive = board !== null && path.replace(/\/$/, '').endsWith('/archive');
-  const above = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : isNewsPost(path) ? '/news' : null;
+  const above = thread !== null ? `/board/${thread}` : archive ? `/board/${board}` : null;
   if (above !== null) return { to: above, label: phoneBackLabel(above), replace: true };
   const to = groupOfPage(path) !== null ? PHONE_GROUPS : board !== null ? PHONE_BOARDS : '/';
   return { to, label: phoneBackLabel(to), replace: board === null && !isProfile(path) };
@@ -174,7 +169,6 @@ function stepsBack(path: string, trail: Trail, walked: boolean): boolean {
   if (thread !== null && leadsToBoard(trail.origin, thread)) return true;
   if (trail.left) return false;
   if (thread !== null) return groupOfPage(pathOf(trail.origin)) !== null;
-  if (isNewsPost(path)) return pathOf(trail.origin) === '/news';
   return boardOfPage(path) === null || walked;
 }
 

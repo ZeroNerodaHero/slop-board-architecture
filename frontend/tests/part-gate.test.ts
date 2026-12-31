@@ -117,7 +117,7 @@ test('every page, and the friends list, starts loading before the first draw and
   const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
   const router = read('router.tsx')
   const pages = [...router.matchAll(/^const (\w+) = lazyPage\(/gm)].map((found) => found[1]!)
-  assert.equal(pages.length, 16)
+  assert.equal(pages.length, 15)
   for (const name of pages) assert.match(router, new RegExp(`handle: ${name}\\.load,`), name)
   assert.equal([...router.matchAll(/<PartGate fallback=\{<PageGap \/>\}>\s*<Outlet \/>/g)].length, 2)
   assert.match(router, /handle: loadFriends,\s*element: <Shell \/>/)

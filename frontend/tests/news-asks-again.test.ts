@@ -22,7 +22,6 @@ const { queryClient } = await import('../src/infra/query-client.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 const { NewsPage } = await import('../src/app/home/NewsPage.tsx')
-const { NewsPostPage } = await import('../src/app/home/NewsPostPage.tsx')
 const { SiteNews } = await import('../src/app/home/boards-feed.tsx')
 
 let failure: (() => Response) | null = null
@@ -32,14 +31,12 @@ stage.holds = /^\/api\/news/
 stage.answer = (path) => {
   if (!path.startsWith('/api/news')) return says(200, {})
   if (failure) return failure
-  const slug = path.split('/')[3]
-  if (slug === 'none') return says(404, { error: 'no such news' })
-  return says(200, slug ? { post: post(slug) } : { posts: [post('one')] })
+  return says(200, { posts: [post('one')] })
 }
 const asks = () => stage.asks.filter((ask) => ask.path.startsWith('/api/news'))
 const gaps = () => asks().slice(1).map((ask, i) => ask.at - asks()[i]!.at)
 const open = async (at: string) => {
-  await openPage(at, { '/news': NewsPage, '/news/:slug': NewsPostPage, '/home': SiteNews })
+  await openPage(at, { '/news/:slug?': NewsPage, '/home': SiteNews })
   await pass(150)
 }
 const fail = async (at: string) => {
@@ -82,7 +79,8 @@ test('only the asks of the first load are reported', async () => {
 const PAGES = [
   ['the news', '/news', 'row one 1'],
   ['the news on home', '/home', 'row one 1'],
-  ['a news post', '/news/one', 'row one 1']
+  ['the news from a link to one', '/news#one', 'row one 1'],
+  ['the news from an old link to one', '/news/one', 'row one 1']
 ] as const
 
 for (const [what, at, wanted] of PAGES) {
@@ -106,9 +104,7 @@ for (const [what, at, wanted] of PAGES) {
     link(false)
     link(true)
     await pass(50_000)
-    const lists = asks().filter((ask) => ask.path === '/api/news').length
-    assert.equal(lists, 1)
-    assert.equal(asks().length - lists, at === '/news/one' ? 1 : 0)
+    assert.deepEqual(asks().map((ask) => ask.path), ['/api/news'])
   })
 
   for (const [why, fails] of FAILURES)
@@ -191,23 +187,19 @@ for (const [what, at, wanted] of PAGES) {
     })
 }
 
-test('a news post nobody wrote is asked for once', async () => {
-  await open('/news/none')
-  link(false)
-  link(true)
-  await pass(120_000)
-  assert.equal(asks().length, 1)
-  assert.deepEqual(stage.shown, [])
-})
-
-test('a news post that turns out to be missing once the api is back is an answer', async () => {
-  await fail('/news/none')
-  failure = null
-  await pass(25_000)
-  assert.deepEqual(stage.shown, [])
-  const asked = asks().length
-  await pass(120_000)
-  assert.equal(asks().length, asked)
+test('a link to a news nobody wrote asks for the list once and shows it', async () => {
+  for (const at of ['/news#none', '/news/none']) {
+    await open(at)
+    link(false)
+    link(true)
+    await pass(120_000)
+    assert.deepEqual(asks().map((ask) => ask.path), ['/api/news'])
+    assert.deepEqual(stage.shown, ['row one 1'])
+    leave()
+    await pass(1_000)
+    queryClient.clear()
+    stage.asks.length = 0
+  }
 })
 
 test('the waits grow to 30 seconds and differ from tab to tab', async () => {
@@ -272,26 +264,6 @@ test('an ask nobody answers is given up and asked again', async () => {
   assert.equal(asks().length, asked)
   await pass(25_000)
   assert.deepEqual(stage.shown, ['row one 1'])
-})
-
-test('another post ends the asks for the first, whose late answer never shows', async () => {
-  await fail('/news/one')
-  failure = null
-  const held = hold()
-  await pass(6_000)
-  assert.equal(held.length, 1)
-  stage.line = null
-  failure = down
-  go('/news/two')
-  await pass(150)
-  await release(held)
-  await pass(4_000)
-  assert.deepEqual(stage.shown, ['try again'])
-  const ones = asks().filter((ask) => ask.path.endsWith('/one')).length
-  failure = null
-  await pass(25_000)
-  assert.deepEqual(stage.shown, ['row two 1'])
-  assert.equal(asks().filter((ask) => ask.path.endsWith('/one')).length, ones)
 })
 
 test('from home to the news page while it waits stays one row of asks', async () => {

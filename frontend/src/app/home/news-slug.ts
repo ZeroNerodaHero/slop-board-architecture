@@ -10,8 +10,25 @@ export function newsSlug(text: string): string {
   return out.replace(/-+$/, '')
 }
 
+export const NEWS = '/news'
+
+export const newsHash = (name: string): string => `#${encodeURIComponent(name)}`
+
 export function newsPath(post: { id: string; slug: string }): string {
-  return `/news/${encodeURIComponent(newsSlug(post.slug) || post.id)}`
+  return NEWS + newsHash(newsSlug(post.slug) || post.id)
+}
+
+function plain(name: string): string {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
+  }
+}
+
+export function newsNamed({ pathname, hash }: { pathname: string; hash: string }): string {
+  if (/^\/news\/?$/.test(pathname)) return plain(hash.slice(1))
+  return plain(/^\/news\/([^/]+)\/?$/.exec(pathname)?.[1] ?? '')
 }
 
 export function findNews<T extends { id: string; slug: string }>(posts: T[], wanted: string): T | undefined {
