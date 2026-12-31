@@ -1872,6 +1872,8 @@ async fn on_react(
 }
 
 pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: &str, emoji: &str, on: bool) -> Result<(), &'static str> {
+    let Ok(id) = history::stream_id(id) else { return Err(NO_SUCH_LINE) };
+    let id = id.as_str();
     let user = w.user_id;
     let channel = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')).unwrap_or("");
     let standing: Result<Option<(bool, Option<Uuid>)>, sqlx::Error> = sqlx::query_as(
@@ -6209,6 +6211,58 @@ mod tests {
             assert_eq!(pins, 0, "persist {persist}: and off the pins");
             desk.close().await;
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_lines_id_has_one_form_wherever_it_is_taken() {
+        use reqwest::Method;
+        let desk = Desk::with("oneid", true).await;
+        assert_eq!(desk.add("talk", "text").await, 201);
+        let (room, uid) = (desk.room("talk"), desk.uid("talk").await);
+        let id = desk.line_there("talk", "words", true).await;
+        let (ms, seq) = id.split_once('-').unwrap();
+        let forms = [id.clone(), format!("0{id}"), format!("{ms}-0{seq}")];
+        let one = [room.clone()];
+        let react = |form: &str, on: bool| rt_ask(&desk.rig, &room, &desk.cookie, serde_json::json!({ "type": "react", "id": form, "emoji": "🔥", "on": on }));
+        let reactions = async || sqlx::query_scalar::<_, String>("SELECT line_id FROM chat_reactions WHERE channel = $1").bind(desk.key("talk").await).fetch_all(&desk.rig.pool).await.unwrap();
+        let pins = async || sqlx::query_scalar::<_, String>("SELECT message_id FROM channel_pins WHERE server = $1").bind(&desk.server).fetch_all(&desk.rig.pool).await.unwrap();
+        let mut wrong = Vec::new();
+
+        for form in &forms {
+            assert_eq!(react(form, true).await["type"], "ack", "{form}");
+            assert_eq!(desk.ask(Method::POST, &format!("channels/talk/pins/{form}"), serde_json::json!({})).await / 100, 2, "{form}");
+        }
+        let kept = (reactions().await, pins().await);
+        if kept != (vec![id.clone()], vec![id.clone()]) {
+            wrong.push(format!("one reaction and one pin of {id}: {kept:?}"));
+        }
+        assert_eq!(react(&forms[2], false).await["type"], "ack");
+        if desk.reacted(&id).await != <[String; 0]>::default() {
+            wrong.push("a reaction taken off is off".into());
+        }
+        assert_eq!(desk.ask(Method::DELETE, &format!("channels/talk/pins/{}", forms[1]), serde_json::json!({})).await, 204);
+        if pins().await.contains(&id) {
+            wrong.push("a pin taken off is off".into());
+        }
+
+        let reply = rt_ask(&desk.rig, &room, &desk.cookie, serde_json::json!({ "type": "say", "text": "answer", "reply": forms[1] })).await;
+        assert_eq!(reply["type"], "ack", "{reply}");
+        let (status, _, around) = latest_of(&desk.rig, &format!("/chat/{room}/around/{}", forms[1]), Some(&desk.cookie)).await;
+        assert_eq!((status, &around["lines"][0]["id"], &around["lines"][1]["reply"]["id"]), (200, &serde_json::json!(id), &serde_json::json!(id)), "{around}");
+
+        assert_eq!(desk.ask(Method::POST, &format!("channels/talk/messages/{}/embed/hide", forms[1]), serde_json::json!({})).await, 204);
+        if desk.kept_in("chat_embeds l", "l.hidden AND l.line_id", &id).await != one {
+            wrong.push("a hidden link card is hidden".into());
+        }
+
+        assert_eq!(desk.delete(format!("channels/talk/messages/{}", forms[1])).await, 204);
+        let left = (desk.stream("talk").await, desk.rows(&id).await, was_deleted(&desk.rig.redis, uid, &id).await.unwrap());
+        if left != (vec!["answer".to_owned()], vec![], true) {
+            wrong.push(format!("a deleted line is gone from the stream and the table, and noted: {left:?}"));
+        }
+        desk.close().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

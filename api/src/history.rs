@@ -682,10 +682,8 @@ fn not_searched() -> ApiError {
 }
 
 pub(crate) fn stream_id(raw: &str) -> Result<String, ApiError> {
-    if at_seq(raw).is_none() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad id"));
-    }
-    Ok(raw.to_owned())
+    let (at, seq) = at_seq(raw).ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "bad id"))?;
+    Ok(format!("{}-{seq}", at.timestamp_millis()))
 }
 
 pub(crate) fn at_seq(id: &str) -> Option<(DateTime<Utc>, i64)> {
@@ -865,6 +863,14 @@ mod tests {
         assert!(at_seq("99999999999999999999999-0").is_none());
         assert!(at_seq("1-9223372036854775808").is_none());
         assert!(at_seq("1-9223372036854775807").is_some());
+    }
+
+    #[test]
+    fn a_line_id_is_given_back_as_redis_writes_it() {
+        for (raw, id) in [("1729000000000-0", "1729000000000-0"), ("1729000000000-10", "1729000000000-10"), ("001729000000000-010", "1729000000000-10"), ("00-000", "0-0"), ("1-9223372036854775807", "1-9223372036854775807")] {
+            assert_eq!(stream_id(raw).ok().as_deref(), Some(id), "{raw}");
+        }
+        assert!(stream_id("garbage").is_err());
     }
 
     #[test]
