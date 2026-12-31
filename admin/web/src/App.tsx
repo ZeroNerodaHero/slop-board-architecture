@@ -10,7 +10,7 @@ import { Boards } from './Boards';
 import { BoardThreads } from './BoardThreads';
 import { ChangePassword } from './ChangePassword';
 import { GroupPage } from './GroupPage';
-import { boardPath, go, isAuditPath, useRoute } from './nav';
+import { boardPath, go, isAuditPath, leaveThread, useRoute } from './nav';
 import { Overview } from './Overview';
 import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
@@ -27,6 +27,11 @@ function signedIn(me: Me): boolean {
 function accountOf(me: Me): string | null {
   if (!signedIn(me)) return null;
   return me.user ? `user:${me.user}` : `github:${me.github?.id}`;
+}
+
+function backToThreads(slug: string) {
+  leaveThread(slug);
+  if (window.location.pathname === boardPath(slug)) window.scrollTo(0, 0);
 }
 
 export function App() {
@@ -127,11 +132,11 @@ export function App() {
                 : 'overview';
   const back =
     route.kind === 'user'
-      ? { label: 'back to search', path: '/users' }
+      ? { label: 'back to search', onBack: () => go('/users') }
       : route.kind === 'group'
-        ? { label: 'back to search', path: '/groups' }
+        ? { label: 'back to search', onBack: () => go('/groups') }
         : route.kind === 'thread' && canEdit
-          ? { label: 'back to threads', path: boardPath(route.slug), narrow: true }
+          ? { label: 'back to threads', onBack: () => backToThreads(route.slug), narrow: true }
           : undefined;
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {

@@ -90,6 +90,11 @@ let root = nodeOf('div');
 let kept: Record<string, string> = {};
 let storage: 'working' | 'full' | 'blocked' = 'working';
 let asked: string[] = [];
+let looked: number[] = [];
+let scrolled = 0;
+let wide = true;
+let sized = new Set<() => void>();
+let threadPage: (page: number) => unknown = () => null;
 let run = 0;
 
 const store = {
@@ -112,11 +117,17 @@ Object.assign(globalThis, {
   HTMLIFrameElement: class {},
   ResizeObserver: Watcher,
   IntersectionObserver: Watcher,
-  scrollTo: nothing,
+  scrollTo: () => scrolled++,
   scrollY: 0,
   innerWidth: 1280,
   innerHeight: 800,
-  matchMedia: (query: string) => ({ matches: query.includes('min-width'), addEventListener: nothing, removeEventListener: nothing }),
+  matchMedia: (query: string) => ({
+    get matches() {
+      return wide && query.includes('min-width');
+    },
+    addEventListener: (_: string, fn: () => void) => sized.add(fn),
+    removeEventListener: (_: string, fn: () => void) => sized.delete(fn)
+  }),
   addEventListener: listen,
   removeEventListener: unlisten,
   dispatchEvent: (e: Event) => [...(heard[e.type] ?? [])].forEach((fn) => fn(e))
@@ -154,20 +165,26 @@ function answer(path: string, range: string | null): unknown {
     const series = { signups: line, groups: line, joins: line, follows: line, links: line, channels: line, emotes: line, bans: line };
     return { range, start: 0, step: 3600, n: N, series, cumulative: series, messages: { per: line, channels: 1, floor: false }, totals };
   }
+  if (/^\/api\/(users|groups)\/[^/]+$/.test(path)) return null;
   if (path === '/api/boards-admin/boards') return { boards: [board, { ...board, slug: 'music', position: 1 }] };
   return { rows: [], page: 0, more: false, actors: [] };
 }
 
 globalThis.fetch = (async (input: string) => {
   const url = new URL(input, 'http://localhost');
+  const listed = url.pathname === '/api/boards-admin/boards/random/threads' ? Number(url.searchParams.get('page')) : null;
+  if (listed) looked.push(listed);
   asked.push(url.pathname + (url.searchParams.has('range') ? `?range=${url.searchParams.get('range')}` : ''));
-  return new Response(JSON.stringify(answer(url.pathname, url.searchParams.get('range'))), { headers: { 'content-type': 'application/json' } });
+  return new Response(JSON.stringify((listed !== null && (await threadPage(listed))) || answer(url.pathname, url.searchParams.get('range'))), { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
 async function open(path: string) {
   html = nodeOf('html');
   root = nodeOf('div');
   asked = [];
+  looked = [];
+  scrolled = 0;
+  sized = new Set();
   for (const name of Object.keys(heard)) delete heard[name];
   const url = new URL(path, 'http://localhost');
   Object.assign(globalThis, {
@@ -198,6 +215,8 @@ afterEach(() => {
   kept = {};
   storage = 'working';
   user = 'ann';
+  wide = true;
+  threadPage = () => null;
 });
 
 for (const how of ['blocked', 'full'] as const) {
@@ -288,4 +307,131 @@ test('storage full: a value another tab saves later wins over the one that could
   kept['admin.theme'] = 'dark';
   await signIn();
   assert.equal(find('id', 'theme')!.attrs['aria-label'], 'paper theme');
+});
+
+const row = (slug: string) => ({ slug, subject: `about ${slug}`, replies: 0, images: 0, bumpedAt: 1, createdAt: 1, sticky: false, locked: false, sunk: false, archivedAt: null, archiveReason: null });
+const pageOf = (page: number, more: boolean, ...slugs: string[]) => ({ rows: [row(`page-${page}`), ...slugs.map(row)], page, more });
+
+async function resize(to: boolean) {
+  wide = to;
+  for (const fn of [...sized]) fn();
+  await settle();
+}
+
+function trail() {
+  let entries = [{ path: '/elsewhere', state: null as unknown }, { path: location.pathname, state: null as unknown }];
+  let at = 1;
+  const enter = () => (globalThis.location.pathname = entries[at].path);
+  Object.assign(globalThis, {
+    history: {
+      get state() {
+        return entries[at].state;
+      },
+      pushState: (state: unknown, _: string, path: string) => {
+        entries = [...entries.slice(0, ++at), { path, state }];
+        enter();
+      },
+      replaceState: (state: unknown, _: string, path: string) => {
+        entries[at] = { path, state };
+        enter();
+      },
+      back: () =>
+        setImmediate(() => {
+          at--;
+          enter();
+          dispatchEvent(new Event('popstate'));
+        })
+    }
+  });
+  return () => entries.slice(0, at + 1).map((e) => e.path);
+}
+
+test('phone: the back arrow closes a thread opened from the list and leaves no step behind', async () => {
+  wide = false;
+  threadPage = (page) => pageOf(page, false, 'a-1');
+  await open('/boards/random');
+  const paths = trail();
+  for (let i = 0; i < 2; i++) {
+    await press('id', 'thread-open-a-1');
+    assert.deepEqual(paths(), ['/elsewhere', '/boards/random', '/boards/random/a-1']);
+    assert.ok(!shown('board-page'));
+    assert.equal(find('id', 'back')!.attrs['aria-label'], 'back to threads');
+    await press('id', 'back');
+    assert.deepEqual(paths(), ['/elsewhere', '/boards/random']);
+    assert.ok(shown('board-page'));
+    assert.equal(scrolled, i + 1);
+  }
+});
+
+test('phone: the back arrow on a thread opened by its link shows the top of the board in its place', async () => {
+  wide = false;
+  await open('/boards/random/a-1');
+  const paths = trail();
+  await press('id', 'back');
+  assert.deepEqual(paths(), ['/elsewhere', '/boards/random']);
+  assert.ok(shown('board-page'));
+  assert.equal(scrolled, 1);
+});
+
+for (const [from, to] of [['/users/00000000-0000-4000-8000-000000000000', '/users'], ['/groups/cats', '/groups']]) {
+  test(`the back arrow on ${from.split('/')[1]} still adds a step to the search`, async () => {
+    await open(from);
+    const paths = trail();
+    await press('id', 'back');
+    assert.deepEqual(paths(), ['/elsewhere', from, to]);
+  });
+}
+
+test('phone: a thread missing from the first page asks for no further pages', async () => {
+  wide = false;
+  threadPage = (page) => pageOf(page, true);
+  await open('/boards/random/far-1');
+  assert.ok(!shown('board-page'));
+  assert.deepEqual(looked, []);
+});
+
+test('a phone widened to a computer looks for the missing thread, and narrowing stops it', async () => {
+  wide = false;
+  const held: (() => void)[] = [];
+  threadPage = (page) => (page ? new Promise((done) => held.push(() => done(pageOf(page, true)))) : pageOf(0, true));
+  await open('/boards/random/far-1');
+  assert.deepEqual(looked, []);
+  await resize(true);
+  assert.ok(shown('thread-panel'));
+  assert.deepEqual(looked, [1]);
+  held.shift()!();
+  await settle();
+  assert.deepEqual(looked, [1, 2]);
+  await resize(false);
+  held.shift()!();
+  await settle();
+  assert.deepEqual(looked, [1, 2]);
+});
+
+test('computer: the lookup ends at the page that has the thread', async () => {
+  threadPage = (page) => (page === 2 ? pageOf(page, true, 'far-1') : pageOf(page, true));
+  await open('/boards/random/far-1');
+  assert.deepEqual(looked, [1, 2]);
+  assert.ok(all().some((node) => node.textContent === 'about far-1' || node.nodeValue === 'about far-1'));
+});
+
+test('computer: closing the panel stops the lookup', async () => {
+  const held: (() => void)[] = [];
+  threadPage = (page) => (page ? new Promise((done) => held.push(() => done(pageOf(page, true)))) : pageOf(0, true));
+  await open('/boards/random/far-1');
+  assert.deepEqual(looked, [1]);
+  await visit('/boards/random');
+  held.shift()!();
+  await settle();
+  assert.deepEqual(looked, [1]);
+});
+
+test('computer: a loaded thread, or a list with no further page, asks for nothing more', async () => {
+  threadPage = (page) => pageOf(page, true, 'near-1');
+  await open('/boards/random/near-1');
+  assert.deepEqual(looked, []);
+  mock.timers.reset();
+  threadPage = (page) => pageOf(page, false);
+  await open('/boards/random/far-1');
+  assert.deepEqual(looked, []);
 });
