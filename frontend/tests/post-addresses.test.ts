@@ -34,7 +34,7 @@ const previewed = (text: string) => {
 }
 const words = (html: string) => html.replace(/<[^>]*>/g, '')
 const linked = (html: string) => Array.from(html.matchAll(/<a [^>]*>(.*?)<\/a>/g), (found) => words(found[1] ?? ''))
-const blue = (html: string) => Array.from(html.matchAll(/<span class="text-primaryBlue[^>]*>((?:[^<]|<span class="text-textTertiary">[^<]*<\/span>)*)<\/span>/g), (found) => words(found[1] ?? ''))
+const blue = (html: string) => Array.from(html.matchAll(/<span class="text-primaryBlue[^>]*>((?:[^<]|<\/?bdi[^>]*>)*)<\/span>/g), (found) => words(found[1] ?? ''))
 
 const TEXTS: Record<string, string[]> = {
   [LONG]: [LONG],
@@ -74,6 +74,26 @@ test('a chat line writes the real host behind an address that opens another one'
     assert.deepEqual(linked(said(`see ${text} ok`)), [`${text} (${want})`], text)
   for (const text of ['https://Example.com', 'www.example.com/a', 'https://example.com:443/a', 'http://example.com:8080', 'http://127.0.0.1:8080/', 'http://localhost/a']) assert.deepEqual(linked(said(`see ${text} ok`)), [text], text)
   assert.deepEqual(linked(said('https://example.com%2fevil.com')), [])
+})
+
+test('a label and the host behind it are kept apart from each other and from the line', () => {
+  const host = '<bdi dir="ltr" class="text-textTertiary"> (evil.com)</bdi>'
+  const label = (words: string, style: string) => `<bdi dir="ltr"${style && ` class="before:content-[var(--open)] after:content-[var(--close)]" style="${style}"`}>${words}</bdi>`
+  for (const [words, style] of [
+    ['a.com', ''],
+    ['a\u202eb', '--open:&#x27;&#x27;;--close:&#x27;\u202c&#x27;'],
+    ['a\u2067b', '--open:&#x27;&#x27;;--close:&#x27;\u2069&#x27;'],
+    ['\u2069\u202eb', '--open:&#x27;\u2066&#x27;;--close:&#x27;\u202c&#x27;']
+  ] as const)
+    for (const draw of [posted, previewed]) assert.ok(draw(`see [${words}](https://evil.com) ok`).includes(label(words, style) + host), JSON.stringify(words))
+  assert.doesNotMatch(posted('[words](https://evil.com) https://example.com'), /<bdi/)
+})
+
+test('a chat line keeps a link with direction marks apart and closes only what its own words leave open', () => {
+  const said = (text: string) => renderToStaticMarkup(createElement(LinkedText, { text }))
+  assert.match(said('see https://example.com/\u202eab ok'), /^see <a [^>]*><bdi dir="ltr"><bdi dir="ltr" [^>]*>https:\/\/example\.com\/\u202eab<\/bdi><\/bdi><\/a> ok$/)
+  assert.match(said('\u2067see https://example.com/\u2069ab ok'), /^<span [^>]*style="--close:&#x27;\u2069&#x27;">/)
+  assert.match(said('see https://example.com%2eevil.com ok'), /^see <a [^>]*>https:\/\/example\.com%2eevil\.com<bdi dir="ltr" class="text-textTertiary"> \(example\.com\.evil\.com\)<\/bdi><\/a> ok$/)
 })
 
 test('hundreds of addresses in one text draw fast', () => {

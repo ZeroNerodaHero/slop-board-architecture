@@ -5,6 +5,7 @@ import type { PreviewTile } from '@/app/board/new-thread'
 import { PostEmbeds } from '@/app/board/post-embeds'
 import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
 import { signPieces } from '@/shared-components/direction-marks'
+import { LinkWords } from '@/shared-components/LinkWords'
 import { cn } from '@/utils/cn'
 
 const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] text-textTertiary'
@@ -12,8 +13,7 @@ const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] 
 const INERT = {
   link: (_href: string, label: string, key: string, host: string | null) => (
     <span key={key} className="text-primaryBlue [unicode-bidi:isolate]">
-      {label}
-      {host && <span className="text-textTertiary">{` (${host})`}</span>}
+      <LinkWords text={label} host={host} />
     </span>
   )
 }

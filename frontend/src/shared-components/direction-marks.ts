@@ -38,6 +38,19 @@ function plainPieces(text: string): string | string[] {
   return text.match(PIECE) ?? text;
 }
 
+export const hasMarks = (text: string): boolean => text.search(MARKS) >= 0;
+
+export function openers(text: string): string {
+  let open = 0;
+  let lone = 0;
+  for (const [mark] of text.matchAll(MARKS)) {
+    if (/[\u2066-\u2068]/.test(mark)) open += 1;
+    else if (mark === '\u2069' && open) open -= 1;
+    else if (mark === '\u2069') lone += 1;
+  }
+  return '\u2066'.repeat(lone);
+}
+
 export function closers(text: string): string {
   const all = closersOf(text);
   const last = closersOf(text.slice(text.lastIndexOf('\n') + 1));

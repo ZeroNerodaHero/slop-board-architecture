@@ -391,7 +391,7 @@ What a post can use, and nothing else:
 - A link shows no host only when it stands alone and its label is plain words or exactly its
   address (ASCII, same scheme, host, port, path, query and fragment, its host typed as it is). Otherwise the real host
   follows the label inside the anchor in the dim colour: `label (evil.com)`, lowercased, in
-  punycode, without a leading `www.`. Text or an unseen character right beside a link can finish
+  punycode, without a leading `www.`, kept apart from the label (`LinkWords.tsx`). Text or an unseen character right beside a link can finish
   another site's name (`paypal.com/[login](...)`, `[paypal](...)<zero width>.com`), so:
   - Stands alone: going back from `[` past at most four of `* ( [ { " ' “ ‘ «` (or a `>` that
     starts the line) there is the line start, a space or a tab; going on from `)` past at most

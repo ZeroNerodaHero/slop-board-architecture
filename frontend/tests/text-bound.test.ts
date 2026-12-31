@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import './alias.ts';
 
 const { textBound, wordsBound, previewBound } = await import('../src/shared-components/text-bound.ts');
-const { closers, markedPieces } = await import('../src/shared-components/direction-marks.ts');
+const { closers, markedPieces, openers } = await import('../src/shared-components/direction-marks.ts');
 const { BLOCK_MOST } = await import('../src/shared-components/about/drawing-cost.ts');
 
 const src = (file: string) => readFileSync(join(import.meta.dirname, '../src', file), 'utf8');
@@ -152,6 +152,11 @@ test('direction marks left open in a text are closed behind it', () => {
     ['\u2067a\n\u202eb\u2069', '\u202c']
   ])
     assert.equal(closers(text!), close, JSON.stringify(text));
+});
+
+test('an isolate a text closes without having opened it is opened before it', () => {
+  for (const [text, count] of [['hello', 0], ['\u2069', 1], ['a\u2069b\u2069\u202ec', 2], ['\u2067a\u2069', 0], ['\u2067a\u2069\u2069\u2066', 1], ['\u202e\u202c', 0]] as const)
+    assert.equal(openers(text), '\u2066'.repeat(count), JSON.stringify(text));
 });
 
 test('a burmese stack no word has gets places to break, a real one does not', () => {
