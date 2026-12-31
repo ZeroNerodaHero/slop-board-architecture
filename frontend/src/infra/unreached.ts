@@ -1,4 +1,4 @@
-const UNREACHED = 'could not reach the server';
+export const UNREACHED = 'could not reach the server';
 const DROPPED = /^(failed to fetch(?! dynamically)|load failed|networkerror|network error|the network connection was lost|the internet connection appears to be offline)/i;
 const ONLY_A_STATUS = /^(?:http )?([1-5]\d\d)$/;
 

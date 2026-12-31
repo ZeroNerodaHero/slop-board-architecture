@@ -8,6 +8,7 @@ import { EMOTE_COLUMNS, EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emot
 import { EMOTE_PICTURE } from '@/infra/picture';
 import { Unknown } from '@/infra/press';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { UNREACHED } from '@/infra/unreached';
 import { NAMES_THE_PRESS } from '@/infra/unsaved';
 import { FADE_MS, HOLD_MS, uploadError, useUpload } from '@/infra/upload';
 import { TOOL } from '@/shared-components/about/tool';
@@ -51,11 +52,17 @@ const NAME_BAR =
 const QUIET_MS = 100;
 const EDGE = 1;
 const GAP = 1;
+const CROSS_REM = 1.75;
 
-function outOfView(one: Element): boolean {
+function outOfView(one: Element, inset = 0): boolean {
   const pane = (one.closest('[role="tabpanel"]') ?? document.documentElement).getBoundingClientRect();
   const { top, bottom } = one.getBoundingClientRect();
-  return bottom <= Math.max(pane.top, 0) || top >= Math.min(pane.bottom, window.innerHeight);
+  return bottom - inset <= Math.max(pane.top, 0) || top + inset >= Math.min(pane.bottom, window.innerHeight);
+}
+
+function crossOutOfView(plus: Element): boolean {
+  const cross = CROSS_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  return outOfView(plus, (plus.getBoundingClientRect().height - cross) / 2);
 }
 
 function useTightRoom(under: boolean) {
@@ -125,6 +132,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [follows, setFollows] = useState(0);
   const [hushed, setHushed] = useState(false);
   const placeless = useRef(false);
+  const [unsent, setUnsent] = useState('');
+  const reads = useRef({ asked: 0, shown: 0 });
+  const picks = useRef(0);
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
   const failed = up.state?.phase === 'fail' ? up.state : null;
@@ -145,18 +155,25 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const ofList = (words: string): Fault => ({ line: words, notice: `emotes: ${words}`, unseen: plusHidden(), list: true });
   const stands = (was: Fault | null): was is Fault => was !== null && !was.list && (was.unseen === true || placeless.current);
 
-  async function load() {
+  async function load(quietly = false): Promise<boolean> {
+    const turn = (reads.current.asked += 1);
     try {
       const answer = await inTime(() => api.groupEmotes(server));
+      if (turn < reads.current.shown) return false;
+      reads.current.shown = turn;
       setEmotes(answer.emotes);
       setMax(answer.max);
       setManage(answer.manage);
       setUnread('');
+      if (quietly) setFault((was) => (was?.list && !was.unseen && !placeless.current ? null : was));
+      return answer.emotes.length >= answer.max;
     } catch (err) {
+      if (quietly) return false;
       const words = messageOf(err);
       const next = ofList(words);
       setFault((was) => (stands(was) ? { ...was, line: words } : next));
       setUnread(words);
+      return false;
     }
   }
 
@@ -225,6 +242,8 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     const list = emotes ?? [];
     setFault(null);
     setUnread('');
+    setUnsent('');
+    picks.current += 1;
     const chosen: { picture?: Blob; name?: string } = {};
     const cut = await cropNamedPicture(file, EMOTE_PICTURE, {
       initial: nameFromFile(file),
@@ -240,7 +259,8 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     const toldLate = late('added', 'emote');
     const sent = await up.run(picture, (onProgress) =>
       api.uploadEmote(server, picture, name, onProgress).catch((err: unknown) => {
-        toldLate(uploadError(err));
+        const why = uploadError(err);
+        if (!toldLate(why)) notUploaded(name, why);
         throw err;
       })
     );
@@ -249,6 +269,21 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     setFault((was) => (stands(was) ? was : null));
     setUnread('');
     await Promise.all([load(), loadMyEmotes()]);
+  }
+
+  function notUploaded(name: string, why: string) {
+    const picked = picks.current;
+    const plus = gridRef.current?.querySelector('#emote-add');
+    const unseenCross = !plus || crossOutOfView(plus);
+    const say = () => {
+      up.clear();
+      setUnsent(`upload emote ${name}: ${why}`);
+    };
+    if (unseenCross) say();
+    if (why !== UNREACHED) return;
+    void load(true).then((full) => {
+      if (full && !unseenCross && picked === picks.current) say();
+    });
   }
 
   function closeNotice() {
@@ -414,6 +449,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
         />
       )}
       {noticed && <TextNotice id="emote-error-dialog" key={follows} text={fault?.notice ?? ''} short={fault?.list} onClose={closeNotice} />}
+      <TextNotice id="emote-upload-error-dialog" text={unsent} onClose={() => setUnsent('')} />
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
