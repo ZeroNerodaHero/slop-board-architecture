@@ -5624,7 +5624,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_save_that_names_the_channel_by_its_uid_follows_a_rename() {
-        let k = keeps("rcu").await;
+        let k = keeps("ucr").await;
         let helpers = k.roles["helpers"];
         let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
         let now = async || -> (String, i32, Vec<uuid::Uuid>) {
@@ -5870,7 +5870,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn a_channel_that_takes_the_name_first_keeps_its_own_roles() {
-        let k = keeps("rcn").await;
+        let k = keeps("nct").await;
         let kept = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect::<Vec<_>>();
         let mut hold = k.db.begin().await.unwrap();
         hold_keeps(&mut hold, &k.group).await.unwrap();
@@ -6420,7 +6420,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn renaming_a_role_onto_a_taken_name_is_a_conflict() {
-        let k = keeps("rln").await;
+        let k = keeps("rlt").await;
         let body = |name: &str| json!({ "name": name, "color": "#000000" });
         let staff = format!("/roles/{}", k.roles["staff"]);
         let taken = k.send("PUT", "owner", &staff, body("Helpers")).await;
