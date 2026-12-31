@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 
-import { awayOf, closeLeft, frontAtom, type LeftRefusal } from '@/infra/refusal-told';
+import { awayOf, closeTold, frontAtom, type LeftRefusal } from '@/infra/refusal-told';
 import { refusalWords } from '@/infra/unsaved';
 import { TextNotice } from '@/shared-components/NoticeDialog';
 
@@ -13,7 +13,7 @@ export function RefusalNotice({ refusal: { id, title, unsaved } }: { refusal: Le
       group={title ?? undefined}
       {...refusalWords(unsaved, title !== null)}
       onGone={stays}
-      onClose={() => closeLeft(id)}
+      onClose={() => closeTold(id)}
     />
   );
 }

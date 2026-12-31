@@ -416,7 +416,9 @@ const COOLDOWN = {
   'channel name': ['channel', (room) => room.channels[1].cooldown],
   'role name': ['role', (room) => room.roles[0].cooldown]
 };
+const SILENT_MS = 700;
 const heard = async (it, want) => {
+  if (!want) await wait(SILENT_MS);
   const end = Date.now() + 2500;
   let now = await it.said();
   while (want && !want.test(now) && Date.now() < end) {
@@ -437,7 +439,7 @@ const TOLD = '#group-action-error';
 const closes = async (it, how, path) => {
   await (how === 'ok' ? it.press(`${TOLD}-ok`) : it.keys('Escape'));
   await it.gone(TOLD.slice(1));
-  await wait(300);
+  await wait(SILENT_MS);
   same([await it.said(), await it.notices(), it.path()], ['', 0, path], `after ${how}`);
 };
 const settles = async (it, closes, answers, late) => {
@@ -560,6 +562,24 @@ CASES['about and tab title: both refused after settings is closed: both are told
   same(await it.notices(), 1, 'how many notices after ok');
   await closes(it, 'ok', it.path());
 };
+CASES['three fields refused together after settings is closed: one notice for the three'] = async (it) => {
+  it.at.ends = ['refused', 'refused', 'refused'];
+  for (const [id, letters] of [['group-badge', 'A'], ['group-about', 'two'], ['group-tab-title', 'two']]) {
+    await it.into('about', id);
+    await it.type(id, letters);
+    await it.keys('Enter');
+  }
+  await it.out(3);
+  await it.press('#group-manage-close');
+  await it.gone('group-manage');
+  const path = it.path();
+  it.at.held.splice(0).forEach((go) => go());
+  await heard(it, /^changes not saved not allowed$/);
+  await it.named('changes not saved', 'not allowed');
+  await wait(1000);
+  await it.named('changes not saved', 'not allowed');
+  await closes(it, 'ok', path);
+};
 const LEFT_FOR = ['home', 'another group', 'own profile'];
 const leftWith = async (it, what, ends, to) => {
   const [tab, id, , row] = FIELDS[what];
@@ -586,7 +606,7 @@ for (const what of ['about', 'channel name'])
     CASES[`${what}: stored after the group was left for ${to}: nothing is told`] = async (it) => {
       await leftWith(it, what, [null], to);
       await it.answer();
-      await wait(300);
+      await wait(SILENT_MS);
       same([await it.said(), await it.notices(), STORED[what](it.at.room)], ['', 0, `${FIELDS[what][2]}two`], 'what is told and stored');
     };
   }
@@ -721,14 +741,14 @@ for (const what of ['about', 'channel name']) {
     await heard(it, new RegExp(`^${what} not saved not allowed$`));
     await closes(it, 'ok', path);
     await it.leaves(true);
-    await wait(300);
+    await wait(SILENT_MS);
     same([await it.said(), await it.notices()], ['', 0], 'after the page was left');
   };
   CASES[`${what}: refused while somebody else is logged in: nothing is told`] = async (it) => {
     await leftWith(it, what, ['refused'], 'home');
     await it.becomes('pal1');
     await it.answer();
-    await wait(300);
+    await wait(SILENT_MS);
     same([await it.said(), await it.notices()], ['', 0], 'at home');
     await it.goes('another group');
     same([await it.said(), await it.notices()], ['', 0], 'on another group');
@@ -1232,7 +1252,8 @@ ENDLESS.push(
       await warns(it, 'group-action-error');
       await it.press('#group-action-error-ok');
     }
-    await within(() => tells(it), '', 'what is told at the end');
+    await wait(SILENT_MS);
+    same(await tells(it), '', 'what is told at the end');
   }],
   ...[['request', 'told by name', 'not kicked no answer'], ['answer', 'nothing is told', '']].map(([loses, how, words]) => [
     `kick: no answer and settings closed, ${loses === 'answer' ? 'done' : 'not done'}: ${how}`,

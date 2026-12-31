@@ -1,20 +1,32 @@
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+import { afterEach, mock, test } from 'node:test'
 
 import './alias.ts'
+import { startClock } from './clock.ts'
 
-const { awayOf, closeLeft, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
+const { awayOf, closeTold, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const closeFirst = (group: string) => {
   const one = store.get(waitingAtom).find((one) => one.group === group && 'unsaved' in one)
-  if (one && 'unsaved' in one) closeLeft(one.id)
+  if (one && 'unsaved' in one) closeTold(one.id)
 }
 const refused = (what: string) => ({ whats: [what], whys: ['not allowed'], alone: true })
 const told = () => store.get(waitingAtom).map((one) => ('unsaved' in one ? [one.group, one.title, one.unsaved.whats.join()] : [one.group, one.error]))
 
-afterEach(() => store.set(waitingAtom, []))
+startClock()
+const GATHER_MS = 300
+const passes = (ms = GATHER_MS) => mock.timers.tick(ms)
+const tellsAlone = (group: string, unsaved: Parameters<typeof tellAfterLeaving>[1]) => {
+  tellAfterLeaving(group, unsaved)
+  passes()
+}
+
+afterEach(() => {
+  store.set(waitingAtom, [])
+  passes()
+})
 
 test('a refusal is for the page of the group while that page is there', () => {
   const down = groupPageUp('moss')
@@ -65,9 +77,9 @@ test('the page of one group going late does not take down the page after it', ()
 
 test('a refusal told with the name stays that one when the page comes back', () => {
   nameGroup('moss', 'moss')
-  tellAfterLeaving('moss', refused('about'))
+  tellsAlone('moss', refused('about'))
   const down = groupPageUp('moss')
-  tellAfterLeaving('moss', refused('badge'))
+  tellsAlone('moss', refused('badge'))
   assert.deepEqual(told(), [['moss', 'moss', 'about'], ['moss', null, 'badge']])
   down()
 })
@@ -81,8 +93,9 @@ test('the next account is told nothing', () => {
 })
 
 const drawn = () => {
+  passes()
   const front = store.get(frontAtom)
-  return [pageErrorOf(front, 'garden'), pageRefusalOf(front, 'garden')?.unsaved.whats.join() ?? '', awayOf(front)?.group ?? '']
+  return [pageErrorOf(front, 'garden')?.error ?? '', pageRefusalOf(front, 'garden')?.unsaved.whats.join() ?? '', awayOf(front)?.group ?? '']
 }
 
 const onGarden = () => {
@@ -124,14 +137,55 @@ test('an error of a page that is not drawn holds nothing up, and does not take t
   down()
 })
 
-test('a second error of the page takes the place of the first', () => {
+const closePageError = () => closeTold(pageErrorOf(store.get(frontAtom), 'garden')!.id)
+test('a newer error of the page comes after the one that is up, which keeps its words', () => {
   const down = onGarden()
   tellPageError('garden', 'broke')
+  const up = store.get(frontAtom)
   tellAfterLeaving('moss', refused('about'))
   tellPageError('garden', 'broke again')
-  assert.deepEqual(drawn(), ['broke again', '', ''])
-  tellPageError('garden', '')
+  tellPageError('garden', 'and again')
+  assert.equal(store.get(frontAtom), up)
+  closePageError()
   assert.deepEqual(drawn(), ['', '', 'moss'])
+  closeFirst('moss')
+  assert.deepEqual(drawn(), ['broke again', '', ''])
+  closePageError()
+  assert.deepEqual(drawn(), ['and again', '', ''])
+  closePageError()
+  assert.deepEqual(drawn(), ['', '', ''])
+  down()
+})
+
+test('an error of the page is up at once, and the same words are not told twice in a row', () => {
+  const down = onGarden()
+  tellPageError('garden', 'broke')
+  assert.equal(pageErrorOf(store.get(frontAtom), 'garden')?.error, 'broke')
+  tellPageError('garden', 'broke')
+  closePageError()
+  assert.equal(store.get(frontAtom), null)
+  down()
+})
+
+test('an error of the page that was not up yet gives its place to a newer one', () => {
+  const down = onGarden()
+  tellsAlone('garden', refused('about'))
+  tellPageError('garden', 'broke')
+  tellPageError('garden', 'broke again')
+  closeFirst('garden')
+  assert.deepEqual(drawn(), ['broke again', '', ''])
+  closePageError()
+  assert.deepEqual(drawn(), ['', '', ''])
+  down()
+})
+
+test('a press or the page going clears every error of the page, and nothing else', () => {
+  const down = onGarden()
+  tellPageError('garden', 'broke')
+  tellPageError('garden', 'broke again')
+  tellAfterLeaving('garden', refused('about'))
+  tellPageError('garden', '')
+  assert.deepEqual(drawn(), ['', 'about', ''])
   down()
 })
 
@@ -180,6 +234,7 @@ test('two presses are both named, more of them are changes', () => {
 
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {
   const words = () => {
+    passes()
     const front = store.get(frontAtom)
     const one = pageRefusalOf(front, 'garden') ?? awayOf(front)
     return one && refusalWords(one.unsaved, one.title !== null).text
@@ -210,23 +265,27 @@ const kick = tried('kick moss')
 const mute = not('muted', '#general')
 const ban = not('banned', 'fo3', 'not allowed')
 const star = not('favorited', undefined)
-for (const [what, ends, page, away] of [
+for (const [what, ends, page, away, together] of [
   ['one nobody knows, one not done', [open, mute], ['leave group: no answer', 'not muted: no answer'], ['leave', '#general not muted']],
   ['one not done, one nobody knows', [mute, open], ['not muted: no answer', 'leave group: no answer'], ['#general not muted', 'leave']],
   ['each with its own reason', [open, ban], ['leave group: no answer', 'not banned: not allowed'], ['leave', 'fo3 not banned']],
   ['three, the third joins its kind', [open, mute, star], ['leave group: no answer', 'not muted and not favorited: no answer'], ['leave', '#general not muted and not favorited']],
-  ['three, the third is not put into the open one', [mute, open, ban], ['not muted: no answer', 'leave group: no answer', 'not banned: not allowed'], ['#general not muted', 'leave', 'fo3 not banned']],
+  ['three, the third is not put into the open one', [mute, open, ban], ['not muted: no answer', 'leave group: no answer', 'not banned: not allowed'], ['#general not muted', 'leave', 'fo3 not banned'], ['not muted and not banned: no answer, not allowed', 'leave group: no answer']],
   ['a field among them', [open, refused('about'), mute], ['leave group: no answer', 'not saved: not allowed', 'not muted: no answer'], ['leave', undefined, '#general not muted']],
   ['a kick nobody knows, a ban not done', [kick, ban], ['kick moss: no answer', 'not banned: not allowed'], ['kick moss', 'fo3 not banned']],
-  ['a leave and a kick nobody knows, a ban not done', [open, ban, kick], ['leave group: no answer', 'not banned: not allowed', 'kick moss: no answer'], ['leave', 'fo3 not banned', 'kick moss']],
-  ['four nobody knows and one not done', [kick, mute, tried('ban pal1'), tried('unban pal2'), open], ['kick moss: no answer', 'not muted: no answer', '3 changes: no answer'], ['kick moss', '#general not muted', '3 changes']],
+  ['a leave and a kick nobody knows, a ban not done', [open, ban, kick], ['leave group: no answer', 'not banned: not allowed', 'kick moss: no answer'], ['leave', 'fo3 not banned', 'kick moss'], ['leave group and kick moss: no answer', 'not banned: not allowed']],
+  ['four nobody knows and one not done', [kick, mute, tried('ban pal1'), tried('unban pal2'), open], ['kick moss: no answer', 'not muted: no answer', '3 changes: no answer'], ['kick moss', '#general not muted', '3 changes'], ['4 changes: no answer', 'not muted: no answer']],
   ['one nobody knows and three not done', [kick, mute, ban, star], ['kick moss: no answer', 'not saved: no answer, not allowed'], ['kick moss', undefined]]
-] as const)
+] as [string, ReturnType<typeof undone>[], string[], (string | undefined)[], string[]?][])
   test(`presses that ended in two ways are never one notice, ${what}`, () => {
-    for (const leaves of [false, true]) {
+    for (const [leaves, apart] of [[false, true], [true, true], [false, false]]) {
       nameGroup('garden', 'garden')
       const down = groupPageUp('garden')
-      for (const one of ends) tellAfterLeaving('garden', one)
+      for (const one of ends) {
+        tellAfterLeaving('garden', one)
+        if (apart) passes()
+      }
+      passes()
       if (leaves) down()
       const told = []
       for (let front = store.get(frontAtom); front && told.length < 5; front = store.get(frontAtom)) {
@@ -234,9 +293,9 @@ for (const [what, ends, page, away] of [
         assert.ok(one)
         const { text, lead } = refusalWords(one.unsaved, one.title !== null)
         told.push(leaves ? lead : text)
-        closeLeft(one.id)
+        closeTold(one.id)
       }
-      assert.deepEqual(told, leaves ? away : page)
+      assert.deepEqual(told, leaves ? away : apart ? page : together ?? page)
       if (!leaves) down()
     }
   })
@@ -268,17 +327,94 @@ for (const [kind, [first, second, third, says, later]] of Object.entries(KINDS))
           nameGroup('garden', 'garden')
           const down = groupPageUp('garden')
           if (!up) down()
-          tellAfterLeaving('garden', first)
+          tellsAlone('garden', first)
           const { id, unsaved } = front()!
           if (between) tellAfterLeaving('garden', between)
           moves(down)
           tellAfterLeaving('garden', second)
+          passes()
           tellAfterLeaving('garden', third)
+          passes()
           assert.deepEqual([front()!.id, front()!.unsaved, reads()], [id, unsaved, says])
           const told = [reads()]
-          closeLeft(id)
-          closeLeft(id)
-          for (; front() && told.length < 5; closeLeft(front()!.id)) told.push(reads())
+          closeTold(id)
+          closeTold(id)
+          for (; front() && told.length < 5; closeTold(front()!.id)) told.push(reads())
           assert.deepEqual(told, [says, ...(between ? [among] : []), later])
           groupPageUp('garden')()
         })
+
+for (const [kind, [first, second, third]] of Object.entries(KINDS))
+  for (const [where, [up, moves]] of Object.entries(MOVES)) {
+    const front = () => {
+      const now = store.get(frontAtom)
+      return pageRefusalOf(now, 'garden') ?? awayOf(now)
+    }
+    const names = () => {
+      const { undone: presses, whats } = front()!.unsaved
+      return presses?.length ?? whats.length
+    }
+    const opens = () => {
+      nameGroup('garden', 'garden')
+      const down = groupPageUp('garden')
+      if (!up) down()
+      return down
+    }
+    test(`ends less than 300 ms apart share the first notice, which comes 300 ms after the first of them, ${kind}, ${where}`, () => {
+      const down = opens()
+      tellAfterLeaving('garden', first)
+      passes(100)
+      tellAfterLeaving('garden', second)
+      moves(down)
+      passes(199)
+      assert.equal(front(), null)
+      tellAfterLeaving('garden', third)
+      passes(1)
+      assert.equal(names(), 3)
+      const { id, unsaved } = front()!
+      tellAfterLeaving('garden', first)
+      passes()
+      assert.deepEqual([front()!.id, front()!.unsaved], [id, unsaved])
+      closeTold(id)
+      assert.equal(names(), 1)
+      closeTold(front()!.id)
+      assert.equal(front(), null)
+      groupPageUp('garden')()
+    })
+    test(`the account changes within the 300 ms: nothing is told, ${kind}, ${where}`, () => {
+      store.set(meAtom, 'ann')
+      const down = opens()
+      const seen: unknown[] = []
+      const off = store.sub(frontAtom, () => seen.push(store.get(frontAtom)))
+      tellAfterLeaving('garden', first)
+      passes(100)
+      moves(down)
+      store.set(meAtom, 'pal1')
+      passes(1000)
+      assert.deepEqual([seen.filter(Boolean), told()], [[], []])
+      tellAfterLeaving('garden', second)
+      passes(299)
+      assert.equal(front(), null)
+      passes(1)
+      assert.equal(names(), 1)
+      off()
+      store.set(meAtom, undefined)
+      groupPageUp('garden')()
+    })
+  }
+
+test('one that waited behind another for longer than 300 ms is up at once after it, a younger one when its time is over', () => {
+  const down = onGarden()
+  tellsAlone('garden', mute)
+  tellAfterLeaving('garden', open)
+  passes(400)
+  closeFirst('garden')
+  assert.equal(pageRefusalOf(store.get(frontAtom), 'garden')?.unsaved, open)
+  tellAfterLeaving('garden', ban)
+  passes(100)
+  closeFirst('garden')
+  assert.equal(store.get(frontAtom), null)
+  passes(200)
+  assert.equal(pageRefusalOf(store.get(frontAtom), 'garden')?.unsaved, ban)
+  down()
+})

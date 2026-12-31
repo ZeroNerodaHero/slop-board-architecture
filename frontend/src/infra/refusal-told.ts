@@ -31,6 +31,7 @@ interface Edges {
 
 const NONE: Refusal = { error: null, unsaved: null };
 const ROUNDING = 1;
+const GATHER_MS = 300;
 const ASKS: Record<string, string> = { joined: 'join', left: 'leave' };
 
 export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved: 'line' }, quiet: false };
@@ -77,9 +78,11 @@ export interface LeftRefusal {
   group: string;
   title: string | null;
   unsaved: Unsaved;
+  held: boolean;
 }
 
 export interface PageError {
+  id: number;
   group: string;
   error: string;
 }
@@ -96,10 +99,11 @@ const pageUpAtom = atom<string | null>(null);
 
 export const frontAtom = atom((get) => {
   const page = get(pageUpAtom);
-  return get(waitingAtom).find((one) => !ofPage(one) || one.group === page) ?? null;
+  const first = get(waitingAtom).find((one) => !ofPage(one) || one.group === page);
+  return first && !(isRefusal(first) && first.held) ? first : null;
 });
 
-export const pageErrorOf = (front: Waiting | null, group: string): string => (front && !isRefusal(front) && front.group === group ? front.error : '');
+export const pageErrorOf = (front: Waiting | null, group: string): PageError | null => (front && !isRefusal(front) && front.group === group ? front : null);
 
 export const pageRefusalOf = (front: Waiting | null, group: string): LeftRefusal | null =>
   front && isRefusal(front) && front.title === null && front.group === group ? front : null;
@@ -107,7 +111,7 @@ export const pageRefusalOf = (front: Waiting | null, group: string): LeftRefusal
 export const awayOf = (front: Waiting | null): LeftRefusal | null => (front && isRefusal(front) && front.title !== null ? front : null);
 
 const titles = new Map<string, string>();
-let refusals = 0;
+let notices = 0;
 
 export const titleOf = (group: string): string => titles.get(group) ?? group;
 
@@ -128,12 +132,19 @@ export function groupPageUp(group: string): () => void {
   };
 }
 
+function gathered(id: number): void {
+  if (store.get(waitingAtom).some((one) => one.id === id)) change((now) => now.map((one) => (one.id === id ? { ...one, held: false } : one)));
+}
+
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
   change((now) => {
     const up = store.get(frontAtom);
     const was = now.filter(isRefusal).find((one) => one !== up && one.group === group && endingOf(one) === endingOf({ unsaved }));
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
-    return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { id: ++refusals, group, title, unsaved });
+    if (was) return replaced(now, was, { ...was, unsaved: withMore(was.unsaved, unsaved) });
+    const id = ++notices;
+    setTimeout(() => gathered(id), GATHER_MS);
+    return [...now, { id, group, title, unsaved, held: true }];
   });
 }
 
@@ -143,12 +154,16 @@ export function tellEnd(group: string, doing: string, what: string | undefined, 
   else tellAfterLeaving(group, undone(doing, what, err, surelyNotDone(err) ? undefined : ASKS[doing]));
 }
 
-export const closeLeft = (id: number): void => change((now) => now.filter((one) => !isRefusal(one) || one.id !== id));
+export const closeTold = (id: number): void => change((now) => now.filter((one) => one.id !== id));
 
 export function tellPageError(group: string, error: string): void {
   change((now) => {
-    const was = now.find((one) => !isRefusal(one) && one.group === group);
-    return error ? replaced(now, was, { group, error }) : now.filter((one) => one !== was);
+    const others = now.filter((one) => isRefusal(one) || one.group !== group);
+    if (!error) return others;
+    const mine = now.filter((one): one is PageError => !others.includes(one));
+    if (mine.at(-1)?.error === error) return now;
+    const up = pageErrorOf(store.get(frontAtom), group);
+    return replaced(now, up ? undefined : mine.at(-1), { id: ++notices, group, error });
   });
 }
 
