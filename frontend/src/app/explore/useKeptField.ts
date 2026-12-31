@@ -31,14 +31,14 @@ export const roomNow = (room: GroupRoom): GroupRoom => roomFollowed(room.name) ?
 
 type Ends = (sent: Promise<void>, turn: Turn<unknown>) => Promise<void>;
 
-export function useLastPress<T>(): [T | null, (value: T) => Ends, () => void] {
+export function useLastPress<T>(): [T | null, (value: T) => Ends] {
   const [last, setLast] = useState<{ value: T } | null>(null);
   const pressed = (value: T): Ends => {
     const press = { value };
     setLast(press);
     return (sent, { cut }) => sent.finally(() => !cut.aborted && setLast((now) => (now === press ? null : now)));
   };
-  return [last && last.value, pressed, () => setLast(null)];
+  return [last && last.value, pressed];
 }
 
 export async function readAgain(room: GroupRoom): Promise<GroupRoom> {
@@ -78,12 +78,14 @@ export function useKeptField<T>({
   const stored = read(room);
   const [typed, box, put] = useBox(untouched(stored));
   const last = useRef<{ value: T; saved: boolean } | null>(null);
-  const [lastPress, pressing, startsNew] = useLastPress<T>();
+  const [lastPress, pressing] = useLastPress<T>();
+  const [touched, touchedNow, touch] = useBox(false);
 
   function save(whenDone?: () => void) {
     const same = sameAccount();
-    const asked = box.current;
-    if (outdated(asked, stored, alike)) return put(untouched(stored));
+    if (!touchedNow.current) return whenDone?.();
+    if (outdated(box.current, stored, alike)) return put(untouched(stored));
+    const asked = { ...box.current, now: shownOf(box.current, stored) };
     const live = () => read(roomNow(room));
     const pressed = shownOf(asked, live());
     const value = typeof pressed === 'string' ? pressed.trim() : JSON.stringify(pressed).toLowerCase();
@@ -136,13 +138,16 @@ export function useKeptField<T>({
 
   return {
     value: shownOf(typed, stored),
-    changed: changedOf(typed, stored, alike) || (lastPress !== null && !alike(shownOf(typed, stored), lastPress)),
-    type: (value) => put((now) => typedOn(now, stored, value, alike)),
+    changed: changedOf(typed, stored, alike) || (touched && lastPress !== null && !alike(shownOf(typed, stored), lastPress)),
+    type: (value) => {
+      touch(true);
+      put((now) => typedOn(now, stored, value, alike));
+    },
     hold: () => put(held),
     leave: () => put((now) => left(now, alike)),
     reset: () => {
       put(untouched(stored));
-      startsNew();
+      touch(false);
     },
     save
   };
