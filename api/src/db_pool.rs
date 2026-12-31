@@ -9,6 +9,7 @@ use sqlx::{Connection, Executor, Postgres};
 pub(crate) const LONGEST_STATEMENT: Duration = Duration::from_secs(3);
 const LONGEST_BIG_CHANGE: Duration = Duration::from_secs(300);
 const LONGEST_BIG_WAIT: Duration = Duration::from_secs(8);
+const LONGEST_TURN_WAIT: Duration = Duration::from_secs(2);
 const LONGEST_STILL: Duration = Duration::from_secs(10);
 const LONGEST_IDLE: Duration = Duration::from_secs(60);
 const FOLLOW_UP_TRIES: u32 = 10;
@@ -66,6 +67,10 @@ pub(crate) async fn without_limit(db: &PgPool) -> Result<PoolConnection<Postgres
 pub(crate) async fn allow_big_change(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
     let (whole, wait) = (LONGEST_BIG_CHANGE.as_millis(), LONGEST_BIG_WAIT.as_millis());
     tx.execute(format!("SET LOCAL statement_timeout = {whole}; SET LOCAL lock_timeout = {wait}").as_str()).await.map(|_| ())
+}
+
+pub(crate) async fn wait_shortly(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    tx.execute(format!("SET LOCAL lock_timeout = {}", LONGEST_TURN_WAIT.as_millis()).as_str()).await.map(|_| ())
 }
 
 pub(crate) trait Cut {

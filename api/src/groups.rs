@@ -1619,10 +1619,10 @@ struct ChannelOrder {
 }
 
 async fn take_turn(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, server: &str, uid: Uuid, name: Option<&str>) -> Result<(), sqlx::Error> {
-    crate::db_pool::allow_big_change(tx).await?;
+    crate::db_pool::wait_shortly(tx).await?;
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))").bind(CHANNEL_SAVE_LOCK).bind(uid).execute(&mut **tx).await?;
     sqlx::query("SELECT 1 FROM channels WHERE server = $1 AND (uid = $2 OR name = $3) ORDER BY uid FOR NO KEY UPDATE").bind(server).bind(uid).bind(name).execute(&mut **tx).await?;
-    Ok(())
+    crate::db_pool::allow_big_change(tx).await
 }
 
 async fn reorder_channels(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<ChannelOrder>, JsonRejection>) -> ApiResult {
@@ -3497,6 +3497,24 @@ mod tests {
         }
         std::sync::Arc::into_inner(it).unwrap().end().await;
         assert!(done.is_empty(), "{done:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_save_that_has_its_turn_may_take_as_long_as_a_big_change() {
+        let it = Inbox::new("itl").await;
+        let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'memes'").bind(&it.group).fetch_one(&it.s.db).await.unwrap();
+        let limits = "SELECT current_setting('statement_timeout'), current_setting('lock_timeout')";
+        let mut big = it.s.db.begin().await.unwrap();
+        crate::db_pool::allow_big_change(&mut big).await.unwrap();
+        let want: (String, String) = sqlx::query_as(limits).fetch_one(&mut *big).await.unwrap();
+        big.rollback().await.unwrap();
+        let mut tx = it.s.db.begin().await.unwrap();
+        take_turn(&mut tx, &it.group, uid, Some("jokes")).await.unwrap();
+        let have: (String, String) = sqlx::query_as(limits).fetch_one(&mut *tx).await.unwrap();
+        tx.rollback().await.unwrap();
+        it.end().await;
+        assert_eq!(have, want);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

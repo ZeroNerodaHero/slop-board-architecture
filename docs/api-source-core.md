@@ -254,6 +254,9 @@ start. It is closed after use, so it never goes back to the pool without its lim
 `pub(crate) async fn allow_big_change`: `LONGEST_BIG_CHANGE` for the rest of this transaction, for a change that touches every row
 of a channel, a group or a person. A wait for a lock ends after `LONGEST_BIG_WAIT`.
 
+`pub(crate) async fn wait_shortly`: A wait for a lock ends after `LONGEST_TURN_WAIT` for the rest of this transaction, or until
+`allow_big_change` sets the longer one. For a wait many people can be in at once, each with a connection in its hand (`take_turn` in groups.rs).
+
 `async fn leave_clean`: One round trip, which sqlx neither logs nor counts. Nothing open: `begin_with` answers `BeginFailed`
 and the connection is used as it is. Something open: it is rolled back, never committed. No good answer: the
 connection is closed and the pool opens a new one.

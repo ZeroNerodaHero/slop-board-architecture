@@ -1340,8 +1340,11 @@ site admin wait for nobody. The channels power, and a member. → `{ cooldown }`
 lock on the channel's uid (`CHANNEL_SAVE_LOCK`): it is taken before any row, one per save, and nobody takes it while holding a row, so it
 is in no circle of waits. It is there because the rows are held in uid order: a rename to a name another channel has may wait for that
 one's row and hold nothing of its own yet, and a second save would pass it. Then the rows: the channel, and one that has the wanted name, in uid
-order, so two writers of several channels never wait for each other. `FOR NO KEY UPDATE`, so a line or a mention does not wait. A wait ends
-after 8 seconds (`allow_big_change`).
+order, so two writers of several channels never wait for each other. `FOR NO KEY UPDATE`, so a line or a mention does not wait. The wait for
+the turn ends after 2 seconds (`wait_shortly`), the one for the rows after 2 for each and 3 together (`LONGEST_STATEMENT`), so a save gives up
+after 5 seconds at most, with `database error`. Each waits with a database connection in its hand and an api has 8, so when something holds a
+channel up, all but one of its savers are gone again before anybody else gives up on a connection (5 seconds). The longer limits of
+`allow_big_change` start only when the turn and the rows are held, for the work of a rename.
 
 `async fn reorder_channels`: `PUT /api/groups/:group/channels` `{ order: [name, …] }`: the channels in this order, from
 the top. The channels power, and a member. Every name must be a channel of the server, once;

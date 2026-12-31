@@ -3499,8 +3499,11 @@ mod tests {
     }
 
     async fn keeps_in(tag: &str, at: sqlx::postgres::PgConnectOptions) -> Keeps {
+        keeps_on(tag, sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(at).await.unwrap()).await
+    }
+
+    async fn keeps_on(tag: &str, db: sqlx::PgPool) -> Keeps {
         use crate::auth::tests::row;
-        let db = sqlx::postgres::PgPoolOptions::new().max_connections(8).connect_with(at).await.unwrap();
         let mut s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
         let redis = s.redis.clone();
         let run = std::process::id();
@@ -3546,6 +3549,28 @@ mod tests {
         k
     }
 
+    async fn behind(db: &sqlx::PgPool, holder: i32) -> i64 {
+        sqlx::query_scalar(
+            "WITH RECURSIVE behind AS (
+                 SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
+             ) SELECT count(*) - 1 FROM behind",
+        )
+        .bind(holder)
+        .fetch_one(db)
+        .await
+        .unwrap()
+    }
+
+    async fn waiting(db: &sqlx::PgPool, holder: i32, n: i64) {
+        for _ in 0..200 {
+            if behind(db, holder).await >= n {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("{n} should wait");
+    }
+
     impl Keeps {
         fn ask(&self, method: &str, who: &str, path: &str) -> reqwest::RequestBuilder {
             let cookie = self.people.iter().find(|p| p.0 == who).map(|p| format!("login={}", p.2)).unwrap_or_default();
@@ -3581,25 +3606,11 @@ mod tests {
         }
 
         async fn behind(&self, holder: i32) -> i64 {
-            sqlx::query_scalar(
-                "WITH RECURSIVE behind AS (
-                     SELECT $1 AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid))
-                 ) SELECT count(*) - 1 FROM behind",
-            )
-            .bind(holder)
-            .fetch_one(&self.db)
-            .await
-            .unwrap()
+            behind(&self.db, holder).await
         }
 
         async fn waiting(&self, holder: i32, n: i64) {
-            for _ in 0..200 {
-                if self.behind(holder).await >= n {
-                    return;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-            panic!("{n} should wait");
+            waiting(&self.db, holder, n).await
         }
 
         async fn one_then_the_other(&self, mut hold: sqlx::Transaction<'_, sqlx::Postgres>, path: &str, first: Value, second: Value) -> [(StatusCode, Value); 2] {
@@ -5503,6 +5514,37 @@ mod tests {
             };
             let ((saved, _), (refused, behind)) = tokio::join!(k.send("PUT", "owner", &path, with_uid(save)), meanwhile);
             assert_eq!((saved, refused, behind), (StatusCode::OK, vec![403, 403, 401], 1));
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn eight_saves_of_a_channel_that_is_held_up_leave_the_database_to_others() {
+        let others = crate::auth::tests::test_db().await;
+        let at = crate::db_pool::with_limit(std::env::var("TEST_DATABASE_URL").unwrap().parse().unwrap());
+        let longest = std::time::Duration::from_secs(5);
+        let k = keeps_on("rch", crate::db_pool::options().max_connections(8).acquire_timeout(longest).connect_with(at).await.unwrap()).await;
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let profile = k.base.replace(&format!("/groups/{}", k.group), &format!("/users/{}-owner", k.group));
+        for what in ["about", "name"] {
+            let mut hold = others.begin().await.unwrap();
+            let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM channels WHERE uid = $1 FOR UPDATE").bind(uid).fetch_one(&mut *hold).await.unwrap();
+            let began = std::time::Instant::now();
+            let save = async |i: usize| {
+                let said = k.send("PUT", "owner", "/channels/staff", json!({ what: format!("new{i}"), "uid": uid })).await;
+                (said.0.as_u16(), said.1, began.elapsed())
+            };
+            let read = async || {
+                waiting(&others, holder, 8).await;
+                let asked = std::time::Instant::now();
+                (reqwest::get(&profile).await.unwrap().status().as_u16(), asked.elapsed())
+            };
+            let (saves, reads) = tokio::join!(futures_util::future::join_all((0..8).map(save)), futures_util::future::join_all((0..4).map(|_| read())));
+            assert!(reads.iter().all(|read| read.0 == 200), "{what}: profiles read meanwhile {reads:?}, saves {saves:?}");
+            assert!(saves.iter().all(|save| (save.0, &save.1) == (500, &json!({ "error": "database error" })) && save.2 < std::time::Duration::from_secs(7)), "{what}: {saves:?}");
+            hold.rollback().await.unwrap();
+            assert_eq!(k.send("PUT", "owner", "/channels/staff", json!({ what: "staff", "uid": uid })).await.0, StatusCode::OK);
         }
         k.done().await;
     }
