@@ -160,6 +160,8 @@ const FLOORED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [[cou
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
+const CITED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '> *Wm* elm', '> {2xl|W} moss', '> > Wm', '> elm\n> Wm', '- elm\n> Wm'].map((md, j) => block(`${font}cite${j}`, { kind: 'schedule', md, font, fill: ['card', 'none', 'accent', 'none'][i], w: 1, h: 30, col: 1 + i * 6 + j })));
+const CITED_FITS = ['card', 'none'].flatMap((fill, i) => laid({ [`cite${i}`]: { kind: 'schedule', md: '> Wm moss', fill, h: 12 }, [`big${i}`]: { kind: 'schedule', md: '> {2xl|W} moss', fill, h: 12 } }, [4, 6]).map((b) => ({ ...b, row: b.row + i * 28 })));
 const again = (words, n) => Array(n).fill(words).join('\n');
 const WEEK = [
   block('week', { kind: 'schedule', w: 6, h: 12, md: again('## monday\n\n- morning stream with friends\n- evening games\n\n1. warm up\n2. ranked\n\n> no stream when it rains\n', 7) }),
@@ -909,6 +911,66 @@ const floorKept = (marks) => {
   same(named(({ flush }, i) => i % 6 === 0 && flush), [], 'one digit without an indent');
   same(named(({ flush, share }, i) => i % 6 === 1 && !(flush && share === 1)), [], 'three digits not at full size');
 };
+const citedIn = (page, where) =>
+  page.evaluate((spots) => {
+    const inks = new Map();
+    const inkOf = (letter, css) => {
+      const font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const key = `${letter} ${font}`;
+      if (inks.has(key)) return inks.get(key);
+      const px = parseFloat(css.fontSize);
+      const [side, unit] = [300, 100];
+      const pen = Object.assign(document.createElement('canvas'), { width: side, height: 2 * unit }).getContext('2d', { willReadFrequently: true });
+      pen.font = font;
+      pen.scale(unit / px, unit / px);
+      pen.fillText(letter, px, 1.5 * px);
+      const { data } = pen.getImageData(0, 0, side, 2 * unit);
+      let right = 0;
+      for (let at = 3; at < data.length; at += 4) if (data[at] > 64) right = Math.max(right, (((at - 3) / 4) % side) + 1);
+      inks.set(key, ((right - unit) * px) / unit);
+      return inks.get(key);
+    };
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return [...document.querySelectorAll(spots)].map((cell) => {
+      const panel = cell.querySelector('[aria-live]');
+      const drawn = panel.parentElement;
+      const scale = drawn.getBoundingClientRect().width / drawn.offsetWidth;
+      const edge = parseFloat(getComputedStyle(drawn).borderLeftWidth) * scale;
+      const box = drawn.getBoundingClientRect();
+      const inner = panel.getBoundingClientRect();
+      const quotes = [...panel.querySelectorAll('blockquote')];
+      let over = -Infinity;
+      for (const quote of quotes) {
+        const walk = document.createTreeWalker(quote, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+          const css = getComputedStyle(text.parentElement);
+          [...text.data].forEach((letter, i) => {
+            if (!letter.trim()) return;
+            range.setStart(text, i);
+            range.setEnd(text, i + 1);
+            over = Math.max(over, (range.getBoundingClientRect().left + inkOf(letter, css) * scale - Math.min(inner.right, box.right - edge)) / scale);
+          });
+        }
+      }
+      return {
+        over,
+        out: (quotes[0].getBoundingClientRect().left - box.left - edge) / scale,
+        gaps: quotes.map((quote) => Math.round((parseFloat(getComputedStyle(quote).paddingLeft) * 160) / rem) / 10),
+        sizes: [quotes[0], ...quotes[0].querySelectorAll('[data-size]')].map((one) => Math.round((parseFloat(getComputedStyle(one).fontSize) * 160) / rem) / 10)
+      };
+    });
+  }, where);
+const citedFit = async (page, where, blocks, what) => {
+  const most = await rounding(page);
+  const found = await rested(() => citedIn(page, where), ({ over }) => over > most);
+  const named = (wrong, tell) => found.flatMap((one, i) => (wrong(one, blocks[i]) ? [`${blocks[i].id}: ${tell(one)}`] : []));
+  same(found.length, blocks.length, `${what}: quotes`);
+  same(named(({ over }) => over > most, ({ over }) => `${over.toFixed(1)} px cut`), [], `${what}: letters cut`);
+  same(named(({ out }, { md }) => out < -0.5 || (md.startsWith('>') && out > 2), ({ out }) => `${out.toFixed(1)} px`), [], `${what}: bars away from the edge`);
+  same(named(({ gaps }) => gaps.some((gap) => gap < 4 || gap > 12), ({ gaps }) => `${gaps}`), [], `${what}: gaps`);
+  same(await stepsIn(page, where), [], `${what}: larger letters under the words`);
+};
 const indentsOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) =>
@@ -1099,6 +1161,35 @@ const CASES = {
     async run({ page }) {
       const found = await cutOf(page, GRID);
       same(found.flatMap(({ cut }, i) => (cut.every((one) => i % 4 === 3 && KERNED.test(one)) ? [] : [`${LARGE[i].id}: ${cut}`])).slice(0, 4), [], 'letters cut');
+    }
+  },
+  'page: no letter of a quote in a narrow day is cut': {
+    views: ['small tablet', 'tablet', SMALLEST],
+    how: { blocks: CITED, cols: 32 },
+    run: ({ page }) => citedFit(page, PAGE, CITED, 'page')
+  },
+  'grid: no letter of a quote in a narrow day is cut': {
+    views: ['small tablet', 'tablet', SMALLEST],
+    how: { blocks: CITED, cols: 32, edit: true },
+    run: ({ page }) => citedFit(page, GRID, CITED, 'grid')
+  },
+  'window: no letter of a quote in a narrow day is cut': {
+    views: ['small tablet', 'tablet', SMALLEST],
+    how: { blocks: CITED, cols: 32, edit: true },
+    async run({ page }) {
+      for (const one of CITED.slice(0, 12)) {
+        await openWindow(page, one.id);
+        await citedFit(page, FACE, [one], `window of ${one.id}`);
+        await closeWindow(page);
+      }
+    }
+  },
+  'page: a quote in a day that fits keeps its indent and its size': {
+    views: ['small tablet', 'computer'],
+    how: { blocks: CITED_FITS, cols: 32 },
+    async run({ page }) {
+      const found = await citedIn(page, PAGE);
+      same(found.map(({ gaps, sizes }) => [...gaps, ...sizes]), CITED_FITS.map(({ md }) => (md.includes('2xl') ? [12, 14, 28] : [12, 14])), 'indents and sizes');
     }
   },
   'page: a large letter in the quote of a day that fits keeps its size': {
