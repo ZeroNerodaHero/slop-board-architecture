@@ -3559,24 +3559,30 @@ for (const settingsOpen of [true, false])
     assert.deepEqual([has('channel-name'), settingsOpen ? inWindow() : ''], [false, ''])
   })
 
-for (const [what, answer] of [
-  ['gets no answer', () => says(502, { error: 'no answer here' })],
-  ['breaks off', () => {
+const settingsRenames = async (...names: string[]) => {
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  for (const name of names) {
+    type('channel-name', name)
+    await submit('channel-name')
+  }
+}
+
+for (const [what, answer, next, tells] of [
+  ['gets no answer and the next one there is refused', () => says(502, { error: 'no answer here' }), ['third'], /name taken$/],
+  ['breaks off and the next one there is refused', () => {
     throw new TypeError('Load failed')
-  }]
+  }, ['third'], /name taken$/],
+  ['gets no answer and the old name is typed back there', () => says(502, { error: 'no answer here' }), ['one'], /^$/],
+  ['gets no answer, but not when that is told', () => says(502, { error: 'no answer here' }), ['third', 'newer'], /no answer here$/]
 ] as const)
-  test(`channel window: a rename left unwritten is told when one in settings ${what} and the next one there is refused`, async () => {
+  test(`channel window: a rename left unwritten is told when one in settings ${what}`, async () => {
     await nameLate()
     await shutOne(SHUT.edit)
     const [first] = waits.splice(0)
-    await press('group-manage-open')
-    await pass(300)
-    await press('manage-tab-channels')
-    await press('channel-open-one')
-    type('channel-name', 'newer')
-    await submit('channel-name')
-    type('channel-name', 'third')
-    await submit('channel-name')
+    await settingsRenames('newer', ...next)
     const [second] = waits.splice(0)
     slow = null
     lost = [PUT_ONE, () => {
@@ -3585,14 +3591,36 @@ for (const [what, answer] of [
     }]
     second!.go()
     await pass(12_000)
-    assert.match(inWindow(), /name taken/)
+    assert.match(inWindow(), tells)
     await shut()
     lost = leftBehind()
     first!.go()
     await pass(500)
     lost = null
-    assert.match(toldNow(), /changed somewhere else/)
+    assert.equal(/changed somewhere else/.test(toldNow()), !what.endsWith('told'))
   })
+
+test('channel window: a rename left unwritten is not told behind a doubt that was told while settings saved a newer one', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  await shutOne(SHUT.edit)
+  await settingsRenames('third')
+  await shut()
+  const [first, second, third] = waits.splice(0)
+  slow = null
+  lost = noAnswer(new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`))
+  second!.go()
+  await pass(1500)
+  lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+  third!.go()
+  await pass(1500)
+  assert.match(toldNow(), /no answer here.*save channel one/)
+  lost = leftBehind()
+  first!.go()
+  await pass(1500)
+  lost = null
+  assert.doesNotMatch(toldNow(), /changed somewhere else/)
+})
 
 test('channel window: a rename left unwritten is not told when a newer press of both got no answer and somebody else changed its about', async () => {
   await nameLate()

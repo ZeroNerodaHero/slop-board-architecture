@@ -10,6 +10,7 @@ interface Out {
   n: number;
   ends: Promise<End>;
   queued?: boolean;
+  cut?: AbortSignal;
 }
 
 interface Saves {
@@ -19,7 +20,7 @@ interface Saves {
   unknown: Set<number>;
 }
 
-type Numbers = { pressed: Pressed; parts?: Record<string, Pressed> };
+type Numbers = { pressed: Pressed; parts?: Record<string, Pressed>; cut?: AbortSignal };
 
 const NOT_OVERTAKEN = new Error('not overtaken');
 const saves = new Map<string, Saves>();
@@ -42,20 +43,20 @@ function noted(key: string, one: Out): void {
     if (end === 'stored') of.stored = Math.max(of.stored, one.n);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
-      if (end === 'not known' && ![...of.out].some(({ n, queued }) => queued && n > one.n)) of.unknown.add(one.n);
+      if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
     }
     for (const n of of.unknown) if (n <= of.stored) of.unknown.delete(n);
   });
 }
 
-export function ownSave(at: string[], fields: string[], { pressed, parts }: Numbers, left: Promise<string[]>): void {
+export function ownSave(at: string[], fields: string[], { pressed, parts, cut }: Numbers, left: Promise<string[]>): void {
   const keyOf = keysOf(at);
   for (const field of fields) {
     const ends = left.then(
       (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
       (err: unknown): End => (surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known')
     );
-    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends });
+    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends, cut });
   }
 }
 
@@ -82,6 +83,10 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean)
       () => true,
       () => false
     );
+}
+
+export function forgetDoubt(at: string[], field: string, n: number): void {
+  saves.get(keysOf(at)(field))?.unknown.delete(n);
 }
 
 export function foundStored(at: string[], field: string, n: number): void {

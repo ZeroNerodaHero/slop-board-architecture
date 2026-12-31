@@ -25,12 +25,14 @@ export interface Part {
   value: string;
   owed?: boolean;
   stored: () => boolean;
+  untold?: (n: number) => void;
 }
 
 interface Owed extends Part {
   press: number;
   by: number;
   why: string | null;
+  whyOf?: number;
   already: boolean;
 }
 
@@ -101,7 +103,11 @@ export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; 
   return { text: `${words(false).join(' and ')}: ${unsaved.whys.join(', ')}`, ...(named && { lead: words(true).join(' and ') }) };
 }
 
-function pressOf(book: Book, press: number, by: number): Press {
+function letGo(one: Owed | undefined): void {
+  if (one?.whyOf !== undefined) one.untold?.(one.whyOf);
+}
+
+function pressOf(book: Book, press: number, by: number, n: number): Press {
   let sending: Part[] = [];
   const mine = (one: Owed | undefined): one is Owed => one !== undefined && one.press <= press;
   const settled = (field: string): Part | undefined => {
@@ -114,11 +120,17 @@ function pressOf(book: Book, press: number, by: number): Press {
   return {
     owes: (all) => {
       const parts = all.filter(isOwed);
-      for (const [field, one] of book.owed) if (mine(one) && (one.by === by || one.press === press)) book.owed.delete(field);
+      for (const [field, one] of book.owed) {
+        if (!mine(one) || (one.by !== by && one.press !== press)) continue;
+        letGo(one);
+        book.owed.delete(field);
+      }
       sending = parts;
       for (const part of parts) {
         const now = book.owed.get(part.field);
-        if (!now || mine(now)) book.owed.set(part.field, { ...part, press, by, why: null, already: part.stored() });
+        if (now && !mine(now)) continue;
+        letGo(now);
+        book.owed.set(part.field, { ...part, press, by, why: null, already: part.stored() });
       }
     },
     done: (field) => {
@@ -132,7 +144,7 @@ function pressOf(book: Book, press: number, by: number): Press {
       for (const { field } of sending) {
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
-        if (one) one.why = messageOf(err);
+        if (one) Object.assign(one, { why: messageOf(err), whyOf: n });
       }
     },
     gone: () => {
@@ -190,7 +202,12 @@ export async function saveInTurn<P>(
   book.presses += 1;
   book.tell = tell;
   const press = book.presses;
-  for (const part of parts) if (isOwed(part) || book.owed.get(part.field)?.by === by) book.owed.set(part.field, { ...part, press, by, why: null, already: false });
+  for (const part of parts) {
+    const now = book.owed.get(part.field);
+    if (!isOwed(part) && now?.by !== by) continue;
+    letGo(now);
+    book.owed.set(part.field, { ...part, press, by, why: null, already: false });
+  }
   tell(null);
   let first = false;
   try {
@@ -198,7 +215,7 @@ export async function saveInTurn<P>(
       key,
       async (waited, turn) => {
         first ||= !waited;
-        await go(pressOf(book, press, by), waited, turn);
+        await go(pressOf(book, press, by, turn.pressed.n), waited, turn);
       },
       false,
       { by, holds, seen, pressed }

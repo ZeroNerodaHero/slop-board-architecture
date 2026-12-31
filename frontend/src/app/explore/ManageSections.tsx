@@ -75,7 +75,7 @@ import { inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { forgetDoubt, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken } from '@/infra/press';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
@@ -1568,7 +1568,14 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel): Part[
       owed: !isVoice(item) && cooldownOwed(open, item),
       stored: () => (live()?.cooldown ?? 0) === open.cooldown
     },
-    { field: 'name', what: 'channel name', value: clean, owed: clean !== item.name, stored: () => live()?.name === clean }
+    {
+      field: 'name',
+      what: 'channel name',
+      value: clean,
+      owed: clean !== item.name,
+      stored: () => live()?.name === clean,
+      untold: (n) => forgetDoubt([room.name, open.uid ?? open.from], 'name', n)
+    }
   ];
 }
 
