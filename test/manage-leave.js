@@ -1287,6 +1287,96 @@ CASES['channel window open, name and about in one press, the about left: its lin
   await it.page.locator('#channel-edit-status').waitFor();
   same([await it.page.locator('#channel-edit-status-title').textContent(), await it.page.locator('#channel-edit-status-message').count(), await it.page.locator('#group-action-error').count()], [CHANGED, 0, 0], 'the title, its message, and notices of the page');
 };
+const NAME_TOLD = 'channel name not saved / name taken / ok';
+const leftTold = (field) => `#music ${field} not saved / changed somewhere else / ok`;
+const windowThenSettings = async (it, field, words) => {
+  const puts = [];
+  await it.page.route('**/api/groups/garden/channels/*', (route) => (route.request().method() === 'PUT' ? puts.push(route) : route.continue()));
+  await windowPress(it, field, null, words);
+  await it.until(() => puts.length, 1, 'saves on their way');
+  await it.press('#channel-edit button:has-text("cancel")');
+  await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+  await it.press('#group-manage-open');
+  await it.page.locator('#manage-tab-channels').waitFor();
+  await it.into('channels', '#channel-open-music');
+  await it.write('channel-name', 'two');
+  await it.until(() => puts.length, 2, 'saves on their way');
+  const answers = (n, status, body) => puts[n].fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  const read = () => it.page.evaluate(() => [[...document.querySelectorAll('dialog[open]')].filter(({ id }) => id !== 'group-manage').map((one) => one.innerText.split(/\n+/).filter(Boolean).join(' / ')), document.querySelector('p#group-manage-error')?.innerText ?? '']);
+  return {
+    puts,
+    answers,
+    refused: (n) => answers(n, 409, { error: 'name taken' }),
+    left: () => answers(0, 409, { error: 'changed somewhere else', code: 'save_left' }),
+    ok: (told) => it.press(`dialog[open]:not(#group-manage):has-text("${told.split(' / ')[0]}"):has-text("${told.split(' / ')[1]}") button:text-is("ok")`),
+    shows: async (notices, line = '') => {
+      const want = JSON.stringify([notices, line]);
+      for (const end = Date.now() + 4000; JSON.stringify(await read()) !== want && Date.now() < end; ) await wait(20);
+      await wait(500);
+      same(await read(), [notices, line], 'the notices that are open, and the red line of settings');
+    }
+  };
+};
+const twoRenames = async (it) => {
+  const { puts, answers, refused, ...more } = await windowThenSettings(it, 'name', 'one');
+  await it.write('channel-name', 'three');
+  await answers(1, 502, { error: 'no answer' });
+  await it.until(() => puts.length, 3, 'saves on their way');
+  return { ...more, refused: () => refused(2) };
+};
+CASES['channel window, name: refused in settings and left unwritten from the window, the two are told one after the other once settings are closed'] = async (it) => {
+  const { refused, left, ok, shows } = await twoRenames(it);
+  await it.press('#group-manage-close');
+  await shows([]);
+  await refused();
+  await shows([NAME_TOLD]);
+  await left();
+  await shows([NAME_TOLD]);
+  await ok(NAME_TOLD);
+  await shows([leftTold('name')]);
+  await ok(leftTold('name'));
+  await shows([]);
+};
+CASES['channel window, name: left unwritten from the window while settings are open and tell a refusal, on a phone it waits for its ok'] = async (it) => {
+  const { refused, left, ok, shows } = await twoRenames(it);
+  const line = it.phone ? '' : 'channel name not saved: name taken';
+  const own = it.phone ? [NAME_TOLD] : [];
+  await refused();
+  await shows(own, line);
+  await left();
+  await shows(it.phone ? own : [leftTold('name')], line);
+  await ok(it.phone ? NAME_TOLD : leftTold('name'));
+  await shows(it.phone ? [leftTold('name')] : [], line);
+  if (it.phone) await ok(leftTold('name'));
+  await shows([], line);
+};
+CASES['channel window, about: told while settings are open, a refusal of settings waits for its ok on a phone'] = async (it) => {
+  const { refused, left, ok, shows } = await windowThenSettings(it, 'about', 'words');
+  const line = it.phone ? '' : 'name taken';
+  await left();
+  await shows([leftTold('about')]);
+  await refused(1);
+  await shows(it.phone ? [leftTold('about')] : [leftTold('about'), NAME_TOLD], line);
+  await ok(it.phone ? leftTold('about') : NAME_TOLD);
+  await shows([it.phone ? NAME_TOLD : leftTold('about')], line);
+  await ok(it.phone ? NAME_TOLD : leftTold('about'));
+  await shows([], line);
+};
+CASES['channel window, about: told over a refusal of settings on a wide screen that turns narrow, the refusal comes after its ok'] = async (it) => {
+  await it.page.setViewportSize({ width: 1280, height: 800 });
+  const { refused, left, ok, shows } = await windowThenSettings(it, 'about', 'words');
+  await it.page.evaluate(() => document.activeElement.blur());
+  await left();
+  await shows([leftTold('about')]);
+  await refused(1);
+  await shows([leftTold('about'), NAME_TOLD], 'name taken');
+  await it.page.setViewportSize({ width: 390, height: 844 });
+  await shows([leftTold('about')]);
+  await ok(leftTold('about'));
+  await shows([NAME_TOLD]);
+  await ok(NAME_TOLD);
+  await shows([]);
+};
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {

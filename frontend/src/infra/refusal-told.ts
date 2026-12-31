@@ -102,8 +102,10 @@ const ofPage = (one: Waiting): boolean => !isRefusal(one) || one.title === null;
 
 export const waitingAtom = atom<readonly Waiting[]>([]);
 const pageUpAtom = atom<string | null>(null);
+export const settingsNoticeAtom = atom(false);
 
 export const frontAtom = atom((get) => {
+  if (get(settingsNoticeAtom)) return null;
   const page = get(pageUpAtom);
   const first = get(waitingAtom).find((one) => !ofPage(one) || one.group === page);
   return first && !(isRefusal(first) && first.held) ? first : null;
