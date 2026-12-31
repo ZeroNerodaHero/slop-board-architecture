@@ -2981,7 +2981,7 @@ const FROM_CHAT = [
   ['timeout', /^POST .*\/timeout$/, 'not saved', 'timeout of pal1 not saved'],
   ['mute', /^POST .*\/voice-mute$/, 'not muted', 'pal1 not muted'],
   ['disconnect', /^POST .*\/voice-disconnect$/, 'not disconnected', 'pal1 not disconnected'],
-  ['delete', /^DELETE .*\/messages\/[\d-]+$/, 'not deleted', 'message not deleted']
+  ['delete', /^DELETE .*\/messages\/[\d-]+$/, 'delete message', 'delete message']
 ] as const
 const sentTo = (ask: RegExp) => said.filter((one) => ask.test(one)).length
 
@@ -3019,7 +3019,7 @@ for (const [kind, ask, words, lead] of FROM_CHAT) {
     await pressed()
     await fails()
     await pass(10_000)
-    assert.deepEqual(stage.shown, [`group-action-error: ${words}: broke`])
+    assert.deepEqual(stage.shown, [`group-action-error: ${kind === 'delete' ? 'not deleted' : words}: broke`])
     flushSync(() => notice.close!())
     await settle()
     assert.deepEqual(stage.shown, [])
@@ -3174,7 +3174,7 @@ for (const [what, more, words] of [
   ['stored', { about: 'words' }, null],
   ['stored, and another manager made the channel slow meanwhile', { about: 'words', cooldown: 30 }, null],
   ['not stored', {}, 'not saved: no answer'],
-  ['another manager wrote other words since', { about: 'theirs' }, 'no answer']
+  ['another manager wrote other words since', { about: 'theirs' }, 'save channel one: no answer']
 ] as const)
   test(`a channel saved from the room without an answer: ${what}`, async () => {
     await editLate()

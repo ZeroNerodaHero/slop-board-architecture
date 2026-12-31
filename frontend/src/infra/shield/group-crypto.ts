@@ -13,6 +13,7 @@ import { codeFree } from '@/infra/code-text';
 import { encodeEmotes, plainEmotes } from '@/infra/emotes';
 import { firstLink, namesUnplayedVideo } from '@/infra/link-embed';
 import { isWriterChanged } from '@/infra/page-account';
+import { Unknown } from '@/infra/press';
 import { type Bytes, b64u, random, sameBytes, utf8 } from '@/infra/shield/codec';
 import { get, noWipeSince, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenCheck } from '@/infra/shield/dm-logic';
@@ -612,6 +613,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
       });
       return sent ? null : stopped();
     } catch (err) {
+      if (err instanceof Unknown) throw err;
       if (!asked && !still()) return stopped();
       if (!(err instanceof ApiError) || err.status !== 409) return messageOf(err);
       const data = (err.data ?? {}) as { missing?: unknown; extra?: unknown };

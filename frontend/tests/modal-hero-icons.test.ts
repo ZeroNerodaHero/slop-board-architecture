@@ -14,7 +14,7 @@ const pick = (title: string, message?: string) => {
 };
 
 test('a notice picks its hero icon from its words', () => {
-  assert.equal(rules.length, 3);
+  assert.equal(rules.length, 4);
   assert.equal(pick('not allowed', 'the browser blocked the mic'), 'RiMicOffLine');
   assert.equal(pick('not found', 'no mic is plugged in'), 'RiMicOffLine');
   assert.equal(pick('not allowed', 'the browser blocked the camera'), 'RiCameraOffLine');
@@ -23,6 +23,14 @@ test('a notice picks its hero icon from its words', () => {
   assert.equal(pick('human check did not load', 'reload, or allow challenges.cloudflare.com'), 'RiErrorWarningLine');
   assert.equal(pick('6 presets at most'), undefined);
   assert.equal(pick('pick a name first'), undefined);
+});
+
+test('a press nobody can know the end of has the warning mark, whatever its name holds', () => {
+  const sources = ['group-presses', 'room-atoms', 'chat-atoms', 'groups-atoms', 'shield-group-atoms'].map((file) => src(`infra/atoms/${file}.ts`)).join('\n');
+  const tries = [...sources.matchAll(/\btries: (.+?)(?:\.trim\(\))?,(?=\n| send)/g)].flatMap(([, words = '']) => [...words.matchAll(/['`]([a-z][^'`]*)/g)].map(([, one = '']) => one));
+  assert.ok(tries.length > 40, String(tries.length));
+  for (const one of tries) assert.equal(pick(`${/^(time out|\S+)/.exec(one)?.[0]} mic`, 'no answer'), 'RiErrorWarningLine', one);
+  for (const title of ['join group', 'leave group', 'leave group and not muted', 'leave group and kick pal1', '3 changes', 'lift time out pal1', 'kick fo3 and not banned', 'not kicked and ban pal1', 'delete role mods:\u00a0day']) assert.equal(pick(title, 'no answer'), 'RiErrorWarningLine', title);
 });
 
 test('a notice with no known words keeps the small title icon instead of a wrong hero', () => {

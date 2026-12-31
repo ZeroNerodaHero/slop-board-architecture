@@ -7,7 +7,7 @@ import { store } from '@/infra/store';
 import { NAMES_THE_PRESS, undone, type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface PressError {
-  what: string;
+  what: string | null;
   why: string;
 }
 
@@ -37,7 +37,7 @@ export const NOTHING_TOLD: Told = { line: NONE, where: { error: 'line', unsaved:
 
 export const errorText = (error: PressError | null): string => {
   if (!error) return '';
-  return NAMES_THE_PRESS.test(error.why) ? error.why : `${error.what}: ${error.why}`;
+  return error.what === null || NAMES_THE_PRESS.test(error.why) ? error.why : `${error.what}: ${error.why}`;
 };
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;

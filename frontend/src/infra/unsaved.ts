@@ -1,6 +1,7 @@
 import { messageOf, refusedForSure } from '@/infra/api';
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { inTurn, type Turn } from '@/infra/in-turn';
+import { Unknown } from '@/infra/press';
 
 export interface Unsaved {
   whats: string[];
@@ -13,6 +14,7 @@ export interface Undone {
   doing: string;
   what?: string;
   asks?: string;
+  tries?: string;
 }
 
 export type Tell = (unsaved: Unsaved | null) => void;
@@ -72,6 +74,7 @@ export const unsavedText = ({ whys }: Unsaved): string => (whys.length > 0 ? `no
 export const NAMES_THE_PRESS = /^not (\w+): /;
 
 export function undone(doing: string, what: string | undefined, err: unknown, asks?: string): Unsaved {
+  if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }] };
   const why = messageOf(err);
   const [says = '', own = doing] = NAMES_THE_PRESS.exec(why) ?? [];
   return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }) }] };
@@ -81,10 +84,12 @@ export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; 
   const presses = unsaved.undone ?? [];
   const words = (own: boolean) =>
     together(
-      presses.map(({ doing, what, asks }) => (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
+      presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
   if (presses.length === 0) return { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
+  const many = `${words(true).length} changes`;
+  if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
   if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };
   return { text: `${words(false).join(' and ')}: ${unsaved.whys.join(', ')}`, ...(named && { lead: words(true).join(' and ') }) };
 }

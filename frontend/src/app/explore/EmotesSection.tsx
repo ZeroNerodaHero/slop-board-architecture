@@ -343,7 +343,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
               return;
             }
             setRenaming(null);
-            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name), 'saved', 'emote name');
+            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name');
           }}
           onDelete={() => setDeleting(viewed)}
           onClose={() => closeView(viewed.id)}
@@ -363,7 +363,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(() => presses.deleteEmote(server, emote.id), 'deleted', 'emote');
+            void act(() => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote');
           }}
           onNo={() => setDeleting(null)}
         />

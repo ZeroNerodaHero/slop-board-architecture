@@ -135,7 +135,7 @@ import {
   withUnsaved
 } from '@/infra/refusal-told';
 import { namesOf, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
-import { Overtaken } from '@/infra/press';
+import { Overtaken, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -2185,7 +2185,7 @@ function ManageDialog({
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const inSight = lineInSight(line.current);
-        setTold((now) => withError(now, { what: `not ${doing}`, why: messageOf(err) }, inSight));
+        setTold((now) => withError(now, { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) }, inSight));
       } else onUnsaved(undone(doing, what, err));
     }
   };

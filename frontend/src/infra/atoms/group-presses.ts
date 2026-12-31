@@ -141,6 +141,11 @@ const inOrder = (order: readonly string[], channels: readonly Channel[]): boolea
   return names.filter((name) => wanted.includes(name)).every((name, i) => name === wanted[i]);
 };
 
+const roleOf = (server: string, id: string): string => {
+  const name = roomHere(server)?.roles.find((role) => role.id === id)?.name;
+  return name ? `role ${name}` : 'role';
+};
+
 const timeoutOf = (server: string, name: string): number | null => roomHere(server)?.roster?.find(named(name))?.timeout ?? null;
 
 export const presses = {
@@ -151,6 +156,7 @@ export const presses = {
       at: [server, 'membership'],
       wants: 'cancel',
       doing: 'cancelled',
+      tries: 'cancel ask',
       send: () => groupApi.cancel(server),
       look: outside(server, (room) => !room.join?.pending)
     }),
@@ -169,17 +175,18 @@ export const presses = {
       }
     }),
   setPublic: (server: string, isPublic: boolean) =>
-    press<object>({ at: [server, 'public'], wants: isPublic, send: () => api.setGroupPublic(server, isPublic), look: whether(server, (room) => room.public === isPublic) }),
+    press<object>({ at: [server, 'public'], wants: isPublic, tries: 'save privacy', send: () => api.setGroupPublic(server, isPublic), look: whether(server, (room) => room.public === isPublic) }),
   setAdult: (server: string, adult: boolean) =>
-    press<object>({ at: [server, 'adult'], wants: adult, send: () => api.setGroupAdult(server, adult), look: whether(server, (room) => room.adult === adult) }),
+    press<object>({ at: [server, 'adult'], wants: adult, tries: 'save nsfw', send: () => api.setGroupAdult(server, adult), look: whether(server, (room) => room.adult === adult) }),
   liftAdultLock: (server: string) =>
-    press<object>({ at: [server, 'adult lock'], send: () => api.liftGroupAdultLock(server), look: whether(server, (room) => !room.adult_locked) }),
+    press<object>({ at: [server, 'adult lock'], tries: 'lift nsfw lock', send: () => api.liftGroupAdultLock(server), look: whether(server, (room) => !room.adult_locked) }),
   setMemberOrder: (server: string, order: Parameters<typeof api.setMemberOrder>[1]) =>
-    press<object>({ at: [server, 'member order'], wants: order, send: () => api.setMemberOrder(server, order), look: whether(server, (room) => room.member_order === order) }),
+    press<object>({ at: [server, 'member order'], wants: order, tries: 'save member order', send: () => api.setMemberOrder(server, order), look: whether(server, (room) => room.member_order === order) }),
   deleteGroup: (server: string) =>
     press<object | null>({
       at: [server, 'delete'],
       doing: 'deleted',
+      tries: 'delete group',
       send: () => api.deleteGroup(server),
       look: () =>
         looked(() => api.group(server, 1)).then(
@@ -195,6 +202,7 @@ export const presses = {
       at: [server, 'new channel', name],
       wants: [kind, about],
       doing: 'added',
+      tries: `add channel ${name}`,
       send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
@@ -212,6 +220,7 @@ export const presses = {
       press<Channel>({
         at: [server, 'edit channel', now.uid ?? now.name, ...fields],
         wants: edit,
+        tries: `save channel ${now.name}`,
         send,
         look: inRoom(server, saved, savedOrNot)
       })
@@ -219,12 +228,13 @@ export const presses = {
   },
   setChannelOrder: (server: string, order: string[]) =>
     setChannelOrder(server, order, (send) =>
-      press<object>({ at: [server, 'channel order'], wants: order, send, look: () => looked(() => api.group(server, 1)).then((room) => kept(inOrder(order, room.channels ?? []))) })
+      press<object>({ at: [server, 'channel order'], wants: order, tries: 'save channel order', send, look: () => looked(() => api.group(server, 1)).then((room) => kept(inOrder(order, room.channels ?? []))) })
     ),
   deleteChannel: (server: string, name: string, uid?: string) =>
     press<object | void>({
       at: [server, 'delete channel', uid ?? name],
       doing: 'deleted',
+      tries: `delete channel ${name}`,
       send: () => deleteChannel(server, name, uid),
       look: whether(server, (room) => !(room.channels ?? []).some((channel) => (uid ? channel.uid === uid : channel.name === name)))
     }),
@@ -232,6 +242,7 @@ export const presses = {
     press<GroupRole>({
       at: [server, 'new role', role.name],
       doing: 'added',
+      tries: `add role ${role.name}`,
       send: () => api.createRole(server, role),
       look: inRoom(server, (room) => room.roles.find((one) => one.name === role.name) ?? null)
     }),
@@ -239,16 +250,20 @@ export const presses = {
     press<object | null>({
       at: [server, 'delete role', id],
       doing: 'deleted',
+      tries: `delete ${roleOf(server, id)}`,
       send: () => api.deleteRole(server, id),
       look: whether(server, (room) => !room.roles.some((role) => role.id === id))
     }),
-  holdRole: (server: string, id: string, name: string, holds: boolean) =>
-    press<object | null>({
+  holdRole: (server: string, id: string, name: string, holds: boolean) => {
+    const is = (room: GroupRoom) => kept(!!room.holders && !!room.holders[id]?.includes(name) === holds);
+    return press<object | null>({
       at: [server, 'role', id, name],
       wants: holds,
+      tries: `${holds ? 'give' : 'take'} ${roleOf(server, id)}`,
       send: () => (holds ? api.giveRole(server, id, name) : api.takeRole(server, id, name)),
-      look: whether(server, (room) => !!room.holders && !!room.holders[id]?.includes(name) === holds)
-    }),
+      look: inRoom(server, is, (room) => (orUnknown(!!room.holders) ? is(room) : null))
+    });
+  },
   timeout: (server: string, name: string, seconds: number, { reason = '', was = timeoutOf(server, name), add }: { reason?: string; was?: number | null; add?: number } = {}) => {
     const asked = Date.now();
     const me = store.get(meAtom);
@@ -256,6 +271,7 @@ export const presses = {
       at: [server, 'timeout', name],
       wants: add === undefined ? [seconds, reason] : [was, add],
       doing: add === undefined ? 'saved' : 'extended',
+      tries: `${add === undefined ? 'time out' : 'extend time out'} ${name}`,
       send: () => api.timeoutMember(server, name, seconds, reason),
       look: inTimeouts(server, name, (now) => {
         if (!now || now.until === was) return false;
@@ -271,6 +287,7 @@ export const presses = {
       at: [server, 'timeout', name],
       wants: 'lift',
       doing: 'lifted',
+      tries: `lift time out ${name}`,
       send: () => api.liftTimeout(server, name),
       look: inTimeouts(server, name, (timeout) => !timeout)
     }),
@@ -278,6 +295,7 @@ export const presses = {
     press<object | null>({
       at: [server, 'kick', name],
       doing: 'kicked',
+      tries: `kick ${name}`,
       send: () => api.kickMember(server, name),
       look: () => shown(server, isMember(server, name).then((stays) => kept(!stays)))
     }),
@@ -286,17 +304,19 @@ export const presses = {
       at: [server, 'ban', name, ...(turn?.leaving ? ['once more'] : [])],
       wants: ['ban', reason],
       doing: 'banned',
+      tries: `ban ${name}`,
       send: () => api.banMember(server, name, reason, turn),
       look: inBans(server, name, (ban) => !!ban && orUnknown(unspaced(ban.reason) === unspaced(reason)))
     }),
   unban: (server: string, name: string) =>
-    press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
+    press<object | null>({ at: [server, 'ban', name], wants: 'unban', doing: 'unbanned', tries: `unban ${name}`, send: () => api.unbanMember(server, name), look: inBans(server, name, (ban) => !ban) }),
   voiceMute: (server: string, name: string, muted: boolean) => {
     const is = (room: GroupRoom) => kept(voiceSeatOf(room, name)?.muted === muted);
     return press<object>({
       at: [server, 'voice mute', name],
       wants: muted,
       doing: muted ? 'muted' : 'unmuted',
+      tries: `${muted ? 'mute' : 'unmute'} ${name}`,
       send: () => api.voiceMute(server, name, muted),
       look: inRoom(server, is, (room) => (orUnknown(voiceSeatOf(room, name) !== null) ? is(room) : null))
     });
@@ -305,15 +325,17 @@ export const presses = {
     press<object | null>({
       at: [server, 'voice disconnect', name],
       doing: 'disconnected',
+      tries: `disconnect ${name}`,
       send: () => api.voiceDisconnect(server, name),
       look: whether(server, (room) => voiceSeatOf(room, name) === null)
     }),
   deleteMessage: (server: string, channel: string, id: string) => serverChat(server).askDelete(channel, id),
   transfer: (server: string, name: string) =>
-    press<object | null>({ at: [server, 'transfer'], wants: name, doing: 'transferred', send: () => api.transferOwnership(server, name), look: whether(server, (room) => !room.owner) }),
+    press<object | null>({ at: [server, 'transfer'], wants: name, doing: 'transferred', tries: 'transfer group', send: () => api.transferOwnership(server, name), look: whether(server, (room) => !room.owner) }),
   revokeOwner: (server: string, name: string) =>
     press<object | null>({
       at: [server, 'owner', name],
+      tries: `remove owner ${name}`,
       send: () => api.revokeOwner(server, name),
       look: () =>
         shown(
@@ -327,17 +349,19 @@ export const presses = {
           )
         )
     }),
-  renameEmote: (server: string, id: string, name: string) =>
+  renameEmote: (server: string, id: string, name: string, was = '') =>
     press<object>({
       at: [server, 'emote', id],
       wants: name,
+      tries: `rename emote ${was}`.trim(),
       send: () => api.renameEmote(server, id, name),
       look: () => looked(() => api.groupEmotes(server)).then(({ emotes }) => kept(emotes.some((emote) => emote.id === id && emote.name === name)))
     }),
-  deleteEmote: (server: string, id: string) =>
+  deleteEmote: (server: string, id: string, name = '') =>
     press<object | null>({
       at: [server, 'emote', id],
       doing: 'deleted',
+      tries: `delete emote ${name}`.trim(),
       send: () => api.deleteEmote(server, id),
       look: () => looked(() => api.groupEmotes(server)).then(({ emotes }) => kept(!emotes.some((emote) => emote.id === id)))
     }),
@@ -345,6 +369,7 @@ export const presses = {
     press<object | null>({
       at: [server, 'word', word],
       doing: 'removed',
+      tries: 'remove filter word',
       send: () => api.removeBannedWord(server, word),
       look: () => looked(() => api.bannedWords(server, { q: word, limit: LONGEST_PAGE })).then(({ items, exact }) => kept(!exact && !items.some((item) => item.normalized === word)))
     }),
@@ -352,16 +377,18 @@ export const presses = {
     press<{ keepers: string[] }>({
       at: [server, 'keepers'],
       wants: names,
+      tries: 'save keepers',
       send: () => groupApi.keepers(server, names),
       look: inRoom(server, ({ shield }) => (shield && alike(shield.keepers, names) ? { keepers: shield.keepers } : null))
     }),
   makePrivate: (server: string, body: Parameters<typeof groupApi.flip>[1]) =>
-    press<object>({ at: [server, 'private'], wants: body.shield_id, send: () => groupApi.flip(server, body), look: whether(server, (room) => room.shield?.id === body.shield_id) }),
+    press<object>({ at: [server, 'private'], wants: body.shield_id, tries: 'make group private', send: () => groupApi.flip(server, body), look: whether(server, (room) => room.shield?.id === body.shield_id) }),
   approve: (server: string, name: string, wraps: WrapWire[]) =>
     press<object | null>({
       at: [server, 'request', name],
       wants: 'approve',
       doing: 'approved',
+      tries: `approve ${name}`,
       send: () => groupApi.approve(server, name, wraps),
       look: () => shown(server, isMember(server, name).then(kept))
     }),
@@ -370,6 +397,7 @@ export const presses = {
       at: [server, 'request', name],
       wants: 'deny',
       doing: 'denied',
+      tries: `deny ${name}`,
       send: () => groupApi.deny(server, name),
       look: () => looked(() => groupApi.requests(server)).then((asks) => kept(!asks.some(named(name))))
     }),
@@ -377,6 +405,7 @@ export const presses = {
     press<GroupInvite>({
       at: [server, 'new invite', body],
       doing: 'made',
+      tries: 'make invite',
       send: () => groupApi.invite(server, body),
       look: () =>
         looked(() => groupApi.invites(server)).then((invites) => {
@@ -391,6 +420,7 @@ export const presses = {
     press<object | null>({
       at: [server, 'invite', code],
       doing: 'revoked',
+      tries: 'revoke invite',
       send: () => groupApi.revokeInvite(server, code),
       look: () => looked(() => groupApi.invites(server)).then((invites) => {
           const one = invites.find((invite) => invite.code === code);

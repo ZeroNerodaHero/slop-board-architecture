@@ -811,6 +811,7 @@ export class ChatRoom {
     const sent = press<object | null>({
       at: [this.server, 'preview', channel, line.id],
       doing: 'hidden',
+      tries: 'hide link preview',
       send: () => api.hideGroupEmbed(this.server, channel, line.id),
       look: () => this.lineNow(now(), line.id, seal).then((held) => kept(!held || (held.sealed ? !!held.embedHidden : !held.embed)))
     }).finally(() => this.hiding.delete(hide));
@@ -843,6 +844,7 @@ export class ChatRoom {
     return press<object | null>({
       at: [this.server, 'message', channel, id],
       doing: 'deleted',
+      tries: 'delete message',
       send: () =>
         api.deleteGroupMessage(this.server, channel, id).catch((err: unknown) => {
           if (statusOf(err) === 404 && messageOf(err) === NO_SUCH_LINE) return null;

@@ -262,7 +262,7 @@ test('a message whose delete and answer were both lost comes back, and the secon
   await deletes[0]!('lost')
   assert.equal(held().includes(1890), true)
   assert.equal(isGone(1890), false)
-  assert.deepEqual([notice(), told()], [undefined, ['not deleted: could not reach the server']])
+  assert.deepEqual([notice(), told()], [undefined, ['delete message: could not reach the server']])
   loses(1890)
   await deletes[1]!('done')
   assert.equal(held().includes(1890), false)

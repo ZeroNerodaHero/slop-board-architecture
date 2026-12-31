@@ -384,7 +384,9 @@ for (const [how, loss, why] of drops)
         const quiet = isDone || truth === 'gone with its message'
         assert.deepEqual(asked, [`PUT s1/react ${JSON.stringify({ emoji: '👍', on, as: 'ann' })}`, 'look s1'])
         const told = store.get(waitingAtom).flatMap((one) => ('unsaved' in one ? [refusalWords(one.unsaved, true)] : []))
-        assert.deepEqual(told.map(({ text, lead }) => [text, lead]), quiet ? [] : [[`not ${on ? 'added' : 'removed'}: ${why}`, `reaction not ${on ? 'added' : 'removed'}`]])
+        const tries = `${on ? 'add' : 'remove'} reaction`
+        const words = lines ? [`not ${on ? 'added' : 'removed'}: ${why}`, `reaction not ${on ? 'added' : 'removed'}`] : [`${tries}: ${why}`, tries]
+        assert.deepEqual(told.map(({ text, lead }) => [text, lead]), quiet ? [] : [words])
         if (truth !== 'gone with its message') assert.deepEqual(store.get(chat.linesAtom)[0]?.reactions, isDone ? lines![0]!.reactions : was)
         store.set(chat.linesAtom, [])
         store.set(waitingAtom, [])
