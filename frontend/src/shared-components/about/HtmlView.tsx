@@ -6,7 +6,7 @@ import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
-import { apart, joins, useCutWords } from './cut-words.ts';
+import { apart, joinsIn, useCutWords } from './cut-words.ts';
 import { drawnSigns, tooDear, weightOf } from './drawing-cost.ts';
 import { useRoom } from './room';
 import { PARTS, signFace, wrapSigns } from './sign-font.ts';
@@ -128,7 +128,7 @@ export function HtmlView({ html, className, plain = false, site = false, from = 
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
   }, [html, plain, site, from, cheap, face]);
   const root = useRef<HTMLDivElement>(null);
-  const cut = useCutWords(root, nodes, !site && joins(html));
+  const cut = useCutWords(root, nodes, !site && joinsIn(html));
   return (
     <div ref={root} className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, signFace(face), className)}>
       {apart(nodes, cut)}

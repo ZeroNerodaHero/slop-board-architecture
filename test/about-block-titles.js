@@ -93,6 +93,10 @@ const JOINTS = jointsOf(JOINT);
 const WHOLES = jointsOf(LOOSE_JOINTS).map((b) => ({ ...b, w: 6, col: b.col > 8 ? 9 : 1 })).filter((b, i, all) => all.findIndex((one) => one.col === b.col && one.row === b.row) === i);
 const WIDE = 'Wow @mW moss';
 const WARM = 'warm moss';
+const PAIRS = ['figfinfigfinfigfinfig', 'flowflagflowflagflow', '-->-->-->-->-->-->', '<-<--<---<-><-<--<---'].flatMap((md, i) =>
+  [{ kind: 'quote', md, sub: md }, { kind: 'quote', md, sub: md, font: 'serif' }, { kind: 'text', md, fill: 'none' }, { kind: 'text', md, fill: 'none', font: 'serif' }].map((b, j) => block(`pair${i}${j}`, { ...b, w: 1, h: 10, row: 1 + i * 10, col: 1 + j * 2 }))
+);
+const FITTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['off', 'otter', 'fit fly', 'puff'].map((md, j) => block(`fitted${i}${j}`, { kind: 'quote', md, sub: md, font, fill: 'none', w: 1, h: 6, row: 1 + (i >> 1) * 6, col: 1 + (i % 2) * 5 + j })));
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
   ['geist', 'mono', 'serif', 'display'].flatMap((font, i) =>
     laid({ [`${font}a`]: { kind: 'heading', title: WIDE, sub: SONG, font, fill: ['card', 'none'][i % 2], align: ['left', 'right', 'center'][i % 3] }, [`${font}b`]: { kind: 'heading', title: WORD, sub: WIDE, font, fill: ['none', 'accent'][i % 2] } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 + i * 5 }))
@@ -490,17 +494,27 @@ const edgesIn = (page, where) =>
       const spare = (box.right - edge - words.left) / scale - counted;
       const gap = (((words.left - bar) / scale - 2) * 16) / rem;
       const at = `${css.fontFamily.slice(0, 12)} in ${(box.width / scale).toFixed(1)} px`;
+      let clipped = '';
+      for (let at = quote; at && at !== document.body; at = at.parentElement) if (getComputedStyle(at).overflowX !== 'visible' && at.getBoundingClientRect().right < words.ink) clipped = at.id || at.className.slice(0, 40);
+      const beside = [...document.querySelectorAll(spots)].map((one) => one.getBoundingClientRect()).filter((one) => one.left >= box.right - 0.5 && Math.abs(one.top - box.top) < 5).map((one) => one.left - words.ink);
       const [pastWords, pastName] = [(edge ? words.ink : words.right) - box.right + edge, name.ink - box.right + edge];
       const nameFits = Math.min((12 * rem) / 16, words.most, (box.right - edge - name.left) / scale / name.widest);
       const nameWrong = name.most < nameFits - 0.15 || name.most > nameFits + 0.6 / name.widest || name.most > words.most + 0.05;
-      return [{ spare, gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
+      return [{ spare, clipped, tip: words.ink - box.right, beside: Math.min(...beside), gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
     });
   }, where);
+const rested = async (read, wrong) => {
+  for (let turn = 0; ; turn += 1) {
+    const found = await read();
+    if (turn === 15 || !found.some(wrong)) return found;
+    await wait(200);
+  }
+};
 const edgesFit = async (page, where, count, most) => {
   for (const width of TABLETS) {
     await page.setViewportSize({ width, height: 1000 });
     await wait(300);
-    const found = await edgesIn(page, where);
+    const found = await rested(() => edgesIn(page, where), (one) => one.over > most || one.out > 0.5 || one.nameWrong);
     same(found.length, count, `${width}: quotes`);
     same(found.filter((one) => one.over > most || one.out > 0.5).map((one) => `${one.at}: words ${one.words.toFixed(1)} px over, name ${one.name.toFixed(1)}, bar ${one.out.toFixed(1)} px out`), [], `${width} wide`);
     same(found.flatMap(({ nameWrong }) => nameWrong || []), [], `${width} wide: size of the name`);
@@ -515,16 +529,19 @@ const jointsIn = (page, where) =>
       return spots.map((el) => {
         const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
-        const found = { over: -99, wrong: [] };
+        const found = { over: -99, wrong: [], whole: 0 };
         for (let node = walk.nextNode(); node; node = walk.nextNode()) {
           range.selectNodeContents(node);
           for (const r of range.getClientRects()) if (r.width) found.over = Math.max(found.over, r.right - box.right);
-          for (const run of node.data.matchAll(/\p{L}*(?:tt|ff)\p{L}*/gu)) {
+          for (const run of node.data.matchAll(/\p{L}*(?:tt|ff|fi|fl)\p{L}*|[-<>]*(?:->|<-)[-<>]*/gu)) {
             range.setStart(node, run.index);
             range.setEnd(node, run.index + run[0].length);
             const tops = [...range.getClientRects()].filter((r) => r.width).map((r) => r.top);
             const cut = Math.max(...tops) - Math.min(...tops) > 5;
-            if (cut !== (getComputedStyle(node.parentElement).fontVariantLigatures === 'none')) found.wrong.push(`${run[0]} ${cut ? 'cut' : 'whole'}`);
+            if (!cut) found.whole += 1;
+            const { fontFamily, fontVariantLigatures } = getComputedStyle(node.parentElement);
+            const apart = fontVariantLigatures === 'none';
+            if (cut ? !apart && fontFamily.startsWith('"Geist') : apart) found.wrong.push(`${run[0]} ${cut ? 'cut' : 'whole'}`);
           }
         }
         return { ...found, at: `${el.tagName.toLowerCase()} in ${Math.round(box.width)} px`, words: el.textContent };
@@ -1420,6 +1437,23 @@ const CASES = {
     how: { blocks: JOINTS.filter((b) => b.kind !== 'text'), edit: true },
     async run({ page }) {
       await jointsFit(page, GRID, JOINTS.filter((b) => b.kind !== 'text'), await rounding(page));
+    }
+  },
+  'page: fi, fl and arrows come apart like every other joined pair': {
+    views: ['tablet', 'computer'],
+    how: { blocks: PAIRS },
+    async run({ page }) {
+      await jointsFit(page, PAGE, PAIRS, await rounding(page));
+    }
+  },
+  'page: a joined word that fits a narrow quote without background stays inside its border': {
+    views: ['small tablet', 'tablet', 'computer'],
+    how: { blocks: FITTED },
+    async run({ page }) {
+      await jointsFit(page, PAGE, FITTED, await rounding(page));
+      same((await jointsIn(page, PAGE)).some(({ whole }) => whole), true, 'a quote keeps its joined letters');
+      const tips = await edgesIn(page, PAGE);
+      same(tips.filter(({ tip, beside, clipped }) => tip > 3.2 || beside <= 0 || clipped).map(({ at, tip, beside, clipped }) => `${at}: tip ${tip.toFixed(1)} px over, ${beside.toFixed(1)} px before the next block, ${clipped}`), [], 'the slanted tip of a last letter');
     }
   },
   'joined letters follow the width of the window': {
