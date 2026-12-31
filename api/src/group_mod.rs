@@ -4130,6 +4130,9 @@ mod tests {
         let (status, now) = filter(3, json!({ "window_minutes": 5, "warns_before_ban": 9 })).await;
         assert_eq!((status, &now["window_minutes"], &now["warns_before_ban"]), (StatusCode::OK, &json!(7), &json!(9)), "each part has its own order");
         assert_eq!(k.send("PATCH", "helper", "/automod", json!({ "window_minutes": 11 })).await.1["window_minutes"], json!(11));
+        let leaves = json!({ "window_minutes": 7, "warns_before_ban": 8, "turn": { "page": "p", "n": 5, "parts": { "window_minutes": { "n": 4 }, "warns_before_ban": { "n": 5 } } } });
+        let (status, now) = k.send("PATCH", "owner", "/automod", leaves).await;
+        assert_eq!((status, &now["window_minutes"], &now["warns_before_ban"]), (StatusCode::OK, &json!(11), &json!(8)), "a press sent once more has its own number, so what the helper changed after it stays");
         assert_eq!(k.seen("owner", None).await, before, "nothing about words or the filter shows in what a member may read");
         k.done().await;
     }

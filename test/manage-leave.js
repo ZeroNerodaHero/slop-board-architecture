@@ -38,6 +38,7 @@ function inOrder(at) {
       if (!same) Object.assign(book, { at: (seq += 1), by: turn?.page, value: JSON.stringify(value) });
     }
     at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
+    if (path.endsWith('/automod')) return [200, at.store(method, path, body)];
     if (left) return [409, { error: 'changed somewhere else', code: 'save_left' }];
     const answer = [200, Object.keys(body).length ? at.store(method, path, { uid, ...body }) : {}];
     seen();
@@ -126,7 +127,7 @@ function handsOf(page, phone) {
   };
 }
 
-async function open(browser, phone) {
+async function open(browser, phone, from) {
   const at = await standIn();
   const context = await browser.newContext({ ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 700 } }), serviceWorkers: 'block', reducedMotion: 'reduce', proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' } });
   await context.addInitScript(() => {
@@ -153,6 +154,8 @@ async function open(browser, phone) {
     asked.push(question.message());
     void question.accept();
   });
+  if (from) await page.goto(`${at.url.replace('127.0.0.1', 'localhost')}/${from}`);
+  const entries = await page.evaluate(() => history.length);
   await page.goto(`${at.url}/groups/garden?manage`);
   await page.locator('#manage-tab-bans').waitFor();
   const until = async (read, want, what) => {
@@ -163,6 +166,7 @@ async function open(browser, phone) {
   return {
     at,
     page,
+    from: entries,
     phone,
     asked,
     told,
@@ -555,6 +559,140 @@ CASES['about: what waits when another tab logs out is not sent as the next one']
   await wait(500);
   same([it.at.came, it.at.room.about, it.told], [[], 'one', []], 'saves that came as the next one, what is stored, and what is told');
 };
+const FILTER = {
+  'on or off': ['enabled', '#automod-enabled', [false, true]],
+  mode: ['mode', (value) => `#automod-mode-${value}`, ['censor', 'block']],
+  'warns before timeout': ['warns_before_timeout', '#automod-warns-more', [4, 5]],
+  window: ['window_minutes', '#automod-window-more', [11, 12]],
+  'timeout length': ['timeout_seconds', (value) => `#automod-length-${value}`, [60, 3600]],
+  'warns before ban': ['warns_before_ban', '#automod-ban-more', [1, 2]]
+};
+const FILTER_LEAVES = {
+  ...LEAVES,
+  'the browser goes back': async (it) => {
+    await it.page.evaluate((from) => void setTimeout(() => history.go(from - history.length)), it.from);
+    await it.until(() => new URL(it.page.url()).pathname, '/elsewhere', 'the page after going back');
+  }
+};
+const presses = async (it, what, value) => {
+  const [, at] = FILTER[what];
+  await it.press(typeof at === 'string' ? at : at(value));
+};
+const filterOpens = async (it, slow) => {
+  Object.assign(it.at.filter, { mode: 'block' });
+  await it.into('automod');
+  await it.page.locator('#automod-enabled').waitFor();
+  it.at.slow = slow;
+};
+const filterPress = async (it, what, slow) => {
+  await filterOpens(it, slow);
+  await presses(it, what, FILTER[what][2][0]);
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+};
+const FILTER_SAVE = '/api/groups/garden/automod';
+const others = Object.keys(FILTER);
+others.forEach((what, i) => {
+  const [part, , [one, two]] = FILTER[what];
+  const next = what === 'mode' || what === 'on or off' ? 'on or off' : 'mode';
+  const [nextPart, , values] = FILTER[next];
+  const last = values[next === what ? 1 : 0];
+  Object.entries(FILTER_LEAVES).forEach(([how, go], j) => {
+    CASES[`filter, ${what}: the only press is stored when ${how}, the first one ${SLOW[(i + j) % 2]}`] = async (it) => {
+      await filterPress(it, what, SLOW[(i + j) % 2]);
+      await leave(it, go);
+      await it.until(() => it.at.filter[part], one, 'what is stored');
+      same(it.asked, [], 'questions');
+      cameOnce(it, how, 1);
+    };
+    CASES[`filter, ${what}: it and a press that waits behind it are stored when ${how}, the first one ${SLOW[(i + j + 1) % 2]}`] = async (it) => {
+      await filterPress(it, what, SLOW[(i + j + 1) % 2]);
+      await presses(it, next, last);
+      await leave(it, go);
+      await it.until(() => [it.at.filter[part], it.at.filter[nextPart]], next === what ? [two, two] : [one, last], 'what is stored');
+      cameOnce(it, how, 1);
+    };
+  });
+  CASES[`filter, ${what}: another manager's later change of it stays when the page is loaded again and the press is sent once more`] = async (it) => {
+    await filterPress(it, what, 'stored');
+    await it.until(() => it.at.filter[part], one, 'what is stored first');
+    it.at.saves('PATCH', FILTER_SAVE, { [part]: two });
+    await leave(it, LEAVES['the page is loaded again']);
+    await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+    same(it.at.filter[part], two, 'what is stored');
+  };
+});
+Object.entries(FILTER_LEAVES).forEach(([how, go], i) => {
+  CASES[`filter: a switch pressed behind a mode stays when ${how} and the api ends the first one after it`] = async (it) => {
+    await filterPress(it, 'mode', 'begun');
+    await presses(it, 'on or off');
+    await leave(it, go);
+    await it.until(() => [it.at.filter.mode, it.at.filter.enabled], ['censor', false], 'what is stored');
+    cameOnce(it, how, 1);
+  };
+  CASES[`filter: refused with ${REFUSALS[i % 3]}, it is not sent again when ${how}`] = async (it) => {
+    await filterOpens(it, null);
+    it.at.refuses = REFUSALS[i % 3];
+    await presses(it, 'on or off');
+    await it.page.locator('#automod-error-dialog').waitFor();
+    it.at.refuses = null;
+    await leave(it, go);
+    same([it.at.came, it.at.filter.enabled], [[], true], 'saves that came after the page was left, and what is stored');
+  };
+  CASES[`filter: broken off and told as not saved, it is not sent when ${how}`] = async (it) => {
+    await filterOpens(it, null);
+    it.at.breaks = 'every';
+    await presses(it, 'on or off');
+    await it.page.locator('#automod-error-dialog').waitFor();
+    it.at.breaks = null;
+    await leave(it, go);
+    same([it.at.came, it.at.filter.enabled], [[], true], 'saves that came after the page was left, and what is stored');
+  };
+  CASES[`filter: nothing is sent when ${how} and every press was answered`] = async (it) => {
+    await filterOpens(it, null);
+    await presses(it, 'on or off');
+    await it.until(() => it.at.filter.enabled, false, 'what is stored');
+    await wait(150);
+    await leave(it, go);
+    same(it.at.came, [], 'saves that came after the page was left');
+  };
+});
+CASES['filter: broken off once while the page stays, it is stored and nothing is told'] = async (it) => {
+  await filterOpens(it, 'on its way');
+  it.at.breaks = 'the first';
+  await presses(it, 'on or off');
+  await it.until(() => it.at.held.length, 1, 'saves sent once more');
+  it.at.slow = null;
+  it.at.held.splice(0)[0]();
+  await it.until(() => it.at.filter.enabled, false, 'what is stored');
+  await wait(400);
+  same([it.at.done.length, await it.page.locator('#automod-error-dialog').count(), await it.page.locator('#automod-enabled').getAttribute('aria-checked')], [1, 0, 'false'], 'how often it was stored, what is told, and how the switch stands');
+};
+CASES['filter: what one account pressed is not sent as the next one when the page is loaded again'] = async (it) => {
+  await filterPress(it, 'mode', 'on its way');
+  await presses(it, 'on or off');
+  await it.press('#group-manage-close');
+  await becomes(it, 'pal1');
+  await leave(it, LEAVES['the page is loaded again']);
+  same([it.at.came, it.at.filter.enabled], [[], true], 'saves that came after the page was left, and what is stored');
+};
+for (const slow of SLOW)
+  CASES[`filter: a log out waits until the last press is stored, the first one ${slow}`] = async (it) => {
+    const storedAtLogOut = [];
+    it.at.onLogOut = () => storedAtLogOut.push([it.at.filter.mode, it.at.filter.enabled]);
+    await filterPress(it, 'mode', slow);
+    await presses(it, 'on or off');
+    await it.press('#group-manage-close');
+    await pressLogOut(it);
+    await wait(500);
+    same([storedAtLogOut, it.at.held.length], [[], 1], 'log outs before the answer, and saves on their way');
+    it.at.slow = null;
+    it.at.held.splice(0)[0]();
+    await it.page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+    same([storedAtLogOut, it.told], [[['censor', false]], []], 'what was stored at the log out, and what is told');
+    it.at.came.length = 0;
+    await leave(it, LEAVES['the page is loaded again']);
+    same(it.at.came, [], 'saves that came after the log out');
+  };
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
@@ -571,7 +709,7 @@ CASES['about: what waits when another tab logs out is not sent as the next one']
             const at = `${engine}-${phone ? 390 : 1280}`;
             let it;
             try {
-              it = await open(browser, phone);
+              it = await open(browser, phone, name.startsWith('filter') && 'elsewhere');
               await run(it, phone);
               console.log(`PASS  ${at}: ${name}`);
             } catch (e) {

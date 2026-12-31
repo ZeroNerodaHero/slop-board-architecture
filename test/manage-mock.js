@@ -34,6 +34,7 @@ function site(crowd) {
     const named = /\/channels\/([\w-]+)/.exec(path)[1];
     return room.channels.findIndex((one) => (uid ? one.uid === uid : one.name === named));
   };
+  const filter = { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 };
   const SAVES = [
     [/^PUT .*\/garden\/about$/, ({ about }) => ((room.about = about), ['about', { about }, { about }])],
     [/^PUT .*\/garden\/tab-title$/, ({ tab_title }) => ((room.tab_title = tab_title), ['tab_title', { tab_title }, { tab_title }])],
@@ -66,6 +67,7 @@ function site(crowd) {
       room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : remove.includes(role.id) ? { ...role, channels: [] } : role));
       return ['seers', {}, { channel: name, roles, hidden: false }];
     }],
+    [/^PATCH .*\/garden\/automod$/, (part) => [null, null, Object.assign(filter, part)]],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
   ];
@@ -85,7 +87,7 @@ function site(crowd) {
     '/api/groups/moss/join-requests': [],
     '/api/groups/garden/messages': { general: [] },
     '/api/groups/garden/join-requests': [],
-    '/api/groups/garden/automod': { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 },
+    '/api/groups/garden/automod': filter,
     '/api/groups/garden/automod/words': { items: [], next_cursor: null, total: 0 },
     '/api/groups/garden/bans': { items: [], next_cursor: null, total: 0 },
     '/api/notifications': { settings: {}, items: [] },
@@ -99,6 +101,7 @@ function site(crowd) {
   at.sockets = sockets;
   at.moss = {};
   at.room = room;
+  at.filter = filter;
   const said = (n) => ({ id: `${1700000000000 + n}-0`, from: 'pal1', text: `words number ${n}`, verified: true, oauth_verified: false, groups: [], avatar: null, at: 1700000000000 + n, images: [], channel: 'general', reactions: [] });
   const lists = { lines: [], bans: [{ name: 'moss', avatar: null, reason: '', banned_at: 1, by: 'ann' }], timeouts: [{ name: 'pal2', avatar: null, until: now() + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], words: [{ word: 'weeds', normalized: 'weeds' }], emotes: [{ id: 'e1', name: 'wave', by: 'ann' }], asks: [{ name: 'fo4', avatar: null, requested_at: 1, invite: null, kid: null, note: '', ip_banned: true }], invites: [{ code: 'abc', url: '/join/abc', max_uses: null, uses: 0, auto_approve: false, expires_at: null, revoked: false, created_at: 1, created_by: 'ann' }] };
   at.lists = lists;

@@ -11,7 +11,7 @@ import type { Emote, GroupEmote, MineAnswer } from '@/infra/emotes';
 import type { Slugged } from '@/infra/group-slug-map';
 import { groupImage } from '@/infra/group-image';
 import { learnSlugs } from '@/infra/group-slugs';
-import { type Pressed, pressedNow } from '@/infra/in-turn';
+import type { Pressed } from '@/infra/in-turn';
 import { answerText, CUT_SHORT, isLate, LATE_OK } from '@/infra/late-answer';
 import type { LinkEmbed } from '@/infra/link-embed';
 import type { Mascot } from '@/infra/mascot';
@@ -774,8 +774,8 @@ const inOrder = (turn?: Pick<SaveTurn, 'pressed' | 'late'>, parts?: Record<strin
     ...(parts && { parts: Object.fromEntries(Object.entries(parts).map(([part, pressed]) => [part, orderOf({ pressed, late: turn.late })])) })
   };
 
-const inItsTurn = (turn?: SaveTurn): RequestOptions => ({
-  signal: eitherOf(AbortSignal.timeout(SAVE_WAIT_MS), turn?.cut),
+const inItsTurn = (turn?: SaveTurn, timeoutMs = SAVE_WAIT_MS): RequestOptions => ({
+  signal: eitherOf(AbortSignal.timeout(timeoutMs), turn?.cut),
   ...(turn?.leaving ? { keepalive: true, cache: 'no-store' } : {})
 });
 
@@ -790,11 +790,6 @@ async function heardInTurn<T>(sent: Promise<T>, turn?: SaveTurn): Promise<T> {
 
 const savedInTurn = <T>(method: string, path: string, body: object, turn?: SaveTurn): Promise<T> =>
   heardInTurn(orNoAnswer(request<T>(method, path, turn ? { ...body, turn: inOrder(turn) } : body, inItsTurn(turn))), turn);
-
-function bothInOrder(part: object, whole: object): [object, object] {
-  const turn = inOrder({ pressed: pressedNow(), late: false });
-  return [{ ...part, turn }, { ...whole, turn }];
-}
 
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
@@ -1177,8 +1172,8 @@ export const api = {
     (turn ? savedInTurn : request)<null>('POST', `/api/groups/${encodeURIComponent(group)}/ban`, { name, reason }, turn),
   unbanMember: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/bans/${encodeURIComponent(name)}`),
   groupAutomod: (group: string) => request<GroupAutomodSettings>('GET', `/api/groups/${encodeURIComponent(group)}/automod`),
-  saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, timeoutMs?: number) =>
-    savePart<GroupAutomodSettings>(`/api/groups/${encodeURIComponent(group)}/automod`, ...bothInOrder(part, whole), { timeoutMs }),
+  saveGroupAutomod: (group: string, part: Partial<GroupAutomodSettings>, whole: GroupAutomodSettings, turn: SaveTurn, parts: Record<string, Pressed>, timeoutMs?: number) =>
+    heardInTurn(savePart<GroupAutomodSettings>(`/api/groups/${encodeURIComponent(group)}/automod`, { ...part, turn: inOrder(turn, parts) }, { ...whole, turn: inOrder(turn, parts) }, inItsTurn(turn, timeoutMs)), turn),
   bannedWords: (group: string, ask: PageAsk = {}) =>
     request<WordsPage>('GET', `/api/groups/${encodeURIComponent(group)}/automod/words${pageQuery(ask)}`, undefined, { signal: ask.signal }),
   addBannedWord: (group: string, word: string, turn?: SaveTurn) => savedInTurn<GroupBannedWord>('POST', `/api/groups/${encodeURIComponent(group)}/automod/words`, { word }, turn),

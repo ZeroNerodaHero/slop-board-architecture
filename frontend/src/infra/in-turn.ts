@@ -18,6 +18,7 @@ type Go<P> = (waited: boolean, turn: Turn<P>) => Promise<void>;
 
 interface How<P> {
   by?: unknown;
+  pressed?: Pressed;
   holds?: () => P;
   seen?: () => number | undefined;
 }
@@ -63,7 +64,7 @@ async function runLine(key: string, line: Line, first: Press): Promise<void> {
 }
 
 export async function inTurn<P>(key: string, go: Go<P>, each = false, how: How<P> = {}): Promise<void> {
-  const press: Press = { ...how, go: go as Go<unknown>, cut: new AbortController(), pressed: pressedNow(how.seen?.()) };
+  const press: Press = { ...how, go: go as Go<unknown>, cut: new AbortController(), pressed: how.pressed ?? pressedNow(how.seen?.()) };
   const running = lines.get(key);
   if (running) {
     running.left = false;
