@@ -656,14 +656,29 @@ function edit(change: () => void) {
   ahead = [];
 }
 
+function breakAbove(line: FakeElement, at: FakeRange): FakeNode | null {
+  const before = new FakeRange();
+  before.from = [line, 0];
+  before.to = at.from;
+  const part = before.cloneContents();
+  const signs = part.all.filter((one) => one.nodeName === 'BR' || (one instanceof FakeText && one.length > 0));
+  return signs.at(-1)?.nodeName === 'BR' ? line.querySelectorAll('br')[part.querySelectorAll('br').length - 1]! : null;
+}
+
 function clear() {
   const at = selection.range!;
   const lines = linesOf();
   const [first, last] = [at.startContainer, at.endContainer].map((node) => lines.find((one) => one.contains(node)));
+  const above = first && last && first !== last ? breakAbove(first, at) : null;
   at.deleteContents();
   if (!first || !last || first === last) return at;
-  first.append(...last.childNodes);
-  for (const line of lines.slice(lines.indexOf(first) + 1, lines.indexOf(last) + 1)) line.remove();
+  above?.remove();
+  const cut = last.childNodes.findIndex((node) => node.nodeName === 'BR');
+  const stays = cut >= 0 && cut < last.childNodes.length - 1;
+  const moved = stays ? last.childNodes.slice(0, cut) : [...last.childNodes];
+  if (stays) last.childNodes[cut]!.remove();
+  first.append(...moved);
+  for (const line of lines.slice(lines.indexOf(first) + 1, lines.indexOf(last) + (stays ? 0 : 1))) line.remove();
   for (const list of box().querySelectorAll('ul,ol')) if (!list.children.length) list.remove();
   return at;
 }
@@ -763,7 +778,8 @@ function putSplit(words: string) {
   for (const [i, line] of words.split('\n').entries()) {
     if (i) breakLine(true);
     if (i && line) landRow();
-    if (line || !i) put(line);
+    if (line) put(line);
+    else if (!i) clear();
   }
 }
 
@@ -923,10 +939,7 @@ export const compose = (words: string, left: string, caret: Spot) => composeInTw
 export function composeHere(...steps: string[]) {
   fire('compositionstart', { data: '' });
   const word = new FakeText('');
-  edit(() => {
-    selection.range!.deleteContents();
-    selection.range!.insertNode(word);
-  });
+  edit(() => clear().insertNode(word));
   for (const data of steps) {
     word.data = data;
     selection.collapse(word, data.length);

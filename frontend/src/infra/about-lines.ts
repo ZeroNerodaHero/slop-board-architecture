@@ -76,7 +76,7 @@ function sizedWords(html: string): boolean {
   return false;
 }
 
-const EMPTY = /<([a-z][a-z0-9]*)[^>]*><\/\1>/g;
+const EMPTY = /<([a-z][a-z0-9]*)(?=[ >])[^>]*><\/\1>/g;
 
 function typedAfter(before: string, typed: string, after: string): string {
   const words = before.replace(CLOSERS, '');
@@ -110,7 +110,7 @@ export function composedLine(before: string, after: string, typed: string): stri
     last = head;
     head = head.replace(EMPTY, '');
   }
-  return joinedLine(head, /(?:^|[ \n])$/.test(textOf(head)) ? after.replace(/^((?:<[^>]*>)*) /, '$1&nbsp;') : after);
+  return joinedLine(head, /(?:^|[ \n])$/.test(textOf(head.replaceAll('<br>', '\n'))) ? after.replace(/^((?:<[^>]*>)*) /, '$1&nbsp;') : after);
 }
 
 export function seenHtml(html: string): string {

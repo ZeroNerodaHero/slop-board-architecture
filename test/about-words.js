@@ -3603,6 +3603,109 @@ for (const [what, html, lines] of BROUGHT)
       }
     ]);
 
+const rowsShown = (page) =>
+  page.locator(INK).evaluate((el) =>
+    [...el.querySelectorAll('p,li,h2,h3,blockquote')]
+      .map((line) => line.innerHTML.replace(/<br>((?:<\/\w+>)*)$/, '$1').replace(/<br>/g, '/').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\u200b/g, ''))
+      .join('|')
+  );
+const REPLACED = [
+  ['a word typed', ['NEW'], 'NEW dog'],
+  ['backspace', ['Backspace'], ' dog'],
+  ['delete', ['Delete'], ' dog'],
+  ['a cut', ['ControlOrMeta+x'], ' dog'],
+  ['a line pasted', [{ paste: 'NEW' }], 'NEW dog'],
+  ['two lines pasted', [{ paste: 'NEW\nNEX' }], 'NEW|NEX dog'],
+  ['three lines pasted', [{ paste: 'NEW\nNEX\nNEY' }], 'NEW|NEX|NEY dog'],
+  ['a composed word', [{ compose: JAPANESE }], '日本 dog'],
+  ['a composed word given up', [{ compose: [...JAPANESE, ''] }], ' dog']
+];
+const BELOW = [
+  ['plain words', (w) => w, (w) => w],
+  ['bold words', (w) => `**${w}**`, (w) => `<strong>${w}</strong>`],
+  ['large words', (w) => `{lg|${w}}`, (w) => `<span data-size="lg">${w}</span>`]
+];
+const replaceIn = async (page, acts) => {
+  for (const act of acts) {
+    if (act.paste) await pasteWords(page, act.paste);
+    else if (act.compose) await composeBreak({ page }, act.compose);
+    else await presses(page, ...(act === 'NEW' ? act : [act]));
+  }
+};
+const pressUntil = async (page, key, want) => {
+  for (let i = 0; i < 8 && (await wordsIn(page)) !== want; i += 1) await page.keyboard.press(key);
+};
+const pickBelow = async ({ page, caret }, word) => {
+  await caret(word, 0);
+  await presses(page, ...Array(13).fill('Shift+ArrowRight'));
+};
+for (const phone of [false, true])
+  for (const [what, mark, tag] of phone ? BELOW.slice(0, 1) : BELOW)
+    for (const [how, acts, left] of what === 'plain words' ? REPLACED : REPLACED.filter(([name]) => ['backspace', 'a line pasted', 'two lines pasted'].includes(name))) {
+      if (acts[0].compose && ENGINE !== 'chromium') continue;
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${how} over ${what} from behind a line break into the next line keeps the break`,
+        async (browser, user) => {
+          const typed = (left.startsWith(' ') ? `q${left}` : left.replace(' dog', 'q dog')).split('|');
+          const page = await edit(browser, user, phone, `one\n${mark('two cat')}\n\n${mark('three dog')}`, async (box) => {
+            await pickBelow(box, 'two');
+            const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+            expect(picked === 'two cat three', `picked ${picked}`);
+            await replaceIn(box.page, acts);
+            const [now, rows] = [await wordsIn(box.page), await rowsShown(box.page)];
+            expect(rows === `one/${left}`, `the box shows ${rows}`);
+            await pressUntil(box.page, UNDO, was);
+            expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+            expect((await selected(box.page)) === picked, `undo picks ${await selected(box.page)}`);
+            await pressUntil(box.page, REDO, now);
+            expect((await rowsShown(box.page)) === rows, `redo leaves ${await wordsIn(box.page)}`);
+            await box.page.keyboard.type('q');
+            expect((await rowsShown(box.page)) === `one/${typed.join('|')}`, `a letter typed then: ${await rowsShown(box.page)}`);
+            return `one\n${typed.map(mark).join('\n\n')}`;
+          });
+          const want = `<p>one<br>${typed.map(tag).join('</p><p>')}</p>`;
+          expect(page.replace(/\n/g, '') === want, `the page has ${page}, not ${want}`);
+        }
+      ]);
+    }
+for (const [how, acts, left] of [REPLACED[0], REPLACED[1], REPLACED[4], REPLACED[5]])
+  CASES.push([
+    `${how} twice from behind a line break into the next line keeps both breaks`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, 'one\ntwo cat\n\nthree dog\nlast\n\n> red\n> six cat\n\nseven dog', async (box) => {
+        const was = await wordsIn(box.page);
+        await pickBelow(box, 'two');
+        await replaceIn(box.page, acts);
+        await pickBelow(box, 'six');
+        await replaceIn(box.page, acts);
+        const [now, rows] = [await wordsIn(box.page), await rowsShown(box.page)];
+        expect(rows === `one/${left}|last|red/${left}`, `the box shows ${rows}`);
+        await pressUntil(box.page, UNDO, was);
+        expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+        await pressUntil(box.page, REDO, now);
+        expect((await rowsShown(box.page)) === rows, `redo leaves ${await wordsIn(box.page)}`);
+        const kept = left.trim().split('|');
+        return `one\n${kept.join('\n\n')}\n\nlast\n\n> red\n> ${kept.join('\n\n> ')}`;
+      }))
+  ]);
+for (const [how, acts, left] of [REPLACED[0], REPLACED[1], REPLACED[4], REPLACED[5]])
+  CASES.push([
+    `${how} over words from behind a line break just made after bold words keeps the break`,
+    async (browser, user) =>
+      void (await edit(browser, user, false, '**one**\ntwo cat\n\nthree dog', async (box) => {
+        await box.caret('one');
+        await presses(box.page, 'Shift+Enter', 'a', 'b', 'o');
+        const made = await rowsShown(box.page);
+        expect(/^one[/|]abo\/two cat\|three dog$/.test(made), `the break made: ${made}`);
+        const bold = await box.page.locator(INK).evaluate((el) => [...el.querySelectorAll('b,strong')].some((mark) => mark.textContent.includes('abo')));
+        await pickBelow(box, 'two');
+        await replaceIn(box.page, acts);
+        const want = made.replace('two cat|three dog', left);
+        expect((await rowsShown(box.page)) === want, `the box shows ${await rowsShown(box.page)}`);
+        return want.replace(bold ? /one|abo/g : /one/, '**$&**').replace('/ ', '/').replaceAll('|', '\n\n').replaceAll('/', '\n');
+      }))
+  ]);
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);
