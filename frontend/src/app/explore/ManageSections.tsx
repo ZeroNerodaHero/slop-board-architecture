@@ -467,17 +467,17 @@ function useColorDraft({ server, room, tell }: FieldProps): ColorDraft {
   return { ...value, changed, pick: (next) => type({ ...value, ...next }), save };
 }
 
-function ProfileSections({ server, room, run, tell }: ManageProps & FieldProps) {
+function ProfileSections({ server, room, run, tell, about }: ManageProps & FieldProps & { about: string }) {
   const draft = useColorDraft({ server, room, tell });
   return (
     <>
-      <PicturesSection server={server} room={room} run={run} draft={draft} pictures={ownsPictures(room)} />
+      <PicturesSection server={server} room={room} run={run} draft={draft} about={about} pictures={ownsPictures(room)} />
       <ColorSection server={server} room={room} draft={draft} />
     </>
   );
 }
 
-function PicturesSection({ server, room, run, draft, pictures }: ManageProps & { draft: ColorDraft; pictures: boolean }) {
+function PicturesSection({ server, room, run, draft, about, pictures }: ManageProps & { draft: ColorDraft; about: string; pictures: boolean }) {
   const color = room.color || '#5865f2';
   const banner = groupBanner(server, room.banner, 'wide');
   const iconUp = useUpload();
@@ -540,6 +540,7 @@ function PicturesSection({ server, room, run, draft, pictures }: ManageProps & {
           url={groupShareUrl(window.location.origin, groupSlug(server))}
           color={draft.color}
           ink={draft.ink}
+          about={about}
           className="aspect-[1200/630] h-24 max-md:h-auto max-md:w-full"
         />
       </div>
@@ -705,8 +706,8 @@ function BadgeSection({ server, room, tell }: FieldProps) {
 
 const aboutOf = (room: GroupRoom): string => room.about;
 
-function AboutSection({ server, room, tell }: FieldProps) {
-  const field = useKeptField({
+function useAboutField({ server, room, tell }: FieldProps) {
+  return useKeptField({
     what: 'about',
     field: 'about',
     takesOver: true,
@@ -716,6 +717,9 @@ function AboutSection({ server, room, tell }: FieldProps) {
     tell,
     send: (about, turn) => saveOwn(server, 'about', api.saveGroupAbout(server, about.trim(), turn))
   });
+}
+
+function AboutSection({ field }: { field: ReturnType<typeof useAboutField> }) {
   const saveRef = useSaveShortcut({ dirty: field.changed, save: () => field.save() });
   return (
     <Section title="about">
@@ -2997,6 +3001,20 @@ const SWATCH_ON = 'border-textPrimary outline outline-2 -outline-offset-4 outlin
 
 const ALL_PERMS: RolePerms = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true };
 
+function AboutTab({ server, room, run, tell }: ManageProps & FieldProps) {
+  const about = useAboutField({ server, room, tell });
+  return (
+    <div className="divide-y divide-primaryStroke">
+      <ProfileSections server={server} room={room} run={run} tell={tell} about={about.value} />
+      <NameSection server={server} room={room} tell={tell} />
+      <BadgeSection server={server} room={room} tell={tell} />
+      <AboutSection field={about} />
+      <TabTitleSection server={server} room={room} tell={tell} />
+      <PrivacySection server={server} room={room} run={run} />
+    </div>
+  );
+}
+
 export function ManageBody({
   tab,
   server,
@@ -3020,16 +3038,7 @@ export function ManageBody({
 }) {
   return (
     <div data-slim className="contents">
-      {tab === 'about' && (
-        <div className="divide-y divide-primaryStroke">
-          <ProfileSections server={server} room={room} run={run} tell={tell} />
-          <NameSection server={server} room={room} tell={tell} />
-          <BadgeSection server={server} room={room} tell={tell} />
-          <AboutSection server={server} room={room} tell={tell} />
-          <TabTitleSection server={server} room={room} tell={tell} />
-          <PrivacySection server={server} room={room} run={run} />
-        </div>
-      )}
+      {tab === 'about' && <AboutTab server={server} room={room} run={run} tell={tell} />}
       {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} tell={tell} />}
       {tab === 'roles' && <RolesSection server={server} room={room} run={run} tell={tell} head={head} />}
       {tab === 'emotes' && <EmotesSection server={server} run={run} />}

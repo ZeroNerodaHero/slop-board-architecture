@@ -2248,6 +2248,78 @@ const PICKED = {
   'tab title': () => document.getElementById('group-tab-title')?.value,
   color: () => document.querySelector('[data-swatch][aria-pressed="true"]')?.dataset.swatch
 };
+const cardAndField = () => [document.querySelector('#group-share-preview [data-share=about]')?.textContent ?? '', document.getElementById('group-about')?.value ?? null].join(' / ');
+const cardShows = async (it, value) => {
+  const read = () => it.page.evaluate(cardAndField);
+  await within(read, `${value.trim()} / ${value}`, 'the about on the share card and in the field', 4000);
+};
+const cardRow = (name, how, run) =>
+  [false, true].forEach((phone) =>
+    AGAIN_ROWS.push([`share card: ${name}`, how.waits ? { waits: how.waits } : {}, async (it) => {
+      it.at.ends = [...(how.ends ?? [])];
+      await it.into('about', ABOUT);
+      await cardShows(it, 'a place to talk');
+      await run(it);
+    }, phone])
+  );
+const cardSaved = async (it, value) => {
+  await KEYS_SAVE.about.put(it, value);
+  await cardShows(it, value);
+  await pressSave(it.page);
+  await it.out(1);
+  await cardShows(it, value);
+};
+cardRow('it shows the about that is typed and not saved', {}, async (it) => {
+  await it.type(ABOUT, ' two');
+  await cardShows(it, 'a place to talk two');
+  await KEYS_SAVE.about.put(it, '');
+  await cardShows(it, '');
+  same(it.at.sent.length, 0, 'how many saves');
+  await it.press('#manage-tab-members');
+  await it.into('about', ABOUT);
+  await cardShows(it, 'a place to talk');
+});
+cardRow('it shows the about on its way, also opened again, and the stored one', {}, async (it) => {
+  await cardSaved(it, 'one');
+  await it.press('#manage-tab-members');
+  await it.into('about', ABOUT);
+  await cardShows(it, 'one');
+  await it.answer();
+  await within(() => it.at.room.about, 'one', 'what is stored');
+  await wait(300);
+  await cardShows(it, 'one');
+});
+cardRow('it shows the last about of two saves on their way', {}, async (it) => {
+  await cardSaved(it, 'one');
+  await KEYS_SAVE.about.put(it, 'two');
+  await pressSave(it.page);
+  await cardShows(it, 'two');
+  await it.answer();
+  await it.out(1);
+  await wait(300);
+  await cardShows(it, 'two');
+  await it.answer();
+  await wait(300);
+  await cardShows(it, 'two');
+});
+cardRow('it keeps the about of a refused save', { ends: ['refused'] }, async (it) => {
+  await cardSaved(it, 'one');
+  await it.answer();
+  await heard(it, NOT_STORED);
+  await cardShows(it, 'one');
+  same(it.at.room.about, 'a place to talk', 'what is stored');
+});
+cardRow('it keeps the about of a save without a reply', { waits: GIVEN_UP_MS }, async (it) => {
+  await cardSaved(it, 'one');
+  await heard(it, /no answer$/, 6000);
+  await cardShows(it, 'one');
+});
+cardRow('it shows the stored about when the save of another manager won', { ends: ['left'] }, async (it) => {
+  await cardSaved(it, 'one');
+  await it.answer();
+  await heard(it, /changed somewhere else$/);
+  await cardShows(it, 'a place to talk');
+});
 for (const [what, read] of Object.entries(PICKED)) {
   const { into, put, values: [old, one, other], now } = KEYS_SAVE[what];
   const button = handsOf(HANDS[what])['the button'];

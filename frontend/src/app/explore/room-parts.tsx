@@ -181,6 +181,7 @@ export function GroupShareCard({
   url,
   color,
   ink,
+  about,
   className
 }: {
   id: string;
@@ -190,6 +191,7 @@ export function GroupShareCard({
   url: string;
   color: string;
   ink: string | null;
+  about: string;
   className?: string;
 }) {
   return (
@@ -201,7 +203,7 @@ export function GroupShareCard({
         color={color}
         textColor={ink}
         members={room.members}
-        about={room.about}
+        about={about}
         icon={room.icon}
         banner={groupImage(server, 'banner', room.banner)}
         className="h-full group-focus-visible/share:border-primaryBlue"

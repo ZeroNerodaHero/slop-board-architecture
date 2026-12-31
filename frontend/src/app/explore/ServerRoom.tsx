@@ -2421,6 +2421,7 @@ function GroupShareDialog({ server, room, onClose }: { server: string; room: Gro
             url={url}
             color={room.color || GROUP_SWATCHES[0].hex}
             ink={cleanInk(room.text_color)}
+            about={room.about}
             className={SHARE_CARD_BOX}
           />
         ) : (
