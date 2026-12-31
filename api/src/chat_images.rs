@@ -457,7 +457,8 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
     };
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
     if late {
-        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(media::PRIVATE_CACHE));
+        let kept_at_the_edge = out[header::CACHE_CONTROL] == media::CHAT_MEDIA_CACHE;
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(if kept_at_the_edge { media::ANON_EDGE_CACHE } else { media::PRIVATE_CACHE }));
     } else {
         out.insert(header::ETAG, etag);
     }
@@ -914,7 +915,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
-    async fn a_full_picture_sent_for_a_small_one_is_kept_by_nobody() {
+    async fn a_full_picture_sent_for_a_small_one_is_kept_by_no_browser_and_a_minute_at_the_edge() {
         let site = Site::open().await;
         let whole = photo();
         for side in THUMB_SIDES {
@@ -922,7 +923,7 @@ mod tests {
             let busy = no_turn_free().await;
             let late = site.small(id, side).await;
             assert_eq!((late.status, late.bytes.len()), (200, whole.len()), "{side}: shown at once, whole");
-            assert_eq!(late.cache, media::PRIVATE_CACHE, "{side}: a full picture is kept under the small one's address");
+            assert_eq!(late.cache, "public, max-age=0, s-maxage=60", "{side}: a full picture is kept under the small one's address");
             assert_eq!(late.etag, None, "{side}: a full picture carries the small one's mark");
             drop(busy);
             let small = site.small(id, side).await;
@@ -1010,7 +1011,7 @@ mod tests {
         let id = site.picture(&whole).await;
         let busy = no_turn_free().await;
         let told = futures_util::future::join_all((0..12).map(|_| site.small(id, side))).await;
-        assert!(told.iter().all(|t| t.status == 200 && t.bytes.len() == whole.len() && t.cache == media::PRIVATE_CACHE));
+        assert!(told.iter().all(|t| t.status == 200 && t.bytes.len() == whole.len() && t.cache == media::ANON_EDGE_CACHE));
         let from = std::time::Instant::now();
         for _ in 0..4 {
             assert_eq!(site.small(id, side).await.bytes.len(), whole.len());
