@@ -4102,12 +4102,12 @@ test('channel window: a rename left unwritten is not told when nobody can say ho
   lost = noAnswer(new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`))
   newer!.go()
   await pass(12_000)
-  assert.match(toldNow(), /save channel one.*no answer here/)
+  assert.match(toldNow(), /save #one.*no answer here/)
   lost = leftBehind()
   older!.go()
   await pass(12_000)
   lost = null
-  assert.match(toldNow(), /save channel one.*no answer here/)
+  assert.match(toldNow(), /save #one.*no answer here/)
   assert.doesNotMatch(toldNow(), /changed somewhere else/)
 })
 
@@ -4124,7 +4124,7 @@ test('channel window: a rename the server failed on is told too when nobody can 
   older!.go()
   await pass(12_000)
   lost = null
-  assert.match(toldNow(), /save channel one.*no answer here/)
+  assert.match(toldNow(), /save #one.*no answer here/)
   assert.match(toldNow(), /broke/)
 })
 
@@ -4134,12 +4134,12 @@ test('settings: a rename left unwritten is not told when nobody can say how a ne
   lost = noAnswer(new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`))
   newer.go()
   await pass(12_000)
-  assert.match(toldNow(), /save channel one.*no answer here/)
+  assert.match(toldNow(), /save #one.*no answer here/)
   lost = leftBehind()
   older.go()
   await pass(12_000)
   lost = null
-  assert.match(toldNow(), /save channel one.*no answer here/)
+  assert.match(toldNow(), /save #one.*no answer here/)
   assert.doesNotMatch(toldNow(), /changed somewhere else/)
 })
 
@@ -4274,7 +4274,7 @@ test('channel window: a rename without an answer is not told when a newer one in
   first!.go()
   await pass(12_000)
   lost = null
-  assert.doesNotMatch(toldNow(), /save channel one/)
+  assert.doesNotMatch(toldNow(), /save #one/)
 })
 
 test('channel window: a rename left unwritten is told when the newer one is refused, though the page showed its words before the press', async () => {
@@ -4357,7 +4357,7 @@ test('channel window: a press of both does not count as stored when the page sho
   first!.go()
   await pass(12_000)
   lost = null
-  assert.deepEqual([has(SHUT.edit), stage.shown], [true, ['channel-edit-status: save channel news: no answer here']])
+  assert.deepEqual([has(SHUT.edit), stage.shown], [true, ['channel-edit-status: save #news: no answer here']])
   await shutOne(SHUT.edit)
 })
 
@@ -4428,7 +4428,7 @@ test('channel window: a rename left unwritten is not told behind a doubt that wa
   lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
   third!.go()
   await pass(1500)
-  assert.match(toldNow(), /no answer here.*save channel one/)
+  assert.match(toldNow(), /no answer here.*save #one/)
   lost = leftBehind()
   first!.go()
   await pass(1500)
@@ -4453,7 +4453,7 @@ test('channel window: a rename left unwritten is not told when a newer press of 
   assert.doesNotMatch(toldNow(), /changed somewhere else/)
   await pass(32_000)
   lost = null
-  assert.match(toldNow(), /save channel one.*no answer/)
+  assert.match(toldNow(), /save #one.*no answer/)
   assert.doesNotMatch(toldNow(), /changed somewhere else/)
 })
 
@@ -4711,7 +4711,7 @@ test('channel window: when another manager changed the about of a press of both 
   newer.go()
   await pass(32_000)
   slow = null
-  assert.match(toldNow(), /save channel one/)
+  assert.match(toldNow(), /save #one/)
 })
 
 test('channel window: an older press of both that nobody overtook in the name is told at once, though a newer about is still out', async () => {
@@ -5392,7 +5392,7 @@ for (const [what, more, words] of [
   ['stored', { about: 'words' }, null],
   ['stored, and another manager made the channel slow meanwhile', { about: 'words', cooldown: 30 }, null],
   ['not stored', {}, 'not saved: no answer'],
-  ['another manager wrote other words since', { about: 'theirs' }, 'save channel one: no answer']
+  ['another manager wrote other words since', { about: 'theirs' }, 'save #one: no answer']
 ] as const)
   test(`a channel saved from the room without an answer: ${what}`, async () => {
     await editLate()

@@ -233,9 +233,9 @@ const TRIES: Record<string, string> = {
   'member order': 'save member order',
   'delete group': 'delete group',
   'new channel': 'add channel extra',
-  'a channel renamed': 'save channel music',
-  'a channel renamed, without ids': 'save channel music',
-  'a channel renamed and described': 'save channel music',
+  'a channel renamed': 'save #music',
+  'a channel renamed, without ids': 'save #music',
+  'a channel renamed and described': 'save #music',
   'channel order': 'save channel order',
   'delete channel': 'delete channel music',
   'new role': 'add role new role',
@@ -645,6 +645,24 @@ for (const [what, go, done, not] of [
       assert.equal(told, null)
       assert.equal((asked as string[]).filter((ask) => ask === 'GET /api/groups/garden').length, reads)
     })
+
+for (const [kind, tries] of [['text', 'save #music'], ['voice', 'save music']] as const)
+  test(`a ${kind} channel saved without an answer is named as in the title of its window`, async () => {
+    store.set(auth.meAtom, 'ann')
+    store.set(roomAtom, roomOf({ channels: [{ name: 'music', uid: 'u2', about: '', kind }] }) as never)
+    const { fetch } = globalThis
+    globalThis.fetch = (async () => {
+      throw late()
+    }) as typeof fetch
+    try {
+      const err = await presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { about: 'loud' }).then(() => null, (err: unknown) => err)
+      assert.deepEqual([err instanceof Unknown, messageOf(err)], [true, `${tries}: no answer`])
+      for (const away of [false, true]) assert.equal(refusalWords(undone('saved', '#music', err, undefined, true), away).text, `${tries}: no answer`)
+    } finally {
+      globalThis.fetch = fetch
+      store.set(roomAtom, null)
+    }
+  })
 
 test('a channel edit names the channel by its uid, so another one with its name is never written', async () => {
   const { fetch } = globalThis
