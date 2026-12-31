@@ -2242,7 +2242,7 @@ for (const [what, read] of Object.entries(PICKED)) {
     await shows(it, value);
   };
   const noticed = async (it) => {
-    const ok = '#group-manage-error-ok';
+    const ok = '#group-manage-error-ok, #group-manage-notice-ok';
     if (await it.page.locator(ok).isVisible()) await it.press(ok);
   };
   const takenRow = (name, typed, { ends: how = [], newsFirst = false, ...size }, run) =>
