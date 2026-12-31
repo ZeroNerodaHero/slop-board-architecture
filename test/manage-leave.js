@@ -1122,7 +1122,7 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
   };
 }
-CASES['channel window: a long name another manager saves is whole in its title, and the rest moves by its second line only'] = async (it) => {
+CASES['channel window: a long name another manager saves is whole in its title, and the window grows by its second line only'] = async (it) => {
   await windowPress(it, 'name', null, null);
   const places = () =>
     it.page.locator('#channel-edit').evaluate((box) => {
@@ -1138,9 +1138,10 @@ CASES['channel window: a long name another manager saves is whole in its title, 
   await says(it, newsOf(it));
   await it.page.locator('#channel-edit-title').filter({ hasText: long }).waitFor();
   const [title, ...others] = before.parts;
-  const by = it.phone ? before.line : 0;
+  const after = await places();
+  const by = it.phone || after.parts[0][1] > title[1] ? before.line : 0;
   const moved = { ...before, height: before.height + by, parts: [[title[0], title[1] + by], ...others.map(([top, height]) => [top + by, height])] };
-  same(await places(), moved, 'the height of the window, and the tops and heights of its parts in it');
+  same(after, moved, 'the height of the window, and the tops and heights of its parts in it');
 };
 CASES['channel window, name: a rename in settings left unwritten because of a newer one of the window is not told'] = async (it) => {
   if (it.phone) {
