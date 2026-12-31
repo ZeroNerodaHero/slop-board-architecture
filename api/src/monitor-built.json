@@ -5179,7 +5179,7 @@
       "pr": 830,
       "how": [
         "You can search the list.",
-        "A timeout can be made longer or lifted.",
+        "A timeout can be made longer or lifted. If that fails for two people, you are told about each, one after the other.",
         "A ban can be lifted. If a change fails, you are told, also after you closed the window or left the group. After 20 seconds without an answer the page checks if it was made.",
         "Only people allowed to moderate the group see it."
       ],

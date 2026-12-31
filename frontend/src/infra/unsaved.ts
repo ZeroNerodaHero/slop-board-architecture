@@ -80,6 +80,8 @@ export const unsavedText = ({ whys }: Unsaved): string => (whys.length > 0 ? `no
 
 export const NAMES_THE_PRESS = /^not (\w+): /;
 
+export const whyAlone = (err: unknown): string => (err instanceof Unknown ? err.why : messageOf(err).replace(NAMES_THE_PRESS, ''));
+
 export function undone(doing: string, what: string | undefined, err: unknown, asks?: string): Unsaved {
   if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }] };
   const why = messageOf(err);

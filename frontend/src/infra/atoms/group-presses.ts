@@ -319,7 +319,7 @@ export const presses = {
       at: [server, 'timeout', name],
       wants: add === undefined ? [seconds, reason] : [was, add],
       doing: add === undefined ? 'saved' : 'extended',
-      tries: `${add === undefined ? 'time out' : 'extend time out'} ${name}`,
+      tries: `${add === undefined ? 'time out' : 'extend timeout'} ${name}`,
       send: () => api.timeoutMember(server, name, seconds, reason),
       look: inTimeouts(server, name, (now) => {
         if (!now || now.until === was) return false;
@@ -335,7 +335,7 @@ export const presses = {
       at: [server, 'timeout', name],
       wants: 'lift',
       doing: 'lifted',
-      tries: `lift time out ${name}`,
+      tries: `lift timeout ${name}`,
       send: () => api.liftTimeout(server, name),
       look: inTimeouts(server, name, (timeout) => !timeout)
     }),

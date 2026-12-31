@@ -1138,8 +1138,8 @@ const ASKS = {
   'ban a member': { tab: 'members', go: on('[aria-label="ban pal1"]'), says: 'not banned', stored: ({ lists }) => lists.bans[0]?.name === 'pal1', hides: '[data-member=pal1]' },
   'transfer the group': { tab: 'members', go: steps('#transfer-owner-pal1', '#transfer-owner-pal1-confirm-yes'), says: 'not transferred', stored: ({ room }) => !room.owner, hides: '#transfer-owner-pal1' },
   'remove an owner': { tab: 'members', go: on('[aria-label="remove fo3 as owner"]'), says: 'not saved', stored: ({ room }) => !room.roster.find(({ name }) => name === 'fo3').owner, hides: '[aria-label="remove fo3 as owner"]' },
-  'lift a timeout': { tab: 'timeouts', go: on('#timeouts-lift-pal2'), says: 'not lifted', stored: ({ lists }) => lists.timeouts.length === 0, hides: '#timeouts-lift-pal2' },
-  'extend a timeout': { tab: 'timeouts', go: menu('extend pal2', '3600'), says: 'not extended', stored: ({ lists }) => lists.timeouts[0]?.until > Date.now() / 1000 + 5000 },
+  'lift a timeout': { tab: 'timeouts', go: on('#timeouts-lift-pal2'), says: 'lift timeout pal2', stored: ({ lists }) => lists.timeouts.length === 0, hides: '#timeouts-lift-pal2' },
+  'extend a timeout': { tab: 'timeouts', go: menu('extend pal2', '3600'), says: 'extend timeout pal2', stored: ({ lists }) => lists.timeouts[0]?.until > Date.now() / 1000 + 5000 },
   'ban a name': {
     tab: 'bans',
     go: async (it) => {
