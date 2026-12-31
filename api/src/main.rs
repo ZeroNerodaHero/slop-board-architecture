@@ -107,6 +107,7 @@ mod slot_ctl;
 mod slots;
 mod socket;
 mod ssrf;
+mod still;
 mod stats_follow;
 mod stats_sessions;
 mod timings;
@@ -873,7 +874,7 @@ async fn run_role() {
         s3::wait(&links.s3, Duration::from_secs(30)).await;
         unfurl::spawn_worker(links, redis_url);
     });
-    axum::serve(listener, router(state))
+    axum::serve(still::Moving(listener), router(state))
         .with_graceful_shutdown(drain_on_signal())
         .await
         .expect("server");

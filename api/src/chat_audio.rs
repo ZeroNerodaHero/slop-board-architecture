@@ -200,12 +200,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
             return Ok((StatusCode::RANGE_NOT_SATISFIABLE, out).into_response());
         }
     };
-    let got = match range {
-        Some((start, end)) => s3::get_range(&s.s3, &key, start, end).await,
-        None => s3::get(&s.s3, &key).await,
-    };
-    let bytes = match got {
-        Ok(Some(bytes)) => bytes,
+    let file = match s3::open(&s.s3, &key, range, len).await {
+        Ok(Some(file)) => file,
         Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such voice message")),
         Err(e) => {
             log::warn!("chat audio {id}: {e}");
@@ -214,13 +210,13 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     };
     match range {
         Some((start, _)) => {
-            let end = start + (bytes.len() as u64).saturating_sub(1);
+            let end = start + file.len().saturating_sub(1);
             if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")) {
                 out.insert(header::CONTENT_RANGE, v);
             }
-            Ok((StatusCode::PARTIAL_CONTENT, out, bytes).into_response())
+            Ok((StatusCode::PARTIAL_CONTENT, out, file).into_response())
         }
-        None => Ok((StatusCode::OK, out, bytes).into_response()),
+        None => Ok((StatusCode::OK, out, file).into_response()),
     }
 }
 

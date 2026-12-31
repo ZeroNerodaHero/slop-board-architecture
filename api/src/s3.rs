@@ -1,12 +1,16 @@
 use std::collections::VecDeque;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{ready, Context, Poll};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, HttpBody};
+use axum::response::{IntoResponse, Response};
 use chrono::Utc;
-use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::stream::{self, BoxStream, FuturesUnordered, StreamExt};
 use hmac::{Hmac, Mac};
+use http_body::{Frame, SizeHint};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
@@ -27,6 +31,7 @@ const FILES_KEPT: usize = 4;
 const KNOWN_WITHIN: Duration = Duration::from_millis(500);
 const NEXT_FILES_AFTER: Duration = Duration::from_millis(300);
 const SMALL_FILE: usize = 1024 * 1024;
+const PIECE: u64 = 512 * 1024;
 const NO_FILE: &str = "health-reads-no-file";
 
 type HmacSha256 = Hmac<Sha256>;
@@ -360,7 +365,7 @@ pub(crate) async fn put_file(store: &Store, key: &str, body: &Bytes, content_typ
 pub(crate) async fn get(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
     check_key(key)?;
     let got = fetch(store, key).await;
-    store.reads().got(key, &got);
+    store.reads().got(key, got.as_ref().map(|file| file.as_ref().map(Vec::len)).map_err(|_| ()));
     got
 }
 
@@ -385,6 +390,10 @@ async fn fetch(store: &Store, key: &str) -> Result<Option<Vec<u8>>, String> {
 }
 
 pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<Vec<u8>>, String> {
+    Ok(part(store, key, start, end).await?.map(|(bytes, _)| bytes))
+}
+
+async fn part(store: &Store, key: &str, start: u64, end: u64) -> Result<Option<(Vec<u8>, Option<u64>)>, String> {
     check_key(key)?;
     let found = store.found.load(Ordering::Relaxed);
     let res = send_with(store, "GET", Some(key), Some(format!("bytes={start}-{end}"))).await?;
@@ -393,17 +402,108 @@ pub(crate) async fn get_range(store: &Store, key: &str, start: u64, end: u64) ->
         return Ok(None);
     }
     if status == 206 || status == 200 {
+        let mut len = res.headers().get("content-range").and_then(|range| range.to_str().ok()?.rsplit_once('/')?.1.parse().ok());
         let mut bytes: Vec<u8> = res.bytes().await.map_err(|e| e.to_string())?.into();
         if status == 200 {
+            len = Some(bytes.len() as u64);
             bytes.truncate((end as usize).saturating_add(1));
             bytes.drain(..(start as usize).min(bytes.len()));
         }
-        return Ok(Some(bytes));
+        return Ok(Some((bytes, len)));
     }
     Err(format!(
         "s3 get {key} {start}-{end}: {status} {}",
         clip(&res.text().await.unwrap_or_default())
     ))
+}
+
+pub(crate) struct Pieces {
+    pieces: BoxStream<'static, Result<Bytes, String>>,
+    left: u64,
+}
+
+pub(crate) async fn open(store: &Store, key: &str, range: Option<(u64, u64)>, len: u64) -> Result<Option<Pieces>, String> {
+    let (start, end) = range.unwrap_or((0, len.saturating_sub(1)));
+    if end - start < PIECE {
+        let file = match range {
+            Some(_) => get_range(store, key, start, end).await?,
+            None => get(store, key).await?,
+        };
+        return Ok(file.map(|file| Pieces { left: file.len() as u64, pieces: stream::iter([Ok(file.into())]).boxed() }));
+    }
+    let count = move |store: &Store, key: &str, got: Result<Option<usize>, ()>| {
+        if range.is_none() {
+            store.reads().got(key, got);
+        }
+    };
+    let got = part(store, key, start, start + PIECE - 1).await.and_then(|got| match got {
+        Some((first, Some(stored))) => Ok(Some((first, stored))),
+        Some(_) => Err(format!("s3 get {key}: no length")),
+        None => Ok(None),
+    });
+    if got.is_err() {
+        count(store, key, Err(()));
+    }
+    let Some((first, stored)) = got? else { return Ok(None) };
+    let until = if range.is_some() { stored.min(end + 1) } else { stored };
+    let from = start + first.len() as u64;
+    if from >= until {
+        count(store, key, Ok(Some(first.len())));
+    }
+    let rest = stream::try_unfold((store.clone(), key.to_owned(), from), move |(store, key, from)| async move {
+        if from >= until {
+            return Ok(None);
+        }
+        let next = until.min(from + PIECE);
+        let why = match part(&store, &key, from, next - 1).await {
+            Ok(Some((piece, _))) if piece.len() as u64 == next - from => {
+                if next == until {
+                    count(&store, &key, Ok(Some(until as usize)));
+                }
+                return Ok(Some((piece.into(), (store, key, next))));
+            }
+            Ok(Some((piece, _))) => format!("{} bytes", piece.len()),
+            Ok(None) => "gone".to_owned(),
+            Err(e) => e,
+        };
+        count(&store, &key, Err(()));
+        log::warn!("s3 get {key} {from}-{}, in the middle of the file: {why}", next - 1);
+        Err(why)
+    });
+    Ok(Some(Pieces { left: until.saturating_sub(start), pieces: stream::iter([Ok(first.into())]).chain(rest).boxed() }))
+}
+
+impl Pieces {
+    pub(crate) fn len(&self) -> u64 {
+        self.left
+    }
+}
+
+impl HttpBody for Pieces {
+    type Data = Bytes;
+    type Error = String;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, String>>> {
+        let piece = ready!(self.pieces.poll_next_unpin(cx));
+        if let Some(Ok(bytes)) = &piece {
+            self.left = self.left.saturating_sub(bytes.len() as u64);
+        }
+        Poll::Ready(piece.map(|piece| piece.map(Frame::data)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.left == 0
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.left)
+    }
+}
+
+impl IntoResponse for Pieces {
+    fn into_response(self) -> Response {
+        Body::new(self).into_response()
+    }
 }
 
 pub(crate) async fn delete(store: &Store, key: &str) -> Result<(), String> {
@@ -533,9 +633,9 @@ impl Reads {
         }
     }
 
-    fn got(&mut self, key: &str, got: &Result<Option<Vec<u8>>, String>) {
+    fn got(&mut self, key: &str, got: Result<Option<usize>, ()>) {
         match got {
-            Ok(Some(bytes)) => self.read(key, bytes.len()),
+            Ok(Some(size)) => self.read(key, size),
             Ok(None) => {}
             Err(_) if self.good.iter().any(|k| k == key) => {}
             Err(_) => keep(&mut self.bad, key),
@@ -1125,15 +1225,16 @@ pub(crate) mod tests {
         assert!(file.is_unique(), "the upload has its answer and the file is still kept");
     }
 
-    async fn holds_a_file(ranges: bool) -> (Store, tokio::task::JoinHandle<()>) {
+    pub(crate) async fn holds(file: Bytes, ranges: bool) -> (Store, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let store = local_store(listener.local_addr().unwrap().port());
-        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| async move {
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
             let asked = headers.get("range").and_then(|r| r.to_str().ok()?.strip_prefix("bytes=")?.split_once('-').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())));
-            match asked {
-                Some((from, to)) if ranges => (axum::http::StatusCode::PARTIAL_CONTENT, FILE[from..=to.min(FILE.len() - 1)].to_vec()),
-                _ => (axum::http::StatusCode::OK, FILE.to_vec()),
-            }
+            let (len, file) = (file.len(), file.clone());
+            std::future::ready(match asked.map(|(from, to)| (from, to.min(len - 1))) {
+                Some((from, to)) if ranges => (axum::http::StatusCode::PARTIAL_CONTENT, [("content-range", format!("bytes {from}-{to}/{len}"))], file.slice(from..=to)).into_response(),
+                _ => file.into_response(),
+            })
         });
         (store, tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }))
     }
@@ -1143,7 +1244,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_part_of_a_file_is_the_same_when_storage_sends_all_of_it() {
         for ranges in [true, false] {
-            let (store, serving) = holds_a_file(ranges).await;
+            let (store, serving) = holds(Bytes::from_static(FILE), ranges).await;
             assert_eq!(get(&store, "a.mp4").await.unwrap().as_deref(), Some(FILE));
             for (from, to, want) in [(0, 9, FILE), (0, 0, b"0"), (3, 5, b"345"), (8, 40, b"89")] {
                 assert_eq!(get_range(&store, "a.mp4", from, to).await.unwrap().as_deref(), Some(want), "{from}-{to}, ranges {ranges}");
@@ -1152,6 +1253,95 @@ pub(crate) mod tests {
                 assert_eq!(get_range(&store, "a.mp4", 20, 30).await.unwrap().as_deref(), Some(&b""[..]));
             }
             serving.abort();
+        }
+    }
+
+    async fn read(store: &Store, range: Option<(u64, u64)>, len: usize) -> (u64, Vec<u8>, bool) {
+        let pieces = open(store, "a.mp4", range, len as u64).await.unwrap().unwrap();
+        let (told, mut sent) = (pieces.len(), Body::new(pieces).into_data_stream());
+        let mut got = Vec::new();
+        while let Some(piece) = sent.next().await {
+            let Ok(piece) = piece else { return (told, got, false) };
+            assert!(!piece.is_empty(), "every piece has something in it");
+            got.extend_from_slice(&piece);
+        }
+        (told, got, true)
+    }
+
+    #[tokio::test]
+    async fn a_file_in_pieces_is_the_same_file() {
+        const P: usize = PIECE as usize;
+        for ranges in [true, false] {
+            for size in [1, P - 1, P, P + 1, 3 * P, 3 * P + 5] {
+                let file = Bytes::from((0..size).map(|n| (n * 31 + n / 251) as u8).collect::<Vec<_>>());
+                let (store, serving) = holds(file.clone(), ranges).await;
+                for said in [size, size - 1, size + 2 * P] {
+                    assert!(read(&store, None, said).await == (size as u64, file.to_vec(), true), "all of {size}, {said} in the table, ranges {ranges}");
+                }
+                for from in [0, 1, P - 1, P, 2 * P + 7, size - 1] {
+                    for to in [from, from + P - 1, from + P, from + 2 * P, size - 1, size + 2 * P] {
+                        if from < size && from <= to {
+                            let part = &file[from..=to.min(size - 1)];
+                            assert!(read(&store, Some((from as u64, to as u64)), size).await == (part.len() as u64, part.to_vec(), true), "{from}-{to} of {size}, ranges {ranges}");
+                        }
+                    }
+                }
+                serving.abort();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_stops_in_the_middle_is_never_whole() {
+        use axum::http::{HeaderMap, StatusCode};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const LEN: usize = 5 * PIECE as usize;
+        for (what, status, len) in [("fails", 500, 0), ("is gone", 404, 0), ("is short", 206, 10), ("is empty", 206, 0)] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let store = local_store(listener.local_addr().unwrap().port());
+            store.found.store(true, Ordering::Relaxed);
+            let app = axum::Router::new().fallback(move |headers: HeaderMap| {
+                let begun = headers["range"].to_str().unwrap().starts_with(&format!("bytes={}-", 2 * PIECE));
+                let (status, len) = if begun { (status, len) } else { (206, PIECE as usize) };
+                std::future::ready((StatusCode::from_u16(status).unwrap(), [("content-range", format!("bytes 0-1/{LEN}"))], vec![7; len]))
+            });
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let (told, got, whole) = read(&store, None, LEN).await;
+            assert_eq!((told, got.len(), whole), (LEN as u64, 2 * PIECE as usize, false), "{what}");
+            assert!(store.reads().last_fine.is_none() && store.reads().bad.contains(&"a.mp4".to_owned()), "health takes a file that {what} for a good one");
+            let app = axum::Router::new().fallback(move || {
+                let store = store.clone();
+                async move { open(&store, "a.mp4", None, LEN as u64).await.unwrap().unwrap() }
+            });
+            let mut reader = tokio::net::TcpStream::connect(crate::finish::tests::served(app).await).await.unwrap();
+            reader.write_all(b"GET / HTTP/1.1\r\nhost: here\r\n\r\n").await.unwrap();
+            let mut said = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(10), reader.read_to_end(&mut said)).await.expect("the line is closed");
+            let head = said.windows(4).position(|at| at == b"\r\n\r\n").unwrap() + 4;
+            assert!(String::from_utf8_lossy(&said[..head]).contains(&format!("content-length: {LEN}\r\n")), "{what}");
+            assert_eq!(said.len() - head, 2 * PIECE as usize, "{what}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_line_carries_a_head_and_two_whole_files() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const LEN: usize = 3 * PIECE as usize + 5;
+        let (store, _serving) = holds(Bytes::from(vec![7; LEN]), true).await;
+        let seen = store.clone();
+        let app = axum::Router::new().route("/", axum::routing::get(move || async move { open(&store, "a.mp4", None, LEN as u64).await.unwrap().unwrap() }));
+        let mut reader = tokio::net::TcpStream::connect(crate::finish::tests::served(app).await).await.unwrap();
+        for (ask, body) in [("HEAD", 0), ("GET", LEN), ("GET", LEN)] {
+            reader.write_all(format!("{ask} / HTTP/1.1\r\nhost: here\r\n\r\n").as_bytes()).await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(reader.read_u8().await.unwrap());
+            }
+            assert!(String::from_utf8(head).unwrap().contains(&format!("content-length: {LEN}\r\n")), "{ask}");
+            let mut got = vec![0; body];
+            reader.read_exact(&mut got).await.unwrap();
+            assert!(got.iter().all(|byte| *byte == 7));
+            assert_eq!(seen.reads().last_fine.take().is_some(), ask == "GET", "health counts a file that was read to its end");
         }
     }
 
