@@ -289,6 +289,7 @@ export interface Channel {
   uid?: string;
   hidden?: boolean;
   save_seq?: number;
+  field_seqs?: Record<string, number>;
 }
 
 export type ChannelKind = 'text' | 'voice';
@@ -365,7 +366,7 @@ export interface GroupRole {
   cooldown?: number;
 }
 
-export type SavedRole = GroupRole & { left?: string[] };
+export type SavedRole = Counted<GroupRole> & { left?: string[] };
 
 export interface RoleBody {
   name: string;
@@ -431,7 +432,10 @@ export interface GroupRoom {
   join?: { pending: boolean } | null;
   told?: Told | null;
   save_seq?: number;
+  field_seqs?: Record<string, number>;
 }
+
+export type Counted<T> = T & { seq?: number };
 
 export interface Told {
   id: string;
@@ -1091,9 +1095,9 @@ export const api = {
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
   setChannelCooldown: (server: string, channel: string, seconds: number, uid?: string, turn?: SaveTurn) =>
-    savedInTurn<{ cooldown: number }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds, uid }, turn),
+    savedInTurn<Counted<{ cooldown: number }>>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/cooldown`, { seconds, uid }, turn),
   setChannelRoles: (server: string, channel: string, roles: string[], uid?: string, change?: SeersChange, turn?: SaveTurn) =>
-    savedInTurn<ChannelSeers>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }, turn),
+    savedInTurn<Counted<ChannelSeers>>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/roles`, { roles, uid, ...change }, turn),
   muteChannel: (server: string, channel: string) => request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/mute`),
   channelPins: (server: string, channel: string) =>
     request<{ pins: PinnedLine[] }>('GET', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/pins`),
@@ -1105,14 +1109,14 @@ export const api = {
   readChannel: (server: string, channel: string, id: number, uid?: string) =>
     request<null>('PUT', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}/read`, { id, uid }, { keepalive: true, untilSilent: true }),
   saveGroupName: (name: string, title: string, turn?: SaveTurn) =>
-    savedInTurn<{ title: string; renamed_at: number | null; slug: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }, turn),
+    savedInTurn<Counted<{ title: string; renamed_at: number | null; slug: string }>>('PUT', `/api/groups/${encodeURIComponent(name)}/name`, { name: title }, turn),
   setGroupBadge: (name: string, badge: string, turn?: SaveTurn) =>
-    savedInTurn<{ badge: string; badge_changed_at: number | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }, turn),
-  saveGroupAbout: (name: string, about: string, turn?: SaveTurn) => savedInTurn<{ about: string }>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }, turn),
+    savedInTurn<Counted<{ badge: string; badge_changed_at: number | null }>>('PUT', `/api/groups/${encodeURIComponent(name)}/badge`, { badge }, turn),
+  saveGroupAbout: (name: string, about: string, turn?: SaveTurn) => savedInTurn<Counted<{ about: string }>>('PUT', `/api/groups/${encodeURIComponent(name)}/about`, { about }, turn),
   saveGroupTabTitle: (name: string, tabTitle: string, turn?: SaveTurn) =>
-    savedInTurn<{ tab_title: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }, turn),
+    savedInTurn<Counted<{ tab_title: string | null }>>('PUT', `/api/groups/${encodeURIComponent(name)}/tab-title`, { tab_title: tabTitle }, turn),
   saveGroupColor: (name: string, color: string, textColor: string | null, turn?: SaveTurn) =>
-    savedInTurn<{ color: string; text_color: string | null }>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }, turn),
+    savedInTurn<Counted<{ color: string; text_color: string | null }>>('PUT', `/api/groups/${encodeURIComponent(name)}/color`, { color, text_color: textColor ?? 'auto' }, turn),
   setGroupPublic: (name: string, isPublic: boolean) => request<{ public: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/access`, { public: isPublic }),
   setGroupAdult: (name: string, adult: boolean) => request<{ adult: boolean; locked: boolean }>('PUT', `/api/groups/${encodeURIComponent(name)}/adult`, { adult }),
   liftGroupAdultLock: (name: string) => request<{ adult: boolean; locked: boolean }>('DELETE', `/api/groups/${encodeURIComponent(name)}/adult/lock`),
@@ -1155,7 +1159,7 @@ export const api = {
   groupTimeouts: (group: string, ask: PageAsk = {}) =>
     request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { tellsTime: true, signal: ask.signal }),
   transferOwnership: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/transfer`, { name }),
-  renameOwnerRole: (group: string, name: string, turn?: SaveTurn) => savedInTurn<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }, turn),
+  renameOwnerRole: (group: string, name: string, turn?: SaveTurn) => savedInTurn<Counted<{ name: string }>>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }, turn),
   revokeOwner: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/owners/${encodeURIComponent(name)}`),
   kickMember: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/kick`, { name }),
   groupMember: (group: string, name: string) => request<GroupMember>('GET', `/api/groups/${encodeURIComponent(group)}/members/${encodeURIComponent(name)}`),

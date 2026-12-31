@@ -61,7 +61,7 @@ function site(crowd) {
     [/^PUT .*\/garden\/channels\/[\w-]+\/cooldown$/, ({ seconds, uid }, path) => {
       const i = channelAt(path, uid);
       room.channels[i] = { ...room.channels[i], cooldown: seconds };
-      return ['channel_cooldown', { channel: room.channels[i].name, cooldown: seconds }, { cooldown: seconds }];
+      return ['channel_cooldown', { channel: room.channels[i].name, uid: room.channels[i].uid, cooldown: seconds }, { cooldown: seconds }];
     }],
     [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ roles, add = roles, remove = room.roles.map(({ id }) => id).filter((id) => !add.includes(id)) }) => {
       const { name } = room.channels[1];
@@ -250,7 +250,7 @@ function site(crowd) {
     return [200, done];
   };
   at.read = (path) => (path in answers ? [200, answers[path]] : [404, null]);
-  at.store = (method, path, { turn: _turn, ...body }) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body, path)[2];
+  at.store = (method, path, { turn: _turn, ...body }) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body, path);
   return at;
 }
 

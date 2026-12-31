@@ -27,7 +27,9 @@ export interface HeldRole {
   color: string;
 }
 
-export type GroupChange = GroupFact & { seq?: number };
+export type GroupChange = (GroupFact | SeersSaved) & { seq?: number };
+
+type SeersSaved = { what: 'seers_saved'; channel: string; uid?: string; roles: string[]; hidden: boolean };
 
 type GroupFact =
   | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number; has_page?: boolean | null }
@@ -39,7 +41,7 @@ type GroupFact =
       channel: { name: string; about: string; made_by: string | null; cooldown?: number; kind?: 'text' | 'voice'; user_limit?: number; home?: boolean; uid?: string };
     }
   | { what: 'unchannel'; channel: string; uid?: string }
-  | { what: 'channel_cooldown'; channel: string; cooldown: number }
+  | { what: 'channel_cooldown'; channel: string; cooldown: number; uid?: string }
   | { what: 'channel_renamed'; channel: string; name: string; uid?: string }
   | { what: 'channel_about'; channel: string; about: string }
   | { what: 'channel_order'; order: string[] }

@@ -1,6 +1,6 @@
 import { LEFT_WORDS, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft, onLeaving, sameAccount } from '@/infra/atoms/auth-atoms';
-import { inTurn, leaveLines, linesEnded, type Turn } from '@/infra/in-turn';
+import { inTurn, leaveLines, linesEnded, type Seen, type Turn } from '@/infra/in-turn';
 import { Unknown } from '@/infra/press';
 
 export interface Unsaved {
@@ -170,7 +170,7 @@ export async function saveInTurn<P>(
   parts: Part[],
   by: number,
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
-  { holds, seen }: { holds?: () => P; seen?: () => number | undefined } = {}
+  { holds, seen }: { holds?: () => P; seen?: () => Seen | Record<string, Seen> } = {}
 ): Promise<void> {
   const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount(), ends: [] };
   books.set(key, book);

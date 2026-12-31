@@ -1,8 +1,11 @@
 import { earlierPages, pressedIn } from './save-page.ts';
 
+export type Seen = number | undefined;
+
 export interface Pressed {
   n: number;
-  seen?: number;
+  seen?: Seen;
+  sights?: Record<string, Seen>;
   after?: [page: string, n: number][];
 }
 
@@ -20,7 +23,7 @@ interface How<P> {
   by?: unknown;
   pressed?: Pressed;
   holds?: () => P;
-  seen?: () => number | undefined;
+  seen?: () => Seen | Record<string, Seen>;
 }
 
 interface Press extends How<unknown> {
@@ -42,11 +45,13 @@ interface Line {
 const lines = new Map<string, Line>();
 let counted = 0;
 
-export function pressedNow(seen?: number): Pressed {
+export function pressedNow(seen?: Seen | Record<string, Seen>): Pressed {
   counted += 1;
   pressedIn(counted);
-  return { n: counted, seen, after: earlierPages() };
+  return { n: counted, ...(typeof seen === 'object' ? { sights: seen } : { seen }), after: earlierPages() };
 }
+
+export const pressedOn = ({ sights, ...pressed }: Pressed, field: string): Pressed => (sights ? { ...pressed, seen: sights[field] } : pressed);
 
 export function lastHeld<P>(key: string): P | undefined {
   const line = lines.get(key);

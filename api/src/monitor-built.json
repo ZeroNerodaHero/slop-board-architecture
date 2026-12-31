@@ -2619,7 +2619,7 @@
       "date": "2026-10-27",
       "how": [
         "Up to 200 characters.",
-        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, you are told so, also after you scrolled down, closed settings or left the group. Of your own saves the newest stays, and one that is sent again leaves another manager's newer save alone.",
+        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, you are told so, also after you scrolled down, closed settings or left the group. Of your own saves the newest stays, and one that is sent again leaves another manager's newer save alone. When two managers save at once, you see the value saved last.",
         "Owners and roles with the about power can change it."
       ],
       "also": [
@@ -2637,7 +2637,7 @@
       "pr": 637,
       "how": [
         "Up to 60 characters.",
-        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, a notice names it, also after you closed settings or left the group. Of your own saves the newest stays, and one that is sent again leaves another manager's newer save alone.",
+        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, a notice names it, also after you closed settings or left the group. Of your own saves the newest stays, and one that is sent again leaves another manager's newer save alone. When two managers save at once, you see the value saved last.",
         "Owners and roles with the about power can change it."
       ],
       "also": [

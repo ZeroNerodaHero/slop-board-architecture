@@ -3857,7 +3857,7 @@ test('an answer that comes to another account or another group writes nothing', 
     await arrive('/groups/slop')
     let answer: (about: string) => void = () => undefined
     let wrote = 0
-    const saving = savedInRoom('slop', new Promise<string>((done) => (answer = done)), () => false, (now) => ((wrote += 1), now))
+    const saving = savedInRoom('slop', new Promise<string>((done) => (answer = done)), () => false, (about) => ((wrote += 1), { what: 'about', about }))
     await goes()
     answer('mine')
     await saving

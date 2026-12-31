@@ -8,6 +8,7 @@ import {
   type Channel,
   channelChanged,
   type ChannelSeers,
+  type Counted,
   type GroupLines,
   type GroupRole,
   type GroupRoom,
@@ -38,6 +39,7 @@ import {
   type EarlyChannel,
   isOutside,
   missedRenames,
+  isOlder,
   mustAsk,
   replayChanges,
   replayMembers,
@@ -399,7 +401,7 @@ export async function savedInRoom<T>(
   server: string,
   saving: Promise<T>,
   isOwn: (change: GroupChange, done: T) => boolean,
-  write: (room: GroupRoom, done: T) => GroupRoom
+  tells: (done: T, room: GroupRoom) => GroupChange
 ): Promise<T> {
   const heard: GroupChange[] = [];
   const landed = roomLanded;
@@ -407,8 +409,12 @@ export async function savedInRoom<T>(
   edits.add(heard);
   const done = await saving.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
-  if (!same() || room?.name !== server || heard.some((change) => isOwn(change, done))) return done;
-  store.set(roomAtom, write(room, done));
+  if (!same() || room?.name !== server) return done;
+  const change = tells(done, room);
+  if (change.what === 'role' && !room.roles.some(({ id }) => id === change.role.id)) return done;
+  if (change.seq === undefined && heard.some((one) => isOwn(one, done))) return done;
+  if (change.seq !== undefined) for (const load of loads) load.heard.push(change);
+  store.set(roomAtom, withGroupChange(room, change, store.get(meAtom) ?? null));
   if (landed !== roomLanded) void loadRoom();
   return done;
 }
@@ -419,8 +425,10 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   const done = await sent(() => api.editChannel(server, from, edit, givesUp, turn)).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return;
-  if (!heard.some((change) => change.what === 'channel_renamed' && change.channel === from && change.name === done.name)) hearRename(room, from, done.name, done.uid);
-  const now = store.get(roomAtom) ?? room;
+  const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
+  if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) hearRename(room, from, done.name, done.uid);
+  const now = withSeq(store.get(roomAtom) ?? room, change);
+  store.set(roomAtom, now);
   if (edit.about === undefined || heard.some((change) => change.what === 'channel_about' && change.channel === done.name && change.about === done.about)) return;
   if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withAbout(now, done.name, done.about));
 }
@@ -443,7 +451,7 @@ export async function deleteChannel(server: string, channel: string, uid?: strin
   await inTheMeant(server, api.deleteChannel(server, channel, uid));
 }
 
-export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string, change?: SeersChange, turn?: SaveTurn): Promise<ChannelSeers> {
+export function setChannelRoles(server: string, channel: string, roles: string[], uid?: string, change?: SeersChange, turn?: SaveTurn): Promise<Counted<ChannelSeers>> {
   return inTheMeant(server, api.setChannelRoles(server, channel, roles, uid, change, turn));
 }
 
@@ -577,6 +585,8 @@ const loads = new Set<{ heard: GroupChange[]; crossed: boolean; slow: boolean; s
 let roomAsk = 0;
 let roomNeeded = 0;
 let roomLanded = 0;
+let roomReadAt = 0;
+const ROOM_KEEPS_MS = 30 * 60_000;
 let refreshMissed: { ask: number; err: unknown } = { ask: 0, err: null };
 let linkReturned = false;
 const roomAgain = askAgain(() => void loadRoom([], true), viewerSure);
@@ -630,6 +640,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
   const mine = attempt;
   const account = store.get(accountAtom);
   const ask = ++roomAsk;
+  const readFrom = Date.now();
   if (!retry) roomNeeded = ask;
   linkReturned = false;
   const had = store.get(roomAtom);
@@ -658,6 +669,7 @@ async function loadRoom(carried: GroupChange[] = [], retry = false, seen?: strin
     let before = store.get(roomAtom);
     if (load.crossed) return load.slow ? undefined : loadRoom(before ? [] : load.heard.filter((change) => change.what === 'access' || joinsMe(change)));
     roomLanded = ask;
+    roomReadAt = readFrom;
     unheard = got.told && shutAt !== null ? { told: got.told, shutAt } : null;
     if (!newerMissed()) roomAgain.stop();
     const { room: replayed, asks } = replayChanges(got, load.heard, store.get(meAtom) ?? null, early);
@@ -886,7 +898,10 @@ function applyNow(change: GroupChange): void {
   const room = store.get(roomAtom);
   if (change.what === 'unchannel' && !takenByAnother(room?.channels, change.channel, change.uid)) dropMark(open, change.channel);
   if (!room) return hearEarly(change);
+  const older = isOlder(room, change);
+  if (change.seq !== undefined && room.save_seq !== undefined && Date.now() - roomReadAt > ROOM_KEEPS_MS && [...loads].every((load) => load.slow || load.stale())) void loadRoom();
   if (change.what === 'channel_renamed') {
+    if (older) return;
     hearRename(room, change.channel, change.name, change.uid);
     return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
   }
@@ -901,10 +916,10 @@ function applyNow(change: GroupChange): void {
   if ((change.what === 'joined' || change.what === 'left' || change.what === 'banned') && change.who === me) chat?.maySay(change.what === 'joined');
   switch (change.what) {
     case 'banned':
-      if (change.who !== me) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
+      if (change.who !== me && !older) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
       break;
     case 'unbanned':
-      tellModLists({ what: 'unbanned', who: change.who });
+      if (!older) tellModLists({ what: 'unbanned', who: change.who });
       break;
     case 'channel':
       if (next === room) break;
@@ -920,10 +935,10 @@ function applyNow(change: GroupChange): void {
       if (next !== room) store.set(pinsTickAtom, store.get(pinsTickAtom) + 1);
       break;
     case 'channel_cooldown':
-      chat?.settleWaits({}, [{ name: change.channel, cooldown: change.cooldown }]);
+      if (!older) chat?.settleWaits({}, [{ name: next.channels?.find((c) => change.uid && c.uid === change.uid)?.name ?? change.channel, cooldown: change.cooldown }]);
       break;
     case 'title':
-      if (change.slug) learnSlugs([{ name: room.name, slug: change.slug }]);
+      if (change.slug && !older) learnSlugs([{ name: room.name, slug: change.slug }]);
       break;
     case 'access':
       if (opens) pickUpLines(room.name);
