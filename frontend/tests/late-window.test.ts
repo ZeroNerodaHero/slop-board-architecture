@@ -3043,6 +3043,160 @@ test('channel window: an older press that breaks off twice is not told while a n
   assert.deepEqual([windowSent().length, has(SHUT.edit), stage.shown], [3, false, []])
 })
 
+for (const [what, late] of [['about', editLate], ['name', nameLate]] as const)
+  test(`channel window, ${what}: it closes as soon as the second try is stored, while the group is still read for the first`, async () => {
+    await late()
+    const [first] = waits.splice(0)
+    slow = /^GET .*\/slop$/
+    lost = [PUT_ONE, () => {
+      lost = null
+      throw new TypeError('Load failed')
+    }]
+    first!.go()
+    await pass(500)
+    assert.deepEqual([waits.length > 0, windowSent().length, has(SHUT.edit), stage.shown], [true, 2, false, []])
+    slow = null
+    await restLands()
+    assert.deepEqual([windowSent().length, stage.shown], [0, []])
+  })
+
+for (const settingsOpen of [true, false])
+  test(`channel window: a rename left unwritten because of a newer one made in settings is not told${settingsOpen ? '' : ', settings closed'}`, async () => {
+    await nameLate()
+    await shutOne(SHUT.edit)
+    const [first] = waits.splice(0)
+    slow = null
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    type('channel-name', 'newer')
+    await submit('channel-name')
+    await pass(500)
+    if (!settingsOpen) await shut()
+    let breaks = true
+    lost = [PUT_ONE, () => {
+      if (!breaks) return says(409, { error: 'changed somewhere else', code: 'save_left' })
+      breaks = false
+      throw new TypeError('Load failed')
+    }]
+    first!.go()
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news', 'newer', 'news'], []])
+  })
+
+const settingsRename = async (answer: () => Response) => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  const [first] = waits.splice(0)
+  slow = null
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  type('channel-name', 'newer')
+  lost = [PUT_ONE, answer]
+  await submit('channel-name')
+  await pass(500)
+  await shut()
+  return first!
+}
+
+for (const [what, answer] of [
+  ['the api refused', () => says(403, { error: 'not your channel' })],
+  ['that somebody else had overtaken too', () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+] as const)
+  test(`channel window: a rename left unwritten is told when the newer one in settings is one ${what}`, async () => {
+    const first = await settingsRename(answer)
+    const before = stage.shown.length
+    lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    first.go()
+    await pass(500)
+    lost = null
+    assert.deepEqual(stage.shown.slice(before), ['group-action-error: not saved: changed somewhere else'])
+  })
+
+test('channel window: a rename that is not saved waits for a newer one that is still out, and is told when that one fails', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  await shutOne(SHUT.edit)
+  const [older, newer] = waits.splice(0)
+  slow = null
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  older!.go()
+  await pass(500)
+  assert.deepEqual(stage.shown, [])
+  lost = [PUT_ONE, () => says(403, { error: 'not your channel' })]
+  newer!.go()
+  await pass(500)
+  lost = null
+  assert.match(stage.shown.join(), /changed somewhere else/)
+  assert.match(stage.shown.join(), /not your channel/)
+})
+
+test('channel window: a rename left unwritten is not told when the newer one in settings breaks off and its second try is stored', async () => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  const [first] = waits.splice(0)
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  type('channel-name', 'newer')
+  await submit('channel-name')
+  const [newer] = waits.splice(0)
+  await shut()
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  first!.go()
+  await pass(500)
+  assert.deepEqual(stage.shown, [])
+  lost = [PUT_ONE, () => {
+    lost = null
+    throw new TypeError('Load failed')
+  }]
+  newer!.go()
+  await pass(500)
+  assert.equal(waits.length, 1)
+  assert.deepEqual(stage.shown, [])
+  slow = null
+  await restLands()
+  assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news', 'newer', 'newer'], []])
+})
+
+test('channel window: an older rename without an answer is told too when the newer one is refused', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  await shutOne(SHUT.edit)
+  const [older, newer] = waits.splice(0)
+  slow = null
+  lost = [PUT_ONE, () => says(500, { error: 'server error' })]
+  older!.go()
+  await pass(12_000)
+  assert.deepEqual(stage.shown, [])
+  lost = [PUT_ONE, () => says(403, { error: 'not your channel' })]
+  newer!.go()
+  await pass(500)
+  lost = null
+  assert.match(stage.shown.join(), /server error/)
+  assert.match(stage.shown.join(), /not your channel/)
+})
+
+test('channel window: a rename that gets no answer is told after a newer one was refused as taken', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  const [, newer] = waits.splice(0)
+  lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+  newer!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  assert.deepEqual(stage.shown, ['channel-edit-status: name taken'])
+  await shutOne(SHUT.edit)
+  await pass(32_000)
+  assert.match(stage.shown.join(), /^group-action-error: .*no answer$/)
+})
+
 test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {
   await nameLate()
   await pressAgain('name', 'newer')

@@ -6,6 +6,7 @@ import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } fro
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
+import { overtakenIn } from '@/infra/own-saves';
 import { DONE, kept, looked, Overtaken, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -154,15 +155,6 @@ const roleOf = (server: string, id: string): string => {
 
 const timeoutOf = (server: string, name: string): number | null => roomHere(server)?.roster?.find(named(name))?.timeout ?? null;
 
-const newest = new Map<string, number>();
-
-function overtakenIn(at: string[], fields: string[], n: number): (which?: string[]) => boolean {
-  const me = store.get(meAtom);
-  const keyOf = (field: string) => JSON.stringify([me, ...at, field]);
-  for (const key of fields.map(keyOf)) newest.set(key, Math.max(n, newest.get(key) ?? 0));
-  return (which = fields) => which.every((field) => (newest.get(keyOf(field)) ?? 0) > n);
-}
-
 export const presses = {
   join: (server: string) =>
     press<{ pending?: boolean } | null>({
@@ -270,8 +262,8 @@ export const presses = {
     const save = async () => {
       const { left = [] } = await editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn && { ...turn, pressed: pressedOn(turn.pressed, 'name'), parts }, (send) =>
         press<SavedChannel>({
-          at: [server, 'edit channel', now.uid ?? now.name, ...fields, ...(turn?.leaving ? ['once more'] : [])],
-          wants: turn ? [edit, turn.pressed.n] : edit,
+          at: [server, 'edit channel', now.uid ?? now.name, ...fields, ...(turn ? [turn.pressed.n] : []), ...(turn?.leaving ? ['once more'] : [])],
+          wants: edit,
           tries: `save channel ${now.name}`,
           send,
           look: inRoom(server, saved, savedOrNot)
@@ -279,8 +271,8 @@ export const presses = {
       );
       if (left.length > 0) throw partsLeft(left);
     };
-    return save().catch((err: unknown) => {
-      throw isOvertaken?.(leftOf(err)) && (leftUnwritten(err) || !refusedForSure(err)) ? new Overtaken() : err;
+    return save().catch(async (err: unknown) => {
+      throw (leftUnwritten(err) || !refusedForSure(err)) && (await isOvertaken?.(leftOf(err))) ? new Overtaken() : err;
     });
   },
   setChannelOrder: (server: string, order: string[]) =>

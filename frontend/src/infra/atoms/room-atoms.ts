@@ -33,6 +33,7 @@ import { type GroupChange, groupTopic } from '@/infra/frames';
 import type { Late } from '@/infra/late-changes';
 import { lastLogin } from '@/infra/login-mark';
 import { dropMark, hearPin, marksNow, pinPlace, pressMark, pressPin, renameMark, withMute, withOwnMarks } from '@/infra/own-marks';
+import { ownSave } from '@/infra/own-saves';
 import { kept, looked, Overtaken, press } from '@/infra/press';
 import { onPrefetch, prefetch, takePrefetched } from '@/infra/prefetch';
 import {
@@ -425,9 +426,12 @@ export async function savedInRoom<T>(
 }
 
 export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn, sent: (send: () => Promise<SavedChannel>) => Promise<SavedChannel> = (send) => send()): Promise<SavedChannel> {
+  const { uid, ...fields } = edit;
   const heard: GroupChange[] = [];
   edits.add(heard);
-  const done = await sent(() => api.editChannel(server, from, edit, givesUp, turn)).finally(() => edits.delete(heard));
+  const sending = sent(() => api.editChannel(server, from, edit, givesUp, turn));
+  if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left));
+  const done = await sending.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return done;
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };

@@ -1516,12 +1516,12 @@ function ChannelDialog({
       async (_, turn) => {
         if (!same()) return;
         turn.leaving?.cut();
-        try {
-          await presses.editChannel(server, now, base, edit, turn);
-          end.saved = true;
-        } catch (err) {
-          if (!turn.cut.aborted) end.errors.push(err);
-        }
+        const sentAgain = new Promise<void>((done) => turn.cut.addEventListener('abort', () => done(), { once: true }));
+        const ends = presses.editChannel(server, now, base, edit, turn).then(
+          () => !turn.cut.aborted && (end.saved = true),
+          (err: unknown) => !turn.cut.aborted && end.errors.push(err)
+        );
+        await Promise.race([ends, sentAgain]);
       },
       true,
       { seen: () => ({ name: seenOf(own, 'name'), about: seenOf(own, 'about') }) }
@@ -1531,7 +1531,7 @@ function ChannelDialog({
     else
       for (const err of end.errors)
         if (here.current) setStatus(messageOf(err));
-        else if (!(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
+        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
     setSending(false);
     return end.saved;
   }
