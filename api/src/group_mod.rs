@@ -888,8 +888,8 @@ async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let mut tx = s.db.begin().await?;
     let mut book = save_turns::of_group(&mut tx, &group).await?;
     let (was, was_text): (String, Option<String>) = sqlx::query_as("SELECT color, text_color FROM groups WHERE name = $1").bind(&group).fetch_one(&mut *tx).await?;
-    let text_color = asked.unwrap_or_else(|| was_text.clone());
-    let way = book.asks("color", save_turns::by(who.id, &body.turn), save_turns::now_is(was == color && was_text == text_color));
+    let text_color = asked.clone().unwrap_or_else(|| was_text.clone());
+    let way = book.asks("color", save_turns::by(who.id, &body.turn), save_turns::part_is(asked.is_none(), was == color && was_text == text_color));
     if way == Way::Write {
         sqlx::query("UPDATE groups SET color = $2, text_color = $3, save_turns = COALESCE($4, save_turns) WHERE name = $1").bind(&group).bind(&color).bind(&text_color).bind(book.changed()).execute(&mut *tx).await?;
     }
@@ -1374,7 +1374,7 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
         return Err(out_of_reach());
     }
     let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
-    let way = book.asks("seers", save_turns::by(who.id, &body.turn), save_turns::now_is(changed.is_empty() && hidden == was_hidden));
+    let way = book.asks("seers", save_turns::by(who.id, &body.turn), save_turns::part_is(part, changed.is_empty() && hidden == was_hidden));
     if way == Way::Left {
         book.keep_in_channel(&mut tx, uid).await?;
         tx.commit().await?;
@@ -3974,6 +3974,46 @@ mod tests {
             assert!(is_left(says("owner", 0, json!({ "page": "new", "n": 3, "seen": seen, "after": [[old, 9]] })).await), "{what}: the same word of another account is somebody else");
             assert_eq!(k.value(&save).await, theirs, "{what}");
         }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn what_a_row_has_forgotten_holds_back_who_had_not_seen_it() {
+        let k = keeps("svf").await;
+        let forget = async |counter: i64| {
+            for of in ["groups SET save_turns = $2 WHERE name = $1", "channels SET save_turns = $2 WHERE server = $1"] {
+                sqlx::query(&format!("UPDATE {of}")).bind(&k.group).bind(json!({ "seq": counter, "gone": counter })).execute(&k.db).await.unwrap();
+            }
+        };
+        for save in saves_of(&k).await {
+            let what = save.what;
+            let written = |said: &(StatusCode, Value)| said.0.is_success() && said.1["left"].is_null();
+            assert!(written(&k.says("owner", &save, 0, None).await), "{what}");
+            let stored = k.value(&save).await;
+            forget(5).await;
+            for page in ["a", "b"] {
+                assert!(is_left(k.says("owner", &save, 2, Some(json!({ "page": page, "n": 1, "seen": 4 }))).await), "{what}: page {page}");
+                assert_eq!(k.value(&save).await, stored, "{what}: page {page}");
+            }
+            forget(11).await;
+            let same = k.says("owner", &save, 0, Some(json!({ "page": "c", "n": 1 }))).await;
+            assert!(written(&same), "{what}: {}", same.1);
+            assert_eq!(k.value(&save).await, stored, "{what}");
+            assert!(is_left(k.says("helper", &save, 2, Some(json!({ "page": "d", "n": 1, "seen": 10 }))).await), "{what}: somebody else");
+            assert_eq!(k.value(&save).await, stored, "{what}");
+            let next = k.says("owner", &save, 1, Some(json!({ "page": "c", "n": 2, "seen": 10 }))).await;
+            assert!(written(&next), "{what}: the next save of the page that was answered: {}", next.1);
+            assert_ne!(k.value(&save).await, stored, "{what}");
+        }
+        let (helpers, shapers) = (k.roles["helpers"], k.roles["shapers"]);
+        let adds = async |role: uuid::Uuid, turn: Value| k.send("PUT", "owner", "/channels/both/roles", json!({ "roles": [], "add": [role], "remove": [], "turn": turn })).await;
+        assert!(k.send("PUT", "owner", "/channels/both/roles", json!({ "roles": [helpers] })).await.0.is_success());
+        forget(11).await;
+        assert!(adds(helpers, json!({ "page": "e", "n": 1 })).await.0.is_success(), "a role that is there already");
+        assert!(is_left(adds(shapers, json!({ "page": "e", "n": 2, "seen": 10 })).await), "it said nothing of the other role");
+        let sees: Vec<uuid::Uuid> = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect();
+        assert_eq!(sees, [helpers]);
         k.done().await;
     }
 
