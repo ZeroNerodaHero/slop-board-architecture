@@ -342,8 +342,8 @@ for (const phone of [true, false]) {
     const page = await open(browser, net, '/board/random/two', { phone });
     await toSecond(page, 2.5);
     await page.evaluate(() => {
-      const play = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
+      const play = HTMLVideoElement.prototype.play;
+      HTMLVideoElement.prototype.play = function () {
         return this.muted ? play.call(this) : Promise.reject(new DOMException('no', 'NotAllowedError'));
       };
     });

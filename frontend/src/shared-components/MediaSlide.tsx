@@ -203,7 +203,7 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
   const firstFrame = (el: HTMLVideoElement) => {
     if (seen || !touch) return;
     const show = () => setSeen(true);
-    if ('requestVideoFrameCallback' in el) el.requestVideoFrameCallback(show);
+    if (!el.paused && 'requestVideoFrameCallback' in el) el.requestVideoFrameCallback(show);
     else requestAnimationFrame(() => requestAnimationFrame(show));
   };
 

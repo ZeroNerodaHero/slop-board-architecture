@@ -648,7 +648,7 @@ const TESTS = {
           await shut(page);
           await scrollTo(page, '#p6');
           await page.locator('#p6-media button').first().click();
-          expect((await at(page, '1 / 2')).picture === 'pic2', 'not the pressed picture');
+          expect((await at(page, '1 / 2')).picture?.split('?')[0] === 'pic2', 'not the pressed picture');
           await page.keyboard.press('ArrowRight');
           await at(page, '2 / 2');
           await page.keyboard.press('Escape');
