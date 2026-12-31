@@ -18,6 +18,7 @@ const FAILED: &str = "human check failed. try again";
 const OUR_FAULTS: [&str; 3] = ["missing-input-secret", "invalid-input-secret", "internal-error"];
 const TOKEN_FAULTS: [&str; 3] = ["missing-input-response", "invalid-input-response", "timeout-or-duplicate"];
 const BAD_REQUEST: &str = "bad-request";
+const MADE_UP_TOKEN: &str = "made-up-token-of-the-api-itself";
 const UNREACHABLE: &str = "human check unavailable. try again soon";
 
 #[derive(Clone, Default)]
@@ -56,6 +57,11 @@ impl Config {
                 Config::default()
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asking(address: &str, secret: &str) -> Self {
+        Config { keys: Some(Keys { site_key: "public-key".into(), secret: secret.into(), address: address.to_owned() }) }
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -119,7 +125,7 @@ fn outcome(answer: Result<bool, String>) -> Result<(), ApiError> {
         Ok(true) => Ok(()),
         Ok(false) => Err(ApiError::new(StatusCode::FORBIDDEN, FAILED)),
         Err(e) => {
-            log::warn!("turnstile: siteverify body: {e}");
+            log::warn!("turnstile: siteverify: {e}");
             Err(unreachable())
         }
     }
@@ -130,31 +136,43 @@ pub(crate) async fn verify(s: &AppState, token: Option<&str>, ip: &str) -> Resul
     let Some(token) = usable_token(token) else {
         return Err(ApiError::new(StatusCode::FORBIDDEN, MISSING));
     };
-    let form = {
-        let mut form = url::form_urlencoded::Serializer::new(String::new());
-        form.append_pair("secret", &keys.secret).append_pair("response", token);
-        if ip != "?" {
-            form.append_pair("remoteip", ip);
-        }
-        form.finish()
+    siteverify(&s.outside.human, request(&s.http, keys, token, ip)).await
+}
+
+pub(crate) async fn own_ask(http: &reqwest::Client, config: &Config) -> Option<bool> {
+    let keys = config.keys.as_ref()?;
+    let (works, answer) = ask(request(http, keys, MADE_UP_TOKEN, "?")).await;
+    if works != Some(true) {
+        log::warn!("turnstile: the api's own ask: {:?}", answer.map(|a| a.error_codes));
+    }
+    works
+}
+
+fn request(http: &reqwest::Client, keys: &Keys, token: &str, ip: &str) -> reqwest::RequestBuilder {
+    let mut form = url::form_urlencoded::Serializer::new(String::new());
+    form.append_pair("secret", &keys.secret).append_pair("response", token);
+    if ip != "?" {
+        form.append_pair("remoteip", ip);
+    }
+    http.post(&keys.address).timeout(SITEVERIFY_TIMEOUT).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(form.finish())
+}
+
+async fn ask(req: reqwest::RequestBuilder) -> (Option<bool>, Result<Answer, String>) {
+    let (status, body) = match crate::timings::call_text("check", "POST", "human check", req).await {
+        Ok(got) => got,
+        Err(e) => return (Some(false), Err(e.to_string())),
     };
-    siteverify(&s.outside.human, s.http.post(&keys.address).timeout(SITEVERIFY_TIMEOUT).header(header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(form)).await
+    let answer = Answer::read(&body);
+    if !(200..300).contains(&status) {
+        let said = answer.ok().filter(|_| (400..500).contains(&status));
+        return (said.map_or(Some(false), |answer| answer.works_outside_2xx()), Err(format!("http {status}")));
+    }
+    (answer.as_ref().map_or(Some(false), Answer::works), answer.map_err(|e| format!("body: {e}")))
 }
 
 async fn siteverify(check: &Check, req: reqwest::RequestBuilder) -> Result<(), ApiError> {
-    let (status, body) = crate::timings::call_text("check", "POST", "human check", req).await.map_err(|e| {
-        check.heard(Some(false));
-        log::warn!("turnstile: siteverify: {e}");
-        unreachable()
-    })?;
-    if !(200..300).contains(&status) {
-        let said = Answer::read(&body).ok().filter(|_| (400..500).contains(&status));
-        check.heard(said.map_or(Some(false), |answer| answer.works_outside_2xx()));
-        log::warn!("turnstile: siteverify: http {status}");
-        return Err(unreachable());
-    }
-    let answer = Answer::read(&body);
-    check.heard(answer.as_ref().map_or(Some(false), Answer::works));
+    let (works, answer) = ask(req).await;
+    check.heard(works);
     outcome(answer.map(Answer::passed))
 }
 
@@ -307,6 +325,38 @@ mod tests {
         assert_eq!(codes, ["502", "timeout", "timeout"]);
         let kept = format!("{faults:?}");
         assert!(!kept.contains("private") && !kept.contains("198.51.100.7"), "{kept}");
+
+        its_own_ask_tells_a_working_check_from_a_wrong_secret_and_a_dead_line().await;
+        let row = line("check", name);
+        assert_eq!((row.n, row.err), (8, 4), "own asks are in the table too");
+    }
+
+    async fn its_own_ask_tells_a_working_check_from_a_wrong_secret_and_a_dead_line() {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let heard = asked.clone();
+        let cloudflare = Router::new().fallback(move |form: String| {
+            heard.lock().unwrap().push(form.clone());
+            async move {
+                let code = if !form.contains("secret=right-secret") {
+                    "invalid-input-secret"
+                } else if form.contains(MADE_UP_TOKEN) {
+                    "invalid-input-response"
+                } else {
+                    "bad-request"
+                };
+                Json(json!({ "success": false, "error-codes": [code] }))
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let up = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, cloudflare).await.unwrap() });
+        let http = reqwest::Client::new();
+        assert_eq!(own_ask(&http, &Config::default()).await, None, "off, or no secret");
+        assert_eq!(own_ask(&http, &Config::asking("http://127.0.0.1:1/", "right-secret")).await, Some(false), "nothing answers");
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(own_ask(&http, &Config::asking(&up, "right-secret")).await, Some(true), "it read the made-up token");
+        assert_eq!(own_ask(&http, &Config::asking(&up, "old-secret")).await, Some(false));
+        assert_eq!(*asked.lock().unwrap(), [format!("secret=right-secret&response={MADE_UP_TOKEN}"), format!("secret=old-secret&response={MADE_UP_TOKEN}")]);
     }
 
     #[tokio::test]
