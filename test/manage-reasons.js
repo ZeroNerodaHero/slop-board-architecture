@@ -828,46 +828,179 @@ add('an emote that failed, the plus out of view: after ok a name that is taken i
   await it.until(async () => (await told()).length, 1, 'the notice of the name');
   same((await told())[0].includes('taken'), true, `the words of the name: ${await told()}`);
 });
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const EMOTE_LIST = '/api/groups/garden/emotes';
+const holdsNext = (it) => {
+  let answer;
+  it.at.held = new Promise((done) => (answer = done));
+  return answer;
+};
+const told = async (it) => (await notices(it)).filter(([id]) => id !== 'emote-view');
+const okay = (it) => it.press('#emote-error-dialog button:has-text("ok")');
+const readersLine = (it) => it.page.locator('#emote-error').evaluate((one) => [one.textContent, one.getAttribute('aria-live')]);
+const listTold = async (it, when) => {
+  await it.until(() => told(it), [['emote-error-dialog', 'emotes no list ok']], `the notice of the list ${when}`, 6000);
+  const heard = await it.page.locator('#emote-error-dialog').evaluate((one) => ['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(one.getAttribute(key))?.textContent));
+  same(heard, ['emotes', 'no list'], 'the heading and the reason, as they are heard');
+  same(await it.page.locator('#emote-error-dialog').evaluate((one) => one.contains(document.activeElement)), true, 'the notice has the focus');
+  same(await readersLine(it), ['no list', null], 'the line for readers is not heard beside it');
+  await okay(it);
+  await it.until(() => told(it), [], 'the notice of the list after ok');
+  await wait(300);
+  same([await told(it), (await readersLine(it))[0]], [[], ''], 'nothing is told again');
+  if (await it.page.locator(PLUS).count()) same(await plusLooks(it), ['add emote', false, true], 'the plus after ok');
+};
+const renamesHeld = async (it) => {
+  const stored = holdsNext(it);
+  for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill('leaf');
+  await it.page.keyboard.press('Enter');
+  await it.until(() => it.at.sent.filter((one) => one.startsWith(`PATCH ${EMOTE_LIST}/`)).length, 1, 'the rename that was sent');
+  await it.press('#emote-view-close');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+  return stored;
+};
+const deletesHeld = async (it) => {
+  const refused = holdsNext(it);
+  for (const step of FAIL.slice(1)) await it.press(step);
+  await it.until(() => it.at.sent.filter((one) => one.startsWith(`DELETE ${EMOTE_LIST}/`)).length, 1, 'the delete that was sent');
+  return refused;
+};
+const DELETED = [['emote-error-dialog', 'delete emote wave_0 try again later ok']];
+const bothFail = async (it, order, stored, refused, first) => {
+  const reads = async () => {
+    it.at.trouble = '';
+    it.at.broken = EMOTE_LIST;
+    stored();
+    await it.until(async () => (await readersLine(it))[0], 'no list', 'the list could not be read');
+  };
+  const refuses = async () => {
+    it.at.trouble = 'try again later';
+    refused();
+    await it.until(() => told(it), first, 'the notice of the change');
+  };
+  for (const step of order === 'after' ? [refuses, reads] : [reads, refuses]) await step();
+  await wait(200);
+  same([await told(it), (await readersLine(it))[1]], [first, null], 'the notice when both have failed');
+};
 for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
   for (const order of ['after', 'before'])
     add(`an emote that failed, the plus out of view: ${size}, a list that cannot be read, asked ${order} it, is told after ok`, { ...how, emotes: 49 }, async (it) => {
-      const holds = () => new Promise((done) => (it.at.held = new Promise((go) => done(go))));
-      const list = '/api/groups/garden/emotes';
-      const sent = (what) => it.until(() => it.at.sent.filter((one) => one.startsWith(`${what} ${list}/`)).length, 1, `the ${what} that was sent`);
-      const line = () => it.page.locator('#emote-error').textContent();
-      const first = [['emote-error-dialog', 'delete emote wave_0 try again later ok']];
       it.at.drawn = true;
       await gridStands(it);
-      const stored = await holds();
-      for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
-      await it.page.locator('#emote-rename-form input').fill('leaf');
-      await it.page.keyboard.press('Enter');
-      await sent('PATCH');
-      await it.press('#emote-view-close');
-      await it.page.locator('#emote-view').waitFor({ state: 'detached' });
-      const refused = await holds();
-      for (const step of FAIL.slice(1)) await it.press(step);
-      await sent('DELETE');
-      const reads = async () => {
-        it.at.trouble = '';
-        it.at.broken = list;
-        stored();
-        await it.until(line, 'no list', 'the list could not be read');
-      };
-      const refuses = async () => {
-        it.at.trouble = 'try again later';
-        refused();
-        await it.until(() => notices(it), first, 'the notice of the delete');
-      };
-      for (const step of order === 'after' ? [refuses, reads] : [reads, refuses]) await step();
-      same(await notices(it), first, 'the notice when both have failed');
-      await it.press('#emote-error-dialog button:has-text("ok")');
-      await it.until(() => notices(it), [], 'the notice after ok');
-      const quiet = () => it.page.locator('#emote-error').evaluate((one) => [one.textContent, one.getAttribute('aria-live')]);
-      await it.until(quiet, ['no list', 'polite'], 'the line for readers after ok');
-      same((await plusLooks(it)).slice(0, 2), ['add emote: no list', true], 'the red plus after ok');
-      if (how.touch !== false) same(await it.page.locator('#emote-add-why').innerText(), 'no list', 'the line at the plus');
+      const stored = await renamesHeld(it);
+      await bothFail(it, order, stored, await deletesHeld(it), DELETED);
+      await okay(it);
+      await listTold(it, 'after ok');
     });
+for (const order of ['after', 'before'])
+  add(`a list of emotes that cannot be read in a full group: a phone, asked ${order} a delete that failed, is told after ok`, { emotes: 50 }, async (it) => {
+    it.at.drawn = true;
+    await it.press(FAIL[0]);
+    const stored = await renamesHeld(it);
+    await bothFail(it, order, stored, await deletesHeld(it), DELETED);
+    await okay(it);
+    await listTold(it, 'after ok');
+  });
+for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
+  add(`a list of emotes that cannot be read while an emote is open: ${size}, asked after a rename that failed, is told after ok`, { ...how, emotes: 2 }, async (it) => {
+    it.at.drawn = true;
+    await it.press(FAIL[0]);
+    const stored = await renamesHeld(it);
+    const refused = holdsNext(it);
+    for (const step of ['[data-emote=wave_0]', '#emote-view-rename']) await it.press(step);
+    await it.page.locator('#emote-rename-form input').fill('bud');
+    await it.page.keyboard.press('Enter');
+    await it.until(() => it.at.sent.filter((one) => one.startsWith(`PATCH ${EMOTE_LIST}/`)).length, 2, 'the renames that were sent');
+    await bothFail(it, 'after', stored, refused, [['emote-error-dialog', 'rename emote wave_0 try again later ok']]);
+    await okay(it);
+    await listTold(it, 'after ok');
+    same(await it.page.locator('#emote-view').count(), 1, 'the window of the emote is still open');
+  });
+const uploadsOne = async (it) => {
+  await it.page.locator('#emote-file').setInputFiles({ name: 'bud.png', mimeType: 'image/png', buffer: PICTURE });
+  await it.press('#crop-use:not([disabled])');
+  await it.until(() => it.at.sent.filter((one) => one.startsWith(`POST ${EMOTE_LIST}`)).length, 1, 'the upload that was sent');
+};
+const STORED = {
+  'a delete': async (it) => {
+    for (const step of FAIL.slice(1)) await it.press(step);
+  },
+  'a rename': async (it) => (await renamesHeld(it))(),
+  'an upload': uploadsOne
+};
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
+  for (const [what, stores] of Object.entries(STORED))
+    add(`a list of emotes that cannot be read after ${what}, the plus out of view: ${size}, one notice says so and the page stands`, { ...how, emotes: 49 }, async (it) => {
+      Object.assign(it.at, { drawn: true, trouble: '' });
+      await gridStands(it);
+      const before = await top(it);
+      same((await plusBelowEdge(it)) >= 0, true, 'the plus is out of view');
+      it.at.broken = EMOTE_LIST;
+      await stores(it);
+      await listTold(it, 'at once');
+      same(await top(it), before, 'the scroll place after ok');
+    });
+for (const [where, emotes, stores] of [['in a full group, after a delete', 50, STORED['a delete']], ['with its window open, after a rename', 2, (it) => renamesOpen(it)]])
+  add(`a list of emotes that cannot be read ${where}: a phone, one notice says so`, { emotes }, async (it) => {
+    Object.assign(it.at, { drawn: true, trouble: '' });
+    await it.press(FAIL[0]);
+    await it.page.locator('[data-emote=wave_0]').waitFor();
+    it.at.broken = EMOTE_LIST;
+    await stores(it);
+    await listTold(it, 'at once');
+  });
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]]) {
+  const touch = how.touch !== false;
+  const atPlus = async (it, when) => {
+    same((await plusLooks(it)).slice(0, 2), ['add emote: no list', true], `the red plus ${when}`);
+    if (touch) same(await it.page.locator('#emote-add-why').innerText(), 'no list', `the line at the plus ${when}`);
+    same(await told(it), [], `the notices ${when}`);
+  };
+  add(`a list of emotes that cannot be read, the plus in view: ${size}, the plus says so and no notice comes`, { ...how, emotes: 49 }, async (it) => {
+    it.at.drawn = true;
+    await answersLate(it, '', async () => {
+      await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+      it.at.broken = EMOTE_LIST;
+    });
+    await it.until(() => readersLine(it), ['no list', 'polite'], 'the line for readers');
+    await atPlus(it, 'as the answer came');
+  });
+  add(`a list of emotes that cannot be read, the plus in view again before ok: ${size}, the plus says so and the line is live before its words`, { ...how, emotes: 49 }, async (it) => {
+    it.at.drawn = true;
+    await gridStands(it);
+    const stored = await renamesHeld(it);
+    await bothFail(it, 'after', stored, await deletesHeld(it), DELETED);
+    await pane(it, () => document.getElementById('emote-add').scrollIntoView({ block: 'center' }));
+    await it.page.evaluate(() => {
+      const line = document.getElementById('emote-error');
+      window.lineSaid = [];
+      const note = () => window.lineSaid.push([line.getAttribute('aria-live'), line.textContent, performance.now()]);
+      new MutationObserver(note).observe(line, { attributes: true, childList: true, characterData: true, subtree: true });
+    });
+    await okay(it);
+    await it.until(() => readersLine(it), ['no list', 'polite'], 'the line for readers after ok');
+    const said = await it.page.evaluate(() => window.lineSaid);
+    same(said.map(([live, words]) => [live, words]), [['polite', ''], ['polite', 'no list']], 'the line is live first and gets its words then');
+    same(said[1][2] - said[0][2] >= 50, true, 'time between the two');
+    await atPlus(it, 'after ok');
+  });
+}
+add('a list of emotes that cannot be read after an upload, the plus out of view: 390 wide, asked while a delete that failed is told, is told after ok', { height: 420, emotes: 48 }, async (it) => {
+  it.at.drawn = true;
+  await gridStands(it);
+  const stored = holdsNext(it);
+  await uploadsOne(it);
+  await it.page.locator('#crop').waitFor({ state: 'hidden' });
+  await bothFail(it, 'after', stored, await deletesHeld(it), DELETED);
+  await okay(it);
+  await listTold(it, 'after ok');
+});
+add('a list of emotes that cannot be read as the tab opens: a phone, the notice keeps its words', {}, async (it) => {
+  it.at.broken = EMOTE_LIST;
+  await it.press(FAIL[0]);
+  await it.until(() => told(it), [['emote-error-dialog', 'no list ok']], 'the notice');
+});
 for (const [size, how] of LOW_ENDS) {
   const touch = how.touch !== false;
   add(`an emote that failed, the plus out of view: ${size}, one notice says why and the page stands`, { ...how, emotes: 49 }, (it) => {
@@ -1023,7 +1156,6 @@ for (const [what, name, reason] of [['is taken', 'wave_1', 'that name is taken i
     same(await it.page.locator('#emote-rename-form input').inputValue(), name, 'the name that was typed');
   });
 
-const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 add('an upload that failed: a phone, the words follow those of the cross and stay, and a later failure is told too', {}, async (it) => {
   await it.press('#manage-tab-emotes');
   await it.page.locator('#emote-file').setInputFiles({ name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE });
