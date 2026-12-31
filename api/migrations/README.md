@@ -10,8 +10,8 @@
   for it. agent, fleet, monitor, node-ctl and the slots runner never touch it.
 - on the edge, `deploy.sh` ends with `api release` inside the new `fleet` container, before the node's
   apis roll. so a promote applies a migration there, while every api still runs the old version, and the
-  old code must work with the new tables until the roll ends: add columns nullable or with a default,
-  widen before use, and drop or rename only in a later release.
+  old code must work with the new tables until live runs the new one (last two points): add columns
+  nullable or with a default, widen before use, and drop or rename only in a later release.
 - `deploy.sh` prints `migrations applied by the release step: <names>`, or `none`.
 - when that step misses, for example on a `lock_timeout`, the migration rolls back, `deploy.sh` prints
   `RELEASE v<n> WAS NOT RECORDED` with the reason, and the deploy goes on. the first new api tries the
@@ -37,3 +37,9 @@
   only when every one is additive (new tables and indexes, new columns that are nullable or have a
   default, and `UPDATE`s that fill a column added earlier in the same file). otherwise nothing is
   applied and the slot stays on its build; beta follows main holds the version before it gets there.
+- beta and live share this database and run different versions for 2 hours or more: beta gets a build minutes
+  after its merge, live gets it on the next release train (docs/slots.md, "building for release trains").
+  so every migration must work with the version still on live: it goes on reading and writing without
+  knowing the new column, and it must be able to read whatever beta writes.
+- drop or rename only once live has moved on past the version that stopped using the old name, and has moved
+  once more after that: a train that fails its check puts the version before back.

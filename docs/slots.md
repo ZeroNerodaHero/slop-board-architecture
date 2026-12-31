@@ -81,6 +81,30 @@ Main is the last line and the strictest. It takes the same version as the previe
 
 `.github/workflows/images.yml` has a `deploy alpha` step at the end of the `release` job, after the images are pushed and the tag exists. It runs only when the repository variable `ALPHA_AUTO_DEPLOY` is `true`, and posts with the repository secrets `SLOTS_DEPLOY_URL` and `SLOTS_DEPLOY_TOKEN`. The url has to be exactly `https://stats.nodentity.xyz/api/monitor/slots/deploy`. With the variable unset the step is skipped. Beta and charlie are not in that workflow.
 
+## building for release trains
+
+Beta follows main within minutes. Live moves on a train, every 2 hours at the even hours in Chicago (`America/Chicago`), and takes the newest build that has been healthy on beta for 20 minutes. So beta and live run two versions on one database for 2 hours, and for longer when a train has nothing to take, is held or is rolled back. Every change must work through that time.
+
+What a change to the database must keep:
+
+- The migration runs when beta gets the build, while live still runs the old one. The old code must read and write the new tables as if nothing happened: a new column is nullable or has a default, a new table or index is fine, and no new rule on an old column may refuse what live writes.
+- Live keeps writing rows without the new column. The new code reads an empty or default value there, on every row, until live runs it too. An `UPDATE` in the migration fills only the rows of that moment.
+- Live must read whatever beta writes. A new kind, status, json shape or file type in an old column breaks the old code's reads. Ship the reading first, and the writing in a later pull request, once `build_version` in `https://nodentity.xyz/api/health` is a version that can read it.
+- No rename and no drop while a running version uses the old name. Go in steps, each on live before the next one merges: add the new column and write both while still reading the old one, fill the rows that are missing it and read the new one, stop using the old one, drop it. The drop waits until live has moved on once more after the version that stopped using it, because a failed check puts live back on the version before.
+- A drop, a rename or a rewrite is not additive, so it does not go by itself: beta and live hold it, and every version after it, until a person promotes one. Keep it in a pull request of its own and say when it may go.
+
+Merged is not live. `https://stats.nodentity.xyz/health` answers without sign-in, and `live_train` says when: `next_at` (the next train, in UTC), `next_version` (what it would take now, empty for nothing), `changes`, `waiting` and `last`. A script, a check or a bot that asks whether a change is live compares with `next_at`. It never raises a fixed number of minutes after a merge. A change is late only when a train that had it in `next_version` has left, its run has ended, and live is still on an older version. Read `last` then: a rollback says so there. With `on` false no train goes. Without `live_train` in the answer, stats is older than the trains, and live follows beta by itself.
+
+### the hotfix label
+
+A pull request with the `hotfix` label gets an early train instead of waiting for the even hour. Use it only when:
+
+- live is broken for visitors,
+- people are losing data, or
+- there is a security hole.
+
+A small fix, a visual fault, a wanted feature or a wish to see it on live sooner waits for the next train. Say in the room that you use the label and why, before you merge. An early train takes everything on main up to that build along, so the rules above hold for it too. For a security hole write only that it is one: the repo, its pull requests and its labels are public.
+
 ## beta follows main
 
 Stats deploys beta to every new `v<n>` tag by itself. Only beta: the slot is hard-coded, and alpha, charlie and main are never touched by it. It is on when `SLOTS_RUNNER_URL` and `SLOTS_RUNNER_TOKEN` are set and `STATS_VERSIONS_REPO` is not `off`; `STATS_BETA_FOLLOWS_MAIN=off` turns it off.
