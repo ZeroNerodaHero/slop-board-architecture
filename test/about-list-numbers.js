@@ -82,7 +82,7 @@ const numbersIn = (tab, where) =>
         number.style.fontFamily = getComputedStyle(line).fontFamily;
         const { width } = number.getBoundingClientRect();
         number.remove();
-        return { number: number.textContent, size: parseFloat(fontSize), own: getComputedStyle(line).fontSize, cut: width - (line.getBoundingClientRect().left - box.left) / scale };
+        return { number: number.textContent, size: parseFloat(fontSize), own: getComputedStyle(line).fontSize, cut: width - (getComputedStyle(line).listStylePosition === 'inside' ? line.getBoundingClientRect().width : line.getBoundingClientRect().left - box.left) / scale };
       });
     }).flat()
   );
