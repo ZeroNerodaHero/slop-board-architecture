@@ -39,6 +39,7 @@ const drawing = (id) => {
 function answer(url, me, state) {
   const p = url.pathname;
   if (p === '/api/me') return me ? { id: `00000000-0000-0000-0000-00000000000${me === 'ann' ? 1 : 2}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/login') return { name: me };
   if (p === '/api/boards') return { boards, totals: { threads: 8, posts: 50, images: 9, archived: 0 }, at: NOW };
   const [, slug, rest] = p.match(/^\/api\/boards\/([^/]+)\/(.+)$/) || [];
   const board = boards.find((one) => one.slug === slug);
@@ -242,6 +243,17 @@ const elsewhere = async (page, state, name) => {
   await other.close();
   for (const end = Date.now() + 8000; Date.now() < end && (state.told ?? 0) === told; ) await wait(40);
   expect(state.told > told, 'the page never asked who is logged in');
+  await wait(700);
+};
+const logIn = async (page, state, name) => {
+  if (page.viewportSize().width < 768) await page.locator('#user-drawer-open').click();
+  await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+  await page.evaluate(() => document.querySelector('#login-link, #account-login').click());
+  await page.locator('#auth-name').fill(name);
+  await page.locator('#auth-password').fill('correct horse battery 9!');
+  state.me = name;
+  await page.locator('#auth-submit').click();
+  await page.locator('#auth-dialog').waitFor({ state: 'detached' });
   await wait(700);
 };
 const uncover = async (page) => {
@@ -760,16 +772,15 @@ const TESTS = {
   ...Object.fromEntries(
     [390, 1280].flatMap((width) => [
       ...[
-        ['another account', 'ann', 'bob', false],
-        ['a log out', 'ann', null, false],
-        ['the same account again', 'ann', 'ann', true],
-        ['a visitor who logs in', null, 'ann', true]
-      ].flatMap(([who, me, next, stays]) => [
+        ['another account', 'bob', false],
+        ['a log out', null, false],
+        ['the same account again', 'ann', true]
+      ].flatMap(([who, next, stays]) => [
         [
           `${width} wide: closed, then ${who}: it opens ${stays ? 'where it was' : 'at the picture on screen'}`,
           async (open) => {
             const state = {};
-            const page = await open({ width, me, state });
+            const page = await open({ width, state });
             await visit(page, 'fifty');
             await start(page, '1 / 50');
             for (let i = 2; i <= 7; i += 1) await page.keyboard.press('ArrowRight');
@@ -784,7 +795,7 @@ const TESTS = {
           `${width} wide: open on a shown sensitive picture, then ${who}: it ${stays ? 'stays' : 'closes and keeps no place'}`,
           async (open) => {
             const state = { covered: 'pic2' };
-            const page = await open({ width, me, state });
+            const page = await open({ width, state });
             await page.goto(`${BASE}/board/tech`);
             await openThread(page, 'many');
             await page.locator('#p6').waitFor();
@@ -815,7 +826,7 @@ const TESTS = {
           `${width} wide: a shown sensitive picture of a post is open, then ${who}: it ${stays ? 'stays' : 'closes'}`,
           async (open) => {
             const state = { covered: 'pic2' };
-            const page = await open({ width, me, state });
+            const page = await open({ width, state });
             await visit(page);
             await scrollTo(page, '#p6');
             await page.locator('#p6-media button').first().click();
@@ -825,7 +836,22 @@ const TESTS = {
             else await shut(page);
           }
         ]
-      ])
+      ]),
+      [
+        `${width} wide: closed, then a visitor logs in: it opens where it was`,
+        async (open) => {
+          const state = {};
+          const page = await open({ width, me: null, state });
+          await visit(page, 'fifty');
+          await start(page, '1 / 50');
+          for (let i = 2; i <= 7; i += 1) await page.keyboard.press('ArrowRight');
+          await at(page, '7 / 50');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await logIn(page, state, 'ann');
+          await start(page, '7 / 50');
+        }
+      ]
     ])
   ),
   'phone back closes only the viewer, then leaves the thread': async (open) => {
