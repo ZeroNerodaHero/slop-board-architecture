@@ -106,37 +106,23 @@ export function useKeptField<T>({
   const [lastPress, pressing] = useLastPress<T>();
   const [touched, touchedNow, touch] = useBox(false);
   const [followed, followedNow, setFollowed] = useBox<object | null>(null);
-  const [onItsWay, onItsWayNow, setOnItsWay] = useBox<{ value: T } | null>(null);
-
-  function showsOnItsWay() {
-    const key = turnKey(room.name, what);
-    const out = savesOut(key);
-    const value = lastHeld<T>(key);
-    const mine = out && value !== undefined ? { value } : null;
-    setOnItsWay(mine);
-    void out?.then((end) => {
-      if (!mine || onItsWayNow.current !== mine) return;
-      setOnItsWay(null);
-      if (end !== 'not stored') return;
-      touch(true);
-      put((now) => typedOn(now, read(roomNow(room)), mine.value, alike));
-    });
-  }
 
   function edit(next: Edit<Typed<T>>) {
     put(next);
     form.current.heir?.(next);
   }
 
-  function takeOver() {
+  function takeOver(): boolean {
     const key = turnKey(room.name, what);
     const before = forms.get(key) as Form<T> | undefined;
     const ended = savesOut(key);
     const value = lastHeld<T>(key);
-    if (!before || before === form.current || !ended || value === undefined) return;
-    before.heir = edit;
-    form.current.sent = before.sent;
-    pressedLast(key, form.current);
+    if (!before || !ended || value === undefined) return false;
+    if (before !== form.current) {
+      before.heir = edit;
+      form.current.sent = before.sent;
+      pressedLast(key, form.current);
+    }
     put({ ...before.typed.current, now: value, held: false });
     void pressing(value)(ended.then(() => undefined), { cut: new AbortController().signal });
     void ended.then((end) => {
@@ -144,6 +130,7 @@ export function useKeptField<T>({
       if (end === 'not stored') return touch(true);
       put((now) => ({ ...untouched(read(roomNow(room))), held: now.held }));
     });
+    return true;
   }
 
   useLayoutEffect(() => {
@@ -221,21 +208,19 @@ export function useKeptField<T>({
   }
 
   return {
-    value: onItsWay ? onItsWay.value : shownOf(typed, stored),
+    value: shownOf(typed, stored),
     changed: touched && (changedOf(typed, stored, alike) || (lastPress !== null && !alike(shownOf(typed, stored), lastPress))),
     type: (value) => {
       touch(true);
       setFollowed(null);
-      setOnItsWay(null);
       put((now) => typedOn(now, stored, value, alike));
     },
     hold: () => put(held),
     leave: () => put((now) => left(now, alike)),
     reset: () => {
-      put(untouched(stored));
       touch(false);
       setFollowed(null);
-      showsOnItsWay();
+      if (!takeOver()) put(untouched(stored));
     },
     save,
     untouched: !touched,
