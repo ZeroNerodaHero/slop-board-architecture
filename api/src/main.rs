@@ -41,6 +41,7 @@ mod history;
 mod late;
 mod let_go;
 mod live_follow;
+mod live_train;
 mod ip_bans;
 mod machine;
 mod machine_turn;

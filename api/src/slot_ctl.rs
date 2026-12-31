@@ -89,6 +89,7 @@ struct FollowLive {
     on: bool,
     waiting: String,
     live_on: bool,
+    trains: Option<crate::live_train::Cfg>,
     stats_on: bool,
     runner_seen: Option<(Instant, Value)>,
 }
@@ -115,6 +116,8 @@ pub(crate) struct Live {
     pub(crate) rechecks: u32,
     #[serde(default)]
     pub(crate) unchecked: bool,
+    #[serde(default)]
+    pub(crate) kind: String,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -158,6 +161,10 @@ impl Debt {
             log::error!("live follows beta: {side} is still owed since {} after {} tries, now sent once a day", self.version, self.tries);
         }
     }
+}
+
+fn or_default<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).unwrap_or_default())
 }
 
 fn owed_or_none<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Owed, D::Error> {
@@ -284,6 +291,10 @@ struct Disk {
     stats_check: Check,
     #[serde(default, deserialize_with = "owed_or_none")]
     owed: Owed,
+    #[serde(default, deserialize_with = "or_default")]
+    train: crate::live_train::State,
+    #[serde(default, deserialize_with = "or_default")]
+    watch: crate::live_follow::Watch,
 }
 
 impl Disk {
@@ -431,6 +442,8 @@ struct Event {
     status: String,
     error: String,
     duration_ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    kind: String,
 }
 
 #[derive(Deserialize)]
@@ -671,6 +684,7 @@ fn event_from(id: u64, plan: &Plan, by: &str, ip: &str, status: &str, error: &st
         status: status.into(),
         error: error.into(),
         duration_ms,
+        kind: String::new(),
     }
 }
 
@@ -881,9 +895,16 @@ async fn changed_by(asked: Option<tokio::task::JoinHandle<Option<Vec<&'static st
 #[allow(clippy::too_many_arguments)]
 async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, plan: Plan, by: String, ip: String, redeploy: bool, arrived: u64, extra: Extra) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let _turn = turn;
+    let kind = match (plan.op, extra.by_auto) {
+        ("promote", false) => crate::live_train::HAND.to_owned(),
+        ("promote", true) if extra.rollback => crate::live_train::ROLLBACK.to_owned(),
+        ("promote", true) => ctl.live_state().kind,
+        _ => String::new(),
+    };
+    let note = |status: &str, error: &str, ms: u64| Event { kind: kind.clone(), ..event_from(0, &plan, &by, &ip, status, error, ms) };
     if already_on(ctl.load().current.get(&plan.slot), &plan, redeploy, ctl.promoted_since(&plan, arrived)) {
         let why = format!("{} is already on {}", plan.slot, plan.version);
-        ctl.audit(&event_from(0, &plan, &by, &ip, "denied", &why, 0));
+        ctl.audit(&note("denied", &why, 0));
         return Err((StatusCode::CONFLICT, Json(json!({ "error": why }))));
     }
     let kept = plan.op == "slot" || plan.op == "promote";
@@ -901,7 +922,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
         drop(marks);
         Running(ctl.clone())
     });
-    let start = event_from(0, &plan, &by, &ip, "started", "", 0);
+    let start = note("started", "", 0);
     let by_hand = plan.op == "promote" && !extra.by_auto;
     let mut left_out = vec![];
     if kept {
@@ -935,7 +956,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
     match ran {
         Ok(()) => {
             let ms = started.elapsed().as_millis() as u64;
-            let event = event_from(0, &plan, &by, &ip, "ok", "", ms);
+            let event = note("ok", "", ms);
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
                 let version = plan.version.clone();
@@ -944,6 +965,10 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 ctl.save(&event, |disk| {
                     if plan.op == "promote" {
                         disk.run_ended(&plan, extra.rollback, "");
+                    }
+                    if by_hand {
+                        let left = extra.pages.clone().or_else(|| before.as_ref().map(|c| c.version.clone())).filter(|v| vnum(v).is_some()).unwrap_or_default();
+                        disk.train.moved(crate::live_train::HAND, &version, &left, "", chrono::Utc::now());
                     }
                     if let Some(changed) = &changed {
                         disk.left_out_checked(&left_out, changed);
@@ -964,7 +989,7 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
             Ok(Json(json!({ "ok": true, "slot": plan.slot, "version": plan.version, "services": plan.services, "duration_ms": ms })))
         }
         Err(RunError::Busy) => {
-            let event = event_from(0, &plan, &by, &ip, "busy", BUSY, 0);
+            let event = note("busy", BUSY, 0);
             if kept {
                 let slot = plan.slot.clone();
                 ctl.save(&event, |disk| {
@@ -1007,9 +1032,10 @@ async fn run_and_save(ctl: Arc<Ctl>, turn: tokio::sync::OwnedMutexGuard<()>, pla
                 live.error = error.clone();
                 live.services = plan.services.clone();
                 live.unchecked = false;
+                live.kind = kind.clone();
                 ctl.write_live(live);
             }
-            let event = event_from(0, &plan, &by, &ip, status, &error, ms);
+            let event = note(status, &error, ms);
             if plan.op == "slot" || plan.op == "promote" {
                 let slot = plan.slot.clone();
                 let who = by.clone();
@@ -1552,8 +1578,67 @@ impl Ctl {
             "checking": last.unchecked && !self.live_checked(),
             "held_version": last.held_version,
             "held_reason": last.held_reason,
-            "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "services": last.services },
+            "last": { "action": last.action, "version": last.version, "from": last.from, "at": last.at, "error": last.error, "services": last.services, "kind": last.kind },
         })
+    }
+
+    pub(crate) fn set_trains(&self, trains: Option<crate::live_train::Cfg>) {
+        self.follow.lock().unwrap_or_else(|e| e.into_inner()).trains = trains;
+    }
+
+    pub(crate) fn trains(&self) -> Option<crate::live_train::Cfg> {
+        let follow = self.follow.lock().unwrap_or_else(|e| e.into_inner());
+        follow.trains.filter(|_| follow.live_on)
+    }
+
+    pub(crate) fn train(&self) -> crate::live_train::State {
+        self.load().train
+    }
+
+    pub(crate) fn train_status(&self, full: bool) -> Value {
+        self.load().train.view(self.trains(), chrono::Utc::now(), full)
+    }
+
+    pub(crate) fn change_train(&self, change: impl FnOnce(&mut crate::live_train::State)) -> crate::live_train::State {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        let before = disk.train.clone();
+        change(&mut disk.train);
+        if disk.train != before {
+            self.write_disk(&disk);
+        }
+        disk.train
+    }
+
+    pub(crate) fn train_leaves(&self, live: Live) -> String {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        let due = std::mem::take(&mut disk.train.due);
+        disk.train.board.waiting = format!("{} is going live", live.version);
+        disk.live = live;
+        self.write_disk(&disk);
+        due
+    }
+
+    pub(crate) fn train_stays(&self, live: Live, due: String) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        if disk.train.due.is_empty() {
+            disk.train.due = due;
+        }
+        disk.live = live;
+        self.write_disk(&disk);
+    }
+
+    pub(crate) fn kept_watch(&self) -> crate::live_follow::Watch {
+        self.load().watch
+    }
+
+    pub(crate) fn keep_watch(&self, watch: &crate::live_follow::Watch) {
+        let _held = self.hold();
+        let mut disk = self.read_disk();
+        disk.watch = watch.clone();
+        self.write_disk(&disk);
     }
 }
 
@@ -2596,6 +2681,23 @@ mod tests {
         let (status, body) = promote_as(&base, &cookie, "v12").await;
         assert_eq!(status, StatusCode::OK, "a rollback to what the record says must run: {body}");
         assert_eq!(hit.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_promote_by_hand_is_the_last_move_of_live_and_keeps_the_next_train() {
+        let dir = test_dir("hand-kind");
+        let train = json!({ "next": "2027-01-01T20:00:00Z", "due": "" });
+        std::fs::write(dir.join("slot-state.json"), json!({ "current": { "main": { "version": "v902", "by": "auto", "at": "2026-12-01T00:00:00+00:00" } }, "train": train }).to_string()).unwrap();
+        let (runner, _) = counting_runner(Duration::ZERO).await;
+        let (base, cookie) = owner_app(dir.clone(), &runner).await;
+        for (to, from) in [("v903", "v902"), ("v901", "v903")] {
+            assert_eq!(promote_as(&base, &cookie, to).await.0, StatusCode::OK);
+            let kept = state_of(&dir)["train"].clone();
+            assert_eq!((kept["last"]["kind"].as_str(), kept["last"]["version"].as_str(), kept["last"]["from"].as_str()), (Some("hand"), Some(to), Some(from)));
+            assert_eq!(kept["next"], "2027-01-01T20:00:00Z");
+        }
+        assert!(std::fs::read_to_string(dir.join("slot-audit.jsonl")).unwrap().contains("\"kind\":\"hand\""));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

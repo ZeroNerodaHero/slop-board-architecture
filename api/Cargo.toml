@@ -11,6 +11,7 @@ axum = { version = "0.8", features = ["ws", "multipart"] }
 base64 = "0.22"
 chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = { version = "0.10", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "rand_core"] }
 env_logger = "0.11"
 flate2 = "1"

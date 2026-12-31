@@ -490,6 +490,9 @@ in the root `.env` (`.env.example` has them all, empty):
 | `STATS_VERSIONS_REPO` | not in `.env.example`. the github `owner/name` whose `v<n>` tags the deploy pickers list (empty: `ZeroNerodaHero/slop-board-architecture`; `off`: none, the deploy log only). seen as `VERSIONS_REPO` inside the container |
 | `STATS_BETA_FOLLOWS_MAIN` | not in `.env.example`. empty or `on`: beta follows main (see `docs/slots.md`). `off`: beta stays where it is put. any other value is off, with a warning in the log |
 | `STATS_LIVE_FOLLOWS_BETA` | not in `.env.example`. empty or `on`: live follows beta (see `docs/slots.md`). `off`: live moves only on a promote. any other value is off, with a warning in the log |
+| `STATS_LIVE_TRAINS` | not in `.env.example`. empty or `on`: live moves on trains (see live trains in `docs/slots.md`). `off`: live follows beta at once, after 1 healthy minute. any other value is on, with a warning in the log |
+| `STATS_TRAIN_EVERY_HOURS` | not in `.env.example`. hours between trains, 1 to 24, counted from midnight in Chicago (empty: 2) |
+| `STATS_TRAIN_MIN_BETA_MINUTES` | not in `.env.example`. how many minutes a version must be healthy on beta before a train takes it, 1 to 1440 (empty: 20) |
 | `STATS_FOLLOWS_MAIN` | not in `.env.example`. empty or `on`: stats replaces its own container with a newer tag that changes the monitor (see `docs/slots.md`). `off`: stats is redeployed by hand. any other value is off, with a warning in the log |
 | `STATS_BETA_URL` | not in `.env.example`. where stats reads beta's `/api/health` (empty: `http://10.66.7.2:14012`, the beta frontend on the node's tunnel address, past the github gate) |
 | `STATS_LIVE_URL` | not in `.env.example`. where stats checks live after an auto promote (empty: `https://nodentity.xyz`) |
