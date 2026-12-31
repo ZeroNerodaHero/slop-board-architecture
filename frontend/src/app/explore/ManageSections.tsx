@@ -75,7 +75,7 @@ import { inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
-import { ownPress, unlessOvertaken } from '@/infra/own-saves';
+import { ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken } from '@/infra/press';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
@@ -1600,13 +1600,6 @@ function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | u
 
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
-function onceCut(cut: AbortSignal, err: unknown): Promise<never> {
-  return new Promise((_, stop) => {
-    if (cut.aborted) stop(err);
-    else cut.addEventListener('abort', () => stop(err), { once: true });
-  });
-}
-
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item) return now;
@@ -1883,10 +1876,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (left.length > 0) showStored(open, left);
   }
 
-  const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) => {
-    const orOvertaken = unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false);
-    return editChannel(server, from, { name, uid }, true, turn).catch((err: unknown) => Promise.race([onceCut(turn.cut, err), orOvertaken(err)]));
-  };
+  const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) =>
+    editChannel(server, from, { name, uid }, true, turn).catch(unlessCut(turn.cut, unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false)));
 
   const settled = (open: ChannelDraft) => setSaving((now) => (now?.draft === open ? null : now));
 

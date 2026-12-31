@@ -6,7 +6,7 @@ import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } fro
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { foundStored, storedSince, unlessOvertaken } from '@/infra/own-saves';
+import { foundStored, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -266,6 +266,8 @@ export const presses = {
       if (missing.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
       return missing.length === 0 ? own(room)! : null;
     };
+    const here = roomHere(server);
+    const hadWords = here !== null && lacks(own(here), edit, fields).length < fields.length;
     const parts = turn && Object.fromEntries(fields.map((field) => [field, pressedOn(turn.pressed, field)]));
     const save = async () => {
       const done = await editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn && { ...turn, pressed: pressedOn(turn.pressed, 'name'), parts }, (send) =>
@@ -274,13 +276,13 @@ export const presses = {
           wants: edit,
           tries: `save channel ${now.name}`,
           send,
-          look: inRoom(server, saved, savedOrNot)
+          look: hadWords ? () => shown(server, looked(() => api.group(server, 1)).then(savedOrNot)) : inRoom(server, saved, savedOrNot)
         })
       );
       if (done.left?.length) throw partsLeft(done.left);
       return done;
     };
-    return orOvertaken ? save().catch(orOvertaken) : save();
+    return orOvertaken ? save().catch(unlessCut(turn.cut, orOvertaken)) : save();
   },
   setChannelOrder: (server: string, order: string[]) =>
     setChannelOrder(server, order, (send) =>

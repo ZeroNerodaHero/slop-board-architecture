@@ -42,7 +42,7 @@ function noted(key: string, one: Out): void {
     if (end === 'stored') of.stored = Math.max(of.stored, one.n);
     if (of.last.get(one.n) === one) {
       of.last.delete(one.n);
-      if (end === 'not known') of.unknown.add(one.n);
+      if (end === 'not known' && ![...of.out].some(({ n, queued }) => queued && n > one.n)) of.unknown.add(one.n);
     }
     for (const n of of.unknown) if (n <= of.stored) of.unknown.delete(n);
   });
@@ -91,6 +91,15 @@ export function foundStored(at: string[], field: string, n: number): void {
 
 export function storedSince(at: string[], field: string, n: number): boolean {
   return (saves.get(keysOf(at)(field))?.stored ?? 0) > n;
+}
+
+export function unlessCut(cut: AbortSignal, orOvertaken: (err: unknown) => Promise<never>): (err: unknown) => Promise<never> {
+  return (err) =>
+    new Promise((_, stop) => {
+      if (cut.aborted) return stop(err);
+      cut.addEventListener('abort', () => stop(err), { once: true });
+      orOvertaken(err).catch(stop);
+    });
 }
 
 export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true, missing: () => string[] = () => fields): (err: unknown) => Promise<never> {
