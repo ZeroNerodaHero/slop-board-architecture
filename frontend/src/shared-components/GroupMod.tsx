@@ -102,7 +102,7 @@ export function useCardMod(name: string, close: () => void): CardAction[] | null
   }
   if (can.kick) {
     actions.push({ key: 'kick', label: 'kick', icon: <RiUserUnfollowLine aria-hidden size={14} />, danger: true, onPick: pick('kick') });
-    actions.push({ key: 'timeout', label: 'timeout', icon: <RiTimerLine aria-hidden size={14} />, danger: true, onPick: pick('timeout') });
+    actions.push({ key: 'timeout', label: 'time out', icon: <RiTimerLine aria-hidden size={14} />, danger: true, onPick: pick('timeout') });
   }
   if (can.ban) actions.push({ key: 'ban', label: 'ban', icon: <RiForbidLine aria-hidden size={14} />, danger: true, onPick: pick('ban') });
   actions.push({
@@ -129,7 +129,7 @@ export function lineModItems(room: GroupRoom | null, me: string | null | undefin
     const first = items.length;
     if (can.kick) {
       items.push({ key: 'kick', label: 'kick', danger: true, onPick: () => askMod({ kind: 'kick', name: line.from }) });
-      items.push({ key: 'timeout', label: 'timeout', danger: true, onPick: () => askMod({ kind: 'timeout', name: line.from }) });
+      items.push({ key: 'timeout', label: 'time out', danger: true, onPick: () => askMod({ kind: 'timeout', name: line.from }) });
     }
     if (can.ban) items.push({ key: 'ban', label: 'ban', danger: true, onPick: () => askMod({ kind: 'ban', name: line.from }) });
     const head = items[first];
@@ -173,7 +173,7 @@ export function GroupModHost({ server }: { server: string }) {
 const TITLES: Record<ModKind, (name: string) => { title: string; yes: string; heroIcon?: RemixiconComponentType; heroDanger?: boolean }> = {
   delete: () => ({ title: 'delete message?', yes: 'delete', heroIcon: RiDeleteBinLine, heroDanger: true }),
   kick: (name) => ({ title: `kick ${name}?`, yes: 'kick', heroIcon: RiUserUnfollowLine, heroDanger: true }),
-  timeout: (name) => ({ title: `timeout ${name}?`, yes: 'timeout' }),
+  timeout: (name) => ({ title: `time out ${name}?`, yes: 'time out' }),
   ban: (name) => ({ title: `ban ${name}?`, yes: 'ban' }),
   mute: (name) => ({ title: `mute ${name}?`, yes: 'mute', heroIcon: RiMicOffLine }),
   disconnect: (name) => ({ title: `disconnect ${name}?`, yes: 'disconnect', heroIcon: RiLogoutBoxRLine })
@@ -500,7 +500,7 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
                   kick
                 </Button>
                 <Button size="sm" variant="outline-danger" onClick={() => act('timeout')}>
-                  timeout
+                  time out
                 </Button>
               </>
             )}

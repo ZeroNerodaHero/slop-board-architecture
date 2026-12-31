@@ -225,7 +225,7 @@ const CASES = {
     await closes(page, 'mod-ban');
   },
   'a timeout keeps its length': async ({ page }, sizes) => {
-    await pal(page, 'timeout');
+    await pal(page, 'time out');
     await page.locator('#mod-timeout-1d').click();
     await page.locator('#mod-timeout-reason').fill(WORDS);
     const stays = holds(page, 'mod-timeout', { 'mod-timeout-reason': WORDS });

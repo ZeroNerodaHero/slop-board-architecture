@@ -1383,14 +1383,18 @@ const MENU_ROWS = Object.entries(MENUS).flatMap(([name, menu]) => [false, true].
   [`the menu ${name}: a press on its icon or beside it, escape and tab close it and send nothing`, { members: MEMBERS }, leaves(menu), phone],
   ...(phone ? [[`the menu ${name}: a press the page is slow to take is sent once`, { members: MEMBERS }, picks(menu, slowly), phone]] : [])
 ]));
-const fromLine = (action) => async (it) => {
+const inLineMenu = async (it, action) => {
   const item = it.page.locator('[role=menuitem]').getByText(action, { exact: true });
   for (let i = 0; i < 20 && !(await item.isVisible()); i += 1) {
     await it.page.evaluate(() => [...document.querySelectorAll('#chat-lines [data-line-actions] button[aria-label="more"]')].at(-1)?.click());
     await wait(300);
   }
+  return item;
+};
+const fromLine = (action) => async (it) => {
+  const item = await inLineMenu(it, action);
   await item.click();
-  const yes = `#mod-${action.split(' ')[0]}-yes`;
+  const yes = `#mod-${action === 'time out' ? 'timeout' : action.split(' ')[0]}-yes`;
   await it.page.locator(yes).waitFor();
   await wait(NEXT_TAP_MS);
   await it.press(yes);
@@ -1416,7 +1420,7 @@ const inCall = (muted) => ({ room }) => {
 };
 const FROM_CHAT = {
   kick: { go: fromLine('kick'), says: 'not kicked', stored: ({ room }) => room.roster.length === 3, gone: '[data-member=pal1]' },
-  timeout: { go: fromLine('timeout'), says: 'not saved', stored: ({ lists }) => lists.timeouts[0].name === 'pal1' },
+  timeout: { go: fromLine('time out'), says: 'not saved', stored: ({ lists }) => lists.timeouts[0].name === 'pal1' },
   ban: { go: fromLine('ban'), says: 'not banned', stored: ({ lists }) => lists.bans[0]?.name === 'pal1', gone: '[data-member=pal1]' },
   'delete a message': { go: fromLine('delete message'), says: 'not deleted', stored: ({ lists }) => lists.lines.length === 1, gone: '#chat-lines >> text=words number 2' },
   mute: { go: fromCard('mute', '#mod-mute-yes'), set: inCall(false), says: 'not muted', stored: ({ room }) => room.voice.talk[0].muted === true },
@@ -1486,6 +1490,29 @@ Object.assign(FROM_CHAT, {
     gone: '#channel-edit'
   }
 });
+for (const [menu, open, entries] of [
+  ['a message', (it) => inLineMenu(it, 'kick'), '[role=menuitem]'],
+  ['a person', async (it) => {
+    await drawer(it);
+    await it.page.mouse.move(200, 5);
+    await it.page.locator('[data-member=pal1]').hover();
+    await it.page.locator('[data-card-action]').first().waitFor();
+  }, '[data-card-action]']
+])
+  ENDLESS.push([`the menu of ${menu} and the question it opens say time out in two words`, { crowd: 'public', path: '/groups/garden' }, async (it) => {
+    await open(it);
+    const entry = it.page.locator(entries).filter({ hasText: /^(time ?out)$/ }).or(it.page.locator(`${entries}[aria-label="time out"], ${entries}[aria-label="timeout"]`)).first();
+    same(await entry.evaluate((one) => one.getAttribute('aria-label') ?? one.innerText.trim()), 'time out', 'the entry');
+    await entry.click();
+    await it.page.locator('#mod-timeout-yes').waitFor();
+    same(await it.page.locator('#mod-timeout-yes').innerText(), 'time out', 'the yes of the question');
+    same(await it.page.locator('#mod-timeout h2').innerText(), 'time out pal1?', 'the heading of the question');
+  }]);
+ENDLESS.push(['the info of a person says time out in two words', { crowd: 'public', path: '/groups/garden' }, async (it) => {
+  await fromCard('info')(it);
+  await it.page.locator('#member-info').getByRole('button', { name: 'kick', exact: true }).waitFor();
+  same(await it.page.locator('#member-info button').evaluateAll((all) => all.map((one) => one.innerText.trim()).filter((words) => words.startsWith('time'))), ['time out'], 'the button');
+}]);
 for (const [what, one] of Object.entries(FROM_CHAT)) {
   const size = { crowd: 'public', waits: GIVEN_UP_MS * 2, set: one.set, path: '/groups/garden' };
   ENDLESS.push(

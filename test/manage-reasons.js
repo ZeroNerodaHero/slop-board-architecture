@@ -689,33 +689,33 @@ add('an emote that failed: a phone, a change that works takes the words away', {
 });
 const LOW_SMALL = ['a low window, 320 wide, text 125', { width: 320, height: 420, text: 125 }];
 const SMALL = TOUCHED[3];
-const CUT = [['in the last column', 4, TOUCHED.slice(0, 4)], ['in the first column', 5, [SMALL]], ['in a middle row', 22, [SMALL, LOW_SMALL]], ['in the last place of all', 49, TOUCHED.slice(0, 4)]];
-for (const [where, emotes, sizes] of CUT)
-  for (const [size, how] of sizes)
-    add(`a long sentence for an emote, the plus ${where}: ${size}, it is cut, a tap opens it and the next closes it`, { ...how, emotes }, async (it) => {
-      it.at.trouble = LONG_WORDS;
-      for (const step of FAIL) await it.press(step);
-      const label = it.page.locator('#emote-add-why');
-      await label.scrollIntoViewIfNeeded();
-      const cut = async () => (await drawn(it.page, '#emote-add-why')).cut;
-      await it.until(cut, true, 'the sentence is cut');
-      const { over, lines } = await drawn(it.page, '#emote-add-why');
-      same([over, lines, await clearOfEmotes(it)], [[], 1, true], 'the cut sentence lies over nothing, on one line');
-      const before = await it.places();
-      const sent = () => it.at.sent.filter((one) => !one.startsWith('HEAD'));
-      const first = sent();
-      await it.press('#emote-add-why');
-      await it.until(cut, false, 'the opened sentence');
-      same([await it.whole('#emote-add-why'), await clearOfEmotes(it), (await drawn(it.page, '#emote-add-why')).over], [true, true, []], 'the opened sentence is whole and over nothing');
-      await it.press('#emote-add-why');
-      await it.until(cut, true, 'the sentence after a second tap');
-      same((await it.places()) === before, true, 'everything stands where it stood');
-      await it.press('#emote-add-why');
-      await it.until(cut, false, 'the sentence opened again');
-      await it.press('#group-manage-title');
-      await it.until(cut, true, 'the sentence after a tap elsewhere');
-      same(sent(), first, 'what was sent');
-    });
+const LONGEST_NAME = `rename emote ${'wm'.repeat(16)}: no answer`;
+const WRAPS_AT = [['in the last column', 4, TOUCHED.slice(0, 4)], ['in the first column', 5, TOUCHED.slice(0, 4)], ['in a middle row', 22, [SMALL, LOW_SMALL]], ['in the last place of all', 49, TOUCHED.slice(0, 4)]];
+const wraps = async (it, reason) => {
+  const label = it.page.locator('#emote-add-why');
+  await label.scrollIntoViewIfNeeded();
+  same(await label.innerText(), reason, 'the words');
+  const { over, lines, cut } = await drawn(it.page, '#emote-add-why');
+  same([cut, over, lines > 1, await it.whole('#emote-add-why'), await clearOfEmotes(it)], [false, [], true, true, true], 'the words are whole, on more lines, over nothing');
+};
+for (const [what, words] of [['a long sentence for an emote', LONG_WORDS], ['the longest name an emote can have', LONGEST_NAME]])
+  for (const [where, emotes, sizes] of WRAPS_AT)
+    for (const [size, how] of sizes)
+      add(`${what}, the plus ${where}: ${size}, it is whole on more lines without a tap`, { ...how, emotes }, async (it) => {
+        await it.press(FAIL[0]);
+        await it.page.locator('#emote-add').waitFor();
+        const slots = () => it.page.locator('[data-emote-slot]').evaluateAll((all) => all.map((one) => [one.offsetLeft, one.offsetTop, one.offsetWidth, one.offsetHeight].join(' ')).join(' | '));
+        let before = '';
+        for (let now = await slots(); now !== before; now = await slots()) {
+          before = now;
+          await wait(400);
+        }
+        it.at.trouble = words;
+        for (const step of FAIL.slice(1)) await it.press(step);
+        await it.page.locator('#emote-add-why').waitFor();
+        await wraps(it, words);
+        same(await slots(), before, 'every place of the grid stands where it stood');
+      });
 add('an emote that failed in a full group: a phone, there is no plus and a notice says why', { emotes: 50 }, async (it) => {
   for (const step of FAIL) await it.press(step);
   await it.page.locator('#emote-error-dialog').waitFor();
@@ -755,13 +755,13 @@ add('an upload that failed: a phone, the tap on the cross that starts the next u
   await it.until(uploads, 2, 'uploads that were sent');
 });
 
-const OPENED = {
+const UNDER = {
   'an emote': ['[data-emote=wave_1]', false],
   'the plus': ['#emote-add', true],
   'the cross of an upload': ['#manage-emotes [data-upload-phase=fail] [role=img]', true]
 };
-for (const [what, [target, picks]] of Object.entries(OPENED))
-  add(`a long sentence for an emote that is open: a phone, a tap on ${what} closes it and does what it does`, {}, async (it) => {
+for (const [what, [target, picks]] of Object.entries(UNDER))
+  add(`a long sentence for an emote: a phone, a tap on ${what} does what it does`, {}, async (it) => {
     it.at.trouble = LONG_WORDS;
     if (what === 'the cross of an upload') {
       await it.press('#manage-tab-emotes');
@@ -770,14 +770,10 @@ for (const [what, [target, picks]] of Object.entries(OPENED))
     } else for (const step of FAIL) await it.press(step);
     const label = it.page.locator('#emote-add-why');
     await label.waitFor({ timeout: 8000 });
-    const cut = async () => (await label.count()) > 0 && (await drawn(it.page, '#emote-add-why')).cut;
-    await it.until(cut, true, 'the sentence is cut');
-    await it.press('#emote-add-why');
-    await it.until(cut, false, 'the opened sentence');
+    await wraps(it, await label.innerText());
     const asked = picks ? it.page.waitForEvent('filechooser') : it.page.locator('#emote-view[data-emote=wave_1]').waitFor();
     await Promise.all([asked, it.press(target)]);
-    if (picks) await it.until(cut, true, 'the sentence after the tap');
-    else same(await label.count(), 0, 'the words after the tap');
+    if (!picks) same(await label.count(), 0, 'the words after the tap');
   });
 
 (async () => {
