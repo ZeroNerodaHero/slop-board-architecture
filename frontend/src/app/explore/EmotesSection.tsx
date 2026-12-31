@@ -1,6 +1,7 @@
 import { RiAddLine, RiCloseLine, RiDeleteBinLine, RiPencilLine } from '@remixicon/react';
 import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { closeFirst, type Fault, linesOf, LIST, listRead, NOTHING_TOLD, plusGone, pressed, tell, UPLOAD, uploadTurn } from '@/app/explore/emote-notices';
 import { api, inTime, messageOf } from '@/infra/api';
 import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
@@ -113,26 +114,16 @@ function AddWhy({ words, row, rows, column }: { words: string; row: number; rows
   );
 }
 
-interface Fault {
-  line: string;
-  notice: string;
-  unseen?: boolean;
-  list?: boolean;
-}
-
-const plain = (words: string): Fault => ({ line: words, notice: words });
+const plain = (about: string, words: string): Fault => ({ about, line: words, notice: words, unseen: false });
 
 export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const late = useLateError(run);
   const [emotes, setEmotes] = useState<GroupEmote[] | null>(null);
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
-  const [fault, setFault] = useState<Fault | null>(null);
-  const [unread, setUnread] = useState('');
-  const [follows, setFollows] = useState(0);
+  const [told, setTold] = useState(NOTHING_TOLD);
   const [hushed, setHushed] = useState(false);
   const placeless = useRef(false);
-  const [unsent, setUnsent] = useState('');
   const reads = useRef({ asked: 0, shown: 0 });
   const picks = useRef(0);
   const up = useUpload();
@@ -152,8 +143,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return Boolean(plus && outOfView(plus));
   }
 
-  const ofList = (words: string): Fault => ({ line: words, notice: `emotes: ${words}`, unseen: plusHidden(), list: true });
-  const stands = (was: Fault | null): was is Fault => was !== null && !was.list && (was.unseen === true || placeless.current);
+  const fails = (fault: Fault) => setTold((now) => tell(now, fault, placeless.current));
 
   async function load(quietly = false): Promise<boolean> {
     const turn = (reads.current.asked += 1);
@@ -164,15 +154,12 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       setEmotes(answer.emotes);
       setMax(answer.max);
       setManage(answer.manage);
-      setUnread('');
-      if (quietly) setFault((was) => (was?.list && !was.unseen && !placeless.current ? null : was));
+      setTold((now) => listRead(now, quietly));
       return answer.emotes.length >= answer.max;
     } catch (err) {
       if (quietly) return false;
       const words = messageOf(err);
-      const next = ofList(words);
-      setFault((was) => (stands(was) ? { ...was, line: words } : next));
-      setUnread(words);
+      fails({ about: LIST, line: words, notice: `emotes: ${words}`, unseen: plusHidden() });
       return false;
     }
   }
@@ -187,7 +174,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
         setManage(answer.manage);
       },
       (err) => {
-        if (!gone) setFault(plain(messageOf(err)));
+        if (!gone) fails(plain('tab', messageOf(err)));
       }
     );
     return () => {
@@ -223,10 +210,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return () => watch.disconnect();
   }, []);
 
-  async function act(work: () => Promise<unknown>, doing: string, what: string, tries = '') {
+  async function act(emote: string, work: () => Promise<unknown>, doing: string, what: string, tries: string) {
     const toldLate = late(doing, what);
-    setFault(null);
-    setUnread('');
+    setTold((now) => pressed(now, emote));
     try {
       await work();
       await Promise.all([load(), loadMyEmotes()]);
@@ -234,15 +220,13 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       if (toldLate(err)) return;
       const line = messageOf(err);
       const why = err instanceof Unknown ? err.why : line.replace(NAMES_THE_PRESS, '');
-      setFault({ line, notice: tries ? `${tries}: ${why}` : line, unseen: plusHidden() });
+      fails({ about: emote, line, notice: `${tries}: ${why}`, unseen: plusHidden() });
     }
   }
 
   async function pick(file: File) {
     const list = emotes ?? [];
-    setFault(null);
-    setUnread('');
-    setUnsent('');
+    setTold(uploadTurn);
     picks.current += 1;
     const chosen: { picture?: Blob; name?: string } = {};
     const cut = await cropNamedPicture(file, EMOTE_PICTURE, {
@@ -266,8 +250,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     );
     if (!sent) return;
     await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
-    setFault((was) => (stands(was) ? was : null));
-    setUnread('');
+    setTold(uploadTurn);
     await Promise.all([load(), loadMyEmotes()]);
   }
 
@@ -277,7 +260,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     const unseenCross = !plus || crossOutOfView(plus);
     const say = () => {
       up.clear();
-      setUnsent(`upload emote ${name}: ${why}`);
+      fails({ about: UPLOAD, line: '', notice: `upload emote ${name}: ${why}`, unseen: true });
     };
     if (unseenCross) say();
     if (why !== UNREACHED) return;
@@ -287,12 +270,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   }
 
   function closeNotice() {
-    const next = unread && !fault?.list ? ofList(unread) : null;
-    setFault(next);
-    setUnread('');
-    if (!next) return;
-    setFollows((n) => n + 1);
-    setHushed(!placeless.current && !next.unseen);
+    const hidden = placeless.current || plusHidden();
+    setTold((now) => closeFirst(now, hidden));
+    setHushed(closeFirst(told, hidden).plus !== told.plus);
   }
 
   function closeView(id: string) {
@@ -309,12 +289,16 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const add = emotes?.length ?? 0;
   const addRow = Math.floor(add / EMOTE_COLUMNS) + 1;
   const addColumn = add % EMOTE_COLUMNS;
-  const noticed = !hasAdd || viewed !== null || fault?.unseen === true;
+  const noPlace = !hasAdd || viewed !== null;
+  if (noPlace && told.plus) setTold(plusGone(told));
+  const lines = linesOf(told);
+  const noticed = noPlace || lines.length > 0;
+  const [front] = told.notices;
   useLayoutEffect(() => {
-    placeless.current = !hasAdd || viewed !== null;
+    placeless.current = noPlace;
   });
   const failedWords = quiet === failedId ? failed?.error : '';
-  const error = fault?.line ?? '';
+  const error = (told.plus ?? lines[lines.length - 1])?.line ?? '';
   const why = uploading && !failed ? '' : error || failedWords;
 
   return (
@@ -350,8 +334,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                   aria-pressed={on}
                   aria-haspopup="dialog"
                   onClick={() => {
-                    setFault(null);
-                    setUnread('');
+                    setTold((now) => ({ ...now, plus: null }));
                     setRenaming(null);
                     setViewing(emote.id);
                   }}
@@ -426,7 +409,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             </li>
           );
         })}
-        {hasAdd && why && !fault?.unseen && <AddWhy key={why} words={why} row={addRow} rows={rows} column={addColumn} />}
+        {hasAdd && why && !lines.some((one) => one.unseen) && <AddWhy key={why} words={why} row={addRow} rows={rows} column={addColumn} />}
       </ul>
       {viewed && (
         <EmoteView
@@ -438,18 +421,18 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           onSave={(name) => {
             const wrong = nameFault(name, emotes ?? [], viewed.id);
             if (wrong) {
-              setFault(plain(wrong));
+              fails(plain(viewed.id, wrong));
               return;
             }
             setRenaming(null);
-            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name', `rename emote ${viewed.name}`);
+            if (name !== viewed.name) void act(viewed.id, () => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name', `rename emote ${viewed.name}`);
           }}
           onDelete={() => setDeleting(viewed)}
           onClose={() => closeView(viewed.id)}
         />
       )}
-      {noticed && <TextNotice id="emote-error-dialog" key={follows} text={fault?.notice ?? ''} short={fault?.list} onClose={closeNotice} />}
-      <TextNotice id="emote-upload-error-dialog" text={unsent} onClose={() => setUnsent('')} />
+      {front && front.about !== UPLOAD && <TextNotice id="emote-error-dialog" key={front.id} text={front.notice} short={front.about === LIST} onClose={closeNotice} />}
+      {front?.about === UPLOAD && <TextNotice id="emote-upload-error-dialog" key={front.id} text={front.notice} onClose={closeNotice} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
@@ -463,7 +446,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(() => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote', `delete emote ${emote.name}`);
+            void act(emote.id, () => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote', `delete emote ${emote.name}`);
           }}
           onNo={() => setDeleting(null)}
         />
