@@ -164,9 +164,10 @@ const leave = async (it, go) => {
   for (const answer of held) answer();
   await wait(100);
 };
+const twice = (done) => done.filter((part, i) => done.indexOf(part) !== i);
 const cameOnce = ({ at, told }, how, comes) => {
   same(told, [], 'what was told of a save that was sent');
-  same(at.done.filter((part, i) => at.done.indexOf(part) !== i), [], `what was stored twice after the page was left (${at.came})`);
+  same(twice(at.done), [], `what was stored twice after the page was left (${at.came})`);
   if (how !== 'a slow site is opened') same(at.came.length, comes, 'saves that came after the page was left');
 };
 const FIELDS = {
@@ -280,14 +281,59 @@ Object.entries(LEAVES).forEach(([how, go], i) =>
     };
   })
 );
-for (const [what, [tab, row, id, now]] of fields)
-  CASES[`${what}: broken off once while the page stays, it is stored and nothing is told`] = async (it) => {
+const BUSY = {
+  'channel name': [...FIELDS['channel name'], '#channel-save'],
+  'filter word': ['automod', null, 'automod-word', null, '#automod-word-add'],
+  ban: ['bans', null, 'ban-name', null, '#ban-submit']
+};
+for (const [what, [tab, row, id, now, button]] of Object.entries({ ...FIELDS, ...BUSY }))
+  CASES[`${what}: broken off once while the page stays, it is stored, nothing is told${button ? ' and its button stays off' : ''}`] = async (it) => {
     it.at.breaks = 'the first';
+    it.at.slow = 'on its way';
+    await it.into(tab, row);
+    if (button)
+      await it.page.evaluate((button) => {
+        const drawn = (window.drawn = []);
+        const look = () => {
+          const now = document.querySelector(button)?.disabled ? 'off' : 'ready';
+          if (drawn.at(-1) !== now) drawn.push(now);
+          if (!window.answered) requestAnimationFrame(look);
+        };
+        document.addEventListener('submit', () => requestAnimationFrame(() => requestAnimationFrame(look)), { capture: true, once: true });
+      }, button);
+    await it.write(id, 'one');
+    await it.until(() => it.at.held.length, 1, 'saves sent once more');
+    if (button) {
+      await wait(200);
+      same(await it.page.evaluate(() => ((window.answered = true), window.drawn)), ['off'], 'how its button was drawn until the answer');
+    }
+    it.at.slow = null;
+    it.at.held.splice(0).forEach((answer) => answer());
+    if (now) await it.until(() => now(it.at.room), 'one', 'what is stored');
+    await wait(400);
+    same([it.at.done.length > 0, twice(it.at.done), it.told], [true, [], []], 'whether it was stored, what was stored twice, and what is told');
+  };
+for (const [which, words] of Object.entries({ 'another name': 'two', 'the old name put back': 'music' }))
+  CASES[`channel name: broken off once, ${which} can be saved before the answer and is stored after it`] = async (it) => {
+    const [tab, row, id, now] = FIELDS['channel name'];
+    it.at.breaks = 'the first';
+    it.at.slow = 'on its way';
     await it.into(tab, row);
     await it.write(id, 'one');
-    await it.until(() => now(it.at.room), 'one', 'what is stored');
+    await it.until(() => it.at.held.length, 1, 'saves sent once more');
+    it.at.breaks = null;
+    await it.press(`#${id}`);
+    await it.page.keyboard.press('ControlOrMeta+a');
+    await it.page.keyboard.type(words);
+    same(await it.page.locator('#channel-save').isEnabled(), true, 'the save button is ready for the new value');
+    await it.press('#channel-save');
+    await wait(100);
+    same([it.at.held.length, it.at.done], [1, []], 'saves on their way, and what is stored before the answer');
+    it.at.slow = null;
+    it.at.held.splice(0).forEach((answer) => answer());
+    await it.until(() => it.at.done, ['one', words].map((name) => JSON.stringify(['name', name])), 'what was stored, in its order');
     await wait(400);
-    same([it.at.done.length, it.told], [1, []], 'how often it was stored, and what is told');
+    same([now(it.at.room), it.at.done.length, it.told], [words, 2, []], 'what is stored, how often, and what is told');
   };
 CASES['about: what one account pressed is not sent as the next one when the page is loaded again'] = async (it) => {
   const was = it.at.room.about;
