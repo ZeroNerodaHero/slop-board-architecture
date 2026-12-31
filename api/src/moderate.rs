@@ -19,6 +19,7 @@ const MAX_ASK_BYTES: usize = 20_000_000;
 const MAX_ASKS_AT_ONCE: usize = 16;
 const ASKS_PER_UPLOAD: usize = 4;
 const QUEUE_WAIT: Duration = Duration::from_secs(3);
+const OWN_WORD: &str = "hello";
 
 static SAMPLING: Semaphore = Semaphore::const_new(2);
 static ASKS: Semaphore = Semaphore::const_new(MAX_ASKS_AT_ONCE);
@@ -314,16 +315,43 @@ pub(crate) async fn ask_text(text: &str) -> Result<Flags, Down> {
     if text.len() > MAX_ASK_BYTES {
         return Err(Down::TooBig(text.len()));
     }
-    send("text check", json!([{ "type": "text", "text": text }])).await
+    send("text check", text_input(text)).await
+}
+
+fn key() -> Option<String> {
+    std::env::var("OPENAI_API_KEY").ok().filter(|k| !k.trim().is_empty())
+}
+
+pub(crate) async fn own_ask() -> Option<bool> {
+    if !enabled() {
+        return None;
+    }
+    let key = key()?;
+    let answer = match client() {
+        Some(client) => post("text check", client, &key, text_input(OWN_WORD)).await,
+        None => Err(Down::NoClient),
+    };
+    if let Err(why) = &answer {
+        log::warn!("moderation: the api's own ask: {}", down_words(why));
+    }
+    works(&answer)
+}
+
+fn text_input(text: &str) -> Value {
+    json!([{ "type": "text", "text": text }])
 }
 
 async fn send(what: &str, input: Value) -> Result<Flags, Down> {
-    let key = std::env::var("OPENAI_API_KEY").ok().filter(|k| !k.trim().is_empty()).ok_or(Down::NoKey)?;
+    let key = key().ok_or(Down::NoKey)?;
     let client = client().ok_or(Down::NoClient)?;
     let _turn = match tokio::time::timeout(QUEUE_WAIT, ASKS.acquire()).await {
         Ok(Ok(turn)) => turn,
         _ => return Err(Down::Busy),
     };
+    post(what, client, &key, input).await
+}
+
+async fn post(what: &str, client: &reqwest::Client, key: &str, input: Value) -> Result<Flags, Down> {
     let body = json!({ "model": MODEL, "input": input });
     answer_of(what, client.post(address()).bearer_auth(key.trim()).json(&body)).await
 }
@@ -1213,5 +1241,66 @@ mod tests {
         flagged.store(true, SeqCst);
         assert_eq!(upload().await.0, 422);
         assert_eq!(health().await, clear, "a refused picture is an answer");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn with_nobody_asking_health_says_what_the_api_s_own_asks_came_to() {
+        if std::env::var_os("OUTSIDE_FRESH_PROCESS").is_none() {
+            let name = "moderate::tests::with_nobody_asking_health_says_what_the_api_s_own_asks_came_to";
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--ignored", "--nocapture"])
+                .envs([("OUTSIDE_FRESH_PROCESS", "1"), ("MODERATION_ENABLED", "true"), ("OPENAI_API_KEY", "private-key"), ("BOARD_ANON_KEY", "board-test-key-0123456789"), ("BOARD_POSTER_KEY", "board-test-key-0123456789")])
+                .output()
+                .unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+
+        async fn serve(app: axum::Router) -> String {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = listener.local_addr().unwrap();
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            format!("http://{at}")
+        }
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let heard = asked.clone();
+        let openai = serve(axum::Router::new().fallback(move |body: axum::Json<Value>| {
+            heard.lock().unwrap().push(body.0["input"].clone());
+            async { answer(clean()) }
+        }))
+        .await;
+        let cloudflare = serve(axum::Router::new().fallback(|| async { axum::Json(json!({ "success": false, "error-codes": ["invalid-input-response"] })) })).await;
+        let closed = "http://127.0.0.1:1/";
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        s.s3.endpoint = serve(axum::Router::new().fallback(|| async { StatusCode::OK })).await;
+        let site = serve(crate::router(s.clone())).await;
+        let health = || async {
+            let res = reqwest::get(format!("{site}/api/health")).await.unwrap();
+            assert_eq!(res.status(), 200);
+            let v: Value = res.json().await.unwrap();
+            assert_eq!(v["ok"], json!(true), "{v}");
+            let of = |check: &str| (v["outside_checks"][check]["working"].clone(), v["outside_checks"][check]["failed_in_a_row"].clone());
+            (of("picture"), of("human"))
+        };
+        let own_round = |human: &str| {
+            let (s, config) = (s.clone(), crate::turnstile::Config::asking(human, "private-secret"));
+            async move { crate::outside::ask_both(&s.outside, own_ask(), crate::turnstile::own_ask(&s.http, &config)).await }
+        };
+        let both = |working: Value, failed: u32| ((working.clone(), json!(failed)), (working, json!(failed)));
+
+        assert_eq!(health().await, both(Value::Null, 0));
+        *STAND_IN.lock().unwrap() = Some(closed.to_owned());
+        own_round(closed).await;
+        assert_eq!(health().await, both(json!(false), 1), "nobody asked but the api itself");
+        own_round(closed).await;
+        assert_eq!(health().await, both(json!(false), 2));
+        let turns: Vec<_> = (0..MAX_ASKS_AT_ONCE).map(|_| ASKS.try_acquire().unwrap()).collect();
+        *STAND_IN.lock().unwrap() = Some(openai);
+        own_round(&cloudflare).await;
+        drop(turns);
+        assert_eq!(health().await, both(json!(true), 0), "both are back, and it took no visitor's turn");
+        assert_eq!(*asked.lock().unwrap(), [text_input(OWN_WORD)]);
     }
 }

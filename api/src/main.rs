@@ -857,6 +857,10 @@ async fn run_role() {
     vpn::start(state.db.clone(), &redis_url);
     tokio::spawn(chat_media_sweep::sweep(state.clone()));
     tokio::spawn(trending::refresh_loop(state.clone()));
+    if outside::asks_itself(env::args().nth(1).as_deref(), release::image_version()) {
+        let own = state.clone();
+        tokio::spawn(async move { outside::ask_ourselves(&own.outside, moderate::own_ask, || turnstile::own_ask(&own.http, &own.turnstile)).await });
+    }
     let links = state.clone();
     tokio::spawn(async move {
         s3::wait(&links.s3, Duration::from_secs(30)).await;

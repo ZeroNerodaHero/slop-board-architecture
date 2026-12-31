@@ -8,7 +8,9 @@ the api's own limits (rate-limits.md), not instead of them.
   bot with no token spends neither. While on, a missing or bad token is a `403` (`human check
   missing. try again` / `human check failed. try again`), and so is a siteverify that could not
   be reached: it fails closed. `/api/health` counts failed asks and a wrong secret in a row under
-  `outside_checks.human`, and stats sends an alert (debugging.md).
+  `outside_checks.human`, and stats sends an alert (debugging.md). A live api also asks siteverify
+  itself with a made-up token, about every 10 minutes when no visitor does; the widget's analytics
+  count those as failed validations.
 - **pages**: `frontend/src/shared-components/Turnstile.tsx`. Asks `GET /api/config/turnstile`
   (`{enabled, siteKey}`, never the secret) once per page load. The answer says
   `public, max-age=0, s-maxage=30`: the browser keeps nothing, the edge cache keeps a signed-out
