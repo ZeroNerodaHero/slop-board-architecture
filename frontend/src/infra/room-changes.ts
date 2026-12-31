@@ -204,7 +204,8 @@ function withFact(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
       const channels = room.channels ?? [];
       if (channels.some((c) => c.name === change.channel.name)) return room;
       const can_edit = isMe(change.channel.made_by ?? '', me) || room.perms.channels;
-      return { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit }] };
+      const unsaved = room.save_seq !== undefined && room.perms.channels && { save_seq: 0 };
+      return { ...room, channels: [...channels, { ...change.channel, can_delete: !change.channel.home && can_edit, can_edit, ...unsaved }] };
     }
     case 'unchannel':
       if (takenByAnother(room.channels, change.channel, change.uid)) return room;

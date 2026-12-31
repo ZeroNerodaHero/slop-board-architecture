@@ -475,6 +475,43 @@ CASES['channel name: renamed and named back by others, the news in the wrong ord
   same(now(it.at.room), 'music', 'what is stored after save on the untouched form');
   read();
 };
+const NEW_CHANNEL = {
+  name: [(it, words) => it.write('channel-name', words), ['one', 'two'], '', 'name', 'theirs', (room) => room.channels[1].name],
+  cooldown: [(it, secs) => it.press(`#channel-cooldown-${secs}`), [30, 60], '/cooldown', 'seconds', 300, (room) => room.channels[1].cooldown],
+  'who sees it': [(it, role) => it.press(`#channel-role-${role}`), ['r1', 'r2'], '/roles', 'roles', [], (room) => room.roles.filter(({ channels }) => channels.length).map(({ id }) => id)]
+};
+const HEARD = {
+  'its news': [],
+  'its news and counted ones of its name and cooldown': [['', { name: 'songs' }], ['/cooldown', { seconds: 5 }], ['', { name: 'music' }]]
+};
+for (const [part, [change, [first, second], path, key, theirs, now]] of Object.entries(NEW_CHANNEL))
+  for (const [which, before] of Object.entries(HEARD))
+    CASES[`a new channel, ${part}: known by ${which}, a waiting press leaves what somebody else saved, and says so`] = async (it) => {
+      const save = (path, body) => it.at.saves('PUT', `/api/groups/garden/channels/music${path}`, { uid: 'u2', ...body });
+      const { name, uid, about, cooldown } = it.at.room.channels[1];
+      await it.into('channels');
+      await it.page.locator('#channel-open-music').waitFor();
+      await says(it, [['unchannel', { channel: name, uid }]]);
+      await it.page.locator('#channel-open-music').waitFor({ state: 'detached' });
+      await says(it, [['channel', { channel: { name, uid, about, cooldown, made_by: 'pal1', kind: 'text', user_limit: 0, home: false } }]]);
+      for (const [path, body] of before) save(path, body);
+      await says(it, newsOf(it));
+      await it.press('#channel-open-music');
+      it.at.slow = 'stored';
+      await change(it, first);
+      if (part !== 'name') await it.press('#channel-save');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      save(path, { [key]: theirs });
+      newsOf(it);
+      const stored = now(it.at.room);
+      await change(it, second);
+      if (part !== 'name') await it.press('#channel-save');
+      it.at.slow = null;
+      it.at.held.splice(0)[0]();
+      await it.until(() => it.at.came.length, 2, 'saves that came');
+      await it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
+      same([now(it.at.room), it.told.some((words) => words.includes('changed somewhere else'))], [stored, true], 'what is stored, and whether it is told');
+    };
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
   channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]

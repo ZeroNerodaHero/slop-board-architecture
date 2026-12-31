@@ -112,6 +112,29 @@ test('news of one field say nothing about another', () => {
   assert.equal(seenOf(hears(club({ save_seq: undefined }), { what: 'about', about: 'a', seq: 30 }), 'about'), undefined, 'a room without a counter has seen nothing')
 })
 
+const made = { what: 'channel', channel: { name: 'fern', uid: 'u5', about: '', made_by: 'pal1', cooldown: 0, kind: 'text', user_limit: 0, home: false } }
+const sights = (room: GroupRoom) => (['name', 'cooldown', 'seers'] as const).map((field) => seenOf(room.channels!.find(({ uid }) => uid === 'u5'), field))
+
+test('a channel that came by its news was seen before its first change, and each counted news of it moves its own number only', () => {
+  const room = hears(club({ perms: PERMS }), made)
+  assert.deepEqual(sights(room), [0, 0, 0])
+  const cooled = hears(room, { what: 'channel_cooldown', channel: 'fern', uid: 'u5', cooldown: 5, seq: 1 })
+  assert.deepEqual([sights(cooled), cooled.channels!.at(-1)!.cooldown], [[0, 1, 0], 5])
+  const named = hears(cooled, { what: 'seers_saved', channel: 'fern', uid: 'u5', roles: [], hidden: false, seq: 2 })
+  assert.deepEqual(sights(named), [0, 1, 2])
+  assert.deepEqual(sights(hears(named, made)), [0, 1, 2], 'the news of a channel that is there says nothing new')
+})
+
+test('who has no channels power is given no number for a channel that came by its news, also when they made it', () => {
+  const mine = { ...made, channel: { ...made.channel, made_by: 'ann' } }
+  const none = Object.fromEntries(Object.keys(PERMS).map((power) => [power, false]))
+  for (const more of [{ perms: none, save_seq: undefined }, { perms: { ...none, ban: true } }]) {
+    const room = hears(club(more), mine)
+    assert.deepEqual([room.channels!.at(-1)!.can_edit, sights(room)], [true, [undefined, undefined, undefined]])
+  }
+  assert.deepEqual(sights(hears(club({ perms: PERMS, save_seq: undefined }), made)), [undefined, undefined, undefined], 'an api that does not count')
+})
+
 test('the news of a cooldown finds its channel under a newer name', () => {
   const [renamed] = [club({ channels: [{ name: 'tunes', uid: 'u2', cooldown: 1, save_seq: 10 }, { name: 'music', uid: 'u4', cooldown: 1, save_seq: 1 }] })]
   assert.deepEqual(hears(renamed, { what: 'channel_cooldown', channel: 'music', uid: 'u2', cooldown: 5, seq: 30 }).channels!.map(({ cooldown }) => cooldown), [5, 1])
