@@ -90,6 +90,21 @@ const PANELS = ROW([3, 5, 3, 5]).map((b, i) => (i % 2 ? { ...b, h: 5, kind: 'pan
 const FULL_PAGE = '1,1,9,5 12,1,5,5 3,6,3,13 6,6,4,13 10,6,7,13 1,19,14,3 1,22,16,11 1,33,5,15 9,33,2,15 11,33,3,15 14,33,3,15 1,48,7,7 8,48,9,7 1,55,6,12 8,55,4,12 12,55,4,12 4,67,7,17 11,67,3,17 14,67,2,17 16,67,1,17 1,84,16,4 1,88,10,10 11,88,2,10 13,88,4,10 4,98,4,14 8,98,4,14 12,98,1,14 13,98,1,14 14,98,3,14 1,112,6,15 9,112,5,15 14,112,2,15 16,112,1,15 1,127,3,14 4,127,3,14 7,127,3,14 10,127,4,14 1,141,16,9 1,150,16,1 1,151,3,10 4,151,1,10 5,151,2,10 7,151,5,10 12,151,5,10'
   .split(' ')
   .map((at, i) => block(`f${i}`, ...at.split(',').map(Number), `block ${i}`));
+const THIN_LIST = '- Won garden moss ann garden moss\n- elm garden';
+const thin = (w, more = {}) => [{ ...TALL, fill: 'none', md: THIN_LIST, w, h: 2, ...more }, { ...SMALL, row: 60, col: 20 }];
+const narrowed = async (at, change, w) => {
+  const before = await at.still();
+  await change();
+  await until(async () => (await at.one('tall')).w === w, `the block is ${w} wide`);
+  await at.quiet();
+  const now = await at.whole(`from ${before[0].w} to ${w} columns`);
+  const { h } = at.api.saves.at(-1).find((b) => nameOf(b.id) === 'tall');
+  return { drawn: now.find((b) => nameOf(b.id) === 'tall').h, saved: h };
+};
+const heightKept = async (at, change, w) => {
+  const { drawn, saved } = await narrowed(at, change, w);
+  expect(drawn === saved, `the block is drawn ${drawn} rows and saved ${saved}`);
+};
 const FONT_MS = 4000;
 const WIDTHS = [800, 1280, 1920];
 const firstSaved = {};
@@ -564,6 +579,34 @@ const CASES = {
       await at.unsaved('after opening and closing');
     }
   },
+  'a narrow block on its own page after a smaller text size': {
+    on: 'desktop',
+    cols: 32,
+    blocks: ['Won', '{2xl|Won}', '{2xl|W} moss', '# Won'].flatMap((md, i) => ['card', 'none'].map((fill, j) => ({ ...block(`one${i}${j}`, 1 + i * 4 + j, 1, 1, 8, md), fill }))),
+    run: async (at) => {
+      const looks = () =>
+        at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => [words, ...words.querySelectorAll('[data-size], h2')].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')).join(', '));
+      const shown = () => at.page.locator('[data-kind] .about-md').nth(at.blocks.length - 1).waitFor();
+      await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
+      await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
+      await shown();
+      await wait(500);
+      const large = await looks();
+      const other = await at.context.newPage();
+      await other.goto(`${BASE}/about-me/billy`);
+      await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
+      await other.close();
+      await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === 16, 'the text gets smaller');
+      await wait(500);
+      const now = await looks();
+      await at.page.reload({ waitUntil: 'load' });
+      await shown();
+      await wait(500);
+      const fresh = await looks();
+      expect(large !== fresh, `the words are the same at both sizes: ${fresh}`);
+      expect(now === fresh, `the words stay ${now}, a new page has ${fresh}`);
+    }
+  },
   'larger text behind the settings': {
     on: 'desktop',
     run: async (at) => {
@@ -590,6 +633,60 @@ const CASES = {
       await at.saved('after a coloured heading is made narrower', { tall: { w: TALL.w - 1 } });
       const now = await at.one('tall');
       expect(now.h > 2 && now.over <= 1, `the heading is drawn ${now.h} rows with ${now.over} px cut`);
+    }
+  },
+  'a narrow list made narrower with the keyboard': {
+    on: 'desktop',
+    cols: 32,
+    blocks: thin(2),
+    run: (at) => heightKept(at, () => at.keys('tall', 'Alt+Shift+ArrowLeft'), 1)
+  },
+  'a narrow list made narrower in its window': {
+    on: 'desktop',
+    cols: 32,
+    blocks: thin(2),
+    run: (at) =>
+      heightKept(
+        at,
+        async () => {
+          await at.keys('tall', 'Enter');
+          await at.page.locator('#about-set-w-less').click();
+          await at.page.locator('#about-modal-close').click();
+        },
+        1
+      )
+  },
+  'a narrow list made narrower by a quick drag': {
+    on: 'desktop',
+    cols: 32,
+    blocks: thin(2),
+    run: (at) =>
+      heightKept(
+        at,
+        async () => {
+          await at.focus('tall');
+          const spot = await at.page.locator('#about-resize-w').boundingBox();
+          const step = (await at.pitch()).step / 2;
+          const [x, y] = [spot.x + spot.width / 2, spot.y + spot.height / 2];
+          await at.page.mouse.move(x, y);
+          await at.page.mouse.down();
+          await at.page.mouse.move(x - step, y);
+          await at.page.mouse.up();
+        },
+        1
+      )
+  },
+  'a narrow list made narrower by undo and redo': {
+    on: 'desktop',
+    cols: 32,
+    blocks: thin(1),
+    run: async (at) => {
+      await at.keys('tall', 'Alt+Shift+ArrowRight');
+      await narrowed(at, () => at.page.locator('#about-undo').click(), 1);
+      await narrowed(at, () => at.page.locator('#about-redo').click(), 2);
+      await at.keys('tall', 'Alt+Shift+ArrowLeft');
+      await narrowed(at, () => at.page.locator('#about-undo').click(), 2);
+      await narrowed(at, () => at.page.locator('#about-redo').click(), 1);
     }
   },
   'fonts that arrive late': {
