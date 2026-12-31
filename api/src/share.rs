@@ -2036,6 +2036,22 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_text_keeps_room_for_its_words_beside_a_wide_padding() {
+        let drawn = |w: i64, pad: i64| {
+            let mut card = block("text", 1, 1, w, 4);
+            card.fill = "card".into();
+            card.pad = Some(pad);
+            card.md = "fine".into();
+            about::page_svg(&page_art(vec![card], HashMap::new(), None))
+        };
+        let wide = about::rect_of(&block("text", 1, 1, 1, 4), 16).w;
+        assert!(drawn(1, 48).contains(&format!("<text x=\"{}\"", 24.0 + (wide - 28.0) / 2.0)));
+        assert!(drawn(1, 48).contains(">fine</text>"));
+        assert!(drawn(1, 12).contains("<text x=\"36\""));
+        assert!(drawn(4, 48).contains("<text x=\"72\""));
+    }
+
+    #[test]
     fn a_page_card_survives_broken_pictures_and_odd_colors() {
         let mut pic = block("image", 1, 1, 8, 6);
         pic.file = 1;

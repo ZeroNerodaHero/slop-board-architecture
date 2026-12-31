@@ -1295,8 +1295,10 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
         } catch (err) {
           if (!turn.cut.aborted && !toldLate(err)) setError(messageOf(err));
         } finally {
-          if (asked.current === who) asked.current = null;
-          setBanning(null);
+          if (!turn.cut.aborted) {
+            if (asked.current === who) asked.current = null;
+            setBanning(null);
+          }
         }
       },
       true

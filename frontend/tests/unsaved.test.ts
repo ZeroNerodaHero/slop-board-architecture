@@ -167,32 +167,30 @@ test('names are short, and two notices become one', () => {
   assert.deepEqual(withMore(null, one('about', 'a')), one('about', 'a'))
 })
 
-test('a save asked for while the page came back and the last one is sent again is told only when it ends', async () => {
-  for (const end of ['stored', 'refused'] as const) {
+test('a save that broke off is told only when the one sent in its place was not stored either', async () => {
+  for (const [end, words] of [['stored', []], ['lost', ['not saved: could not reach the server']], ['refused', ['not saved: refused']]] as const) {
     const told: Unsaved[] = []
     const lets: (() => void)[] = []
     let now = 'old'
-    const press = (value: string, ends: 'lost' | 'stored' | 'refused') =>
-      void saveInTurn(`back ${end}`, (next) => void (next && told.push(next)), [{ field: 'name', what: 'role name', value, stored: () => now === value }], 1, async (one: Press, _, turn) => {
-        one.owes([{ field: 'name', what: 'role name', value, stored: () => now === value }])
-        await new Promise<void>((go) => lets.push(go))
-        if (ends === 'lost' && !turn.leaving) return turn.ended(true), one.failed(new TypeError('Load failed'))
-        if (ends === 'refused') return one.failed(new ApiError('refused', 403))
-        now = value
-        one.done('name')
-      })
+    void saveInTurn(`breaks ${end}`, (next) => void (next && told.push(next)), [{ field: 'name', what: 'role name', value: 'one', stored: () => now === 'one' }], 1, async (one: Press, _, turn) => {
+      turn.leaving?.cut()
+      one.owes([{ field: 'name', what: 'role name', value: 'one', stored: () => now === 'one' }])
+      await new Promise<void>((go) => lets.push(go))
+      if (!turn.leaving) turn.broke?.()
+      if (turn.cut.aborted) return
+      if (end === 'refused') return one.failed(new ApiError('refused', 403))
+      if (end === 'lost') return one.failed(new TypeError('Load failed'))
+      now = 'one'
+      one.done('name')
+    })
     const answer = async () => {
       lets.shift()!()
       for (let i = 0; i < 5; i += 1) await new Promise((next) => setImmediate(next))
     }
-    press('one', 'lost')
     await answer()
-    told.length = 0
+    assert.deepEqual([told, lets.length], [[], 1])
+    await answer()
     events.dispatchEvent(new Event('pagehide'))
-    press('two', end)
-    await answer()
-    assert.deepEqual(told, [])
-    await answer()
-    assert.deepEqual(told.map((one) => unsavedText(one)), end === 'stored' ? [] : ['not saved: refused'])
+    assert.deepEqual([told.map((one) => unsavedText(one)), lets.length], [words, 0])
   }
 })

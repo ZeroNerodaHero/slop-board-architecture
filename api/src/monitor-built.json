@@ -2620,7 +2620,7 @@
       "date": "2026-10-27",
       "how": [
         "Up to 200 characters.",
-        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If your last save is not stored, you are told so, also after you scrolled down, closed settings or left the group.",
+        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, you are told so, also after you scrolled down, closed settings or left the group.",
         "Owners and roles with the about power can change it."
       ],
       "also": [
@@ -2638,7 +2638,7 @@
       "pr": 637,
       "how": [
         "Up to 60 characters.",
-        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If your last save is not stored, a notice names it, also after you closed settings or left the group.",
+        "What you type while it is being saved stays in the field. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. If your last save is not stored, a notice names it, also after you closed settings or left the group.",
         "Owners and roles with the about power can change it."
       ],
       "also": [
@@ -2741,7 +2741,7 @@
       "date": "2026-10-24",
       "how": [
         "Up to 20 text and 4 voice channels.",
-        "You can add, rename, reorder and delete them. A dragged one stays under your finger or mouse while the others make room, and the list scrolls at its edges. The last voice channel stays. A new one opens so you can name it. Opening another does not start editing its name. Saving one sends only what you changed. A choice you take back after a save without an answer is sent. A save you pressed is stored even if you close the tab right after. Put the old name back at once and the old name stays. With a keyboard you stay on its row after a rename, and on the next one after a delete.",
+        "You can add, rename, reorder and delete them. A dragged one stays under your finger or mouse while the others make room, and the list scrolls at its edges. The last voice channel stays. A new one opens so you can name it. Opening another does not start editing its name. Saving one sends only what you changed. A choice you take back after a save without an answer is sent. A save you pressed is stored even if you close the tab right after. If its connection breaks off, it is sent once more at once. Put the old name back at once and the old name stays. With a keyboard you stay on its row after a rename, and on the next one after a delete.",
         "Owners and roles with the channels power can do it. On a phone, the reason a name is wrong stands by the field. At the limit the add button is off, and on a phone a tap on it says why.",
         "Renaming or deleting one is quick, however many messages it has. A renamed one keeps them, and people in it stay in it with their windows open, also when several are renamed at once, who sees it is changed at the same moment, or their connection was gone. What they write reaches the channel they wrote it in, or comes back to them. A message that was not sent waits in its own channel, whatever that is called by then. Someone who is just leaving gets the page they pressed. If a change fails after you closed the window, the group's page says so. Adding or editing one ends after 20 seconds without an answer."
       ],
@@ -3420,7 +3420,7 @@
       "pr": 792,
       "how": [
         "You can color the fill, text and border, align the text, and pick from four fonts.",
-        "Padding goes from 0 to 48.",
+        "Padding goes from 0 to 48. A narrow text block takes less at its sides, so its words stay inside.",
         "A whole block can also be a link, and the address must start with http or https. One without a start, like shop.example:8080, gets https in front. It can have 500 characters. A longer one is marked and not saved, and stays in the field so you can shorten it.",
         "An address with a broken site name is marked too, and the rest of the page is still saved. So is a start like https that is there twice or misses its colon. The mark says what to change, on a phone above the field. Signs nobody can see in the start are left out, and so are quotes or brackets around the whole address or a closing one right behind the site name. Once you leave the field it shows the address that is saved, with the site name in letters, like münchen.example, and the preview leads there too. A page that already has such a wrong link keeps it, marked, until you change it."
       ],
@@ -3662,7 +3662,7 @@
       "how": [
         "It is one of the old blocks, so it can not be added new.",
         "The numbers fill in by themselves.",
-        "The text shrinks to fit a narrow tile."
+        "The text shrinks to fit a narrow tile, in a window of any width."
       ],
       "also": [
         "stats block",

@@ -459,18 +459,29 @@ for (const closes of [false, true]) {
       };
     if (!COOLDOWN[what]) continue;
     const [form, cooldown] = COOLDOWN[what];
-    for (const end of ['refused', 'cut']) {
-      CASES[`${what}: the first save is ${end}, the same one opened again stores its cooldown: the name is told${how}`] = async (it) => {
-        await starts(it, what, [end]);
-        await it.press(`#${form}-cancel`);
-        await it.press(`#${FIELDS[what][3]}`);
-        await it.press(`#${form}-cooldown-30`);
-        await it.press(`#${form}-save`);
-        await settles(it, closes, 2);
-        same([STORED[what](it.at.room), cooldown(it.at.room)], [before, 30], 'what is stored');
-        await heard(it, named(what, end));
+    const again = async (it, ends) => {
+      await starts(it, what, ends);
+      await it.press(`#${form}-cancel`);
+      await it.press(`#${FIELDS[what][3]}`);
+      await it.press(`#${form}-cooldown-30`);
+      await it.press(`#${form}-save`);
+    };
+    CASES[`${what}: the first save is refused, the same one opened again stores its cooldown: the name is told${how}`] = async (it) => {
+      await again(it, ['refused']);
+      await settles(it, closes, 2);
+      same([STORED[what](it.at.room), cooldown(it.at.room)], [before, 30], 'what is stored');
+      await heard(it, named(what, 'refused'));
+    };
+    const atOnce = form === 'channel' ? 2 : 1;
+    for (const twice of [false, true])
+      CASES[`${what}: the first save is cut, the same one opened again: both go at once and are ${twice ? 'told when cut again' : 'stored, nothing is told'}${how}`] = async (it) => {
+        await again(it, twice ? ['cut', 'cut', ...(atOnce === 2 ? ['cut'] : [])] : ['cut']);
+        await settles(it, closes, 1);
+        await it.out(atOnce);
+        for (let i = 0; i < atOnce; i += 1) await it.answer();
+        await heard(it, twice ? named(`${what.split(' ')[0]} name and cooldown`, 'cut') : null);
+        same([STORED[what](it.at.room), cooldown(it.at.room)], twice ? [before, 0] : [`${before}two`, 30], 'what is stored');
       };
-    }
     CASES[`${what}: the first save is refused, the second brings the name and the cooldown: nothing is told${how}`] = async (it) => {
       await starts(it, what, ['refused']);
       await it.press(`#${form}-cooldown-30`);
@@ -885,8 +896,10 @@ const ONCE = {
     await sees(it, 'server trouble', ['about not saved: server trouble'], 'the line and the notices');
   },
   'the end, cut: a notice': async (it) => {
-    await typesAbout(it, ['cut']);
+    await typesAbout(it, ['cut', 'cut']);
     await pane(it, 'end');
+    await it.answer();
+    await it.out(1);
     await it.answer();
     const { line } = await seen(it);
     if (!line) throw new Error('the line is empty');

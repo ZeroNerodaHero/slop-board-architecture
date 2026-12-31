@@ -111,6 +111,12 @@ const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2x
 const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
+const FIGURES = ['followers', 'dec', 'joined'];
+const JOINED = '2026-12-10T12:00:00Z';
+const COUNTS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['card', 'accent', 'none'].map((fill, j) => block(`${font}${fill}`, { kind: 'stats', font, fill, w: 1, h: 2, col: 1 + i * 4 + j })));
+const UNDER = COUNTS.map((b, i) => block(`under${i}`, { md: 'moss', w: 1, h: 2, col: b.col, row: 3 }));
+const FEW = [...COUNTS, ...UNDER];
+const ROOMY_COUNTS = laid({ counts: { kind: 'stats', h: 2 }, bare: { kind: 'stats', h: 2, fill: 'none' } }, [2, 6]);
 const silence = () => {
   const file = Buffer.alloc(8044, 128);
   file.write('RIFF');
@@ -139,7 +145,7 @@ const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'h
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
 
-async function open(browser, view, { blocks, cols = 16, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null }) {
+async function open(browser, view, { blocks, cols = 16, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null, joined = null }) {
   const { width, height, touch, size } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme });
   await context.addInitScript(([text, name, corners]) => {
@@ -153,7 +159,7 @@ async function open(browser, view, { blocks, cols = 16, edit = false, shape, the
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const whole = { cols, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined: null, avatar, socials: LINKS };
+  const whole = { cols, pcols: 3, blocks, changed: false, cut: false, followers: 3, joined, avatar, socials: LINKS };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|media)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -415,6 +421,24 @@ const facesFit = (found, count, what) => {
     ];
   });
   same(wrong, [], `${what}: pictures`);
+};
+const countsIn = async (page, where, what) => {
+  const most = await rounding(page);
+  const drawn = (await linesOf(page, where, FIGURES)).filter(({ kind }) => kind === 'stats');
+  inside(drawn, COUNTS.length * 3, what, most);
+  same(drawn.filter(({ text }) => text.startsWith('dec')).map(({ lines }) => lines.map((line) => line.text).join('').replace(/\s/g, '')), COUNTS.map(() => 'dec2026'), `${what}: dates`);
+  const wrong = await page.evaluate((spots) => {
+    const cells = [...document.querySelectorAll(spots)];
+    return cells.filter((cell) => cell.dataset.kind === 'stats').flatMap((cell) => {
+      const box = cell.getBoundingClientRect();
+      const next = cells.find((one) => one.dataset.kind === 'text' && Math.abs(one.getBoundingClientRect().left - box.left) < 1).getBoundingClientRect();
+      const low = Math.max(...[...cell.querySelectorAll('dt, dd')].map((el) => el.getBoundingClientRect().bottom));
+      const size = Math.min(...[...cell.querySelectorAll('dt')].map((el) => parseFloat(getComputedStyle(el).fontSize)));
+      return [...(low > box.bottom + 0.5 || low > next.top + 0.5 ? [`words end at ${low}, the block at ${box.bottom}, the next begins at ${next.top}`] : []), ...(size < 9 ? [`letters of ${size} px`] : [])];
+    });
+  }, where);
+  same(wrong, [], what);
+  return { drawn, most };
 };
 const openWindow = async (page, id) => {
   await page.locator(`[data-block="${id}"] > [role=button]`).focus();
@@ -1281,6 +1305,39 @@ const CASES = {
       await page.locator('#about-preview-publish').waitFor();
       await wait(500);
       same(await ringsOf(page, '[role=dialog] [data-kind]', BARE.length), [], 'rings over the border');
+    }
+  },
+  'page: the followers and the date of a narrow block are whole': {
+    views: ['tablet', 'computer', 'wide computer', 'computer at 80'],
+    how: { blocks: FEW, joined: JOINED },
+    async run({ page, view }) {
+      const { drawn, most } = await countsIn(page, PAGE, 'page');
+      if (most < 1 && view.width >= 1274 && view.size === 100) same(drawn.filter(({ text }) => text === 'followers').slice(0, 3).map(({ lines }) => lines.length), [1, 1, 1], 'lines of "followers"');
+    }
+  },
+  'grid: the followers and the date of a narrow block are whole': {
+    views: ['computer', 'wide computer', 'computer at 80'],
+    how: { blocks: FEW, joined: JOINED, edit: true },
+    async run({ page }) {
+      await countsIn(page, GRID, 'grid');
+    }
+  },
+  'popup: the followers and the date of a narrow block are whole': {
+    views: ['computer', 'wide computer'],
+    how: { blocks: FEW, joined: JOINED },
+    async run({ page }) {
+      await page.locator('#profile-picture').click();
+      await page.locator('#profile-popup [data-kind]').nth(FEW.length - 1).waitFor();
+      await wait(500);
+      await countsIn(page, '#profile-popup [data-kind]', 'popup');
+    }
+  },
+  'page: a followers block with room keeps its large letters': {
+    views: ['computer', 'wide computer'],
+    how: { blocks: ROOMY_COUNTS, joined: JOINED },
+    async run({ page }) {
+      const looks = await page.locator('[data-kind=stats] dt').evaluateAll((all) => all.map((el) => `${getComputedStyle(el).fontSize} ${getComputedStyle(el).textTransform}`));
+      same(looks, Array(ROOMY_COUNTS.length * 2).fill('10px uppercase'), 'labels');
     }
   },
   'page: a narrow tile is the link on its whole box': {
