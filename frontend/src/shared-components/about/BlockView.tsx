@@ -827,8 +827,12 @@ function DayText({ text }: { text: string }) {
   );
 }
 
-const FLUSH_WORDS =
-  '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap [&_blockquote:is([data-flush],[data-flush]_*)]:pl-2';
+const FLUSH_LISTS =
+  '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap';
+
+const FLUSH_WORDS = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-2');
+
+const FLUSH_IN_QUOTE = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-[clamp(0px,calc(100%+var(--spill,0px)-2px-var(--widest)),0.5rem)]');
 
 const DAY_NUMBERS = '[&_ol[data-mark]>li::marker]:text-[length:var(--mark)]';
 
@@ -923,16 +927,14 @@ function scannedInk(letter: string, font: string, px: number): number {
 
 type Ink = (room: number) => number;
 
-function inkOf(view: HTMLElement, one: HTMLElement): Ink {
-  const pen = document.createElement('canvas').getContext('2d');
+let inkPen: CanvasRenderingContext2D | null = null;
+
+function inkOf(texts: Text[], size: number): Ink {
+  const pen = (inkPen ??= document.createElement('canvas').getContext('2d'));
   if (!pen) return () => 0;
   const guessed: { ink: number; scan: () => number }[] = [];
-  const walk = document.createTreeWalker(one, NodeFilter.SHOW_TEXT);
-  for (let text = walk.nextNode() as Text | null; text; text = walk.nextNode() as Text | null) {
-    const holder = text.parentElement ?? one;
-    const nearest = holder.closest<HTMLElement>(LARGE);
-    if ((nearest && view.contains(nearest) ? nearest : view) !== one) continue;
-    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(holder);
+  for (const text of texts) {
+    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(text.parentElement!);
     for (const letter of new Set(text.data)) {
       if (!letter.trim()) continue;
       const font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
@@ -943,7 +945,6 @@ function inkOf(view: HTMLElement, one: HTMLElement): Ink {
     }
   }
   guessed.sort((a, b) => b.ink - a.ink);
-  const size = parseFloat(getComputedStyle(one).fontSize);
   const widest = (guessed[0]?.ink ?? 0) / size;
   let real: number | undefined;
   return (room) => {
@@ -959,7 +960,7 @@ function inkOf(view: HTMLElement, one: HTMLElement): Ink {
   };
 }
 
-function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, inks?: number[]) {
+function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number) {
   const widthsAs = (width: string) => {
     for (const one of large) one.style.width = width;
     return large.map((one) => parseFloat(getComputedStyle(one).width));
@@ -967,10 +968,9 @@ function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, in
   for (let round = 0; round < 4; round++) {
     view.style.width = `${room}px`;
     for (const one of large) one.style.display = 'inline-block';
-    const words = parseFloat(getComputedStyle(view).fontSize);
-    const rooms = widthsAs('100%').map((px, i) => (inks && view.contains(large[i]!.closest('li,blockquote')) ? Math.max(px, words) : px));
+    const rooms = widthsAs('100%');
     const sizes = large.map((one) => parseFloat(getComputedStyle(one).fontSize));
-    const least = inks ? sizes.map((px, i) => px * inks[i]!) : widthsAs('min-content');
+    const least = widthsAs('min-content');
     view.style.width = '';
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
@@ -1259,56 +1259,133 @@ function QuoteName({ text, className }: { text: string; className: string }) {
 }
 
 const NEAR = 0.5;
+const ROOMY = 10;
+const ROOMY_INSET = 40;
+
+const LINES = 'p,li,blockquote,h2,h3,td,th,div,figcaption';
+
+interface Part {
+  one: HTMLElement;
+  line: HTMLElement;
+  ink: Ink;
+}
+
+const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
+
+const roomOf = (line: HTMLElement) => {
+  const { width, paddingLeft, paddingRight, borderLeftWidth, borderRightWidth } = getComputedStyle(line);
+  return [paddingLeft, paddingRight, borderLeftWidth, borderRightWidth].reduce((room, side) => room - parseFloat(side), parseFloat(width));
+};
+
+const topOf = (line: HTMLElement, view: HTMLElement) => {
+  let top = line;
+  while (top !== view && top.parentElement && top.parentElement !== view) top = top.parentElement;
+  return top;
+};
+
+function textsIn(root: HTMLElement): Text[] {
+  const texts: Text[] = [];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let text = walk.nextNode() as Text | null; text; text = walk.nextNode() as Text | null) if (text.data.trim()) texts.push(text);
+  return texts;
+}
+
+function partsOf(view: HTMLElement): Part[] {
+  const lines = new Map<HTMLElement, Map<HTMLElement, Text[]>>();
+  for (const text of textsIn(view)) {
+    const holder = text.parentElement!;
+    const line = holder.closest<HTMLElement>(LINES) ?? view;
+    const nearest = holder.closest<HTMLElement>(LARGE);
+    const one = nearest && view.contains(nearest) ? nearest : view;
+    let inLine = lines.get(line);
+    if (!inLine) lines.set(line, (inLine = new Map<HTMLElement, Text[]>()));
+    const known = inLine.get(one);
+    if (known) known.push(text);
+    else inLine.set(one, [text]);
+  }
+  return [...lines].flatMap(([line, inLine]) => [...inLine].map(([one, texts]) => ({ one, line, ink: inkOf(texts, sizeOf(one)) })));
+}
+
+function mostOf({ one, line, ink }: Part, view: HTMLElement, spare: number): number {
+  const size = sizeOf(one);
+  const room = Math.max(1, roomOf(line) + spare);
+  const wide = ink(room / size);
+  return wide * size > room + (one === view ? NEAR : 0.05) ? room / wide : size;
+}
+
+function sizesThatFit(view: HTMLElement, parts: Part[], spare: number): Map<HTMLElement, number> {
+  const fitting = new Map<HTMLElement, number>();
+  for (const part of parts) fitting.set(part.one, Math.min(fitting.get(part.one) ?? Infinity, mostOf(part, view, spare)));
+  const shrinks = (fitting.get(view) ?? sizeOf(view)) / sizeOf(view);
+  const steps = new Map<number, HTMLElement[]>();
+  for (const one of fitting.keys()) {
+    const step = Math.round(sizeOf(one) * 100);
+    const same = steps.get(step);
+    if (same) same.push(one);
+    else steps.set(step, [one]);
+  }
+  let cap = Infinity;
+  for (const [, same] of [...steps].sort(([a], [b]) => b - a)) {
+    const most = same.map((one) => Math.min(cap, sizeOf(one) * shrinks, fitting.get(one)!));
+    same.forEach((one, i) => fitting.set(one, most[i]!));
+    cap = Math.min(...most);
+  }
+  return fitting;
+}
 
 function useQuoteLetters(quote: RefObject<HTMLQuoteElement | null>, html: string, sub: string, spill: number) {
   useLayoutEffect(() => {
-    const view = quote.current?.querySelector<HTMLElement>('.about-md');
-    if (!view) return;
-    const name = quote.current?.nextElementSibling as HTMLElement | null | undefined;
+    const el = quote.current;
+    const view = el?.querySelector<HTMLElement>('.about-md');
+    if (!el || !view) return;
+    const name = el.nextElementSibling as HTMLElement | null;
+    const inset = [...view.querySelectorAll<HTMLElement>(':scope > :is(ul, ol, blockquote)')];
     const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
-    const sizeOf = (one: HTMLElement) => parseFloat(getComputedStyle(one).fontSize);
-    const none = () => 0;
-    let own: Ink = none;
-    let inks: Ink[] = [];
-    let nameInk: Ink = none;
+    let parts: Part[] | null = null;
+    let nameInk: Ink = () => 0;
     const whole = () => {
       for (const one of [view, ...large, ...(name ? [name] : [])]) one.style.fontSize = '';
+      for (const one of view.querySelectorAll('[data-flush],[data-mark]')) {
+        one.removeAttribute('data-flush');
+        one.removeAttribute('data-mark');
+      }
     };
-    const fitName = (spare: number) => {
+    const measured = () => {
+      nameInk = name ? inkOf(textsIn(name), sizeOf(name)) : () => 0;
+      return partsOf(view);
+    };
+    const fitName = (spare: number, above: number) => {
       if (!name) return;
       const size = sizeOf(name);
-      const { width, paddingLeft } = getComputedStyle(name);
-      const room = parseFloat(width) - parseFloat(paddingLeft) + spare;
+      const room = roomOf(name) + spare;
       const ink = nameInk(room / size);
-      const fits = ink * size > room + NEAR ? room / ink : size;
-      const shrunk = [view, ...large].some((one) => one.style.fontSize);
-      const above = [...(own(Infinity) > 0 ? [sizeOf(view)] : []), ...large.filter((_, i) => inks[i]!(Infinity) > 0).map(sizeOf)];
-      const least = shrunk && above.length > 0 ? Math.min(fits, Math.max(...above)) : fits;
+      const least = Math.min(above, ink * size > room + NEAR ? room / ink : size);
       if (room > 0 && least < size) name.style.fontSize = `${least}px`;
     };
     const fit = () => {
       whole();
-      const spare = spill * sizeOf(document.documentElement);
-      const room = parseFloat(getComputedStyle(view).width) + spare;
-      if (room <= 0) return;
-      const words = own(room / sizeOf(view)) * sizeOf(view);
-      if (words > room + NEAR) view.style.fontSize = `${(sizeOf(view) * room) / words}px`;
-      if (large.length > 0) shrinkLetters(view, large, room, inks.map((ink, i) => ink(Math.min(room, sizeOf(view)) / sizeOf(large[i]!))));
-      fitName(spare);
+      const rem = sizeOf(document.documentElement);
+      const spare = spill * rem;
+      const room = roomOf(view) + spare;
+      if (room <= 0 || room > (inset.length > 0 ? ROOMY_INSET : ROOMY) * rem) return;
+      parts ??= measured();
+      const all = parts;
+      const tight = new Set(all.filter((part) => mostOf(part, view, spare) < sizeOf(part.one)).map(({ line }) => topOf(line, view)));
+      const flush = inset.filter((one) => tight.has(one));
+      for (const one of flush) one.toggleAttribute('data-flush', true);
+      const sizes = sizesThatFit(view, all, spare);
+      const shrunk = [...sizes].some(([one, px]) => px < sizeOf(one) - 0.01);
+      if (shrunk) for (const [one, px] of sizes) one.style.fontSize = `${px}px`;
+      if (flush.length > 0) shrinkMarks(el);
+      fitName(spare, shrunk ? Math.max(...sizes.values()) : Infinity);
     };
-    const measure = () => {
-      whole();
-      own = inkOf(view, view);
-      inks = large.map((one) => inkOf(view, one));
-      nameInk = name ? inkOf(name, name) : none;
-      fit();
-    };
-    measure();
+    fit();
     const sized = new ResizeObserver(fit);
     for (const one of [view, ...(name ? [name] : [])]) sized.observe(one);
     const stop = onFontArrives(() => {
       scanned.clear();
-      measure();
+      parts = null;
+      fit();
     });
     return () => {
       sized.disconnect();
@@ -1326,9 +1403,9 @@ function Quote({ b, name }: { b: AboutBlock; name: string }) {
   return (
     <Shell b={b} name={name}>
       <div className={ROOM}>
-        <figure className={cn('flex flex-col gap-1.5', b.font === 'serif' ? '[--widest:1.2rem]' : '[--widest:1.1rem]', !bare && 'tight:ml-[max(-0.25rem,min(0px,calc((100%+0.75rem-2px-var(--widest))*99)))]')}>
+        <figure className={cn('flex flex-col gap-1.5', b.font === 'serif' ? '[--widest:1.2rem]' : '[--widest:1.1rem]', !bare && '[--spill:0.75rem] tight:ml-[max(-0.25rem,min(0px,calc((100%+0.75rem-2px-var(--widest))*99)))]')}>
           <blockquote ref={quote} className={cn('border-l-2 border-primaryBlue pl-3', bare ? 'tight:pl-[clamp(0.25rem,calc(100%-2px-var(--widest)),0.5rem)]' : 'tight:-ml-2 tight:pl-[clamp(0.25rem,calc(100%+1.25rem-2px-var(--widest)),0.5rem)]')} style={sideRoom(NEVER_SMALLER)}>
-            <HtmlView html={html} className="text-base italic text-textPrimary" />
+            <HtmlView html={html} className={cn('text-base italic text-textPrimary', FLUSH_IN_QUOTE, DAY_NUMBERS)} />
           </blockquote>
           {b.sub && <QuoteName text={b.sub} className={bare ? 'tight:pl-2' : 'tight:pl-0'} />}
         </figure>

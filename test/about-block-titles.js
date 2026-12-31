@@ -76,6 +76,9 @@ const QUOTES = [...laid({ quote: QUOTE }, [1, 2, 3]), block('bare', { ...QUOTE, 
 const EDGE = 'WWWWMMMMmmmm';
 const TABLETS = [768, 800, 820, 834, 912, 1024, 1180, 1366];
 const LARGER = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '{xl|W} {2xl|il}', '{2xl|elm {xs|W} W}', '## W {2xl|W} il'].map((md, j) => block(`${font}lrg${j}`, { ...QUOTE, md, sub: 'elm', font, fill: ['card', 'accent', 'none', 'card'][i], accent: i === 1 ? '#ff8800' : '', w: 1, h: 14, col: 1 + i * 4 + j })));
+const across = (mds, more = {}) => ['card', 'accent', 'none'].flatMap((fill, i) => mds.map((md, j) => block(`x${i}${j}${more.font ?? ''}`, { ...QUOTE, md, sub: 'elm', fill, accent: fill === 'accent' ? '#ff8800' : '', w: 1, h: 14, row: 1 + i * 14, col: 1 + j, ...more })));
+const STEPPED = across(['{2xl|W} moss', '{xl|W} Wm {2xl|il}', 'Wm {lg|M} elm', 'elm\n\n{2xl|@} moss']);
+const INSET = across(['- Wm moss\n- elm', '> Wm moss', '1. Wm\n2. elm', '- elm\n  - Wm', 'moss\n\n- {2xl|W} elm']);
 const BROAD = 'mmmmwwwwmmmmwwww';
 const BROAD_QUOTES = laid({ card: { ...QUOTE, md: BROAD, sub: BROAD }, painted: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'accent', accent: '#ff8800' }, bare: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'none' } }, [1, 2]);
 const EDGED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}card`]: { ...QUOTE, md: EDGE, sub: EDGE, font }, [`${font}paint`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'accent', accent: '#ff8800' }, [`${font}bare`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'none' } }, [1]).map((b, j) => ({ ...b, row: 1, col: 1 + i * 3 + j })));
@@ -155,6 +158,7 @@ const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const LISTS = 1000;
 const LISTED = [block('listed', { kind: 'schedule', md: Array.from({ length: LISTS }, (_, i) => ['- elm', '1. fern', '> moss'][i % 3]).join('\n\n') })];
+const QUOTED_LISTS = [block('quoted', { kind: 'quote', w: 1, md: Array.from({ length: LISTS }, (_, i) => ['- {2xl|W}', '1. fern', '> moss'][i % 3]).join('\n\n') })];
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
 const FIGURES = ['followers', 'dec', 'joined'];
 const JOINED = '2026-12-10T12:00:00Z';
@@ -442,8 +446,14 @@ const gapsIn = (page, where) =>
       const spare = (drawn.getBoundingClientRect().right - left) / unit - (drawn === cell ? 0 : 1) - rem;
       return [...(gap < 7 && spare > 1 ? [`${gap.toFixed(1)} px in ${Math.round(box.width)} px`] : []), ...(bar.left < box.left - 0.5 ? [`bar over the border in ${Math.round(box.width)} px`] : [])];
     }), where);
-const edgesIn = (page, where) =>
-  page.evaluate((spots) => {
+const edgesIn = (page, where, plain = false) =>
+  page.evaluate(([spots, bare]) => {
+    const kept = bare ? [...document.querySelectorAll(spots)].flatMap((cell) => [...cell.querySelectorAll('blockquote *, figcaption')]).map((one) => [one, one.getAttribute('style'), one.hasAttribute('data-flush'), one.hasAttribute('data-mark')]) : [];
+    for (const [one] of kept) {
+      one.style.fontSize = '';
+      one.removeAttribute('data-flush');
+      one.removeAttribute('data-mark');
+    }
     const inks = new Map();
     const inkOf = (letter, css) => {
       const font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
@@ -461,7 +471,7 @@ const edgesIn = (page, where) =>
       inks.set(key, ((right - unit) * px) / unit);
       return inks.get(key);
     };
-    return [...document.querySelectorAll(spots)].flatMap((cell) => {
+    const found = [...document.querySelectorAll(spots)].flatMap((cell) => {
       const quote = cell.querySelector('blockquote');
       const drawn = cell.querySelector('.p-3') ?? cell;
       const drawnAs = quote.getBoundingClientRect().width / quote.offsetWidth;
@@ -504,7 +514,14 @@ const edgesIn = (page, where) =>
       const nameWrong = name.most < nameFits - 0.15 || name.most > nameFits + 0.6 / name.widest || name.most > words.most + 0.05;
       return [{ spare, clipped, tip: words.ink - box.right, beside: Math.min(...beside), gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
     });
-  }, where);
+    for (const [one, style, flush, mark] of kept) {
+      if (style === null) one.removeAttribute('style');
+      else one.setAttribute('style', style);
+      one.toggleAttribute('data-flush', flush);
+      one.toggleAttribute('data-mark', mark);
+    }
+    return found;
+  }, [where, plain]);
 const rested = async (read, wrong) => {
   for (let turn = 0; ; turn += 1) {
     const found = await read();
@@ -560,10 +577,50 @@ const quoteSizesOf = (page, where) =>
     const px = (el) => Math.round((parseFloat(getComputedStyle(el).fontSize) / root) * 10) / 10;
     return [...document.querySelectorAll(spots)].map((cell) => [px(cell.querySelector('.about-md')), ...[...cell.querySelectorAll('.about-md :is([data-size], h2)')].map(px)]);
   }, where);
+const stepsIn = (page, where) =>
+  page.evaluate((spots) => {
+    const px = (el) => parseFloat(getComputedStyle(el).fontSize);
+    return [...document.querySelectorAll(spots)].flatMap((cell) => {
+      const walk = document.createTreeWalker(cell.querySelector('.about-md'), NodeFilter.SHOW_TEXT);
+      const [plain, larger] = [[], []];
+      for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+        const sized = text.parentElement.closest('[data-size]');
+        if (!sized && text.data.trim()) plain.push(px(text.parentElement));
+        else if (sized && !sized.parentElement.closest('[data-size]') && ['lg', 'xl', '2xl'].includes(sized.dataset.size)) larger.push([text.data, px(sized)]);
+      }
+      const most = Math.max(0, ...plain);
+      return larger.filter(([, size]) => size < most - 0.05).map(([words, size]) => `${cell.dataset.block || cell.id}: ${words} at ${size.toFixed(1)} px beside ${most.toFixed(1)}`);
+    });
+  }, where);
+const steppedFit = async (page, where, count) => {
+  const most = await rounding(page);
+  for (const width of TABLETS) {
+    await page.setViewportSize({ width, height: 1000 });
+    await wait(200);
+    const found = await rested(() => edgesIn(page, where), ({ over }) => over > most);
+    same(found.length, count, `${width}: quotes`);
+    same(found.filter(({ over }) => over > most).map(({ at, over }) => `${at}: ${over.toFixed(1)} px over`), [], `${width} wide`);
+    same(await stepsIn(page, where), [], `${width} wide: larger letters under the words`);
+  }
+};
+const flushIn = (page, where) => page.evaluate((spots) => [...document.querySelectorAll(spots)].map((cell) => Boolean(cell.querySelector('.about-md > [data-flush]'))), where);
+const insetFit = async (page, where, count) => {
+  const most = await rounding(page);
+  for (const width of [...TABLETS, 1900]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await wait(200);
+    const found = await rested(() => edgesIn(page, where), ({ over }) => over > most);
+    same(found.length, count, `${width}: quotes`);
+    same(found.filter(({ over }) => over > most).map(({ at, over }) => `${at}: ${over.toFixed(1)} px over`), [], `${width} wide`);
+    const flush = await flushIn(page, where);
+    const plain = await edgesIn(page, where, true);
+    same(flush.flatMap((given, i) => (Math.abs(plain[i].words - 0.5) > most && given !== plain[i].words > 0.5 ? [`${plain[i].at}: ${plain[i].words.toFixed(1)} px over with its indent, ${given ? 'given up' : 'kept'}`] : [])), [], `${width} wide: indents`);
+  }
+};
 const LARGER_SIZES = [[16, 32], [16, 24, 32], [16, 32, 24], [16, 16, 32]];
 const largerFit = async (page, where) => {
-  const found = await edgesIn(page, where);
   const most = await rounding(page);
+  const found = await rested(() => edgesIn(page, where), ({ over, nameWrong }) => over > most || nameWrong);
   same(found.length, LARGER.length, 'quotes');
   same(found.flatMap(({ at, over }, i) => (over > most ? [`${LARGER[i].id}: ${at}, ${over.toFixed(1)} px over`] : [])).slice(0, 6), [], 'larger letters over the border');
   same(found.flatMap(({ nameWrong }) => nameWrong || []), [], 'size of the name');
@@ -857,6 +914,26 @@ const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
   same(found.map(({ letters }) => letters), Array(count).fill(WIDEST.replaceAll(' ', '').length), `${what}: letters`);
   same(found.flatMap(({ wide, cut }, i) => (cut.length ? [`${i + 1}. of ${wide} px: ${cut}`] : [])), [], `${what}: letters cut`);
+};
+
+const fewLayouts = async ({ page, view }) => {
+  const meter = await page.context().newCDPSession(page);
+  await meter.send('Performance.enable');
+  const layouts = async () => {
+    const { metrics } = await meter.send('Performance.getMetrics');
+    return Math.max(...['LayoutCount', 'RecalcStyleCount'].map((counted) => metrics.find(({ name }) => name === counted).value));
+  };
+  const opened = await layouts();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.locator('[data-kind] .about-md li').last().waitFor();
+  await wait(500);
+  const wide = await layouts();
+  await page.setViewportSize({ width: 1000, height: view.height });
+  await wait(500);
+  const narrow = await layouts();
+  same(await page.locator('[data-kind] .about-md > :is(ul, ol, blockquote)').count(), LISTS, 'lists and quotes');
+  const found = { opening: wide - opened, narrower: narrow - wide };
+  same(Object.entries(found).filter(([, count]) => !(count > 0 && count < 100)), [], 'layouts');
 };
 
 const CASES = {
@@ -1397,13 +1474,69 @@ const CASES = {
       await edgesFit(page, GRID, EDGED_WIDE.length, await rounding(page));
     }
   },
+  'page: a larger letter of a quote is never smaller than the words beside it on a page of 32 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: STEPPED, cols: 32 },
+    async run({ page }) {
+      await steppedFit(page, PAGE, STEPPED.length);
+    }
+  },
+  'page: a larger letter of a quote is never smaller than the words beside it on a page of 8 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: STEPPED, cols: 8 },
+    async run({ page }) {
+      await steppedFit(page, PAGE, STEPPED.length);
+    }
+  },
+  'page: a list and a quote in a quote give up an indent that does not fit on a page of 32 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: INSET, cols: 32 },
+    async run({ page }) {
+      await insetFit(page, PAGE, INSET.length);
+    }
+  },
+  'page: a list and a quote in a quote give up an indent that does not fit on a page of 16 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: INSET, cols: 16 },
+    async run({ page }) {
+      await insetFit(page, PAGE, INSET.length);
+    }
+  },
+  'grid: a larger letter of a quote is never smaller than the words beside it on a page of 32 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: STEPPED, cols: 32, edit: true },
+    async run({ page }) {
+      await steppedFit(page, GRID, STEPPED.length);
+    }
+  },
+  'grid: a larger letter of a quote is never smaller than the words beside it on a page of 8 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: STEPPED, cols: 8, edit: true },
+    async run({ page }) {
+      await steppedFit(page, GRID, STEPPED.length);
+    }
+  },
+  'grid: a list and a quote in a quote give up an indent that does not fit on a page of 32 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: INSET, cols: 32, edit: true },
+    async run({ page }) {
+      await insetFit(page, GRID, INSET.length);
+    }
+  },
+  'grid: a list and a quote in a quote give up an indent that does not fit on a page of 16 columns': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: INSET, cols: 16, edit: true },
+    async run({ page }) {
+      await insetFit(page, GRID, INSET.length);
+    }
+  },
   'page: a larger letter in a narrow quote is drawn no larger than the room': {
     views: ['small tablet', 'tablet', 'tablet at 125'],
     how: { blocks: LARGER },
     async run({ page, view }) {
       await largerFit(page, PAGE);
       const narrow = await quoteSizesOf(page, PAGE);
-      same(narrow.map(([words]) => words), LARGER.map(() => 16), 'size of the words');
+      same(await stepsIn(page, PAGE), [], 'larger letters under the words');
       if (view.size > 100) return;
       await page.setViewportSize({ width: 1900, height: view.height });
       await wait(400);
@@ -1723,22 +1856,13 @@ const CASES = {
     views: ['computer'],
     only: 'chromium',
     how: { blocks: LISTED },
-    async run({ page, view }) {
-      const meter = await page.context().newCDPSession(page);
-      await meter.send('Performance.enable');
-      const layouts = async () => (await meter.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount').value;
-      const opened = await layouts();
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.locator('[data-kind] [aria-live] li').last().waitFor();
-      await wait(500);
-      const wide = await layouts();
-      await page.setViewportSize({ width: 1000, height: view.height });
-      await wait(500);
-      const narrow = await layouts();
-      same(await page.locator('[data-kind] .about-md > :is(ul, ol, blockquote)').count(), LISTS, 'lists and quotes');
-      const found = { opening: wide - opened, narrower: narrow - wide };
-      same(Object.entries(found).filter(([, count]) => !(count > 0 && count < 100)), [], 'layouts');
-    }
+    run: fewLayouts
+  },
+  'page: many lists and larger letters in a narrow quote are measured in a few layouts': {
+    views: ['computer'],
+    only: 'chromium',
+    how: { blocks: QUOTED_LISTS, cols: 32 },
+    run: fewLayouts
   },
   'page: the tiles of a gallery stay inside their block': {
     views: ALL,
