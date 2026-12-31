@@ -8,9 +8,10 @@ import { splitMentions } from '@/infra/mention-text';
 import { type Signs, signsIn } from '@/shared-components/about/sign-font';
 import { CodeBlock, InlineCode } from '@/shared-components/ChatCode';
 import { ClosedText } from '@/shared-components/ClosedText';
-import { markedPieces } from '@/shared-components/direction-marks';
+import { hasMarks, markedPieces } from '@/shared-components/direction-marks';
 import { Emote } from '@/shared-components/Emote';
 import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
+import { LinkWords } from '@/shared-components/LinkWords';
 import { Mention } from '@/shared-components/Mention';
 import { drawnWhole, textBound } from '@/shared-components/text-bound';
 import { cn } from '@/utils/cn';
@@ -73,24 +74,31 @@ export function splitLinks(text: string): Part[] {
   return parts;
 }
 
+function withoutLinks(text: string): string {
+  const words = splitCode(text).flatMap((piece) => (typeof piece === 'string' ? splitEmotes(piece).flatMap((part) => (typeof part === 'string' ? splitLinks(part) : [])) : [piece.code]));
+  return words.filter((part) => typeof part === 'string').join('');
+}
+
 export function LinkedText({ text, mentions }: { text: string; mentions?: readonly string[] }) {
   const drawn = useMemo(() => drawnWhole(text), [text]);
   const bound = useMemo(() => textBound(text), [text]);
   const signs = useMemo(() => signsIn(text), [text]);
+  const apart = useMemo(() => hasMarks(text), [text]);
+  const left = useMemo(() => (apart ? withoutLinks(text) : ''), [apart, text]);
   if (!bound)
     return (
-      <ClosedText text={text}>
-        <LineText text={text} mentions={mentions} signs={signs} />
+      <ClosedText text={left}>
+        <LineText text={text} mentions={mentions} apart={apart} signs={signs} />
       </ClosedText>
     );
   return (
     <span ref={drawn} className={cn('block', bound.className)} style={bound.style}>
-      <LineText text={bound.text} mentions={mentions} signs={signs} />
+      <LineText text={bound.text} mentions={mentions} apart={apart} signs={signs} />
     </span>
   );
 }
 
-function LineText({ text, mentions, signs }: { text: string; mentions?: readonly string[]; signs: Signs }) {
+function LineText({ text, mentions, apart, signs }: { text: string; mentions?: readonly string[]; apart: boolean; signs: Signs }) {
   const pieces = splitCode(text);
   const coded = hasCode(pieces);
   const words = pieces.map((piece) => (typeof piece === 'string' ? splitEmotes(piece) : null));
@@ -108,7 +116,7 @@ function LineText({ text, mentions, signs }: { text: string; mentions?: readonly
           <Fragment key={n}>
             {parts.map((part, i) =>
               typeof part === 'string' ? (
-                <Links key={i} text={part} mentions={mentions} signs={signs} />
+                <Links key={i} text={part} mentions={mentions} apart={apart} signs={signs} />
               ) : (
                 <Emote key={i} id={part.id} name={part.name} info={emotes.get(part.id)} jumbo={jumbo} />
               )
@@ -120,13 +128,13 @@ function LineText({ text, mentions, signs }: { text: string; mentions?: readonly
   );
 }
 
-function Links({ text, mentions, signs }: { text: string; mentions?: readonly string[]; signs: Signs }) {
+function Links({ text, mentions, apart, signs }: { text: string; mentions?: readonly string[]; apart: boolean; signs: Signs }) {
   const parts = splitLinks(text);
   return (
     <>
       {parts.map((part, i) =>
         typeof part !== 'string' ? (
-          <TalkLink key={i} text={part.text} href={part.href} signs={signs} />
+          <TalkLink key={i} text={part.text} href={part.href} apart={apart} signs={signs} />
         ) : mentions && mentions.length > 0 ? (
           <Mentioned key={i} text={part} mentions={mentions} signs={signs} />
         ) : (
@@ -148,14 +156,13 @@ function Mentioned({ text, mentions, signs }: { text: string; mentions: readonly
   );
 }
 
-function TalkLink({ text, href, signs }: { text: string; href: string; signs: Signs }) {
-  const host = realHost(text, href);
-  const words = (
-    <>
+function TalkLink({ text, href, apart, signs }: { text: string; href: string; apart: boolean; signs: Signs }) {
+  const plain = (
+    <LinkWords text={text} host={realHost(text, href)} apart={apart}>
       {markedPieces(text, signs)}
-      {host && <bdi className="text-textTertiary">{` (${host})`}</bdi>}
-    </>
+    </LinkWords>
   );
+  const words = apart ? <bdi dir="ltr">{plain}</bdi> : plain;
   if (isSameOrigin(href)) {
     const url = new URL(href);
     return (

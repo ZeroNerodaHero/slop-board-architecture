@@ -547,8 +547,15 @@ into the words: no markdown, no mentions. A link on this origin is a router link
 opens in a new tab through `ExternalLink`, which while the links setting asks for it first
 says which site you are leaving for. A link that opens another host than the typed one
 (`https://example.com%2eevil.com`, `https://example.com@evil.com`) has the real host behind it in the dim colour
-(`realHost` in `utils/real-host.ts`). The chat's lines and a direct message's are drawn
+(`realHost` in `utils/real-host.ts`). In a line with direction marks each link stands apart (`LinkWords.tsx`), so a mark in
+an address turns neither the host nor the words behind the link. The chat's lines and a direct message's are drawn
 through this.
+
+## `frontend/src/shared-components/LinkWords.tsx`
+
+`export function LinkWords`: The words of a link and the real host behind them, each in an isolate of its own, so that a direction mark
+in the words cannot turn or move the host. What the words leave open or close too much is balanced in `::before` and
+`::after`, which a copy does not take along. Post links, the preview of the new thread box and chat links are drawn with it.
 
 ## `frontend/src/shared-components/text-bound.ts`
 
@@ -601,6 +608,11 @@ topics, notes, titles.
 A text whose look takes from the time of the page (`steadySigns` gives null) is drawn by the small component `Standing`, without an element of its own: it
 asks `signsIn` once for the place and the text, so the text keeps its look however often the page around it is drawn again. A caller that
 draws one text in several pieces asks `useSigns` once and hands the answer to all of them. Never call `signsIn` in a render without one of the two.
+
+`export function openers`: An isolate for each closing mark (U+2069) a text has without its opening one, so that such a mark cannot
+end the isolate around the text.
+
+`export function hasMarks`: Whether a text holds a direction mark.
 
 `export function closers`: The marks that close what a text leaves open in its last line. `ClosedText.tsx` puts them behind the text as
 css content, which is never copied, so an override in one text cannot turn the words behind it.

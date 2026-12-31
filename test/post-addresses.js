@@ -9,6 +9,12 @@ const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_title_of_a_l
 const TYPED = `it is gone now. use this one please.\n\n[${LONG}]${LONG})`;
 const PLAIN = `>see www.example.com/a.\n(https://example.com/wiki/Foo_(bar)) https://127.0.0.1/x https://example.com%2eevil.example/a`;
 const WORD = `https://example.com/${'a'.repeat(700)}`;
+const SIGNS = ['ab\u202ecd', 'ab\u2067cd', '\u2069\u2069\u202eabcd', `ab${'\u2067'.repeat(80)}cd`];
+const NAMED = SIGNS.map((label) => [`go [${label}](https://evil.example/a) end ok`, 'ab', '(evil.example)']);
+const SAID = [
+  ...SIGNS.map((words) => [`go https://a.example%2eb.example/${words} end ok`, 'https', '(a.example.b.example)']),
+  ...SIGNS.map((words) => [`go https://a.example/${words} end ok`, 'https', null])
+];
 const SIZES = [1440, 390];
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const expect = (cond, what) => {
@@ -16,10 +22,28 @@ const expect = (cond, what) => {
 };
 const same = (is, want, what) => expect(JSON.stringify(is) === JSON.stringify(want), `${what}: ${JSON.stringify(is)}, want ${JSON.stringify(want)}`);
 
+function chatAnswers() {
+  const at = Date.now() - 3600000;
+  const lines = SAID.map(([text], n) => ({ id: `${at + n * 60000}-0`, from: 'pal1', text, verified: true, oauth_verified: false, groups: [], avatar: null, at: at + n * 60000, images: [], channel: 'general', reactions: [] }));
+  const channels = [{ name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: false, about: '', cooldown: 0, hidden: false }];
+  const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: '', icon: null, banner: null, members: 2, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], favorite: false, public: true, owner: false, channels };
+  const person = (name, owner) => ({ name, owner, avatar: null, joined: at, roles: [], timeout: null });
+  return {
+    '/api/me': { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true },
+    '/api/groups': [group],
+    '/api/groups/garden': { ...group, owner_role: 'owner', perms: {}, roles: [], holders: {}, roster: [person('ann', false), person('pal1', true)], member_order: 'name', pins: {}, voice: {}, adult: false, adult_locked: false, tab_title: null },
+    '/api/groups/garden/messages': { general: lines },
+    '/api/notifications': { settings: {}, items: [] },
+    '/api/following': [],
+    '/api/dms': []
+  };
+}
+
 async function open(browser, width) {
   const host = new URL(BASE).host;
   const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: 'dark', hasTouch: width < 768, deviceScaleFactor: SHOTS ? 2 : 1 });
   const thread = { subject: '', archived: false, closed: false, replies: 0, views: 1, posts: [], hasMoreAfter: false };
+  const chat = chatAnswers();
   await context.addInitScript(() => delete window.SharedWorker);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host && url.protocol !== 'blob:', (route) => route.fulfill({ status: 404, body: '' }));
@@ -44,6 +68,8 @@ async function open(browser, width) {
     if (p.endsWith('/posts') && asked.method() === 'POST') return json({ post: keep(), closed: false, sunk: false }, 201);
     if (/\/threads\/[^/]+$/.test(p)) return json({ board: BOARD, thread });
     if (p.endsWith('/threads')) return json({ board: BOARD, threads: [], next: null });
+    if (asked.headers().referer?.includes('/groups/') && p in chat) return json(chat[p]);
+    if (p.startsWith('/chat/')) return json({ lines: [] });
     return json(null, 404);
   });
   const page = await context.newPage();
@@ -56,7 +82,7 @@ const shot = async (page, name) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: `${SHOTS}/${name}.png` });
 };
-const start = async (page, text, named) => {
+const start = async (page, text, named, look = async () => {}) => {
   await page.goto(`${BASE}/board/tech`, { waitUntil: 'domcontentloaded' });
   await page.click('#board-new-thread');
   await page.fill('#thread-subject', 'a page to keep');
@@ -71,6 +97,7 @@ const start = async (page, text, named) => {
       return box.scrollWidth - box.clientWidth;
     });
     expect(over <= 0, `the preview is ${over} px too wide`);
+    await look();
   }
   await shot(page, `${named}-box`);
   await page.click('#thread-send');
@@ -114,7 +141,55 @@ const asksFirst = async (page, id, n, href) => {
   await page.locator('#leave-site').waitFor({ state: 'detached' });
 };
 
+const inOrder = async (page, selector, rows) => {
+  const wrong = await page.evaluate(
+    ([selector, rows]) => {
+      const lines = [...document.querySelectorAll(selector)];
+      return rows.flatMap(([text, first, host], n) => {
+        const say = (what) => [`line ${n + 1}: ${what}`];
+        const line = lines[n];
+        const chars = [];
+        const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        while (walk.nextNode())
+          for (let i = 0; i < walk.currentNode.length; i++) {
+            const range = document.createRange();
+            range.setStart(walk.currentNode, i);
+            range.setEnd(walk.currentNode, i + 1);
+            chars.push(range.getBoundingClientRect());
+          }
+        const whole = line.textContent;
+        if (whole.replace(host ? ` ${host}` : '', '') !== text.replace(/\[(.*)\]\(.*?\)/, '$1')) return say(whole);
+        const from = whole.indexOf(first);
+        const until = whole.lastIndexOf(host ? ` ${host}` : ' end ok');
+        const link = chars.slice(from, until).filter(({ width }) => width > 0);
+        const behind = chars.slice(until);
+        const lower = (one, other) => one.bottom > other.bottom + 4;
+        const beside = (one) => link.filter((other) => !lower(one, other) && !lower(other, one));
+        if (link.some((one) => lower(one, behind[0]) || (one.right > behind[0].left + 1 && beside(behind[0]).includes(one)))) return say('the host does not stand after the label');
+        if (beside(chars[0]).some(({ left }) => left < chars[0].right - 1)) return say('the words before the link moved');
+        const turned = behind.findIndex((one, i) => i > 0 && one.width > 0 && !lower(one, behind[i - 1]) && (one.left < behind[i - 1].right - 1 || lower(behind[i - 1], one)));
+        return turned < 0 ? [] : say(`turned at "${whole.slice(until + turned)}"`);
+      });
+    },
+    [selector, rows]
+  );
+  expect(wrong.length === 0, wrong.join('; '));
+};
+
 const CASES = {
+  'signs that turn the direction in a label': async ({ page }, width, named) => {
+    const text = NAMED.map(([line]) => line).join('\n');
+    await start(page, text, `${named}-signs`, () => inOrder(page, '#thread-preview .flow-root > div', NAMED));
+    await inOrder(page, '#p1 p > span', NAMED);
+    await reply(page, text, 2);
+    await inOrder(page, '#p2 p > span', NAMED);
+  },
+  'signs that turn the direction in a chat address': async ({ page }, width, named) => {
+    await page.goto(`${BASE}/groups/garden`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('end ok').nth(SAID.length - 1).waitFor();
+    await shot(page, `${named}-chat`);
+    await inOrder(page, '#chat-lines [data-id] .whitespace-pre-wrap', SAID);
+  },
   'an address in square brackets and one behind it': async ({ page, thread }, width, named) => {
     const blue = await start(page, TYPED, named);
     if (blue) same(blue, [LONG, LONG], 'blue in the preview');
