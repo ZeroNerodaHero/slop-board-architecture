@@ -1103,7 +1103,7 @@ const drawnNotice = (it, window = NOTICE) =>
       ok: all('ok', 'no', 'yes'),
       focus: document.activeElement === (part('ok') ?? part('no')),
       scrolls: box.scrollHeight - box.clientHeight > 1,
-      sign: sign && Math.round(sign.getBoundingClientRect().height * 10) / 10,
+      sign: sign ? Math.round(sign.getBoundingClientRect().height * 10) / 10 : null,
       line: parseFloat(getComputedStyle(part('title')).lineHeight),
       space: space && parseFloat(getComputedStyle(space).paddingTop),
       written: [space?.parentElement, space, sign].some((one) => one?.hasAttribute('style'))
@@ -1293,14 +1293,16 @@ for (const [what, sizes] of [
 ])
   for (const [size, { touch, text, ...low }] of sizes)
     add(`a question in a low window: ${what}, ${size}, it opens at its heading and all of it fits`, { touch, text, width: low.width }, async (it) => opensWhole(await asksAt(it, what, low), touch));
-for (const [what, size, { touch, text, ...low }] of [
-  ['delete role', 'a computer, 1280x240', DESK_LOW],
-  ['delete role with a long name', '320x420, text 125', LOW_NOTICES[1][1]],
-  ['time out', '667x375, text 125', LOW_NOTICES[3][1]]
+const SMALL_LOW = { width: 320, height: 390, text: 125 };
+for (const [what, size, { touch, text, ...low }, shown] of [
+  ['delete role', 'a computer, 1280x240', DESK_LOW, true],
+  ['delete role with a long name', 'a computer, 1280x240', DESK_LOW, false],
+  ['delete role with a long name', '320x350, text 125', { ...SMALL_LOW, height: 350 }, false],
+  ['time out', 'a computer, 1280x240', DESK_LOW, false]
 ])
-  add(`a question too tall for a low window: ${what}, ${size}, it opens at its heading, no has the focus and a scroll shows no and yes`, { touch, text, width: low.width, owner: what === 'time out', long: ['mw'.repeat(16)] }, async (it) => {
+  add(`a question too tall for a low window: ${what}, ${size}, it opens at its heading, no has the focus and a scroll shows the rest`, { touch, text, width: low.width, owner: what === 'time out', long: ['mw'.repeat(16)] }, async (it) => {
     const { place, heading, ok, focus, scrolls, sign, line, written } = await asksAt(it, what, low);
-    same([place, heading, ok, focus, scrolls, sign === null ? written : Math.abs(sign - line) < 0.2], [0, true, false, true, true, sign !== null], 'the question is at its top, its heading is whole, no and yes are not, no has the focus, there is more to scroll, the sign is one line high or there is none and nothing is written');
+    same([place, heading, ok, focus, scrolls, sign === null ? !written : Math.abs(sign - line) < 0.2], [0, true, shown, true, true, true], 'the question is at its top, its heading is whole, whether no and yes are, no has the focus, there is more to scroll, the sign is one line high or there is none and nothing is written');
     const [question] = QUESTIONS[what];
     await it.page.locator(question).evaluate((one) => one.scrollTo(0, one.scrollHeight));
     same((await stillNotice(it, question)).ok, true, 'no and yes after the scroll');
@@ -1317,14 +1319,14 @@ for (const [what, size, { touch, text, ...low }, high] of [
     const now = await asksAt(it, what, low);
     same([now.place, now.heading, now.rest, now.focus, now.scrolls, now.sign, now.written], [0, true, true, true, false, high, false], 'the question is whole, no has the focus, the height of the sign, and whether a size was written');
   });
-add('a question in a low window whose heading changes: 320x420, text 125, it is measured for its new words and stays where it is', { width: 320, text: 125 }, async (it) => {
+add('a question in a low window whose heading changes: 320x390, text 125, it is measured for its new words and stays where it is', { width: 320, text: 125 }, async (it) => {
   const [question] = QUESTIONS['delete role'];
   const renamed = async (name) => {
     it.changesRole({ name });
     await it.page.locator(`${question} h2`, { hasText: `delete role ${name}?` }).waitFor();
     return stillNotice(it, question);
   };
-  const short = await asksAt(it, 'delete role', { width: 320, height: 420 });
+  const short = await asksAt(it, 'delete role', SMALL_LOW);
   opensWhole(short);
   const long = await renamed('mw'.repeat(16));
   same([long.scrolls, Math.abs(long.sign - long.line) < 0.2, long.sign < short.sign], [true, true, true], 'the long name has more to scroll and a sign one line high');
@@ -1372,14 +1374,14 @@ const asksOverKeyboard = async (it, pressed) => {
   await wait(200);
   return stillNotice(it, '#role-delete-confirm');
 };
-add('a question asked while a name is typed on a phone: text 125, its sign is as large as ever once the keyboard is down', { height: 700, text: 125 }, async (it) => {
+add('a question asked while a name is typed on a phone: text 125, its sign is as large as ever once the keyboard is down', { height: 640, text: 125 }, async (it) => {
   const now = await asksOverKeyboard(it, false);
   same([now.sign, now.space, now.written], [120, 40, false], 'the sign, its room, and whether a size was written');
 });
-add('a question asked while a name is typed on a phone, a key pressed before the keyboard is down: text 125, its sign grows no more until the window changes', { height: 700, text: 125 }, async (it) => {
+add('a question asked while a name is typed on a phone, a key pressed before the keyboard is down: text 125, its sign grows no more until the window changes', { height: 640, text: 125 }, async (it) => {
   const now = await asksOverKeyboard(it, true);
   same([now.sign < 120, now.written], [true, true], 'the sign is smaller, and a size is written');
-  await resized(it, 390, 701);
+  await resized(it, 390, 641);
   await wait(100);
   same((await stillNotice(it, '#role-delete-confirm')).written, false, 'the size after the window changed');
 });
