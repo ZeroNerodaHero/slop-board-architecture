@@ -274,7 +274,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                   thin
                   state={up.state}
                   onRetry={() => fileRef.current?.click()}
-                  previewClassName="object-contain p-2"
+                  previewClassName="object-contain p-[min(100%/12_+_1px,max(0.5rem,(6rem_-_0.02px_-_100%)*99999))]"
                   className="w-full"
                 >
                   <Tooltip content={uploading ? null : error || 'add emote'} className={cn(error && 'text-decrease')}>

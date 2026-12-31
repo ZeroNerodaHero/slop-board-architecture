@@ -1000,6 +1000,85 @@ add('the name bar of an emote: a touch tablet, the bar stands', { width: 1024, h
   await opens(it, true);
 });
 
+const NEXT = '00000000-0000-4000-8000-000000000002';
+const PLACED_AT = `(() => {
+  const place = (left, top, right, bottom) => {
+    const grid = document.getElementById('emote-grid').getBoundingClientRect();
+    return [left - grid.left, top - grid.top, right - grid.left, bottom - grid.top].map((n) => Math.round(n * 100) / 100);
+  };
+  window.previewPlace = () => {
+    const picture = document.querySelector('#manage-emotes [data-upload] img');
+    if (!picture) return null;
+    const { left, top, right, bottom } = picture.getBoundingClientRect();
+    const pad = getComputedStyle(picture);
+    return place(left + parseFloat(pad.paddingLeft), top + parseFloat(pad.paddingTop), right - parseFloat(pad.paddingRight), bottom - parseFloat(pad.paddingBottom));
+  };
+  window.emotePlace = () => {
+    const picture = document.querySelector('[data-emote-id="${NEXT}"] img');
+    if (!picture?.complete || !picture.naturalWidth) return null;
+    const { left, top, right, bottom } = picture.getBoundingClientRect();
+    return place(left, top, right, bottom);
+  };
+  window.plusPlace = () => {
+    const { left, top, right, bottom } = document.querySelector('#manage-emotes [data-upload]').getBoundingClientRect();
+    return place(left, top, right, bottom);
+  };
+  window.watchPreview = () => {
+    window.previewSeen = {};
+    const look = () => {
+      const at = window.previewPlace();
+      const phase = document.querySelector('#manage-emotes [data-upload]')?.dataset.uploadPhase;
+      if (at) (window.previewSeen[phase] ??= new Set()).add(JSON.stringify(at));
+      if (!window.emotePlace()) requestAnimationFrame(look);
+    };
+    look();
+  };
+})()`;
+const near = (now, want) => Boolean(now && want) && now.every((n, i) => Math.abs(n - want[i]) <= 0.1);
+for (const [text, widths, large] of [[100, [320, 390, 599], 600], [125, [320, 390, 736], 738]])
+  add(`the picture of an upload stands where the emote will stand: text ${text}, at ${widths.join(', ')} wide, and at ${large} it keeps half a rem`, { width: 320, height: 700, text }, async (it) => {
+    await toTiles(it);
+    await it.page.evaluate(PLACED_AT);
+    const pick = async (phase) => {
+      await it.page.locator('#emote-file').setInputFiles({ name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE });
+      await it.press('#crop-use:not([disabled])');
+      await it.page.locator(`#manage-emotes [data-upload-phase=${phase}] img`).waitFor();
+      await it.page.locator('#crop').waitFor({ state: 'hidden' });
+    };
+    const everywhere = async (read) => {
+      const all = {};
+      for (const width of [...widths, large]) {
+        await it.page.setViewportSize({ width, height: 700 });
+        await it.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+        all[width] = await it.page.evaluate(read);
+      }
+      return all;
+    };
+    await pick('fail');
+    const failed = await everywhere('previewPlace()');
+    it.at.trouble = '';
+    let answer;
+    it.at.held = new Promise((done) => (answer = done));
+    await pick('up');
+    const going = await everywhere('previewPlace()');
+    const plus = await everywhere('plusPlace()');
+    await it.page.setViewportSize({ width: widths[0], height: 700 });
+    it.at.answers['/api/groups/garden/emotes'].emotes.push({ id: NEXT, name: 'leaf', by: 'ann' });
+    await it.page.evaluate('watchPreview()');
+    answer();
+    await it.page.waitForFunction('emotePlace()');
+    const seen = await it.page.evaluate(() => Object.fromEntries(Object.entries(window.previewSeen).map(([phase, all]) => [phase, [...all].map((one) => JSON.parse(one))])));
+    const emote = await everywhere('emotePlace()');
+    const wrong = [];
+    for (const [what, places] of [['that failed', failed], ['on its way', going]])
+      for (const width of widths) if (!near(places[width], emote[width])) wrong.push(`${what}, ${width}: ${places[width]}, the emote ${emote[width]}`);
+    for (const at of seen.ok ?? [null]) if (!near(at, emote[widths[0]])) wrong.push(`that is done, ${widths[0]}: ${at}, the emote ${emote[widths[0]]}`);
+    same(wrong, [], 'the picture of an upload against the emote');
+    const rem = (text / 100) * 8;
+    const half = [plus[large][0] + rem, plus[large][1] + rem, plus[large][2] - rem, plus[large][3] - rem];
+    same([near(failed[large], half), near(going[large], half)], [true, true], `half a rem at ${large}, ${going[large]} in ${plus[large]}`);
+  });
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
