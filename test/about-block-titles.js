@@ -487,6 +487,7 @@ const gapsIn = (page, where) =>
     }), where);
 const edgesIn = (page, where, plain = false) =>
   page.evaluate(([spots, bare]) => {
+    const given = [...document.querySelectorAll(spots)].map((cell) => Boolean(cell.querySelector('.about-md > [data-flush]')));
     const kept = bare ? [...document.querySelectorAll(spots)].flatMap((cell) => [...cell.querySelectorAll('blockquote *, figcaption')]).map((one) => [one, one.getAttribute('style'), one.hasAttribute('data-flush'), one.hasAttribute('data-mark')]) : [];
     for (const [one] of kept) {
       one.style.fontSize = '';
@@ -510,7 +511,7 @@ const edgesIn = (page, where, plain = false) =>
       inks.set(key, ((right - unit) * px) / unit);
       return inks.get(key);
     };
-    const found = [...document.querySelectorAll(spots)].flatMap((cell) => {
+    const found = [...document.querySelectorAll(spots)].flatMap((cell, i) => {
       const quote = cell.querySelector('blockquote');
       const drawn = cell.querySelector('.p-3') ?? cell;
       const drawnAs = quote.getBoundingClientRect().width / quote.offsetWidth;
@@ -551,7 +552,7 @@ const edgesIn = (page, where, plain = false) =>
       const [pastWords, pastName] = [(edge ? words.ink : words.right) - box.right + edge, name.ink - box.right + edge];
       const nameFits = Math.min((12 * rem) / 16, words.most, (box.right - edge - name.left) / scale / name.widest);
       const nameWrong = name.most < nameFits - 0.15 || name.most > nameFits + 0.6 / name.widest || name.most > words.most + 0.05;
-      return [{ spare, clipped, tip: words.ink - box.right, beside: Math.min(...beside), gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
+      return [{ given: given[i], spare, clipped, tip: words.ink - box.right, beside: Math.min(...beside), gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
     });
     for (const [one, style, flush, mark] of kept) {
       if (style === null) one.removeAttribute('style');
@@ -642,7 +643,6 @@ const steppedFit = async (page, where, count) => {
     same(await stepsIn(page, where), [], `${width} wide: larger letters under the words`);
   }
 };
-const flushIn = (page, where) => page.evaluate((spots) => [...document.querySelectorAll(spots)].map((cell) => Boolean(cell.querySelector('.about-md > [data-flush]'))), where);
 const insetFit = async (page, where, count) => {
   const most = await rounding(page);
   for (const width of [...TABLETS, 1900]) {
@@ -651,9 +651,9 @@ const insetFit = async (page, where, count) => {
     const found = await rested(() => edgesIn(page, where), ({ over }) => over > most);
     same(found.length, count, `${width}: quotes`);
     same(found.filter(({ over }) => over > most).map(({ at, over }) => `${at}: ${over.toFixed(1)} px over`), [], `${width} wide`);
-    const flush = await flushIn(page, where);
-    const plain = await edgesIn(page, where, true);
-    same(flush.flatMap((given, i) => (Math.abs(plain[i].words - 0.5) > most && given !== plain[i].words > 0.5 ? [`${plain[i].at}: ${plain[i].words.toFixed(1)} px over with its indent, ${given ? 'given up' : 'kept'}`] : [])), [], `${width} wide: indents`);
+    const wrong = ({ words, given }) => Math.abs(words - 0.5) > most && given !== words > 0.5;
+    const plain = await rested(() => edgesIn(page, where, true), wrong);
+    same(plain.filter(wrong).map(({ at, words, given }) => `${at}: ${words.toFixed(1)} px over with its indent, ${given ? 'given up' : 'kept'}`), [], `${width} wide: indents`);
   }
 };
 const LARGER_SIZES = [[16, 32], [16, 24, 32], [16, 32, 24], [16, 16, 32]];
