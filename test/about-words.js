@@ -3706,6 +3706,72 @@ for (const [how, acts, left] of [REPLACED[0], REPLACED[1], REPLACED[4], REPLACED
       }))
   ]);
 
+const LINKED = '[fig](https://x.example/a)';
+const ALL_WAYS = ['a word typed', 'backspace', 'delete', 'a line pasted', 'two lines pasted'];
+const LINK_ENDS = [
+  ['a link', `one\ntwo\n\n${LINKED} dog\nelm`, 7, 'two fig', ALL_WAYS],
+  ['a bold link', `one\ntwo\n\n**${LINKED}** dog\nelm`, 7, 'two fig', ['a word typed', 'delete']],
+  ['a link behind a word', `one\ntwo\n\nsix ${LINKED} dog\nelm`, 11, 'two six fig', ['a word typed', 'delete']],
+  ['a quoted link', `> one\n> two\n\n> ${LINKED} dog\n> elm`, 7, 'two fig', ['a word typed', 'delete', 'two lines pasted']]
+];
+for (const [what, md, count, words, ways] of LINK_ENDS)
+  for (const [how, acts, left] of REPLACED.filter(([name]) => ways.includes(name)))
+    CASES.push([
+      `${how} over words from behind a line break to the end of ${what} leaves the rest of its line there once`,
+      async (browser, user) => {
+        const quote = md.startsWith('>');
+        const typed = (left.startsWith(' ') ? `q${left}` : left.replace(' dog', 'q dog')).split('|');
+        const page = await edit(browser, user, false, md, async (box) => {
+          await box.caret('two', 0);
+          await presses(box.page, ...Array(count).fill('Shift+ArrowRight'));
+          const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+          expect(picked === words, `picked ${picked}`);
+          await replaceIn(box.page, acts);
+          const [now, rows] = [await wordsIn(box.page), await rowsShown(box.page)];
+          expect(rows === `one/${left}|elm`, `the box shows ${rows}`);
+          await pressUntil(box.page, UNDO, was);
+          expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+          expect((await selected(box.page)) === picked, `undo picks ${await selected(box.page)}`);
+          await pressUntil(box.page, REDO, now);
+          expect((await rowsShown(box.page)) === rows, `redo leaves ${await wordsIn(box.page)}`);
+          await box.page.keyboard.type('q');
+          const lines = `one\n${typed.join('\n\n')}\n\nelm`;
+          return quote ? lines.replace(/^/gm, '> ').replace(/^> $/gm, '') : lines;
+        });
+        const rows = page.replace(/\n/g, '').replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').trim();
+        expect(rows === `one ${typed.join(' ')} elm`, `the page has ${page}`);
+      }
+    ]);
+const ROW_LEFT = `one\ntwo\nivy [cat](https://x.example/a)\n\nelm dog\nsix ${LINKED}\n\nend`;
+for (const [how, acts] of REPLACED.filter(([, , left]) => left === ' dog'))
+  for (const again of [false, true]) {
+    if (acts[0].compose && ENGINE !== 'chromium') continue;
+    CASES.push([
+      `${how} over words from behind a line break to a link that ends its line${again ? ', undone and redone,' : ''} leaves the caret in the row it empties`,
+      async (browser, user) => {
+        const page = await edit(browser, user, false, ROW_LEFT, async (box) => {
+          await box.caret('two', 0);
+          await presses(box.page, ...Array(27).fill('Shift+ArrowRight'));
+          const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+          expect(picked === 'two ivy cat elm dog six fig', `picked ${picked}`);
+          await replaceIn(box.page, acts);
+          const now = await wordsIn(box.page);
+          if (again) {
+            await pressUntil(box.page, UNDO, was);
+            expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+            expect((await selected(box.page)) === picked, `undo picks ${await selected(box.page)}`);
+            await pressUntil(box.page, REDO, now);
+            expect((await wordsIn(box.page)) === now, `redo leaves ${await wordsIn(box.page)}`);
+          }
+          await box.page.keyboard.type('q');
+          expect((await rowsShown(box.page)) === 'one/q|end', `a letter typed then: ${await rowsShown(box.page)}`);
+          return 'one\nq\n\nend';
+        });
+        expect(page.replace(/\n/g, '') === '<p>one<br>q</p><p>end</p>', `the page has ${page}`);
+      }
+    ]);
+  }
+
 (async () => {
   const browser = await playwright[ENGINE].launch();
   const todo = CASES.filter(([name], i) => ONLY.test(name) && i % PARTS === PART - 1);

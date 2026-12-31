@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { boldHeadsHtml, fitGap, htmlToMarkdown, httpUrl, levelSize, markdownToHtml, MD_MAX, openedHtml, SPANS_MAX } from '@/infra/about-blocks';
-import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, sameWords, seenHtml, type Split } from '@/infra/about-lines';
+import { composedLine, drawnLine, dropsSpace, joinedLine, keepSplit, pickedLine, rowsOf, sameWords, seenHtml, type Split } from '@/infra/about-lines';
 import { mendMarks } from '@/infra/about-mend';
 import { fitInsert } from '@/infra/composer-state';
 import { KNOWS_POPOVER } from '@/infra/popover';
@@ -439,12 +439,14 @@ function putRow(root: HTMLElement, picks: Pick[], at: Range, line: HTMLElement, 
   return true;
 }
 
-function joinRow(root: HTMLElement, picks: Pick[], at: Range, spot: Over, html: string, picked: Picked) {
+function joinRow(root: HTMLElement, picks: Pick[], at: Range, html: string, picked: Picked) {
   const { first, last, rest } = picked;
   const start = picks.length;
   const end = lastText(first) ?? first;
-  const to = rest ? spot : { endContainer: last, endOffset: last.childNodes.length };
-  writeOver(root, picks, at, { startContainer: end, startOffset: end instanceof Text ? end.length : 0, endContainer: to.endContainer, endOffset: to.endOffset }, '', () => undefined, [], 'delete');
+  const to = rest?.parentNode ? { endContainer: rest.parentNode, endOffset: [...rest.parentNode.childNodes].indexOf(rest) } : { endContainer: last, endOffset: last.childNodes.length };
+  const over = { startContainer: end, startOffset: end instanceof Text ? end.length : 0, ...to };
+  const emptied = rowsOf(html).endsWith('\n');
+  writeOver(root, picks, at, over, emptied ? 'x' : '', () => undefined, [], emptied ? 'insertText' : 'delete');
   putRow(root, picks, at, first, html, picked);
   oneStep(picks, start);
 }
@@ -483,7 +485,7 @@ function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], 
   const fresh = spaced && first.nextElementSibling === last && splits.some((s) => sameWords(s, first.innerHTML, last.innerHTML));
   const second = fresh ? spotOf(root, last, 0) : null;
   const space = wordsOf(picked.before) ? null : keptSpace(root, spot, lost);
-  if (below) joinRow(root, picks, at, spot, html, picked);
+  if (below) joinRow(root, picks, at, html, picked);
   else writeLine(root, picks, at, first, last, html, lineSpot(picked.after));
   if (space) moveSpace(root, space, lost);
   const pick = picks.at(-1);
