@@ -1054,7 +1054,7 @@ const BEHIND = [true, false].flatMap((phone) => ['yes', 'no'].map((says) => [`re
   await sees(it, line, [QUESTION_WORDS], 'after ok');
   same(await it.page.evaluate(() => document.activeElement.closest('dialog')?.id), QUESTION.slice(1), 'the window with the focus after ok');
   await it.press(`${QUESTION}-${says}`);
-  await sees(it, says === 'no' ? line : phone ? '' : 'http 404', says === 'no' ? [] : phone ? ['not deleted: http 404'] : [], `after ${says}`);
+  await sees(it, says === 'no' ? line : phone ? '' : 'the server said no', says === 'no' ? [] : phone ? ['not deleted: the server said no'] : [], `after ${says}`);
 }]));
 const MEMBERS = ['fo3', 'pal1', 'pal2', 'pal3', 'pal4', 'pal5', 'pal6', 'pal7', 'pal8'].map((name) => ({ name, owner: false, avatar: null, joined: 1700000000000, roles: name === 'pal2' ? [{ id: 'r1', name: 'helpers', color: '#f85149' }] : [], timeout: name === 'pal1' ? 4000000000 : null }));
 const PRESSES = {
