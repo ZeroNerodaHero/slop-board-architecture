@@ -1543,6 +1543,11 @@ function mayHaveArrived<T>(tried: T[], now: T, wanted: T): boolean {
   return tried.length > 0 && (now === wanted || tried.includes(now));
 }
 
+function triedSince<T>(tried: T[], sent: T, end: PromiseSettledResult<unknown>): T[] {
+  if (end.status === 'fulfilled') return [];
+  return refusedForSure(end.reason) ? tried : [...tried, sent];
+}
+
 function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' | 'pick' | null {
   if (seersChanged(open)) return 'send';
   const now = seersWord(
@@ -1893,13 +1898,20 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (missed) press.failed(missed.reason);
     if (!same()) return;
     if (missed) {
-      inOpen((now) => ({
-        ...now,
-        tried: {
-          seers: seers ? [...now.tried.seers, seersWord(seers.roles)] : now.tried.seers,
-          cooldown: cooldown === undefined ? now.tried.cooldown : [...now.tried.cooldown, cooldown]
-        }
-      }));
+      const [seersEnd, cooldownEnd] = ends;
+      inOpen((now) => {
+        const next =
+          cooldown === undefined
+            ? now
+            : {
+                ...now,
+                was: cooldownEnd.status === 'fulfilled' ? { ...now.was, cooldown } : now.was,
+                tried: { ...now.tried, cooldown: triedSince(now.tried.cooldown, cooldown, cooldownEnd) }
+              };
+        if (!seers) return next;
+        if (seersEnd.status === 'fulfilled') return withSeers(next, seers.roles, open.roles);
+        return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(seers.roles), seersEnd) } };
+      });
       if (left.length > 0) showStored(open, left);
       return;
     }
