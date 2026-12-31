@@ -54,6 +54,7 @@ function startFake(opts = {}) {
     f.metricsDown = false;
     f.slotOn = {};
     f.live = { slot: 'main', on: false, status: '', version: '', from: '', at: '', error: '', failed: false, held_version: '', held_reason: '', last: { action: '', version: '', from: '', at: '', error: '', services: [] } };
+    f.train = null;
     f.follow = { slot: 'beta', on: true, status: 'current v698', version: 'v698', at: '', failed: false, error: '', deploy: { version: 'v698', status: 'ok', error: '', at: '' }, waiting_for_images: '' };
     f.map = null;
     f.sample = { metrics: 0, machines: 0, architecture: 0 };
@@ -356,6 +357,7 @@ function startFake(opts = {}) {
     if (p === '/api/monitor/timings/errors') return timingErrors(q.get('range') || '1h');
     if (p === '/api/monitor/deploys') return deploys();
     if (p === '/api/monitor/slots') return slots();
+    if (p === '/health') return { ok: true, build: f.build, ...(f.train ? { live_train: f.train } : {}) };
     if (p === '/api/monitor/built') return built(q);
     if (p === '/api/monitor/me') return ME[f.me] || ME.github;
     if (p.startsWith('/api/monitor/mod')) return mod(p, q);
@@ -462,6 +464,7 @@ function startFake(opts = {}) {
         stopRuns: () => { f.runsStop = nowMs(); },
         setSlot: (slot, version) => { f.slotOn[slot] = version; },
         setFollow: (v) => { f.follow = { ...f.follow, ...v }; },
+        setTrain: (v) => { f.train = v; },
         setLive: (v) => { f.live = { ...f.live, ...v }; },
         newTag: () => { f.tagged = true; },
         failVersions: (why) => { f.versionsError = why; },

@@ -6195,8 +6195,8 @@
       "how": [
         "Each box shows the version, its pull request, its age and if it is good, deploying or failed.",
         "A failed deploy leaves a red mark on the box until the next one.",
-        "A small tag says \"follows main\" on beta and \"follows beta\" on main.",
-        "If a version is held back, the box says why."
+        "The main box says when the next release train leaves and when the last one left.",
+        "A small tag says \"follows main\" on beta and \"follows beta\" on main, or why a version is held back."
       ],
       "also": [
         "slots",
