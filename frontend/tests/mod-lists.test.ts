@@ -189,7 +189,7 @@ test('search is debounced, abortable and keyset paged', () => {
   assert.match(lists, /export const SEARCH_DELAY_MS|SEARCH_DELAY_MS/);
   assert.match(src('app/explore/mod-lists.ts'), /export const SEARCH_DELAY_MS = 250;/);
   assert.match(lists, /const ctl = new AbortController\(\);/);
-  assert.match(lists, /loader\.current\(\{ q, limit: PAGE_SIZE, signal: ctl\.signal \}\)/);
+  assert.match(lists, /loader\s*\.current\(\{ q, limit: PAGE_SIZE, signal: ctl\.signal \}\)/);
   assert.match(lists, /loader\.current\(\{ q: asked, cursor: next, limit: PAGE_SIZE, signal: ctl\.signal \}\)/);
   assert.match(timeouts, /usePaged<GroupTimeout, Page<GroupTimeout>>\(\(ask\) => api\.groupTimeouts\(server, ask\), q, timeoutKey, `\$\{server\}:\$\{tick\}`\)/);
 });
