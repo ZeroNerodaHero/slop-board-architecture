@@ -313,7 +313,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                   thin
                   state={up.state}
                   onRetry={() => fileRef.current?.click()}
-                  previewClassName="object-contain p-[min(100%/12_+_1px,max(0.5rem,(6rem_-_0.02px_-_100%)*99999))]"
+                  previewClassName="inset-[var(--edge)] h-[-webkit-fill-available] max-h-[calc(100%_-_2*var(--edge)_+_0.04px)] w-[-webkit-fill-available] max-w-[calc(100%_-_2*var(--edge)_+_0.04px)] rounded-emote [--edge:calc(1px_+_min(0.5rem,(100%_+_0.02px)/12))]"
                   className="w-full"
                 >
                   <Tooltip content={uploading ? null : error || 'add emote'} className={cn(error && 'text-decrease')}>
