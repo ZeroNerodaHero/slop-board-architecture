@@ -44,7 +44,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     const answer = await at.respond(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON?.());
     if (!answer) return route.abort('connectionreset').catch(() => undefined);
     const [status, body] = answer;
-    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
+    return route.fulfill({ status, contentType: 'application/json', headers: { date: new Date().toUTCString() }, body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -1460,6 +1460,32 @@ for (const [what, one] of Object.entries(FROM_CHAT)) {
     }]
   );
 }
+const olderTimeout = (seconds, known) => (at) => {
+  const { lists, room } = at;
+  const until = Math.floor(Date.now() / 1000) - 300 + seconds;
+  lists.timeouts.push({ ...lists.timeouts[0], name: 'pal1', until, by: 'fo3', created_at: until - seconds });
+  if (known) room.roster.find(({ name }) => name === 'pal1').timeout = until;
+  else at.look = () => [200, { ...room, roster: room.roster.filter(({ name }) => name !== 'pal1'), roster_next: 'more' }];
+};
+ENDLESS.push(
+  ...[
+    ['the server breaks', 600, 'broken', 'not saved server trouble'],
+    ['not done', 600, 'request', 'not saved no answer'],
+    ['done', 600, 'answer', ''],
+    ['not done, the older one is of another length', 3600, 'request', 'not saved no answer'],
+    ['not done, the older one is in the list', 600, 'request', 'not saved no answer', true]
+  ].map(([how, seconds, loses, words, known]) => [
+    `timeout over an older one of another manager: no answer and ${how}: ${words ? 'told once' : 'nothing is told'}`,
+    { crowd: 'public', waits: GIVEN_UP_MS, set: olderTimeout(seconds, known), path: '/groups/garden' },
+    async (it) => {
+      await chatPress(it, FROM_CHAT.timeout, loses);
+      if (!words) await wait(GIVEN_UP_MS + 1000);
+      await within(() => tells(it), words, 'what is told');
+      await quietNow(it);
+      same([await tells(it), it.at.asked.length], [words, 1], 'what is told later and what was sent');
+    }
+  ])
+);
 const FROM_LINE = { crowd: 'public', waits: 9000, path: '/groups/garden' };
 ENDLESS.push(
   ['kick in the chat, then in settings: no answer and not done: sent once, told once', { ...FROM_LINE, waits: 12000 }, async (it) => {

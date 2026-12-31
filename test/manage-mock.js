@@ -140,8 +140,9 @@ function site(crowd) {
       room.roster.find(({ name }) => name === who).roles = [];
     }],
     [/^POST timeout$/, (_, { name, seconds }) => {
+      const [older] = lists.timeouts.filter((one) => one.name === name);
       without(lists.timeouts, (one) => one.name === name);
-      lists.timeouts.unshift({ name, avatar: null, until: now() + seconds, reason: '', by: 'ann', member: true, created_at: now() });
+      lists.timeouts.unshift({ name, avatar: null, until: now() + seconds, reason: '', by: 'ann', member: true, created_at: older?.created_at ?? now() });
       room.roster.find((one) => one.name === name).timeout = now() + seconds;
     }],
     [/^DELETE timeout\/(\w+)$/, (who) => {
@@ -208,6 +209,7 @@ function site(crowd) {
     const does = at.loses && DOES.find(([ask]) => ask.test(asks));
     if (does) {
       at.asked.push(asks);
+      if (at.loses === 'broken') return [500, { error: 'server trouble' }];
       if (at.loses === 'answer') does[1](does[0].exec(asks)[1], body);
       return new Promise(() => undefined);
     }

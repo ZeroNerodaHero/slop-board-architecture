@@ -5156,7 +5156,7 @@
       "date": "2026-11-21",
       "pr": 156,
       "how": [
-        "A timeout can be 1 minute, 5 minutes, 10 minutes, 1 hour, 1 day or 1 week. It can also be given in group settings, on a phone too.",
+        "A timeout can be 1 minute, 5 minutes, 10 minutes, 1 hour, 1 day or 1 week. It can also be given in group settings, on a phone too. If a new one was not saved over an older one, a notice says so.",
         "A timeout or ban can have a reason of up to 200 letters.",
         "Someone who was kicked can join again, someone who is banned can't.",
         "Owners can do it, and roles with the kick or ban power, but a role can't act on an owner. If one is refused or gets no answer for 20 seconds, a notice says so, like \"not kicked\", also from the chat."
