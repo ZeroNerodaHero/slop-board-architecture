@@ -7,7 +7,7 @@ const SHOTS = process.env.SHOTS;
 const BOARD = { slug: 'tech', title: 'tech', hue: 210, slots: 100, threads: 1, posts: 1, images: 0, archived: 0, postMax: 2000 };
 const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_title_of_a_long_page_kept_in_here/';
 const TYPED = `it is gone now. use this one please.\n\n[${LONG}]${LONG})`;
-const PLAIN = `>see www.example.com/a.\n(https://example.com/wiki/Foo_(bar)) https://127.0.0.1/x`;
+const PLAIN = `>see www.example.com/a.\n(https://example.com/wiki/Foo_(bar)) https://127.0.0.1/x https://example.com%2eevil.example/a`;
 const WORD = `https://example.com/${'a'.repeat(700)}`;
 const SIZES = [1440, 390];
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
@@ -127,7 +127,8 @@ const CASES = {
   'plain addresses in a thread and a comment': async ({ page }, width, named) => {
     const want = [
       ['www.example.com/a', 'https://www.example.com/a'],
-      ['https://example.com/wiki/Foo_(bar)', 'https://example.com/wiki/Foo_(bar)']
+      ['https://example.com/wiki/Foo_(bar)', 'https://example.com/wiki/Foo_(bar)'],
+      ['https://example.com%2eevil.example/a (example.com.evil.example)', 'https://example.com.evil.example/a']
     ];
     const blue = await start(page, PLAIN, `${named}-plain`);
     if (blue) same(blue, want.map(([words]) => words), 'blue in the preview');

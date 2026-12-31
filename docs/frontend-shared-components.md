@@ -545,7 +545,9 @@ starts `//` (`https://<site>//evil.example/`; `\\`, `/\` and `/..//` parse to th
 (`Emote.tsx`, docs/chat.md "emotes"; bigger on a line of emotes alone). Nothing else is read
 into the words: no markdown, no mentions. A link on this origin is a router link; any other
 opens in a new tab through `ExternalLink`, which while the links setting asks for it first
-says which site you are leaving for. The chat's lines and a direct message's are drawn
+says which site you are leaving for. A link that opens another host than the typed one
+(`https://example.com%2eevil.com`, `https://example.com@evil.com`) has the real host behind it in the dim colour
+(`realHost` in `utils/real-host.ts`). The chat's lines and a direct message's are drawn
 through this.
 
 ## `frontend/src/shared-components/text-bound.ts`

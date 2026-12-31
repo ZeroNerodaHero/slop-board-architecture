@@ -85,6 +85,15 @@ test('a label that is exactly its address draws with no host', () => {
   suffixed('[https://example.com/a](https://example.com/b)', 'example.com')
 })
 
+test('a label that is its own address shows the host when the address opens another one than it says', () => {
+  const twice = (address: string) => `[${address}](${address})`
+  suffixed(twice('https://example.com%2eevil.com/a'), 'example.com.evil.com')
+  suffixed(twice('https://%D0%B0pple.com'), 'xn--pple-43d.com')
+  suffixed('[https://example.com%2eevil.com](https://example.com.evil.com)', 'example.com.evil.com')
+  for (const address of ['https://Example.com', 'https://example.com:443/a', 'https://example.com:8443/a', 'https://www.example.com']) bare(twice(address))
+  assert.equal(linkOf(twice('https://example.com%2fevil.com')).length, 0)
+})
+
 test('links that touch each other or a word show the host', () => {
   suffixed('[paypal.](https://evil.com)[com](https://evil.com)', 'evil.com')
   suffixed('[pay](https://evil.com)pal', 'evil.com')

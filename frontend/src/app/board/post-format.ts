@@ -2,6 +2,7 @@ import { cloneElement, createElement, type ReactNode } from 'react'
 
 import type { Signs } from '../../shared-components/about/sign-font.ts'
 import { markedPieces, type Pieces } from '../../shared-components/direction-marks.ts'
+import { realHost, shownHost } from '../../utils/real-host.ts'
 
 export type Inline =
   | { kind: 'text'; text: string }
@@ -268,18 +269,10 @@ function sameAddress(label: string, href: string): boolean {
   return /^[\x21-\x7e]+$/.test(label) && safeHref(label) === href
 }
 
-export function shownHost(href: string): string {
-  return bareHost(new URL(href).hostname)
-}
-
 function labelHost(label: string, href: string): string | null {
-  if (sameAddress(label, href) || plainLabel(label)) return null
+  if (sameAddress(label, href)) return realHost(label, href)
+  if (plainLabel(label)) return null
   return shownHost(href)
-}
-
-function typedHost(text: string, href: string): string | null {
-  const host = text.slice(startsHttp(text, 0)).split(/[/?#]/, 1)[0] ?? ''
-  return /^[\x21-\x7e]+$/.test(host) ? null : shownHost(href)
 }
 
 function readLink(line: string, at: number, origin?: string): { end: number; href: string; label: string } | null {
@@ -353,7 +346,7 @@ function tokens(line: string, origin?: string): Token[] {
       const href = safeHref(www ? `https://${text}` : text, origin)
       if (href) {
         flush(i)
-        out.push({ kind: 'bare', href, text, host: typedHost(text, href) })
+        out.push({ kind: 'bare', href, text, host: realHost(text, href) })
         from = end
       }
       i = end
