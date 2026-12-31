@@ -39,6 +39,7 @@ import {
   type EarlyChannel,
   isOutside,
   missedRenames,
+  isBeforeRead,
   isOlder,
   mustAsk,
   replayChanges,
@@ -331,11 +332,12 @@ export const timeoutsTickAtom = atom(0);
 export type ModListEvent =
   | { seq: number; what: 'timeout'; who: string; until: number | null }
   | { seq: number; what: 'banned'; who: string; reason: string }
-  | { seq: number; what: 'unbanned'; who: string };
+  | { seq: number; what: 'unbanned'; who: string }
+  | { seq: number; what: 'late'; at: number };
 
 export const modListEventAtom = atom<ModListEvent | null>(null);
 
-type ModListChange = { what: 'timeout'; who: string; until: number | null } | { what: 'banned'; who: string; reason: string } | { what: 'unbanned'; who: string };
+type ModListChange = { what: 'timeout'; who: string; until: number | null } | { what: 'banned'; who: string; reason: string } | { what: 'unbanned'; who: string } | { what: 'late'; at: number };
 
 function tellModLists(change: ModListChange): void {
   store.set(modListEventAtom, { ...change, seq: (store.get(modListEventAtom)?.seq ?? 0) + 1 });
@@ -899,6 +901,7 @@ function applyNow(change: GroupChange): void {
   if (change.what === 'unchannel' && !takenByAnother(room?.channels, change.channel, change.uid)) dropMark(open, change.channel);
   if (!room) return hearEarly(change);
   const older = isOlder(room, change);
+  const late = change.seq !== undefined && isBeforeRead(room, change) ? change.seq : null;
   if (change.seq !== undefined && room.save_seq !== undefined && Date.now() - roomReadAt > ROOM_KEEPS_MS && [...loads].every((load) => load.slow || load.stale())) void loadRoom();
   if (change.what === 'channel_renamed') {
     if (older) return;
@@ -917,9 +920,11 @@ function applyNow(change: GroupChange): void {
   switch (change.what) {
     case 'banned':
       if (change.who !== me && !older) tellModLists({ what: 'banned', who: change.who, reason: change.reason });
+      else if (change.who !== me && late !== null) tellModLists({ what: 'late', at: late });
       break;
     case 'unbanned':
       if (!older) tellModLists({ what: 'unbanned', who: change.who });
+      else if (late !== null) tellModLists({ what: 'late', at: late });
       break;
     case 'channel':
       if (next === room) break;

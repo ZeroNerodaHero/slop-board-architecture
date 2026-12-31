@@ -180,7 +180,7 @@ export function withSeq(room: GroupRoom, change: GroupChange): GroupRoom {
   return field === null ? room : counted(room, field, seq);
 }
 
-const isBeforeRead = ({ save_seq }: GroupRoom, { seq }: GroupChange): boolean => seq !== undefined && save_seq !== undefined && seq < save_seq;
+export const isBeforeRead = ({ save_seq }: GroupRoom, { seq }: GroupChange): boolean => seq !== undefined && save_seq !== undefined && seq < save_seq;
 
 export const withGroupChange = (room: GroupRoom, change: GroupChange, me: Me): GroupRoom =>
   (change.what === 'banned' ? isBeforeRead : isOlder)(room, change) ? room : withSeq(withFact(room, change, me), change);

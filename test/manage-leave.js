@@ -58,6 +58,10 @@ async function standIn() {
   at.onLogOut = () => undefined;
   at.unsaid = [];
   at.reads = null;
+  at.bans = [];
+  at.banReads = 0;
+  at.banPages = 0;
+  at.banAnswer = null;
   at.room.tab_title = 'a title';
   inOrder(at);
   const server = http.createServer((req, res) => {
@@ -76,6 +80,16 @@ async function standIn() {
       if (/^\/api\/(login|logout)$/.test(path)) return say(...(await at.respond(req.method, path, JSON.parse(Buffer.concat(parts).toString() || '{}'))));
       if (/^\/(api|chat|rt)\//.test(path)) {
         if (path === '/api/groups/garden') await at.reads;
+        if (req.method === 'GET' && path === '/api/groups/garden/bans') {
+          const { searchParams } = new URL(req.url, BASE);
+          const [from, limit] = [Number(searchParams.get('cursor')), Number(searchParams.get('limit'))];
+          const total = at.bans.length;
+          const items = at.bans.slice(from, from + limit).map((name) => ({ name, avatar: null, reason: '', banned_at: 1, by: 'pal1' }));
+          if (from) at.banPages += 1;
+          else at.banReads += 1;
+          await at.banAnswer;
+          return say(200, { items, next_cursor: from + limit < total ? String(from + limit) : null, total });
+        }
         if (req.method === 'GET' || !path.includes('/garden/')) return say(...at.read(path));
         at.came.push(`${req.method} ${path}`);
         if (at.breaks === 'every' || (at.breaks === 'the first' && !req.headers['cache-control'])) return req.socket.destroy();
@@ -531,6 +545,103 @@ CASES['a late ban: older than the last read of the group it changes nothing, a n
   await shown(['5', 'ann', 'pal1'], 'the count and the list after the older ban');
   await ban(10, 4);
   await shown(['4', 'ann'], 'the count and the list after the newer ban');
+};
+const banned = (who, seq) => ['banned', { who, reason: '', members: 1, seq }];
+const lifted = (who, seq) => ['unbanned', { who, seq }];
+const readsGroup = async (it, save_seq) => {
+  it.at.room.save_seq = save_seq;
+  const read = it.page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/groups/garden');
+  await says(it, [['seers', {}]]);
+  await read;
+  await wait(200);
+};
+const bansTab = async (it) => {
+  await it.into('bans');
+  await it.until(() => it.at.banReads, 1, 'reads of the bans when the tab was opened');
+  await it.page.locator('#group-bans-count', { hasText: /^\d+$/ }).waitFor();
+  return async (rows, reads, what) => {
+    const now = async () => [await it.page.locator('#group-bans li').evaluateAll((all) => all.map((row) => row.id)), await it.page.locator('#group-bans-count').textContent(), it.at.banReads];
+    const want = [rows.map((name) => `ban-${name}`), String(rows.length), reads];
+    for (const end = Date.now() + 3000; JSON.stringify(await now()) !== JSON.stringify(want) && Date.now() < end; ) await wait(50);
+    await wait(200);
+    same(await now(), want, `the bans that show, their count and the reads of the list ${what}`);
+  };
+};
+const OPEN_BANS = {
+  'two bans that are heard after the group was read again stand on it, with one more read': async (it, shows) => {
+    it.at.bans = ['moss', 'fern'];
+    await readsGroup(it, 9);
+    await says(it, [banned('fern', 7), banned('moss', 8)]);
+    await shows(['moss', 'fern'], 2, 'after the news');
+  },
+  'a lift that is heard after the group was read again takes the row away, with one more read': async (it, shows) => {
+    await says(it, [banned('fern', 5)]);
+    await shows(['fern'], 1, 'after the ban');
+    await readsGroup(it, 9);
+    await says(it, [lifted('fern', 7)]);
+    await shows([], 2, 'after the lift');
+  },
+  'an older ban after a newer lift brings no row back': async (it, shows) => {
+    await says(it, [banned('fern', 5), lifted('fern', 7), banned('fern', 6)]);
+    await shows([], 1, 'after the news');
+    await readsGroup(it, 9);
+    await says(it, [banned('fern', 6)]);
+    await shows([], 2, 'after the older ban came once more behind the read');
+  },
+  'an older lift after a newer ban takes no row away': async (it, shows) => {
+    await says(it, [banned('fern', 7), lifted('fern', 6)]);
+    await shows(['fern'], 1, 'after the news');
+    it.at.bans = ['fern'];
+    await readsGroup(it, 9);
+    await says(it, [lifted('fern', 6)]);
+    await shows(['fern'], 2, 'after the older lift came once more behind the read');
+  },
+  'a ban heard before the read of the group lands is told once, with no more read': async (it, shows) => {
+    let land;
+    it.at.reads = new Promise((go) => (land = go));
+    const read = readsGroup(it, 9);
+    await wait(300);
+    it.at.bans = ['fern'];
+    await says(it, [banned('fern', 8)]);
+    await shows(['fern'], 1, 'before the read landed');
+    land();
+    await read;
+    await shows(['fern'], 1, 'after the read landed');
+  },
+  'a ban heard while the list is read once more stays': async (it, shows) => {
+    await says(it, [banned('fern', 5)]);
+    await readsGroup(it, 9);
+    let answer;
+    it.at.banAnswer = new Promise((go) => (answer = go));
+    await says(it, [lifted('fern', 7)]);
+    await it.until(() => it.at.banReads, 2, 'reads of the bans');
+    it.at.bans = ['moss'];
+    await says(it, [banned('moss', 10)]);
+    answer();
+    await shows(['moss'], 3, 'after both');
+  }
+};
+for (const [what, run] of Object.entries(OPEN_BANS)) CASES[`a late ban, the bans tab is open: ${what}`] = async (it) => run(it, await bansTab(it));
+CASES['a late ban, the bans tab is open: a long list that was read on keeps its length and its place'] = async (it) => {
+  it.at.bans = Array.from({ length: 50 }, (_, i) => `pal${i}`);
+  const shows = await bansTab(it);
+  await it.page.locator('#ban-pal29').scrollIntoViewIfNeeded();
+  await shows(it.at.bans, 1, 'after it was read on');
+  await it.page.locator('#ban-pal40').scrollIntoViewIfNeeded();
+  const place = () => it.page.locator('#ban-pal40').evaluate((row) => Math.round(row.getBoundingClientRect().top));
+  const before = await place();
+  await readsGroup(it, 9);
+  it.at.bans = it.at.bans.slice(0, -1);
+  await says(it, [lifted('pal49', 7)]);
+  await shows(it.at.bans, 2, 'after the lift');
+  same([await place(), it.at.banPages], [before, 1], 'the place of a row, and the further pages that were read');
+};
+CASES['a late ban, the bans tab is opened after the group was read again: the news make no more read'] = async (it) => {
+  it.at.bans = ['fern'];
+  await readsGroup(it, 9);
+  const shows = await bansTab(it);
+  await says(it, [banned('fern', 7), lifted('moss', 8)]);
+  await shows(['fern'], 1, 'after the news');
 };
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],

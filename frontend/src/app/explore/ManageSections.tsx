@@ -47,6 +47,7 @@ import {
   messageOf,
   type GroupRoom,
   type Page,
+  type PageAsk,
   refusedForSure,
   type RolePart,
   type RolePerms,
@@ -1258,15 +1259,33 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const field = useRef<HTMLInputElement | null>(null);
-  const list = usePaged<GroupBan, Page<GroupBan>>((ask) => api.groupBans(server, ask), name, banKey, `${server} ${again}`);
+  const read = useRef({ after: -1, out: false });
+  const list = usePaged<GroupBan, Page<GroupBan>>(readBans, name, banKey, `${server} ${again}`);
   const now = useClock(60_000, true);
   useSlashFocus(() => field.current);
 
   const shows = (who: string) => !list.asked || nameMatch(who, list.asked) !== undefined;
 
+  async function readBans(ask: PageAsk): Promise<Page<GroupBan>> {
+    if (ask.cursor) return api.groupBans(server, ask);
+    const mine = { after: roomNow(room).save_seq ?? -1, out: true };
+    read.current = mine;
+    try {
+      return await api.groupBans(server, { ...ask, limit: Math.max(ask.limit ?? 0, list.items?.length ?? 0) });
+    } catch (err) {
+      mine.after = -1;
+      throw err;
+    } finally {
+      mine.out = false;
+    }
+  }
+
   useModEvents((event) => {
+    if (event.what === 'timeout') return;
+    if (event.what === 'late' ? event.at > read.current.after : read.current.out) setAgain((n) => n + 1);
+    if (event.what === 'late') return;
     if (event.what === 'unbanned') return list.put((rows) => rows.filter((b) => b.name !== event.who));
-    if (event.what !== 'banned' || !shows(event.who)) return;
+    if (!shows(event.who)) return;
     const fresh: GroupBan = { name: event.who, avatar: null, reason: event.reason, banned_at: Math.floor(Date.now() / 1000), by: null };
     list.put((rows) => withFirst(rows, { ...(rows.find((b) => b.name === event.who) ?? fresh), reason: event.reason, banned_at: fresh.banned_at }, banKey));
   });

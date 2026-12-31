@@ -153,7 +153,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, savedInRoom, setChannelMuted, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, modListEventAtom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, savedInRoom, setChannelMuted, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
@@ -2276,6 +2276,31 @@ test('a room read before my save was stored lands after its answer: my save stil
   await savedInRoom(server, Promise.resolve({ about: 'mine', seq: 50 }), () => false, (done) => ({ what: 'about', ...done }))
   await asks[0]!.answer()
   assert.deepEqual(about(), ['mine', 50])
+})
+
+test('the open lists are told of a ban or a lift, and of one from before the read only that it came late', async () => {
+  const ban = (seq?: number) => ({ what: 'banned', who: 'dan', reason: 'spam', members: 1, seq })
+  const lift = (seq?: number) => ({ what: 'unbanned', who: 'dan', seq })
+  const told = async (...news: object[]) => {
+    counts()
+    await arrive(false)
+    const heard: unknown[] = []
+    const stop = store.sub(modListEventAtom, () => {
+      const { seq: _seq, ...event } = store.get(modListEventAtom)!
+      heard.push(event)
+    })
+    for (const one of news) await tell(one as Parameters<typeof tell>[0])
+    stop()
+    leaveRoom()
+    await settle()
+    return heard
+  }
+  const [banned, lifted] = [{ what: 'banned', who: 'dan', reason: 'spam' }, { what: 'unbanned', who: 'dan' }]
+  assert.deepEqual(await told(ban(39), lift(38)), [{ what: 'late', at: 39 }, { what: 'late', at: 38 }])
+  assert.deepEqual(await told(ban(40), lift(41)), [banned, lifted])
+  assert.deepEqual(await told(ban(), lift()), [banned, lifted], 'an api that does not count')
+  assert.deepEqual(await told(lift(51), ban(50)), [lifted], 'an older ban after a newer lift')
+  assert.deepEqual(await told(ban(51), lift(50)), [banned], 'an older lift after a newer ban')
 })
 
 test('a room read long ago is read again at the next counted news, and only by who may save', async () => {
