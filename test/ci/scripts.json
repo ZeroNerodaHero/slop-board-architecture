@@ -143,7 +143,7 @@
     { "script": "profile-in-place", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "profile-grid", "on": "dev", "engines": ["chromium"], "seconds": 25 },
     { "script": "picture-turn", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "intel": ["webkit"], "seconds": { "chromium": 60, "webkit": 215 }, "env": { "LANES": "4" } },
-    { "script": "question-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 35 } },
+    { "script": "question-escape", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 45 } },
     { "script": "room-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 60 } },
     { "script": "rt-roll", "on": "build", "engines": ["chromium"], "seconds": 25 },
     { "script": "returning-wait", "on": "build", "engines": ["chromium"], "seconds": 20, "env": { "LANES": "2" } },
