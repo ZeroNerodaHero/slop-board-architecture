@@ -1150,9 +1150,16 @@ for (const [what, emotes, tries, heading, verdict] of OTHERS) {
     });
 }
 for (const [what, name, reason] of [['is taken', 'wave_1', 'that name is taken in this group'], ['is too short', 'a', 'a name is 2 to 32 of a-z 0-9 _']])
-  add(`an emote with its window open: a phone, a new name that ${what}, the notice names it over the reason and nothing is sent`, {}, async (it) => {
+  add(`an emote with its window open: a phone, a new name that ${what}, the notice is the sentence alone and nothing is sent`, {}, async (it) => {
     await renamesOpen(it, name);
-    await headed(it, 'rename emote wave_0', reason, reason, 0);
+    await it.until(() => told(it), [['emote-error-dialog', `${reason} ok`]], 'the notice');
+    const looks = await it.page.locator('#emote-error-dialog').evaluate((one) => [one.querySelector('h2').textContent, one.getAttribute('aria-describedby'), one.querySelectorAll('h2 svg').length, one.querySelectorAll('[data-modal-body]').length]);
+    same(looks, [reason, null, 1, 0], 'the heading, no description, the small sign beside it and nothing under it');
+    same(await it.page.getByRole('dialog', { name: reason, exact: true }).count(), 1, 'the one dialog a screen reader hears by the sentence');
+    same(await readersLine(it), [reason, null], 'the line for readers is not heard beside it');
+    same(it.at.sent.filter((one) => one.includes('/groups/garden/emotes/')).length, 0, 'what was sent');
+    await okay(it);
+    await it.until(() => told(it), [], 'the notice after ok');
     same(await it.page.locator('#emote-rename-form input').inputValue(), name, 'the name that was typed');
   });
 
