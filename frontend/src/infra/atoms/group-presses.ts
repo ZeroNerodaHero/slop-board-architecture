@@ -1,4 +1,4 @@
-import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, leftOf, leftUnwritten, type Page, partsLeft, type RoleBody, refusedForSure, type SavedChannel, type SaveTurn, statusOf } from '@/infra/api';
+import { api, type Channel, type ChannelKind, type GroupBan, type GroupRole, type GroupRoom, type GroupTimeout, type Page, partsLeft, type RoleBody, refusedForSure, type SavedChannel, type SaveTurn, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { serverChat } from '@/infra/atoms/chat-atoms';
@@ -6,8 +6,8 @@ import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } fro
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { overtakenIn } from '@/infra/own-saves';
-import { DONE, kept, looked, Overtaken, press, surelyNotDone } from '@/infra/press';
+import { unlessOvertaken } from '@/infra/own-saves';
+import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
 import { clockGap } from '@/infra/server-clock';
@@ -249,7 +249,7 @@ export const presses = {
     }),
   editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>, turn?: SaveTurn) => {
     const fields = (Object.keys(edit) as (keyof Words)[]).sort();
-    const isOvertaken = turn && overtakenIn([server, now.uid ?? now.name], fields, turn.pressed.n);
+    const orOvertaken = turn && unlessOvertaken([server, now.uid ?? now.name], fields, turn.pressed.n);
     const own = (room: GroupRoom) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
     const holds = (channel: Channel | undefined, words: Partial<Words>) => fields.filter((field) => channel?.[field] === words[field]).length;
     const saved = (room: GroupRoom) => (holds(own(room), edit) === fields.length && own(room)) || null;
@@ -272,9 +272,7 @@ export const presses = {
       if (done.left?.length) throw partsLeft(done.left);
       return done;
     };
-    return save().catch(async (err: unknown) => {
-      throw (leftUnwritten(err) || !refusedForSure(err)) && (await isOvertaken?.(leftOf(err))) ? new Overtaken() : err;
-    });
+    return orOvertaken ? save().catch(orOvertaken) : save();
   },
   setChannelOrder: (server: string, order: string[]) =>
     setChannelOrder(server, order, (send) =>
