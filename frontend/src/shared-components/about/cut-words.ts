@@ -18,7 +18,7 @@ const NONE: ReadonlySet<number> = new Set();
 
 export const Refit = createContext<() => void>(() => undefined);
 
-const runsIn = (text: string) => Array.from(text.matchAll(RUN));
+export const runsIn = (text: string) => Array.from(text.matchAll(RUN));
 
 export const joins = (text: string): boolean => text.search(RUN) >= 0;
 
@@ -27,7 +27,7 @@ export const joinsIn = (html: string): boolean => joins(html.replace(TAGS, ' '))
 const drawnJoined = new Map<string, boolean>();
 let forgets = false;
 
-function forgetWithFonts(): void {
+export function forgetWithFonts(): void {
   if (forgets) return;
   forgets = true;
   onFontArrives(() => drawnJoined.clear());
@@ -73,6 +73,8 @@ function askFaces(asked: ReadonlyMap<string, { face: Face; pair: string }>): voi
   probe.remove();
 }
 
+export const longestStretch = (text: string): number => Math.max(...text.split(SPACE).map(({ length }) => length)) + MARKER;
+
 function unspaced(text: string, from: number, to: number, enough: number): number {
   let start = from;
   let end = to;
@@ -81,7 +83,7 @@ function unspaced(text: string, from: number, to: number, enough: number): numbe
   return end - start + (start === 0 ? MARKER : 0);
 }
 
-function lettersThatFit(block: HTMLElement): number {
+export function lettersThatFit(block: HTMLElement): number {
   const sized = block.querySelectorAll<HTMLElement>('[data-size]');
   if (sized.length > SIZES_ASKED) return 0;
   const { width, paddingLeft, paddingRight, fontSize } = getComputedStyle(block);
@@ -89,6 +91,14 @@ function lettersThatFit(block: HTMLElement): number {
   const outer = block.closest<HTMLElement>('[data-size]');
   const largest = Math.max(...[fontSize, ...Array.from(outer ? [outer, ...sized] : sized, (one) => getComputedStyle(one).fontSize)].map(parseFloat));
   return room / (WIDEST_LETTER * largest) || 0;
+}
+
+export function drawsJoined(holder: HTMLElement, words: readonly string[]): boolean[] {
+  forgetWithFonts();
+  const face = faceOf(getComputedStyle(faced(holder)));
+  const pairs = words.map(pairsOf);
+  askFaces(new Map(pairs.flat().flatMap((pair) => (drawnJoined.has(pairKey(face, pair)) ? [] : [[pairKey(face, pair), { face, pair }]]))));
+  return pairs.map((own) => own.some((pair) => drawnJoined.get(pairKey(face, pair))));
 }
 
 interface Joined {
@@ -157,6 +167,12 @@ function longOnes(root: HTMLElement, joined: readonly Joined[]): Joined[] {
   });
 }
 
+export function breaksInside(range: Range): boolean {
+  const lines = Array.from(range.getClientRects()).filter(({ width }) => width > 0);
+  const first = lines[0];
+  return first !== undefined && lines.some(({ top }) => Math.abs(top - first.top) > first.height / 2);
+}
+
 function cutIn(root: HTMLElement): ReadonlySet<number> {
   const cut = new Set<number>();
   const long = longOnes(root, joinedIn(root));
@@ -167,9 +183,7 @@ function cutIn(root: HTMLElement): ReadonlySet<number> {
   for (const { node, from, to, at } of long) {
     range.setStart(node, from);
     range.setEnd(node, to);
-    const lines = Array.from(range.getClientRects()).filter(({ width }) => width > 0);
-    const first = lines[0];
-    if (first && lines.some(({ top }) => Math.abs(top - first.top) > first.height / 2)) cut.add(at);
+    if (breaksInside(range)) cut.add(at);
   }
   for (const one of apart) one.style.fontVariantLigatures = '';
   return cut;
