@@ -1,4 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
+import { useAtomValue } from 'jotai';
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -22,6 +23,7 @@ import {
   textFit,
   todayIndex
 } from '@/infra/about-blocks';
+import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { hostOf } from '@/infra/socials';
 import type { Full } from '@/infra/title-edit';
@@ -1300,6 +1302,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
   const room = useRoom();
   const drawn = useRef(false);
   const cheap = useMemo(() => (tooDear(weightOf(html), room) ? room : null), [html, room]);
+  const textSize = useAtomValue(textSizeAtom);
   const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
   useLayoutEffect(() => {
     const el = frame.current;
@@ -1366,7 +1369,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
       if (long) wake();
       if (small) dropMarks(view);
     };
-  }, [frame, words, side, near, cheap]);
+  }, [frame, words, side, near, cheap, textSize]);
   return near ? WHOLE_WORDS : undefined;
 }
 

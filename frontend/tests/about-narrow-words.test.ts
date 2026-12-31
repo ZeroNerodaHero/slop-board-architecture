@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { atOnce, settleInTurns, settleLater, settleSome, settleSoon, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
+import { atOnce, onResize, settleInTurns, settleLater, settleSome, settleSoon, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
 
 function* block(name: string, rounds: number, log: string[]): Steps<string> {
   for (let i = 0; i < rounds; i++) {
@@ -109,4 +109,26 @@ test('long texts settle in turns from the start, and the others all at once', as
   frames.shift()!();
   assert.equal(log.length, 22);
   assert.equal(frames.length, 0);
+});
+
+test('before a height is read every watched block is asked for its width', () => {
+  class Told {
+    observe() {}
+    unobserve() {}
+  }
+  Object.assign(globalThis, { ResizeObserver: Told });
+  try {
+    const log: string[] = [];
+    const [cell, words, gone] = [{}, {}, {}] as Element[];
+    const steps = () => job('a', 1, log);
+    const stops = [cell!, words!].map((one) => onResize(one, () => settleSoon(steps)));
+    onResize(gone!, () => log.push('gone'))();
+    settleWords();
+    assert.deepEqual(log, ['read a', 'write a']);
+    for (const stop of stops) stop();
+    settleWords();
+    assert.equal(log.length, 2);
+  } finally {
+    Reflect.deleteProperty(globalThis, 'ResizeObserver');
+  }
 });

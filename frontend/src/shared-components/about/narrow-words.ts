@@ -41,6 +41,7 @@ function settleFirst(): void {
 }
 
 export function settleWords(): void {
+  for (const ask of watched.values()) ask();
   waiting.push(...[...late].map((job) => job()));
   late = new Set();
   settleFirst();
