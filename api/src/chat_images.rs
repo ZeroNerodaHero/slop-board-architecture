@@ -38,9 +38,12 @@ const SHARE_SIDE: u32 = 320;
 const THUMB_QUALITY: f32 = 75.0;
 const THUMB_WAIT: Duration = Duration::from_millis(250);
 const THUMBS_WAITING_KB: usize = 64 * 1024;
+const OVERDUE_WAIT: Duration = Duration::from_secs(2);
 static THUMBS: Semaphore = Semaphore::const_new(2);
+static THUMBS_OVERDUE: Semaphore = Semaphore::const_new(1);
 static THUMBS_WAITING: Semaphore = Semaphore::const_new(THUMBS_WAITING_KB);
 static MAKING: Mutex<BTreeMap<(Uuid, u32), Making>> = Mutex::new(BTreeMap::new());
+static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -301,29 +304,43 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
     }
     let held = THUMBS_WAITING.try_acquire_many(u32::try_from(original.len().div_ceil(1024)).ok()?).ok()?;
     let (tell, step) = watch::channel(Step::Waiting);
-    let making = Making { asked: Instant::now(), step };
+    let asked = Instant::now();
+    let making = Making { asked, step };
+    *LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
     all.insert((id, side), making.clone());
     drop(all);
     let (s, original, listed) = (s.clone(), original.clone(), Listed((id, side)));
     tokio::spawn(async move {
-        let small = make_thumb(&s, id, original, side, &tell).await;
+        let small = make_thumb(&s, id, original, side, asked, &tell).await;
         tell.send_replace(Step::Done(small));
         drop((held, listed));
     });
     Some(making)
 }
 
-async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, tell: &watch::Sender<Step>) -> Small {
+async fn nobody_asks() {
+    loop {
+        let last = *LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        match last.map(|last| last + THUMB_WAIT) {
+            Some(quiet) if quiet > Instant::now() => tokio::time::sleep_until(quiet).await,
+            _ => return,
+        }
+    }
+}
+
+async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, asked: Instant, tell: &watch::Sender<Step>) -> Small {
     let key = thumb_key(id, side);
-    let (turn, waited) = match THUMBS.try_acquire_many(1) {
-        Ok(turn) => (turn, false),
-        Err(_) => match THUMBS.acquire().await {
-            Ok(turn) => (turn, true),
-            Err(_) => return Small::Late,
-        },
+    let (turn, overdue) = match tokio::time::timeout_at(asked + THUMB_WAIT, THUMBS.acquire()).await {
+        Ok(Ok(turn)) => (turn, false),
+        _ => {
+            let Ok(_first_overdue) = THUMBS_OVERDUE.acquire().await else { return Small::Late };
+            let _ = tokio::time::timeout(OVERDUE_WAIT, nobody_asks()).await;
+            let Ok(turn) = THUMBS.acquire().await else { return Small::Late };
+            (turn, true)
+        }
     };
     tell.send_replace(Step::Drawing);
-    if waited {
+    if overdue {
         if !everybody_may_see(&s.db, id).await {
             return Small::Late;
         }
@@ -1022,6 +1039,35 @@ mod tests {
         let told = futures_util::future::join_all((0..12).map(|_| site.small(id, side))).await;
         assert!(told.iter().all(|t| t.bytes.len() < whole.len() && t.cache == media::CHAT_MEDIA_CACHE));
         assert_eq!(site.shelf.written(id, side), 1, "drawn once for everybody");
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_small_picture_somebody_waits_for_is_drawn_before_the_overdue_ones() {
+        let site = Site::open().await;
+        let whole = photo();
+        let side = THUMB_SIDES[0];
+        let busy = no_turn_free().await;
+        let mut overdue = Vec::new();
+        for _ in 0..4 {
+            let id = site.picture(&whole).await;
+            assert_eq!(site.small(id, side).await.bytes.len(), whole.len());
+            overdue.push(id);
+        }
+        let wanted = site.picture(&whole).await;
+        let free = async {
+            while !MAKING.lock().unwrap().contains_key(&(wanted, side)) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            drop(busy);
+        };
+        let (told, ()) = tokio::join!(site.small(wanted, side), free);
+        assert!(told.bytes.len() < whole.len(), "the one asked now is sent whole, behind ones nobody waits for");
+        nothing_waits().await;
+        let written = site.shelf.0.lock().unwrap().written.clone();
+        let at = |id: Uuid| written.iter().position(|key| *key == thumb_key(id, side)).expect("made in the end");
+        assert!(overdue.iter().filter(|id| at(**id) < at(wanted)).count() <= 2, "{written:?}");
         site.done().await;
     }
 
