@@ -1,7 +1,7 @@
 type Shelf = 'home' | 'board'
 
 interface Kept {
-  picture: ImageBitmap
+  picture: HTMLCanvasElement
   bytes: number
   until: number
   shelf: Shelf
@@ -37,8 +37,13 @@ const idle = () =>
     else setTimeout(done, 100)
   })
 
+function free(canvas: HTMLCanvasElement) {
+  canvas.width = canvas.height = 0
+}
+
 function drop(src: string) {
-  kept.get(src)?.picture.close()
+  const one = kept.get(src)
+  if (one) free(one.picture)
   kept.delete(src)
 }
 
@@ -54,7 +59,7 @@ function touch(src: string, one: Kept, shelf = one.shelf) {
   kept.set(src, { ...one, shelf: one.shelf === 'home' ? 'home' : shelf })
 }
 
-function put(src: string, picture: ImageBitmap, shelf: Shelf) {
+function put(src: string, picture: HTMLCanvasElement, shelf: Shelf) {
   drop(src)
   kept.set(src, { picture, bytes: picture.width * picture.height * 4, until: Date.now() + LIVES_MS, shelf })
   const own = [...kept].filter(([, one]) => one.shelf === shelf)
@@ -90,14 +95,31 @@ export function drawKept(src: string, canvas: HTMLCanvasElement): boolean {
   return true
 }
 
+function onCanvas(source: ImageBitmap | HTMLCanvasElement, settings?: CanvasRenderingContext2DSettings): HTMLCanvasElement | null {
+  const canvas = document.createElement('canvas')
+  canvas.width = source.width
+  canvas.height = source.height
+  const pen = canvas.getContext('2d', settings)
+  pen?.drawImage(source, 0, 0)
+  return pen && canvas
+}
+
+function inNormalMemory(picture: ImageBitmap): HTMLCanvasElement | null {
+  const asShown = onCanvas(picture)
+  const copy = asShown && onCanvas(asShown, { willReadFrequently: true })
+  if (asShown) free(asShown)
+  return copy
+}
+
 async function take(src: string, img: HTMLImageElement, shown: string, shelf: Shelf, turn: object) {
   await idle()
   const { naturalWidth, naturalHeight } = img
   if (taking.get(src) !== turn || img.currentSrc !== shown || !naturalWidth || !naturalHeight) return
   const size = keptSize(naturalWidth, naturalHeight, { width: img.clientWidth * devicePixelRatio, height: img.clientHeight * devicePixelRatio })
   const picture = await createImageBitmap(img, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' })
-  if (taking.get(src) === turn) put(src, picture, shelf)
-  else picture.close()
+  const copy = taking.get(src) === turn ? inNormalMemory(picture) : null
+  picture.close()
+  if (copy) put(src, copy, shelf)
 }
 
 export function keepPicture(src: string, img: HTMLImageElement, shelf: Shelf) {

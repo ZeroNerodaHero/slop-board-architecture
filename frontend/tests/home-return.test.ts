@@ -262,6 +262,7 @@ test('the kept picture of a removed post goes at once, the others stay', async (
   const small = (id: number) => `${src(id)}?thumb=160`
   const img = { currentSrc: '', naturalWidth: 160, naturalHeight: 160, clientWidth: 80, clientHeight: 80 } as HTMLImageElement
   Object.assign(globalThis, { devicePixelRatio: 1, createImageBitmap: async () => ({ width: 160, height: 160, close: () => undefined }) })
+  Object.assign(page, { createElement: () => ({ getContext: () => ({ drawImage: () => undefined }) }) })
   queryClient.setQueryData<{ posts: { postId: number }[] }>(boardKeys.feed, (now) => now && { posts: now.posts.map((item) => ({ ...item, images: [{ id: `${item.postId}`, src: src(item.postId) }] })) })
   const ids = [base + 2, base + 3]
   for (const id of ids) keepPicture(small(id), img, 'home')

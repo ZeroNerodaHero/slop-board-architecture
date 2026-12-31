@@ -20,10 +20,30 @@ class Picture {
   }
 }
 
+class Canvas {
+  width = 300
+  height = 150
+  options: { willReadFrequently?: boolean } | undefined
+  drawn: unknown[] = []
+  getContext(_: string, options?: { willReadFrequently?: boolean }) {
+    this.options = options
+    return noPen ? null : { drawImage: (picture: unknown) => this.drawn.push(picture) }
+  }
+}
+
+let noPen = false
+const made: Canvas[] = []
 const asked: string[] = []
 Object.assign(globalThis, {
   window: Object.assign(globalThis, { requestIdleCallback: (run: () => void) => queueMicrotask(run) }),
   devicePixelRatio: 1,
+  document: {
+    createElement: () => {
+      const canvas = new Canvas()
+      made.push(canvas)
+      return canvas
+    }
+  },
   createImageBitmap: async (_: unknown, { resizeWidth, resizeHeight }: { resizeWidth: number; resizeHeight: number }) => {
     if (slow) await slow
     return new Picture(resizeWidth, resizeHeight)
@@ -48,10 +68,7 @@ const { drawKept, forgetEveryPicture, forgetPicture, isKept, keepPicture, keptSi
 
 const img = (width = 160, height = 160) => ({ currentSrc: 'here', naturalWidth: width, naturalHeight: height, clientWidth: 600, clientHeight: 400 }) as HTMLImageElement
 const small = (n: number | string) => `/api/chat-images/${n}?thumb=160`
-const canvas = () => {
-  const drawn: unknown[] = []
-  return { drawn, width: 0, height: 0, getContext: () => ({ drawImage: (picture: unknown) => drawn.push(picture) }) }
-}
+const canvas = () => new Canvas()
 
 beforeEach(() => mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000_000 }))
 
@@ -60,6 +77,8 @@ afterEach(() => {
   mock.timers.reset()
   slow = null
   loading = null
+  noPen = false
+  made.length = 0
   asked.length = 0
 })
 
@@ -70,6 +89,34 @@ test('a picture that was drawn once is drawn again at once, in its own size', as
   assert.equal(drawKept(small(1), box as unknown as HTMLCanvasElement), true)
   assert.deepEqual([box.width, box.height, box.drawn.length], [213, 160, 1])
   assert.equal(drawKept(small(2), canvas() as unknown as HTMLCanvasElement), false)
+})
+
+test('the copy lies in normal memory, not with the graphics chip, and gives it back when it goes', async () => {
+  const before = closed
+  keepPicture(small(1), img(213, 160), 'home')
+  await settle()
+  const box = canvas()
+  assert.equal(drawKept(small(1), box as unknown as HTMLCanvasElement), true)
+  const copy = box.drawn[0]
+  assert.ok(copy instanceof Canvas, 'a canvas is kept, no ImageBitmap')
+  assert.deepEqual([copy.options?.willReadFrequently, copy.width, copy.height, copy.drawn.length, closed - before], [true, 213, 160, 1, 1])
+  const [asShown, last] = made
+  assert.ok(asShown && last === copy && copy.drawn[0] === asShown && asShown.drawn[0] instanceof Picture, 'drawn first the way the page draws it')
+  assert.deepEqual([asShown.options, asShown.width, asShown.height], [undefined, 0, 0])
+  forgetPicture(small(1))
+  assert.deepEqual([isKept(small(1)), copy.width, copy.height], [false, 0, 0])
+})
+
+test('a picture that cannot be copied is not kept, and the next one is', async () => {
+  const before = closed
+  noPen = true
+  keepPicture(small(1), img(), 'home')
+  await settle()
+  assert.deepEqual([isKept(small(1)), closed - before], [false, 1])
+  noPen = false
+  keepPicture(small(1), img(), 'home')
+  await settle()
+  assert.equal(isKept(small(1)), true)
 })
 
 test('it goes after an hour, also when it was shown again in between', async () => {

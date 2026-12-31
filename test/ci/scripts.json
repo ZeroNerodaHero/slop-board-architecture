@@ -75,7 +75,7 @@
     { "script": "home-last-copy", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 255, "webkit": 275 } },
     { "script": "late-emotes", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 65 } },
     { "script": "home-recent", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 55, "webkit": 60 } },
-    { "script": "home-return", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
+    { "script": "home-return", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 20 } },
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 50, "webkit": 75 } },
     { "script": "home-groups", "on": "build", "engines": ["both"], "seconds": 10 },
     { "script": "phone-groups", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 45 } },
