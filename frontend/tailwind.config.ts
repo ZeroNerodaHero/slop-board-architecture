@@ -117,7 +117,7 @@ export default {
   plugins: [
     signedFonts,
     plugin(({ addVariant }) => {
-      addVariant('tight', '@container (max-width: min(calc(14px + 3.7rem), 76px))');
+      addVariant('tight', '@container (max-width: calc(14px + 3.7rem))');
       addVariant('soft', ':root[data-shape="soft"] &');
       addVariant('bubble', ':root[data-shape="bubble"] &');
       addVariant('slim', '@media (max-width: 767.98px) { [data-slim] &:where(:not([data-slim] dialog *)) }');

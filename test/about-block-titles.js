@@ -19,10 +19,11 @@ const VIEWS = {
   'small computer': { width: 1060, height: 900, touch: false, size: 100 },
   computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' },
   'computer at 125': { width: 1280, height: 800, touch: false, size: 125 },
+  'computer at 110': { width: 1188, height: 800, touch: false, size: 110 },
   'wide computer': { width: 1920, height: 1000, touch: false, size: 100 }
 };
 const SMALLEST = 'small tablet at 125';
-const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'computer at 125', 'wide computer'].includes(view));
+const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'computer at 125', 'computer at 110', 'wide computer'].includes(view));
 const WORD = 'extraordinarilylongottersong';
 const SHORT = 'a song of otters';
 const LINK = 'https://example.com/';
@@ -108,6 +109,7 @@ const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, midd
   )
 );
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
+const STEPS = [...['geist', 'mono', 'serif', 'display'].map((font) => ({ kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK, font })), { kind: 'quote', md: SONG, sub: 'moss' }].flatMap((more, i) => [4, 5].map((w, j) => block(`step${i}${w}`, { ...more, w, h: 12, row: 1 + i * 12, col: 1 + j * 5 })));
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 })), block('sroomy', { kind: 'panel', title: 'a', md: 'moss', label: 'elm', link: LINK, w: 6, row: 16 })];
 const ROOMS = [
   ...laid(labelledOf(SONG), [2, 3]),
@@ -417,7 +419,7 @@ const formsIn = (page, where) =>
       const links = [...cell.querySelectorAll('[data-link]')];
       const quote = cell.querySelector('blockquote');
       const width = cell.getBoundingClientRect().width;
-      const most = Math.min(14 + 3.7 * rem, 76);
+      const most = 14 + 3.7 * rem;
       const face = cell.offsetWidth - (links.length || cell.querySelector('.p-3') ? 2 + rem * 1.5 : 0);
       const forms = links.length ? links.map((link) => getComputedStyle(link).flexDirection === 'column') : [parseFloat(getComputedStyle(quote).paddingLeft) < rem * 0.6];
       const over = links.filter((link) => {
@@ -432,6 +434,19 @@ const formsIn = (page, where) =>
 const formed = (found, what) => {
   const wrong = found.filter(({ room, close, narrow, over }) => (close ? narrow === 'mixed' : narrow !== !room) || over);
   same(wrong.map(({ width, room, narrow, over }) => `${width} px, room ${room}, narrow ${narrow}, ${over} over`), [], what);
+};
+const steppedForm = async (page, where, what) => {
+  const forms = await formsIn(page, where);
+  same(forms.map(({ narrow }) => narrow), STEPS.map(({ w }) => w === 4), `${what}: narrow`);
+  formed(forms, what);
+  const labels = (await linesOf(page, where, [WORD])).filter((_, i) => i % 2);
+  same(labels.length, STEPS.length / 2 - 1, `${what}: labels beside an icon`);
+  same(labels.flatMap(({ lines }) => lines.slice(0, -1).map(({ text }) => text).filter((text) => text.length < 4)), [], `${what}: short lines`);
+};
+const narrowed = async (page, where, what) => {
+  const found = await formsIn(page, where);
+  same(found.filter(({ narrow }) => narrow !== true).length, SMALL.filter(({ fill }) => fill === 'none').length, 'wide blocks');
+  formed(found, what);
 };
 const gapsIn = (page, where) =>
   page.evaluate((spots) =>
@@ -1400,7 +1415,7 @@ const CASES = {
     }
   },
   'page: a block of one column with room looks like any other': {
-    views: ['computer', 'computer at 125', 'wide computer'],
+    views: ['computer', 'wide computer'],
     how: { blocks: SMALL, cols: 8 },
     async run({ page }) {
       const found = await formsIn(page, PAGE);
@@ -1416,6 +1431,26 @@ const CASES = {
       same(found.filter(({ narrow }) => narrow !== false).length, 0, 'narrow blocks');
       formed(found, 'grid');
     }
+  },
+  'page: a block of one column without room for four letters at text 125 has the narrow form': {
+    views: ['computer at 125'],
+    how: { blocks: SMALL, cols: 8 },
+    run: ({ page }) => narrowed(page, PAGE, 'page')
+  },
+  'grid: a block of one column without room for four letters at text 125 has the narrow form': {
+    views: ['computer at 125'],
+    how: { blocks: SMALL, cols: 8, edit: true },
+    run: ({ page }) => narrowed(page, GRID, 'grid')
+  },
+  'page: a block one column too narrow for four letters at text 110 and 125 has the narrow form, the next one the wide': {
+    views: ['computer at 110', 'computer at 125'],
+    how: { blocks: STEPS, cols: 32 },
+    run: ({ page }) => steppedForm(page, PAGE, 'page')
+  },
+  'grid: a block one column too narrow for four letters at text 110 and 125 has the narrow form, the next one the wide': {
+    views: ['computer at 110', 'computer at 125'],
+    how: { blocks: STEPS, cols: 32, edit: true },
+    run: ({ page }) => steppedForm(page, GRID, 'grid')
   },
   'page: the words of a quote stand apart from its bar': {
     views: [...ALL, SMALLEST],
