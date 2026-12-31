@@ -2,7 +2,7 @@ import { RiMultiImageLine } from '@remixicon/react'
 import { useEffect, useState } from 'react'
 
 import { BoardError, failureOf } from '@/app/board/failure'
-import type { ThreadShot } from '@/app/board/post-media'
+import { type GallerySpot, spotAt, type ThreadShot } from '@/app/board/post-media'
 import { Button } from '@/shared-components/Button'
 import { RAIL_BUTTON, RAIL_ICON } from '@/shared-components/FriendsSkeleton'
 import { MediaView } from '@/shared-components/MediaView'
@@ -47,13 +47,13 @@ export function ThreadGallery({
   onClose
 }: {
   shots: readonly ThreadShot[]
-  start: number
+  start: GallerySpot
   rest: boolean
   more: boolean
   loadMore: () => Promise<unknown>
-  onClose: () => void
+  onClose: (spot?: GallerySpot) => void
 }) {
-  const [spot, setSpot] = useState({ at: start, key: shots[start]?.key })
+  const [spot, setSpot] = useState(start)
   const [wants, setWants] = useState(false)
   const [stuck, setStuck] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
@@ -65,8 +65,8 @@ export function ThreadGallery({
 
   if (wants && (next || !rest)) {
     setWants(false)
-    if (next) setSpot({ at: at + 1, key: next.key })
-  } else if (!empty && (at !== spot.at || shots[at]?.key !== spot.key)) setSpot({ at, key: shots[at]?.key })
+    if (next) setSpot(spotAt(shots, at + 1))
+  } else if (!empty && (at !== spot.at || shots[at]?.key !== spot.key)) setSpot(spotAt(shots, at, found < 0 ? undefined : spot.left))
 
   const load = (asked: boolean) =>
     void loadMore().then((err) => {
@@ -91,16 +91,17 @@ export function ThreadGallery({
         loop={false}
         thumbs
         more={rest}
+        left={spot.left}
         onStep={(by) => {
           const to = shots[at + by]
           setWants(!to && by > 0 && rest)
-          if (to) setSpot({ at: at + by, key: to.key })
+          if (to) setSpot(spotAt(shots, at + by))
           else if (by > 0 && stuck) {
             setStuck(false)
             load(true)
           }
         }}
-        onClose={onClose}
+        onClose={(left) => onClose(spotAt(shots, at, left))}
       />
       {failed && <BoardError id="pictures-failed" words={failed} onClose={() => setFailed(null)} />}
     </>

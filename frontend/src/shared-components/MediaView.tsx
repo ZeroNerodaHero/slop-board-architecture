@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { pictureSrc, posterSrc, shownSrc, videoSrc, whyGone } from '@/infra/chat-video';
 import { isBlobUrl, sealedSensitive } from '@/infra/sealed-urls';
 import { DOWNLOAD_FORMATS, type DownloadFormat } from '@/infra/media-download';
-import { type MediaItem, mediaKey } from '@/infra/media-gallery';
+import { type MediaItem, mediaKey, type VideoLeft } from '@/infra/media-gallery';
 import { type MediaGlide, mediaGlide, motionAt, placesOf, restAt } from '@/infra/media-glide';
 import { listenSteps, type Step } from '@/infra/media-steps';
 import { type StripSpot, stripSpot } from '@/infra/media-strip';
@@ -30,8 +30,9 @@ interface MediaViewProps {
   loop?: boolean;
   more?: boolean;
   thumbs?: boolean;
+  left?: VideoLeft;
   onStep?: (by: number) => void;
-  onClose: () => void;
+  onClose: (left?: VideoLeft) => void;
 }
 
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
@@ -44,7 +45,7 @@ const stands = () => window.matchMedia('(prefers-reduced-motion: reduce)').match
 const shownKey = (item: MediaItem) => (item.kind === 'picture' ? item.id : item.video.poster);
 const isSealedSensitive = (item: MediaItem) => sealedSensitive(shownKey(item)) || (item.kind === 'video' && sealedSensitive(item.video.id));
 
-export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, thumbs = false, onStep, onClose }: MediaViewProps) {
+export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, more = false, thumbs = false, left, onStep, onClose }: MediaViewProps) {
   useLineInUse(true);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedBeside = useRef(false);
@@ -245,7 +246,8 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
       aria-label={many ? `${word} ${at + 1} of ${items.length}${more ? '+' : ''}` : word}
       onClose={(e) => {
         e.stopPropagation();
-        onClose();
+        const video = trackRef.current?.querySelector<HTMLVideoElement>('[data-media-slide="open"] video');
+        onClose(video ? { second: video.currentTime, playing: !video.paused || paused.current === video } : left);
       }}
       onPointerDown={(e) => {
         pressedBeside.current = beside(e.target);
@@ -282,6 +284,7 @@ export function MediaView({ items, at, shown: shownAtFirst = [], loop = true, mo
               roomy={roomy}
               touch={touch && many}
               src={place === spot.place || settled ? src : null}
+              left={place === spot.place ? left : undefined}
               thumb={small ? thumbSrc(pictureSrc(slide.id), 160) : null}
               onLoad={(from) => {
                 load(from);
