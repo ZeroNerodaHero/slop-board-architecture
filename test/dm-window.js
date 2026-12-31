@@ -279,7 +279,8 @@ const touchesOf = async (at) => {
       ([type, x, y]) => {
         const touches = type === 'touchEnd' ? [] : [{ clientX: x, clientY: y }];
         const el = document.querySelector('#friend-chat-log');
-        el.dispatchEvent(Object.assign(new Event(type.toLowerCase(), { bubbles: true, cancelable: true }), { touches, changedTouches: [{ clientX: x, clientY: y }] }));
+        if (type === 'touchStart') window.under = document.elementFromPoint(x, y);
+        window.under.dispatchEvent(Object.assign(new Event(type.toLowerCase(), { bubbles: true, cancelable: true }), { touches, changedTouches: [{ clientX: x, clientY: y }] }));
         if (type === 'touchMove') el.dispatchEvent(new Event('scroll'));
       },
       [type, x, y]
@@ -330,6 +331,47 @@ const fingerInGlide = async (at, left, by, hold = 90, count = 0) => {
   const met = await at.page.evaluate(() => window.metAt);
   await wait(2000);
   return { met, lifted, now: await at.look() };
+};
+
+const pullsFromLostPicture = async (at, up) => {
+  await at.scroll('end');
+  await wait(300);
+  const [top, x] = await at.page.evaluate((up) => {
+    const el = document.querySelector('#friend-chat-log');
+    const picture = [...el.querySelectorAll('[data-media-box] img')].at(-up).getBoundingClientRect();
+    return [el.scrollTop + picture.top + picture.height / 2 - el.getBoundingClientRect().top - el.clientHeight / 2, picture.left + picture.width / 2];
+  }, up);
+  await at.scroll(top);
+  await wait(1200);
+  const { gap, paused } = await at.look();
+  expect(paused && gap > 700, `not far up before the press: ${Math.round(gap)}px, paused ${paused}`);
+  const box = await at.page.locator('#friend-chat-log').boundingBox();
+  const point = { x, y: box.y + box.height / 2 };
+  const under = await at.page.evaluate(({ x, y }) => document.elementFromPoint(x, y).tagName, point);
+  expect(under === 'IMG', `no picture under the finger but ${under}`);
+  const touch = await touchesOf(at);
+  await at.page.evaluate(() => {
+    const el = document.querySelector('#friend-chat-log');
+    window.pull = { gap: 0, gone: false };
+    const met = ({ target }) => {
+      window.touched = target;
+      target.addEventListener('touchmove', () => (window.pull = { gap: el.scrollHeight - el.scrollTop - el.clientHeight, gone: !target.isConnected }), { once: true, passive: true });
+      setTimeout(() => target.dispatchEvent(new Event('error')));
+    };
+    el.addEventListener('touchstart', met, { once: true, passive: true, capture: true });
+    document.querySelector('#friend-chat-latest').click();
+  });
+  await touch('touchStart', point);
+  await at.page.waitForFunction(() => !window.touched.isConnected, null, { polling: 'raf', timeout: COMES_MS });
+  for (let step = 0; step < 10; step++) {
+    point.y += 22;
+    await touch('touchMove', point);
+    await wait(16);
+  }
+  await touch('touchEnd', point);
+  const pull = await at.page.evaluate(() => window.pull);
+  await wait(2000);
+  return { pull, now: await at.look() };
 };
 
 const TALL = { view: { width: 1440, height: 2300 }, box: { x: 20, y: 8, w: 700, h: 2284 } };
@@ -420,6 +462,20 @@ const CASES = {
       expect(now.gap <= 1 && !now.paused && now.fresh === 0, `a tap ${left}px before the end, then 3 new lines: ${Math.round(now.gap)}px from the end, paused ${now.paused}`);
     }
     return at;
+  },
+  'a finger that pulls back on a picture that failed under it stops the glide to the newest line there': async (browser) => {
+    const at = await open(browser, { phone: true, media: true });
+    await at.open();
+    await readUp(at, 1101);
+    const rests = [];
+    for (const up of [7, 6, 5, 4, 3]) {
+      const { pull, now } = await pullsFromLostPicture(at, up);
+      if (!pull.gone || pull.gap <= 150) continue;
+      expect(now.paused && now.gap >= pull.gap - 1, `a pull ${Math.round(pull.gap)}px before the end: then ${Math.round(now.gap)}px, paused ${now.paused}`);
+      rests.push(Math.round(now.gap));
+      if (rests.length === 2) return Object.assign(at, { info: `${rests.join(', ')}px from the end` });
+    }
+    throw new Error('the glide was over before the finger pulled, 5 times');
   },
   'wheel turns while reading back leave the page behind the chat alone, also while an older page is late': async (browser) => {
     const at = await open(browser);

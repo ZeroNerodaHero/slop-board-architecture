@@ -30,6 +30,21 @@ function glides(t: Mocks) {
   const finger = fingerInGlide(glide);
   const touches = (ys: number[]) => ({ touches: ys.map((clientY) => ({ clientY })) });
   const left = { times: 0 };
+  const pulls = { times: 0 };
+  const row = new EventTarget();
+  const heard = { count: 0 };
+  const { addEventListener } = row;
+  row.addEventListener = (type, run, options) => {
+    heard.count += 1;
+    (options as { signal: AbortSignal }).signal.addEventListener('abort', () => void (heard.count -= 1));
+    addEventListener.call(row, type, run, options);
+  };
+  const send = (type: string, ...ys: number[]) => row.dispatchEvent(Object.assign(new Event(type), touches(ys)));
+  const moved = (...ys: number[]) => {
+    const was = pulls.times;
+    send('touchmove', ...ys);
+    return pulls.times > was;
+  };
   const frames = (...tops: number[]) => {
     for (const top of tops) {
       at.scrollTop = top;
@@ -39,7 +54,14 @@ function glides(t: Mocks) {
       run?.();
     }
   };
-  return { clock, stops, glide, at, left, frames, watched: () => next !== null, down: (...ys: number[]) => finger.down(touches(ys), el, () => void (left.times += 1)), moved: (...ys: number[]) => finger.moved(touches(ys), el) };
+  const down = (...ys: number[]) =>
+    finger.down(
+      { target: row, ...touches(ys) },
+      el,
+      () => void (left.times += 1),
+      () => void (pulls.times += 1)
+    );
+  return { clock, stops, glide, at, left, frames, watched: () => next !== null, listening: () => heard.count > 0, send, lift: finger.lift, down, moved };
 }
 
 const STANDS = Array.from({ length: 10 }, () => 700);
@@ -119,4 +141,42 @@ test('a pull, a new press or a chat that is gone ends the look at the glide', (t
   one.at.isConnected = false;
   one.frames(...STANDS);
   assert.equal(one.left.times, 0, 'gone');
+});
+
+test('a pull is heard on the row the finger landed on, also once that row has left the list', (t) => {
+  const { clock, stops, down, moved, listening } = glides(t);
+  clock.now += 60;
+  down(300);
+  assert.equal(listening(), true);
+  assert.equal(moved(340), true);
+  assert.deepEqual(stops, [{ top: 700, behavior: 'instant' }]);
+  assert.equal(listening(), false, 'a pull is told once');
+});
+
+test('nothing listens on the row after a lift, a cancelled touch, a chat that closes or outside a glide', (t) => {
+  const ends: Record<string, (chat: ReturnType<typeof glides>) => void> = {
+    'a lift': ({ send }) => void send('touchend'),
+    'a cancelled touch': ({ send }) => void send('touchcancel'),
+    'a chat that closes': ({ lift }) => lift()
+  };
+  for (const [name, end] of Object.entries(ends)) {
+    const chat = glides(t);
+    chat.down(300);
+    assert.equal(chat.listening(), true, name);
+    end(chat);
+    assert.equal(chat.listening(), false, name);
+    assert.equal(chat.moved(400), false, name);
+    assert.equal(chat.stops.length, 0, name);
+  }
+  const late = glides(t);
+  late.clock.now += GLIDE_MS + 1;
+  late.down(300);
+  assert.equal(late.listening(), false, 'the glide was over');
+});
+
+test('a lift leaves the look at the glide running', (t) => {
+  const { down, send, watched } = glides(t);
+  down(300);
+  send('touchend');
+  assert.equal(watched(), true);
 });

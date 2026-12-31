@@ -942,7 +942,7 @@ test('a hand that comes as a glide ends short keeps the chat', () => {
     wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: -1 })),
     'finger that pulls': () => {
       log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] }))
-      log().heard.touchmove!.forEach((run) => run({ target: row, touches: [{ clientY: 40 }] }))
+      row.heard.touchmove!.forEach((run) => run({ target: row, touches: [{ clientY: 40 }] }))
     },
     pointerdown: () => log().heard.pointerdown!.forEach((run) => run({ pointerType: 'mouse' })),
     keydown: () => {

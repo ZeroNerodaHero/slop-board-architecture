@@ -426,11 +426,11 @@ export function followsEnd(el: Element): boolean {
   return !!hand && hand.follows();
 }
 
-type Fingers = { touches: { length: number; [at: number]: { clientY: number } } };
+type Fingers = { target: EventTarget | null; touches: { length: number; [at: number]: { clientY: number } } };
 
 export function fingerInGlide(glide: { current: { at: number; to: number } }) {
-  let from: number | null = null;
   let frame = 0;
+  let touch: AbortController | null = null;
   const watch = (el: HTMLElement, letGo: () => void) => {
     const { at, to } = glide.current;
     let was = el.scrollTop;
@@ -445,25 +445,35 @@ export function fingerInGlide(glide: { current: { at: number; to: number } }) {
     };
     frame = requestAnimationFrame(look);
   };
-  return {
-    down: (e: Fingers, el: HTMLElement, letGo: () => void) => {
-      cancelAnimationFrame(frame);
-      const glides = performance.now() - glide.current.at <= GLIDE_MS;
-      from = glides && e.touches.length === 1 ? e.touches[0]!.clientY : null;
-      if (glides) watch(el, letGo);
-      return glides;
-    },
-    moved: (e: Fingers, el: HTMLElement) => {
-      if (from === null) return false;
-      const y = e.touches[0]!.clientY;
+  const lift = () => touch?.abort();
+  const follow = (e: Fingers, el: HTMLElement, pulled: () => void) => {
+    touch = new AbortController();
+    const listen = { passive: true, signal: touch.signal };
+    let from = e.touches[0]!.clientY;
+    const moved = (e: Event) => {
+      const y = (e as TouchEvent).touches[0]!.clientY;
       from = Math.min(from, y);
-      if (y - from <= TAP_SLOP) return false;
-      from = null;
+      if (y - from <= TAP_SLOP) return;
+      lift();
       cancelAnimationFrame(frame);
       glide.current.at = -GLIDE_MS;
       el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
-      return true;
-    }
+      pulled();
+    };
+    e.target?.addEventListener('touchmove', moved, listen);
+    e.target?.addEventListener('touchend', lift, listen);
+    e.target?.addEventListener('touchcancel', lift, listen);
+  };
+  return {
+    down: (e: Fingers, el: HTMLElement, letGo: () => void, pulled: () => void) => {
+      lift();
+      cancelAnimationFrame(frame);
+      const glides = performance.now() - glide.current.at <= GLIDE_MS;
+      if (glides && e.touches.length === 1) follow(e, el, pulled);
+      if (glides) watch(el, letGo);
+      return glides;
+    },
+    lift
   };
 }
 
