@@ -75,9 +75,11 @@ const QUOTE = { kind: 'quote', md: WORD, sub: WORD };
 const QUOTES = [...laid({ quote: QUOTE }, [1, 2, 3]), block('bare', { ...QUOTE, fill: 'none', w: 1, col: 9 })];
 const EDGE = 'WWWWMMMMmmmm';
 const TABLETS = [768, 800, 820, 834, 912, 1024, 1180, 1366];
+const LARGER = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '{xl|W} {2xl|il}', '{2xl|elm {xs|W} W}', '## W {2xl|W} il'].map((md, j) => block(`${font}lrg${j}`, { ...QUOTE, md, sub: 'elm', font, fill: ['card', 'accent', 'none', 'card'][i], accent: i === 1 ? '#ff8800' : '', w: 1, h: 14, col: 1 + i * 4 + j })));
 const BROAD = 'mmmmwwwwmmmmwwww';
 const BROAD_QUOTES = laid({ card: { ...QUOTE, md: BROAD, sub: BROAD }, painted: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'accent', accent: '#ff8800' }, bare: { ...QUOTE, md: BROAD, sub: BROAD, fill: 'none' } }, [1, 2]);
 const EDGED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}card`]: { ...QUOTE, md: EDGE, sub: EDGE, font }, [`${font}paint`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'accent', accent: '#ff8800' }, [`${font}bare`]: { ...QUOTE, md: EDGE, sub: EDGE, font, fill: 'none' } }, [1]).map((b, j) => ({ ...b, row: 1, col: 1 + i * 3 + j })));
+const EDGED_WIDE = EDGED.map((b, j) => ({ ...b, col: 1 + (j % 8), row: 1 + Math.floor(j / 8) * b.h }));
 const JOINT = 'otterpuffotterpuffotter';
 const LOOSE_JOINTS = 'an otter off the mossy cliff';
 const jointsOf = (md, more = {}) => laid({
@@ -416,11 +418,29 @@ const gapsIn = (page, where) =>
       return [...(gap < 7 && spare > 1 ? [`${gap.toFixed(1)} px in ${Math.round(box.width)} px`] : []), ...(bar.left < box.left - 0.5 ? [`bar over the border in ${Math.round(box.width)} px`] : [])];
     }), where);
 const edgesIn = (page, where) =>
-  page.evaluate((spots) =>
-    [...document.querySelectorAll(spots)].flatMap((cell) => {
+  page.evaluate((spots) => {
+    const inks = new Map();
+    const inkOf = (letter, css) => {
+      const font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const key = `${letter} ${font}`;
+      if (inks.has(key)) return inks.get(key);
+      const px = parseFloat(css.fontSize);
+      const [side, unit] = [300, 100];
+      const pen = Object.assign(document.createElement('canvas'), { width: side, height: 2 * unit }).getContext('2d', { willReadFrequently: true });
+      pen.font = font;
+      pen.scale(unit / px, unit / px);
+      pen.fillText(letter, px, 1.5 * px);
+      const { data } = pen.getImageData(0, 0, side, 2 * unit);
+      let right = 0;
+      for (let at = 3; at < data.length; at += 4) if (data[at] > 64) right = Math.max(right, (((at - 3) / 4) % side) + 1);
+      inks.set(key, ((right - unit) * px) / unit);
+      return inks.get(key);
+    };
+    return [...document.querySelectorAll(spots)].flatMap((cell) => {
       const quote = cell.querySelector('blockquote');
       const drawn = cell.querySelector('.p-3') ?? cell;
-      const scale = quote.getBoundingClientRect().width / quote.offsetWidth;
+      const drawnAs = quote.getBoundingClientRect().width / quote.offsetWidth;
+      const scale = Math.abs(drawnAs - 1) < 0.08 ? 1 : drawnAs;
       const edge = drawn === cell ? 0 : scale;
       const box = drawn.getBoundingClientRect();
       const [words, name] = [quote, cell.querySelector('figcaption')].map((el) => {
@@ -428,19 +448,21 @@ const edgesIn = (page, where) =>
         range.selectNodeContents(el);
         const rects = [...range.getClientRects()].filter((r) => r.width);
         const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        const pen = document.createElement('canvas').getContext('2d');
         const ink = [];
+        let [widest, most] = [0, 0];
         for (let text = node.nextNode(); text; text = node.nextNode()) {
           const css = getComputedStyle(text.parentElement);
-          pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
           [...text.data].forEach((letter, i) => {
+            if (!letter.trim()) return;
             range.setStart(text, i);
             range.setEnd(text, i + 1);
-            const drawn = pen.measureText(letter);
-            ink.push(range.getBoundingClientRect().right + (drawn.actualBoundingBoxRight - drawn.width) * scale);
+            const wide = inkOf(letter, css);
+            ink.push(range.getBoundingClientRect().left + wide * scale);
+            widest = Math.max(widest, wide / parseFloat(css.fontSize));
+            most = Math.max(most, parseFloat(css.fontSize));
           });
         }
-        return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), ink: Math.max(...ink) };
+        return { left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), ink: Math.max(...ink), widest, most };
       });
       const bar = quote.getBoundingClientRect().left;
       const css = getComputedStyle(quote);
@@ -449,15 +471,20 @@ const edgesIn = (page, where) =>
       const spare = (box.right - edge - words.left) / scale - counted;
       const gap = (((words.left - bar) / scale - 2) * 16) / rem;
       const at = `${css.fontFamily.slice(0, 12)} in ${(box.width / scale).toFixed(1)} px`;
-      return [{ spare, gap, at, over: Math.max(...[words, name].map((one) => (edge ? one.ink : one.right))) - box.right + edge, out: box.left + edge - bar }];
-    }), where);
+      const [pastWords, pastName] = [(edge ? words.ink : words.right) - box.right + edge, name.ink - box.right + edge];
+      const nameFits = Math.min((12 * rem) / 16, words.most, (box.right - edge - name.left) / scale / name.widest);
+      const nameWrong = name.most < nameFits - 0.15 || name.most > nameFits + 0.6 / name.widest || name.most > words.most + 0.05;
+      return [{ spare, gap, at, words: pastWords, name: pastName, over: Math.max(pastWords, pastName), nameSize: (name.most * 16) / rem, nameWrong: nameWrong && `${at}: the name is ${name.most.toFixed(1)} px, its room gives ${nameFits.toFixed(1)}, the words are ${words.most.toFixed(1)}`, out: box.left + edge - bar, size: (parseFloat(getComputedStyle(cell.querySelector('.about-md')).fontSize) * 16) / rem }];
+    });
+  }, where);
 const edgesFit = async (page, where, count, most) => {
   for (const width of TABLETS) {
     await page.setViewportSize({ width, height: 1000 });
     await wait(300);
     const found = await edgesIn(page, where);
     same(found.length, count, `${width}: quotes`);
-    same(found.filter(({ over, out }) => over > most || out > 0.5).map(({ at, over, out }) => `${at}: ${over.toFixed(1)} px over, bar ${out.toFixed(1)} px out`), [], `${width} wide`);
+    same(found.filter((one) => one.over > most || one.out > 0.5).map((one) => `${one.at}: words ${one.words.toFixed(1)} px over, name ${one.name.toFixed(1)}, bar ${one.out.toFixed(1)} px out`), [], `${width} wide`);
+    same(found.flatMap(({ nameWrong }) => nameWrong || []), [], `${width} wide: size of the name`);
     same(found.filter(({ gap, spare }) => gap < 7 && spare > 1).map(({ at, gap, spare }) => `${at}: gap ${gap.toFixed(1)} px with ${spare.toFixed(1)} px beside the letter`), [], `${width} wide`);
   }
 };
@@ -488,6 +515,20 @@ const jointsFit = async (page, where, blocks, most) => {
   const found = await jointsIn(page, where);
   same(found.length, blocks.length + blocks.filter((b) => b.kind === 'quote').length, 'texts');
   same(found.filter(({ over, wrong }) => over > most || wrong.length).map(({ at, over, wrong }) => `${at}: ${over.toFixed(1)} px over, ${wrong.join(', ')}`), [], 'joined letters');
+};
+const quoteSizesOf = (page, where) =>
+  page.evaluate((spots) => {
+    const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    const px = (el) => Math.round((parseFloat(getComputedStyle(el).fontSize) / root) * 10) / 10;
+    return [...document.querySelectorAll(spots)].map((cell) => [px(cell.querySelector('.about-md')), ...[...cell.querySelectorAll('.about-md :is([data-size], h2)')].map(px)]);
+  }, where);
+const LARGER_SIZES = [[16, 32], [16, 24, 32], [16, 32, 24], [16, 16, 32]];
+const largerFit = async (page, where) => {
+  const found = await edgesIn(page, where);
+  const most = await rounding(page);
+  same(found.length, LARGER.length, 'quotes');
+  same(found.flatMap(({ at, over }, i) => (over > most ? [`${LARGER[i].id}: ${at}, ${over.toFixed(1)} px over`] : [])).slice(0, 6), [], 'larger letters over the border');
+  same(found.flatMap(({ nameWrong }) => nameWrong || []), [], 'size of the name');
 };
 const facesOf = (page, where) =>
   page.evaluate((spots) =>
@@ -1239,6 +1280,57 @@ const CASES = {
     how: { blocks: QUOTES, edit: true },
     async run({ page }) {
       inside(await linesOf(page, GRID, [WORD]), QUOTES.length * 2, 'grid', await rounding(page));
+    }
+  },
+  'page: the words and the name of a quote stay inside on a page of 32 columns, smaller where a letter has no room': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: EDGED, cols: 32 },
+    async run({ page }) {
+      await edgesFit(page, PAGE, EDGED.length, await rounding(page));
+    }
+  },
+  'grid: the words and the name of a quote stay inside on a page of 32 columns, smaller where a letter has no room': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: EDGED, cols: 32, edit: true },
+    async run({ page }) {
+      await edgesFit(page, GRID, EDGED.length, await rounding(page));
+    }
+  },
+  'page: the words and the name of a quote stay inside on a page of 8 columns, smaller where a letter has no room': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: EDGED_WIDE, cols: 8 },
+    async run({ page }) {
+      await edgesFit(page, PAGE, EDGED_WIDE.length, await rounding(page));
+    }
+  },
+  'grid: the words and the name of a quote stay inside on a page of 8 columns, smaller where a letter has no room': {
+    views: ['narrow tablet at 80', 'small tablet', 'small tablet at 125'],
+    how: { blocks: EDGED_WIDE, cols: 8, edit: true },
+    async run({ page }) {
+      await edgesFit(page, GRID, EDGED_WIDE.length, await rounding(page));
+    }
+  },
+  'page: a larger letter in a narrow quote is drawn no larger than the room': {
+    views: ['small tablet', 'tablet', 'tablet at 125'],
+    how: { blocks: LARGER },
+    async run({ page, view }) {
+      await largerFit(page, PAGE);
+      const narrow = await quoteSizesOf(page, PAGE);
+      same(narrow.map(([words]) => words), LARGER.map(() => 16), 'size of the words');
+      if (view.size > 100) return;
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      same(await quoteSizesOf(page, PAGE), LARGER.map((_, i) => LARGER_SIZES[i % 4]), 'sizes in a wide window');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      same(await quoteSizesOf(page, PAGE), narrow, 'sizes, narrow again');
+    }
+  },
+  'grid: a larger letter in a narrow quote is drawn no larger than the room': {
+    views: ['small tablet at 125', 'tablet'],
+    how: { blocks: LARGER, edit: true },
+    async run({ page }) {
+      await largerFit(page, GRID);
     }
   },
   'page: the widest letters of a quote stay inside': {
