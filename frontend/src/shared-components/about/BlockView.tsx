@@ -830,7 +830,7 @@ function DayText({ text }: { text: string }) {
 const FLUSH_LISTS =
   '[&_:is(ul,ol):is([data-flush],[data-flush]_*)]:list-inside [&_:is(ul,ol):is([data-flush],[data-flush]_*)]:pl-0 [&_[data-flush]_li::marker]:whitespace-nowrap';
 
-const FLUSH_WORDS = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-2');
+const FLUSH_WORDS = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-[var(--gap,0.5rem)]');
 
 const FLUSH_IN_QUOTE = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-[clamp(0px,calc(100%+var(--spill,0px)-2px-var(--widest)),0.5rem)]');
 
@@ -993,10 +993,47 @@ const INSET = ':scope > :is(ul, ol, blockquote)';
 const MARKED = `ul,ol,blockquote,${LARGE}`;
 const COPY = 'position:absolute;inset-inline:0;padding-inline:inherit;display:flex;flex-direction:column;height:0;overflow:hidden;visibility:hidden;overflow-anchor:none';
 
+function fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number, letters: Map<HTMLElement, string>) {
+  const rem = sizeOf(document.documentElement);
+  if (room <= 0 || room > ROOMY * rem) return;
+  const words = sizeOf(view);
+  const ownOf = (one: HTMLElement) => own.get(one) ?? words;
+  const lackOf = ({ line, ink }: Part, size: number) => {
+    const has = roomOf(line);
+    return ink(Math.max(1, has) / size) * size - has;
+  };
+  const tight = [...view.querySelectorAll<HTMLElement>('blockquote')]
+    .map((quote) => ({ quote, parts: partsOf(quote) }))
+    .filter(({ parts }) => {
+      const drawn = parts.map((part) => ({ part, size: sizeOf(part.one), full: ownOf(part.one) }));
+      return drawn.some(({ part, size, full }) => lackOf(part, size) > SLIVER || drawn.some((other) => other.full < full && other.size > size + EXACT));
+    });
+  for (const { quote, parts } of tight) {
+    quote.toggleAttribute('data-flush', true);
+    quote.style.minWidth = `${room}px`;
+    for (const { one } of parts) if (letters.delete(one)) one.style.fontSize = '';
+  }
+  const gaps = tight.map(({ parts }) => rem / 2 - Math.max(0, ...parts.map((part) => lackOf(part, Math.min(words, ownOf(part.one))))));
+  tight.forEach(({ quote }, i) => quote.style.setProperty('--gap', `${Math.max(rem / 4, gaps[i]!)}px`));
+  const fitted = tight.map(({ quote, parts }) => ({ parts, sizes: sizesThatFit(quote, parts, 0, EXACT) }));
+  const shrunk = fitted.filter(({ parts, sizes }) => parts.some(({ one }) => sizes.get(one)! < ownOf(one) - 0.01));
+  for (const { sizes } of shrunk) {
+    for (const [one, px] of sizes) {
+      one.style.fontSize = `${px}px`;
+      letters.set(one, one.style.fontSize);
+    }
+  }
+}
+
 function markDay(el: HTMLElement, view: HTMLElement): Map<HTMLElement, string> {
   const inset = [...view.querySelectorAll<HTMLElement>(INSET)];
   const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
   for (const one of large) one.style.fontSize = '';
+  for (const one of view.querySelectorAll<HTMLElement>('blockquote')) {
+    one.style.fontSize = one.style.minWidth = '';
+    one.style.removeProperty('--gap');
+  }
+  const own = new Map(large.map((one) => [one, sizeOf(one)]));
   const room = widthAs(el, '100vw');
   for (const one of view.querySelectorAll('[data-flush]')) one.removeAttribute('data-flush');
   const each = Math.ceil(inset.length / MOST_GROUPS);
@@ -1010,6 +1047,7 @@ function markDay(el: HTMLElement, view: HTMLElement): Map<HTMLElement, string> {
     });
   }
   const letters = large.length > 0 && widthAs(view, 'min-content') > room + 0.05 ? shrinkLetters(view, large, room) : new Map<HTMLElement, string>();
+  fitCited(view, own, room, letters);
   shrinkMarks(el);
   return letters;
 }
@@ -1020,6 +1058,9 @@ function takeMarks(from: HTMLElement, to: HTMLElement, letters: Map<HTMLElement,
     const { style, dataset } = marked[i]!;
     for (const mark of ['data-flush', 'data-mark']) if (one.hasAttribute(mark) !== marked[i]!.hasAttribute(mark)) one.toggleAttribute(mark);
     one.style.fontSize = letters.get(marked[i]!) ?? '';
+    one.style.minWidth = style.minWidth;
+    const gap = style.getPropertyValue('--gap');
+    if (one.style.getPropertyValue('--gap') !== gap) one.style.setProperty('--gap', gap);
     const size = dataset.mark === undefined ? '' : style.getPropertyValue('--mark');
     if (one.style.getPropertyValue('--mark') !== size) one.style.setProperty('--mark', size);
   });
@@ -1046,7 +1087,15 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
     fit();
     const sized = new ResizeObserver(fit);
     for (const one of [block, view, ...inset]) sized.observe(one);
-    return () => sized.disconnect();
+    const stop = onFontArrives(() => {
+      if (!view.querySelector('blockquote') || view.clientWidth > ROOMY * sizeOf(document.documentElement)) return;
+      scanned.clear();
+      fit();
+    });
+    return () => {
+      sized.disconnect();
+      stop();
+    };
   }, [panel, html]);
 }
 
@@ -1291,6 +1340,8 @@ function QuoteName({ text, className }: { text: string; className: string }) {
 }
 
 const NEAR = 0.5;
+const EXACT = 0.05;
+const SLIVER = 0.45;
 const ROOMY = 10;
 const ROOMY_INSET = 40;
 
@@ -1338,16 +1389,16 @@ function partsOf(view: HTMLElement): Part[] {
   return [...lines].flatMap(([line, inLine]) => [...inLine].map(([one, texts]) => ({ one, line, ink: inkOf(texts, sizeOf(one)) })));
 }
 
-function mostOf({ one, line, ink }: Part, view: HTMLElement, spare: number): number {
+function mostOf({ one, line, ink }: Part, view: HTMLElement, spare: number, near = NEAR): number {
   const size = sizeOf(one);
   const room = Math.max(1, roomOf(line) + spare);
   const wide = ink(room / size);
-  return wide * size > room + (one === view ? NEAR : 0.05) ? room / wide : size;
+  return wide * size > room + (one === view ? near : EXACT) ? room / wide : size;
 }
 
-function sizesThatFit(view: HTMLElement, parts: Part[], spare: number): Map<HTMLElement, number> {
+function sizesThatFit(view: HTMLElement, parts: Part[], spare: number, near = NEAR): Map<HTMLElement, number> {
   const fitting = new Map<HTMLElement, number>();
-  for (const part of parts) fitting.set(part.one, Math.min(fitting.get(part.one) ?? Infinity, mostOf(part, view, spare)));
+  for (const part of parts) fitting.set(part.one, Math.min(fitting.get(part.one) ?? Infinity, mostOf(part, view, spare, near)));
   const shrinks = (fitting.get(view) ?? sizeOf(view)) / sizeOf(view);
   const steps = new Map<number, HTMLElement[]>();
   for (const one of fitting.keys()) {
