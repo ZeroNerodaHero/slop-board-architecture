@@ -3706,6 +3706,40 @@ for (const [how, acts, left] of [REPLACED[0], REPLACED[1], REPLACED[4], REPLACED
       }))
   ]);
 
+const ENDS_IN_BREAK = [
+  ['bold words into plain ones', '**two cat**', 'three dog', ['**NEW**', 'NEX', 'q dog'], ['<strong>NEW</strong>', 'NEX', 'q dog']],
+  ['plain words into bold ones', 'two cat', '**three dog**', ['NEW', '**NEX**', '**q dog**'], ['NEW', '<strong>NEX</strong>', '<strong>q dog</strong>']],
+  ['plain words into large ones', 'two cat', '{lg|three dog}', ['NEW', '{lg|NEX}', '{lg|q dog}'], ['NEW', '<span data-size="lg">NEX</span>', '<span data-size="lg">q dog</span>']],
+  ['bold words up to a link', '**two cat**', 'three [dog](https://x.example/a)', ['**NEW**', 'NEX', 'q [dog](https://x.example/a)'], ['<strong>NEW</strong>', 'NEX', 'q <a href="https://x.example/a">dog</a>']]
+];
+for (const phone of [false, true])
+  for (const [what, first, last, mds, htmls] of phone ? ENDS_IN_BREAK.slice(0, 1) : ENDS_IN_BREAK)
+    for (const lines of [1, 2])
+      CASES.push([
+        `${phone ? 'phone' : 'desktop'}: ${lines === 1 ? 'a line' : 'two lines'} and a line break pasted over ${what} from behind a line break keep the space for the next letter`,
+        async (browser, user) => {
+          const only = (rows) => rows.filter((_, i) => i !== 1 || lines === 2);
+          const page = await edit(browser, user, phone, `one\n${first}\n\n${last}`, async (box) => {
+            await pickBelow(box, 'two');
+            const [was, picked] = [await wordsIn(box.page), await selected(box.page)];
+            expect(picked === 'two cat three', `picked ${picked}`);
+            await pasteWords(box.page, lines === 1 ? 'NEW\n' : 'NEW\nNEX\n');
+            const [now, rows] = [await wordsIn(box.page), await rowsShown(box.page)];
+            await pressUntil(box.page, UNDO, was);
+            expect((await wordsIn(box.page)) === was, `undo leaves ${await wordsIn(box.page)}`);
+            expect((await selected(box.page)) === picked, `undo picks ${await selected(box.page)}`);
+            await pressUntil(box.page, REDO, now);
+            expect((await rowsShown(box.page)) === rows, `redo leaves ${await wordsIn(box.page)}`);
+            await box.page.keyboard.type('q');
+            const typed = await rowsShown(box.page);
+            expect(typed === `one/${only(['NEW', 'NEX', 'q dog']).join('|')}`, `a letter typed then: ${typed}`);
+            return `one\n${only(mds).join('\n\n')}`;
+          });
+          const want = `<p>one<br>${only(htmls).join('</p><p>')}</p>`;
+          expect(page.replace(/\n/g, '') === want, `the page has ${page}, not ${want}`);
+        }
+      ]);
+
 const LINKED = '[fig](https://x.example/a)';
 const ALL_WAYS = ['a word typed', 'backspace', 'delete', 'a line pasted', 'two lines pasted'];
 const LINK_ENDS = [

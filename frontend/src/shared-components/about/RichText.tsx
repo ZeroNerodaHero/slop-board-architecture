@@ -29,6 +29,7 @@ import {
   dropsLink,
   enterAtLink,
   firmSpace,
+  firmStart,
   followLines,
   followSpace,
   freeSpace,
@@ -62,6 +63,7 @@ import {
   type Picked,
   pickOver,
   placeCaret,
+  plainRows,
   refindSpaces,
   roomIn,
   spaceBack,
@@ -474,11 +476,12 @@ const headOf = ({ before, below }: Picked, text: string) => (below && !text ? `$
 
 const liftsLine = ({ first, last, before }: Omit<Picked, 'after' | 'soft' | 'spaced' | 'below' | 'rest'>) => !wordsOf(before) && last.matches(KINDS) && !first.matches(KINDS);
 
-function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], lost: Lost, spot: Over, text: string, pasted = false): boolean {
+function joinPicked(root: HTMLElement, splits: readonly Split[], picks: Pick[], lost: Lost, spot: Over, text: string, pasted = false, ended = false): boolean {
   const picked = pickOver(root, spot, lost, pasted);
   const at = spotIn(root);
   if (!picked || !at) return false;
   const { first, last, spaced, below } = picked;
+  if (ended && /^ +[^ \n]/.test(plainRows(picked.after))) firmStart(picked.after);
   const sides = [headOf(picked, text), picked.after.innerHTML, text] as const;
   const html = spaced || below ? composedLine(...sides) : pickedLine(...sides, picked.soft);
   if (html === null || liftsLine(picked)) return false;
@@ -853,7 +856,7 @@ export function RichText({
     }
     const noted = picks.current.length;
     const [head = ''] = words.split('\n');
-    if (picked?.below && head && whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, head, true))) {
+    if (picked?.below && head && whole(() => joinPicked(el, splits.current, picks.current, lost.current, spot, head, true, words.endsWith('\n')))) {
       const at = apart ? spotIn(el) : null;
       if (!at) return [words, true];
       const [more, fits] = putPaste(el, at, pasted.slice(head.length), max, tries);

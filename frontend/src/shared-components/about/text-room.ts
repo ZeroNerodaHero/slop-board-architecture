@@ -368,7 +368,7 @@ function rowsOf(part: HTMLElement, sign = '\n'): string {
   return part.textContent ?? '';
 }
 
-function firmStart(part: HTMLElement): HTMLElement {
+export function firmStart(part: HTMLElement): HTMLElement {
   const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const text = walk.currentNode as Text;
