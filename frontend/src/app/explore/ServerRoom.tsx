@@ -54,6 +54,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { asksWithBans, openTab } from '@/app/explore/group-privacy';
 import { PinSheet, PinSheetButton } from '@/app/explore/PinSheet';
+import { turnKey } from '@/app/explore/useKeptField';
 import { VoicePanel } from '@/app/explore/VoicePanel';
 import { useVoiceView, VoiceRoom } from '@/app/explore/VoiceRoom';
 import {
@@ -101,7 +102,7 @@ import {
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
-import { type ChannelRename, channelAfter } from '@/infra/room-changes';
+import { type ChannelRename, channelAfter, seenOf } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
 import { PHONE_SHELL, useIsMobile } from '@/infra/mobile';
@@ -135,6 +136,7 @@ import {
   withUnsaved
 } from '@/infra/refusal-told';
 import { namesOf, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inTurn } from '@/infra/in-turn';
 import { Overtaken, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -1489,17 +1491,32 @@ function ChannelDialog({
     }
     setSending(true);
     setStatus('');
-    try {
-      await presses.editChannel(server, { uid: editing.uid, name: own?.name ?? base.name }, base, { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) });
-      setBase({ name: clean, about: about.trim() });
-      setSending(false);
-      return true;
-    } catch (err) {
-      if (here.current) setStatus(messageOf(err));
-      else if (!(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
-      setSending(false);
-      return false;
-    }
+    const now = { uid: editing.uid, name: own?.name ?? base.name };
+    const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
+    const same = sameAccount();
+    const end = { saved: false, errors: [] as unknown[] };
+    await inTurn(
+      turnKey(server, `channel window ${crypto.randomUUID()}`),
+      async (_, turn) => {
+        if (!same()) return;
+        turn.leaving?.cut();
+        try {
+          await presses.editChannel(server, now, base, edit, turn);
+          end.saved = true;
+        } catch (err) {
+          if (!turn.cut.aborted) end.errors.push(err);
+        }
+      },
+      true,
+      { seen: () => seenOf(own, 'name') }
+    );
+    if (end.saved) setBase({ name: clean, about: about.trim() });
+    else
+      for (const err of end.errors)
+        if (here.current) setStatus(messageOf(err));
+        else if (!(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
+    setSending(false);
+    return end.saved;
   }
 
   async function submit(e: FormEvent) {

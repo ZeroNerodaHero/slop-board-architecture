@@ -157,6 +157,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 const seers: string[][] = []
 const puts: string[] = []
+const wholePuts: { body: Record<string, unknown>; keepalive?: boolean }[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
 let slow: RegExp | null = null
@@ -184,6 +185,7 @@ const bare = (sent: unknown) => {
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
+  if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) wholePuts.push({ body: JSON.parse(String(init.body)), keepalive: init.keepalive })
   if (slow?.test(ask))
     await new Promise<void>((next, stop) => {
       waits.push({ ask, go: next })
@@ -284,6 +286,7 @@ beforeEach(() => {
   said.length = 0
   seers.length = 0
   puts.length = 0
+  wholePuts.length = 0
   fieldSaves.length = 0
   roleSaves.length = 0
   parts.length = 0
@@ -2791,6 +2794,138 @@ for (const [what, open, id, path, stored, [, two]] of PRESSED) {
     assert.deepEqual(stored(), [two])
   })
 }
+
+const nameLate = async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  slow = /^PUT /
+  await submit('channel-edit-name')
+}
+const windowSent = () => wholePuts.splice(0).map(({ body: { turn, ...body }, keepalive }) => ({ ...body, n: (turn as { n: number }).n, keepalive }))
+
+for (const [what, late, edit] of [
+  ['about', editLate, { about: 'words' }],
+  ['name', nameLate, { name: 'news' }]
+] as const) {
+  for (const closes of [false, true])
+    test(`channel window, ${what}: the only press is sent once more when the page goes away before its answer${closes ? ', the window closed' : ''}`, async () => {
+      await late()
+      const [first] = windowSent()
+      type('channel-edit-about', 'later')
+      if (closes) await shutOne(SHUT.edit)
+      await pageEnds()
+      assert.deepEqual(windowSent(), [{ ...edit, uid: 'one', n: first!.n, keepalive: true }])
+      assert.deepEqual([broken.at(-1), stage.shown], ['PUT /api/groups/slop/channels/one', []])
+      await pageEnds()
+      assert.deepEqual([windowSent(), stage.shown], [[], []])
+    })
+
+  test(`channel window, ${what}: nothing is sent when the page goes away after the answer`, async () => {
+    await late()
+    await land()
+    windowSent()
+    await pageEnds()
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], false, []])
+  })
+
+  test(`channel window, ${what}: broken off once it is sent once more at once, stored, and nothing is told`, async () => {
+    await late()
+    lost = [PUT_ONE, () => {
+      lost = null
+      throw new TypeError('Load failed')
+    }]
+    await land()
+    assert.deepEqual([windowSent().map(({ n: _n, ...one }) => one), has(SHUT.edit), stage.shown], [[{ ...edit, uid: 'one', keepalive: undefined }, { ...edit, uid: 'one', keepalive: true }], false, []])
+    await pageEnds()
+    assert.deepEqual(windowSent(), [])
+  })
+
+  test(`channel window, ${what}: broken off twice it is told once, the letters stay, and it is not sent as the page goes`, async () => {
+    await late()
+    lost = [PUT_ONE, () => { throw new TypeError('Load failed') }]
+    await land()
+    lost = null
+    assert.deepEqual([windowSent().length, has(SHUT.edit), stage.shown, propsAt(`channel-edit-${what}`).value], [2, true, ['channel-edit-status: could not reach the server'], Object.values(edit)[0]])
+    await pageEnds()
+    assert.deepEqual(windowSent(), [])
+  })
+
+  test(`channel window, ${what}: what one account pressed is not sent as the next one when the page goes away`, async () => {
+    await late()
+    windowSent()
+    const stopped = broken.length
+    store.set(auth.meAtom, 'eve')
+    await pageEnds()
+    assert.deepEqual([windowSent(), broken.length], [[], stopped])
+    store.set(auth.meAtom, 'ann')
+  })
+}
+
+test('channel window: opened twice, both presses are sent once more in their order when the page goes away', async () => {
+  await editLate()
+  await shutOne(SHUT.edit)
+  await press('channel-edit-one')
+  type('channel-edit-about', 'newer')
+  await submit('channel-edit-about')
+  windowSent()
+  await pageEnds()
+  const sent = windowSent()
+  assert.deepEqual(sent.map(({ n: _n, ...one }) => one), ['words', 'newer'].map((about) => ({ about, uid: 'one', keepalive: true })))
+  assert.equal(sent[0]!.n < sent[1]!.n, true)
+})
+
+const pressAgain = async (field: string, words: string) => {
+  await shutOne(SHUT.edit)
+  await press('channel-edit-one')
+  type(`channel-edit-${field}`, words)
+  await submit(`channel-edit-${field}`)
+}
+const breaksFirst = async (times: number) => {
+  const [first, ...others] = waits.splice(0)
+  slow = null
+  waits = others
+  lost = [PUT_ONE, () => {
+    if ((times -= 1) <= 0) lost = null
+    throw new TypeError('Load failed')
+  }]
+  first!.go()
+  await pass(500)
+}
+const restLands = async () => {
+  waits.splice(0).forEach((one) => one.go())
+  await pass(500)
+}
+
+test('channel window: the same words saved again from a window opened again are told as stored when the first request broke off', async () => {
+  await editLate()
+  await pressAgain('about', 'words')
+  await breaksFirst(1)
+  await restLands()
+  assert.deepEqual([windowSent().length, has(SHUT.edit), stage.shown], [3, false, []])
+})
+
+test('channel window: an older press that breaks off twice is not told while a newer one of the window is stored', async () => {
+  await editLate()
+  await pressAgain('about', 'newer')
+  await breaksFirst(2)
+  await restLands()
+  assert.deepEqual([windowSent().length, has(SHUT.edit), stage.shown], [3, false, []])
+})
+
+test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  const [older, newer] = waits.splice(0)
+  slow = null
+  newer!.go()
+  await pass(500)
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  older!.go()
+  await pass(500)
+  lost = null
+  assert.deepEqual([windowSent().length, has(SHUT.edit), stage.shown], [2, false, []])
+})
 
 for (const [what, words] of [['the next one', 'news'], ['the old name', 'one']] as const)
   test(`channel: ${what} is sent by uid at once when the browser broke off a rename that was stored`, async () => {
