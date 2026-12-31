@@ -99,6 +99,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
       if (at.loses) return new Promise(() => undefined);
       return at.mine || path.endsWith('leave') ? [200, { joined: true }] : [202, { pending: true }];
     }
+    if (method !== 'GET' && /\/(mute|favorite)$/.test(path)) return new Promise(() => undefined);
     if (path === '/api/groups/garden') {
       at.reads += 1;
       if (at.readsFail) return [500, { error: 'server trouble' }];
@@ -292,6 +293,42 @@ CASES.push(['a leave on the page of the group, left and opened again, no answer 
   await it.told('leave group no answer', 12000);
   same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
 }]);
+
+const NOTICE = '#group-action-error';
+const HEARD = async (it) => [await it.tells(), await it.page.locator(`${NOTICE}-icon svg`).count(), await it.page.evaluate((id) => ['labelledby', 'describedby'].map((by) => document.getElementById(document.querySelector(id).getAttribute(`aria-${by}`))?.innerText.trim()).join(' / '), NOTICE)];
+const mixedEnds = async (it, phone, also) => {
+  await leavesPage(it, phone);
+  await it.goes('/news');
+  await it.page.locator('#group-room').waitFor({ state: 'detached' });
+  await it.goes('/groups/garden');
+  await it.page.locator('#group-room').waitFor();
+  await wait(1500);
+  if (phone) await it.press('#group-drawer-open');
+  await it.page.locator('#channel-mute-general').hover();
+  await it.press('#channel-mute-general');
+  if (also) await it.press('#group-favorite');
+};
+const FOLLOWS = [
+  ['on the page of the group', '', ['leave group', 'not muted'], ''],
+  ['on another page', '/news', ['garden · leave', 'garden · #general not muted'], ''],
+  ['three of them', '', ['leave group', 'not muted and not favorited'], 'star']
+];
+for (const [where, to, [first, second], also] of FOLLOWS)
+  CASES.push([`a leave nobody can know the end of and a press that was not done, ${where}: two notices, one after the other`, { path: '/groups/garden' }, { mine: true, waits: 7000 }, async (it, phone) => {
+    await mixedEnds(it, phone, also);
+    if (to) await it.goes(to);
+    it.at.readsFail = true;
+    await it.told(`${first} no answer`, 12000);
+    it.at.readsFail = false;
+    await wait(also ? 4500 : 3500);
+    same([await HEARD(it), await it.notices()], [[`${first} no answer`, 1, `${first} / no answer`], 1], 'the first notice, its mark, its name and how many');
+    await it.press(`${NOTICE}-ok`);
+    await it.told(`${second} no answer`);
+    same([await HEARD(it), await it.notices()], [[`${second} no answer`, 1, `${second} / no answer`], 1], 'the second notice, its mark, its name and how many');
+    await closesIt(it);
+    await wait(500);
+    same([await it.tells(), it.at.asked], ['', ['garden/leave']], 'what is told at the end and what was sent');
+  }]);
 
 const run = async () => {
   const playwright = require('./browser');

@@ -116,10 +116,10 @@ import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
+  endingOf,
   errorText,
   frontAtom,
   groupPageUp,
-  isPress,
   lineInSight,
   nameGroup,
   noticeClosed,
@@ -1272,7 +1272,7 @@ export function ServerPage({ server }: { server: string }) {
         />
       )}
       <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
-      {refusal && <RefusalNotice key={`${isPress(refusal)}`} refusal={refusal} />}
+      {refusal && <RefusalNotice key={endingOf(refusal)} refusal={refusal} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
       {adding && (
