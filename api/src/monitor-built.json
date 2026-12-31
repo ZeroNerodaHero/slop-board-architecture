@@ -2875,7 +2875,7 @@
       "how": [
         "Up to 50 emotes, 512 kb each, png, jpeg, gif or webp.",
         "They are made 256 by 256, and gifs keep moving. A small tile shows the picture alone, with a margin that shrinks with the tile, and its name stands in the window it opens.",
-        "A name is 2 to 32 letters, numbers or _. On a phone or a touch tablet, the reason a change failed stands under the plus, or under the grid when the plus is in the last row, for a failed upload after three seconds. A long one is shown whole, on more lines. If the plus is out of view when a rename or delete fails, a notice says why.",
+        "A name is 2 to 32 letters, numbers or _. On a phone or a touch tablet, the reason a change failed stands under the plus, or under the grid when the plus is in the last row, for a failed upload after three seconds. A long one is shown whole, on more lines. If the plus is out of view when a rename or delete fails, a notice names the emote and says why.",
         "If an upload gets no answer it says so, and you can pick the picture again. If a change fails after you closed the window, the group's page says so."
       ],
       "also": [

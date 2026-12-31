@@ -16,10 +16,12 @@ const NONE = { appearance: false, roles: false, channels: false, kick: false, ba
 const ALL = Object.fromEntries(Object.keys(NONE).map((key) => [key, true]));
 const LONG = 'a_very_long_channel_name_of_32ab';
 const WIDE = 'mmmmwwwwmmmmwwww';
+const LONGEST = 'wm'.repeat(16);
+const SMILE = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><circle cx="64" cy="64" r="60" fill="#f2cc60"/></svg>';
 const GAINS_BAN = 'somebody gives the open role the ban power';
 const HELPER = { ...NONE, channels: true, roles: true, emotes: true };
 
-function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [], shut = [] } = {}) {
+function site({ owner = false, full = false, locked = false, maker = false, emotes = 2, home = 'general', long = [], shut = [], longest = false } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const text = (name, uid, home = false) => ({ name, uid, home, can_delete: !home, can_edit: !home || !maker, about: '', cooldown: 0, hidden: false });
   const voice = (name, uid) => ({ ...text(name, uid), kind: 'voice', user_limit: 0 });
@@ -36,15 +38,15 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
     '/api/groups/garden': room,
     '/api/groups/garden/messages': { [home]: [] },
     '/api/groups/garden/join-requests': [],
-    '/api/groups/garden/emotes': { emotes: Array.from({ length: emotes }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `wave_${i}`, by: 'ann' })), max: 50, manage: true },
+    '/api/groups/garden/emotes': { emotes: Array.from({ length: emotes }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: i || !longest ? `wave_${i}` : LONGEST, by: 'ann' })), max: 50, manage: true },
     '/api/notifications': { settings: {}, items: [] },
     '/api/following': [],
     '/api/dms': []
   };
-  return { answers, sent: [], trouble: 'server trouble', held: null };
+  return { answers, sent: [], trouble: 'server trouble', status: 500, silent: null, held: null, drawn: longest };
 }
 
-async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, old = false, ...room }) {
+async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, old = false, gives = 0, ...room }) {
   const at = site(room);
   const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch, deviceScaleFactor: touch ? 2 : 1, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((size) => {
@@ -52,6 +54,11 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     delete window.RTCPeerConnection;
     localStorage.setItem('settings.textSize', String(size));
   }, text);
+  if (gives)
+    await context.addInitScript((ms) => {
+      const limit = AbortSignal.timeout.bind(AbortSignal);
+      AbortSignal.timeout = (asked) => limit(asked === 20000 || asked === 10000 ? ms : asked);
+    }, gives);
   if (old) await context.addInitScript({ path: join(__dirname, 'browser/old-safari.js') });
   const sockets = new Set();
   await context.routeWebSocket(/.*/, (socket) => {
@@ -69,7 +76,9 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     const { pathname } = new URL(route.request().url());
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
     if (method !== 'GET' && at.held) await at.held;
-    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [500, { error: at.trouble }] : [200, {}];
+    if (at.silent?.(method, pathname)) return;
+    if (at.drawn && pathname.startsWith('/api/emotes/0')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: SMILE });
+    const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [at.status, { error: at.trouble }] : [200, {}];
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -519,7 +528,7 @@ const paneApart = (places) => {
   });
   return [rest, tall];
 };
-const stands = async (it, label, reason, longer = 0) => {
+const stands = async (it, label, reason) => {
   const seen = () => it.page.locator(label).evaluateAll((all) => all.filter((one) => one.checkVisibility()).map((one) => one.innerText));
   await it.until(seen, [reason], 'the words, without a touch');
   same(await it.whole(label), true, 'the words are whole');
@@ -533,13 +542,12 @@ const stands = async (it, label, reason, longer = 0) => {
     return all.every(Boolean);
   });
   same(onTop, true, 'nothing is drawn over the words');
-  if (longer) await it.page.locator('[role=tabpanel]').evaluate((one, by) => one.scrollBy(0, -by), longer);
   const [before, tall] = paneApart(await it.places());
   const style = await it.page.addStyleTag({ content: `:has(> ${label}) { display: none !important; }` });
   same(await seen(), [], 'the words are taken out');
   const [now, tallNow] = paneApart(await it.places());
   same(now === before, true, 'everything stands where it stands without the words');
-  same(tall - tallNow, longer, 'how much longer the page is with the words');
+  same(tall - tallNow, 0, 'how much longer the page is with the words');
   await style.evaluate((one) => one.remove());
 };
 const hidden = async (it, label) => same(await it.page.locator(label).evaluateAll((all) => all.filter((one) => one.checkVisibility()).length), 0, 'labels on a computer');
@@ -682,14 +690,14 @@ const answersLate = async (it, words, meanwhile = () => it.page.locator(PLUS).sc
   await meanwhile();
   answer();
 };
-const LONGER = 7;
+const TABLET_LARGE = ['a touch tablet, text 125', { ...TOUCHED[4][1], text: 125 }];
 for (const [where, emotes] of Object.entries(PLACED)) {
-  for (const [size, how] of [...TOUCHED, LOW])
+  for (const [size, how] of [...TOUCHED, ...(emotes >= 45 ? [TABLET_LARGE] : []), LOW])
     add(`an emote that failed, the plus ${where}: ${size}, the words stand while the mark is there`, { ...how, emotes }, async (it) => {
       await answersLate(it, 'server trouble');
       await it.page.locator('#emote-add').scrollIntoViewIfNeeded();
       await showsLine(it);
-      await stands(it, '#emote-add-why', 'server trouble', size === 'a touch tablet' && emotes >= 45 ? LONGER : 0);
+      await stands(it, '#emote-add-why', 'server trouble');
       same(await clearOfEmotes(it), true, 'the words lie over no emote and not over the plus');
       const [ink, plain] = await it.page.evaluate(() => ['emote-add-why', 'group-manage-title'].map((id) => getComputedStyle(document.getElementById(id)).color));
       same(ink, plain, 'the colour of the words');
@@ -728,7 +736,7 @@ add('an emote that failed: a phone, a change that works takes the words away', {
 });
 const LOW_SMALL = ['a low window, 320 wide, text 125', { width: 320, height: 420, text: 125 }];
 const SMALL = TOUCHED[3];
-const LONGEST_NAME = `rename emote ${'wm'.repeat(16)}: no answer`;
+const LONGEST_NAME = `rename emote ${LONGEST}: no answer`;
 const WRAPS_AT = [['in the last column', 4, TOUCHED.slice(0, 4)], ['in the first column', 5, TOUCHED.slice(0, 4)], ['in a middle row', 22, [SMALL, LOW_SMALL]], ['in the last place of all', 49, TOUCHED.slice(0, 4)]];
 const wraps = async (it, reason) => {
   const label = it.page.locator('#emote-add-why');
@@ -758,23 +766,77 @@ for (const [what, words] of [['a long sentence for an emote', LONG_WORDS], ['the
 const LOW_ENDS = [['390 wide', { height: 420 }], ['390 wide, text 125', { height: 420, text: 125 }], ['320 wide', { width: 320, height: 420 }], LOW_SMALL, ['a computer', { touch: false }]];
 const notices = (it) => it.page.evaluate(() => [...document.querySelectorAll('dialog[open]')].filter((one) => one.id !== 'group-manage').map((one) => [one.id, one.innerText.replace(/\s+/g, ' ').trim()]));
 const plusLooks = (it) => it.page.locator(PLUS).evaluate((one) => [one.getAttribute('aria-label'), one.classList.contains('text-decrease'), document.getElementById('emote-add-why') === null]);
-const NOTICE = [['emote-error-dialog', `${LONGEST_NAME.replace(':', '')} ok`]];
+const renamesLate = async (it, meanwhile) => {
+  await gridStands(it);
+  let answer;
+  it.at.held = new Promise((done) => (answer = done));
+  for (const step of ['[data-emote-slot=emote]', '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill('leaf');
+  await it.page.keyboard.press('Enter');
+  await it.press('#emote-view-close');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+  same(it.at.sent.filter((one) => one.includes('/groups/garden/emotes/')).length, 1, 'the rename that was sent');
+  await meanwhile();
+  answer();
+};
+const tellsOnce = async (it, late, heading, reason) => {
+  let before;
+  await late(async () => {
+    before = await top(it);
+    same((await plusBelowEdge(it)) >= 0, true, 'the plus is out of view');
+  });
+  await it.until(() => notices(it), [['emote-error-dialog', `${heading} ${reason} ok`]], 'the notice', 6000);
+  const heard = await it.page.locator('#emote-error-dialog').evaluate((one) => ['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(one.getAttribute(key))?.textContent));
+  same(heard, [heading, reason], 'the heading and the reason, as they are heard');
+  same(await it.page.locator('#emote-error').getAttribute('aria-live'), null, 'the notice alone is heard');
+  same(await it.page.locator('#emote-error-dialog').evaluate((one) => [one, ...one.querySelectorAll('h2, p')].every((part) => part.scrollWidth <= part.clientWidth + 1)), true, 'no word is cut');
+  same([await top(it), await it.page.locator('#emote-add-why').count()], [before, 0], 'the scroll place and the line behind the notice');
+  await it.press('#emote-error-dialog button:has-text("ok")');
+  await it.until(() => notices(it), [], 'the notice after ok');
+  same(await top(it), before, 'the scroll place after ok');
+  await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+  await wait(300);
+  same([await plusLooks(it), await notices(it)], [['add emote', false, true], []], 'the plus after ok');
+};
+const KINDS = { 'no answer and it was not done': (method) => method !== 'GET', 'no answer and nobody can know': (method, path) => method !== 'GET' || path.endsWith('/emotes') };
+for (const [kind, silent] of Object.entries(KINDS))
+  for (const what of ['delete', 'rename'])
+    add(`an emote that failed, the plus out of view: a ${what}, ${kind}, the notice names it over the reason alone`, { height: 420, emotes: 49, gives: 1500 }, (it) =>
+      tellsOnce(
+        it,
+        (meanwhile) => {
+          const late = async () => {
+            await meanwhile();
+            it.at.silent = silent;
+          };
+          return what === 'delete' ? answersLate(it, '', late) : renamesLate(it, late);
+        },
+        `${what} emote wave_0`,
+        'no answer'
+      )
+    );
+add('an emote that failed, the plus out of view: after ok a name that is taken is told in its own words', { height: 420, emotes: 49 }, async (it) => {
+  await answersLate(it, 'try again later', async () => undefined);
+  await it.until(async () => (await notices(it)).length, 1, 'the notice');
+  await it.press('#emote-error-dialog button:has-text("ok")');
+  await it.until(() => notices(it), [], 'the notice after ok');
+  for (const step of ['[data-emote-slot=emote]', '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill('wave_2');
+  await it.page.keyboard.press('Enter');
+  const told = async () => (await notices(it)).filter(([id]) => id === 'emote-error-dialog').map(([, words]) => words);
+  await it.until(async () => (await told()).length, 1, 'the notice of the name');
+  same((await told())[0].includes('taken'), true, `the words of the name: ${await told()}`);
+});
 for (const [size, how] of LOW_ENDS) {
   const touch = how.touch !== false;
-  add(`an emote that failed, the plus out of view: ${size}, one notice says why and the page stands`, { ...how, emotes: 49 }, async (it) => {
-    let before;
-    await answersLate(it, LONGEST_NAME, async () => {
-      before = await top(it);
-      same((await plusBelowEdge(it)) >= 0, true, 'the plus is out of view');
-    });
-    await it.until(() => notices(it), NOTICE, 'the notice');
-    same([await top(it), await it.page.locator('#emote-add-why').count()], [before, 0], 'the scroll place and the line behind the notice');
-    await it.press('#emote-error-dialog button:has-text("ok")');
-    await it.until(() => notices(it), [], 'the notice after ok');
-    same(await top(it), before, 'the scroll place after ok');
-    await it.page.locator(PLUS).scrollIntoViewIfNeeded();
-    await wait(300);
-    same([await plusLooks(it), await notices(it)], [['add emote', false, true], []], 'the plus after ok');
+  add(`an emote that failed, the plus out of view: ${size}, one notice says why and the page stands`, { ...how, emotes: 49 }, (it) => {
+    it.at.status = 409;
+    return tellsOnce(it, (meanwhile) => answersLate(it, 'try again later', meanwhile), 'delete emote wave_0', 'try again later');
+  });
+  add(`an emote with the longest name that is not renamed, the plus out of view: ${size}, one notice says why and the page stands`, { ...how, emotes: 49, longest: true }, (it) => {
+    it.at.status = 409;
+    it.at.trouble = 'name taken';
+    return tellsOnce(it, (meanwhile) => renamesLate(it, meanwhile), `rename emote ${LONGEST}`, 'name taken');
   });
   for (const [what, moves] of [['in view by a little', (it) => showsPlusBy(it, 6)], ['scrolled into view before the answer', (it) => it.page.locator(PLUS).scrollIntoViewIfNeeded()]])
     add(`an emote that failed, the plus ${what}: ${size}, ${touch ? 'the line' : 'the red plus'} and no notice, also after it is scrolled away`, { ...how, emotes: 49 }, async (it) => {
@@ -801,7 +863,13 @@ const room = (it) =>
     const words = one.firstElementChild.getBoundingClientRect();
     return [words.top - box.top, box.bottom - words.bottom].map((px) => Math.round(px * 10) / 10);
   });
-for (const [size, how] of TOUCHED)
+const share = (it) =>
+  pane(it, (one) => {
+    const box = document.getElementById('emote-add-why').getBoundingClientRect();
+    const grid = document.getElementById('emote-grid').getBoundingClientRect().bottom;
+    return [box.top - grid, grid + parseFloat(getComputedStyle(one).paddingBottom) - box.bottom];
+  });
+for (const [size, how] of [...TOUCHED, TABLET_LARGE])
   add(`an emote that failed: ${size}, the words have the same room above and below in a row and under the grid`, { ...how, emotes: 49 }, async (it) => {
     const rooms = [];
     for (const emotes of [4, 49]) {
@@ -811,7 +879,7 @@ for (const [size, how] of TOUCHED)
       it.at.sent.length = 0;
       await it.page.goto('about:blank');
       await it.page.goto(`${BASE}/groups/garden?manage`);
-      await answersLate(it, LONGEST_NAME);
+      await answersLate(it, how.width === 1024 ? 'server trouble' : LONGEST_NAME);
       await it.page.locator('#emote-add-why').waitFor();
       await showsLine(it);
       same([await clearOfEmotes(it), await it.whole('#emote-add-why')], [true, true], 'the words lie over nothing and are whole');
@@ -819,8 +887,47 @@ for (const [size, how] of TOUCHED)
       same(under, emotes === 49, 'the words hang under the grid');
       rooms.push(await room(it));
     }
-    same([rooms[1], rooms[0][0] === rooms[0][1], rooms[0][0] > 4], [rooms[0], true, true], `the room in a row ${rooms[0]} and under the grid`);
+    same([rooms[0][0] === rooms[0][1], rooms[0][0] > 4], [true, true], `the room in a row ${rooms[0]}`);
+    if (how.width !== 1024) return same(rooms[1], rooms[0], 'the room under the grid');
+    const [above, below] = await share(it);
+    same([rooms[1][0] === rooms[1][1], Math.abs(above - below) < 0.1, above >= 0], [true, true, true], `the room in the box ${rooms[1]}, above it ${above} and below it ${below}`);
   });
+for (const [size, how] of [TOUCHED[4], TABLET_LARGE]) {
+  const range = (it) => pane(it, (one) => one.scrollHeight);
+  const toEnd = (it) => pane(it, (one) => one.scrollTo(0, one.scrollHeight));
+  add(`an emote that failed: ${size}, at the very end of the scroll nothing moves as the words come and go`, { ...how, emotes: 49 }, async (it) => {
+    const all = async () => [await it.places(), await range(it)];
+    let before;
+    await answersLate(it, 'server trouble', async () => {
+      await toEnd(it);
+      await wait(300);
+      before = await all();
+    });
+    await it.page.locator('#emote-add-why').waitFor();
+    await wait(300);
+    same((await range(it)) - before[1], 0, 'how much longer the page is as the words come');
+    same((await all())[0] === before[0], true, 'everything stands where it stood as the words come');
+    await toEnd(it);
+    same((await all())[0] === before[0], true, 'the end of the scroll is where it was');
+    const { over, lines, cut } = await drawn(it.page, '#emote-add-why');
+    same([over, lines, cut, await it.whole('#emote-add-why')], [[], 1, false, true], 'the words are whole, on one line, over nothing');
+    const style = await it.page.addStyleTag({ content: ':has(> #emote-add-why) { display: none !important; }' });
+    same((await all())[0] === before[0], true, 'everything stands where it stood as the words go');
+    await style.evaluate((one) => one.remove());
+  });
+  add(`an emote that failed: ${size}, more lines under the grid keep their room and the page is longer by what does not fit`, { ...how, emotes: 49 }, async (it) => {
+    await answersLate(it, `${LONG_WORDS}, ${LONG_WORDS}, ${LONG_WORDS}`);
+    await it.page.locator('#emote-add-why').waitFor();
+    await showsLine(it);
+    const { over, lines, cut } = await drawn(it.page, '#emote-add-why');
+    same([over, lines > 1, cut, await it.whole('#emote-add-why')], [[], true, false, true], 'the words are whole, on more lines, over nothing');
+    const [[above, under], [gap], tall, longer] = [await room(it), await share(it), (await it.page.locator('#emote-add-why').boundingBox()).height, await range(it)];
+    same([above === under, above > 4, Math.round(gap)], [true, true, 1], `the room in the box ${above},${under} and the gap`);
+    await it.page.addStyleTag({ content: ':has(> #emote-add-why) { display: none !important; }' });
+    const spare = await pane(it, (one) => parseFloat(getComputedStyle(one).paddingBottom));
+    same(Math.abs(longer - (await range(it)) - (tall + gap - spare)) <= 1, true, `the page is longer by what does not fit`);
+  });
+}
 add('an emote that failed in a full group: a phone, there is no plus and a notice says why', { emotes: 50 }, async (it) => {
   for (const step of FAIL) await it.press(step);
   await it.page.locator('#emote-error-dialog').waitFor();

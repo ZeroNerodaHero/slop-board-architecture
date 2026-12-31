@@ -6,7 +6,9 @@ import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { EMOTE_COLUMNS, EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
+import { Unknown } from '@/infra/press';
 import { shouldIgnore } from '@/infra/save-shortcut';
+import { NAMES_THE_PRESS } from '@/infra/unsaved';
 import { FADE_MS, HOLD_MS, uploadError, useUpload } from '@/infra/upload';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
@@ -46,27 +48,58 @@ const PRESS = 'transition-[border-color,color,transform] duration-100 active:sca
 const NAME_BAR =
   'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100 [clip-path:inset(-1px_-1px_-1px_max(-1px,(6rem_-_2.02px_-_100%)*99999))]';
 
+const EDGE = 1;
+const GAP = 1;
+
 function outOfView(one: Element): boolean {
   const pane = (one.closest('[role="tabpanel"]') ?? document.documentElement).getBoundingClientRect();
   const { top, bottom } = one.getBoundingClientRect();
   return bottom <= Math.max(pane.top, 0) || top >= Math.min(pane.bottom, window.innerHeight);
 }
 
+function useTightRoom(under: boolean) {
+  const text = useRef<HTMLSpanElement | null>(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const words = text.current;
+    const grid = words?.closest('ul');
+    const pane = words?.closest('[role="tabpanel"]');
+    if (!under || !words || !grid || !pane) return;
+    const measure = () => {
+      const below = pane.getBoundingClientRect().top + pane.clientTop + pane.clientHeight - pane.scrollTop - grid.getBoundingClientRect().bottom;
+      const left = Math.max(parseFloat(getComputedStyle(pane).paddingBottom), below);
+      const tall = words.getBoundingClientRect().height;
+      const oneLine = tall < parseFloat(getComputedStyle(words).lineHeight) * 1.5;
+      const padding = parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+      setRoom(oneLine && tall + 2 * EDGE <= left && tall + padding + 2 * EDGE + GAP > left ? left : 0);
+    };
+    const watch = new ResizeObserver(measure);
+    for (const one of [words, grid, pane]) watch.observe(one);
+    measure();
+    return () => watch.disconnect();
+  }, [under]);
+  return { text, room: under ? room : 0 };
+}
+
 function AddWhy({ words, row, rows, column }: { words: string; row: number; rows: number; column: number }) {
   const under = row >= rows;
+  const { text, room } = useTightRoom(under);
   return (
     <li
       aria-hidden
       className={cn(
         'pointer-events-none absolute inset-x-0 z-[1] hidden slim:flex [@media(hover:none)_and_(pointer:coarse)]:flex',
         'group-has-[[data-shown]]/grid:invisible',
-        under ? 'top-full mt-px' : 'top-0',
+        under ? 'top-full' : 'top-0',
+        room > 0 ? 'items-center' : under && 'mt-px',
         column < 2 ? 'justify-start' : column > 2 ? 'justify-end' : 'justify-center'
       )}
-      style={{ gridColumn: '1 / -1', gridRow: Math.min(row + 1, rows) }}
+      style={{ gridColumn: '1 / -1', gridRow: Math.min(row + 1, rows), ...(room > 0 && { height: room }) }}
     >
-      <span id="emote-add-why" className={cn(TIP_CARD, 'min-w-0')}>
-        <span className="block [overflow-wrap:anywhere]">{words}</span>
+      <span id="emote-add-why" className={cn(TIP_CARD, 'min-w-0', room > 0 && 'py-0')}>
+        <span ref={text} className="block [overflow-wrap:anywhere]">
+          {words}
+        </span>
       </span>
     </li>
   );
@@ -78,7 +111,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [max, setMax] = useState(MAX_EMOTES);
   const [manage, setManage] = useState(false);
   const [error, setError] = useState('');
-  const [unseen, setUnseen] = useState(false);
+  const [unseen, setUnseen] = useState('');
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
   const failed = up.state?.phase === 'fail' ? up.state : null;
@@ -142,17 +175,18 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     return () => watch.disconnect();
   }, []);
 
-  async function act(work: () => Promise<unknown>, doing: string, what: string) {
+  async function act(work: () => Promise<unknown>, doing: string, what: string, tries = '') {
     const toldLate = late(doing, what);
     setError('');
-    setUnseen(false);
+    setUnseen('');
     try {
       await work();
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
       if (toldLate(err)) return;
       const plus = gridRef.current?.querySelector('#emote-add');
-      setUnseen(Boolean(plus && outOfView(plus)));
+      const why = err instanceof Unknown ? err.why : messageOf(err).replace(NAMES_THE_PRESS, '');
+      setUnseen(plus && outOfView(plus) ? (tries ? `${tries}: ${why}` : messageOf(err)) : '');
       setError(messageOf(err));
     }
   }
@@ -184,6 +218,11 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     await act(async () => undefined, 'saved', 'emotes');
   }
 
+  function closeNotice() {
+    setError('');
+    setUnseen('');
+  }
+
   function closeView(id: string) {
     setViewing(null);
     setRenaming(null);
@@ -198,7 +237,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const add = emotes?.length ?? 0;
   const addRow = Math.floor(add / EMOTE_COLUMNS) + 1;
   const addColumn = add % EMOTE_COLUMNS;
-  const noticed = !hasAdd || viewed !== null || unseen;
+  const noticed = !hasAdd || viewed !== null || unseen !== '';
   const failedWords = quiet === failedId ? failed?.error : '';
   const why = uploading && !failed ? '' : error || failedWords;
 
@@ -326,13 +365,13 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
               return;
             }
             setRenaming(null);
-            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name');
+            if (name !== viewed.name) void act(() => presses.renameEmote(server, viewed.id, name, viewed.name), 'saved', 'emote name', `rename emote ${viewed.name}`);
           }}
           onDelete={() => setDeleting(viewed)}
           onClose={() => closeView(viewed.id)}
         />
       )}
-      {noticed && <TextNotice id="emote-error-dialog" text={error} onClose={() => setError('')} />}
+      {noticed && <TextNotice id="emote-error-dialog" text={error && (unseen || error)} onClose={closeNotice} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
@@ -346,7 +385,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
             setDeleting(null);
             setViewing(null);
             setRenaming(null);
-            void act(() => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote');
+            void act(() => presses.deleteEmote(server, emote.id, emote.name), 'deleted', 'emote', `delete emote ${emote.name}`);
           }}
           onNo={() => setDeleting(null)}
         />
