@@ -1141,7 +1141,7 @@
       "how": [
         "Posts load 200 at a time, and more come as you scroll.",
         "New replies show up and removed ones go away without a reload.",
-        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply and copy.",
+        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply, share and copy.",
         "If loading more posts or sending a friend request fails while you type a comment, a small window says so and your cursor stays where you type."
       ],
       "also": [
@@ -1340,6 +1340,50 @@
         "embed",
         "og image",
         "share thread",
+        "discord preview"
+      ]
+    },
+    {
+      "id": "share-comment",
+      "group": "posting",
+      "name": "share a comment",
+      "what": "Gives you a link that opens the thread at one comment.",
+      "where": "any thread, rest the mouse on a comment or hold it on a phone, share",
+      "date": "2026-12-30",
+      "pr": 2831,
+      "how": [
+        "On a computer it copies the link and says \"link copied\". On a phone it opens the phone's own share window.",
+        "On the first post it is the link of the thread.",
+        "The buttons sit under the line between two comments, at the right end of the first row.",
+        "A link to a comment that is gone opens the thread at its top."
+      ],
+      "also": [
+        "share button",
+        "copy link",
+        "comment link",
+        "permalink",
+        "send a comment"
+      ]
+    },
+    {
+      "id": "comment-link-card",
+      "group": "posting",
+      "name": "comment link card",
+      "what": "A comment link pasted in another app shows a picture card of that comment.",
+      "where": "paste the link of a comment in another app",
+      "date": "2026-12-30",
+      "pr": 2831,
+      "how": [
+        "The card has the comment's picture, words, name, number and time.",
+        "A comment without a name stays anonymous on the card too.",
+        "A picture marked sensitive is left off.",
+        "A removed comment shows the card of its thread."
+      ],
+      "also": [
+        "link preview",
+        "embed",
+        "og image",
+        "share comment",
         "discord preview"
       ]
     },
@@ -4428,7 +4472,7 @@
       "date": "2026-12-22",
       "pr": 1197,
       "how": [
-        "On a thread post you get reply and \"copy text\", and \"add friend\" on other people's posts.",
+        "On a thread post you get reply, share and \"copy text\", and \"add friend\" on other people's posts.",
         "Press somewhere else to put the buttons away.",
         "Press the three dots again to close their menu, in Safari too."
       ],

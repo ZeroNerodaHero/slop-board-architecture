@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai';
 import { type ComponentType, Suspense, use, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { type Location, Navigate, Outlet, createBrowserRouter, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
+import { type Location, Navigate, Outlet, createBrowserRouter, redirect, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 
 import { CrashPage } from '@/app/CrashPage';
 import { NotFoundPage } from '@/app/NotFoundPage';
@@ -22,6 +22,7 @@ import { groupSlugsAtom } from '@/infra/group-slugs';
 import { useIsMobile } from '@/infra/mobile';
 import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, subscribePages, trackHeldPages } from '@/infra/lazy-load';
 import { cleanName } from '@/infra/names';
+import { openAtPost, threadAtPost } from '@/infra/post-link';
 import { loadHomePage, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
@@ -331,6 +332,12 @@ function ServerRoute() {
   );
 }
 
+const toPost = ({ request }: { request: Request }) => {
+  const to = threadAtPost(new URL(request.url).pathname);
+  return to ? redirect(to) : null;
+};
+
+openAtPost(window.location, window.history);
 watchSheetPages();
 export const router = createBrowserRouter([
   {
@@ -368,6 +375,7 @@ export const router = createBrowserRouter([
               { path: ':slug', element: null }
             ]
           },
+          { path: '/board/:board/:slug/:no', loader: toPost, element: <NotFoundPage /> },
           { path: '/groups', handle: ExplorePage.load, element: <ExplorePage /> },
           { path: '/groups/:server/:channel?', handle: ServerPage.load, element: <ServerRoute /> },
           { path: '/login', handle: AuthPage.load, element: <AuthPage mode="login" /> },

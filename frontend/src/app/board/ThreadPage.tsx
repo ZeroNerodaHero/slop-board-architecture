@@ -14,6 +14,7 @@ import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
 import { PhonePost, PhoneThreadHead } from '@/app/board/phone-thread'
 import { PhoneThreadBones, ThreadBones } from '@/app/board/skeleton'
+import { SharePost } from '@/app/board/share-post'
 import { ThreadFound, useThreadCovered } from '@/app/board/thread-search'
 import { ask } from '@/contracts/ask'
 import type { Author, Board, Post } from '@/contracts/model'
@@ -171,33 +172,34 @@ const PostLine = memo(function PostLine({
         pressed && 'bg-primaryStroke/15'
       )}
     >
-      <span
-        data-line-actions
-        className={cn(
-          'absolute right-2 -top-3.5 z-10 flex items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary group-first/line:top-0',
-          pressed ? ACTIONS_SHOWN : ACTIONS_HIDDEN
-        )}
-      >
-        <LineActions
-          onReply={() => onReply(post)}
-          text={post.text}
-          menu={
-            mine
-              ? []
-              : [
-                  {
-                    key: 'friend',
-                    label: asked ? 'request sent' : 'add friend',
-                    disabled: asked,
-                    flash: asked ? undefined : 'request sent',
-                    onPick: () => onAsk(post.id)
-                  }
-                ]
-          }
-        />
-      </span>
       <div className="min-w-0 flow-root">
-          <div className="flex min-w-0 flex-nowrap items-baseline gap-2 [@media(hover:hover)]:pr-16 [@media(hover:hover)]:max-md:pr-24">
+          <div className="relative flex min-w-0 flex-nowrap items-baseline gap-2 pr-[6.5rem] max-md:pr-[9.5rem]">
+            <span
+              data-line-actions
+              className={cn(
+                'absolute right-2 top-1/2 z-10 flex -translate-y-1/2 items-center overflow-hidden rounded-control border border-primaryStroke bg-backgroundSecondary',
+                pressed ? ACTIONS_SHOWN : ACTIONS_HIDDEN
+              )}
+            >
+              <LineActions
+                onReply={() => onReply(post)}
+                extra={<SharePost post={post} />}
+                text={post.text}
+                menu={
+                  mine
+                    ? []
+                    : [
+                        {
+                          key: 'friend',
+                          label: asked ? 'request sent' : 'add friend',
+                          disabled: asked,
+                          flash: asked ? undefined : 'request sent',
+                          onPick: () => onAsk(post.id)
+                        }
+                      ]
+                }
+              />
+            </span>
             <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
               {author ? (
                 <>

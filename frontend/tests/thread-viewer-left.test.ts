@@ -17,6 +17,7 @@ const PROBES: Record<string, string> = {
       return null
     }`,
   '/phone-thread.tsx': 'export const PhonePost = () => null; export const PhoneThreadHead = () => null',
+  '/share-post.tsx': 'export const SharePost = () => null',
   '/quotes.tsx': 'export const AuthorMark = () => null; export const PostText = () => null; export const backlinkCounts = () => new Map()',
   '/ChatLine.tsx': 'export const LineActions = () => null; export const ReplyQuote = () => null; export const clock = () => ""; export const stamp = () => ""',
   '/MediaView.tsx': `

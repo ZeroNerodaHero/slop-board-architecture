@@ -68,6 +68,7 @@
     { "script": "board-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 35 } },
     { "script": "desk-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 25 } },
     { "script": "escape-composing", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 40, "webkit": 25 } },
+    { "script": "share-comment", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
     { "script": "favorite-threads", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 60 } },
     { "script": "group-window", "on": "dev", "engines": ["chromium", "webkit"], "seconds": { "chromium": 195, "webkit": 185 } },
     { "script": "held-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 15, "webkit": 30 } },

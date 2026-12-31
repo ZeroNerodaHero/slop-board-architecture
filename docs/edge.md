@@ -142,6 +142,12 @@ api answers the `<title>`, description, Open Graph and Twitter tags:
   `/api/og/threads/<board>/<thread>.<png|jpg>?v=<hash>` (jpg when the lead image or video poster is shown, png
   otherwise). A thread on an archived board, a thread a mod archived (`archive_reason = 'admin'`) and a missing or
   deleted thread get the site card, word for word.
+- `/board/<board>/<thread>/<number>`: one comment (`share/post.rs`). og:title `<who> on “<subject>” — /<board>/`, where
+  who is `anonymous` unless it was posted under an account, og:description its words cut to 180, or what it has when
+  there are none (`2 pictures`, `a video`, `a file`, `a voice message`), theme-color the board colour, and
+  `/api/og/threads/<board>/<thread>/<number>.<png|jpg>?v=<hash>`. The number of the opening post, of a deleted comment,
+  of one in another thread, or of none gets the thread's own tags. Where the thread gets the site card, so does it.
+  The page itself turns this address into `/board/<board>/<thread>#p<number>` (`infra/post-link.ts`).
 - anything else: the site card: `nodentity`, the description, theme-color `#4f8bff` and
   `/api/og/site.jpg?v=<hash>`. The hash covers `SITE_RENDER` and the live numbers drawn on it.
 
@@ -180,6 +186,10 @@ in the head either. A bury comes from the account name, so an anonymous post nev
 picked from the post number. Only a post made under an account shows that account's bury and its name in place of
 `Anonymous`. `THREAD_RENDER` is in the `?v=` hash with everything drawn, so a new face or a new lead changes the url.
 
+Comment cards (`share/post.rs`, `post_svg`): the same sheet as the thread card, with the comment's own number, name, date,
+words and first public picture or video poster, by the same rules for nsfw, graphic and removed ones. A picture without
+words is drawn wide, short words are drawn larger, and a file or a voice message without words is named in their place.
+
 Group cards (`group_svg`): the banner or the face banner in the group colour, the icon or face, the
 name, the exact member count and the about; a join or leave changes the url, and the new card draws in
 well under a second. `GROUP_RENDER` is in the group `?v=` hash; bump it when
@@ -195,7 +205,7 @@ poster; only a thread posted under an account shows that account's bury. With no
 one dashed box: the board's bury (seed `/<slug>/`), `No threads yet` and the counts. `BOARD_RENDER` is in
 the `?v=` hash; bump it when the board card changes.
 
-Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`, `/api/og/board/<slug>.<png|jpg>`, `/api/og/threads/<board>/<thread>.<png|jpg>`):
+Images (`/api/og/site.<png|jpg>`, `/api/og/groups/<name>.<png|jpg>`, `/api/og/about/<name>.<png|jpg>`, `/api/og/board/<slug>.<png|jpg>`, `/api/og/threads/<board>/<thread>.<png|jpg>`, `/api/og/threads/<board>/<thread>/<number>.<png|jpg>`):
 
 - the extension picks the format, and the card is always sent in it, so `Content-Type` and the head's
   `og:image:type` agree. png is written at the best compression with adaptive filters; jpeg starts at

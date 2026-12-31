@@ -16,9 +16,9 @@ use super::{
 use crate::AppState;
 
 const THREAD_RENDER: &str = "2";
-const TITLE_MAX: usize = 70;
-const DESCRIPTION_MAX: usize = 180;
-const TEXT_READ: i32 = 600;
+pub(super) const TITLE_MAX: usize = 70;
+pub(super) const DESCRIPTION_MAX: usize = 180;
+pub(super) const TEXT_READ: i32 = 600;
 const REPLY_FACES: i64 = 3;
 const HATCH_STEP: f32 = 19.8;
 const GHOST_X: f32 = 770.0;
@@ -36,8 +36,12 @@ const FRAME_H: f32 = 482.0;
 const FRAME_INK: f32 = 12.0;
 const INSET: f32 = 20.0;
 const THUMB_RIM: f32 = 4.0;
-const THUMB: f32 = FRAME_H - (FRAME_INK + INSET + THUMB_RIM) * 2.0;
-const COLUMN_GAP: f32 = 30.0;
+pub(super) const THUMB: f32 = FRAME_H - (FRAME_INK + INSET + THUMB_RIM) * 2.0;
+pub(super) const PICTURE_X: f32 = FRAME_X + FRAME_INK + INSET + THUMB_RIM;
+pub(super) const PICTURE_Y: f32 = FRAME_Y + FRAME_INK + INSET + THUMB_RIM;
+pub(super) const COLUMN_END: f32 = FRAME_X + FRAME_W - FRAME_INK - INSET;
+pub(super) const FOOT_Y: f32 = PICTURE_Y + THUMB + THUMB_RIM - MARK;
+pub(super) const COLUMN_GAP: f32 = 30.0;
 const FILE_SIZE: f32 = 20.0;
 const SUBJECT_SIZE: f32 = 44.0;
 const SUBJECT_MIN: f32 = 38.0;
@@ -49,7 +53,7 @@ const DATE_SIZE: f32 = 22.0;
 const BODY_SIZE: f32 = 26.0;
 const BODY_LINE: f32 = 33.0;
 const BODY_LINES: usize = 5;
-const BODY_GAP: f32 = 16.0;
+pub(super) const BODY_GAP: f32 = 16.0;
 const FACE_BOX: f32 = 48.0;
 const FACE_STEP: f32 = 44.0;
 const MARK: f32 = 60.0;
@@ -141,7 +145,7 @@ impl ThreadCard {
     }
 }
 
-fn megabytes(bytes: i32) -> String {
+pub(super) fn megabytes(bytes: i32) -> String {
     let b = f64::from(bytes.max(0));
     if b >= 1024.0 * 1024.0 {
         format!("{:.1} MB", b / (1024.0 * 1024.0))
@@ -247,7 +251,7 @@ async fn load_lead(db: &PgPool, id: Uuid, op: Uuid) -> Result<Option<Lead>, sqlx
     }))
 }
 
-async fn lead_bytes(s: &AppState, lead: &Lead) -> Option<Vec<u8>> {
+pub(super) async fn lead_bytes(s: &AppState, lead: &Lead) -> Option<Vec<u8>> {
     if let Ok(Some(bytes)) = crate::s3::get(&s.s3, &crate::chat_images::key_of(lead.id, &lead.mime)).await {
         return Some(bytes);
     }
@@ -275,7 +279,7 @@ pub(crate) fn bury_of(p: &Poster) -> RgbaImage {
     })
 }
 
-fn bury_uri(p: &Poster) -> String {
+pub(super) fn bury_uri(p: &Poster) -> String {
     data_uri(&DynamicImage::ImageRgba8(bury_of(p)), ImageFormat::Png).unwrap_or_default()
 }
 
@@ -287,7 +291,7 @@ fn icon_uri() -> &'static str {
     })
 }
 
-fn lines(f: &'static ttf_parser::Face<'static>, text: &str, size: f32, max: f32, most: usize) -> Vec<String> {
+pub(super) fn lines(f: &'static ttf_parser::Face<'static>, text: &str, size: f32, max: f32, most: usize) -> Vec<String> {
     let mut out = super::about::wrap(f, text, size, max);
     if out.len() > most {
         out.truncate(most);
@@ -318,19 +322,10 @@ pub(crate) struct ThreadArt {
 
 pub(crate) fn thread_svg(art: &ThreadArt) -> String {
     let card = &art.card;
-    let (w, h) = (super::WIDTH as f32, super::HEIGHT as f32);
-    let color = css(stripe_rgb(card.hue));
-    let pale = css(tint_rgb(card.hue));
-    let dark = css(hsl(f64::from(card.hue), 0.70, 0.28));
-    let mid = css(hsl(f64::from(card.hue), 0.35, 0.40));
-    let icon = icon_uri();
-    let tab = format!("/{}/", card.board);
-    let tab_text = width_in(font(), &tab, TAB_SIZE).ceil();
-    let (ix, iy) = (FRAME_X + FRAME_INK, FRAME_Y + FRAME_INK);
-    let (iw, ih) = (FRAME_W - FRAME_INK * 2.0, FRAME_H - FRAME_INK * 2.0);
-    let (tx, ty) = (ix + INSET + THUMB_RIM, iy + INSET + THUMB_RIM);
+    let (dark, mid) = inks(card.hue);
+    let (tx, ty) = (PICTURE_X, PICTURE_Y);
     let cx = tx + THUMB + COLUMN_GAP;
-    let column = ix + iw - INSET - cx;
+    let column = COLUMN_END - cx;
     let thumb = match art.lead.as_deref().and_then(decode) {
         Some(img) => data_uri(&img.resize_to_fill(THUMB as u32, THUMB as u32, FilterType::CatmullRom), ImageFormat::Png)
             .map(|uri| format!("<image x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" xlink:href=\"{uri}\"/>"))
@@ -362,7 +357,7 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
         attr(&stamp),
     ));
     y += 12.0;
-    let foot_y = ty + THUMB + THUMB_RIM - MARK;
+    let foot_y = FOOT_Y;
     let room = ((foot_y - BODY_GAP - y) / BODY_LINE) as usize;
     for line in lines(medium(), &card.words(), BODY_SIZE, column, room.min(BODY_LINES)) {
         y += BODY_LINE;
@@ -381,7 +376,24 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
             uri = bury_uri(p),
         ));
     }
-    let mark_x = ix + iw - INSET - MARK;
+    sheet(card.hue, &card.board, card.op.no, THUMB, &format!("{thumb}{words}{faces}"))
+}
+
+pub(super) fn inks(hue: i16) -> (String, String) {
+    (css(hsl(f64::from(hue), 0.70, 0.28)), css(hsl(f64::from(hue), 0.35, 0.40)))
+}
+
+pub(super) fn sheet(hue: i16, board: &str, no: i64, across: f32, inside: &str) -> String {
+    let (w, h) = (super::WIDTH as f32, super::HEIGHT as f32);
+    let color = css(stripe_rgb(hue));
+    let pale = css(tint_rgb(hue));
+    let icon = icon_uri();
+    let tab = format!("/{board}/");
+    let tab_text = width_in(font(), &tab, TAB_SIZE).ceil();
+    let (ix, iy) = (FRAME_X + FRAME_INK, FRAME_Y + FRAME_INK);
+    let (iw, ih) = (FRAME_W - FRAME_INK * 2.0, FRAME_H - FRAME_INK * 2.0);
+    let (tx, ty, foot_y) = (PICTURE_X, PICTURE_Y, FOOT_Y);
+    let mark_x = COLUMN_END - MARK;
     let brand_w = width_in(font(), SITE, BRAND_SIZE);
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
@@ -393,11 +405,9 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
          <text x=\"{no_x}\" y=\"{no_y}\" font-family=\"Geist\" font-weight=\"700\" font-size=\"{NUMBER_SIZE}\" fill=\"{SITE_INK}\">No.{no}</text>\
          <rect x=\"{FRAME_X}\" y=\"{FRAME_Y}\" width=\"{FRAME_W}\" height=\"{FRAME_H}\" fill=\"{SITE_INK}\"/>\
          <rect x=\"{ix}\" y=\"{iy}\" width=\"{iw}\" height=\"{ih}\" fill=\"{pale}\"/>\
-         <rect x=\"{rim_x}\" y=\"{rim_y}\" width=\"{rim}\" height=\"{rim}\" fill=\"{SITE_INK}\"/>\
-         <rect x=\"{tx}\" y=\"{ty}\" width=\"{THUMB}\" height=\"{THUMB}\" fill=\"{color}\"/>\
-         {thumb}\
-         {words}\
-         {faces}\
+         <rect x=\"{rim_x}\" y=\"{rim_y}\" width=\"{rim_w}\" height=\"{rim_h}\" fill=\"{SITE_INK}\"/>\
+         <rect x=\"{tx}\" y=\"{ty}\" width=\"{across}\" height=\"{THUMB}\" fill=\"{color}\"/>\
+         {inside}\
          <rect x=\"{mark_x}\" y=\"{foot_y}\" width=\"{MARK}\" height=\"{MARK}\" rx=\"12\" fill=\"#ffffff\"/>\
          <rect x=\"{well_x}\" y=\"{well_y}\" width=\"{well}\" height=\"{well}\" rx=\"9\" fill=\"{SITE_INK}\"/>\
          <image x=\"{well_x}\" y=\"{well_y}\" width=\"{well}\" height=\"{well}\" xlink:href=\"{icon}\"/>\
@@ -410,10 +420,10 @@ pub(crate) fn thread_svg(art: &ThreadArt) -> String {
         tab = attr(&tab),
         no_x = FRAME_X + tab_text + 66.0,
         no_y = TAB_Y + 50.0,
-        no = card.op.no,
         rim_x = tx - THUMB_RIM,
         rim_y = ty - THUMB_RIM,
-        rim = THUMB + THUMB_RIM * 2.0,
+        rim_w = across + THUMB_RIM * 2.0,
+        rim_h = THUMB + THUMB_RIM * 2.0,
         well_x = mark_x + 4.0,
         well_y = foot_y + 4.0,
         well = MARK - 8.0,
@@ -438,9 +448,13 @@ fn card_file(file: &str) -> Option<(String, Format)> {
 pub(crate) async fn thread_image(State(s): State<AppState>, asked: HeaderMap, Path((board, file)): Path<(String, String)>, RawQuery(query): RawQuery) -> Response {
     let board = board.to_lowercase();
     let Some((slug, format)) = card_file(&file).filter(|_| valid_board(&board)) else { return site_image(&s, &asked, None).await };
-    let card = match load(&s.db, &board, &slug).await {
+    thread_card(&s, &asked, &board, &slug, format, query.as_deref()).await
+}
+
+pub(super) async fn thread_card(s: &AppState, asked: &HeaderMap, board: &str, slug: &str, format: Format, query: Option<&str>) -> Response {
+    let card = match load(&s.db, board, slug).await {
         Ok(Some(card)) if card.shown() => card,
-        Ok(_) => return site_image(&s, &asked, None).await,
+        Ok(_) => return site_image(s, asked, None).await,
         Err(e) => {
             log::warn!("postgres: thread card for /{board}/{slug}: {e}");
             return stand_in(SITE_STAND);
@@ -451,20 +465,20 @@ pub(crate) async fn thread_image(State(s): State<AppState>, asked: HeaderMap, Pa
     let mut spot = Spot {
         key: format!("thread:{board}:{slug}:{version}.{}", format.ext()),
         stand: format!("thread:{board}:{slug}:{lead_id:?}"),
-        cache: cache_for(query.as_deref(), &version),
+        cache: cache_for(query, &version),
         format,
         whole: true,
     };
-    if let Some(hit) = kept_card(&asked, &spot) {
+    if let Some(hit) = kept_card(asked, &spot) {
         return hit;
     }
     let lead = match &card.lead {
-        Some(l) => lead_bytes(&s, l).await,
+        Some(l) => lead_bytes(s, l).await,
         None => None,
     };
     spot.whole = card.lead.is_some() == lead.is_some();
     let art = ThreadArt { card, lead };
-    draw(&asked, spot, move || render_thread(&art)).await
+    draw(asked, spot, move || render_thread(&art)).await
 }
 
 #[cfg(test)]

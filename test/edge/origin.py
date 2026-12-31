@@ -24,6 +24,8 @@ ROUTES = {
 HEADS = {
     "/api/og/head/": "public, max-age=0, s-maxage=300",
     "/api/og/head/groups/busy": "public, max-age=0, s-maxage=1",
+    "/api/og/head/board/linux/why-debian-is": "public, max-age=0, s-maxage=300",
+    "/api/og/head/board/linux/why-debian-is/44": "public, max-age=0, s-maxage=300",
 }
 
 
