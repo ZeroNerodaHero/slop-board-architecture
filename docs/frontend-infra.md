@@ -476,8 +476,8 @@ stored (`replayChanges` in `room-changes.ts`, which also holds what each fact do
 `withGroupChange`). The login's own mutes and star send no fact, so `own-marks.ts` keeps each press
 with the value the server last gave: an answer asked for before a press was stored keeps the press
 on it, a refused press goes back to what the server has for that one channel or star, and another
-account starts with none. What a fact alone cannot settle (`mustAsk`: the login's own membership or
-roles, a role's channels, a group opened or closed to an outsider, a long list in a new order)
+account starts with none. What a fact alone cannot settle (`mustAsk`: the login's own membership, roles or
+ask to join, a role's channels, a group opened or closed to an outsider, a long list in a new order)
 asks the room once more after the answer landed, however many such facts came. The later pages of a
 long roster (`loadMoreMembers`) and its first page in a new order (`reloadRoster`) are kept the same
 way: each ask collects what is heard until it lands and puts it on its rows (`replayMembers`), and a

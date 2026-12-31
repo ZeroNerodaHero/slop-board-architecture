@@ -2695,7 +2695,7 @@
       "pr": 712,
       "how": [
         "It cannot go public again, and members need private messages set up.",
-        "Up to 10 keepers help the owner let new people in.",
+        "Up to 10 keepers help the owner let new people in. Whoever asked to join sees \"request sent\" on the group's page, also when the ask arrived late or came from another device.",
         "A new member cannot read what was sent before they joined.",
         "An encrypted group holds up to 500 members."
       ],

@@ -361,7 +361,9 @@ const askers: [string, Frame][] = [
   ['the reader became an owner', { what: 'owner', who: 'ann', owner: true }],
   ["a role's channels changed", { what: 'role', role: roleFact, channels_changed: true }],
   ['a role that kept a channel went', { what: 'unrole', id: 'r1', channels_changed: true }],
-  ['the group turned encrypted', { what: 'shield', shield_id: 's1', epoch: 1 }]
+  ['the group turned encrypted', { what: 'shield', shield_id: 's1', epoch: 1 }],
+  ['the reader asked to join', { what: 'join_request', name: 'ann' }],
+  ['the reader took an ask back', { what: 'join_handled', name: 'ann', approved: false }]
 ]
 for (const [what, change] of askers)
   test(`${what} during the first answer: asked once more, and the second answer is the one that stays`, async () => {
@@ -375,6 +377,14 @@ for (const [what, change] of askers)
     assert.equal(shown()?.about, 'as it is now')
     assert.equal(asks.length, 2)
   })
+
+test("somebody else's ask to join asks nothing", async () => {
+  await arrive(true)
+  await tell({ what: 'join_request', name: 'cy' })
+  await tell({ what: 'join_handled', name: 'cy', approved: false })
+  await asks[0]!.answer()
+  assert.equal(asks.length, 1)
+})
 
 test('many changes that need another answer still ask for one', async () => {
   await arrive(true)

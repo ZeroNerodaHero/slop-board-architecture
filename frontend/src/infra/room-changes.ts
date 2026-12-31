@@ -338,6 +338,7 @@ export function mustAsk(room: GroupRoom, change: GroupChange, me: Me): 'room' | 
     case 'held':
     case 'unheld':
       return orNot(isMe(change.who, me));
+    case 'join_request':
     case 'join_handled':
       return orNot(isMe(change.name, me));
     case 'shield':
