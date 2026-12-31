@@ -25,13 +25,36 @@ const SHOWN = [
   post(4, `only a video ${TUBE}`, [], { still: STILL }),
   post(5, 'nothing to show')
 ];
+const WORDS = 'the council asks every reader who crossed the old bridge this year to write down what they saw there and send it in before friday';
+const HOST = 'https://a-very-long-newspaper-name.example.com/story';
+const BARE = [
+  card(5, { image: undefined }),
+  card(5, { image: undefined, title: 'short' }),
+  card(5, { image: undefined, url: HOST, site: 'the very long name of a newspaper from a very long town', title: WORDS }),
+  card(5, { image: undefined, url: HOST, site: 'the very long name of a newspaper from a very long town', title: 'short' }),
+  card(5, { image: undefined, title: 'w'.repeat(180) })
+];
 const LONG = Array.from({ length: 30 }, (_, i) => post(i + 1, `comment ${i + 1} with ${'a few more words '.repeat(1 + (i % 4))}${i % 3 ? '' : STORY}`));
 
-function answer(url, posts) {
+const club = {
+  name: 'club', slug: 'club', title: 'club', tag: 100, badge: 'club', color: '#4f8bff', text_color: null, about: 'words', icon: null, banner: null, public: true, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [],
+  channels: [{ name: 'general', about: 'talk', home: true, can_delete: false, can_edit: true }]
+};
+const people = [{ name: 'ann', owner: true, avatar: null, joined: 1700000000000, roles: [], timeout: null }];
+const room = { ...club, owner: true, owner_role: 'owner', perms: { kick: true, ban: true }, roles: [], favorite: false, tab_title: null, pins: { general: [] }, voice: {}, roster: people, roster_next: null, holders: {}, ban_count: 0, shield: null, join: null };
+const line = (embed, i) => ({ id: `m${100 + i}`, from: 'ann', text: embed.url, verified: true, oauth_verified: false, groups: [], avatar: null, at: NOW - 9e6 + i * 60000, images: [], channel: 'general', reactions: [], embed });
+
+function answer(url, posts, hides, chat) {
   const p = url.pathname;
+  if (chat && p === '/api/groups') return [club];
+  if (chat && p === '/api/groups/club') return room;
+  if (chat && p === '/api/groups/club/messages') return { general: chat.map(line) };
+  if (chat && p === '/api/groups/club/members') return { members: people, next: null };
+  if (chat && p === '/api/groups/club/emotes') return { emotes: [], max: 50, manage: true };
+  if (chat && p.endsWith('/before')) return { lines: [], next: null };
   if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
   if (p === '/api/boards') return { boards: [BOARD], totals: BOARD, at: NOW };
-  if (p.endsWith('/mine')) return { postIds: [], hidesCards: true };
+  if (p.endsWith('/mine')) return { postIds: [], hidesCards: hides };
   if (p === '/api/boards/tech/threads/one') return { board: BOARD, thread: { subject: 'videos and links', archived: false, closed: false, replies: posts.length - 1, views: 9, posts, hasMoreAfter: false } };
   if (p === '/api/boards/tech/threads') return { board: BOARD, threads: [], next: null };
   if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
@@ -43,7 +66,7 @@ function answer(url, posts) {
   return undefined;
 }
 
-async function open(browser, { width, posts, refuse = false }) {
+async function open(browser, { width, posts = [], refuse = false, hides = true, chat }) {
   const phone = width < 768;
   const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: SHOTS ? 2 : 1, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(() => {
@@ -80,11 +103,18 @@ async function open(browser, { width, posts, refuse = false }) {
       state.hidden.push(url.pathname);
       return route.fulfill(refuse ? { status: 403, contentType: 'application/json', body: '{"error":"admins only"}' } : { status: 204 }).catch(() => undefined);
     }
-    const body = answer(url, posts);
+    const body = answer(url, posts, hides, chat);
     return route.fulfill({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
+  if (chat) {
+    await page.goto(`${BASE}/groups/club/general`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    await page.locator('[data-link-embed]').nth(chat.length - 1).waitFor();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await wait(300);
+    return { page, state };
+  }
   await page.goto(`${BASE}/board/tech/one`, { waitUntil: 'domcontentloaded', timeout: 45000 });
   await page.locator('#p1').waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
@@ -121,6 +151,25 @@ const recorded = async (page, cards) => {
 };
 
 const spread = (all) => Math.max(...all) - Math.min(...all);
+
+const besideHide = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-link-embed]')].map((el) => {
+      const edges = (box) => ({ left: box.left, top: box.top, right: box.right, bottom: box.bottom });
+      const whole = edges(el.getBoundingClientRect());
+      const seen = (node) => {
+        const own = node.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()]
+          .map((box) => ({ left: Math.max(box.left, own.left), top: Math.max(box.top, own.top), right: Math.min(box.right, own.right), bottom: Math.min(box.bottom, own.bottom) }))
+          .filter((box) => box.right > box.left && box.bottom > box.top);
+      };
+      const [title, site, domain] = ['title', 'site', 'domain'].map((part) => el.querySelector(`[data-embed-${part}]`));
+      const hide = el.querySelector('[data-embed-hide]');
+      return { whole, hide: hide && edges(hide.getBoundingClientRect()), pad: getComputedStyle(title).paddingRight, domain: edges(domain.getBoundingClientRect()), taken: [...seen(title), edges(site.getBoundingClientRect()), ...seen(domain)] };
+    })
+  );
 
 const TESTS = {};
 for (const width of [1440, 390]) {
@@ -164,6 +213,28 @@ for (const width of [1440, 390]) {
     await page.locator('#p2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await wait(500);
     await page.screenshot({ path: `${SHOTS}/cards-${width}-comments.png` });
+  };
+
+  for (const where of ['thread', 'chat'])
+    TESTS[`${width} wide: the x of a card without a picture touches no words in a ${where}`] = async (start) => {
+      const { page } = await start(where === 'chat' ? { width, chat: BARE } : { width, posts: BARE.map((one, i) => post(i + 1, one.url, [], { card: one })) });
+      const all = await besideHide(page);
+      expect(all.length === BARE.length, `${all.length} cards`);
+      const size = width < 768 ? 36 : 24;
+      for (const [i, { whole, hide, taken }] of all.entries()) {
+        expect(hide && Math.abs(hide.right - hide.left - size) < 0.5 && Math.abs(hide.bottom - hide.top - size) < 0.5, `card ${i + 1}: the x is ${JSON.stringify(hide)}`);
+        expect(hide.right <= whole.right && hide.bottom <= whole.bottom, `card ${i + 1}: the x leaves the card`);
+        const hit = taken.find((box) => box.left < hide.right + 2 && box.right > hide.left - 2 && box.top < hide.bottom && box.bottom > hide.top);
+        expect(!hit, `card ${i + 1}: words at ${JSON.stringify(hit)} under the x at ${JSON.stringify(hide)}`);
+      }
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/bare-${width}-${where}.png` });
+    };
+
+  TESTS[`${width} wide: a card without an x keeps its whole width`] = async (start) => {
+    const { page } = await start({ width, hides: false, posts: BARE.map((one, i) => post(i + 1, one.url, [], { card: one })) });
+    const all = await besideHide(page);
+    expect(all.length === BARE.length && all.every((one) => !one.hide && one.pad === '10px' && Math.abs(one.whole.right - one.domain.right - 11) < 0.6), JSON.stringify(all.map((one) => [one.hide, one.pad, one.whole.right - one.domain.right])));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/bare-${width}-no-x.png` });
   };
 
   TESTS[`${width} wide: a card arrives above without moving what is read`] = async (start) => {

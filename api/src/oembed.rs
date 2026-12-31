@@ -4,6 +4,7 @@ use url::Url;
 use crate::og::{self, Page, DESCRIPTION_CHARS, SITE_CHARS, TITLE_CHARS};
 
 const REDDIT: [&str; 7] = ["reddit.com", "www.reddit.com", "old.reddit.com", "new.reddit.com", "np.reddit.com", "sh.reddit.com", "m.reddit.com"];
+const REDDIT_SHORT: [&str; 2] = ["redd.it", "www.redd.it"];
 const X: [&str; 6] = ["x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "mobile.x.com"];
 
 fn named(url: &Url, hosts: &[&str]) -> bool {
@@ -14,23 +15,30 @@ fn plain_word(raw: &str) -> bool {
     !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+fn segments(url: &Url) -> Vec<&str> {
+    url.path().split('/').filter(|s| !s.is_empty()).collect()
+}
+
 fn reddit_post(url: &Url) -> Option<String> {
-    if !named(url, &REDDIT) {
-        return None;
-    }
-    let segs: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
-    match segs[..] {
-        [kind @ ("r" | "user" | "u"), place, "comments", id, ..] if plain_word(place) && plain_word(id) => Some(format!("https://www.reddit.com/{kind}/{place}/comments/{id}/")),
-        _ => None,
-    }
+    let segs = segments(url);
+    let (kind, place, id) = match segs[..] {
+        [id] if named(url, &REDDIT_SHORT) => ("r", "all", id),
+        ["comments", id, ..] if named(url, &REDDIT) => ("r", "all", id),
+        [kind @ ("r" | "user" | "u"), place, "comments", id, ..] if named(url, &REDDIT) => (kind, place, id),
+        _ => return None,
+    };
+    (plain_word(place) && plain_word(id)).then(|| format!("https://www.reddit.com/{kind}/{place}/comments/{id}/"))
+}
+
+fn reddit_share(url: &Url) -> bool {
+    named(url, &REDDIT) && matches!(segments(url)[..], ["r" | "user" | "u", _, "s", _])
 }
 
 fn x_post(url: &Url) -> Option<String> {
     if !named(url, &X) {
         return None;
     }
-    let segs: Vec<&str> = url.path().split('/').filter(|s| !s.is_empty()).collect();
-    match segs[..] {
+    match segments(url)[..] {
         [who, "status" | "statuses", id, ..] if plain_word(who) && id.bytes().all(|b| b.is_ascii_digit()) => Some(format!("https://x.com/{who}/status/{id}")),
         ["i", "web", "status", id, ..] if id.bytes().all(|b| b.is_ascii_digit()) => Some(format!("https://x.com/i/status/{id}")),
         _ => None,
@@ -45,7 +53,7 @@ pub(crate) fn address(url: &Url) -> Option<Url> {
 }
 
 pub(crate) fn says_nothing(url: &Url) -> bool {
-    named(url, &X)
+    named(url, &X) || named(url, &REDDIT_SHORT) || reddit_share(url)
 }
 
 fn first_words(html: &str) -> &str {
@@ -89,6 +97,10 @@ mod tests {
         ] {
             assert_eq!(asked(raw).as_deref(), Some(reddit), "{raw}");
         }
+        let short = "https://www.reddit.com/oembed?url=https%3A%2F%2Fwww.reddit.com%2Fr%2Fall%2Fcomments%2Fpbmy5y%2F";
+        for raw in ["https://redd.it/pbmy5y", "http://www.redd.it/pbmy5y/?utm_source=share", "https://www.reddit.com/comments/pbmy5y", "https://old.reddit.com/comments/pbmy5y/debate/"] {
+            assert_eq!(asked(raw).as_deref(), Some(short), "{raw}");
+        }
         let x = "https://publish.x.com/oembed?omit_script=1&dnt=1&url=https%3A%2F%2Fx.com%2Fjack%2Fstatus%2F20";
         for raw in ["https://x.com/jack/status/20", "https://twitter.com/jack/status/20?s=20", "https://mobile.twitter.com/jack/status/20/photo/1"] {
             assert_eq!(asked(raw).as_deref(), Some(x), "{raw}");
@@ -100,7 +112,13 @@ mod tests {
         for raw in [
             "https://www.reddit.com/r/linux/",
             "https://www.reddit.com/user/spez/",
-            "https://www.reddit.com/comments/pbmy5y",
+            "https://www.reddit.com/r/linux/s/AUrfQETViO",
+            "https://redd.it/",
+            "https://redd.it/pbmy5y/more",
+            "https://redd.it/pb%20my5y",
+            "https://i.redd.it/pbmy5y.jpg",
+            "https://v.redd.it/pbmy5y",
+            "https://redd.it.evil.example/pbmy5y",
             "https://x.com/jack",
             "https://x.com/jack/status/20x",
             "https://x.com/ja%20ck/status/20",
@@ -110,8 +128,17 @@ mod tests {
         ] {
             assert_eq!(asked(raw), None, "{raw}");
         }
-        assert!(says_nothing(&Url::parse("https://x.com/jack").unwrap()));
-        assert!(!says_nothing(&Url::parse("https://www.reddit.com/r/linux/").unwrap()));
+    }
+
+    #[test]
+    fn a_page_that_refuses_us_is_not_asked() {
+        let quiet = |raw: &str| says_nothing(&Url::parse(raw).unwrap());
+        for raw in ["https://x.com/jack", "https://redd.it/pbmy5y", "https://www.reddit.com/r/linux/s/AUrfQETViO", "https://reddit.com/r/linux/s/AUrfQETViO/?share_id=x"] {
+            assert!(quiet(raw), "{raw}");
+        }
+        for raw in ["https://www.reddit.com/r/linux/", "https://www.reddit.com/r/linux/comments/pbmy5y/", "https://i.redd.it/pbmy5y.jpg", "https://example.com/r/linux/s/AUrfQETViO"] {
+            assert!(!quiet(raw), "{raw}");
+        }
     }
 
     #[test]
