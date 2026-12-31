@@ -141,14 +141,12 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
         None => history::stream_id(&message)?,
     };
     let mut tx = s.db.begin().await?;
-    let there: Option<i32> = sqlx::query_scalar("SELECT 1 FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE")
+    let uid: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE")
         .bind(&server)
         .bind(&channel)
         .fetch_optional(&mut *tx)
         .await?;
-    if there.is_none() {
-        return Err(no_such_channel());
-    }
+    let uid = uid.ok_or_else(no_such_channel)?;
     let line = match sealed {
         Some(n) => sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3")
             .bind(n)
@@ -191,7 +189,7 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
     tx.commit().await?;
     if !already {
         log::info!("{}: pinned {id} in #{channel} of {server}", who.name);
-        tell_channel(&s, &server, &channel, "pin", json!({ "channel": channel, "id": id })).await;
+        tell_channel(&s, &server, uid, "pin", json!({ "channel": channel, "id": id })).await;
     }
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3");
     let rows: Vec<PinRow> = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db)).await?;
@@ -210,15 +208,18 @@ async fn unpin(State(s): State<AppState>, Path((group, channel, message)): Path<
         Some(n) => format!("s{n}"),
         None => history::stream_id(&message)?,
     };
-    let gone = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
-        .bind(&server)
-        .bind(&channel)
-        .bind(&id)
-        .execute(&s.db)
-        .await?;
-    if gone.rows_affected() > 0 {
+    let gone: Option<Uuid> = sqlx::query_scalar(
+        "DELETE FROM channel_pins p USING channels c
+         WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3 AND c.server = p.server AND c.name = p.channel RETURNING c.uid",
+    )
+    .bind(&server)
+    .bind(&channel)
+    .bind(&id)
+    .fetch_optional(&s.db)
+    .await?;
+    if let Some(uid) = gone {
         log::info!("{}: unpinned {id} in #{channel} of {server}", who.name);
-        tell_channel(&s, &server, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
+        tell_channel(&s, &server, uid, "unpin", json!({ "channel": channel, "id": id })).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

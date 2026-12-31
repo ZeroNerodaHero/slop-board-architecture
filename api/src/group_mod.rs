@@ -2490,6 +2490,7 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
     }
     let Removable { group, channel, mut held, id, line } = removable(&s, &who, &group, &channel, &id, To::Delete).await?;
     let mut r = s.redis.clone();
+    let uid = held.uid;
     let unpinned = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
         .bind(&group)
         .bind(&channel)
@@ -2504,7 +2505,7 @@ async fn delete_line(s: AppState, who: crate::auth::Account, group: String, chan
     crate::let_go::of_a_group_line(&s, noted).await;
     removed?;
     if unpinned.rows_affected() > 0 {
-        groups::tell_channel(&s, &group, &channel, "unpin", json!({ "channel": channel, "id": id })).await;
+        groups::tell_channel(&s, &group, uid, "unpin", json!({ "channel": channel, "id": id })).await;
     }
     log::info!("{}: deleted {}'s line {id} in #{channel} of {group}", who.name, line.from);
     Ok(StatusCode::NO_CONTENT)
@@ -5306,6 +5307,34 @@ mod tests {
                 .map(|e| (e.get::<String>("what").unwrap(), e.get::<String>("only").map(|ids| serde_json::from_str(&ids).unwrap())))
                 .collect()
         }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_kept_channels_news_is_told_to_its_audience() {
+        let k = keeps("aud").await;
+        sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($1, '1-0', now(), 0, 'someone', 'words', false)").bind(format!("{}/staff", k.group)).execute(&k.db).await.unwrap();
+        let steps = [
+            ("POST", "/channels/staff/pins/1-0", json!({}), "pin"),
+            ("DELETE", "/channels/staff/pins/1-0", json!({}), "unpin"),
+            ("POST", "/channels/staff/pins/1-0", json!({}), "pin"),
+            ("DELETE", "/channels/staff/messages/1-0", json!({}), "unpin"),
+            ("PUT", "/channels/staff/cooldown", json!({ "seconds": 5 }), "channel_cooldown"),
+            ("PUT", "/channels/staff", json!({ "about": "words" }), "channel_about"),
+            ("PUT", "/channels/staff", json!({ "name": "crew" }), "channel_renamed"),
+        ];
+        let named = steps.each_ref().map(|step| step.3);
+        for (method, path, body, _) in steps {
+            let (status, said) = k.send(method, "owner", path, body).await;
+            assert!(status.is_success(), "{method} {path}: {status} {said}");
+        }
+        let again = k.send("DELETE", "owner", "/channels/crew/pins/1-0", json!({})).await.0;
+        let told: Vec<_> = k.told_since(&k.since).await.into_iter().filter(|(what, _)| named.contains(&what.as_str())).collect();
+        let mut audience: Vec<uuid::Uuid> = k.people.iter().filter(|p| SEES_ALL.contains(&p.0) || p.0 == "holder").map(|p| p.1).collect();
+        audience.sort();
+        k.done().await;
+        assert_eq!(again, StatusCode::NO_CONTENT, "a pin that is not there");
+        assert_eq!(told, named.map(|what| (what.to_owned(), Some(audience.clone()))));
     }
 
     async fn a_channel_loses_its_last_role(public: bool) {
