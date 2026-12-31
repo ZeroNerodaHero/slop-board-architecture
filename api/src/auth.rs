@@ -1056,6 +1056,46 @@ pub(crate) mod tests {
         tx
     }
 
+    pub(crate) type Change = std::sync::Arc<dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync>;
+
+    #[derive(Clone, Default)]
+    pub(crate) struct Gap(std::sync::Arc<std::sync::Mutex<(usize, Option<Change>)>>);
+
+    impl Gap {
+        pub(crate) fn before(&self, query: usize, change: Change) {
+            *self.0.lock().unwrap() = (query, Some(change));
+        }
+
+        pub(crate) fn unreached(&self) -> bool {
+            self.0.lock().unwrap().1.take().is_some()
+        }
+
+        fn next(&self) -> Option<Change> {
+            let mut gap = self.0.lock().unwrap();
+            gap.0 = gap.0.saturating_sub(1);
+            if gap.0 == 0 { gap.1.take() } else { None }
+        }
+
+        pub(crate) async fn pool(&self) -> PgPool {
+            test_db().await.close().await;
+            let gap = self.clone();
+            sqlx::postgres::PgPoolOptions::new()
+                .max_connections(1)
+                .before_acquire(move |_, _| {
+                    let change = gap.next();
+                    Box::pin(async move {
+                        if let Some(change) = change {
+                            change().await;
+                        }
+                        Ok(true)
+                    })
+                })
+                .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+                .await
+                .unwrap()
+        }
+    }
+
     pub(crate) async fn let_go_after_a_cut(held: sqlx::Transaction<'static, sqlx::Postgres>) {
         tokio::time::sleep(crate::db_pool::LONGEST_STATEMENT + std::time::Duration::from_secs(1)).await;
         held.rollback().await.expect("let go");

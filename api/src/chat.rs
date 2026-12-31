@@ -4903,6 +4903,58 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn a_line_is_stored_in_the_channel_it_was_written_for() {
+        use crate::auth::tests::{row, test_db, Change, Gap};
+        let gap = Gap::default();
+        let (s, _stop) = state_on(gap.pool().await).await;
+        let db = test_db().await;
+        let group = format!("lsc{}", std::process::id());
+        let user = row(&db, &group, Some("h")).await;
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'LSC', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $1, $2)").bind(&group).bind(user).execute(&db).await.unwrap();
+        let w = account_who(&group, user);
+        let mut wrong = Vec::new();
+        for how in ["renamed", "taken"] {
+            for query in 1.. {
+                let (old, new) = (format!("{group}/{how}-o{query}"), format!("{group}/{how}-n{query}"));
+                crate::set_aside::tests::open_room(&db, &old).await;
+                let uid: Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server || '/' || name = $1").bind(&old).fetch_one(&db).await.unwrap();
+                let change: Change = {
+                    let (db, redis, old, new) = (db.clone(), s.redis.clone(), old.clone(), new.clone());
+                    Arc::new(move || {
+                        let (db, redis, old, new) = (db.clone(), redis.clone(), old.clone(), new.clone());
+                        Box::pin(async move {
+                            sqlx::query(&format!("UPDATE channels SET name = split_part($2, '/', 2), {} WHERE server || '/' || name = $1", crate::set_aside::RENAME_KEEPS_KEY)).bind(&old).bind(&new).execute(&db).await.unwrap();
+                            crate::set_aside::move_stream(&redis, &old, &new).await.ok().unwrap();
+                            if how == "taken" {
+                                sqlx::query("INSERT INTO channels (server, name, lines_key) SELECT split_part($1, '/', 1), split_part($1, '/', 2), $1 || '~'").bind(&old).execute(&db).await.unwrap();
+                            }
+                        })
+                    })
+                };
+                gap.before(query, change);
+                let said = accept(&s, &old, &group, &w, "words", &[], (None, None), None, Some(uid), &Saved::default()).await;
+                let unreached = gap.unreached();
+                let lines = async |room: &str| s.redis.clone().xlen::<_, usize>(room_key(room)).await.unwrap();
+                let (at_old, at_new) = (lines(&old).await, lines(&new).await);
+                let stored = if unreached { (1, 0) } else { (0, 1) };
+                if (at_old, at_new) != if said.is_ok() { stored } else { (0, 0) } {
+                    wrong.push(format!("{how}, before query {query}: said {}, {at_old} lines under the old name, {at_new} under the new", said.is_ok()));
+                }
+                let _: i64 = s.redis.clone().del(&[room_key(&old), room_key(&new)]).await.unwrap();
+                if unreached {
+                    assert!(query > 1, "{query}");
+                    break;
+                }
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = $1").bind(user).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn censor_mode_stars_the_word_and_sends_it_while_block_refuses_and_warns() {
         let (s, _stop) = test_state().await;
         let pool = s.db.clone();
