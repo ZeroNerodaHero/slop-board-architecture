@@ -276,6 +276,7 @@ export function leaveRoom(): void {
 }
 
 export const roomReads = (): number => roomLanded;
+export const roomAsks = (): number => roomAsk;
 
 export function reloadRoom(): Promise<void> {
   return open ? loadRoom() : Promise.resolve();
@@ -439,6 +440,7 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   const now = withSeq(store.get(roomAtom) ?? room, change);
   store.set(roomAtom, now);
   const reworded = { what: 'channel_about' as const, channel: done.name, about: done.about, uid: done.uid, seq: done.save_seq };
+  if (edit.about !== undefined && done.save_seq !== undefined) for (const load of loads) load.heard.push(reworded);
   if (edit.about === undefined || isOlder(now, reworded) || heard.some((change) => change.what === 'channel_about' && change.channel === done.name && change.about === done.about)) return done;
   if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withSeq(withAbout(now, reworded), reworded));
   return done;

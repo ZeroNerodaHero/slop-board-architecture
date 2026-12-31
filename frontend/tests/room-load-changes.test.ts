@@ -2320,6 +2320,31 @@ test('a room read before my save was stored lands after its answer: my save stil
   assert.deepEqual(about(), ['mine', 50])
 })
 
+for (const [what, answer] of [
+  ["a channel's about was stored", { about: 'mine', save_seq: 50 }],
+  ["a channel's about was left for somebody else's", { about: 'theirs', save_seq: 50, left: ['about'] }]
+] as const)
+  test(`a room read before ${what} lands after its answer: the words of the answer still show`, async () => {
+    counts()
+    await openThenAsk()
+    void editChannel(server, 'side', { about: 'mine', uid: 'u-side' })
+    await settle()
+    await edits[0]!(channel('side', { uid: 'u-side', ...answer }))
+    await asks[0]!.answer()
+    assert.deepEqual(aboutOfSide().slice(0, 2), [answer.about, 50])
+  })
+
+test("a channel's about is answered while a room read is on its way: what was heard of others before it is not lost", async () => {
+  counts()
+  await openThenAsk()
+  await tell({ what: 'about', about: 'theirs', seq: 49 })
+  void editChannel(server, 'side', { about: 'mine', uid: 'u-side' })
+  await settle()
+  await edits[0]!(channel('side', { uid: 'u-side', about: 'mine', save_seq: 50 }))
+  await asks[0]!.answer()
+  assert.deepEqual([about(), aboutOfSide()[0]], [['theirs', 49], 'mine'])
+})
+
 test('the open lists are told of a ban or a lift, and of one from before the read only that it came late', async () => {
   const ban = (seq?: number) => ({ what: 'banned', who: 'dan', reason: 'spam', members: 1, seq })
   const lift = (seq?: number) => ({ what: 'unbanned', who: 'dan', seq })

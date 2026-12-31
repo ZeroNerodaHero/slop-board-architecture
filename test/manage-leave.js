@@ -962,7 +962,7 @@ const windowPress = async (it, what, slow, words = 'one', others = {}) => {
   if (!it.phone) await it.page.locator('#group-channels li', { hasText: '#music' }).hover();
   await it.press('#channel-edit-music');
   for (const [other, more] of Object.entries(others)) await it.page.locator(`#${WINDOW[other][0]}`).fill(more);
-  await it.write(WINDOW[what][0], words);
+  if (words !== null) await it.write(WINDOW[what][0], words);
 };
 const windowOut = async (it, what, slow) => {
   await windowPress(it, what, slow);
@@ -1075,6 +1075,25 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
     same(now(it.at.room), 'theirs', 'what is stored');
   };
+  for (const saved of [false, true])
+    CASES[`channel window, ${what}: what another manager saved while it was open${saved ? ' after a save of its own' : ''} stays when the page is loaded again and the first one never arrived`] = async (it) => {
+      await windowPress(it, what, null, null);
+      if (saved) {
+        await it.page.locator(`#${id}`).fill('two');
+        await pressSave(it.page);
+        await it.until(() => now(it.at.room), 'two', 'what is stored first');
+        await it.page.locator('#channel-edit-submit').filter({ hasText: /^save$/ }).waitFor();
+      }
+      await it.page.locator(`#${id}`).fill('one');
+      theySave(it);
+      await says(it, newsOf(it));
+      it.at.slow = 'on its way';
+      await it.press('#channel-edit-submit');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      await leave(it, LEAVES['the page is loaded again']);
+      await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+      same(now(it.at.room), 'theirs', 'what is stored');
+    };
   CASES[`channel window, ${what}: broken off once and changed by another manager meanwhile, it says so and shows what is stored`] = async (it) => {
     it.at.breaks = 'the first';
     await windowOut(it, what, 'on its way');
