@@ -43,9 +43,9 @@ function answer(p, search, count, words) {
   return undefined;
 }
 
-async function open(browser, { path = '/board/random', width = 390, height = 760, view, shape, text, held, count = COUNT, computer = false } = {}) {
+async function open(browser, { path = '/board/random', width = 390, height = 760, view, shape, text, held, count = COUNT, computer = false, scale = 3, old = false } = {}) {
   const { defaultBrowserType, ...phone } = playwright.devices['iPhone 13'];
-  const context = await browser.newContext({ ...(computer ? {} : phone), viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ ...(computer ? {} : phone), viewport: { width, height }, deviceScaleFactor: computer ? 1 : scale, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript(
     ([key, look, round, size]) => {
       delete window.SharedWorker;
@@ -66,6 +66,7 @@ async function open(browser, { path = '/board/random', width = 390, height = 760
     const { pathname: p, search } = new URL(route.request().url());
     if (p.startsWith('/api/chat-images/')) {
       pictures.push(p + search);
+      if (old && search === '?thumb=816') return route.fulfill({ status: 400, body: '' }).catch(() => undefined);
       return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: picture(p) }).catch(() => undefined);
     }
     if (held && p.startsWith('/api/boards')) await held(p);
@@ -270,7 +271,7 @@ const TESTS = {
       async (start) => {
         const page = await start({ view });
         await wait(500);
-        const side = view === 'rows' ? 160 : 320;
+        const side = { rows: 160, cards: 816, columns: 320 }[view];
         expect(page.pictures.length > 0 && page.pictures.every((src) => src.endsWith(`?thumb=${side}`)), `asked for ${page.pictures.filter((src) => !src.endsWith(`?thumb=${side}`))}`);
         if (view !== 'rows') expect(page.pictures.length < 40, `${page.pictures.length} pictures were asked for at the top`);
         const marks = await page.evaluate(() => {
@@ -284,6 +285,20 @@ const TESTS = {
       }
     ])
   ),
+  'a card loads the small picture on a coarser screen and where the large one is refused': async (start) => {
+    for (const scale of [1, 2]) {
+      const page = await start({ view: 'cards', scale });
+      await wait(500);
+      expect(page.pictures.length > 0 && page.pictures.every((src) => src.endsWith('?thumb=320')), `at ${scale}: ${page.pictures}`);
+    }
+    const page = await start({ view: 'cards', old: true });
+    await page.waitForFunction(() => {
+      const img = document.querySelector('#phone-board-list img');
+      return img?.complete && img.naturalWidth > 0 && img.src.endsWith('?thumb=320');
+    });
+    const first = page.pictures.filter((src) => src.includes('/p0?'));
+    expect(first.join() === '/api/chat-images/p0?thumb=816,/api/chat-images/p0?thumb=320', `the first card asked for ${first}`);
+  },
   'a change of display stays at the thread at the top': async (start) => {
     const page = await start({ view: 'rows' });
     await menu(page);

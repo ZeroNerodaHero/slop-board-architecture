@@ -4433,7 +4433,7 @@
       "pr": 1762,
       "how": [
         "The header has back, the board name, a round + for a new thread, the view options, the search, and your pfp.",
-        "Each row or card shows the picture, title, replies and views. Two columns show the cards of the computer.",
+        "Each row or card shows the picture, title, replies and views. Two columns show the cards of the computer. Card pictures are sharp on phones with fine screens.",
         "Coming back from a thread puts you at the same place in the list."
       ],
       "also": [

@@ -31,7 +31,8 @@ const MAX_STORED_ANIMATED_BYTES: usize = 1024 * 1024;
 const FIT: Fit = Fit::Within(640, 240);
 const RATE_PER_WINDOW: i64 = 30;
 const RATE_WINDOW_SECS: i64 = 600;
-pub(crate) const THUMB_SIDES: [u32; 2] = [160, 320];
+pub(crate) const THUMB_SIDES: [u32; 3] = [160, SHARE_SIDE, 816];
+const SHARE_SIDE: u32 = 320;
 const THUMB_QUALITY: f32 = 75.0;
 const THUMB_WAIT: Duration = Duration::from_millis(250);
 static THUMBS: Semaphore = Semaphore::const_new(2);
@@ -236,7 +237,7 @@ async fn stored_thumb(s: &AppState, id: Uuid, side: u32) -> Option<Vec<u8>> {
 }
 
 pub(crate) async fn card_still(s: &AppState, id: Uuid) -> Option<Vec<u8>> {
-    if let Some(bytes) = stored_thumb(s, id, THUMB_SIDES[1]).await {
+    if let Some(bytes) = stored_thumb(s, id, SHARE_SIDE).await {
         return Some(bytes);
     }
     let mime: String = sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await.ok()??;
@@ -581,11 +582,13 @@ mod tests {
         assert_eq!(thumb_asked(None).unwrap(), (None, false));
         assert_eq!(thumb_asked(Some("thumb=160")).unwrap(), (Some(160), false));
         assert_eq!(thumb_asked(Some("thumb=320")).unwrap(), (Some(320), false));
+        assert_eq!(thumb_asked(Some("thumb=816")).unwrap(), (Some(816), false));
         assert_eq!(thumb_asked(Some("show=1")).unwrap(), (None, true));
         assert_eq!(thumb_asked(Some("")).unwrap(), (None, true));
         assert_eq!(thumb_asked(Some("v=3")).unwrap(), (None, true));
         for bad in [
             "thumb=161",
+            "thumb=720",
             "thumb=",
             "thumb",
             "thumb=abc",
@@ -629,6 +632,9 @@ mod tests {
         assert_eq!(thumb_size(1000, 1000, 160), Some((160, 160)));
         assert_eq!(thumb_size(1920, 1080, 320), Some((569, 320)));
         assert_eq!(thumb_size(600, 2400, 160), Some((160, 640)));
+        assert_eq!(thumb_size(1920, 1080, 816), Some((1451, 816)));
+        assert_eq!(thumb_size(3024, 4032, 816), Some((816, 1088)));
+        assert_eq!(thumb_size(1280, 720, 816), None);
         assert_eq!(thumb_size(320, 2000, 320), None);
         assert_eq!(thumb_size(100, 80, 160), None);
     }
@@ -651,6 +657,7 @@ mod tests {
         assert_ne!(thumb_key(id, 160), key_of(id, pictures::WEBP));
         assert_ne!(media::etag_of(&thumb_key(id, 160)), media::etag_of(&key_of(id, pictures::WEBP)));
         assert_ne!(media::etag_of(&thumb_key(id, 160)), media::etag_of(&thumb_key(id, 320)));
+        assert_ne!(media::etag_of(&thumb_key(id, 816)), media::etag_of(&thumb_key(id, 320)));
     }
 
     #[test]
