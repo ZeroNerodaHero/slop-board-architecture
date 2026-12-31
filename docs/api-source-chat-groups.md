@@ -374,6 +374,12 @@ message's are for those who may read them.
 
 `const RATE_PER_WINDOW`: Pictures per login per ten minutes. A chat, not a gallery.
 
+`const THUMB_SIDES`: The small copies of a public picture, by their short side: 160 (rows and tiles), 320 (the catalog,
+link cards) and 816 (the cards of a board on a phone). `?thumb=<side>` draws one on the first ask and keeps it beside the original; a
+picture that is animated or not larger is sent as it is, and one that is not public gets none. Deleting, the sweep and
+the purge at Cloudflare go over this list. A card at 430 px draws its picture 408 by 272 points. With three pixels per point a
+picture 3:2 or wider needs a short side of 816, and a square or tall one (it would need 1224) still has two pixels per point.
+
 `pub`: A chat picture kept: the row (postgres makes the id, the same as every other id, with the
 bytes' sha256 and the uploader's address), then the bytes; a failed save deletes the row.
 The upload's way in, and a chat video's poster's (chat_videos.rs), which the api drew itself.

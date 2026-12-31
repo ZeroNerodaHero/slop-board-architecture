@@ -702,6 +702,8 @@ board's name are one link, with a rule in the board's colour under the row.
 - `PhoneBoard` draws the threads in one of three displays: `rows` (the start), `cards` (one column, the picture as wide as the
   card, then title, text and counts) and `columns` (two columns of the desktop's `CatalogTile`). A card without a picture is only
   text. The bones have the shape of the display. Pictures ask for the 160px size in rows and the 320px size in the other two.
+  A card asks for the 816px size on a screen with more than two pixels per point (`cardSide` in `infra/thumb.ts`), and for the 320px size
+  when that one does not come, as from an api one build older.
   The choice is `phone` in `view-prefs.ts` with a key of its own (`boards:phone-view`), so the desktop's catalog or list stays as it is.
 - Sort and hidden words are the desktop's (`arrange`, `listAllows`), done in `stage.tsx`. A board has all its threads loaded, so a
   sort is right for the whole board. The archive comes in pages: with a sort other than bump the phone loads all of them first and

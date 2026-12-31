@@ -545,7 +545,8 @@ mod tests {
                 format!("/api/chat-images/{id}"),
                 format!("/api/chat-images/{id}?show=1"),
                 format!("/api/chat-images/{id}?thumb=160"),
-                format!("/api/chat-images/{id}?thumb=320")
+                format!("/api/chat-images/{id}?thumb=320"),
+                format!("/api/chat-images/{id}?thumb=816")
             ]
         );
         assert_eq!(
@@ -1333,7 +1334,9 @@ mod tests {
 
         set(id, "posted_kind = 'public', posted_at = now()").await;
         assert_eq!(all(id.to_string()).await, everybody(304, true), "on a board");
-        assert_eq!(all(format!("{id}?thumb=160")).await, everybody(304, true), "its small picture");
+        for side in crate::chat_images::THUMB_SIDES {
+            assert_eq!(all(format!("{id}?thumb={side}")).await, everybody(304, true), "its small picture {side}");
+        }
         assert_eq!(all(format!("{id}?show=1")).await, everybody(304, false), "asked with the cover off");
         assert_eq!(all(format!("{id}?x=1")).await, everybody(304, false), "another address of it");
         assert_eq!(all(id.simple().to_string()).await, everybody(304, false), "another spelling of the id");
@@ -1347,7 +1350,7 @@ mod tests {
         assert_eq!(all(id.to_string()).await, everybody(304, true), "plain again");
 
         remember_removed(&t.db, Kind::Image, id, None).await.unwrap();
-        for path in [id.to_string(), format!("{id}?thumb=160"), format!("{id}?show=1")] {
+        for path in [id.to_string(), format!("{id}?thumb=160"), format!("{id}?thumb=816"), format!("{id}?show=1")] {
             assert_eq!(all(path).await, everybody(410, false), "taken down");
         }
         sqlx::query("DELETE FROM media_removed WHERE id = $1").bind(id).execute(&t.db).await.unwrap();

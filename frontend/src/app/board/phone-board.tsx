@@ -1,5 +1,5 @@
 import { RiLockLine, RiPushpinLine } from '@remixicon/react'
-import { memo, useEffect, useLayoutEffect, useRef } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 
 import { CatalogTile, NoThreads, OpText } from '@/app/board/catalog'
@@ -15,6 +15,7 @@ import { PhoneSearchField, usePhoneSearch } from '@/app/search/phone-search'
 import type { Board, ThreadCard } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
 import { keptPlaces } from '@/infra/kept-tops'
+import { cardSide } from '@/infra/thumb'
 import { PhoneBar, TIGHT_BUTTON } from '@/shared-components/PhoneBar'
 import { PhoneSearchButton, PhoneSearchRow } from '@/shared-components/PhoneSearch'
 import { Bone, Skeleton } from '@/shared-components/Skeleton'
@@ -181,6 +182,11 @@ function Row({ card }: { card: ThreadCard }) {
   )
 }
 
+function CardPicture({ card }: { card: ThreadCard }) {
+  const [side, setSide] = useState(() => cardSide(window.devicePixelRatio))
+  return <LeadThumb src={card.thumb} video={card.video} side={side} onBroken={side === 320 ? undefined : () => setSide(320)} />
+}
+
 const Card = memo(function Card({ card }: { card: ThreadCard }) {
   const pictured = !!card.thumb || !!card.video
   return (
@@ -191,7 +197,7 @@ const Card = memo(function Card({ card }: { card: ThreadCard }) {
     >
       {pictured && (
         <span className={cn('relative block overflow-hidden bg-backgroundTertiary', CARD_PICTURE)}>
-          <LeadThumb src={card.thumb} video={card.video} side={320} />
+          <CardPicture key={card.thumb} card={card} />
         </span>
       )}
       <span className={CARD_WORDS}>

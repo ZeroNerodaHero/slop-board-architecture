@@ -310,6 +310,20 @@ mod tests {
         assert_eq!(claimed.keyless(), vec![(Kind::File, id(6))]);
     }
 
+    #[tokio::test]
+    async fn a_picture_goes_with_every_small_copy() {
+        let gone = Mutex::new(Vec::new());
+        delete_object(Kind::Image, id(1), "chat/original".into(), &|key: String| {
+            gone.lock().unwrap().push(key);
+            async { Ok(()) }
+        })
+        .await
+        .unwrap();
+        let mut keys: Vec<String> = [160, 320, 816].map(|side| chat_images::thumb_key(id(1), side)).into();
+        keys.push("chat/original".into());
+        assert_eq!(gone.into_inner().unwrap(), keys);
+    }
+
     #[test]
     fn the_log_line_counts_each_kind() {
         let mut swept = Swept::default();
