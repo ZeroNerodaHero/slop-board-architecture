@@ -39,3 +39,27 @@ test('one block at once gives its answer', () => {
   assert.equal(atOnce(block('a', 2, log)), 'a');
   assert.deepEqual(log, ['read a', 'write a', 'read a', 'write a']);
 });
+
+test('a block that fails leaves no other block half done', () => {
+  const log: string[] = [];
+  const held = function* (): Steps {
+    try {
+      yield 'write';
+      yield 'read';
+      log.push('went on');
+    } finally {
+      log.push('put back');
+    }
+  };
+  const broken = function* (): Steps {
+    yield 'write';
+    throw new Error('no room');
+  };
+  settleLater(held());
+  settleLater(broken());
+  assert.throws(settleWords, /no room/);
+  assert.deepEqual(log, ['put back']);
+  settleLater(job('a', 1, log));
+  settleWords();
+  assert.deepEqual(log, ['put back', 'read a', 'write a']);
+});

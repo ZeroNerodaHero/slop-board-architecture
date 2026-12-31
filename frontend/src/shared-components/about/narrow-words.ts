@@ -15,13 +15,17 @@ export function atOnce<T>(steps: Steps<T>): T {
 export function settleWords(): void {
   let going = waiting.map((steps) => ({ steps, wants: 'read' as Turn }));
   waiting = [];
-  for (let turn: Turn = 'read'; going.length > 0; turn = turn === 'read' ? 'write' : 'read') {
-    going = going.filter((one) => {
-      if (one.wants !== turn) return true;
-      const at = one.steps.next();
-      if (!at.done) one.wants = at.value;
-      return !at.done;
-    });
+  try {
+    for (let turn: Turn = 'read'; going.length > 0; turn = turn === 'read' ? 'write' : 'read') {
+      going = going.filter((one) => {
+        if (one.wants !== turn) return true;
+        const at = one.steps.next();
+        if (!at.done) one.wants = at.value;
+        return !at.done;
+      });
+    }
+  } finally {
+    for (const { steps } of going) steps.return();
   }
 }
 

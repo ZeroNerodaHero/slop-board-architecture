@@ -1165,6 +1165,10 @@ const UNTOLD = 320;
 const NARROW_PX = 14;
 const NARROW_REM = 3.7;
 
+const LONG = 400;
+const EACH_ALONE = /^[\t-~\u{a0}-\u{ac}\u{ae}-\u{2ff}\u{370}-\u{482}\u{48a}-\u{52f}\u{2010}-\u{2027}\u{2030}-\u{205e}\u{3000}-\u{3029}\u{3041}-\u{3096}\u{309b}-\u{30ff}\u{4e00}-\u{9fff}\u{ac00}-\u{d7a3}\u{ff01}-\u{ff60}]*$/u;
+
+const RESTING = ['content-visibility', 'contain-intrinsic-height'];
 const VIEW_STYLES = ['width', 'margin-left', 'font-size'];
 const APART = 'position:absolute;height:0;overflow:hidden;visibility:hidden;contain:strict;overflow-anchor:none';
 
@@ -1175,6 +1179,35 @@ function dropMarks(view: HTMLElement) {
     one.removeAttribute('data-mark');
     for (const name of ['font-size', 'min-width', '--gap', '--mark']) one.style.removeProperty(name);
   }
+}
+
+const lettersOnce = (text: string) => (EACH_ALONE.test(text) ? [...new Set(text)].join('') : text);
+
+const isGap = (node: Node | null) => node instanceof HTMLBRElement || node?.nodeName === 'WBR';
+
+function thinCopy<T extends Node>(from: T): T {
+  if (from instanceof Text) return document.createTextNode(lettersOnce(from.data)) as Node as T;
+  const copy = from.cloneNode(false) as T;
+  const kept = new Map<string, Node>();
+  for (const child of from.childNodes) {
+    if (isGap(child) && isGap(copy.lastChild)) continue;
+    const thin = thinCopy(child);
+    if (isGap(thin) || (thin instanceof Element && (thin.matches(MARKED) || thin.querySelector(MARKED)))) {
+      copy.appendChild(thin);
+      continue;
+    }
+    const inner = thin instanceof Text ? thin : thin.childNodes.length === 1 && thin.firstChild instanceof Text ? thin.firstChild : null;
+    const alone = inner !== null && inner.data !== '' && EACH_ALONE.test(inner.data);
+    const shape = thin instanceof Element ? (alone ? (thin.cloneNode(false) as Element) : thin).outerHTML : alone ? '' : inner?.data;
+    const kind = `${alone} ${shape}`;
+    const same = kept.get(kind);
+    if (!same) kept.set(kind, copy.appendChild(thin));
+    else {
+      if (alone) same.textContent = lettersOnce(same.textContent + inner.data);
+      if (copy instanceof HTMLOListElement) copy.start++;
+    }
+  }
+  return copy;
 }
 
 function* fitsAsDrawn(view: HTMLElement, left: number, right: number, scale: number, numbers: boolean): Steps<boolean> {
@@ -1202,18 +1235,20 @@ function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
   const numbers = inner <= NARROW_PX + NARROW_REM * sizeOf(document.documentElement) && view.querySelector('ol') !== null;
   const room = Math.max(0, roomOf(body));
   const untouched = view.style.width === '';
-  if (!(inner > 0) || (untouched && !numbers && (yield* fitsAsDrawn(view, left, inner - left, scale, false)))) return;
+  const long = view.textContent.length > LONG;
+  if (!(inner > 0) || (untouched && !numbers && !long && (yield* fitsAsDrawn(view, left, inner - left, scale, false)))) return;
   yield 'write';
   const cover = document.createElement('div');
   cover.style.cssText = `${APART};width:${inner}px`;
   const holder = document.createElement('div');
   holder.style.width = `${room}px`;
-  const copy = view.cloneNode(true) as HTMLElement;
+  const copy = thinCopy(view);
   dropMarks(copy);
+  for (const name of RESTING) copy.style.removeProperty(name);
   holder.append(copy);
   cover.append(holder);
   body.append(cover);
-  const fits = (!untouched || numbers) && (yield* fitsAsDrawn(copy, left, inner - left, scale, numbers));
+  const fits = (!untouched || numbers || long) && (yield* fitsAsDrawn(copy, left, inner - left, scale, numbers));
   yield 'write';
   if (fits) {
     cover.remove();
@@ -1243,17 +1278,40 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, s
     const most = (view.querySelector(LARGE) || RARE.test(view.textContent) ? ROOMY : PLAIN) + (view.querySelector(INSET) ? INDENT : 0);
     let seen = '';
     let small = false;
-    const steps = function* (): Steps {
-      const rem = sizeOf(document.documentElement);
-      const { width } = getComputedStyle(cell);
-      if (seen === `${width} ${rem}`) return;
-      seen = `${width} ${rem}`;
+    const long = view.textContent.length > LONG;
+    const rest = (tall: number) => {
+      view.style.setProperty('content-visibility', 'hidden');
+      view.style.setProperty('contain-intrinsic-height', `${tall}px`);
+    };
+    const measure = function* (width: number): Steps {
       const was = small;
-      small = parseFloat(width) - 2 * side <= most * rem;
+      small = width - 2 * side <= most * sizeOf(document.documentElement);
       if (small) yield* fitWords(el, view);
       else if (was) {
         yield 'write';
         dropMarks(view);
+      }
+    };
+    const steps = function* (): Steps {
+      try {
+        if (long && !seen) {
+          yield 'write';
+          rest(0);
+          yield 'read';
+        }
+        const { width } = getComputedStyle(cell);
+        const now = `${width} ${sizeOf(document.documentElement)}`;
+        if (seen === now) return;
+        if (long && seen) {
+          const tall = view.offsetHeight;
+          yield 'write';
+          rest(tall);
+          yield 'read';
+        }
+        seen = now;
+        yield* measure(parseFloat(width));
+      } finally {
+        if (long) for (const name of RESTING) view.style.removeProperty(name);
       }
     };
     const fit = () => settleLater(steps());
