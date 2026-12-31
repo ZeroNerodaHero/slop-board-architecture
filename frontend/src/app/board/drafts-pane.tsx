@@ -205,6 +205,7 @@ export function KeepDraftDialog({ subject, onKeep, onDiscard, onStay }: { subjec
       yes="keep draft"
       yesVariant="primary"
       onNoClick={onDiscard}
+      opensOn="yes"
       onYes={onKeep}
       onNo={onStay}
     />

@@ -55,12 +55,12 @@ const nodeOf = (name: string): FakeNode => {
       node.open = false
       setTimeout(() => (propsOf(node)?.onClose as ((e: unknown) => void) | undefined)?.({ stopPropagation: nothing }), 0)
     },
-    querySelector: () => null,
+    querySelector: (selector: string) => made.findLast((one) => `#${propsOf(one)?.id}` === selector) ?? null,
     querySelectorAll: () => [],
     contains: () => false,
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 390, height: TALL }),
     animate: () => ({ cancel: nothing, finished: Promise.resolve() }),
-    focus: nothing,
+    focus: () => void (page.activeElement = node),
     addEventListener: nothing,
     removeEventListener: nothing,
     setAttribute: nothing,
@@ -192,6 +192,20 @@ for (const [id, kept] of [['thread-keep-yes', ['my words']], ['thread-keep-no', 
       kept
     )
   })
+
+const focused = () => propsOf(page.activeElement as FakeNode)?.id
+
+test('the question about a draft opens on keep draft', () => {
+  press('new-thread-close')
+  assert.equal(focused(), 'thread-keep-yes')
+})
+
+test('the question about deleting a draft still opens on no', () => {
+  pass(600)
+  press('thread-tab-drafts')
+  press('thread-draft-delete')
+  assert.equal(focused(), 'draft-delete-no')
+})
 
 const subjects = () => readDrafts().map((draft) => draft.subject)
 const type = (value: string) => flushSync(() => (propsOf(live('thread-subject'))!.onChange as (e: unknown) => void)({ target: { value } }))
