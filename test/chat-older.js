@@ -2196,6 +2196,15 @@ const DRAG = {
       rests.push(now.gap);
     }
     return `${rests.join(', ')}px from the end`;
+  },
+  'a finger that pulls back once the glide has taken its line out of the list stops the chat there': async ({ context, page }) => {
+    const rests = [];
+    for (const turn of [0, 1, 2]) {
+      const { pull, lifted, now } = await meetsGlide(() => fingerInGlide(context, page, Infinity, 260, turn, { leaves: true }), ({ pull }) => pull.gone && pull.gap > GLIDES_PX);
+      expect(now.paused && now.bar && now.gap >= pull.gap - 1, `a pull ${Math.round(pull.gap)}px before the end: ${lifted.gap}px from the end at the lift, then ${JSON.stringify(now)}`);
+      rests.push(now.gap);
+    }
+    return `${rests.join(', ')}px from the end`;
   }
 };
 
@@ -2209,7 +2218,7 @@ async function meetsGlide(act, counts = () => true) {
   throw new Error(`the glide was over before the finger could stop it, 5 times: ${missed.join(', ')}`);
 }
 
-async function fingerInGlide(context, page, left, by, turn, { rest = 0, hold = 90, early = [], late = [] } = {}) {
+async function fingerInGlide(context, page, left, by, turn, { rest = 0, leaves = false, hold = 90, early = [], late = [] } = {}) {
   await tell(page, [{ jump: lineOf(165 + turn).id }]);
   await page.waitForTimeout(1600);
   const box = await page.locator('#chat-lines').boundingBox();
@@ -2229,7 +2238,13 @@ async function fingerInGlide(context, page, left, by, turn, { rest = 0, hold = 9
         while (!there() && performance.now() < until) await new Promise(requestAnimationFrame);
       };
       window.metAt = 0;
-      list.addEventListener('touchstart', () => (window.metAt = gap()), { once: true, passive: true, capture: true });
+      window.pull = { gap: 0, gone: false };
+      const met = ({ target }) => {
+        window.metAt = gap();
+        window.touched = target;
+        target.addEventListener('touchmove', () => (window.pull = { gap: gap(), gone: !target.isConnected }), { once: true, passive: true });
+      };
+      list.addEventListener('touchstart', met, { once: true, passive: true, capture: true });
       const from = list.scrollTop;
       document.querySelector('#chat-latest').click();
       await comes(() => list.scrollTop > from);
@@ -2242,6 +2257,7 @@ async function fingerInGlide(context, page, left, by, turn, { rest = 0, hold = 9
   expect(came <= left, `the chat did not glide: ${Math.round(came)}px from the end ${COMES_MS / 1000} s after the press`);
   await touch('touchStart');
   if (rest) await page.waitForTimeout(rest);
+  if (leaves) await page.waitForFunction(() => !window.touched.isConnected, null, { polling: 'raf', timeout: COMES_MS }).catch(() => undefined);
   for (let step = 0; by && step < 10; step++) {
     at.y += by / 10;
     await touch('touchMove');
@@ -2251,9 +2267,9 @@ async function fingerInGlide(context, page, left, by, turn, { rest = 0, hold = 9
   await touch('touchEnd');
   const lifted = await state(page, 261);
   if (late.length) await tell(page, [{ lines: late }]);
-  const met = await page.evaluate(() => window.metAt);
+  const { met, pull } = await page.evaluate(() => ({ met: window.metAt, pull: window.pull }));
   await page.waitForTimeout(2000);
-  return { met, lifted, now: await state(page, 261) };
+  return { met, pull, lifted, now: await state(page, 261) };
 }
 
 const SLOW_DRAG = {

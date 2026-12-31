@@ -1528,6 +1528,7 @@ export function FriendChat() {
   }, [searching]);
 
   useBottomPin(log, stuck, `${name}:${open}:${mobile}`);
+  useEffect(() => finger.lift, [finger, name, open, mobile]);
 
   useEffect(() => {
     const el = log.current;
@@ -2263,13 +2264,13 @@ export function FriendChat() {
                 }}
                 onTouchStart={(e) => {
                   const el = e.currentTarget;
-                  if (!finger.down(e, el, () => stopsShort(el))) settling.current = false;
+                  const pulled = () => {
+                    settling.current = false;
+                  };
+                  if (!finger.down(e, el, () => stopsShort(el), pulled)) pulled();
                 }}
                 onPointerCancel={() => {
                   settling.current = false;
-                }}
-                onTouchMove={(e) => {
-                  if (finger.moved(e, e.currentTarget)) settling.current = false;
                 }}
                 onKeyDown={(e) => {
                   if (!paused || !isEndKey(e)) return;

@@ -1057,13 +1057,15 @@ const ChatLog = memo(function ChatLog({
       };
       const finger = fingerInGlide(glide);
       const touched = (e: TouchEvent) =>
-        finger.down(e, el, () => {
-          grab();
-          noteSpot();
-        });
-      const pulled = (e: TouchEvent) => {
-        if (finger.moved(e, el)) grab();
-      };
+        finger.down(
+          e,
+          el,
+          () => {
+            grab();
+            noteSpot();
+          },
+          grab
+        );
       const pressed = (e: PointerEvent) => {
         if (e.pointerType !== 'touch') grab();
       };
@@ -1143,7 +1145,6 @@ const ChatLog = memo(function ChatLog({
       el.addEventListener('wheel', unstall, { passive: true });
       el.addEventListener('wheel', turnMarks, { passive: true });
       el.addEventListener('touchstart', touched, { passive: true });
-      el.addEventListener('touchmove', pulled, { passive: true });
       el.addEventListener('pointerdown', pressed);
       el.addEventListener('pointercancel', grab);
       el.addEventListener('scroll', hold, { passive: true });
@@ -1154,6 +1155,7 @@ const ChatLog = memo(function ChatLog({
       if (landing.current < 0 && back) goBackTo(back.spot, true);
       unhook.current = () => {
         unwatch();
+        finger.lift();
         el.removeEventListener('scroll', hold);
         el.removeEventListener('scroll', markBack);
         for (const type of HANDS) el.removeEventListener(type, letGo);
@@ -1167,7 +1169,6 @@ const ChatLog = memo(function ChatLog({
         el.removeEventListener('wheel', unstall);
         el.removeEventListener('wheel', turnMarks);
         el.removeEventListener('touchstart', touched);
-        el.removeEventListener('touchmove', pulled);
         el.removeEventListener('pointerdown', pressed);
         el.removeEventListener('pointercancel', grab);
       };
