@@ -1851,6 +1851,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const { name, cooldown, seers } = owed;
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: cooldown ?? open.cooldown };
+    last.current = null;
     press.owes(channelParts(sent, live, item).map((part) => ({ ...part, owed: owed[part.field as keyof ChannelOwed] !== undefined })));
     const done = (field: ChannelField) => () => press.done(field);
     const left: ChannelField[] = [];
