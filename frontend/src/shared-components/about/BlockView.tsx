@@ -983,6 +983,8 @@ function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, in
   }
 }
 
+const MOST_GROUPS = 24;
+
 function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
   useLayoutEffect(() => {
     const el = panel.current;
@@ -996,7 +998,16 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
       for (const one of large) one.style.fontSize = '';
       const room = widthAs(el, '100vw');
       for (const one of view.querySelectorAll('[data-flush]')) one.removeAttribute('data-flush');
-      for (const one of inset) one.toggleAttribute('data-flush', widthAs(one, 'min-content') > room + 0.05);
+      const each = Math.ceil(inset.length / MOST_GROUPS);
+      for (let at = 0; at < inset.length; at += each) {
+        const group = inset.slice(at, at + each);
+        for (const one of group) one.style.width = 'min-content';
+        const least = group.map((one) => parseFloat(getComputedStyle(one).width));
+        group.forEach((one, i) => {
+          one.style.width = '';
+          one.toggleAttribute('data-flush', least[i]! > room + 0.05);
+        });
+      }
       if (large.length > 0 && widthAs(view, 'min-content') > room + 0.05) shrinkLetters(view, large, room);
       shrinkMarks(el);
     };

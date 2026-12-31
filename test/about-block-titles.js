@@ -147,6 +147,8 @@ const FLOORED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [[cou
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
+const LISTS = 1000;
+const LISTED = [block('listed', { kind: 'schedule', md: Array.from({ length: LISTS }, (_, i) => ['- elm', '1. fern', '> moss'][i % 3]).join('\n\n') })];
 const LOOSE = laid({ list: { kind: 'schedule', md: '- moss\n- elm', h: 12 }, quote: { kind: 'schedule', md: '> moss', h: 12 } }, [2, 3]);
 const FIGURES = ['followers', 'dec', 'joined'];
 const JOINED = '2026-12-10T12:00:00Z';
@@ -1660,6 +1662,27 @@ const CASES = {
       same(await page.getByRole('link', { name: WORD }).count(), TAPPED.length, 'links read as one word');
     }
   },
+  'page: many lists of a day are measured in a few layouts': {
+    views: ['computer'],
+    only: 'chromium',
+    how: { blocks: LISTED },
+    async run({ page, view }) {
+      const meter = await page.context().newCDPSession(page);
+      await meter.send('Performance.enable');
+      const layouts = async () => (await meter.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount').value;
+      const opened = await layouts();
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator('[data-kind] [aria-live] li').last().waitFor();
+      await wait(500);
+      const wide = await layouts();
+      await page.setViewportSize({ width: 1000, height: view.height });
+      await wait(500);
+      const narrow = await layouts();
+      same(await page.locator('[data-kind] .about-md > :is(ul, ol, blockquote)').count(), LISTS, 'lists and quotes');
+      const found = { opening: wide - opened, narrower: narrow - wide };
+      same(Object.entries(found).filter(([, count]) => !(count > 0 && count < 100)), [], 'layouts');
+    }
+  },
   'page: the tiles of a gallery stay inside their block': {
     views: ALL,
     how: { blocks: NARROW },
@@ -1787,7 +1810,7 @@ const CASES = {
 (async () => {
   const jobsOf = (engine) =>
     Object.entries(CASES)
-      .flatMap(([name, { views }]) => views.map((view) => [name, view]))
+      .flatMap(([name, { views, only = engine }]) => (only === engine ? views.map((view) => [name, view]) : []))
       .filter(([name, view]) => ONLY.test(`${engine} ${view}: ${name}`))
       .filter((_, i) => i % PARTS === PART - 1);
   if (process.env.LIST) return console.log(ENGINES.flatMap((engine) => jobsOf(engine).map(([name, view]) => `${engine} ${view}: ${name}`)).join('\n'));
