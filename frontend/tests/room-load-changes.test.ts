@@ -2345,6 +2345,24 @@ test("a channel's about is answered while a room read is on its way: what was he
   assert.deepEqual([about(), aboutOfSide()[0]], [['theirs', 49], 'mine'])
 })
 
+test("a channel's about is answered after a newer one was heard, and a room read without counts lands behind it: the newer words stay", async () => {
+  await arrive(false)
+  asks = []
+  void editChannel(server, 'side', { name: 'calm', about: 'mine', uid: 'u-side' })
+  await settle()
+  await tell({ ...moves('side', 'calm'), uid: 'u-side', seq: 50 })
+  await tell({ ...words('mine', 50), channel: 'calm' })
+  truth = { ...truth, channels: truth.channels.map((one) => (one.uid === 'u-side' ? { ...one, name: 'calm', about: 'theirs' } : one)) }
+  await tell({ ...words('theirs', 51), channel: 'calm' })
+  holds = true
+  void reloadRoom()
+  await settle()
+  await edits[0]!(channel('calm', { uid: 'u-side', about: 'mine', save_seq: 50 }))
+  assert.deepEqual([asks.length, aboutOfSide()[0]], [1, 'theirs'])
+  await asks[0]!.answer()
+  assert.equal(aboutOfSide()[0], 'theirs')
+})
+
 test('the open lists are told of a ban or a lift, and of one from before the read only that it came late', async () => {
   const ban = (seq?: number) => ({ what: 'banned', who: 'dan', reason: 'spam', members: 1, seq })
   const lift = (seq?: number) => ({ what: 'unbanned', who: 'dan', seq })
