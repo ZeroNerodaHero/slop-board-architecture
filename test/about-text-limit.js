@@ -594,6 +594,11 @@ const readsAll = (rows, words) => ['odd', async (at) => {
 }];
 const webName = (name) => `https://${name}.example/`;
 const CODED_SIGNS = [['a\u2215b', 'xn--ab-6bv'], ['a\u2044b', 'xn--ab-c6t'], ['a\u29f8b', 'xn--ab-88z'], ['a\u2571b', 'xn--ab-wfx'], ['a\ua789b', 'xn--ab-jz8h'], ['a\u01c3b', 'xn--ab-z1a'], ['a\u0338b', 'xn--ab-yyb'], ['a\u00b7b', 'xn--ab-0ea'], ['a\u30fbb', 'xn--ab-3n4a']];
+const IN_SIGNS = [['\u{1f43a}.example', 'xn--fp8h.example'], ['sh\u201dop.example', 'xn--shop-hb7a.example'], ['col\u00b7lecci\u00f3.cat', 'xn--collecci-ioa91d.cat'], ['\u30a2\u30fb\u30a4.example', 'xn--ccke4x.example']];
+const DOTS_CODED = [
+  ['col\u00b7lecci\u00f3.example', 'xn--collecci-ioa91d.example'], ['l\u00b7l.example', 'xn--ll-0ea.example'], ['\u30a2\u30fbb.example', 'xn--b-eeu1m.example'],
+  ['a\u30fb\u30a4.example', 'xn--a-jeuum.example'], ['\u30fb\u30a2.example', 'xn--cckyj.example'], ['\u30a2\u30fb.example', 'xn--cckzj.example']
+];
 const OLD_LINKS = ['panel', 'image', 'gallery', 'buttons'].map((kind, i) => {
   const href = webName(CODED_SIGNS[i][1]);
   const items = [{ label: '', href, file: 0 }, ...(kind === 'buttons' ? [{ label: 'moss', href: '', file: 0 }] : [])];
@@ -2132,7 +2137,8 @@ const tests = {
   'link: a start behind a start stays marked, after a leave, a letter and back, and opened again': readsAll(['https://http', 'http://https', 'http://http', 'https://http/', 'http://https/', 'http://http/', 'https://https', 'https://https/'].map((text) => [text]), TWO_STARTS),
   'link: a typed name with a sign like a part of an address shows its coded form': readsAll(CODED_SIGNS.map(([name, code]) => [`${name}.example`, webName(code)]), ''),
   'link: a coded name with a sign like a part of an address stays coded': readsAll(CODED_SIGNS.map(([, code]) => [`${code}.example`, webName(code)]), ''),
-  'link: emoji, a quote and middle dots in their own spelling stay in their signs': readsAll([['\u{1f43a}', 'xn--fp8h'], ['sh\u201dop', 'xn--shop-hb7a'], ['col\u00b7lecci\u00f3', 'xn--collecci-ioa91d'], ['\u30a2\u30fb\u30a4', 'xn--ccke4x']].map(([name, code]) => [`${name}.example`, webName(code), webName(name)]), ''),
+  'link: emoji, a quote and middle dots in their own spelling stay in their signs': readsAll(IN_SIGNS.flatMap(([name, code]) => [name, code, `https://${name}/`].map((text) => [text, `https://${code}/`, `https://${name}/`])), ''),
+  'link: a middle dot away from its own spelling shows the coded name': readsAll(DOTS_CODED.flatMap(([name, code]) => [name, code, `https://${code}/`].map((text) => [text, `https://${code}/`])), ''),
   'link: a visitor and the preview read coded names on buttons, pictures and galleries': [[block(FIRST, 1, 'odd'), ...OLD_LINKS], async ({ page, phone }) => {
     const want = OLD_LINKS.map((_, i) => `${CODED_SIGNS[i][1]}.example`).sort();
     const reads = async (scope) => {

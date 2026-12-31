@@ -46,7 +46,8 @@ const OWN_LETTERS = {
 };
 const AWAY_FROM_HOME = new RegExp(Object.entries(OWN_LETTERS).map(([own, signs]) => `(?:^|[^${own}])[${signs}](?:$|[^${own}])`).join('|'), 'u');
 const MIDDLE_DOT_ALONE = /(?:^|[^l])\u00b7|\u00b7(?:$|[^l])/;
-const HAS_JAPANESE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const JAPANESE_LETTER = `(?=[\\p{L}\\p{Nl}])[${JAPANESE}]`;
+const KANA_DOT_ALONE = new RegExp(`(?:^|(?!${JAPANESE_LETTER})[^])\u30fb|\u30fb(?!${JAPANESE_LETTER})`, 'u');
 
 function nextBias(delta: number, size: number, first: boolean): number {
   let left = Math.floor(delta / (first ? 700 : 2));
@@ -85,16 +86,17 @@ export function decoded(code: string): string | null {
   return out.join('');
 }
 
-function readsAsAddress(name: string): boolean {
-  return LIKE_ADDRESS.test(name) || AWAY_FROM_HOME.test(name) || MIDDLE_DOT_ALONE.test(name) || (name.includes('\u30fb') && !HAS_JAPANESE.test(name));
+function readsAsAddress(name: string, catalan: boolean): boolean {
+  return LIKE_ADDRESS.test(name) || AWAY_FROM_HOME.test(name) || (catalan ? MIDDLE_DOT_ALONE.test(name) : name.includes('\u00b7')) || KANA_DOT_ALONE.test(name);
 }
 
 export function inLetters(host: string): string {
+  const catalan = host.endsWith('.cat');
   const labels = host.split('.').map((label) => {
     const name = label.startsWith(START) ? decoded(label.slice(START.length)) : label;
     if (name === null) return label;
     const latin = LATIN.test(name);
-    return UNSEEN.test(latin ? name : name.replace(JOINERS, '')) || (latin && LIKE_LATIN.test(name)) || readsAsAddress(name) ? label : name;
+    return UNSEEN.test(latin ? name : name.replace(JOINERS, '')) || (latin && LIKE_LATIN.test(name)) || readsAsAddress(name, catalan) ? label : name;
   });
   return labels.join('.');
 }
