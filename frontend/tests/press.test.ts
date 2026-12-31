@@ -131,6 +131,17 @@ const page = (...items: object[]) => ({ items, next_cursor: null, total: items.l
 const FLIP = { shield_id: 's2', epoch: {} as never, wraps: [], keepers: [] }
 const ROOM = ''
 const SOON = Math.floor(Date.now() / 1000)
+const DATE = () => ({ date: new Date().toUTCString() })
+const timed = (began: number, seconds: number, more: object = {}) => ({
+  name: 'pal1',
+  by: 'ann',
+  reason: '',
+  created_at: 5,
+  get until() {
+    return Math.floor(Date.now() / 1000) + began + seconds
+  },
+  ...more
+})
 const invite = (code: string, more: object = {}) => ({ code, created_by: 'ann', auto_approve: false, revoked: false, created_at: 5000, expires_at: 86405000, ...more })
 const seated = (more: object) => ({ talk: [{ name: 'pal1', uid: 'u1', since: 1, ...more }] })
 const OUT = { mine: false, shield: null, join: null }
@@ -150,8 +161,8 @@ const KINDS: [string, () => Promise<unknown>, string, object | null, object | nu
   ['delete role', () => presses.deleteRole('garden', 'r1'), ROOM, roomOf(), roomOf({ roles: [] }), 'deleted'],
   ['give role', () => presses.holdRole('garden', 'r2', 'pal1', true), ROOM, roomOf(), roomOf({ holders: { r2: ['pal1'] } }), 'saved'],
   ['take role', () => presses.holdRole('garden', 'r1', 'pal1', false), ROOM, roomOf(), roomOf({ holders: {} }), 'saved'],
-  ['time out', () => presses.timeout('garden', 'pal1', 60), '/timeouts', page({ name: 'pal10', until: 5, created_at: 5 }), page({ name: 'pal1', until: 66, created_at: 5 }), 'saved'],
-  ['extend', () => presses.timeout('garden', 'pal1', 4200, { was: SOON + 600, add: 3600 }), '/timeouts', page({ name: 'pal1', until: SOON + 600, created_at: 5 }), page({ name: 'pal1', until: SOON + 4203, created_at: 5 }), 'extended'],
+  ['time out', () => presses.timeout('garden', 'pal1', 60), '/timeouts', page({ name: 'pal10', until: 5, created_at: 5 }), page(timed(0, 60)), 'saved'],
+  ['extend', () => presses.timeout('garden', 'pal1', 4200, { was: SOON + 600, add: 3600 }), '/timeouts', page({ name: 'pal1', until: SOON + 600, created_at: 5 }), page(timed(0, 4200)), 'extended'],
   ['lift', () => presses.liftTimeout('garden', 'pal1'), '/timeouts', page({ name: 'pal1', until: 5 }), page({ name: 'pal10', until: 5 }), 'lifted'],
   ['kick', () => presses.kick('garden', 'pal1'), '/members/pal1', { name: 'pal1' }, null, 'kicked'],
   ['ban', () => presses.ban('garden', 'pal1', ' too  loud'), '/bans', page({ name: 'pal10', reason: '' }), page({ name: 'pal1', reason: 'too loud' }), 'banned'],
@@ -191,7 +202,7 @@ for (const [what, go, reads, before, after, doing] of KINDS)
         const url = new URL(path, 'http://local')
         asked.push(`${init.method} ${url.pathname}`)
         if (init.method !== 'GET') throw late()
-        return new Response(JSON.stringify(status === 500 ? { error: 'server trouble' } : (held ?? { error: 'gone' })), { status: status === 200 && held === null ? 404 : status })
+        return new Response(JSON.stringify(status === 500 ? { error: 'server trouble' } : (held ?? { error: 'gone' })), { status: status === 200 && held === null ? 404 : status, headers: DATE() })
       }) as typeof fetch
       if (what === 'channel order') store.set(roomAtom, roomOf() as never)
       try {
@@ -208,7 +219,6 @@ for (const [what, go, reads, before, after, doing] of KINDS)
 
 for (const [what, go, held] of [
   ['a page of a list that goes on does not say that a name is gone', () => presses.unban('garden', 'pal1'), { ...page({ name: 'pal10' }), next_cursor: 'more' }],
-  ['another length of a timeout is not the one asked for', () => presses.timeout('garden', 'pal1', 86400), page({ name: 'pal1', until: 605, created_at: 5 })],
   ['a mute of somebody who left the call is not known', () => presses.voiceMute('garden', 'pal1', true), roomOf()],
   ['a channel somebody else described since is not known to be saved', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { about: 'loud' }), roomOf({ channels: [{ name: 'music', about: 'quiet', uid: 'u2' }] })],
   ['a channel that is gone is not known to be saved', () => presses.editChannel('garden', { uid: 'u2', name: 'music' }, { name: 'music', about: '' }, { about: 'loud' }), roomOf({ channels: [] })],
@@ -224,7 +234,7 @@ for (const [what, go, held] of [
     const { fetch } = globalThis
     globalThis.fetch = (async (_: string, init: RequestInit) => {
       if (init.method !== 'GET') throw late()
-      return new Response(JSON.stringify(held), { status: 200 })
+      return new Response(JSON.stringify(held), { status: 200, headers: DATE() })
     }) as typeof fetch
     try {
       await assert.rejects(go(), (err) => err instanceof NoAnswer)
@@ -266,7 +276,7 @@ const answered = async (run: () => Promise<unknown>, answer: (ask: string) => Re
     store.set(roomAtom, null)
   }
 }
-const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status })
+const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: DATE() })
 const LINE_ID = '1700000000000-0'
 const line = (id: string) => ({ id, from: 'pal1', verified: true, text: 'hello', groups: [] })
 const DELETE = `DELETE /api/groups/garden/channels/music/messages/${LINE_ID}`
@@ -308,17 +318,34 @@ for (const [what, run, sent] of [
     assert.deepEqual([told, asked!.length], [null, sent])
   })
 
-for (const [how, until, told] of [
-  ['the old end still stands', SOON + 600, 'not saved: no answer'],
-  ['the new end is there', SOON + 603, null]
-] as const)
-  test(`a second timeout of the same length without an answer, ${how}`, async () => {
-    store.set(roomAtom, TIMED as never)
+const NOT_SAVED = 'not saved: no answer'
+const NOT_KNOWN = 'no answer'
+const OLDER = { by: 'pal2' }
+for (const [how, roster, held, told, headers] of [
+  ['the old end still stands', TIMED, [{ ...timed(0, 0), until: SOON + 600 }], NOT_SAVED],
+  ['the new end is there', TIMED, [timed(1, 600)], null],
+  ['the new end is there after a slow answer', roomOf({ roster: [{ name: 'pal1', timeout: SOON + 60 }] }), [timed(-1, 600)], null],
+  ['somebody else changed it since', TIMED, [timed(-90, 7200, OLDER)], NOT_KNOWN],
+  ['nobody timed them out', null, [], NOT_SAVED],
+  ['an older one of the same length by another manager', null, [timed(-300, 600, OLDER)], NOT_SAVED],
+  ['an older one of the same length by me', null, [timed(-300, 600)], NOT_SAVED],
+  ['an older one of another length', null, [timed(-300, 3600, OLDER)], NOT_SAVED],
+  ['mine written over an older one', null, [timed(0, 600)], null],
+  ['mine written over an older one, for a reason', null, [timed(0, 600, { reason: 'too loud' })], NOT_KNOWN],
+  ['the same length by another manager in the same second', null, [timed(0, 600, OLDER)], NOT_KNOWN],
+  ['another manager wrote over mine', null, [timed(0, 3600, { ...OLDER, created_at: SOON + 600 })], NOT_KNOWN],
+  ['mine, from a database whose clock is 8 seconds behind', null, [timed(-8, 600, { created_at: Math.floor(Date.now() / 1000) - 8 })], NOT_KNOWN],
+  ['a server that does not tell the time', null, [timed(0, 600)], NOT_KNOWN, {}],
+  ['a clock of this computer that is an hour off', null, [timed(-3600, 600, { created_at: SOON - 3600 })], null, { date: new Date(Date.now() - 3600_000).toUTCString() }],
+  ['an older one while the clock of this computer is 300 seconds off', null, [timed(0, 600, OLDER)], NOT_SAVED, { date: new Date(Date.now() + 300_000).toUTCString() }]
+] as [string, object | null, object[], string | null, Record<string, string>?][])
+  test(`a timeout without an answer: ${how}`, async () => {
+    store.set(roomAtom, roster as never)
     const [words] = await answered(
       () => presses.timeout('garden', 'pal1', 600),
       (ask) => {
         if (ask.startsWith('POST')) throw late()
-        return json(page({ name: 'pal1', until, created_at: SOON }))
+        return new Response(JSON.stringify(page(...held)), { status: 200, headers: headers ?? DATE() })
       }
     )
     assert.equal(words, told)

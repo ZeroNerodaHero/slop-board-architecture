@@ -1127,7 +1127,7 @@ export const api = {
     request<null>('POST', `/api/groups/${encodeURIComponent(group)}/timeout`, { name, seconds, reason }),
   liftTimeout: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/timeout/${encodeURIComponent(name)}`),
   groupTimeouts: (group: string, ask: PageAsk = {}) =>
-    request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { signal: ask.signal }),
+    request<Page<GroupTimeout>>('GET', `/api/groups/${encodeURIComponent(group)}/timeouts${pageQuery(ask)}`, undefined, { tellsTime: true, signal: ask.signal }),
   transferOwnership: (group: string, name: string) => request<null>('POST', `/api/groups/${encodeURIComponent(group)}/transfer`, { name }),
   renameOwnerRole: (group: string, name: string, turn?: SaveTurn) => savedInTurn<{ name: string }>('PUT', `/api/groups/${encodeURIComponent(group)}/owner-role`, { name }, turn),
   revokeOwner: (group: string, name: string) => request<null>('DELETE', `/api/groups/${encodeURIComponent(group)}/owners/${encodeURIComponent(name)}`),

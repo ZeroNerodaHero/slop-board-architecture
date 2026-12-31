@@ -7,6 +7,7 @@ import { voiceSeatOf } from '@/infra/mod-powers';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
+import { clockGap } from '@/infra/server-clock';
 import { store } from '@/infra/store';
 import { undone } from '@/infra/unsaved';
 
@@ -15,8 +16,8 @@ type Found<T> = (room: GroupRoom) => T | null;
 
 const LONGEST_PAGE = 100;
 const INVITES_LISTED = 100;
-const TIMEOUT_SLACK_SECS = 120;
-const CLOCK_SLACK_SECS = 300;
+const TIMEOUT_SLACK_SECS = 2;
+const CLOCKS_APART_SECS = 10;
 const INVITE_SLACK_MS = 60_000;
 const SHARE_KEEP_MS = 24 * 3600_000;
 
@@ -86,6 +87,12 @@ const inTimeouts = (server: string, name: string, done: (timeout: GroupTimeout |
     named(name),
     (timeout) => kept(done(timeout))
   );
+
+const sinceOnServer = (asked: number): { from: number; to: number } => {
+  const gap = clockGap();
+  if (!gap) throw new NoAnswer();
+  return { from: (asked - gap.most) / 1000 - TIMEOUT_SLACK_SECS, to: (Date.now() - gap.least) / 1000 + TIMEOUT_SLACK_SECS };
+};
 
 const asMe = async (server: string): Promise<GroupRoom> => {
   const room = await looked(() => api.group(server, 1));
@@ -243,7 +250,8 @@ export const presses = {
       look: whether(server, (room) => !!room.holders && !!room.holders[id]?.includes(name) === holds)
     }),
   timeout: (server: string, name: string, seconds: number, { reason = '', was = timeoutOf(server, name), add }: { reason?: string; was?: number | null; add?: number } = {}) => {
-    const ends = Date.now() / 1000 + seconds;
+    const asked = Date.now();
+    const me = store.get(meAtom);
     return press<object | null>({
       at: [server, 'timeout', name],
       wants: add === undefined ? [seconds, reason] : [was, add],
@@ -251,8 +259,10 @@ export const presses = {
       send: () => api.timeoutMember(server, name, seconds, reason),
       look: inTimeouts(server, name, (now) => {
         if (!now || now.until === was) return false;
-        const [due, slack] = was === null ? [now.created_at + seconds, TIMEOUT_SLACK_SECS] : [ends, CLOCK_SLACK_SECS];
-        return orUnknown(Math.abs(now.until - due) <= slack);
+        const { from, to } = sinceOnServer(asked);
+        const begins = now.until - seconds;
+        if (begins >= from && begins <= to) return orUnknown(now.by === me && unspaced(now.reason) === unspaced(reason));
+        return !orUnknown(was === null && now.created_at < from - CLOCKS_APART_SECS);
       })
     });
   },
