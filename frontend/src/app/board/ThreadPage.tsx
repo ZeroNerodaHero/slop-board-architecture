@@ -238,7 +238,7 @@ const PostLine = memo(function PostLine({
             </div>
           )}
           {post.text && (
-            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] text-sm leading-relaxed text-textPrimary">
+            <div className="mt-1 flex max-w-[65ch] flex-col gap-[0.5lh] break-words text-sm leading-relaxed text-textPrimary">
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}

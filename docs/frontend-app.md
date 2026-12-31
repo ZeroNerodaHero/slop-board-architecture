@@ -330,19 +330,20 @@ name, or `voice` and the clock (`leadOf` in `new-thread.ts`). It is memoised, so
 changes do not redraw it.
 Each line of the trimmed draft (the box posts `text.trim()`, so ` # x` on the first line previews
 as the header it will be) goes through the post formatter (`post-format.ts`), so italic, bold, the header and
-greentext look as they will when posted. Links, markdown or bare, are blue words, not links. The
-card scrolls inside its box.
+greentext look as they will when posted. A link is a blue word that cannot be pressed, and only what is a link
+after posting is blue (`tests/post-addresses.test.ts` draws both and compares). The card scrolls inside its box.
 
-This is the look of the box, not of a posted thread: on the thread page only markdown links are
-links (bare addresses are plain text), anonymous is red, and pictures sit above the text.
+This is the look of the box, not of a posted thread: on the thread page the links can be pressed,
+anonymous is red, and pictures sit above the text.
 
 ## `frontend/src/app/board/post-format.ts`
 
 The one formatter for board post text. It parses into a small tree and draws it as React
-elements (`renderInline`); it never makes an HTML string. Callers pass how a link, a `>>123`
-quote and a bare address are drawn: the thread page uses `PostLink` and the quote button
-(`quotes.tsx`), the new thread preview draws both as blue words, the format dialog uses
-`PostLink`.
+elements (`renderInline`); it never makes an HTML string. Callers pass how a link and a `>>123`
+quote are drawn, and a written link and a bare address go through the same `link`: the thread page
+uses `PostLink` and the quote button (`quotes.tsx`), the new thread preview draws blue words, the
+format dialog uses `PostLink`. `postLinks(text)` lists the links of a post in the order they are
+drawn, both kinds (`kind` is `link` or `bare`), each with its `href`.
 
 What a post can use, and nothing else:
 
@@ -406,9 +407,13 @@ its host. This site's acting paths are a list: a new acting route must be added 
 `ACTING_PATHS`. Sibling hosts count as other sites, which is as safe as any outside link because
 the login cookie has no `Domain`.
 
-A bare `https://...` address is one opaque piece: no mark is read inside it. Stars, closing
-punctuation and an unmatched `)` at its end are left outside it, so `*see https://x.com*` is
-italic. A trailing star stays in the address unless a star mark is open and the star follows a
+A bare `https://...`, `http://...` or `www....` address (not right behind a letter or digit) is a link to
+itself: its words are the address as typed, `www.` opens as https, and it goes through the same `safeHref` as
+a written link. What that refuses is plain text, whole. An address whose host is typed with letters outside
+ASCII is followed by its real host, like a written link. An address is one opaque piece: no mark is read inside
+it. It ends before a space, `[`, `]`, `<`, `>`, `"`, a backtick, a backslash and the wide punctuation a chat link
+ends at (`LinkedText.tsx`). Stars, closing punctuation and an unmatched `)` or `}` at its end are left outside
+it, so `*see https://x.com*` is italic, `(address)` links the address alone and `Foo_(bar)` stays whole. A trailing star stays in the address unless a star mark is open and the star follows a
 letter, digit or `)`, so `https://example.com/pub/*` keeps its star.
 
 Places that show a cut or one-line version (catalog and sidebar excerpts, list rows, home feed
@@ -417,7 +422,7 @@ and bulletin, reply quotes, the replying-to strip, the quote hover and sheet) ta
 (140, 120 or 280 characters) removes only marks whose pair is inside it, plus what the cut left
 unfinished at the very end of its last line: a link whose address is still `http`-shaped (its
 label stays) and a star run cut in half with its opener (`**bold*`). Anything that would be
-plain text on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
+plain words on the thread page, such as `*nix`, `[aside` or `handlers[name](han`, stays.
 The filter of the thread list (`matchesQuery`) and the hide-words filter read that same text without marks.
 Reply counts (`backlinkCounts`) use `quoteIdsOf`, kept per post text, so a `>>123` inside a link
 label does not count and a render does not parse the thread again. The reply box keeps the

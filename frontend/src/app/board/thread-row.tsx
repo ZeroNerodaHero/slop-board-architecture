@@ -45,7 +45,6 @@ function Words({ text, words = '', className }: { text: string; words?: string; 
       {draw ? draw(label, key) : markedPieces(label, bound.signs)}
     </span>
   )
-  const bare = (url: string, key: string) => link(url, url, key)
   const quote = (id: number, key: string) => (
     <span key={key} className="text-primaryBlue">
       {`>>${id}`}
@@ -56,7 +55,7 @@ function Words({ text, words = '', className }: { text: string; words?: string; 
       {lines.map((line, i) => (
         <Fragment key={i}>
           {i > 0 && '\n'}
-          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, bare, draw, signs: bound.signs })}</span>
+          <span className={lineClass(line)}>{renderInline(line.parts, { link, quote, draw, signs: bound.signs })}</span>
         </Fragment>
       ))}
     </span>

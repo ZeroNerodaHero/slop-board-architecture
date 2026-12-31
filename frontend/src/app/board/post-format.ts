@@ -5,17 +5,18 @@ import { markedPieces, type Pieces } from '../../shared-components/direction-mar
 
 export type Inline =
   | { kind: 'text'; text: string }
-  | { kind: 'bare'; text: string }
+  | { kind: 'bare'; href: string; text: string; host: string | null }
   | { kind: 'quote'; id: number; text: string }
   | { kind: 'link'; href: string; label: string; text: string; host: string | null }
   | { kind: 'em' | 'strong'; children: Inline[] }
+
+export type LinkPart = Extract<Inline, { href: string }>
 
 export type Line = { kind: 'plain' | 'green' | 'header'; parts: Inline[] }
 
 export interface FormatParts {
   link: (href: string, label: string, key: string, host: string | null) => ReactNode
   quote?: (id: number, key: string) => ReactNode
-  bare?: (text: string, key: string) => ReactNode
   draw?: (text: string, key: string) => ReactNode
   signs?: Signs
 }
@@ -30,6 +31,9 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 const HOST_MAX = 80
 const LOCAL_TLDS = new Set(['localhost', 'local', 'localdomain', 'internal', 'lan', 'home', 'arpa'])
 const DEST_BAD = new Set(['<', '>', '"', '`', '\\', '[', ']'])
+const BARE_STOPS = new Set('\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff1a\uff1b\u2026\u2014\u201c\u201d\uff08\uff09\u300c\u300d\u300e\u300f\u3010\u3011\u300a\u300b\u3008\u3009\uff3b\uff3d\uff5b\uff5d')
+const BARE_TRAIL = '.,!?:;\'"\u00bb\u2019'
+const BARE_PAIRS: Record<string, string> = { ')': '(', '}': '{' }
 
 function hidden(code: number): boolean {
   return (
@@ -68,19 +72,21 @@ function charAt(line: string, at: number): string | undefined {
   return String.fromCodePoint(line.codePointAt(at) ?? 0)
 }
 
-function bareEnd(line: string, from: number, to: number, starOpen: boolean): number {
-  let open = 0
-  let close = 0
-  for (let i = from; i < to; i++) {
-    const ch = line.charAt(i)
-    if (ch === '(') open++
-    else if (ch === ')') close++
+function bareEnd(line: string, from: number, starOpen: boolean): number {
+  const extra: Record<string, number> = { ')': 0, '}': 0 }
+  let end = from
+  for (; end < line.length; end++) {
+    const ch = line.charAt(end)
+    if (space(ch) || DEST_BAD.has(ch) || BARE_STOPS.has(ch)) break
+    for (const close in BARE_PAIRS) {
+      if (ch === close) extra[close]!++
+      else if (ch === BARE_PAIRS[close]) extra[close]!--
+    }
   }
-  let end = to
   while (end > from) {
     const ch = line.charAt(end - 1)
-    if (ch === ')' && close > open) close--
-    else if (ch === '*' ? !starOpen || !/[\p{L}\p{N})*]/u.test(line.charAt(end - 2)) : !'.,!?:;\'"'.includes(ch)) break
+    if (extra[ch]! > 0) extra[ch]!--
+    else if (ch === '*' ? !starOpen || !/[\p{L}\p{N})*]/u.test(line.charAt(end - 2)) : !BARE_TRAIL.includes(ch)) break
     end--
   }
   return end
@@ -107,16 +113,15 @@ function standsAlone(line: string, at: number, end: number): boolean {
   return gap(charAt(line, right))
 }
 
-function quoteAt(line: string, at: number): boolean {
-  const digit = line.charAt(at + 2)
-  return line.charAt(at) === '>' && line.charAt(at + 1) === '>' && digit >= '0' && digit <= '9'
-}
-
 function startsHttp(text: string, at: number): number {
   const head = text.slice(at, at + 8).toLowerCase()
   if (head.startsWith('https://')) return 8
   if (head.startsWith('http://')) return 7
   return 0
+}
+
+function startsWww(text: string, at: number): boolean {
+  return text.slice(at, at + 4).toLowerCase() === 'www.'
 }
 
 function bareHost(host: string): string {
@@ -271,6 +276,11 @@ function labelHost(label: string, href: string): string | null {
   return shownHost(href)
 }
 
+function typedHost(text: string, href: string): string | null {
+  const host = text.slice(startsHttp(text, 0)).split(/[/?#]/, 1)[0] ?? ''
+  return /^[\x21-\x7e]+$/.test(host) ? null : shownHost(href)
+}
+
 function readLink(line: string, at: number, origin?: string): { end: number; href: string; label: string } | null {
   let close = -1
   const labelLimit = Math.min(line.length, at + 1 + LABEL_MAX + 1)
@@ -313,6 +323,7 @@ type Token = Inline | Stars
 function tokens(line: string, origin?: string): Token[] {
   const out: Token[] = []
   const bidi = BIDI.test(line)
+  let starOpen = false
   let from = 0
   const flush = (to: number) => {
     if (to > from) {
@@ -334,13 +345,17 @@ function tokens(line: string, origin?: string): Token[] {
       from = i = j
       continue
     }
-    if ((ch === 'h' || ch === 'H') && startsHttp(line, i) && !wordChar(charBefore(line, i))) {
-      let j = i
-      while (j < line.length && !space(line.charAt(j)) && !quoteAt(line, j)) j++
-      j = bareEnd(line, i, j, out.some((tok) => tok.kind === 'stars' && tok.open))
-      flush(i)
-      out.push({ kind: 'bare', text: line.slice(i, j) })
-      from = i = j
+    const www = (ch === 'w' || ch === 'W') && startsWww(line, i)
+    if ((www || ((ch === 'h' || ch === 'H') && startsHttp(line, i))) && !wordChar(charBefore(line, i))) {
+      const end = bareEnd(line, i, starOpen)
+      const text = line.slice(i, end)
+      const href = safeHref(www ? `https://${text}` : text, origin)
+      if (href) {
+        flush(i)
+        out.push({ kind: 'bare', href, text, host: typedHost(text, href) })
+        from = end
+      }
+      i = end
       continue
     }
     if (ch === '[') {
@@ -364,6 +379,7 @@ function tokens(line: string, origin?: string): Token[] {
         const open = !close && (before === undefined || space(before) || OPEN_BEFORE.has(before)) && ((wordChar(after) && !/\p{Lm}/u.test(after ?? '')) || (after !== undefined && OPEN_AFTER.has(after)))
         if (open || close) {
           flush(i)
+          starOpen ||= open
           const parts = j - i === 3 ? (close ? ['*', '**'] : ['**', '*']) : [line.slice(i, j)]
           for (const part of parts) out.push({ kind: 'stars', text: part, open, close, pair: -1, opened: false })
           from = j
@@ -564,6 +580,18 @@ export function quoteIds(text: string): number[] {
   return ids
 }
 
+export function postLinks(text: string, origin?: string): LinkPart[] {
+  const found: LinkPart[] = []
+  const walk = (parts: Inline[]) => {
+    for (const part of parts) {
+      if (part.kind === 'link' || part.kind === 'bare') found.push(part)
+      else if (part.kind === 'em' || part.kind === 'strong') walk(part.children)
+    }
+  }
+  for (const line of normalize(text).split('\n')) walk(parseLine(line, origin).parts)
+  return found
+}
+
 const keyed = (pieces: Pieces, key: string) => (typeof pieces === 'string' || Array.isArray(pieces) ? pieces : cloneElement(pieces, { key }))
 
 export function renderInline(parts: Inline[], with_: FormatParts, key = ''): ReactNode[] {
@@ -573,7 +601,7 @@ export function renderInline(parts: Inline[], with_: FormatParts, key = ''): Rea
       case 'text':
         return with_.draw ? with_.draw(part.text, k) : keyed(markedPieces(part.text, with_.signs), k)
       case 'bare':
-        return with_.bare ? with_.bare(part.text, k) : keyed(markedPieces(part.text, with_.signs), k)
+        return with_.link(part.href, part.text, k, part.host)
       case 'quote':
         return with_.quote ? with_.quote(part.id, k) : part.text
       case 'link':

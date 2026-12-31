@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 await import('./alias.ts')
 
-const { parseInline, parseLine, parsePost, plainPost, plainSnippet, quoteIds, renderInline, safeHref } = await import('../src/app/board/post-format.ts')
+const { parseInline, parseLine, parsePost, plainPost, plainSnippet, postLinks, quoteIds, renderInline, safeHref } = await import('../src/app/board/post-format.ts')
 type Inline = ReturnType<typeof parseInline>[number]
 
 const ORIGIN = 'https://nodentity.xyz'
@@ -183,6 +183,90 @@ test('a bare address leaves the closing mark outside it', () => {
   assert.equal(bare && 'text' in bare ? bare.text : '', 'https://a.example/x')
 })
 
+const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_long_title_of_a_page_that_never_ends_here/'
+const pieces = (parts: Inline[]): string =>
+  parts.map((part) => (part.kind === 'bare' ? `<${part.text}>` : part.kind === 'link' ? `<${part.label}|${part.href}>` : part.kind === 'quote' ? `q${part.id}` : 'children' in part ? `${part.kind}(${pieces(part.children)})` : part.text)).join('')
+const drawnAs = (text: string, want: string) => assert.equal(pieces(parseLine(text, ORIGIN).parts), want, text)
+
+test('a plain address is a link to itself with the words as typed', () => {
+  drawnAs(LONG, `<${LONG}>`)
+  drawnAs('see http://example.com ok', 'see <http://example.com> ok')
+  drawnAs('HTTPS://Example.com/A', '<HTTPS://Example.com/A>')
+  drawnAs('>see https://example.com/a', '>see <https://example.com/a>')
+  drawnAs('>https://example.com/a', '><https://example.com/a>')
+  drawnAs('# https://example.com/a', '<https://example.com/a>')
+  drawnAs('*https://example.com/a*', 'em(<https://example.com/a>)')
+  drawnAs('**see https://example.com/a**', 'strong(see <https://example.com/a>)')
+  drawnAs('www.example.com/a and WWW.example.com', '<www.example.com/a> and <WWW.example.com>')
+  drawnAs('awww.example.com xhttps://example.com', 'awww.example.com xhttps://example.com')
+  drawnAs('awww. www. www www.', 'awww. www. www www.')
+  assert.deepEqual(
+    postLinks('www.example.com/a?b=1 https://example.com', ORIGIN).map((part) => part.href),
+    ['https://www.example.com/a?b=1', 'https://example.com/']
+  )
+})
+
+test('the shape Billy typed is two links with the brackets around them as text', () => {
+  drawnAs(`[${LONG}]${LONG})`, `[<${LONG}>]<${LONG}>)`)
+  drawnAs(`[${LONG}](${LONG})`, `<${LONG}|${LONG}>`)
+})
+
+test('an address ends before a bracket or a sign that is never part of it', () => {
+  const at = 'https://example.com/a'
+  for (const [open, close] of ['()', '[]', '<>', '{}', '""', '``', "''", '\u201c\u201d', '\u2018\u2019', '\u300c\u300d', '\uff08\uff09'].map((pair) => pair.split(''))) drawnAs(`${open}${at}${close} x`, `${open}<${at}>${close} x`)
+  for (const end of ['.', ',', '!', '?', ':', ';', '...', '?!', ').', '\\', '\u3002', '\uff0c']) drawnAs(`${at}${end}`, `<${at}>${end}`)
+  for (const mid of ['[', ']', '<', '>', '"', '`', '\\']) drawnAs(`${at}${mid}b`, `<${at}>${mid}b`)
+  for (const wiki of ['https://en.wikipedia.org/wiki/Foo_(bar)', 'https://en.wikipedia.org/wiki/Foo_(bar)_(baz)']) {
+    drawnAs(wiki, `<${wiki}>`)
+    drawnAs(`(${wiki})`, `(<${wiki}>)`)
+    drawnAs(`(see ${wiki}).`, `(see <${wiki}>).`)
+  }
+  drawnAs('https://example.com/>>123', '<https://example.com/>q123')
+  drawnAs('www.example.com>>45 ok', '<www.example.com>q45 ok')
+})
+
+test('a refused address stays plain text, whole and unchanged', () => {
+  const refused = [
+    'https://nodentity.xyz/api/oauth/github/start?link=1',
+    'https://nodentity.xyz/link#*abc*',
+    'www.nodentity.xyz/api/x',
+    'https://127.0.0.1/x',
+    'http://192.168.1.1/reboot',
+    'http://localhost:8080/',
+    'https://user:password@example.com/x',
+    'https://user:password@www.example.com/x',
+    'www.example.com:pw@evil.example',
+    'https://example.com/\u200bx',
+    'https://',
+    `https://example.com/${'a'.repeat(500)}`,
+    `https://example.com/${'(*a*)'.repeat(400)}`
+  ]
+  for (const text of refused) {
+    assert.deepEqual(parseInline(text, ORIGIN), [{ kind: 'text', text }], text)
+    assert.deepEqual(postLinks(`>see ${text} ok`, ORIGIN), [], text)
+  }
+})
+
+test('an address with a look-alike host shows the real one behind it, as a written link does', () => {
+  const host = (text: string) => postLinks(text, ORIGIN)[0]?.host
+  assert.equal(host('https://\u0430pple.com/a'), 'xn--pple-43d.com')
+  assert.equal(host('www.\u0430pple.com'), 'xn--pple-43d.com')
+  assert.equal(host('https://example.com/\u65e5\u672c'), null)
+  assert.equal(host('https://WWW.example.com'), null)
+})
+
+test('the links of a post come in the order they are drawn', () => {
+  const text = 'a https://example.com/1 **b [two](https://example.com/2) www.example.com/3**\r\n\r\n>[x](https://127.0.0.1) https://example.com/4\n# *https://example.com/1*'
+  assert.deepEqual(
+    postLinks(text, ORIGIN).map((part) => `${part.kind} ${part.href}`),
+    ['bare https://example.com/1', 'link https://example.com/2', 'bare https://www.example.com/3', 'bare https://example.com/4', 'bare https://example.com/1']
+  )
+})
+
+test('plain words keep an address as it was typed', () => {
+  for (const text of [LONG, `[${LONG}]${LONG})`, 'www.example.com.', '(https://example.com)']) assert.equal(plainPost(text), text)
+})
+
 test('a header is one level on its own line', () => {
   assert.equal(line('# title'), 'h[title]')
   assert.equal(line('#  title '), 'h[title]')
@@ -274,7 +358,8 @@ test('only absolute http and https addresses become links', () => {
   ]
   for (const text of hostile) {
     noLink(text)
-    assert.doesNotMatch(html(text), /<a /, text)
+    for (const part of postLinks(text, ORIGIN)) assert.ok(part.kind === 'bare' && safeHref(part.text.replace(/^www/, 'https://www'), ORIGIN) === part.href && text.includes(part.text), text)
+    assert.doesNotMatch(html(text), /href="(?!https:\/\/)|<img|<script/, text)
   }
   for (const text of ['[x](javascript:alert(1))', '[x](JaVaScRiPt:alert(1))', '[x](data:text/html,hi)', '[x](//evil.example)']) same(text)
 })
@@ -339,7 +424,7 @@ test('plain text drops the marks and keeps the words', () => {
 })
 
 test('hostile lengths stay linear', () => {
-  const shapes = ['*a ', '*', '**a ', '[', '[a](', '*a **b ', '[x](https://', '](', '>>1', '\\*', '[a](https://a.example/']
+  const shapes = ['*a ', '*', '**a ', '[', '[a](', '*a **b ', '[x](https://', '](', '>>1', '\\*', '[a](https://a.example/', 'www.a.co ', '*www.a.co ', 'https://a.example/b ', '(https://a.example)', '[https://a.example]', 'https://', 'www.', 'https://a.example/)', 'https://127.0.0.1/ ']
   for (const shape of shapes) {
     const text = shape.repeat(Math.ceil(100_000 / shape.length))
     let best = Infinity

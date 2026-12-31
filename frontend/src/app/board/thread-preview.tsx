@@ -10,24 +10,17 @@ const LABEL = 'mb-1 flex h-4 items-center justify-between font-code text-[11px] 
 
 const INERT = {
   link: (_href: string, label: string, key: string, host: string | null) => (
-    <span key={key} className="text-primaryBlue">
+    <span key={key} className="text-primaryBlue [unicode-bidi:isolate]">
       {label}
       {host && <span className="text-textTertiary">{` (${host})`}</span>}
-    </span>
-  ),
-  bare: (text: string, key: string) => (
-    <span key={key} className="text-primaryBlue">
-      {text}
     </span>
   )
 }
 
-const GREEN = { link: INERT.link }
-
 function Line({ line }: { line: string }) {
   if (!line) return <div>{'\u00a0'}</div>
   const parsed = parseLine(line)
-  return <div className={lineClass(parsed) || undefined}>{renderInline(parsed.parts, parsed.kind === 'green' ? GREEN : INERT)}</div>
+  return <div className={lineClass(parsed) || undefined}>{renderInline(parsed.parts, INERT)}</div>
 }
 
 export const ThreadPreview = memo(function ThreadPreview({
