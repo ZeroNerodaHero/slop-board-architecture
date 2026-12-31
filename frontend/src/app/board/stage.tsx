@@ -76,15 +76,16 @@ export function BoardStage() {
     setGallery(null)
     if (spot && gallery?.same()) setKept({ place, spot })
   }
+  const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
   useLayoutEffect(
     () =>
       onAccountLeft(() => {
         setGallery(null)
         setKept(null)
+        setShot(null)
       }),
     []
   )
-  const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
   const shotPlace = `${searchPlace}/${thread}`
   if (shot && shot.place !== shotPlace) setShot(null)
   const showShot = useCallback((id: string) => setShot({ place: shotPlace, id }), [shotPlace])
