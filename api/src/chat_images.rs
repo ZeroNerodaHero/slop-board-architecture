@@ -38,10 +38,12 @@ const SHARE_SIDE: u32 = 320;
 const THUMB_QUALITY: f32 = 75.0;
 const THUMB_WAIT: Duration = Duration::from_millis(250);
 const THUMBS_WAITING_KB: usize = 64 * 1024;
+const OVERDUE_WAIT: Duration = Duration::from_secs(2);
 static THUMBS: Semaphore = Semaphore::const_new(2);
 static THUMBS_OVERDUE: Semaphore = Semaphore::const_new(1);
 static THUMBS_WAITING: Semaphore = Semaphore::const_new(THUMBS_WAITING_KB);
 static MAKING: Mutex<BTreeMap<(Uuid, u32), Making>> = Mutex::new(BTreeMap::new());
+static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -304,6 +306,7 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
     let (tell, step) = watch::channel(Step::Waiting);
     let asked = Instant::now();
     let making = Making { asked, step };
+    *LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
     all.insert((id, side), making.clone());
     drop(all);
     let (s, original, listed) = (s.clone(), original.clone(), Listed((id, side)));
@@ -315,21 +318,29 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
     Some(making)
 }
 
+async fn nobody_asks() {
+    loop {
+        let last = *LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner);
+        match last.map(|last| last + THUMB_WAIT) {
+            Some(quiet) if quiet > Instant::now() => tokio::time::sleep_until(quiet).await,
+            _ => return,
+        }
+    }
+}
+
 async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, asked: Instant, tell: &watch::Sender<Step>) -> Small {
     let key = thumb_key(id, side);
-    let (turn, waited) = match THUMBS.try_acquire_many(1) {
-        Ok(turn) => (turn, false),
-        Err(_) => match tokio::time::timeout_at(asked + THUMB_WAIT, THUMBS.acquire()).await {
-            Ok(Ok(turn)) => (turn, true),
-            _ => {
-                let Ok(_first_overdue) = THUMBS_OVERDUE.acquire().await else { return Small::Late };
-                let Ok(turn) = THUMBS.acquire().await else { return Small::Late };
-                (turn, true)
-            }
-        },
+    let (turn, overdue) = match tokio::time::timeout_at(asked + THUMB_WAIT, THUMBS.acquire()).await {
+        Ok(Ok(turn)) => (turn, false),
+        _ => {
+            let Ok(_first_overdue) = THUMBS_OVERDUE.acquire().await else { return Small::Late };
+            let _ = tokio::time::timeout(OVERDUE_WAIT, nobody_asks()).await;
+            let Ok(turn) = THUMBS.acquire().await else { return Small::Late };
+            (turn, true)
+        }
     };
     tell.send_replace(Step::Drawing);
-    if waited {
+    if overdue {
         if !everybody_may_see(&s.db, id).await {
             return Small::Late;
         }
