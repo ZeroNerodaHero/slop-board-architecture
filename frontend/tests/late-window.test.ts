@@ -3591,6 +3591,81 @@ test('channel window: when the group cannot say how the first try ended, the ref
   await shutOne(SHUT.edit)
 })
 
+const bothThenName = async (next: string, { about = 'words', after = 0 } = {}) => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  await shutOne(SHUT.edit)
+  room = ofOne({ name: 'news', about })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one' })
+  if (about) heard({ what: 'channel_about', channel: 'news', about, uid: 'one' })
+  await pass(after)
+  await press('channel-edit-news')
+  type('channel-edit-name', next)
+  await submit('channel-edit-name')
+  const [, newer] = waits
+  return newer!
+}
+const named = (name: string, about: string) => ({ ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, about } : one)) })
+
+for (const [next, what] of [['one', 'put back'], ['newer', 'changed again']] as const)
+  for (const late of [false, true])
+    test(`channel window: a press of both that is stored without an answer is not told once the name is ${what}${late ? ' by a press that is still out' : ''}`, async () => {
+      const newer = await bothThenName(next, { after: late ? 5_000 : 0 })
+      room = named(next, 'words')
+      if (late) heard({ what: 'channel_renamed', channel: 'news', name: next, uid: 'one' })
+      else newer.go()
+      await pass(late ? 16_000 : 32_000)
+      slow = null
+      if (late) {
+        assert.equal(toldNow(), '[[],[]]')
+        newer.go()
+        await pass(12_000)
+      }
+      assert.equal(toldNow(), '[[],[]]')
+    })
+
+test('channel window: an about left unwritten is not told when a newer press of both stored its own about and its name was put back since', async () => {
+  await editLate()
+  await shutOne(SHUT.edit)
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'newer')
+  await submit('channel-edit-about')
+  await shutOne(SHUT.edit)
+  room = ofOne({ name: 'news', about: 'newer' })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one' })
+  heard({ what: 'channel_about', channel: 'news', about: 'newer', uid: 'one' })
+  await pass(5_000)
+  await press('channel-edit-news')
+  type('channel-edit-name', 'one')
+  await submit('channel-edit-name')
+  room = named('one', 'newer')
+  heard({ what: 'channel_renamed', channel: 'news', name: 'one', uid: 'one' })
+  const [oldest, , newest] = waits.splice(0)
+  slow = null
+  lost = leftBehind()
+  oldest!.go()
+  await pass(16_000)
+  lost = null
+  assert.equal(toldNow(), '[[],[]]')
+  newest!.go()
+  await pass(12_000)
+  assert.equal(toldNow(), '[[],[]]')
+})
+
+test('channel window: a press of both whose about is not stored is told, also once the name is put back', async () => {
+  const newer = await bothThenName('one', { about: '' })
+  room = named('one', '')
+  newer.go()
+  await pass(32_000)
+  slow = null
+  assert.match(toldNow(), /"no answer"/)
+})
+
 test('channel window: an older press of both that nobody overtook in the name is told at once, though a newer about is still out', async () => {
   await arrive('/groups/slop')
   await press('channel-edit-one')

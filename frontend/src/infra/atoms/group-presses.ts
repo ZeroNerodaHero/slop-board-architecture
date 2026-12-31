@@ -6,7 +6,7 @@ import { deleteChannel, editChannel, reloadRoom, roomAtom, setChannelOrder } fro
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { unlessOvertaken } from '@/infra/own-saves';
+import { foundStored, storedSince, unlessOvertaken } from '@/infra/own-saves';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -249,14 +249,22 @@ export const presses = {
     }),
   editChannel: (server: string, now: Pick<Channel, 'uid' | 'name'>, was: Words, edit: Partial<Words>, turn?: SaveTurn) => {
     const fields = (Object.keys(edit) as (keyof Words)[]).sort();
-    const orOvertaken = turn && unlessOvertaken([server, now.uid ?? now.name], fields, turn.pressed.n);
+    const at = [server, now.uid ?? now.name];
+    let missing: string[] = fields;
+    const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing);
     const own = (room: GroupRoom) => room.channels?.find((channel) => (now.uid ? channel.uid === now.uid : [edit.name, now.name].includes(channel.name)));
-    const holds = (channel: Channel | undefined, words: Partial<Words>) => fields.filter((field) => channel?.[field] === words[field]).length;
-    const saved = (room: GroupRoom) => (holds(own(room), edit) === fields.length && own(room)) || null;
+    const lastWords = () => {
+      const last = fields.filter((field) => !turn || !storedSince(at, field, turn.pressed.n));
+      return last.length > 0 ? last : fields;
+    };
+    const lacks = (channel: Channel | undefined, words: Partial<Words>, of: (keyof Words)[]) => of.filter((field) => channel?.[field] !== words[field]);
+    const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && own(room)) || null;
     const savedOrNot = (room: GroupRoom) => {
-      const done = saved(room);
-      orUnknown(done !== null || holds(own(room), was) > 0);
-      return done;
+      const last = lastWords();
+      missing = lacks(own(room), edit, last);
+      if (turn) for (const field of last) if (!missing.includes(field)) foundStored(at, field, turn.pressed.n);
+      if (missing.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
+      return missing.length === 0 ? own(room)! : null;
     };
     const parts = turn && Object.fromEntries(fields.map((field) => [field, pressedOn(turn.pressed, field)]));
     const save = async () => {
