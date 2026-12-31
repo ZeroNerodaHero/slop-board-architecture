@@ -1122,6 +1122,21 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
   };
 }
+for (const [what, long] of [['plain', 'quietafternoonsinthegardenhouses'], ['wide', 'w'.repeat(32)]])
+  CASES[`channel window: a name of 32 ${what} letters without a dash is whole inside its title`] = async (it) => {
+    await windowPress(it, 'name', null, null);
+    it.at.saves('PUT', '/api/groups/garden/channels/music', { name: long, uid: 'u2' });
+    await says(it, newsOf(it));
+    await it.page.locator('#channel-edit-title').filter({ hasText: long }).waitFor();
+    const drawn = await it.page.locator('#channel-edit-title').evaluate((title) => {
+      const all = document.createRange();
+      all.selectNodeContents(title);
+      const lines = [...all.getClientRects()];
+      const inside = ({ left, right }) => lines.every((line) => line.left >= left && line.right <= right);
+      return { words: title.textContent, inTitle: inside(title.getBoundingClientRect()), inWindow: inside(title.closest('dialog').getBoundingClientRect()), wider: title.scrollWidth > title.clientWidth };
+    });
+    same(drawn, { words: `edit #${long}`, inTitle: true, inWindow: true, wider: false }, 'the title, and whether its lines are inside it and inside the window');
+  };
 CASES['channel window: a long name another manager saves is whole in its title, and the window grows by its second line only'] = async (it) => {
   await windowPress(it, 'name', null, null);
   const places = () =>
