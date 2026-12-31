@@ -17,7 +17,7 @@ use crate::chat::clean_text;
 use crate::groups;
 use crate::mod_pages;
 use crate::s3;
-use crate::save_turns::{self, Now, Turn, Way};
+use crate::save_turns::{self, Turn, Way};
 use crate::set_aside::To;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -888,8 +888,8 @@ async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let mut tx = s.db.begin().await?;
     let mut book = save_turns::of_group(&mut tx, &group).await?;
     let (was, was_text): (String, Option<String>) = sqlx::query_as("SELECT color, text_color FROM groups WHERE name = $1").bind(&group).fetch_one(&mut *tx).await?;
-    let text_color = asked.unwrap_or_else(|| was_text.clone());
-    let way = book.asks("color", save_turns::by(who.id, &body.turn), save_turns::now_is(was == color && was_text == text_color));
+    let text_color = asked.clone().unwrap_or_else(|| was_text.clone());
+    let way = book.asks("color", save_turns::by(who.id, &body.turn), save_turns::part_is(asked.is_none(), was == color && was_text == text_color));
     if way == Way::Write {
         sqlx::query("UPDATE groups SET color = $2, text_color = $3, save_turns = COALESCE($4, save_turns) WHERE name = $1").bind(&group).bind(&color).bind(&text_color).bind(book.changed()).execute(&mut *tx).await?;
     }
@@ -1374,11 +1374,7 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
         return Err(out_of_reach());
     }
     let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
-    let now = match save_turns::now_is(changed.is_empty() && hidden == was_hidden) {
-        Now::Same if part => Now::PartSame,
-        now => now,
-    };
-    let way = book.asks("seers", save_turns::by(who.id, &body.turn), now);
+    let way = book.asks("seers", save_turns::by(who.id, &body.turn), save_turns::part_is(part, changed.is_empty() && hidden == was_hidden));
     if way == Way::Left {
         book.keep_in_channel(&mut tx, uid).await?;
         tx.commit().await?;

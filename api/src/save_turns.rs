@@ -64,6 +64,14 @@ pub(crate) fn now_is(same: bool) -> Now {
     }
 }
 
+pub(crate) fn part_is(part: bool, same: bool) -> Now {
+    if part && same {
+        Now::PartSame
+    } else {
+        now_is(same)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Way {
     Write,
