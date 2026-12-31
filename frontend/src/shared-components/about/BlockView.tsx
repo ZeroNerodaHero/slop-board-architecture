@@ -1011,10 +1011,10 @@ function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, o
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
     if (wide.size === 0) break;
+    const holders = new Set([...wide].map((one) => one.parentElement?.closest('h2,h3')));
     large.forEach((one, i) => {
       const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
-      const waits = one.matches('h2,h3') && large.some((inner) => inner !== one && wide.has(inner) && one.contains(inner));
-      if (!wide.has(one) || waits || (outer && wide.has(outer))) return;
+      if (!wide.has(one) || holders.has(one) || (outer && wide.has(outer))) return;
       fitted.set(one, `${(sizes[i]! * Math.max(1, rooms[i]!)) / least[i]!}px`);
       one.style.fontSize = fitted.get(one)!;
     });
@@ -1032,7 +1032,10 @@ const lackAt = ({ ink }: Part, size: number, room: number) => ink(Math.max(1, ro
 
 function lacks(parts: Part[], ownOf: (one: HTMLElement) => number): boolean {
   const drawn = parts.map((part) => ({ part, size: sizeOf(part.one), full: ownOf(part.one) }));
-  return drawn.some(({ part, size, full }) => lackAt(part, size, roomOf(part.line)) > SLIVER || drawn.some((other) => other.full < full && other.size > size + EXACT));
+  const largest = new Map<number, number>();
+  for (const { size, full } of drawn) largest.set(full, Math.max(largest.get(full) ?? 0, size));
+  const steps = [...largest];
+  return drawn.some(({ part, size, full }) => lackAt(part, size, roomOf(part.line)) > SLIVER || steps.some(([own, most]) => own < full && most > size + EXACT));
 }
 
 function* fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number, letters: Map<HTMLElement, string>): Steps {
@@ -1185,6 +1188,7 @@ const NARROW_PX = 14;
 const NARROW_REM = 3.7;
 
 const LONG = 400;
+const PIECES = 200;
 const EACH_ALONE = /^[\t-~\u{a0}-\u{ac}\u{ae}-\u{2ff}\u{370}-\u{482}\u{48a}-\u{52f}\u{2010}-\u{2027}\u{2030}-\u{205e}\u{3000}-\u{3029}\u{3041}-\u{3096}\u{309b}-\u{30ff}\u{4e00}-\u{9fff}\u{ac00}-\u{d7a3}\u{ff01}-\u{ff60}]*$/u;
 
 const RESTING = ['display', 'content-visibility', 'contain-intrinsic-height'];
@@ -1315,6 +1319,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     let over = false;
     let facts = noFacts();
     const long = view.textContent.length > LONG;
+    const weight = long ? 1 + view.querySelectorAll(MARKED).length / PIECES : 1;
     const rest = (tall: number) => {
       view.style.setProperty('content-visibility', 'hidden');
       view.style.setProperty('contain-intrinsic-height', `${tall}px`);
@@ -1352,10 +1357,10 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
         if (long) wake();
       }
     };
-    const fit = () => (long ? settleInTurns(steps) : settleLater(steps()));
+    const fit = () => (long ? settleInTurns(steps, weight) : settleLater(steps()));
     if (long && !drawn.current) view.style.display = 'none';
     fit();
-    const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps)));
+    const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps, weight)));
     const stop = onFontArrives(() => {
       if (!small) return;
       scanned.clear();

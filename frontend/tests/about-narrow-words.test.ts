@@ -89,6 +89,32 @@ test('after a change of width a page settles in turns, and a block waits only on
   assert.equal(frames.length, 0);
 });
 
+test('a block of many pieces takes a turn of its own', (t) => {
+  const frames: (() => void)[] = [];
+  globalThis.requestAnimationFrame = (run) => frames.push(() => run(0));
+  t.after(() => Reflect.deleteProperty(globalThis, 'requestAnimationFrame'));
+  const log: string[] = [];
+  let ms = 0;
+  const slow = (name: string) =>
+    function* (): Steps {
+      log.push(name);
+      ms += 20;
+      yield 'read';
+    };
+  for (const [name, weight] of [['a', 1], ['b', 13], ['c', 30], ['d', 6], ['e', 6], ['f', 1]] as const) settleSoon(slow(name), weight);
+  const turns: string[] = [];
+  const turn = () => turns.push(log.splice(0).join(''));
+  settleSome(() => ms);
+  turn();
+  for (let i = 0; i < 4; i++) {
+    settleSome(() => ms);
+    turn();
+  }
+  assert.deepEqual(turns, ['a', 'b', 'c', 'de', 'f']);
+  frames.shift()!();
+  assert.equal(frames.length, 0);
+});
+
 test('long texts settle in turns from the start, and the others all at once', async (t) => {
   const frames: (() => void)[] = [];
   globalThis.requestAnimationFrame = (run) => frames.push(() => run(0));

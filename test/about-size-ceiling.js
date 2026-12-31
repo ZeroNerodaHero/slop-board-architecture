@@ -362,6 +362,7 @@ const HEAVY = {
   'loud letters': [nest(['2xl', '2xl', '2xl'], 'W'.repeat(9900)), 60],
   'thai letters': ['ก'.repeat(9900), 60],
   'one-letter items': [fill('- a\n'), 60],
+  'short headings': [fill('# W\n'), 12, FREEZE_MOST, false, { width: 800, text: 125 }],
   'arabic and latin letters': [fill('سa'), 6, 2500],
   'arabic letters and digits': [fill("س1'"), 6, 2500],
   'hebrew and latin letters': [fill('אa'), 6, 2500],
@@ -391,13 +392,24 @@ const HEAVY = {
   'tibetan dots': [fill('\u0f0b'), 40, 2500]
 };
 
+const awake = async (page, when) => {
+  const ready = () => {
+    const texts = [...document.querySelectorAll('.about-md')];
+    return texts.length > 0 && texts.every(({ style }) => ['display', 'content-visibility'].every((name) => style.getPropertyValue(name) === ''));
+  };
+  await page.waitForFunction(ready).catch(() => {
+    throw new Error(`a text stays hidden ${when}`);
+  });
+};
+
 async function freezes(browser, phone) {
   let plain = 0;
-  for (const [what, [md, count, most = FREEZE_MOST, beside]] of Object.entries(HEAVY).filter(([what]) => what === PLAIN || new RegExp(process.env.HEAVY || '').test(what))) {
-    const slim = !phone && count === 60;
+  for (const [what, [md, count, most = FREEZE_MOST, beside, thin]] of Object.entries(HEAVY).filter(([what]) => what === PLAIN || new RegExp(process.env.HEAVY || '').test(what))) {
+    const slim = !phone && (count === 60 || Boolean(thin));
     const place = (i) => (slim ? { col: 1 + (i % 30), row: 1 + 4 * Math.floor(i / 30), w: 1, h: 4, pad: 0 } : { col: 1, row: 1 + 2 * i, w: 16, h: 2 });
-    const { context, page } = await open(browser, phone, 100, Array.from({ length: count }, (_, i) => ({ ...block(md, i), ...place(i) })), slim ? 32 : 16);
+    const { context, page } = await open(browser, phone, (slim && thin?.text) || 100, Array.from({ length: count }, (_, i) => ({ ...block(md, i), ...place(i) })), slim ? 32 : 16);
     try {
+      if (slim && thin) await page.setViewportSize({ width: thin.width, height: 800 });
       await page.addInitScript(() => {
         let last = performance.now();
         window.frozen = 0;
@@ -421,6 +433,12 @@ async function freezes(browser, phone) {
       const limit = most + (beside ? plain : 0);
       console.log(`time ${ENGINE} ${phone ? 'phone' : 'desktop'} public: ${what}: ${ms} ms, limit ${limit} ms`);
       expect(ms < limit, `${what} freeze the page for ${ms} ms`);
+      if (!slim) continue;
+      await awake(page, `in ${what}`);
+      const { width, height } = page.viewportSize();
+      await page.setViewportSize({ width: width - 40, height });
+      await page.waitForTimeout(300);
+      await awake(page, `in ${what} after a change of width`);
     } finally {
       await context.close();
     }
