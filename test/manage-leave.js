@@ -1010,6 +1010,17 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     await wait(400);
     same([now(it.at.room), it.at.done.length, it.told], ['one', 1, []], 'what is stored, how often, and what is told');
   };
+  CASES[`channel window, ${what}: broken off once it closes as soon as it is stored, also while the group is still being read`] = async (it) => {
+    let read;
+    it.at.breaks = 'the first';
+    it.at.reads = new Promise((go) => (read = go));
+    await windowPress(it, what, null);
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached', timeout: 4000 });
+    same([now(it.at.room), it.at.done.length], ['one', 1], 'what is stored, and how often');
+    read();
+    await wait(400);
+    same([it.at.done.length, it.told], [1, []], 'how often it is stored, and what is told');
+  };
   CASES[`channel window, ${what}: broken off twice it is told in the window and not sent when the page is loaded again`] = async (it) => {
     const was = now(it.at.room);
     it.at.breaks = 'every';
@@ -1076,6 +1087,23 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
   };
 }
+CASES['channel window, name: left unwritten because of a newer rename in settings, nothing is told'] = async (it) => {
+  await windowOut(it, 'name', 'on its way');
+  await it.press('#channel-edit button:has-text("cancel")');
+  await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+  it.at.slow = null;
+  await it.press('#group-manage-open');
+  await it.page.locator('#manage-tab-channels').waitFor();
+  await it.into('channels');
+  await it.press('#channel-open-music');
+  await it.write('channel-name', 'two');
+  await it.until(() => WINDOW.name[1](it.at.room), 'two', 'what is stored first');
+  const left = it.page.waitForResponse((answer) => answer.status() === 409);
+  it.at.held.splice(0).forEach((answer) => answer());
+  await left;
+  await wait(1000);
+  same([WINDOW.name[1](it.at.room), it.told, await it.page.locator('#group-action-error', { hasText: 'changed' }).count()], ['two', [], 0], 'what is stored, and what is told');
+};
 CASES['channel window, name and about in one press: the name is stored and what another manager made of the about stays when the page is loaded again'] = async (it) => {
   await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
   await it.until(() => it.at.held.length, 1, 'saves on their way');
