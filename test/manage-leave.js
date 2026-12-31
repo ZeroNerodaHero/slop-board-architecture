@@ -1244,7 +1244,12 @@ CASES['channel window, name and about in one press: the name is stored and what 
 };
 const LONG_NAME = 'w'.repeat(32);
 const CHANGED = 'changed somewhere else';
-const theirsIn = (more) => (it) => it.at.saves('PUT', '/api/groups/garden/channels/music', { ...more, uid: 'u2' });
+const bothOut = async (it) => {
+  it.at.breaks = 'the first';
+  await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+};
+const theirsIn = (it, more) => it.at.saves('PUT', '/api/groups/garden/channels/music', { ...more, uid: 'u2' });
 for (const [what, theirs, title] of [
   ['the about left, the name stored', { about: 'theirs' }, '#one about not saved'],
   ['the name left, the about stored', { name: 'theirs' }, '#theirs name not saved'],
@@ -1253,11 +1258,10 @@ for (const [what, theirs, title] of [
 ])
   CASES[`channel window closed, name and about in one press, ${what}: the notice names the channel over the reason`] = async (it) => {
     if (title.length > 32) await it.page.setViewportSize({ width: it.phone ? 320 : 1280, height: 700 });
-    await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
-    await it.until(() => it.at.held.length, 1, 'saves on their way');
+    await bothOut(it);
     await it.press('#channel-edit button:has-text("cancel")');
     await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
-    theirsIn(theirs)(it);
+    theirsIn(it, theirs);
     await says(it, newsOf(it));
     it.at.held.splice(0).forEach((answer) => answer());
     await it.page.locator('#group-action-error').waitFor();
@@ -1271,9 +1275,8 @@ for (const [what, theirs, title] of [
     same([WINDOW.name[1](it.at.room), WINDOW.about[1](it.at.room)], [theirs.name ?? 'one', theirs.about ?? 'one'], 'what is stored');
   };
 CASES['channel window open, name and about in one press, the about left: its line gives the reason alone'] = async (it) => {
-  await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
-  await it.until(() => it.at.held.length, 1, 'saves on their way');
-  theirsIn({ about: 'theirs' })(it);
+  await bothOut(it);
+  theirsIn(it, { about: 'theirs' });
   it.at.held.splice(0).forEach((answer) => answer());
   await it.page.locator('#channel-edit-status').waitFor();
   same([await it.page.locator('#channel-edit-status-title').textContent(), await it.page.locator('#channel-edit-status-message').count(), await it.page.locator('#group-action-error').count()], [CHANGED, 0, 0], 'the title, its message, and notices of the page');
