@@ -2225,7 +2225,7 @@
       "date": "2026-12-10",
       "pr": 737,
       "how": [
-        "Both people must say yes: one asks, the other accepts or declines.",
+        "Both people must say yes: one asks, the other accepts or declines. Enter only closes the question, and the ask stays.",
         "Both need private messages set up, and if your friend has not, nudge asks them, once a day.",
         "Only messages from then on are encrypted."
       ],

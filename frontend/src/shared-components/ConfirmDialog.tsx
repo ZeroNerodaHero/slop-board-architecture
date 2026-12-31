@@ -34,7 +34,7 @@ interface ConfirmDialogProps {
   no?: string | null;
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
-  opensOn?: 'no' | 'yes';
+  opensOn?: 'close' | 'no' | 'yes';
   stayOpen?: boolean;
   waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;

@@ -72,6 +72,16 @@ const shield = (link) => {
     [`/api/shield/links/${LINK}`]: { state: 'joined', via: 1, epk_j: Buffer.alloc(32, 9).toString('base64url'), peer: { device: 'phone', place: 'home', at: NOW } }
   };
 };
+const KEY = { kid: 'A'.repeat(22), created_ms: 1700000000000 };
+const PAL = { name: 'pal1', bio: '', verified: true, avatar: null, presence: 'online', followed_at: '2026-12-01T00:00:00Z', mutual: true };
+const asked = (by, key) => () => ({
+  ...shield(false),
+  ...(key && { '/api/shield/me': { key, history: [], logins: 2 } }),
+  '/api/following': [PAL],
+  '/api/dms': [{ ...PAL, id: '00000000-0000-0000-0000-000000000022', last: null, unread: 0, has_page: false, shield_on: false }],
+  '/api/dm/pal1': { name: 'pal1', friends: true, lines: [], shield: { on: false, by: null, at: null, optin: true, pending: { by, at: NOW - 60000 } } },
+  '/api/dm/pal1/shield/decline': { pending: null }
+});
 const GUEST = { '/api/me': null, '/api/oauth/signup': { provider: 'github', suggested: 'newname' }, '/api/names/newname': { free: true }, '/api/config/turnstile': { enabled: true, siteKey: 'k' } };
 
 async function open(browser, path, { answers = {}, drafts = [], viewport = { width: 1280, height: 800 } }) {
@@ -197,7 +207,7 @@ async function shieldWords(page) {
   await wait(300);
 }
 
-async function givingKeys(page) {
+async function wroteWords(page) {
   await shieldWords(page);
   const words = await page.locator('#shield-kit-words li').evaluateAll((all) => all.map((li) => li.lastElementChild.textContent.trim()));
   await page.locator('#shield-wrote').click();
@@ -206,6 +216,11 @@ async function givingKeys(page) {
     await input.fill(words[at - 1]);
   }
   await page.keyboard.press('Enter');
+  return words;
+}
+
+async function givingKeys(page) {
+  const words = await wroteWords(page);
   await page.locator('#shield-link-start').click();
   await page.locator('#shield-link-give').click();
   await page.locator('#shield-link-words, #shield-link-giving, #shield-link form').first().waitFor();
@@ -216,6 +231,52 @@ async function givingKeys(page) {
   }
   await page.locator('#shield-link-giving').waitFor();
 }
+
+const ASK = '#shield-optin-screen';
+const focused = (page) => page.evaluate(() => document.activeElement?.id);
+const CHAT_BY = {
+  phone: async (page) => {
+    await page.locator('#user-drawer-open').first().click();
+    await page.locator('#dms-open').click();
+    await page.locator('#friend-chat-pick-pal1').first().click();
+  },
+  computer: async (page) => {
+    await page.locator('#you').focus();
+    await page.locator('#friend-chat-pal1').first().click();
+  }
+};
+
+async function chat(page, size, ready) {
+  if (ready) {
+    await page.setViewportSize(SIZES.computer);
+    await wroteWords(page);
+    await page.locator('#shield-on').waitFor();
+    await page.setViewportSize(SIZES[size]);
+    await page.goto(`${BASE}/`, { waitUntil: 'load' });
+  }
+  await CHAT_BY[size](page);
+  await page.locator('#friend-chat-shield').waitFor();
+}
+
+const askStays = (size, yes) => async (page) => {
+  const sent = [];
+  page.on('request', (one) => one.method() !== 'GET' && /\/api\/dm\/.*\/shield/.test(one.url()) && sent.push(new URL(one.url()).pathname));
+  await chat(page, size, yes === 'accept');
+  const opens = async (how, press) => {
+    await press();
+    await seen(page, ASK);
+    const at = await focused(page);
+    const word = await page.locator(`${ASK}-yes`).innerText();
+    await page.keyboard.press('Enter');
+    await page.locator(ASK).waitFor({ state: 'detached' });
+    await wait(300);
+    const bar = await page.locator('#friend-chat-shield-ask').allInnerTexts();
+    expect(word === yes, `the window asks to ${word}, not to ${yes}`);
+    expect(at === 'shield-optin-screen-close' && sent.length === 0 && bar.length === 1 && bar[0].includes('private dm pending'), `opened by ${how} the window is on ${at}, after enter the page sent "${sent}" and the bar is ${JSON.stringify(bar)}`);
+  };
+  await opens('a press', () => page.locator('#friend-chat-shield-view').click());
+  await opens('a key', () => page.keyboard.press('Enter'));
+};
 
 const HALF_TYPED = { isComposing: true, keyCode: 229 };
 const searching = (window, box, ready, kept = () => undefined) => async (page) => {
@@ -391,6 +452,22 @@ const CASES = {
       Object.entries(ASKED).map(([how, press]) => [`enter keeps the draft, asked ${how}, ${size}`, ['/board/g', keeping(press), { viewport }]])
     )
   ),
+  ...Object.fromEntries(
+    Object.keys(SIZES).flatMap((size) =>
+      Object.entries({ 'set up': null, 'unlock to accept': KEY, accept: null }).map(([yes, key]) => [`enter leaves a private chat ask, ${yes}, ${size}`, ['/', askStays(size, yes), { answers: asked('pal1', key), viewport: SIZES[size] }]])
+    )
+  ),
+  'my own private chat ask opens on close': [
+    '/',
+    async (page) => {
+      await chat(page, 'computer');
+      await page.locator('#friend-chat-shield').click();
+      await seen(page, ASK);
+      expect((await focused(page)) === 'shield-optin-screen-no', `the window opens on ${await focused(page)}`);
+      expect((await page.locator(`${ASK}-no`).innerText()) === 'close', 'the no is not close');
+    },
+    { answers: asked('billy', null) }
+  ],
   'delete draft': [
     '/board/g',
     async (page) => {
