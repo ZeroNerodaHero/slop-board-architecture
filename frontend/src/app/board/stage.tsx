@@ -1,4 +1,4 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from 'react'
+import { memo, type ReactNode, useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { Navigate, useLocation, useMatch, useParams } from 'react-router-dom'
 
 import { BoardColumn } from '@/app/board/BoardPage'
@@ -27,6 +27,7 @@ import { ViewMenu } from '@/app/board/view-menu'
 import { arrange, useViewPrefs } from '@/app/board/view-prefs'
 import { BoardField } from '@/app/search/desk-search'
 import { PhoneBoardUnder } from '@/app/search/phone-search'
+import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms'
 import { starredOf } from '@/infra/favorites'
 import { useIsMobile } from '@/infra/mobile'
 import { useTabTitle } from '@/infra/use-tab-title'
@@ -67,20 +68,28 @@ export function BoardStage() {
   const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, filters })
   const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const phoneCards = useMemo(() => (mobile && ready ? arrange(source.filter((card) => listAllows(card, filters)), prefs) : []), [mobile, ready, source, filters, prefs])
-  const [gallery, setGallery] = useState<{ place: string; start: GallerySpot } | null>(null)
+  const [gallery, setGallery] = useState<{ place: string; start: GallerySpot; same: () => boolean } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
   const [kept, setKept] = useState<{ place: string; spot: GallerySpot } | null>(null)
   if (kept && kept.place !== place) setKept(null)
   const closeGallery = (spot?: GallerySpot) => {
     setGallery(null)
-    if (spot) setKept({ place, spot })
+    if (spot && gallery?.same()) setKept({ place, spot })
   }
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        setGallery(null)
+        setKept(null)
+      }),
+    []
+  )
   const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
   const shotPlace = `${searchPlace}/${thread}`
   if (shot && shot.place !== shotPlace) setShot(null)
   const showShot = useCallback((id: string) => setShot({ place: shotPlace, id }), [shotPlace])
   const shots = threadMedia(posts.thread?.posts ?? [])
-  const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: kept ? keptSpot(shots, kept.spot) : spotAt(shots, firstInView(shots)) })} />
+  const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, same: sameAccount(), start: kept ? keptSpot(shots, kept.spot) : spotAt(shots, firstInView(shots)) })} />
   const starred = posts.thread && posts.board && starredOf(openedThread(posts.board, thread, posts.thread))
   const star = starred && <ThreadStar key={place} phone={mobile} thread={starred} newest={posts.thread?.posts.at(-1)?.id} />
   const [headed, setHeaded] = useState({ place: '', pictured: false })
