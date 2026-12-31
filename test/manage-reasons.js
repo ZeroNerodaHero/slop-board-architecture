@@ -1530,6 +1530,146 @@ for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[1], LOW_ENDS[4], ['a computer, 
     await plainAgain(it);
   });
 }
+const CROSS = '[data-upload-phase=fail] [role=img]';
+const tips = (page, cross = CROSS) =>
+  page.evaluate((cross) => {
+    const marks = [...document.querySelectorAll(cross)].map((one) => one.getBoundingClientRect());
+    return [...document.querySelectorAll('[role=tooltip]')]
+      .filter((one) => one.checkVisibility())
+      .map((one) => {
+        const at = one.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(one);
+        const tops = [...range.getClientRects()].map((row) => row.top).sort((a, b) => a - b);
+        const off = marks.map((mark) => Math.max(mark.top - at.bottom, at.top - mark.bottom, mark.left - at.right, at.left - mark.right));
+        return {
+          words: one.innerText,
+          lines: tops.filter((top, i) => !i || top - tops[i - 1] > 4).length,
+          left: at.left,
+          right: document.documentElement.clientWidth - at.right,
+          top: at.top,
+          bottom: document.documentElement.clientHeight - at.bottom,
+          cut: one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight,
+          off: off.sort((a, b) => Math.abs(a - 8) - Math.abs(b - 8))[0]
+        };
+      });
+  }, cross);
+const insideWindow = (tip, words, lines) => {
+  const seen = JSON.stringify(tip);
+  same(tip.words, words, 'the words of the cross');
+  same(tip.cut, false, `the words are whole: ${seen}`);
+  same([tip.left, tip.right].every((edge) => edge > 3.4) && [tip.top, tip.bottom].every((edge) => edge >= 0), true, `inside the window: ${seen}`);
+  same(Math.abs(tip.off - 8) < 0.6, true, `8 px from the cross: ${seen}`);
+  same(lines === 1 ? tip.lines === 1 : tip.lines > 1, true, `the lines: ${seen}`);
+};
+const failsInView = async (it, words) => {
+  await gridStands(it);
+  Object.assign(it.at, { status: 409, trouble: words });
+  const answer = await startsUpload(it);
+  await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+  answer();
+  await crossStays(it, words);
+  return (await tips(it.page))[0];
+};
+const NO_SPACES = 'wm'.repeat(32);
+const NARROW_ONES = [['390 wide', {}], ['320 wide', { width: 320, height: 700 }], ['320 wide at text 125', { width: 320, height: 700, text: 125 }]];
+for (const [size, how] of NARROW_ONES) {
+  add(`an upload that failed with a long sentence: ${size}: the words of the cross are whole, on more lines and inside the window`, how, async (it) => {
+    insideWindow(await failsInView(it, LONG_WORDS), LONG_WORDS, 2);
+  });
+  add(`an upload that failed with a long word: ${size}: the word of the cross is whole, on more lines and inside the window`, how, async (it) => {
+    insideWindow(await failsInView(it, NO_SPACES), NO_SPACES, 2);
+  });
+}
+const wordsOfWidth = (page, over, upTo) =>
+  page.evaluate(
+    ([over, upTo]) => {
+      const one = document.createElement('span');
+      one.className = 'fixed left-0 top-0 whitespace-nowrap border px-2 py-1 text-xs font-semibold';
+      document.body.append(one);
+      const wide = (words) => {
+        one.textContent = words;
+        return one.getBoundingClientRect().width;
+      };
+      let words = 'not saved ';
+      while (wide(`${words}n`) <= over) words += 'n';
+      while (wide(words) <= over) words += 'i';
+      const found = [words, wide(words)];
+      one.remove();
+      if (found[1] > upTo) throw new Error(`no words between ${over} and ${upTo} wide: ${found}`);
+      return found[0];
+    },
+    [over, upTo]
+  );
+for (const [size, how] of NARROW_ONES.slice(0, 2)) {
+  add(`an upload that failed with a sentence that fits: ${size}, the cross in the last column: the words stay on one line, close to the right edge`, { ...how, emotes: PLACED['in the last column'] }, async (it) => {
+    const words = 'the picture is too large to be kept';
+    const tip = await failsInView(it, words);
+    insideWindow(tip, words, 1);
+    same(Math.abs(tip.right - 4) < 0.6, true, `4 px from the right edge: ${JSON.stringify(tip)}`);
+  });
+  add(`an upload that failed with a sentence as wide as the window lets it be: ${size}: one line, and one letter more is two`, how, async (it) => {
+    const width = await it.page.evaluate(() => document.documentElement.clientWidth);
+    const words = await wordsOfWidth(it.page, width - 7.9, width - 4);
+    const tip = await failsInView(it, words);
+    same([tip.lines, tip.left, tip.right >= 0, tip.cut], [1, 4, true, false], `the line that is inside the window: ${JSON.stringify(tip)}`);
+    const more = await wordsOfWidth(it.page, width - 3.9, width + 4);
+    await it.page.locator('[role=tooltip]').evaluate((one, words) => (one.firstChild.data = words), more);
+    await it.until(async () => (await tips(it.page))[0]?.lines, 2, 'the lines of the longer one', 1000);
+    insideWindow((await tips(it.page))[0], more, 2);
+  });
+}
+add('an upload that failed with a long sentence: 320 wide, then the window is made wide and narrow again: one line, and more lines again', { width: 320, height: 700 }, async (it) => {
+  await it.page.evaluate(() => {
+    window.wrong = [];
+    window.addEventListener('error', (e) => window.wrong.push(e.message));
+  });
+  const narrow = await failsInView(it, LONG_WORDS);
+  const shapes = [];
+  for (const width of [700, 320]) {
+    await it.page.setViewportSize({ width, height: 700 });
+    await it.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    shapes.push((await tips(it.page))[0]);
+  }
+  insideWindow(shapes[0], LONG_WORDS, 1);
+  insideWindow(shapes[1], LONG_WORDS, 2);
+  same([shapes[1].lines, await it.page.evaluate(() => window.wrong)], [narrow.lines, []], 'the lines at 320 wide again, and the errors of the page');
+});
+for (const [what, input] of [['icon', '#manage-icon-pick'], ['banner', '#manage-banner-pick']])
+  add(`a group ${what} that failed with a long sentence: 320 wide: the words of the cross are whole, on more lines and inside the window`, { width: 320, height: 700, owner: true }, async (it) => {
+    Object.assign(it.at, { status: 409, trouble: LONG_WORDS });
+    if (!(await it.page.locator(input).count())) await it.press('#manage-tab-about');
+    await it.page.locator(input).setInputFiles(LEAF_FILE);
+    await it.press('#crop-use:not([disabled])');
+    await it.page.locator(CROSS).waitFor();
+    await it.until(it.words, [LONG_WORDS], 'the tooltip of the cross');
+    insideWindow((await tips(it.page))[0], LONG_WORDS, 2);
+  });
+for (const [size, how] of NARROW_ONES)
+  add(`two pictures that failed in create group: ${size}: the words of both crosses are whole and inside the window`, how, async (it) => {
+    await it.context.route(/\/api\/groups$/, (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(it.at.answers['/api/groups'][0]) }) : route.fallback()));
+    it.at.answers['/api/explore'] = { yours: [], discover: [], groups_per_owner: 2 };
+    await it.page.goto(`${BASE}/groups`);
+    await it.press('button:visible:has-text("create group")');
+    await it.page.locator('#groups-make[open]').waitFor();
+    for (const [input, picture] of [['#groups-make-icon-pick', '#groups-make-icon'], ['#groups-make-banner-pick', '#groups-make-banner img']]) {
+      await it.page.locator(input).setInputFiles(LEAF_FILE);
+      await it.press('#crop-use:not([disabled])');
+      await it.page.locator(`${picture}[src^="blob:"]`).waitFor();
+      await it.page.locator('#crop').waitFor({ state: 'hidden' });
+    }
+    await it.page.locator('#groups-make-name').fill('garden');
+    await it.page.locator('#groups-make-badge').fill('GR');
+    Object.assign(it.at, { status: 409, trouble: LONG_WORDS });
+    const answer = holdsNext(it);
+    await it.press('#groups-make-submit');
+    await it.until(() => it.at.sent.filter((one) => /^\w+ \/api\/groups\/garden\/(icon|banner)$/.test(one)).length, 2, 'the pictures that were sent');
+    await it.page.locator('#groups-make-title').scrollIntoViewIfNeeded();
+    answer();
+    await it.until(it.words, [LONG_WORDS, LONG_WORDS], 'the tooltips of both crosses');
+    const both = await tips(it.page);
+    for (const tip of both) insideWindow(tip, LONG_WORDS, 2);
+  });
 const renames = async (it, name, to) => {
   for (const step of [`[data-emote=${name}]`, '#emote-view-rename']) await it.press(step);
   await it.page.locator('#emote-rename-form input').fill(to);

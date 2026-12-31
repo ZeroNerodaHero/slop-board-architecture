@@ -54,7 +54,7 @@ test('not published and not saved are never cut to make room for the reason', ()
   assert.match(editor, /cn\('grow basis-\[92\.5px\]', reason && tight \? 'min-\[961px\]:flex min-\[961px\]:h-\[1lh\] min-\[961px\]:flex-wrap' : undefined\)/);
 });
 
-test('only the tooltip of a reason wraps', () => {
+test('a tooltip wraps only where it would leave the window, the one of a reason also at its own width', () => {
   assert.match(editor, /className=\{unpublished \|\| why \? 'max-w-xs whitespace-normal \[overflow-wrap:anywhere\]' : undefined\}/);
   assert.match(read('shared-components/Tooltip.tsx'), /const TIP = `[^`]*whitespace-nowrap/);
 });

@@ -4546,6 +4546,26 @@
       ]
     },
     {
+      "id": "labels-in-window",
+      "group": "phone",
+      "name": "labels fit the screen",
+      "what": "The small label of a sign or button never runs out at the side of the screen.",
+      "where": "everywhere a small label opens, like on a picture that failed to upload",
+      "date": "2026-12-31",
+      "pr": 2930,
+      "how": [
+        "A label with more words than fit on one line goes on in more lines.",
+        "A long name without spaces breaks inside the name only where it does not fit otherwise.",
+        "A label that fits stays on one line."
+      ],
+      "also": [
+        "tooltip",
+        "cut off label",
+        "long file name",
+        "upload error"
+      ]
+    },
+    {
       "id": "home-screen-app",
       "group": "phone",
       "name": "add to home screen",

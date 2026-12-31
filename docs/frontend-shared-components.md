@@ -1139,6 +1139,10 @@ focus is in them (not the focus a click leaves behind), 8px off, above unless `a
 another side. When that side has no room in the window it goes on the opposite one instead
 (the title row is pinned to the window's top edge, so above its bell there is none, and the
 bell's goes under), and then it is pushed back in from the edges whatever the side.
+Words are on one line where that line is inside the window. Where it would leave it they go on
+in more lines from the left, at most as wide as the window less 4px on each side, and a word
+breaks inside only where it does not fit otherwise; the line comes back when there is room
+again. A label whose own classes wrap it, and a card placed `beside`, keep their own width.
 Escape hides it. The children are laid out as if it were not there. The box is drawn into
 the body, `fixed`, so no scrolling list clips it and it sits over every panel, and it follows
 the children through a scroll or a resize; inside a modal <dialog> it is drawn into the
