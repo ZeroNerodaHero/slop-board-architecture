@@ -587,6 +587,7 @@ const CASES = {
       const looks = () =>
         at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => [words, ...words.querySelectorAll('[data-size], h2')].map((one) => parseFloat(getComputedStyle(one).fontSize).toFixed(1)).join(' and ')).join(', '));
       const shown = () => at.page.locator('[data-kind] .about-md').nth(at.blocks.length - 1).waitFor();
+      await at.page.waitForLoadState('networkidle');
       await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
       await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
       await shown();
@@ -614,6 +615,7 @@ const CASES = {
     run: async (at) => {
       const shown = () => at.page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter((words) => words.style.width && !words.style.display).length === count, at.blocks.length);
       const looks = () => at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => `${words.style.width} ${parseFloat(getComputedStyle(words.querySelector('[data-size]')).fontSize).toFixed(1)}`).join(', '));
+      await at.page.waitForLoadState('networkidle');
       await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
       await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
       await shown();
