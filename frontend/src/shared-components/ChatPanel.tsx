@@ -911,7 +911,8 @@ const ChatLog = memo(function ChatLog({
     if (!el || !list || following.current || landing.current || el.clientWidth !== wide.current) return;
     if (room.lineSpot() && el.scrollTop === settled.current) return;
     settled.current = null;
-    const spot = lineSpotIn(el, list);
+    const off = holding.current ? offPlace(el, holding.current.was) : null;
+    const spot = lineSpotIn(el, list, off ?? 0);
     if (spot) room.keepSpot(spot);
   }, [room]);
 

@@ -728,6 +728,42 @@ async function linesGo(page, read, steps, rest = 30) {
   return Math.max(mostMoved(tops, at), Math.abs((await topOf(page, read)) - at));
 }
 
+async function stoodAsWide(page, read, at) {
+  const { width, height } = page.viewportSize();
+  for (const wide of [width - 6, width]) {
+    await page.setViewportSize({ width: wide, height });
+    await page.waitForTimeout(STAY_MS);
+  }
+  const off = Math.abs((await topOf(page, read)) - at);
+  expect(off < 4, `line ${numberOf(read)}, the one being read, moved ${off}px once the window was narrower and as wide again`);
+  return `${off.toFixed(1)}px after the window changed its width`;
+}
+
+async function backRefused(page, pick) {
+  const { read, above, at } = await atRest(page);
+  const ids = pick(above);
+  const what = `line ${ids.map(numberOf).join(', ')}`;
+  let refuse;
+  const refused = new Promise((done) => (refuse = done));
+  await page.context().route(/\/channels\/general\/messages\//, async (route) => {
+    await refused;
+    return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"database error"}' });
+  });
+  const drawn = (count) => page.waitForFunction(([ids, count]) => ids.filter((id) => document.querySelector(`#chat-lines [data-id="${id}"]`)).length === count, [ids, count], { timeout: BACK_MS });
+  await page.exposeFunction('landsToo', async () => {
+    await drawn(0).catch(() => expect(false, `${what} did not go in ${BACK_MS / 1000} s`));
+    await page.waitForTimeout(300);
+    refuse();
+    await drawn(ids.length).catch(() => expect(false, `${what} did not come back in ${BACK_MS / 1000} s`));
+  });
+  const { tops } = await lands(page, read, [ids.map((id) => ({ type: 'own', id }))], 30, 60);
+  const { rows } = await look(page);
+  expect(ids.every((id) => rows.some((row) => row.id === id)), `${what} came back and did not stay`);
+  const most = Math.max(mostMoved(tops, at), Math.abs((await topOf(page, read)) - at));
+  expect(most < 4, `${what} came back, but line ${numberOf(read)}, the one being read, moved ${most}px, painted at ${[...new Set(tops)].join(', ')}px`);
+  return `${most.toFixed(1)}px, ${await stoodAsWide(page, read, at)}, ${what} came back`;
+}
+
 const stood = (most) => {
   expect(most < 4, `the line being read moved ${most}px`);
   return `${most.toFixed(1)}px`;
@@ -1192,7 +1228,7 @@ const CASES = {
     const next = (await look(page)).seen.find(({ id, top }) => !isHead(id) && top > 0);
     await wheel(page, Math.floor(next.top));
     await settled(page);
-    const { read, above } = await lineInView(page);
+    const { read, above, at } = await lineInView(page);
     expect(above.at(-1) === lineOf(numberOf(next.id) - 1).id, `line ${numberOf(above.at(-1))} is the last above the screen, not the head of line ${numberOf(next.id)}`);
     const tall = async () => (await look(page)).rows.filter(({ id }) => id === next.id).map(({ top, bottom }) => bottom - top)[0];
     const bare = await tall();
@@ -1200,7 +1236,7 @@ const CASES = {
     const named = await tall();
     const names = await page.evaluate(() => localStorage.getItem('settings.chatStyle') !== '"log"');
     expect(!names || named - bare > 10, `the next line is ${bare}, then ${named}px tall`);
-    return `${stood(most)}, the next line grew ${named - bare}px`;
+    return `${stood(most)}, ${await stoodAsWide(page, read, at)}, the next line grew ${named - bare}px`;
   },
   'several lines deleted at once above the line being read do not move it': async ({ page }) => {
     const { read } = await atRest(page);
@@ -1258,25 +1294,10 @@ const CASES = {
     expect(now.some((n) => n >= from - 6 && n <= to + 1), `lines ${from} to ${to} went, lines ${now[0]} to ${now.at(-1)} are on screen`);
     return `lines ${from} to ${to} went, lines ${now[0]} to ${now.at(-1)} are on screen`;
   },
-  'a deleted line that comes back above the line being read does not move it': async ({ page }) => {
-    const { read, above, at } = await atRest(page);
-    let refuse;
-    const refused = new Promise((done) => (refuse = done));
-    await page.context().route(/\/channels\/general\/messages\//, async (route) => {
-      await refused;
-      return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"database error"}' });
-    });
-    await page.exposeFunction('landsToo', async () => {
-      await page.waitForFunction((id) => !document.querySelector(`#chat-lines [data-id="${id}"]`), above.at(-1));
-      await page.waitForTimeout(300);
-      refuse();
-      const back = page.waitForFunction((id) => document.querySelector(`#chat-lines [data-id="${id}"]`), above.at(-1), { timeout: BACK_MS });
-      await back.catch(() => expect(false, `the line did not come back in ${BACK_MS / 1000} s`));
-    });
-    const { tops } = await lands(page, read, [[{ type: 'own', id: above.at(-1) }]], 30, 60);
-    expect((await drawnAbove(page)).at(-1) === above.at(-1), 'the line did not come back');
-    return stood(Math.max(mostMoved(tops, at), Math.abs((await topOf(page, read)) - at)));
-  },
+  'the first line of a person that comes back above the line being read does not move it': ({ page }) => backRefused(page, (above) => [above.findLast(isHead)]),
+  'a follow-up line that comes back above the line being read does not move it': ({ page }) => backRefused(page, (above) => [above.findLast((id) => !isHead(id))]),
+  'the first line of a person far up that comes back above the line being read does not move it': ({ page }) => backRefused(page, (above) => [above.slice(0, -8).findLast(isHead)]),
+  'several lines that come back above the line being read do not move it': ({ page }) => backRefused(page, (above) => above.slice(-5)),
   'lines found deleted after a lost connection do not move the line being read': async ({ page }) => {
     const { read } = await atRest(page);
     let most = 0;
