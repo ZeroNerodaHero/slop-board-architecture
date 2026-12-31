@@ -38,7 +38,8 @@ const drawing = (id) => {
 
 function answer(url, me, state) {
   const p = url.pathname;
-  if (p === '/api/me') return me ? { id: '00000000-0000-0000-0000-000000000001', name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/me') return me ? { id: `00000000-0000-0000-0000-00000000000${me === 'ann' ? 1 : 2}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : null;
+  if (p === '/api/login') return { name: me };
   if (p === '/api/boards') return { boards, totals: { threads: 8, posts: 50, images: 9, archived: 0 }, at: NOW };
   const [, slug, rest] = p.match(/^\/api\/boards\/([^/]+)\/(.+)$/) || [];
   const board = boards.find((one) => one.slug === slug);
@@ -88,17 +89,20 @@ async function open(browser, { width = 390, me = 'ann', settings = {}, state = {
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, (route) => {
     const url = new URL(route.request().url());
+    const now = 'me' in state ? state.me : me;
+    if (url.pathname === '/api/me') state.told = (state.told ?? 0) + 1;
     const picture = url.pathname.match(/^\/api\/chat-images\/(pic\d+)$/)?.[1];
     if (picture) {
       if (picture === state.covered && !url.searchParams.has('show')) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"sensitive"}' }).catch(() => undefined);
       (state.asked ??= []).push(`${picture}${url.search}`);
       return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'public, max-age=600' }, body: drawing(picture) }).catch(() => undefined);
     }
-    const body = answer(url, me, state);
+    const body = answer(url, now, state);
     if (state.broken && url.searchParams.has('after') && url.searchParams.get('after') !== '0') return route.fulfill({ status: 500, contentType: 'application/json', body: '{}' }).catch(() => undefined);
-    const status = url.pathname === '/api/me' && !me ? 401 : body === undefined ? 404 : 200;
+    const status = url.pathname === '/api/me' && !now ? 401 : body === undefined ? 404 : 200;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
   });
+  await context.route(`${BASE}/other-tab`, (route) => route.fulfill({ contentType: 'text/html', body: '<title>other</title>' }));
   if (late)
     await context.route(/\/Notifications[-.]/, async (route) => {
       await wait(late);
@@ -224,6 +228,41 @@ const shoot = async (page, name) => {
 const scrollTo = async (page, id) => {
   await page.evaluate((to) => document.querySelector(to).scrollIntoView({ block: 'start' }), id);
   await wait(200);
+};
+
+const elsewhere = async (page, state, name) => {
+  const told = state.told ?? 0;
+  const other = await page.context().newPage();
+  await other.goto(`${BASE}/other-tab`);
+  state.me = name;
+  await other.evaluate((left) => {
+    const [came, gone] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+    const now = `${Date.now()}.other`;
+    localStorage.setItem('login-mark', left ? `${came} ${now}` : `${now} ${gone}`);
+  }, name === null);
+  await other.close();
+  for (const end = Date.now() + 8000; Date.now() < end && (state.told ?? 0) === told; ) await wait(40);
+  expect(state.told > told, 'the page never asked who is logged in');
+  await wait(700);
+};
+const logIn = async (page, state, name) => {
+  if (page.viewportSize().width < 768) await page.locator('#user-drawer-open').click();
+  await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+  await page.evaluate(() => document.querySelector('#login-link, #account-login').click());
+  await page.locator('#auth-name').fill(name);
+  await page.locator('#auth-password').fill('correct horse battery 9!');
+  state.me = name;
+  await page.locator('#auth-submit').click();
+  await page.locator('#auth-dialog').waitFor({ state: 'detached' });
+  await wait(700);
+  if (page.viewportSize().width >= 768) return;
+  await page.locator('#user-drawer-back').click();
+  await page.locator('[data-drawer-open]').waitFor({ state: 'detached' });
+  await wait(700);
+};
+const uncover = async (page) => {
+  await page.locator(`${VIEW} [data-media-slide="open"]`).getByRole('button', { name: 'show sensitive picture' }).click();
+  await until(page, (now) => now.picture?.startsWith('pic2?'), 'not shown');
 };
 
 const CLOSES = {
@@ -730,6 +769,91 @@ const TESTS = {
           await page.locator(`${VIEW} [data-media-slide="open"] [data-sensitive]`).waitFor();
           await wait(300);
           expect((await page.evaluate(() => window.bare)) === 0, 'the picture was drawn without its cover');
+        }
+      ]
+    ])
+  ),
+  ...Object.fromEntries(
+    [390, 1280].flatMap((width) => [
+      ...[
+        ['another account', 'bob', false],
+        ['a log out', null, false],
+        ['the same account again', 'ann', true]
+      ].flatMap(([who, next, stays]) => [
+        [
+          `${width} wide: closed, then ${who}: it opens ${stays ? 'where it was' : 'at the picture on screen'}`,
+          async (open) => {
+            const state = {};
+            const page = await open({ width, state });
+            await visit(page, 'fifty');
+            await start(page, '1 / 50');
+            for (let i = 2; i <= 7; i += 1) await page.keyboard.press('ArrowRight');
+            await at(page, '7 / 50');
+            await page.keyboard.press('Escape');
+            await shut(page);
+            await elsewhere(page, state, next);
+            await start(page, stays ? '7 / 50' : '1 / 50');
+          }
+        ],
+        [
+          `${width} wide: open on a shown sensitive picture, then ${who}: it ${stays ? 'stays' : 'closes and keeps no place'}`,
+          async (open) => {
+            const state = { covered: 'pic2' };
+            const page = await open({ width, state });
+            await page.goto(`${BASE}/board/tech`);
+            await openThread(page, 'many');
+            await page.locator('#p6').waitFor();
+            await start(page, '1 /');
+            await page.keyboard.press('ArrowRight');
+            await at(page, '2 /');
+            await uncover(page);
+            await elsewhere(page, state, next);
+            if (stays) {
+              const now = await seen(page);
+              expect(now.count?.startsWith('2 /') && now.picture?.startsWith('pic2?'), `it went: ${JSON.stringify(now)}`);
+              return;
+            }
+            await shut(page);
+            expect((await seen(page)).path === '/board/tech/many', 'the thread closed too');
+            await scrollTo(page, '#p1');
+            await start(page, '1 /');
+            await page.keyboard.press('ArrowRight');
+            await at(page, '2 /');
+            await page.locator(`${VIEW} [data-media-slide="open"] [data-sensitive]`).waitFor();
+            await page.keyboard.press('Escape');
+            await shut(page);
+            await page.evaluate(() => history.back());
+            await until(page, (now) => now.path === '/board/tech', 'back did not leave the thread');
+          }
+        ],
+        [
+          `${width} wide: a shown sensitive picture of a post is open, then ${who}: it ${stays ? 'stays' : 'closes'}`,
+          async (open) => {
+            const state = { covered: 'pic2' };
+            const page = await open({ width, state });
+            await visit(page);
+            await scrollTo(page, '#p6');
+            await page.locator('#p6-media button').first().click();
+            await until(page, (now) => now.picture === 'pic2?show=1', 'not open');
+            await elsewhere(page, state, next);
+            if (stays) expect((await seen(page)).picture === 'pic2?show=1', 'it went');
+            else await shut(page);
+          }
+        ]
+      ]),
+      [
+        `${width} wide: closed, then a visitor logs in: it opens where it was`,
+        async (open) => {
+          const state = {};
+          const page = await open({ width, me: null, state });
+          await visit(page, 'fifty');
+          await start(page, '1 / 50');
+          for (let i = 2; i <= 7; i += 1) await page.keyboard.press('ArrowRight');
+          await at(page, '7 / 50');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await logIn(page, state, 'ann');
+          await start(page, '7 / 50');
         }
       ]
     ])

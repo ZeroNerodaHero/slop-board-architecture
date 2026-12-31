@@ -272,6 +272,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   useLayoutEffect(
     () =>
       onAccountLeft(() => {
+        setView(null)
         setAskFailed(null)
         setAskSure((answer: ((sure: boolean) => void) | null) => {
           answer?.(false)
