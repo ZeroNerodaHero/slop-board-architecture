@@ -398,7 +398,7 @@ test('a start alone is a link with no site, and a start behind a start is marked
 });
 
 test('every text the page writes into the link field reads back with the same mark and the same address', () => {
-  const parts = ['https', 'http', 'https:', 'https://', 'http://', 'shop', '.example', '.', '-', '_', '/', '//', '?', '#', ':', '8080', '@', '"', ')', ';', '%', ' ', '\u200b', '\uff48ttps', '\u3002', '\u00b7', 'l', '.cat', '\u30fb', '\u30a2', '\u2215', '\u{1f43a}', '\\'];
+  const parts = ['https', 'http', 'https:', 'https://', 'http://', 'shop', '.example', '.', '-', '_', '/', '//', '?', '#', ':', '8080', '@', '"', ')', ';', '%', ' ', '\u200b', '\uff48ttps', '\u3002', '\u00b7', 'l', '.cat', '\u30fb', '\u30a2', '\u2215', '\u{1f43a}', '\\', '\u03b8', '\u00fe', '\u0259', '.is', '\u0e01', '\u30fc', '\u30fd', '\u4e00', '\u0301', '\u0130', '\u3099'];
   const wrong: string[] = [];
   const look = (raw: string, more: number) => {
     const [clean, shown] = [cleanLink(raw), shownLink(raw)];
@@ -444,10 +444,42 @@ test('a site name with a sign that reads as a part of an address stays coded', (
   }
   for (const sign of '\u30ce\u30bd\u30be\u30f3\u4e36\u4e3f\u4e40\u4e41') {
     for (const name of [`ab${sign}cd`, `ab${sign}`, `${sign}cd`, sign, `1${sign}-2`]) coded(name);
-    for (const name of [`ab\u30ab${sign}cd`, `ab${sign}\u30abcd`, `\u65e5${sign}`, `b6${sign}\u30fc\u30c8`]) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
+    const stroke = sign === '\u4e36';
+    const beside = [`ab\u30ab${sign}cd`, `ab${sign}\u30abcd`];
+    const long = `b6${sign}\u30fc\u30c8`;
+    for (const name of [...(stroke ? beside : []), ...(/\p{Script=Han}/u.test(sign) ? [long] : [])]) coded(name);
+    for (const name of [`\u65e5${sign}`, ...(stroke ? [] : beside), ...(/\p{Script=Katakana}/u.test(sign) ? [long] : [])]) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
   }
   for (const name of ['a\u00b7l.cat', '\u00b7l.cat', 'l\u00b7.cat', 'l\u00b7l.cat.example', 'l\u00b7l.mycat', 'l\u00b7l.cat.']) assert.equal(shownLink(name), new URL(`https://${name}/`).href, name);
   assert.equal(shownLink('m\u00fcnchen.a\u2215b.example'), `https://m\u00fcnchen.xn--ab-6bv.example/`);
+});
+
+test('a site name that looks like another one stays coded, as in chrome', () => {
+  const looksLike = {
+    digits: ['\u0968\u09ea', '\u0437\u0437', '1\u0437', '\u03b8', '\u0577\u0577', '4\u4e29'],
+    latinOfOneCountry: ['\u00feing', 'la\u00f0y', 'l\u0259ng', 'a\u00fe\u65e5', '\u00feing.is.shop'],
+    twoAlphabets: ['a\u0e01b', '\u03b1\u0436', 'a\u13a0', 'a\u10d0', '\ud55c\u30a2', '\u304b\u3105', '\u0e01\u1781\u03bb', '\uab70\u2c81', '\ud55c\u3105'],
+    outOfPlace: ['a\u30fc', '\u30fc\u30a2', '\u65e5\u30fc', '\u30fd\u30a2', '\u65e5\u30fd', 'a\u30fe', '\u30ab\u3078\u30ab', '\u304b\u30d8\u304b', '\u4e00b', 'b\u4e00', '1\u4e00b', '\u5de5x', 'x\u4e03', 'a\u4e36\u30ab'],
+    accents: ['\u0915\u0301', '\u65e5\u0301', '\u30a2\u0301', '\u0131\u0301', 'i\u0307stanbul', '\u0130stanbul', 'j\u0307a', 'a\u30a2\u3099\u30a2']
+  };
+  for (const names of Object.values(looksLike)) {
+    for (const name of names) {
+      const web = new URL(`https://${name}.example/`).href;
+      for (const raw of [`${name}.example`, web]) {
+        typedLink(raw);
+        assert.deepEqual([shownLink(raw), cleanLink(raw)], [web, web], name);
+      }
+    }
+  }
+  const letters = ['\u00feing.is', 'la\u00f0y.fo', 'l\u0259ng.az', '\u00fe.example', '\u0259.example', '\u03b8\u03b1.example', '\u0437-1.example', '2024.example', '\u0441\u0430\u0445\u043e.example', '\u0585\u057d\u0578.example', '\u0138a.example', '\u00e9\u65e5\u672c.example', '\u00fc\u30ab.example', 'a\u{1f4a7}.example', 'a\u65e5.example', 'a\u304b\u30ab\u65e5.example', 'a\u3105\u65e5.example', 'a\ud55c\u65e5.example', '\u30a2\u30fd.example', '\u30ab\u30fe.example', 'a\u30ab\u30fc.example', '\u3078\u3078.example', '\u30ab\u30d8\u30ab.example', '\u30ab\u3078\u304b.example', 'b\u65e5\u4e00.example', '\u4e00.example', '\u5341\u65e5.example', '\u4e8c1.example', '\u30a2\u3099\u30a4.example', 'b\u0301c.example', '\u0436\u0301.example', 'istanbul.example', 'a\u01f9.example', '\u{11107}\u09e7.example', '\u{1108d}\u0967.example', '\u0936\u092c\u094d\u0926\u0964.example', '\u13a0\u13a1.example'];
+  for (const host of letters) {
+    const web = new URL(`https://${host}/`).href;
+    for (const raw of [host, web]) {
+      typedLink(raw);
+      assert.deepEqual([shownLink(raw), cleanLink(raw)], [`https://${host}/`, web], host);
+    }
+  }
+  assert.equal(shownLink('\u00fe\u00edng.is.'), 'https://xn--ng-mja1e.is./');
 });
 
 test('a coded site name is read as its standard says', () => {

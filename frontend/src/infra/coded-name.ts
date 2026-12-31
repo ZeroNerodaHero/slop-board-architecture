@@ -3,7 +3,6 @@ const DIGITS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const BASE = DIGITS.length;
 const LAST_SIGN = 0x10ffff;
 const LATIN = /\p{Script=Latin}/u;
-const LIKE_LATIN = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
 const UNSEEN = /[\s\p{C}\p{DI}]/u;
 const JOINERS = /[\u200c\u200d]/g;
 const SIGNS_LIKE = {
@@ -48,6 +47,31 @@ const AWAY_FROM_HOME = new RegExp(Object.entries(OWN_LETTERS).map(([own, signs])
 const MIDDLE_DOT_ALONE = /(?:^|[^l])\u00b7|\u00b7(?:$|[^l])/;
 const JAPANESE_LETTER = `(?=[\\p{L}\\p{Nl}])[${JAPANESE}]`;
 const KANA_DOT_ALONE = new RegExp(`(?:^|(?!${JAPANESE_LETTER})[^])\u30fb|\u30fb(?!${JAPANESE_LETTER})`, 'u');
+const ALPHABETS = [
+  'Latin', 'Cyrillic', 'Greek', 'Armenian', 'Georgian', 'Hebrew', 'Arabic', 'Syriac', 'Thaana', 'Nko', 'Ethiopic', 'Cherokee', 'Canadian_Aboriginal', 'Tifinagh', 'Mongolian',
+  'Devanagari', 'Bengali', 'Gurmukhi', 'Gujarati', 'Oriya', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Sinhala', 'Tibetan', 'Myanmar', 'Khmer', 'Thai', 'Lao', 'Coptic', 'Lisu', 'Yi'
+].map((script) => `\\p{scx=${script}}`);
+const EASTERN = ['\\p{scx=Han}\\p{scx=Hiragana}\\p{scx=Katakana}', '\\p{scx=Han}\\p{scx=Bopomofo}', '\\p{scx=Han}\\p{scx=Hangul}'];
+const only = (own: string) => `[${own}\\p{scx=Common}\\p{scx=Inherited}]*`;
+const RARE = `(?:[\\p{M}\\p{N}]|(?![\\p{M}\\p{N}])[^${[...ALPHABETS, ...EASTERN].join('').replace(/scx=/g, 'Script=')}])*`;
+const ONE_ALPHABET = new RegExp(`^(?:${[...[...ALPHABETS, ...EASTERN].map(only), RARE].join('|')})$`, 'u');
+const LATIN_BESIDE_EASTERN = new RegExp(`^(?:${EASTERN.map((own) => only(`\\p{scx=Latin}${own}`)).join('|')})$`, 'u');
+const DIGIT_LIKE = '\u03b8\u0437\u0499\u04e1\u0573\u0577\u0909\u0968\u0993\u09e8\u09ea\u0a24\u0a5c\u0a68-\u0a6b\u0ae8\u0ae9\u0aed\u0b68\u0b6b\u0c68\u0c69\u0ce9\u0ced\u1012\u10d5\u10d9\u10de\u3110\u4e29';
+const LIKE_DIGITS = new RegExp(`^[0-9]*[${DIGIT_LIKE}][0-9${DIGIT_LIKE}]*$`);
+const STROKES = '[\u4e00\u3127\u4e28\u4e5b\u4e03\u4e05\u5341\u3007\u3112\u311a\u311f\u3128\u3129\u3108\u31ba\u31b3\u5de5\u31b2\u8ba0\u4e01\u4e36\u4e85\u4e8c\u4ea0\u5196\u5b80\u5ddb]';
+const NOT_EASTERN = '[^\\p{scx=Katakana}\\p{scx=Hiragana}\\p{scx=Han}\\p{scx=Bopomofo}]';
+const LOOKED_AT_ALONE = /[\u0300-\u0339\u3078-\u307a\u30d8-\u30da\u30fb-\u30fe]/;
+const OUT_OF_PLACE = new RegExp([
+  '(?:^|[^\\p{scx=Katakana}])[\u30fd\u30fe]',
+  '^\\p{scx=Katakana}+[\u3078-\u307a]\\p{scx=Katakana}+$',
+  '^\\p{scx=Hiragana}+[\u30d8-\u30da]\\p{scx=Hiragana}+$',
+  '(?:^|[^\\p{scx=Katakana}\\p{scx=Hiragana}])\u30fc',
+  `${NOT_EASTERN}${STROKES}|${STROKES}${NOT_EASTERN}`,
+  '[^\\p{scx=Latin}\\p{scx=Greek}\\p{scx=Cyrillic}][\u0300-\u0339]',
+  '\u0131[\u0300-\u0339]',
+  '[\u3099\u309a]',
+  '[ijl]\u0307'
+].join('|'), 'u');
 
 function nextBias(delta: number, size: number, first: boolean): number {
   let left = Math.floor(delta / (first ? 700 : 2));
@@ -90,13 +114,20 @@ function readsAsAddress(name: string, catalan: boolean): boolean {
   return LIKE_ADDRESS.test(name) || AWAY_FROM_HOME.test(name) || (catalan ? MIDDLE_DOT_ALONE.test(name) : name.includes('\u00b7')) || KANA_DOT_ALONE.test(name);
 }
 
+function posesAsAnother(name: string, country: string): boolean {
+  if (name.length > 1 && ((/[\u00fe\u00f0]/.test(name) && country !== 'is' && country !== 'fo') || (name.includes('\u0259') && country !== 'az'))) return true;
+  if (LIKE_DIGITS.test(name)) return true;
+  const alone = ONE_ALPHABET.test(name);
+  return (!alone && !LATIN_BESIDE_EASTERN.test(name)) || ((!alone || LOOKED_AT_ALONE.test(name)) && OUT_OF_PLACE.test(name));
+}
+
 export function inLetters(host: string): string {
-  const catalan = host.endsWith('.cat');
+  const country = host.slice(host.lastIndexOf('.') + 1);
   const labels = host.split('.').map((label) => {
     const name = label.startsWith(START) ? decoded(label.slice(START.length)) : label;
     if (name === null) return label;
     const latin = LATIN.test(name);
-    return UNSEEN.test(latin ? name : name.replace(JOINERS, '')) || (latin && LIKE_LATIN.test(name)) || readsAsAddress(name, catalan) ? label : name;
+    return UNSEEN.test(latin ? name : name.replace(JOINERS, '')) || readsAsAddress(name, country === 'cat') || posesAsAnother(name, country) ? label : name;
   });
   return labels.join('.');
 }
