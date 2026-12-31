@@ -4,6 +4,7 @@ export const NARROWS_AFTER_CUT = !!globalThis.CSS?.supports?.('-webkit-nbsp-mode
 const LEAST = 0.05;
 const LEAST_OF_LETTERS = 1;
 const SPACE_GIVES = 0.13;
+const LETTER_GIVES = 0.05;
 const STEPS = 20;
 
 export function placesIn(texts: readonly Text[]): (at: number) => [Text, number] {
@@ -21,7 +22,8 @@ export function squeezed(words: string, over: number, size: number): string {
   const less = (px: number) => `-${Math.ceil(px * STEPS) / STEPS}px`;
   const spaces = words.split(' ').length - 1;
   if (spaces > 0 && over / spaces <= size * SPACE_GIVES) return `word-spacing:${less(over / spaces)}`;
-  return over > LEAST_OF_LETTERS ? `letter-spacing:${less(over / words.length)}` : '';
+  const each = over / words.length;
+  return over > LEAST_OF_LETTERS && each <= size * LETTER_GIVES ? `letter-spacing:${less(each)}` : '';
 }
 
 function endsOfBroken(texts: readonly Text[], words: string, fits: number): number[] {

@@ -109,3 +109,10 @@ test('a line that is too wide gets narrower spaces, and narrower letters only wh
   assert.equal(squeezed('terpuff', 0.9, 14), '');
   assert.equal(squeezed('terpuff', 1.4, 14), 'letter-spacing:-0.2px');
 });
+
+test('letters are never pushed over each other', () => {
+  assert.equal(squeezed('Welm', 14, 14), '');
+  assert.equal(squeezed('W elm', 32, 14), '');
+  assert.equal(squeezed('elm', 2.4, 14), '');
+  assert.equal(squeezed('elm', 1.2, 14), 'letter-spacing:-0.4px');
+});

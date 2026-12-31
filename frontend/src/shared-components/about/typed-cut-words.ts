@@ -8,7 +8,7 @@ import { NARROWS_AFTER_CUT, placesIn, squeezesFor } from './tail-room.ts';
 export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[]; squeeze: string }>;
 
 const LINES = 'p,li,h2,h3';
-const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-size'] };
+const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-size', 'data-flush'] };
 
 function textsFrom(first: Text): Text[] {
   const texts = [first];
