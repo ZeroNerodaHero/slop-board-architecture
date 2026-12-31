@@ -89,8 +89,12 @@ const jointsOf = (md, more = {}) => laid({
 }, [1, 2]).map((b) => ({ ...b, h: 8, row: 1 + (b.row - 1) * 2 }));
 const JOINTS = jointsOf(JOINT);
 const WHOLES = jointsOf(LOOSE_JOINTS).map((b) => ({ ...b, w: 6, col: b.col > 8 ? 9 : 1 })).filter((b, i, all) => all.findIndex((one) => one.col === b.col && one.row === b.row) === i);
+const WIDE = 'Wow @mW moss';
+const WARM = 'warm moss';
 const HEADINGS = laid({ plain: { kind: 'heading', title: WORD, sub: SONG }, middle: { kind: 'heading', title: SONG, sub: WORD, align: 'center' } }, [3, 5]).concat(
-  laid({ thin: { kind: 'heading', title: WORD, sub: SONG }, thinright: { kind: 'heading', title: SONG, sub: WORD, align: 'right' }, thinart: { kind: 'heading', title: WORD, sub: SONG, fill: 'accent' }, thinpaint: { kind: 'heading', title: SONG, sub: WORD, fill: 'accent', accent: '#ff8800', align: 'center' } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 }))
+  ['geist', 'mono', 'serif', 'display'].flatMap((font, i) =>
+    laid({ [`${font}a`]: { kind: 'heading', title: WIDE, sub: SONG, font, fill: ['card', 'none'][i % 2], align: ['left', 'right', 'center'][i % 3] }, [`${font}b`]: { kind: 'heading', title: WORD, sub: WIDE, font, fill: ['none', 'accent'][i % 2] } }, [1, 2, 3]).map((b) => ({ ...b, row: b.row + 5 + i * 5 }))
+  )
 );
 const LABELS = laid({ label: { kind: 'panel', title: 'a', md: 'moss', label: WORD }, link: { kind: 'panel', title: 'a', md: 'moss', label: WORD, link: LINK } }, [1, 2, 3]);
 const SHAPED = [...TAPPED, ...LABELS.map((b) => ({ ...b, id: `s${b.id.slice(0, 10)}`, row: 11 }))];
@@ -149,9 +153,9 @@ const FACES = [
   { ...BANNER, title: SHORT, align: 'center' },
   { ...BANNER, fill: 'image', bg: 7, align: 'center' },
   { kind: 'heading', title: SONG, align: 'right' },
-  { kind: 'heading', title: 'fern', fill: 'none', align: 'center' }
+  { kind: 'heading', title: WARM, fill: 'none', align: 'center' }
 ].flatMap((more, i) => laid({ [`face${i}x`]: more }, [1, 2, 3, 6]).map((b) => ({ ...b, row: 1 + i * 5, phone: i % 2 ? 'half' : 'full' })));
-const FACE_WORDS = [SONG, SHORT, WORD];
+const FACE_WORDS = [SONG, SHORT, WORD, WARM];
 const wordsOf = ({ title, sub }) => [title, sub].filter((words) => FACE_WORDS.includes(words)).length;
 const WORDED = FACES.reduce((sum, b) => sum + wordsOf(b), 0);
 const PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="green"/></svg>';
@@ -1290,11 +1294,13 @@ const CASES = {
     }
   },
   'a heading has the same lines on the page as in the editor': {
-    views: ['tablet', 'computer at 80', 'computer'],
+    views: ['tablet', 'tablet at 80', 'tablet at 125', 'computer at 80', 'computer'],
     how: { blocks: HEADINGS },
     async run({ page, name, browser }) {
-      const lines = async (from, where) => (await linesOf(from, where, [WORD, SONG])).map((one) => one.lines.map(({ text }) => text.trim()));
+      const lines = async (from, where) => (await linesOf(from, where, [WORD, SONG, WIDE])).map((one) => one.lines.map(({ text }) => text.trim()));
       const drawn = await lines(page, PAGE);
+      const found = await linesOf(page, PAGE, [WORD, SONG, WIDE]);
+      inside(found, found.length, 'page');
       same(drawn.length, HEADINGS.length * 2, 'titles and taglines');
       const editor = await open(browser, name, { blocks: HEADINGS, edit: true });
       try {
@@ -1302,6 +1308,116 @@ const CASES = {
       } finally {
         await editor.context.close();
       }
+    }
+  },
+  'the words of a heading go under its picture by the widest letter': {
+    views: ['tablet', 'computer'],
+    how: { blocks: [block('reed', { kind: 'heading', title: 'reed', fill: 'none', w: 4 })], edit: true },
+    async run({ page, browser, name }) {
+      const formOf = (from, where) => from.evaluate((spot) => {
+        const [title, face] = ['h2', 'canvas'].map((one) => document.querySelector(`${spot} ${one}`).getBoundingClientRect());
+        return title.top >= face.bottom ? 'under' : 'beside';
+      }, where);
+      const visitor = await open(browser, name, { blocks: [block('reed', { kind: 'heading', title: 'reed', sub: 'fern', fill: 'none', w: 4 }), block('wide', { kind: 'heading', title: WIDE, fill: 'none', w: 4, row: 6 })] });
+      try {
+        await visitor.page.evaluate(() => {
+          window.forms = [];
+          const look = () => {
+            window.forms.push([...document.querySelectorAll('[data-kind]')].map((cell) => (cell.querySelector('h2').getBoundingClientRect().top >= cell.querySelector('canvas').getBoundingClientRect().bottom ? 'under' : 'beside')).join(' '));
+            window.looking = requestAnimationFrame(look);
+          };
+          look();
+        });
+        const forms = [];
+        const widths = [120, 96, 92, 88, 86, 80, 60];
+        for (const wide of [...widths, ...widths.toReversed()]) {
+          await visitor.page.evaluate((px) => {
+            for (const cell of document.querySelectorAll('[data-kind]')) cell.style.width = `${px}px`;
+            return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          }, wide);
+          const at = await linesOf(visitor.page, PAGE, [WIDE, 'reed']);
+          inside(at, 2, `room of ${wide}`);
+          forms.push(await visitor.page.evaluate(() => window.forms.at(-1)));
+        }
+        same(forms.slice(0, 7), forms.slice(7).toReversed(), 'forms on the way up');
+        same([forms.includes('beside under'), forms[0], forms[6]], [true, 'beside beside', 'under under'], 'forms by the letters');
+        await visitor.page.evaluate(() => {
+          for (const cell of document.querySelectorAll('[data-kind]')) cell.style.width = '110px';
+        });
+        await wait(100);
+        const small = await formOf(visitor.page, PAGE);
+        await visitor.page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
+        await wait(100);
+        same([small, await formOf(visitor.page, PAGE)], ['beside', 'under'], 'larger text');
+      } finally {
+        await visitor.context.close();
+      }
+      await page.evaluate((spot) => { document.querySelector(spot).style.width = '92px'; }, GRID);
+      await wait(100);
+      await openWindow(page, 'reed'.padEnd(11, '0'));
+      const title = page.locator(`${FACE} h2 [role=textbox]`);
+      const forms = [await formOf(page, FACE)];
+      await title.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type('W');
+      forms.push(await formOf(page, FACE));
+      await page.keyboard.press('Backspace');
+      forms.push(await formOf(page, FACE));
+      same(forms, ['beside', 'under', 'beside'], 'a wide letter typed and taken away');
+    }
+  },
+  'page: the words of a heading stand in their place from the first frame': {
+    views: ['tablet', 'computer'],
+    how: { blocks: HEADINGS },
+    async run({ page }) {
+      await page.addInitScript(() => {
+        window.frames_ = new Set();
+        const look = () => {
+          requestAnimationFrame(look);
+          const titles = [...document.querySelectorAll('[data-kind=heading] h2')];
+          const rows = titles.map((title) => [title, title.parentElement.previousElementSibling].map((one) => one.getBoundingClientRect()));
+          if (rows.length && document.fonts.status === 'loaded') window.frames_.add(rows.map(([title, face]) => (title.top >= face.bottom ? 'u' : 'b')).join(''));
+        };
+        requestAnimationFrame(look);
+      });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator(PAGE).nth(HEADINGS.length - 1).waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await wait(300);
+      const seen = await page.evaluate(() => [...window.frames_]);
+      same(seen.length, 1, `forms seen: ${seen}`);
+    }
+  },
+  'page: a font that comes late leaves the headings as one that comes at once': {
+    views: ['tablet'],
+    how: { blocks: HEADINGS },
+    async run({ page }) {
+      const formsOf = () => page.evaluate(() => [...document.querySelectorAll('[data-kind=heading] h2')].map((title) => (title.getBoundingClientRect().top >= title.parentElement.previousElementSibling.getBoundingClientRect().bottom ? 'under' : 'beside')).join(' '));
+      const atOnce = await formsOf();
+      let held = 0;
+      await page.route(/\.woff2?(\?|$)/, async (route) => {
+        held += 1;
+        await wait(700 + held * 60);
+        await route.continue().catch(() => undefined);
+      });
+      await page.addInitScript(() => {
+        window.painted = [];
+        const look = () => {
+          requestAnimationFrame(look);
+          setTimeout(() => {
+            const words = [...document.querySelectorAll('[data-kind=heading] h2')].map((title) => title.parentElement).filter((one) => one.parentElement.offsetWidth > 48);
+            if (words.length) window.painted.push({ sizes: words.map((one) => one.offsetHeight).join(' '), over: Math.max(...words.map((one) => one.scrollWidth - one.clientWidth)) });
+          });
+        };
+        requestAnimationFrame(look);
+      });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.locator(PAGE).nth(HEADINGS.length - 1).waitFor();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await wait(300);
+      const { sizes, over } = await page.evaluate(() => ({ sizes: new Set(window.painted.map((one) => one.sizes)).size, over: window.painted.filter((one) => one.over > 1).length }));
+      same([held > 0, sizes > 1, over], [true, true, 0], 'fonts held, sizes changed, frames with a letter over the edge');
+      same(await formsOf(), atOnce, 'forms after a late font');
     }
   },
   'grid: a painted title of two lines takes no row it does not need': {

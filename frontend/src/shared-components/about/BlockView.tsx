@@ -20,6 +20,7 @@ import {
   textFit,
   todayIndex
 } from '@/infra/about-blocks';
+import { onFontArrives } from '@/infra/font-arrivals';
 import { hostOf } from '@/infra/socials';
 import type { Full } from '@/infra/title-edit';
 import { buttonClassName } from '@/shared-components/Button';
@@ -87,14 +88,16 @@ const TITLE = cn('text-sm font-bold text-textPrimary', BREAKS);
 const HEADER =
   "flex min-h-14 flex-col overflow-hidden bg-cover bg-center px-3 pb-2.5 before:h-2.5 before:content-[''] [[data-fitting]_&]:shrink-0 [[data-fitting]_&]:overflow-visible [[data-fitting]_&]:before:h-0";
 const HEADING_FACE = 'relative aspect-square h-auto w-[min(3.5rem,100%)] shrink-0 rounded-avatar text-xl';
-const HEADING_ROW = '[@container(max-width:5.25rem)]:my-auto [@container(max-width:5.25rem)]:flex-col [@container(max-width:5.25rem)]:gap-2';
+const HEADING_ROW = 'data-[under]:my-auto data-[under]:flex-col data-[under]:gap-2';
 const HEADING_UNDER: Record<AboutBlock['align'], string> = {
-  left: '[@container(max-width:5.25rem)]:items-start',
-  center: '[@container(max-width:5.25rem)]:items-center',
-  right: '[@container(max-width:5.25rem)]:items-end'
+  left: 'data-[under]:items-start',
+  center: 'data-[under]:items-center',
+  right: 'data-[under]:items-end'
 };
-const HEADING_WORDS = cn('min-w-0', BREAKS, '[@container(max-width:5.25rem)]:w-full [@container(max-width:5.25rem)]:flex-none');
-const HEADING_TITLE = '[@container(max-width:5.25rem)]:text-[length:clamp(0.875rem,100cqw,1.5rem)]';
+const HEADING_WORDS = cn('min-w-0', BREAKS, '[[data-under]_&]:w-full [[data-under]_&]:flex-none');
+const HEADING_TITLE = '[[data-under]_&]:text-[length:clamp(0.875rem,100cqw,1.5rem)]';
+const FACE_AND_GAP = 4.5;
+const LEAST_ROW = 5.25;
 const BESIDE_ART = 'pr-[clamp(0.75rem,100%_-_4.25rem,6rem)]';
 const ART_ROOM = 'pointer-events-none absolute inset-0 [container-type:inline-size]';
 const ART = 'absolute right-12 top-4 size-10 [@container(width<10.25rem)]:hidden';
@@ -249,13 +252,65 @@ function Shell({
   );
 }
 
+function lettersOf(text: string): string[] {
+  return 'Segmenter' in Intl ? Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment) : [...text];
+}
+
+let pen: CanvasRenderingContext2D | null | undefined;
+
+function widestLetter(words: HTMLElement): number {
+  pen ??= document.createElement('canvas').getContext('2d');
+  if (!pen) return 0;
+  const walk = document.createTreeWalker(words, NodeFilter.SHOW_TEXT);
+  let most = 0;
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const look = getComputedStyle(node.parentElement!);
+    pen.font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`;
+    for (const letter of new Set(lettersOf(node.nodeValue ?? ''))) {
+      if (letter.trim()) most = Math.max(most, pen.measureText(letter).width + (parseFloat(look.letterSpacing) || 0));
+    }
+  }
+  return most;
+}
+
+function placeWords(row: HTMLElement | null) {
+  const words = row?.lastElementChild;
+  if (!row || !(words instanceof HTMLElement)) return;
+  const wide = parseFloat(getComputedStyle(row).width);
+  if (!wide) return;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  row.toggleAttribute('data-under', wide <= LEAST_ROW * rem || widestLetter(words) > wide - FACE_AND_GAP * rem + 0.05);
+}
+
+function HeadingRow({ align, children }: { align: AboutBlock['align']; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => placeWords(ref.current));
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const again = () => placeWords(row);
+    const sized = new ResizeObserver(again);
+    for (const el of [row, ...row.children]) sized.observe(el);
+    const stop = onFontArrives(again);
+    return () => {
+      sized.disconnect();
+      stop();
+    };
+  }, []);
+  return (
+    <div ref={ref} className={cn('flex w-full items-center gap-4', JUSTIFY[align], HEADING_ROW, HEADING_UNDER[align])}>
+      {children}
+    </div>
+  );
+}
+
 function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: PageMeta; ink?: Inline }) {
   const banner = b.fill === 'accent' || b.fill === 'image';
   const art = banner && !b.accent && !b.from && !b.to && b.fill === 'accent' && !(ink && [...b.title].length > LONG_TITLE);
   const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold', HEADING_TITLE);
   const body = (
     <div className={cn('flex min-h-20 [container-type:inline-size]', banner && 'px-3 py-5', art && BESIDE_ART)}>
-      <div className={cn('flex w-full items-center gap-4', JUSTIFY[b.align], HEADING_ROW, HEADING_UNDER[b.align])}>
+      <HeadingRow align={b.align}>
         <Face name={name} version={meta.avatar} className={HEADING_FACE} />
         {ink ? (
           <div className={cn('flex-1', HEADING_WORDS, ALIGN[b.align])}>
@@ -291,7 +346,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
             {b.sub && <p className="text-sm text-textSecondary">{signPieces(b.sub)}</p>}
           </div>
         )}
-      </div>
+      </HeadingRow>
     </div>
   );
   return (
