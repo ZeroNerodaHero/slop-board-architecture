@@ -28,6 +28,8 @@ const line = (i) => ({ id: `m${10 + i}`, from: ['fo3', 'pal1'][i % 2], text: `wo
 const dm = { id: 1, from: 'fo3', to: 'ann', text: 'hello', at: NOW, images: [] };
 const person = (name) => ({ name, bio: 'a few words', verified: true, oauth_verified: false, avatar: null, presence: 'online', following: true, followers: 3, joined_at: '2026-12-02T00:00:00Z', badge: null, socials: { layout: 'row', size: 'medium', links: [] } });
 
+const outside = { ...room, ...groupOf('open'), mine: false, owner: false, members: 9, perms: Object.fromEntries(Object.keys(perms).map((power) => [power, false])), roster: members.slice(1).map((one, i) => ({ ...one, owner: i === 0 })) };
+
 function answer(p, me) {
   if (p === '/api/me') return me ? { id: `id-${me}`, name: me, renamed_at: null, has_password: true, held: [], oauth_verified: true } : undefined;
   if (p === '/api/boards') return { boards: [tech], totals: { threads: 12, posts: 12, images: 0, archived: 0 }, at: NOW };
@@ -43,6 +45,7 @@ function answer(p, me) {
   if (p === '/api/groups/trending') return { updated_at: NOW / 1000, groups };
   if (p === '/api/explore') return { yours: groups, discover: [], groups_per_owner: 2 };
   if (p === '/api/groups/club') return room;
+  if (p === '/api/groups/open') return outside;
   if (p === '/api/groups/club/messages') return { general: Array.from({ length: 12 }, (_, i) => line(i)) };
   if (p === '/api/groups/club/members') return { members, next: null };
   if (p.startsWith('/api/groups/club/members/')) return members.find(({ name }) => p.endsWith(`/${name}`));
@@ -78,7 +81,7 @@ async function open(browser, size, me, path) {
   await context.routeWebSocket(/.*/, () => {});
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, sent: [], holds: null, hangs: null, own: [] };
+  const server = { me, down: false, told: 0, held: null, nobody: false, making: null, refuses: null, answered: null, open: false, unread: null, sent: [], holds: null, hangs: null, own: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     if (p === '/api/me') server.told += 1;
@@ -90,6 +93,7 @@ async function open(browser, size, me, path) {
       await server.answered;
       return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not now"}' }).catch(() => undefined);
     }
+    if (server.unread === p) return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not now"}' }).catch(() => undefined);
     if (server.holds?.test(asks)) await server.answered;
     if (server.hangs?.test(asks)) {
       const first = server.own.push(asks) === 1;
@@ -490,16 +494,17 @@ for (const [name, [box, start, look, open]] of Object.entries(LEFT_OPEN)) {
   };
 }
 const REFUSED = {
-  'joining a group': [{ size: DESK, path: '/groups' }, /\/join$/, '#groups-join-error', presses('#featured-join')],
-  'kicking a member': [CLUB, /\/kick$/, '#group-action-error', presses(MANAGE, '#manage-tab-members', '[aria-label="kick fo3"]')]
+  'joining a group': [{ size: DESK, path: '/groups' }, /\/join$/, '#groups-join-error', presses('#featured-join'), 'not joined not now'],
+  'joining a group that cannot be read': [{ size: DESK, path: '/groups' }, /\/join$/, '#group-action-error', presses('#featured-join'), 'open · join not now', '/api/groups/open'],
+  'kicking a member': [CLUB, /\/kick$/, '#group-action-error', presses(MANAGE, '#manage-tab-members', '[aria-label="kick fo3"]'), 'not kicked not now']
 };
 const refusedLate = async (begin, name, next) => {
-  const [box, path, , press] = REFUSED[name];
+  const [box, path, , press, , unread = null] = REFUSED[name];
   const page = await begin('ann', box);
   const { server } = page;
   let answerNow;
-  Object.assign(server, { open: true, refuses: path, answered: new Promise((done) => (answerNow = done)) });
-  if (name === 'joining a group') {
+  Object.assign(server, { open: true, unread, refuses: path, answered: new Promise((done) => (answerNow = done)) });
+  if (name !== 'kicking a member') {
     await page.reload();
     await page.locator('#featured-join').waitFor();
   }
@@ -519,6 +524,8 @@ const toldIn = async (begin, name) => {
   const took = Date.now() - since;
   await wait(500);
   expect((await notice.count()) === 1, `${await notice.count()} notices`);
+  const words = (await notice.innerText()).replace(/\s+/g, ' ').replace(/ ok$/, '').trim();
+  expect(words === REFUSED[name][4], `it says "${words}"`);
   return took;
 };
 for (const name of Object.keys(REFUSED))
