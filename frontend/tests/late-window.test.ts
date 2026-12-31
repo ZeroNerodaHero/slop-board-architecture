@@ -2961,6 +2961,98 @@ test('channel window: a change heard while it is open is not said to be seen, fo
   assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 7 }, name: { n: turn.n, seen: 7 } })
 })
 
+const theirNews = async (about = 'theirs', seq = 9, name = 'other') => {
+  heard({ what: 'channel_about', channel: 'one', about, uid: 'one', seq })
+  heard({ what: 'channel_renamed', channel: 'one', name, uid: 'one', seq: seq + 1 })
+  await settle()
+}
+const windowShows = () => [propsAt('channel-edit-name').value, propsAt('channel-edit-about').value, propsAt('channel-edit-submit').disabled]
+
+test('channel window: a field nobody typed in follows what somebody else saves, and its number goes with it', async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  await theirNews()
+  assert.deepEqual(windowShows(), ['other', 'theirs', true])
+  type('channel-edit-name', 'news')
+  await theirNews('theirs again', 11, 'third')
+  assert.deepEqual(windowShows(), ['news', 'theirs again', false])
+  slow = /^PUT /
+  await submit('channel-edit-name')
+  wholePuts.length = 0
+  await pageEnds()
+  const [{ body: { turn, ...edit } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
+  assert.deepEqual([edit, turn.parts], [{ name: 'news', uid: 'one' }, { name: { n: turn.n, seen: 10 } }])
+})
+
+for (const [when, more] of [['before it was typed in', false], ['after it was typed in', true]] as const)
+  test(`channel window: a field nobody else changed takes the number of a group read that landed ${when}`, async () => {
+    room = counted()
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    if (more) type('channel-edit-name', 'new')
+    room = counted({ save_seq: 9 })
+    void reloadRoom()
+    await pass(500)
+    type('channel-edit-name', 'news')
+    slow = /^PUT /
+    await submit('channel-edit-name')
+    wholePuts.length = 0
+    await pageEnds()
+    const [{ body: { turn } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
+    assert.deepEqual(turn.parts, { name: { n: turn.n, seen: 9 } })
+  })
+
+test('channel window: letters typed after a refused save keep the old number, also when the group is read once more', async () => {
+  room = counted({ about: 'old' })
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^GET .*\/slop$/
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  await submit('channel-edit-about')
+  await pass(500)
+  lost = null
+  type('channel-edit-about', 'words more')
+  slow = null
+  for (const save_seq of [9, 11]) {
+    room = counted({ about: 'theirs', save_seq })
+    waits.splice(0).forEach((one) => one.go())
+    await pass(500)
+    void reloadRoom()
+    await pass(500)
+  }
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  wholePuts.length = 0
+  await pageEnds()
+  const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
+  assert.deepEqual([about, turn.parts], ['words more', { about: { n: turn.n, seen: 7 } }])
+})
+
+test('channel window: the old words typed back by hand stay when somebody else saves', async () => {
+  room = counted({ about: 'old' })
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  type('channel-edit-about', 'old')
+  await theirNews()
+  assert.deepEqual(windowShows(), ['other', 'old', true])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: letters typed while a save is out stay when somebody else saves', async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  type('channel-edit-about', 'later')
+  await theirNews()
+  assert.deepEqual(windowShows().slice(0, 2), ['other', 'later'])
+})
+
 test('channel window: the group read asked before a refusal does not fill it, the one asked after it does', async () => {
   await arrive('/groups/slop')
   await press('channel-edit-one')
@@ -3260,6 +3352,118 @@ test('channel window: a rename that gets no answer is told after a newer one was
   await shutOne(SHUT.edit)
   await pass(32_000)
   assert.match(stage.shown.join(), /^group-action-error: .*no answer$/)
+})
+
+const settingsThenWindow = async (settingsOpen: boolean) => {
+  await arrive('/groups/slop')
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  type('channel-name', 'news')
+  slow = /^PUT /
+  await submit('channel-name')
+  if (!settingsOpen) await shut()
+  const [older] = waits.splice(0)
+  await press('channel-edit-one')
+  type('channel-edit-name', 'newer')
+  await submit('channel-edit-name')
+  const [newer] = waits.splice(0)
+  slow = null
+  return { older: older!, newer: newer! }
+}
+const leftBehind = (): [RegExp, () => Response] => [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+
+for (const settingsOpen of [true, false])
+  test(`settings: a rename left unwritten because of a newer one made in the channel window is not told${settingsOpen ? '' : ', settings closed'}`, async () => {
+    const { older, newer } = await settingsThenWindow(settingsOpen)
+    newer.go()
+    await pass(500)
+    room = ofOne({ name: 'newer' })
+    lost = leftBehind()
+    older.go()
+    await pass(500)
+    lost = null
+    assert.deepEqual([stage.shown, has('channel-name')], [[], false])
+  })
+
+test('settings: a rename that is left waits for the newer one of the channel window, and is told when that one is refused', async () => {
+  const { older, newer } = await settingsThenWindow(false)
+  lost = leftBehind()
+  older.go()
+  await pass(500)
+  assert.deepEqual(stage.shown, [])
+  lost = [PUT_ONE, () => says(403, { error: 'not your channel' })]
+  newer.go()
+  await pass(500)
+  lost = null
+  assert.match(stage.shown.join(), /changed somewhere else/)
+  assert.match(stage.shown.join(), /not your channel/)
+})
+
+for (const ends of ['stored', 'refused'] as const)
+  test(`channel window: a rename that fails waits for one of settings whose cooldown is saved first, and is ${ends === 'stored' ? 'not told when that one is stored' : 'told when the cooldown is refused'}`, async () => {
+    await nameLate()
+    await shutOne(SHUT.edit)
+    const [first] = waits.splice(0)
+    slow = null
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    await press('channel-cooldown-30')
+    type('channel-name', 'newer')
+    slow = /\/cooldown$/
+    await submit('channel-name')
+    await shut()
+    const [cooldown] = waits.splice(0)
+    slow = null
+    lost = [PUT_ONE, () => says(500, { error: 'broke' })]
+    first!.go()
+    await pass(12_000)
+    assert.deepEqual([stage.shown, windowSent().length], [[], 1])
+    lost = ends === 'refused' ? [/^PUT .*\/cooldown$/, () => says(403, { error: 'not your channel' })] : null
+    cooldown!.go()
+    await pass(1000)
+    lost = null
+    const told = JSON.stringify(store.get(waitingAtom))
+    assert.deepEqual([windowSent().map(({ name }) => name), /broke/.test(told), /not your channel/.test(told)], ends === 'stored' ? [['newer'], false, false] : [[], true, true])
+  })
+
+test('settings: the same rename pressed again after a newer one of the channel window is told when it is left for somebody else', async () => {
+  const { older, newer } = await settingsThenWindow(false)
+  newer.go()
+  await pass(500)
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-newer')
+  type('channel-name', 'news')
+  await submit('channel-name')
+  await shut()
+  lost = [/^PUT .*\/channels\/\w+$/, leftBehind()[1]]
+  older.go()
+  await pass(500)
+  lost = null
+  assert.deepEqual([windowSent().length, stage.shown], [3, ['group-action-error: not saved: changed somewhere else']])
+})
+
+test('channel window: an older press of both that nobody overtook in the name is told at once, though a newer about is still out', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  await pressAgain('about', 'newer')
+  await shutOne(SHUT.edit)
+  const [older] = waits.splice(0, 1)
+  slow = null
+  lost = leftBehind()
+  older!.go()
+  await pass(500)
+  lost = null
+  assert.deepEqual(stage.shown, ['group-action-error: not saved: changed somewhere else'])
 })
 
 test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {

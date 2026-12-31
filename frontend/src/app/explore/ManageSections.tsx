@@ -71,14 +71,16 @@ import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { rowPressedTwice } from '@/infra/double-press';
 import type { GroupChange } from '@/infra/frames';
 import { cleanInk } from '@/infra/group-ink';
-import { inTurn, pressedOn, type Turn } from '@/infra/in-turn';
+import { inTurn, pressedNow, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
+import { ownPress, unlessOvertaken } from '@/infra/own-saves';
+import { Overtaken } from '@/infra/press';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { type Part, type Press, saveInTurn, type Tell } from '@/infra/unsaved';
+import { type Part, type Press, saveInTurn, savesOut, type Tell } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -1805,9 +1807,13 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     typedAt.current = caretNow();
     wantedOf.current.set(open.opening, open);
     const ends = pressing(open);
-    void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => open, seen: () => sightsOf(channelOf(roomNow(room).channels, open)) }
+    const key = turnKey(server, `channel ${open.uid ?? open.from}`);
+    const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, open)));
+    void saveInTurn(key, tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
+      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => open, pressed }
     );
+    const out = savesOut(key);
+    if (out && cleanName(open.name) !== draftItem.name) ownPress([server, open.uid ?? open.from], 'name', pressed, out);
   }
 
   function inOpening({ opening }: ChannelDraft) {
@@ -1835,14 +1841,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const done = (field: ChannelField) => () => press.done(field);
     const left: ChannelField[] = [];
     const orLeft = (field: ChannelField) => (err: unknown) => {
-      if (leftUnwritten(err)) left.push(field);
-      throw err;
+      if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
+      if (!(err instanceof Overtaken)) throw err;
+      press.overtaken(field);
     };
     const inOpen = inOpening(open);
     const ends = await Promise.allSettled([
       orders && seers && setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')).then(done('seers'), orLeft('seers')),
       orders && !isVoice(item) && cooldown !== undefined && api.setChannelCooldown(server, item.name, cooldown, item.uid, turnOf('cooldown')).then(done('cooldown'), orLeft('cooldown')),
-      name !== undefined && editChannel(server, item.name, { name, uid: item.uid }, true, turnOf('name')).then(done('name'), orLeft('name'))
+      name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(done('name'), orLeft('name'))
     ]);
     const missed = ends.find((end) => end.status === 'rejected');
     if (missed) press.failed(missed.reason);
@@ -1866,7 +1873,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     }));
     last.current = { draft: open, saved: true };
     if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(now, open) ? null : now));
+    if (left.length > 0) showStored(open, left);
   }
+
+  const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) =>
+    editChannel(server, from, { name, uid }, true, turn).catch(unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false));
 
   const settled = (open: ChannelDraft) => setSaving((now) => (now?.draft === open ? null : now));
 
@@ -1919,9 +1930,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         await sent();
         press.done(field);
       } catch (err) {
-        if (!leftUnwritten(err)) throw err;
+        const quiet = err instanceof Overtaken && !cut.aborted;
+        if (!leftUnwritten(err) && !quiet) throw err;
         left.push(field);
-        why = err;
+        if (quiet) press.overtaken(field);
+        else why = err;
       }
     };
     last.current = { draft: open, saved: false };
@@ -1966,15 +1979,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (!same()) return;
         if (!left.includes('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         await orLeft('name', async () => {
-          if (clean !== open.from) await editChannel(server, open.from, { name: clean, uid: open.uid }, true, turnOf('name'));
+          if (clean !== open.from) await rename(open.from, clean, open.uid, turnOf('name'));
         });
-        if (left.length > 0) {
-          press.failed(why);
-          if (same()) showStored(open, left);
-        } else {
+        if (why !== null) press.failed(why);
+        else {
           last.current = { draft: open, saved: true };
           if (!stay) close();
         }
+        if (left.length > 0 && same()) showStored(open, left);
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);

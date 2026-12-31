@@ -1,6 +1,6 @@
 import { LEFT_WORDS, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft, onLeaving, sameAccount } from '@/infra/atoms/auth-atoms';
-import { inTurn, leaveLines, linesEnded, type Seen, type Turn } from '@/infra/in-turn';
+import { inTurn, leaveLines, linesEnded, type Pressed, type Seen, type Turn } from '@/infra/in-turn';
 import { Unknown } from '@/infra/press';
 
 export interface Unsaved {
@@ -48,6 +48,7 @@ export type SavesEnd = 'stored' | 'not stored' | 'given up';
 export interface Press {
   owes: (parts: Part[]) => void;
   done: (field: string) => void;
+  overtaken: (field: string) => void;
   failed: (err: unknown) => void;
   gone: () => void;
 }
@@ -103,6 +104,13 @@ export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; 
 function pressOf(book: Book, press: number, by: number): Press {
   let sending: Part[] = [];
   const mine = (one: Owed | undefined): one is Owed => one !== undefined && one.press <= press;
+  const settled = (field: string): Part | undefined => {
+    const sent = sending.find((one) => one.field === field);
+    if (!sent) return undefined;
+    sending = sending.filter((one) => one !== sent);
+    if (mine(book.owed.get(field))) book.owed.delete(field);
+    return sent;
+  };
   return {
     owes: (all) => {
       const parts = all.filter(isOwed);
@@ -114,11 +122,11 @@ function pressOf(book: Book, press: number, by: number): Press {
       }
     },
     done: (field) => {
-      const sent = sending.find((one) => one.field === field);
-      if (!sent) return;
-      sending = sending.filter((one) => one !== sent);
-      book.known.set(field, sent.value);
-      if (mine(book.owed.get(field))) book.owed.delete(field);
+      const sent = settled(field);
+      if (sent) book.known.set(field, sent.value);
+    },
+    overtaken: (field) => {
+      if (settled(field)) book.known.delete(field);
     },
     failed: (err) => {
       for (const { field } of sending) {
@@ -170,7 +178,7 @@ export async function saveInTurn<P>(
   parts: Part[],
   by: number,
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
-  { holds, seen }: { holds?: () => P; seen?: () => Seen | Record<string, Seen> } = {}
+  { holds, seen, pressed }: { holds?: () => P; seen?: () => Seen | Record<string, Seen>; pressed?: Pressed } = {}
 ): Promise<void> {
   const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount(), ends: [] };
   books.set(key, book);
@@ -193,7 +201,7 @@ export async function saveInTurn<P>(
         await go(pressOf(book, press, by), waited, turn);
       },
       false,
-      { by, holds, seen }
+      { by, holds, seen, pressed }
     );
   } finally {
     if (first) close(key, book);

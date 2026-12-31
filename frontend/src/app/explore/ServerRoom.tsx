@@ -1434,7 +1434,16 @@ function ChannelList({
   );
 }
 
-const shownOf = (item?: Channel) => ({ name: item?.name ?? '', about: item?.about ?? '', seen: { name: seenOf(item, 'name'), about: seenOf(item, 'about') } });
+type Typing = { name: number; about: number };
+
+const shownOf = (item?: Channel) => {
+  const words = { name: item?.name ?? '', about: item?.about ?? '' };
+  return { ...words, seen: { name: seenOf(item, 'name'), about: seenOf(item, 'about') }, seenIn: words };
+};
+
+const withSeen = ({ seen, seenIn }: ReturnType<typeof shownOf>, from: ReturnType<typeof shownOf>, field: keyof Typing) => ({ seen: { ...seen, [field]: from.seen[field] }, seenIn: { ...seenIn, [field]: from.seenIn[field] } });
+
+const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], ...withSeen(now, from, field) });
 
 function ChannelDialog({
   server,
@@ -1462,7 +1471,8 @@ function ChannelDialog({
   const [status, setStatus] = useState('');
   const here = useWindowUp();
   const [base, setBase] = useState(() => shownOf(editing));
-  const [refused, setRefused] = useState<{ name: string; about: string; asked: number } | null>(null);
+  const [refused, setRefused] = useState<{ typed: Typing; asked: number } | null>(null);
+  const [typed, setTyped] = useState<Typing>({ name: 0, about: 0 });
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
@@ -1486,17 +1496,30 @@ function ChannelDialog({
   const close = () => dialogRef.current?.close();
   useSheetBack(close, true, false, place);
 
+  const show = (field: keyof Typing, value: string) => (field === 'name' ? setName : setAbout)(value);
+  const type = (field: keyof Typing, value: string) => {
+    show(field, value);
+    setTyped((now) => ({ ...now, [field]: now[field] + 1 }));
+  };
+  const settle = (fields: (keyof Typing)[], at: Typing) => setTyped((now) => fields.reduce((next, field) => (now[field] === at[field] ? { ...next, [field]: 0 } : next), now));
+
   if (refused && own && roomReads() > refused.asked) {
     const stored = shownOf(own);
-    const fills = (['name', 'about'] as const).filter((field) => (field === 'name' ? name : about) === refused[field]);
-    if (fills.includes('name')) setName(stored.name);
-    if (fills.includes('about')) setAbout(stored.about);
-    setBase({ ...stored, seen: fills.reduce((seen, field) => ({ ...seen, [field]: stored.seen[field] }), base.seen) });
+    const fills = (['name', 'about'] as const).filter((field) => typed[field] === refused.typed[field]);
+    settle(fills, typed);
+    setBase(fills.reduce((next, field) => withField(next, stored, field), { ...stored, seen: base.seen, seenIn: base.seenIn }));
+    for (const field of fills) show(field, stored[field]);
     setRefused(null);
+  } else if (own) {
+    const stored = shownOf(own);
+    const behind = (['name', 'about'] as const).filter((field) => typed[field] === 0 && !(stored.seen[field]! < base.seen[field]!) && (base[field] !== stored[field] || base.seen[field] !== stored.seen[field]));
+    const same = (['name', 'about'] as const).filter((field) => typed[field] > 0 && stored[field] === base.seenIn[field] && stored.seen[field]! > (base.seen[field] ?? Infinity));
+    if (behind.length + same.length > 0) setBase(same.reduce((next, field) => ({ ...next, ...withSeen(next, stored, field) }), behind.reduce((next, field) => withField(next, stored, field), base)));
+    for (const field of behind) if (base[field] !== stored[field]) show(field, stored[field]);
   }
 
   function showStored() {
-    setRefused({ name, about, asked: roomAsks() });
+    setRefused({ typed, asked: roomAsks() });
     void reloadRoom();
   }
 
@@ -1533,7 +1556,12 @@ function ChannelDialog({
       { seen: () => base.seen }
     );
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
-    if (end.saved) setBase({ name: clean, about: about.trim(), seen: { ...base.seen, ...(renamed && { name: seenOf(end.saved, 'name') }), ...(reworded && { about: seenOf(end.saved, 'about') }) } });
+    if (end.saved) {
+      const stored = shownOf({ ...end.saved, name: clean, about: about.trim() });
+      const sent = [...(renamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
+      setBase((now) => sent.reduce((next, field) => withField(next, stored, field), now));
+      settle(sent, typed);
+    }
     else
       for (const err of end.errors)
         if (here.current) setStatus(messageOf(err));
@@ -1594,7 +1622,7 @@ function ChannelDialog({
       <SheetGrab onDismiss={close} />
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
         <div>
-          <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+          <h2 id={`${id}-title`} className="truncate border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
             {editing ? `edit ${voice ? '' : '#'}${base.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
         </div>
@@ -1605,7 +1633,8 @@ function ChannelDialog({
             lead={voice ? <RiVolumeUpLine size={14} className="block" /> : '#'}
             value={name}
             onChange={(e) =>
-              setName(
+              type(
+                'name',
                 e.target.value
                   .toLowerCase()
                   .replace(/[^a-z0-9_-]/g, '')
@@ -1622,7 +1651,7 @@ function ChannelDialog({
             id={`${id}-about`}
             prefix="about"
             value={about}
-            onChange={(e) => setAbout(e.target.value)}
+            onChange={(e) => type('about', e.target.value)}
             maxLength={ABOUT_CAP}
             placeholder="optional"
             autoComplete="off"

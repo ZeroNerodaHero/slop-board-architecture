@@ -1094,6 +1094,22 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
       await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
       same(now(it.at.room), 'theirs', 'what is stored');
     };
+  for (const saved of [false, true])
+    CASES[`channel window, ${what}: what another manager saves shows in a field nobody typed in${saved ? ' since a save of its own' : ''}, and is not saved again`] = async (it) => {
+      const field = it.page.locator(`#${id}`);
+      await windowPress(it, what, null, null);
+      if (saved) {
+        await field.fill('two');
+        await pressSave(it.page);
+        await it.until(() => now(it.at.room), 'two', 'what is stored first');
+        await it.page.locator('#channel-edit-submit').filter({ hasText: /^save$/ }).waitFor();
+      }
+      theySave(it);
+      await says(it, newsOf(it));
+      const end = Date.now() + 4000;
+      while ((await field.inputValue()) !== 'theirs' && Date.now() < end) await wait(20);
+      same([await field.inputValue(), await it.page.locator('#channel-edit-submit').isDisabled(), it.told], ['theirs', true, []], 'the field, whether save is off, and what is told');
+    };
   CASES[`channel window, ${what}: broken off once and changed by another manager meanwhile, it says so and shows what is stored`] = async (it) => {
     it.at.breaks = 'the first';
     await windowOut(it, what, 'on its way');
@@ -1106,6 +1122,54 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
   };
 }
+CASES['channel window: a long name another manager saves moves nothing in it'] = async (it) => {
+  await windowPress(it, 'name', null, null);
+  const places = () => it.page.locator('#channel-edit').evaluate((box) => [box, ...box.querySelectorAll('h2, input, button')].map((part) => part.getBoundingClientRect()).map(({ top, height }) => [Math.round(top), Math.round(height)]));
+  await wait(500);
+  const before = await places();
+  const long = 'w'.repeat(32);
+  it.at.saves('PUT', '/api/groups/garden/channels/music', { name: long, uid: 'u2' });
+  await says(it, newsOf(it));
+  await it.page.locator('#channel-edit-title').filter({ hasText: long }).waitFor();
+  same(await places(), before, 'the tops and heights of the window and its parts');
+};
+CASES['channel window, name: a rename in settings left unwritten because of a newer one of the window is not told'] = async (it) => {
+  if (it.phone) {
+    await it.press('#group-drawer-open');
+    await wait(400);
+  }
+  await it.press('#group-manage-open');
+  await it.page.locator('#manage-tab-channels').waitFor();
+  await it.into('channels');
+  await it.press('#channel-open-music');
+  it.at.slow = 'on its way';
+  await it.write('channel-name', 'one');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.press('#group-manage-close');
+  await it.page.locator('#group-manage-close').waitFor({ state: 'detached' });
+  await windowPress(it, 'name', null, 'two');
+  await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+  same(WINDOW.name[1](it.at.room), 'two', 'what is stored first');
+  const left = it.page.waitForResponse((answer) => answer.status() === 409);
+  it.at.held.splice(0).forEach((answer) => answer());
+  await left;
+  await wait(1000);
+  same([WINDOW.name[1](it.at.room), it.told, await it.page.locator('#group-action-error', { hasText: 'changed' }).count()], ['two', [], 0], 'what is stored, and what is told');
+};
+CASES['channel window, about: a space after the words stays after a save of its own when the group is read again'] = async (it) => {
+  const field = it.page.locator('#channel-edit-about');
+  await windowPress(it, 'about', null, null);
+  await field.fill('two ');
+  await pressSave(it.page);
+  await it.until(() => WINDOW.about[1](it.at.room), 'two', 'what is stored first');
+  await it.page.locator('#channel-edit-submit').filter({ hasText: /^save$/ }).waitFor();
+  it.at.unsaid.length = 0;
+  it.at.room.channels[1].save_seq += 5;
+  await readsGroup(it, it.at.room.save_seq + 5);
+  await field.press('End');
+  await it.page.keyboard.type('more');
+  same(await field.inputValue(), 'two more', 'the field');
+};
 CASES['channel window, name: left unwritten because of a newer rename in settings, nothing is told'] = async (it) => {
   await windowOut(it, 'name', 'on its way');
   await it.press('#channel-edit button:has-text("cancel")');
