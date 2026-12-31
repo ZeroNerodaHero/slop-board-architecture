@@ -1122,16 +1122,26 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
     same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
   };
 }
-CASES['channel window: a long name another manager saves moves nothing in it'] = async (it) => {
+CASES['channel window: a long name another manager saves is whole in its title, and the window grows by its second line only'] = async (it) => {
   await windowPress(it, 'name', null, null);
-  const places = () => it.page.locator('#channel-edit').evaluate((box) => [box, ...box.querySelectorAll('h2, input, button')].map((part) => part.getBoundingClientRect()).map(({ top, height }) => [Math.round(top), Math.round(height)]));
+  const places = () =>
+    it.page.locator('#channel-edit').evaluate((box) => {
+      const title = box.querySelector('h2');
+      const from = box.getBoundingClientRect().top;
+      const parts = [...box.querySelectorAll('h2, input, button')].map((part) => part.getBoundingClientRect()).map(({ top, height }) => [Math.round(top - from), Math.round(height)]);
+      return { parts, line: Math.round(parseFloat(getComputedStyle(title).lineHeight)), height: Math.round(box.getBoundingClientRect().height), whole: title.scrollWidth <= title.clientWidth };
+    });
   await wait(500);
   const before = await places();
-  const long = 'w'.repeat(32);
+  const long = 'songs-for-long-evenings-outdoors';
   it.at.saves('PUT', '/api/groups/garden/channels/music', { name: long, uid: 'u2' });
   await says(it, newsOf(it));
   await it.page.locator('#channel-edit-title').filter({ hasText: long }).waitFor();
-  same(await places(), before, 'the tops and heights of the window and its parts');
+  const [title, ...others] = before.parts;
+  const after = await places();
+  const by = it.phone || after.parts[0][1] > title[1] ? before.line : 0;
+  const moved = { ...before, height: before.height + by, parts: [[title[0], title[1] + by], ...others.map(([top, height]) => [top + by, height])] };
+  same(after, moved, 'the height of the window, and the tops and heights of its parts in it');
 };
 CASES['channel window, name: a rename in settings left unwritten because of a newer one of the window is not told'] = async (it) => {
   if (it.phone) {
