@@ -156,11 +156,12 @@ struct LiveCfg {
     every: Duration,
     settle: Duration,
     tries: u32,
+    trains: Option<crate::live_train::Cfg>,
 }
 
 impl Default for LiveCfg {
     fn default() -> LiveCfg {
-        LiveCfg { on: false, beta_url: BETA_URL.into(), live_url: LIVE_URL.into(), every: LIVE_EVERY, settle: Duration::from_secs(5), tries: 24 }
+        LiveCfg { on: false, beta_url: BETA_URL.into(), live_url: LIVE_URL.into(), every: LIVE_EVERY, settle: Duration::from_secs(5), tries: 24, trains: None }
     }
 }
 
@@ -2010,11 +2011,11 @@ async fn monitor_health(State(app): State<App>, headers: axum::http::HeaderMap) 
     let sign_ins = json!({ "github": app.github.sign_in_file().0 });
     let backup = crate::monitor_backup::health(&app.cfg.backup_dir, Utc::now()).await;
     if crate::slot_ctl::can_view(&app.slots, &headers) {
-        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "stats_follows_main": stats, "runner_follows_main": runner, "backup": backup }));
+        return Json(json!({ "ok": true, "up_secs": app.started.elapsed().as_secs(), "targets": app.targets().len(), "probes": app.cfg.probes.len(), "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": beta, "live_follows_beta": live, "live_train": app.slots.train_status(true), "stats_follows_main": stats, "runner_follows_main": runner, "backup": backup }));
     }
     let deploy = &beta["deploy"];
     let beta_last = json!({ "action": deploy["status"], "at": deploy["at"], "version": deploy["version"], "from": "" });
-    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "stats_follows_main": public_follow(&stats, &stats["last"]), "runner_follows_main": public_follow(&runner, &runner["last"]), "backup": backup }))
+    Json(json!({ "ok": true, "build": app.cfg.build, "version": app.cfg.version, "sign_ins": sign_ins, "beta_follows_main": public_follow(&beta, &beta_last), "live_follows_beta": public_follow(&live, &live["last"]), "live_train": app.slots.train_status(false), "stats_follows_main": public_follow(&stats, &stats["last"]), "runner_follows_main": public_follow(&runner, &runner["last"]), "backup": backup }))
 }
 
 fn public_follow(full: &Value, last: &Value) -> Value {
@@ -2391,12 +2392,14 @@ async fn deploys(State(app): State<App>, q: Result<Query<DeploysQuery>, axum::ex
     out["versions"] = json!(list);
     out["versions_at"] = json!(at);
     out["versions_error"] = json!(error);
+    out["live_train"] = app.slots.train_status(true);
     out["now"] = json!(Utc::now());
     Json(out)
 }
 
 #[derive(Default)]
 struct VersionCache {
+    labels: crate::live_train::Labels,
     forced: Option<Instant>,
     next_tries: Option<(String, u32)>,
     list: Vec<Value>,
@@ -2994,15 +2997,15 @@ fn health_version(h: &Value) -> Option<String> {
     ["build_version", "pages_version", "version"].iter().find_map(|k| h[*k].as_str().filter(|v| crate::live_follow::vnum(v).is_some()).map(str::to_owned))
 }
 
-async fn beta_containers(app: &App) -> (Option<String>, u64) {
+async fn beta_containers(app: &App) -> (Option<String>, Option<u64>) {
     let m = app.metrics.lock().await;
     let mut trouble = None;
-    let mut restarts = 0;
+    let mut restarts = None;
     for c in m.values().flat_map(|h| h.containers_now()).filter(|c| c.name.starts_with("slot-beta-")) {
         if c.state == "exited" && c.exit_code == Some(0) {
             continue;
         }
-        restarts += c.restarts.unwrap_or(0);
+        *restarts.get_or_insert(0) += c.restarts.unwrap_or(0);
         if trouble.is_none() && c.state != "running" {
             trouble = Some(format!("{} is {}", c.name, c.state));
         }
@@ -3137,6 +3140,9 @@ async fn lost_storage(app: &App, beta: &Value) -> bool {
 
 async fn live_tick(app: &App, watch: &mut crate::live_follow::Watch) {
     let checked = live_check(app, watch, Utc::now()).await;
+    if app.cfg.live.trains.is_some() {
+        app.slots.keep_watch(watch);
+    }
     live_checked(app, checked);
 }
 
@@ -3162,7 +3168,110 @@ fn live_record(action: &str, version: &str, from: &str, error: &str, services: V
         held_reason: held.1.into(),
         rechecks: 0,
         unchecked: false,
+        kind: String::new(),
     }
+}
+
+async fn hotfixes(app: &App, after: &[(u32, String)], now: DateTime<Utc>) -> Vec<u32> {
+    let known = |c: &VersionCache| c.labels.prs.clone();
+    let Some(base) = app.cfg.versions_from.as_deref() else { return vec![] };
+    {
+        let c = app.versions.lock().await;
+        if !c.labels.ask(after, now) {
+            return known(&c);
+        }
+    }
+    let url = format!("{base}/issues?labels={}&state=closed&sort=updated&direction=desc&per_page=100", crate::live_train::LABEL);
+    let got = app.repo.lock().await.api_json(&app.hooks, &url).await;
+    if let Err(e) = &got {
+        log::warn!("live train: could not read the hotfix label: {e}");
+    }
+    let mut c = app.versions.lock().await;
+    c.labels.answered(after, got.as_ref().ok(), now);
+    known(&c)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn train_check(app: &App, watch: &crate::live_follow::Watch, step: &crate::live_follow::Step, state: &crate::slot_ctl::Live, from: &str, floor: &str, now: DateTime<Utc>, cfg: crate::live_train::Cfg) -> Result<(String, &'static str), (String, String)> {
+    use crate::live_follow::newer;
+    use crate::live_train::{after_live, changes, slot_after, Board, Look, Next, Waits};
+    let landed = state.action == "started" && !state.kind.is_empty() && state.version == from;
+    let train = app.slots.change_train(|t| {
+        t.tick(now, cfg.every_hours);
+        if landed && t.last.version != from {
+            t.moved(&state.kind, from, &state.from, "", now);
+        }
+    });
+    let (merged, released) = {
+        let c = app.versions.lock().await;
+        (c.merged.1.clone(), newest_version(&c.list).map(str::to_owned))
+    };
+    let after = after_live(&merged, from);
+    let labelled = hotfixes(app, &after, now).await;
+    let hot = |pr: u32, version: &str| labelled.contains(&pr) && (version.is_empty() || newer(version, floor));
+    let prs: Vec<Waits> = after.iter().map(|(pr, version)| Waits { pr: *pr, version: version.clone(), waits: !hot(*pr, version), hotfix: labelled.contains(pr) }).collect();
+    let hotfix = prs.iter().filter(|p| !p.waits && !p.version.is_empty()).map(|p| p.version.clone()).next_back();
+    let secs = cfg.min_beta_secs();
+    let on_beta = watch.newest().filter(|v| newer(v, floor));
+    let long = watch.passed(now, secs).filter(|v| newer(v, floor));
+    let mut held = None;
+    for v in on_beta.iter().chain(long.iter()) {
+        if held.is_none() {
+            held = live_diff(app, from, v).await.ok().and_then(|(_, held)| held).map(|(short, _)| (v.clone(), short));
+        }
+    }
+    let look = Look {
+        now,
+        next: slot_after(now, cfg.every_hours),
+        due: !train.due.is_empty(),
+        healthy: !matches!(step, crate::live_follow::Step::Unhealthy(_)),
+        floor,
+        trial: watch.on_trial(now, secs, floor),
+        short: watch.passed(now, crate::live_follow::WINDOW_SECS),
+        long,
+        released,
+        hotfix,
+        on_beta,
+        held: held.clone(),
+    };
+    let top = app.slots.live_top(from);
+    let failed = newer(&state.version, from) && matches!(state.action.as_str(), "failed" | "timed out" | "rolled back" | "rollback failed");
+    let undone = match (failed, newer(&top, from)) {
+        (true, _) => Some((state.version.clone(), state.action.clone(), format!(" ({})", state.error))),
+        (false, true) => Some((top, "rolled back".to_owned(), String::new())),
+        _ => None,
+    };
+    let decided = look.decide();
+    let board = match &decided {
+        Next::Leave { version, .. } => {
+            let stuck = held.iter().find(|(v, _)| v == version).map(|(v, why)| format!("held {v}, {why}"));
+            let next_version = if stuck.is_some() { String::new() } else { version.clone() };
+            Board { waiting: stuck.unwrap_or_else(|| format!("leaves now with {version}")), next_version, ..Board::default() }
+        }
+        Next::Wait { version, waiting, leaves } => Board { next_version: version.clone(), waiting: waiting.clone(), leaves: leaves.clone(), ..Board::default() },
+        Next::Nothing => Board { waiting: undone.as_ref().map_or_else(|| "nothing new".to_owned(), |(v, what, _)| format!("{v} {what}, waits for a newer build")), ..Board::default() },
+    };
+    let board = Board { changes: changes(&prs, &board.next_version), prs, ..board };
+    let (waiting, next_version) = (board.waiting.clone(), board.next_version.clone());
+    if matches!(decided, Next::Nothing) && !train.due.is_empty() {
+        log::info!("live train: nothing newer than {from}, no train");
+    }
+    app.slots.change_train(|t| {
+        t.board = board;
+        if matches!(decided, Next::Nothing) {
+            t.due.clear();
+        }
+    });
+    if let Next::Leave { version, kind } = decided {
+        return Ok((version, kind));
+    }
+    let status = match undone {
+        Some((v, what, why)) if matches!(decided, Next::Nothing) => format!("{v} {what}{why}, waits for a newer build"),
+        Some((v, what, why)) => format!("{v} {what}{why}, {waiting}"),
+        None if waiting == "nothing new" => format!("current {from}, nothing new"),
+        None => waiting,
+    };
+    Err((status, next_version))
 }
 
 async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateTime<Utc>) -> (String, String, String, bool) {
@@ -3178,7 +3287,8 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         Err(e) => Beta { trouble: Some(format!("beta health {e}")), ..Beta::default() },
     };
     let (trouble, restarts) = beta_containers(app).await;
-    beta.restarts = restarts;
+    beta.restarts = restarts.unwrap_or(watch.restarts);
+    watch.keep_secs = app.cfg.live.trains.map_or(0, |t| t.min_beta_secs());
     beta.replacing = app.slots.beta_replacing(now, crate::live_follow::REPLACE_GRACE_SECS);
     if beta.trouble.is_none() {
         beta.trouble = trouble;
@@ -3200,7 +3310,16 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
         state.held_reason.clear();
         app.slots.write_live(state.clone());
     }
+    let leaving = match app.cfg.live.trains {
+        Some(cfg) => match train_check(app, watch, &step, &state, &from, &floor, now, cfg).await {
+            Ok(leaving) => Some(leaving),
+            Err((status, version)) => return (status, if version.is_empty() { seen } else { version }, from, false),
+        },
+        None => None,
+    };
+    let kind = leaving.as_ref().map_or("", |(_, kind)| *kind);
     let version = match step {
+        _ if leaving.is_some() => leaving.map(|(v, _)| v).unwrap_or_default(),
         Step::Unhealthy(why) => return (format!("beta unhealthy ({why}), its {}m start again", crate::live_follow::WINDOW_SECS / 60), seen, from, false),
         Step::Healthy { ready: Some(v), pending, .. } | Step::Replacing { ready: Some(v), pending, .. } if newer(&v, &floor) || (newer(&v, &from) && !pending.iter().any(|(p, _)| newer(p, &floor))) => v,
         Step::Healthy { pending, .. } | Step::Replacing { pending, .. } if pending.iter().any(|(v, _)| newer(v, &from)) => {
@@ -3240,15 +3359,22 @@ async fn live_check(app: &App, watch: &mut crate::live_follow::Watch, now: DateT
     }
     let (admin, blog) = app.slots.with_owed(diff.admin, diff.blog, &from, now);
     let services = app.slots.live_plan(admin, blog);
-    app.slots.write_live(live_record("started", &version, &from, "", services.clone(), ("", "")));
+    let started = crate::slot_ctl::Live { kind: kind.into(), ..live_record("started", &version, &from, "", services.clone(), ("", "")) };
+    let due = if kind.is_empty() {
+        app.slots.write_live(started);
+        String::new()
+    } else {
+        log::info!("live train: {kind} {version} leaves, live is on {from}");
+        app.slots.train_leaves(started)
+    };
     let _checking = app.slots.checking_live();
     match crate::slot_ctl::run_live(&app.slots, &version, &from, admin, blog, false).await {
         Promoted::Busy => {
-            app.slots.write_live(state);
+            app.slots.train_stays(state, due);
             return (format!("runner busy, {version} waits"), version, from, false);
         }
         Promoted::Refused(why) | Promoted::Replaced(why) => {
-            app.slots.write_live(state);
+            app.slots.train_stays(state, due);
             return (format!("refused {version} ({why})"), version, from, false);
         }
         Promoted::TimedOut => {
@@ -3450,13 +3576,23 @@ async fn silent(apis: Vec<Instance>) -> bool {
 
 async fn live_finish(app: &App, version: String, from: String, services: Vec<String>, failed: Option<String>, picked_up: bool) -> (String, String, String, bool) {
     use crate::slot_ctl::Promoted;
+    let kind = app.slots.live_state().kind;
+    let live_record = |action: &str, error: &str, services: Vec<String>| crate::slot_ctl::Live { kind: kind.clone(), ..live_record(action, &version, &from, error, services, ("", "")) };
+    let left = |kind: &str, on: &str, was: &str, why: &str| {
+        app.slots.change_train(|t| t.moved(kind, on, was, why, Utc::now()));
+    };
     let (admin, blog) = (services.iter().any(|s| s == "admin-web"), services.iter().any(|s| s == "blog"));
     let extra = [admin.then_some("admin"), blog.then_some("blog")].into_iter().flatten().collect::<Vec<_>>();
     let with = if extra.is_empty() { String::new() } else { format!(" with {}", extra.join(" and ")) };
+    let as_hotfix = if kind == crate::live_train::HOTFIX { " as a hotfix" } else { "" };
     let mut half = false;
+    let mut named = failed.is_none();
     let checked = match &failed {
         None => live_verify(app, &version).await,
-        Some(_) if live_names(app, &version, app.cfg.live.tries).await => live_smoke(&app.hooks, &app.cfg.live).await,
+        Some(_) if live_names(app, &version, app.cfg.live.tries).await => {
+            named = true;
+            live_smoke(&app.hooks, &app.cfg.live).await
+        }
         Some(_) => match half_out(app, &version, &from, if picked_up { 1 } else { LIVE_BACK_ROUNDS }).await {
             Some(why) => {
                 half = true;
@@ -3471,12 +3607,18 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         (Err(why), None) => why,
         (Err(why), Some(e)) => format!("{e}; {why}"),
         (Ok(()), Some(e)) => {
-            app.slots.write_live(live_record("failed", &version, &from, e, services, ("", "")));
+            if named && !kind.is_empty() {
+                left(&kind, &version, &from, "");
+            }
+            app.slots.write_live(live_record("failed", e, services));
             return (format!("failed {version} ({e}), live left as the runner left it"), version, from, true);
         }
         (Ok(()), None) => {
-            app.slots.write_live(live_record("promoted", &version, &from, "", services, ("", "")));
-            return (format!("promoted {version} from {from}{with}"), version, from, false);
+            if !kind.is_empty() {
+                left(&kind, &version, &from, "");
+            }
+            app.slots.write_live(live_record("promoted", "", services));
+            return (format!("promoted {version} from {from}{with}{as_hotfix}"), version, from, false);
         }
     };
     let mut back = Promoted::Busy;
@@ -3504,7 +3646,7 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
         _ => None,
     };
     if let Some((steps, error)) = missed {
-        app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("rollback failed", &version, &from, &error, services.clone(), ("", "")) });
+        app.slots.write_live(crate::slot_ctl::Live { unchecked: true, ..live_record("rollback failed", &error, services.clone()) });
         if live_names(app, &from, LIVE_PAGE_TRIES).await && app.slots.main_landed(&from).await {
             why = format!("{why}; main is back, but not {steps}");
             back = Promoted::Done;
@@ -3512,7 +3654,8 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
     }
     match back {
         Promoted::Done => {
-            app.slots.write_live(live_record("rolled back", &version, &from, &why, services, ("", "")));
+            app.slots.write_live(live_record("rolled back", &why, services));
+            left(crate::live_train::ROLLBACK, &from, &version, &why);
             app.slots.audit_live("rollback", &from, "ok", &format!("{version}: {why}"));
             (format!("rolled back {version} to {from} ({why})"), version, from, true)
         }
@@ -3523,7 +3666,7 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
                 on => format!("main is on {on} by now"),
             };
             let error = format!("{why}, not rolled back, {kept}");
-            app.slots.write_live(live_record("failed", &version, &from, &error, services, ("", "")));
+            app.slots.write_live(live_record("failed", &error, services));
             (format!("{version} failed its check ({why}), not rolled back, {kept}"), version, from, true)
         }
         other => {
@@ -3534,7 +3677,7 @@ async fn live_finish(app: &App, version: String, from: String, services: Vec<Str
                 Promoted::Done | Promoted::Replaced(_) => String::new(),
             };
             let error = format!("{why}; rollback to {from} failed: {e}");
-            app.slots.write_live(live_record("rollback failed", &version, &from, &error, services, ("", "")));
+            app.slots.write_live(live_record("rollback failed", &error, services));
             app.slots.audit_live("rollback", &from, "error", &format!("{version}: {error}"));
             (format!("{version} failed its check ({why}) and the rollback to {from} failed ({e})"), version, from, true)
         }
@@ -3558,6 +3701,9 @@ fn stats_waits_for(app: &App, latest: &str) -> Option<&'static str> {
     }
     if app.slots.follow_on() && app.slots.follow_wanted(latest).is_ok() {
         return Some("beta follows main");
+    }
+    if app.slots.trains().is_some() {
+        return app.slots.train().soon(Utc::now()).then_some("the next live train");
     }
     let live = app.slots.live_status();
     let counting = live["status"].as_str().is_some_and(|s| s.starts_with("promotes ") || s.starts_with("beta deploying"));
@@ -3663,7 +3809,7 @@ fn live_loop(app: App) -> impl std::future::Future<Output = ()> + Send {
             }
             None => alert_cut_off(&app, "live", app.slots.live_status()),
         }
-        let mut watch = crate::live_follow::Watch::default();
+        let mut watch = if app.cfg.live.trains.is_some() { app.slots.kept_watch() } else { crate::live_follow::Watch::default() };
         loop {
             live_tick(&app, &mut watch).await;
             tokio::select! {
@@ -4035,6 +4181,7 @@ fn config() -> Config {
             on: live_switch(env::var("STATS_LIVE_FOLLOWS_BETA").ok().as_deref()),
             beta_url: base_url("STATS_BETA_URL", env::var("STATS_BETA_URL").ok().as_deref(), BETA_URL),
             live_url: base_url("STATS_LIVE_URL", env::var("STATS_LIVE_URL").ok().as_deref(), LIVE_URL),
+            trains: crate::live_train::cfg(env::var("STATS_LIVE_TRAINS").ok().as_deref(), env::var("STATS_TRAIN_EVERY_HOURS").ok().as_deref(), env::var("STATS_TRAIN_MIN_BETA_MINUTES").ok().as_deref()),
             ..LiveCfg::default()
         },
     }
@@ -4155,6 +4302,13 @@ pub async fn run() -> anyhow::Result<()> {
     tokio::spawn(metrics_loop(app.clone()));
     tokio::spawn(fleet_loop(app.clone(), tracker));
     tokio::spawn(rolls_loop(app.clone()));
+    app.slots.set_trains(cfg.live.trains);
+    if !cfg.live.on || cfg.live.trains.is_none() {
+        app.slots.change_train(|t| {
+            t.next.clear();
+            t.due.clear();
+        });
+    }
     match (cfg.live.on, app.slots.runner_ready()) {
         (false, _) => log::info!("STATS_LIVE_FOLLOWS_BETA is off: live moves only when someone promotes"),
         (true, false) => log::warn!("live does not follow beta: SLOTS_RUNNER_URL or SLOTS_RUNNER_TOKEN is not set"),
@@ -4163,7 +4317,10 @@ pub async fn run() -> anyhow::Result<()> {
             if cfg.versions_from.is_none() {
                 log::warn!("live follows beta, but VERSIONS_REPO is off, so no migration can be checked and every version is held");
             }
-            log::info!("live follows beta: a beta version newer than live, healthy for {}s at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs());
+            match cfg.live.trains {
+                Some(t) => log::info!("live trains: every {}h on the hour in Chicago the newest version healthy for {}m at {} goes to {}, a hotfix after {}s", t.every_hours, t.min_beta_minutes, cfg.live.beta_url, cfg.live.live_url, crate::live_follow::WINDOW_SECS),
+                None => log::info!("live follows beta: a beta version newer than live, healthy for {}s at {}, is promoted to {}, checked every {}s", crate::live_follow::WINDOW_SECS, cfg.live.beta_url, cfg.live.live_url, cfg.live.every.as_secs()),
+            }
             tokio::spawn(live_loop(app.clone()));
         }
     }
@@ -5902,6 +6059,8 @@ mod tests {
 
     #[derive(Default)]
     struct FakeSite {
+        labelled: Vec<u32>,
+        label_asks: usize,
         beta: String,
         beta_down: bool,
         beta_health: Option<String>,
@@ -6002,6 +6161,13 @@ mod tests {
             }
         };
         let s = site.clone();
+        let issues = move || {
+            let mut f = s.lock().unwrap();
+            f.label_asks += 1;
+            let rows: Vec<Value> = f.labelled.iter().map(|n| json!({ "number": n, "pull_request": {} })).collect();
+            async move { Json(rows) }
+        };
+        let s = site.clone();
         let blip = move |req: axum::extract::Request, next: axum::middleware::Next| {
             let s = s.clone();
             async move {
@@ -6062,6 +6228,7 @@ mod tests {
                 .route("/repos/o/r/compare/{spec}", get(compare))
                 .route("/repos/o/hand/compare/{spec}", get(hand_compare))
                 .route("/repos/o/r/contents/{*path}", get(contents))
+                .route("/repos/o/r/issues", get(issues))
                 .route("/run", post(run))
                 .layer(axum::middleware::from_fn(blip)),
         )
@@ -6075,7 +6242,7 @@ mod tests {
         {
             let cfg = Arc::get_mut(&mut app.cfg).unwrap();
             cfg.versions_from = Some(format!("{base}/repos/o/r"));
-            cfg.live = LiveCfg { on: true, beta_url: format!("{base}/beta"), live_url: format!("{base}/live"), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2 };
+            cfg.live = LiveCfg { on: true, beta_url: format!("{base}/beta"), live_url: format!("{base}/live"), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2, trains: None };
         }
         app.slots = crate::slot_ctl::ctl(dir.clone(), DEPLOY_TOKEN.into(), format!("{base}/run"), "runner-token-0123456789abcdef0123".into(), None, quick(false));
         app.slots.set_live_on(true);
@@ -6581,6 +6748,254 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    struct Rail {
+        fake: Arc<std::sync::Mutex<FakeSite>>,
+        app: App,
+        dir: PathBuf,
+        watch: crate::live_follow::Watch,
+        now: DateTime<Utc>,
+    }
+
+    impl Rail {
+        async fn new(name: &str) -> Rail {
+            let fake = site("v901", "v901");
+            let base = fake_site(fake.clone()).await;
+            let (mut app, dir) = live_app(&fake, &base, name);
+            let trains = Some(crate::live_train::Cfg::default());
+            Arc::get_mut(&mut app.cfg).unwrap().live.trains = trains;
+            app.slots.set_trains(trains);
+            let now = "2027-01-01T18:30:00Z".parse().unwrap();
+            let mut rail = Rail { fake, app, dir, watch: Default::default(), now };
+            assert_eq!(rail.tick(0).await, "current v901, nothing new");
+            rail
+        }
+
+        async fn tick(&mut self, secs: i64) -> String {
+            self.now += TimeDelta::seconds(secs);
+            let checked = live_check(&self.app, &mut self.watch, self.now).await;
+            self.app.slots.keep_watch(&self.watch);
+            let status = checked.0.clone();
+            live_checked(&self.app, checked);
+            status
+        }
+
+        async fn run(&mut self, mins: i64) -> String {
+            let mut status = String::new();
+            for _ in 0..mins {
+                status = self.tick(60).await;
+            }
+            status
+        }
+
+        async fn merge(&mut self, version: &str, pr: u32) {
+            self.fake.lock().unwrap().beta = version.into();
+            self.app.slots.put_on_for_test(crate::slot_ctl::FOLLOWER, version);
+            let mut c = self.app.versions.lock().await;
+            c.list.insert(0, json!({ "release": version }));
+            c.merged.1.insert(0, crate::monitor_git::Merge { sha: version.into(), pr: Some(pr), title: String::new(), at: 0, version: Some(version.into()) });
+        }
+
+        fn restart(&mut self) {
+            self.watch = self.app.slots.kept_watch();
+        }
+
+        fn live(&self) -> String {
+            self.fake.lock().unwrap().live.clone()
+        }
+
+        fn runs(&self) -> usize {
+            self.fake.lock().unwrap().runs.len()
+        }
+
+        fn board(&self) -> Value {
+            self.app.slots.train_status(true)
+        }
+
+        fn last(&self) -> (String, String, String) {
+            let l = &self.board()["last"];
+            let text = |k: &str| l[k].as_str().unwrap_or_default().to_owned();
+            (text("kind"), text("version"), text("from"))
+        }
+    }
+
+    impl Drop for Rail {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn left(kind: &str, version: &str, from: &str) -> (String, String, String) {
+        (kind.into(), version.into(), from.into())
+    }
+
+    #[tokio::test]
+    async fn live_moves_on_the_even_hour_with_the_newest_version_twenty_minutes_old() {
+        let mut r = Rail::new("rail-hour").await;
+        r.merge("v902", 12).await;
+        assert_eq!(r.tick(60).await, "leaves at 2:00 pm, v902 needs 21m more on beta");
+        assert!(r.run(5).await.starts_with("leaves at 2:00 pm, v902 needs 1"));
+        r.merge("v903", 13).await;
+        assert_eq!(r.run(16).await, "leaves at 2:00 pm with v902");
+        assert_eq!((r.board()["changes"].as_u64(), r.board()["next_version"].as_str()), (Some(1), Some("v902")));
+        assert_eq!(r.board()["prs"][0], json!({ "pr": 13, "version": "v903", "waits": true, "hotfix": false }));
+        assert_eq!(r.run(6).await, "leaves at 2:00 pm with v903");
+        r.merge("v904", 14).await;
+        r.run(61).await;
+        assert_eq!((r.runs(), r.live()), (0, "v901".to_owned()), "nothing moves between trains");
+        r.merge("v905", 15).await;
+        assert_eq!(r.tick(60).await, "promoted v904 from v901");
+        assert_eq!((r.runs(), r.last()), (1, left("train", "v904", "v901")));
+        assert_eq!(r.board()["prs"].as_array().map(Vec::len), Some(1));
+        assert_eq!(r.run(100).await, "leaves at 4:00 pm with v905");
+        assert_eq!(r.runs(), 1);
+        let audit = std::fs::read_to_string(r.dir.join("slot-audit.jsonl")).unwrap();
+        assert!(audit.contains("\"kind\":\"train\""), "{audit}");
+    }
+
+    #[tokio::test]
+    async fn with_nothing_new_there_is_no_train_and_a_version_that_comes_later_waits_for_the_next() {
+        let mut r = Rail::new("rail-empty").await;
+        assert_eq!(r.run(92).await, "current v901, nothing new");
+        assert_eq!(r.board()["waiting"], "nothing new");
+        r.merge("v902", 12).await;
+        assert_eq!(r.run(30).await, "leaves at 4:00 pm with v902");
+        assert_eq!(r.runs(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_version_not_ready_at_the_hour_leaves_as_soon_as_it_is_and_the_next_train_keeps_its_hour() {
+        let mut r = Rail::new("rail-late").await;
+        r.run(80).await;
+        r.merge("v902", 12).await;
+        assert_eq!(r.run(15).await, "late, v902 needs 7m more on beta");
+        assert_eq!(r.run(5).await, "late, v902 needs 2m more on beta");
+        assert_eq!(r.run(1).await, "promoted v902 from v901");
+        r.merge("v903", 13).await;
+        assert_eq!(r.run(30).await, "leaves at 4:00 pm with v903");
+        assert_eq!(r.runs(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_hotfix_leaves_a_minute_after_its_build_is_on_beta() {
+        let mut r = Rail::new("rail-hotfix").await;
+        r.merge("v902", 12).await;
+        r.run(3).await;
+        r.fake.lock().unwrap().labelled = vec![13];
+        r.merge("v903", 13).await;
+        assert_eq!(r.tick(30).await, "hotfix v903 leaves after 1m on beta");
+        let prs = r.board()["prs"].clone();
+        assert_eq!((prs[0]["waits"].as_bool(), prs[1]["waits"].as_bool()), (Some(false), Some(true)), "{prs}");
+        assert_eq!(r.runs(), 0);
+        assert_eq!(r.tick(60).await, "promoted v903 from v901 as a hotfix");
+        assert_eq!(r.last(), left("hotfix", "v903", "v901"));
+        assert!(std::fs::read_to_string(r.dir.join("slot-audit.jsonl")).unwrap().contains("\"kind\":\"hotfix\""));
+        r.merge("v904", 14).await;
+        assert_eq!(r.run(30).await, "leaves at 2:00 pm with v904", "the hotfix does not pull the next one along");
+        assert_eq!(r.runs(), 1);
+        assert!(r.fake.lock().unwrap().label_asks < 12, "{}", r.fake.lock().unwrap().label_asks);
+    }
+
+    #[tokio::test]
+    async fn a_restart_at_the_hour_neither_skips_nor_repeats_a_train() {
+        let mut r = Rail::new("rail-restart").await;
+        r.merge("v902", 12).await;
+        r.run(88).await;
+        r.restart();
+        r.now += TimeDelta::seconds(60);
+        assert_eq!(r.tick(90).await, "promoted v902 from v901", "the clock and the slot were kept");
+        r.merge("v903", 13).await;
+        r.restart();
+        assert_eq!(r.run(40).await, "leaves at 4:00 pm with v903");
+        assert_eq!(r.runs(), 1);
+    }
+
+    #[tokio::test]
+    async fn after_a_rollback_the_next_train_takes_a_newer_version() {
+        let mut r = Rail::new("rail-back").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        r.fake.lock().unwrap().news_down = true;
+        assert!(r.tick(60).await.starts_with("rolled back v902 to v901 ("));
+        r.fake.lock().unwrap().news_down = false;
+        assert_eq!((r.live(), r.last()), ("v901".to_owned(), left("rollback", "v901", "v902")));
+        assert!(r.board()["last"]["reason"].as_str().is_some_and(|w| w.contains("/news")), "{}", r.board());
+        assert!(r.app.slots.train_status(false)["last"].get("reason").is_none());
+        let status = r.run(5).await;
+        assert!(status.starts_with("v902 rolled back (") && status.ends_with("), waits for a newer build"), "{status}");
+        assert_eq!(r.board()["waiting"], "v902 rolled back, waits for a newer build");
+        r.merge("v903", 13).await;
+        assert!(r.run(30).await.ends_with("), leaves at 4:00 pm with v903"));
+        assert_eq!(r.runs(), 2, "the promote and the rollback");
+        r.run(90).await;
+        assert_eq!((r.live(), r.last()), ("v903".to_owned(), left("train", "v903", "v901")));
+    }
+
+    #[tokio::test]
+    async fn a_held_migration_is_told_when_it_reaches_beta_and_holds_the_train() {
+        let mut r = Rail::new("rail-held").await;
+        {
+            let mut f = r.fake.lock().unwrap();
+            f.files = vec![file("blog/api/migrations/0004-drop-x.sql", "added")];
+            f.sql = "ALTER TABLE boards DROP COLUMN x;".into();
+        }
+        r.merge("v902", 12).await;
+        assert_eq!(r.tick(10).await, "held v902, 0004-drop-x.sql not additive");
+        assert_eq!((r.board()["waiting"].as_str(), r.board()["next_version"].as_str()), (Some("held v902, 0004-drop-x.sql not additive"), Some("")));
+        assert_eq!(r.app.slots.train_status(false)["waiting"], "held v902, 0004-drop-x.sql not additive");
+        r.run(92).await;
+        assert_eq!((r.runs(), r.live()), (0, "v901".to_owned()));
+        assert_eq!(r.app.slots.live_status()["held_version"], "v902");
+        r.fake.lock().unwrap().live = "v902".into();
+        assert_eq!(r.run(1).await, "current v902, nothing new", "a promote by hand lets it go");
+    }
+
+    #[tokio::test]
+    async fn a_busy_runner_keeps_the_train_due() {
+        let mut r = Rail::new("rail-busy").await;
+        r.merge("v902", 12).await;
+        r.run(89).await;
+        r.fake.lock().unwrap().answers.push_back((false, 423, 0));
+        assert_eq!(r.tick(60).await, "runner busy, v902 waits");
+        assert_eq!(r.tick(10).await, "promoted v902 from v901");
+    }
+
+    #[tokio::test]
+    async fn stats_waits_for_a_train_only_in_the_last_ten_minutes() {
+        let r = Rail::new("rail-stats").await;
+        let leaves = |mins: i64| {
+            r.app.slots.change_train(|t| t.board.leaves = if mins == 0 { String::new() } else { (Utc::now() + TimeDelta::minutes(mins)).to_rfc3339() });
+            stats_waits_for(&r.app, "v901")
+        };
+        assert_eq!((leaves(100), leaves(5), leaves(0)), (None, Some("the next live train"), None), "far, near and no train");
+    }
+
+    #[tokio::test]
+    async fn public_health_shows_the_train_and_nothing_else() {
+        let r = Rail::new("rail-health").await;
+        r.app.slots.change_train(|t| t.moved("rollback", "v901", "v902", "secret words", Utc::now()));
+        let stats = serve(router(r.app.clone())).await;
+        let public: Value = reqwest::get(format!("{stats}/health")).await.unwrap().json().await.unwrap();
+        assert!(!public.to_string().contains("secret words"));
+        let t = public["live_train"].as_object().unwrap();
+        assert_eq!(t.keys().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(["on", "every_hours", "min_beta_minutes", "next_at", "next_version", "changes", "waiting", "last"]));
+        assert_eq!(t["last"].as_object().unwrap().keys().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(["at", "version", "kind", "from"]));
+        assert_eq!((t["on"].as_bool(), t["every_hours"].as_u64(), t["min_beta_minutes"].as_u64()), (Some(true), Some(2), Some(20)));
+        assert!(t["next_at"].as_str().is_some_and(|a| a.parse::<DateTime<Utc>>().is_ok()));
+        r.app.slots.set_trains(None);
+        let off: Value = reqwest::get(format!("{stats}/health")).await.unwrap().json().await.unwrap();
+        assert_eq!((off["live_train"]["on"].as_bool(), off["live_train"]["waiting"].as_str()), (Some(false), Some("trains are off")));
+    }
+
+    #[tokio::test]
+    async fn with_trains_off_live_follows_after_one_minute_as_before() {
+        let mut r = Rail::new("rail-off").await;
+        Arc::get_mut(&mut r.app.cfg).unwrap().live.trains = None;
+        r.app.slots.set_trains(None);
+        r.merge("v902", 12).await;
+        assert!(r.tick(10).await.starts_with("promotes v902 at "));
+        assert_eq!(r.tick(60).await, "promoted v902 from v901");
+    }
+
     #[tokio::test]
     async fn a_build_that_passed_on_beta_goes_live_after_beta_moved_on() {
         let fake = site("v877", "v868");
@@ -7062,7 +7477,7 @@ mod tests {
         }
         let client = quick(false);
         let mut app = gated(Gate::new());
-        Arc::get_mut(&mut app.cfg).unwrap().live = LiveCfg { on: true, beta_url: String::new(), live_url: base.clone(), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2 };
+        Arc::get_mut(&mut app.cfg).unwrap().live = LiveCfg { on: true, beta_url: String::new(), live_url: base.clone(), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2, trains: None };
         for _ in 0..3 {
             assert_eq!(live_verify(&app, "v902").await, Ok(()), "a healthy site passes every time");
         }
@@ -10894,7 +11309,7 @@ mod tests {
                 cfg.registry = self.base.clone();
                 cfg.follow = true;
                 cfg.version = version.into();
-                cfg.live = LiveCfg { on: true, beta_url: format!("{}/beta", self.base), live_url: format!("{}/live", self.base), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2 };
+                cfg.live = LiveCfg { on: true, beta_url: format!("{}/beta", self.base), live_url: format!("{}/live", self.base), every: LIVE_EVERY, settle: Duration::ZERO, tries: 2, trains: None };
             }
             app.slots = crate::slot_ctl::ctl(self.dir.clone(), String::new(), format!("{}/run", self.base), "runner-token-0123456789abcdef0123".into(), None, quick(false));
             app.slots.set_follow(true);

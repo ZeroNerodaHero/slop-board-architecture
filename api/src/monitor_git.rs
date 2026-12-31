@@ -1,4 +1,4 @@
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -461,6 +461,16 @@ fn diff_trees(objects: &Objects, old: Option<&str>, new: Option<&str>, under: &s
     Ok(())
 }
 
+fn diff_lists(old: &BTreeMap<String, (String, String)>, new: &BTreeMap<String, (String, String)>) -> Vec<Value> {
+    let gone = old.iter().filter(|(path, _)| !new.contains_key(*path)).map(|(path, (_, sha))| json!({ "filename": path, "status": "removed", "sha": sha }));
+    let here = new.iter().filter_map(|(path, now)| match old.get(path) {
+        None => Some(json!({ "filename": path, "status": "added", "sha": now.1 })),
+        Some(was) if was != now => Some(json!({ "filename": path, "status": "modified", "sha": now.1 })),
+        Some(_) => None,
+    });
+    gone.chain(here).collect()
+}
+
 fn trimmed(compare: &Value) -> Value {
     let files: Option<Vec<Value>> = compare["files"].as_array().map(|files| {
         files
@@ -636,7 +646,7 @@ impl Repo {
             let tree = |sha: &str| self.commits.get(sha).map(|c| c.tree.clone()).ok_or("bad git commit");
             diff_trees(&objects, Some(&tree(&a)?), Some(&tree(&b)?), "", &mut files)?;
         }
-        Ok(json!({ "status": status, "files": files }))
+        Ok(json!({ "status": status, "files": files, "complete": true }))
     }
 
     pub(crate) async fn api(&mut self, client: &reqwest::Client, url: &str, accept: &str) -> Result<reqwest::Response, String> {
@@ -660,6 +670,27 @@ impl Repo {
         self.api(client, url, "application/vnd.github.raw").await?.text().await.map_err(|e| e.to_string())
     }
 
+    async fn compare_api(&mut self, client: &reqwest::Client, base: &str, from: &str, to: &str) -> Result<Value, String> {
+        let mut compared = trimmed(&self.api_json(client, &format!("{base}/compare/{from}...{to}")).await?);
+        if compared["files"].as_array().is_some_and(|f| f.len() >= crate::live_follow::GITHUB_FILES_CAP) {
+            let old = self.tree_api(client, base, from).await?;
+            let new = self.tree_api(client, base, to).await?;
+            compared["files"] = json!(diff_lists(&old, &new));
+            compared["complete"] = json!(true);
+        }
+        Ok(compared)
+    }
+
+    async fn tree_api(&mut self, client: &reqwest::Client, base: &str, tag: &str) -> Result<BTreeMap<String, (String, String)>, String> {
+        let tree = self.api_json(client, &format!("{base}/git/trees/{tag}?recursive=1")).await?;
+        if tree["truncated"] != false {
+            return Err(format!("github cut off the files of {tag}"));
+        }
+        let rows = tree["tree"].as_array().ok_or_else(|| format!("no files for {tag}"))?;
+        let text = |v: &Value| v.as_str().map(str::to_owned).ok_or_else(|| format!("bad files for {tag}"));
+        rows.iter().filter(|r| r["type"] != "tree").map(|r| Ok((text(&r["path"])?, (text(&r["mode"])?, text(&r["sha"])?)))).collect()
+    }
+
     pub(crate) async fn compare(&mut self, client: &reqwest::Client, url: &str, base: &str, from: &str, to: &str) -> Result<Value, String> {
         let key = |r: &Repo| [from, to].map(|t| [t.to_owned(), r.tags.get(t).cloned().unwrap_or_default()]).concat();
         let now = key(self);
@@ -670,7 +701,7 @@ impl Repo {
             Ok(v) => Ok(v),
             Err(why) => {
                 log::warn!("compare {from} to {to} over git: {why}, asking the api");
-                self.api_json(client, &format!("{base}/compare/{from}...{to}")).await.map(|c| trimmed(&c))
+                self.compare_api(client, base, from, to).await
             }
         };
         let Ok(key) = <[String; 4]>::try_from(key(self)) else { return got };
@@ -821,12 +852,18 @@ pub(crate) mod fake_git {
                 let log = git(&self.dir, &["log", "-100", "--format=%H%x09%cd%x09%s", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", "main"]);
                 return Some(log.lines().map(|l| l.splitn(3, '\t').collect::<Vec<_>>()).map(|l| json!({ "sha": l[0], "commit": { "message": l[2], "committer": { "date": l[1] } } })).collect());
             }
+            if let Some(tag) = path.strip_prefix("git/trees/") {
+                let tree = git(&self.dir, &["ls-tree", "-r", "-t", tag]);
+                let rows: Vec<Value> = tree.lines().filter_map(|l| l.split_once('\t')).map(|(head, path)| (head.split(' ').collect::<Vec<_>>(), path)).map(|(h, path)| json!({ "mode": h[0], "type": h[1], "sha": h[2], "path": path })).collect();
+                return Some(json!({ "tree": rows, "truncated": false }));
+            }
             let (from, to) = path.strip_prefix("compare/")?.split_once("...")?;
             let diff = git(&self.dir, &["diff", "--name-status", "--no-renames", from, to]);
             let files: Vec<Value> = diff
                 .lines()
                 .filter_map(|l| l.split_once('\t'))
                 .map(|(s, f)| json!({ "filename": f, "status": match s { "A" => "added", "D" => "removed", _ => "modified" } }))
+                .take(crate::live_follow::GITHUB_FILES_CAP)
                 .collect();
             Some(json!({ "status": "ahead", "files": files }))
         }
@@ -966,7 +1003,7 @@ mod tests {
         }
         assert_eq!(r.compare(&client, &url, &api, "v902", "v900").await.unwrap()["status"], "behind");
         assert_eq!(r.compare(&client, &url, &api, "v902", "v990").await.unwrap()["status"], "diverged");
-        assert_eq!(r.compare(&client, &url, &api, "v902", "v902").await.unwrap(), json!({ "status": "identical", "files": [] }));
+        assert_eq!(r.compare(&client, &url, &api, "v902", "v902").await.unwrap(), json!({ "status": "identical", "files": [], "complete": true }));
         let c = r.compare(&client, &url, &api, "v900", "v901").await.unwrap();
         assert_eq!(r.file(&client, &url, &api, &c, "api/migrations/0002-b.sql", "v901").await.unwrap(), "CREATE TABLE b (c INT);");
         assert_eq!(r.file(&client, &url, &api, &c, "api/src/monitor.rs", "v901").await.unwrap(), big(2), "a file git packs as a delta");
@@ -1007,6 +1044,33 @@ mod tests {
         let asked = fake.lock().unwrap().git.len();
         assert!(r.versions(&client, &url).await.is_err());
         assert_eq!(fake.lock().unwrap().git.len(), asked, "git is left alone too while it says no");
+        drop_repo(&fake);
+    }
+
+    #[tokio::test]
+    async fn a_change_of_many_files_is_listed_whole_over_git_and_over_the_api() {
+        let fake = fake_git::repo("many");
+        {
+            let mut f = fake.lock().unwrap();
+            f.commit("one (#1)", &[("admin/web/a", "1"), ("a/old", "1")], Some("v900"));
+            let names: Vec<String> = (0..400).map(|i| format!("a/f{i:03}")).collect();
+            let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "x")).collect();
+            files.extend([("admin/web/a", "2"), ("blog/api/migrations/0002-b.sql", "DROP TABLE b;")]);
+            std::fs::remove_file(f.dir.join("a/old")).unwrap();
+            f.commit("two (#2)", &files, Some("v901"));
+        }
+        let base = serve(&fake).await;
+        let (url, api) = (format!("{base}/o/r.git"), format!("{base}/repos/o/r"));
+        let client = reqwest::Client::new();
+        for down in [None, Some(500)] {
+            fake.lock().unwrap().git_down = down;
+            let c = Repo::default().compare(&client, &url, &api, "v900", "v901").await.unwrap();
+            assert_eq!(c["files"].as_array().unwrap().len(), 403, "git down: {down:?}");
+            let d = crate::live_follow::diff_of(&c);
+            assert_eq!((d.admin, d.blog, d.unchecked), (true, true, None));
+            assert_eq!(d.migrations, [("blog/api/migrations/0002-b.sql".to_owned(), "added".to_owned())]);
+            assert!(c["files"].as_array().unwrap().iter().any(|f| f["filename"] == "a/old" && f["status"] == "removed"));
+        }
         drop_repo(&fake);
     }
 

@@ -61,7 +61,7 @@ versions go out by themselves. after a merge to `main`:
 
 1. GitHub builds the images, the packed programs (`.github/workflows/images.yml`).
 2. the stats page sees the new version and has the deploy runner put it on beta.
-3. once beta has been healthy on it for a minute, live gets the same version, one copy of a program at a time.
+3. live takes a train: every two hours, on the even hours in Chicago, it gets the newest version that beta has run well for 20 minutes, one copy of a program at a time. a pull request with the `hotfix` label goes after one minute.
 4. stats checks live. if it is not healthy, live goes back to the version before.
 
 a version that changes the database in a way the old code can't live with waits for a person. calls (`voice`) are only updated by hand. the stats page updates itself from `main`. alpha and charlie change only from the **deploys** tab on the stats page. see `slots.md`.

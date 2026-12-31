@@ -1,17 +1,22 @@
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(crate) const WINDOW_SECS: i64 = 60;
 pub(crate) const REPLACE_GRACE_SECS: i64 = 120;
 const GAP_SECS: i64 = 180;
-const GITHUB_FILES_CAP: usize = 300;
+pub(crate) const GITHUB_FILES_CAP: usize = 300;
 
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Watch {
     arrivals: Vec<(String, DateTime<Utc>)>,
     last: Option<DateTime<Utc>>,
-    restarts: u64,
+    pub(crate) restarts: u64,
+    #[serde(skip)]
     pub(crate) compared: Option<(String, String, Diff)>,
+    #[serde(skip)]
+    pub(crate) keep_secs: i64,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -75,14 +80,25 @@ impl Watch {
     }
 
     fn clock(&mut self, now: DateTime<Utc>) -> (Option<String>, Vec<(String, i64)>) {
-        let passed = self.arrivals.iter().rposition(|(_, t)| (now - *t).num_seconds() >= WINDOW_SECS);
-        if let Some(i) = passed {
+        let ready = self.passed(now, WINDOW_SECS);
+        let pending = self.arrivals.iter().filter(|(_, t)| (now - *t).num_seconds() < WINDOW_SECS).map(|(v, t)| (v.clone(), (now - *t).num_seconds())).collect();
+        let keep = self.keep_secs.max(WINDOW_SECS);
+        if let Some(i) = self.arrivals.iter().rposition(|(_, t)| (now - *t).num_seconds() >= keep) {
             self.arrivals.drain(..i);
         }
-        let ready = passed.map(|_| self.arrivals[0].0.clone());
-        let skip = usize::from(ready.is_some());
-        let pending = self.arrivals.iter().skip(skip).map(|(v, t)| (v.clone(), (now - *t).num_seconds())).collect();
         (ready, pending)
+    }
+
+    pub(crate) fn passed(&self, now: DateTime<Utc>, secs: i64) -> Option<String> {
+        self.arrivals.iter().rfind(|(_, t)| (now - *t).num_seconds() >= secs).map(|(v, _)| v.clone())
+    }
+
+    pub(crate) fn on_trial(&self, now: DateTime<Utc>, secs: i64, floor: &str) -> Option<(String, i64)> {
+        self.arrivals.iter().find(|(v, t)| newer(v, floor) && (now - *t).num_seconds() < secs).map(|(v, t)| (v.clone(), secs - (now - *t).num_seconds()))
+    }
+
+    pub(crate) fn newest(&self) -> Option<String> {
+        self.arrivals.last().map(|(v, _)| v.clone())
     }
 }
 
@@ -120,7 +136,7 @@ pub(crate) fn diff_of(compare: &Value) -> Diff {
         None => d.unchecked = Some("no compare status".into()),
     }
     let files = compare["files"].as_array().cloned().unwrap_or_default();
-    if files.len() >= GITHUB_FILES_CAP {
+    if files.len() >= GITHUB_FILES_CAP && compare["complete"] != true {
         d.unchecked = Some(format!("{} files changed, too many to check", files.len()));
     }
     for f in &files {
@@ -359,6 +375,25 @@ mod tests {
     }
 
     #[test]
+    fn the_longer_window_keeps_its_own_clock_through_a_restart_of_stats() {
+        let mut w = Watch { keep_secs: 1200, ..Watch::default() };
+        for t in (0..1200).step_by(60) {
+            w.step(&healthy(&format!("v{}", 902 + t / 240)), at(t));
+        }
+        assert_eq!((w.passed(at(1199), 1200), w.on_trial(at(1190), 1200, "v901")), (None, Some(("v902".to_owned(), 10))));
+        let kept = serde_json::to_string(&w).unwrap();
+        let mut w = Watch { keep_secs: 1200, ..serde_json::from_str(&kept).unwrap() };
+        assert_eq!(ready_of(&w.step(&healthy("v906"), at(1300))).as_deref(), Some("v906"));
+        assert_eq!((w.passed(at(1300), 1200).as_deref(), w.on_trial(at(1300), 1200, "v902")), (Some("v902"), Some(("v903".to_owned(), 140))));
+        w.step(&healthy("v906"), at(1441));
+        assert_eq!(w.passed(at(1441), 1200).as_deref(), Some("v903"));
+        assert_eq!(w.arrivals.len(), 4, "older ones are dropped");
+        let mut w = Watch { keep_secs: 1200, ..serde_json::from_str(&kept).unwrap() };
+        w.step(&healthy("v906"), at(1140 + GAP_SECS + 1));
+        assert_eq!(w.arrivals.len(), 1, "three minutes without a check start it again");
+    }
+
+    #[test]
     fn an_unhealthy_beta_still_starts_the_clock_again_across_builds() {
         let h = W / 2;
         let mut w = Watch::default();
@@ -470,6 +505,8 @@ mod tests {
         assert!(diff_of(&json!({ "status": "behind", "files": [] })).unchecked.is_some());
         let many: Vec<Value> = (0..300).map(|i| json!({ "filename": format!("f{i}"), "status": "added" })).collect();
         assert!(diff_of(&json!({ "status": "ahead", "files": many })).unchecked.is_some());
+        let many: Vec<Value> = (0..300).map(|i| json!({ "filename": format!("f{i}"), "status": "added" })).collect();
+        assert_eq!(diff_of(&json!({ "status": "ahead", "files": many, "complete": true })), Diff::default(), "a whole list is checked whatever its size");
         assert!(newer("v903", "v902") && !newer("v902", "v902") && !newer("abcdef1", "v1"));
         assert!(path_ok("api/migrations/0004-x.sql") && !path_ok("../x") && !path_ok("a b"));
     }

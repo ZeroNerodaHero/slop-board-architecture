@@ -6447,7 +6447,7 @@
       "how": [
         "After a merge GitHub builds the parts that changed and gives them the next version number.",
         "That version goes to beta first.",
-        "When beta has been healthy for 1 minute it goes live.",
+        "Live takes the newest good version every 2 hours, on the even hours in Chicago.",
         "You can still pick a version by hand on stats."
       ],
       "also": [
@@ -6519,22 +6519,25 @@
     {
       "id": "live-follows-beta",
       "group": "deploys",
-      "name": "live follows beta",
-      "what": "The live site takes a version once beta ran it well for 1 minute.",
+      "name": "live trains",
+      "what": "The live site takes a new version every 2 hours, on the even hours in Chicago.",
       "where": "stats.nodentity.xyz, deploys, main box",
       "link": "https://stats.nodentity.xyz/#tab=deploys",
       "date": "2026-12-18",
       "pr": 1086,
       "how": [
-        "A crash or a bad check on beta starts the minute again.",
-        "It goes live even if beta has moved on to a newer version by then.",
-        "Voice never goes by itself, because that would cut calls.",
-        "The admin site and the blog go along only when they changed."
+        "A train takes the newest version that beta ran well for 20 minutes. If none is ready it leaves late.",
+        "A pull request with the hotfix label goes after 1 minute on beta.",
+        "You can still promote or go back by hand at any time.",
+        "Voice never goes by itself. The admin site and the blog go along only when they changed."
       ],
       "also": [
         "promote",
         "auto promote",
-        "1 minute",
+        "live follows beta",
+        "release train",
+        "hotfix",
+        "2 hours",
         "voice deploy"
       ]
     },

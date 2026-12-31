@@ -27,7 +27,7 @@ const PULL: Duration = Duration::from_secs(120);
 const STOPPING: Duration = Duration::from_secs(15);
 const STEPS_BEFORE_THE_OLD_ONE_IS_GONE: u32 = 4;
 pub(crate) const CUT_OFF_AFTER: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
-const RUNNER_FILES: [&str; 18] = [
+const RUNNER_FILES: [&str; 19] = [
     "api/src/main.rs",
     "api/src/slot_ctl.rs",
     "api/src/slots.rs",
@@ -36,6 +36,7 @@ const RUNNER_FILES: [&str; 18] = [
     "api/src/runner_follow.rs",
     "api/src/checkout-release.sh",
     "api/src/live_follow.rs",
+    "api/src/live_train.rs",
     "api/src/github_gate.rs",
     "api/src/auth.rs",
     "api/src/release.rs",
