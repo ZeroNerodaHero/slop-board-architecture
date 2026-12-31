@@ -808,7 +808,7 @@
       "date": "2026-12-18",
       "pr": 934,
       "how": [
-        "It shows the subject, text and formatting as you type. What is blue there is a link after posting.",
+        "It shows the subject, text, formatting and the player of a video link as you type. What is blue there is a link after posting.",
         "A picked video shows a frame, and a press plays it."
       ],
       "also": [
@@ -1139,12 +1139,13 @@
       "pr": 914,
       "how": [
         "Posts load 200 at a time, and more come as you scroll.",
+        "A YouTube, Vimeo, Twitch, Streamable or TikTok link, or a link to a video file, has a player under the text of its post. It loads when you press play.",
         "New replies show up and removed ones go away without a reload.",
-        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply, share and copy.",
-        "If loading more posts or sending a friend request fails while you type a comment, a small window says so and your cursor stays where you type."
+        "Resting the mouse on a post, or holding it on a phone, shows its buttons, like reply, share and copy. If loading more posts or sending a friend request fails while you type a comment, a small window says so and your cursor stays where you type."
       ],
       "also": [
         "thread view",
+        "youtube in threads",
         "comments",
         "replies",
         "post actions"
@@ -1916,7 +1917,7 @@
       "date": "2026-12-11",
       "pr": 782,
       "how": [
-        "The embeds tile turns link cards and video players on or off.",
+        "The embeds tile turns link cards and video players on or off, in threads too.",
         "It only changes what you see, not what others see."
       ],
       "also": [

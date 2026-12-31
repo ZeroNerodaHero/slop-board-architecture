@@ -112,6 +112,11 @@ it is played. The frame is sandboxed without `allow-popups`, so a link inside a 
 open a tab past the leave-site word; the card's own `open on …` link goes through it
 (`ExternalLink`). Off with the chat tab's `show embeds` (`settings.showEmbeds`).
 
+`export function embedsIn`: The same pick for a list of addresses: the first `MAX_EMBEDS` videos, each once.
+
+`export function EmbedTiles`: Those tiles, for a caller that has its own links; `from` is the first
+sentence of the leave-site word. The posts of a thread use both (`post-embeds.tsx`).
+
 ## `frontend/src/shared-components/player-hosts.ts`
 
 `export const PLAYERS`: The origins the players come from. The policy names the same ones (`docs/csp.md`), and a test compares them.

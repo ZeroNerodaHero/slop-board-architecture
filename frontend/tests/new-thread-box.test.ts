@@ -297,7 +297,7 @@ test('the new words are lowercase and short', () => {
     assert.equal(w, w.toLowerCase())
     assert.ok(w.split(' ').length <= 8, w)
   }
-  assert.ok(read('app/board/quotes.tsx').includes("'a poster put this link here.'"))
+  assert.ok(read('app/board/post-format.ts').includes("'a poster put this link here.'"))
 })
 
 test('dropping more than one non-image in a thread keeps one and shows ONE_CLIP', () => {

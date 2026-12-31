@@ -9,6 +9,7 @@ import { BoardError, failureOf } from '@/app/board/failure'
 import { PostAttachments } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
 import { openedThread } from '@/app/board/lead'
+import { PostEmbeds } from '@/app/board/post-embeds'
 import { plainSnippet } from '@/app/board/post-format'
 import { postMedia } from '@/app/board/post-media'
 import { AuthorMark, backlinkCounts, PostText } from '@/app/board/quotes'
@@ -242,6 +243,7 @@ const PostLine = memo(function PostLine({
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
+          <PostEmbeds text={post.text} />
       </div>
     </article>
   )

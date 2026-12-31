@@ -331,10 +331,21 @@ changes do not redraw it.
 Each line of the trimmed draft (the box posts `text.trim()`, so ` # x` on the first line previews
 as the header it will be) goes through the post formatter (`post-format.ts`), so italic, bold, the header and
 greentext look as they will when posted. A link is a blue word that cannot be pressed, and only what is a link
-after posting is blue (`tests/post-addresses.test.ts` draws both and compares). The card scrolls inside its box.
+after posting is blue (`tests/post-addresses.test.ts` draws both and compares). The card scrolls inside its box. The players of its
+video links stand under the text, as in the posted thread (`PostEmbeds`).
 
 This is the look of the box, not of a posted thread: on the thread page the links can be pressed,
 anonymous is red, and pictures sit above the text.
+
+## `frontend/src/app/board/post-embeds.tsx`
+
+`export const PostEmbeds`: the last thing in a post, under its pictures and its text, on both thread
+pages and in the new thread preview: the player tiles of its video links, the same ones as in chat
+(`EmbedTiles` and `embedOf` in `ChatEmbeds.tsx`, `chat.md` "embeds"). The first two video links of a
+post get one, the same video twice is one, and nothing of the other site loads before a press. The
+links come from `postLinks` (`post-format.ts`): every address of the post that passes `safeHref`, in
+order, plain or as `[words](address)`. `show embeds` turns them off here too. Quotes, search results,
+strips and the catalog have no players. Browser check: `test/thread-embeds.js`.
 
 ## `frontend/src/app/board/post-format.ts`
 

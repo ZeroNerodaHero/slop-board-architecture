@@ -5,6 +5,7 @@ import { rowOf } from '@/app/board/attach-order'
 import { PostAttachments, viewable } from '@/app/board/attach-row'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
+import { PostEmbeds } from '@/app/board/post-embeds'
 import { quoteIdsOf } from '@/app/board/post-format'
 import { PostText } from '@/app/board/quotes'
 import { SharePost } from '@/app/board/share-post'
@@ -211,6 +212,7 @@ export const PhonePost = memo(function PhonePost({
           <PostText text={post.text} known={known} onJump={onJump} />
         </div>
       )}
+      <PostEmbeds text={post.text} />
     </article>
   )
 })

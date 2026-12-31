@@ -126,12 +126,11 @@ export function embedOf(href: string): Embed | null {
   return null;
 }
 
-export function embedsOf(text: string): Embed[] {
+export function embedsIn(hrefs: Iterable<string>): Embed[] {
   const out: Embed[] = [];
   const seen = new Set<string>();
-  for (const part of splitLinks(text)) {
-    if (typeof part === 'string') continue;
-    const embed = embedOf(part.href);
+  for (const href of hrefs) {
+    const embed = embedOf(href);
     const key = embed && (embed.player ?? embed.href);
     if (!embed || !key || seen.has(key)) continue;
     seen.add(key);
@@ -139,6 +138,10 @@ export function embedsOf(text: string): Embed[] {
     if (out.length === MAX_EMBEDS) break;
   }
   return out;
+}
+
+export function embedsOf(text: string): Embed[] {
+  return embedsIn(splitLinks(text).flatMap((part) => (typeof part === 'string' ? [] : [part.href])));
 }
 
 const LOOKS: Record<Provider, { name: string; bg: string; Icon: RemixiconComponentType }> = {
@@ -153,18 +156,22 @@ const LOOKS: Record<Provider, { name: string; bg: string; Icon: RemixiconCompone
 export function ChatEmbeds({ text, card }: { text: string; card?: LinkEmbed | null }) {
   const on = useAtomValue(showEmbedsAtom);
   const embeds = useMemo(() => (on && text ? embedsOf(codeFree(text)) : []), [on, text]);
+  return <EmbedTiles embeds={embeds} from={TALK_FROM} card={card} />;
+}
+
+export function EmbedTiles({ embeds, from, card, className }: { embeds: Embed[]; from: string; card?: LinkEmbed | null; className?: string }) {
   if (embeds.length === 0) return null;
   const pictured = card?.image ? embedOf(card.url)?.player : null;
   return (
-    <span data-embeds="" className="mt-1 flex max-w-full flex-col gap-1">
+    <span data-embeds="" className={cn('mt-1 flex max-w-full flex-col gap-1', className)}>
       {embeds.map((embed) => (
-        <EmbedCard key={embed.player ?? embed.href} embed={embed} picture={card?.image && embed.player && embed.player === pictured ? embedImageSrc(card.image) : null} />
+        <EmbedCard key={embed.player ?? embed.href} embed={embed} from={from} picture={card?.image && embed.player && embed.player === pictured ? embedImageSrc(card.image) : null} />
       ))}
     </span>
   );
 }
 
-function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null }) {
+function EmbedCard({ embed, from, picture }: { embed: Embed; from: string; picture: string | null }) {
   const video = useRef<HTMLVideoElement>(null);
   useLeftVideo(video);
   const [playing, setPlaying] = useState(false);
@@ -220,7 +227,7 @@ function EmbedCard({ embed, picture }: { embed: Embed; picture: string | null })
         <span className="shrink-0">{name}</span>
         <ExternalLink
           href={embed.href}
-          from={TALK_FROM}
+          from={from}
           title={site}
           data-site={site}
           className="ml-auto min-w-0 truncate text-primaryBlue underline-offset-2 hover:underline"
