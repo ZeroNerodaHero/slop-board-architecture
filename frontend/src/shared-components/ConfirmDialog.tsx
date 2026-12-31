@@ -7,6 +7,7 @@ import { TOOL } from '@/shared-components/about/tool';
 import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
+import { useNoticeFit } from '@/shared-components/notice-fit';
 import { type Move, NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
@@ -36,6 +37,7 @@ interface ConfirmDialogProps {
   stayOpen?: boolean;
   waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;
+  noticeWords?: string;
   busy?: boolean;
   error?: string;
   onSave?: () => void | Promise<unknown>;
@@ -78,6 +80,7 @@ function ConfirmBox({
   stayOpen = false,
   waits,
   alone = false,
+  noticeWords,
   busy = false,
   error,
   onSave,
@@ -108,10 +111,14 @@ function ConfirmBox({
     leave();
     dialogRef.current?.close();
   };
+  const opens = useNoticeFit(dialogRef, id, noticeWords);
   const { room, told, show, leave } = useBeside({
     move: onMove,
-    focus: (dialog) =>
-      (dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`))?.focus(),
+    focus: (dialog) => {
+      const first = dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`);
+      first?.focus(opens && { preventScroll: true });
+    },
+    opens,
     close: () => close()
   });
 

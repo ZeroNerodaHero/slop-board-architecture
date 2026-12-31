@@ -4330,9 +4330,9 @@
       "date": "2026-11-18",
       "pr": 20,
       "how": [
-        "Drag it down by its top, or flick it, to close it.",
-        "A short drag lets it spring back.",
+        "Drag it down by its top, or flick it, to close it. A short drag lets it spring back.",
         "A sheet that is busy saving stays open.",
+        "In a low window a notice opens at its heading and its big icon gets smaller.",
         "A quick second tap presses nothing behind a sheet that just closed or opened. A tap after a scroll or swipe counts."
       ],
       "also": [

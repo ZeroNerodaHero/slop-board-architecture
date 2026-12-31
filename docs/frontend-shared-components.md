@@ -240,6 +240,11 @@ which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
 has focus to begin with: a stray enter changes nothing. With a small icon in the title (`icon`, every notice without a big one)
 a word too long for its line, such as a group name of 32 letters, breaks at any letter, and the icon stands at the first line.
+A notice opens at its top, with "ok" focused and nothing scrolled (`noticeWords`, given only by `NoticeDialog`, switches this on; `notice-fit.ts`).
+In a window too low for it, the empty room around the sign and the reason goes first, then the room above and below the sign down to 8px, then the sign
+gets smaller, down to one line of the heading, each only as far as needed. If it is still too tall, "ok" is reached by scrolling. It is measured when it opens, when it comes to
+the front from beside the typing, when the window changes and when its words change, and at no other moment, so nothing grows when a phone keyboard goes down.
+A notice that fits gets no size written on it. Safari scrolls to the focused button just after `showModal`, so the place is set to the top once more in the first frame and after it.
 A notice (`NoticeDialog`, `TextNotice`) never takes the focus from somebody who types. It has that by itself
 (`infra/notice-focus.ts`, the one rule for all of them). While a field has the focus the notice looks the same but is not
 modal: its room (`data-notice-room`) is a popover in the top layer, a screen reader hears its words (`role="alert"`),
