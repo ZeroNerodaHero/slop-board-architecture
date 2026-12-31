@@ -98,7 +98,8 @@ const HEADING_WORDS = cn('min-w-0', BREAKS, '[[data-under]_&]:w-full [[data-unde
 const HEADING_TITLE = '[[data-under]_&]:text-[length:clamp(0.875rem,100cqw,1.5rem)]';
 const FACE_AND_GAP = 4.5;
 const LEAST_ROW = 5.25;
-const BESIDE_ART = 'pr-[clamp(0.75rem,100%_-_4.25rem,6rem)]';
+const ART_LEAST = 10.25;
+const BESIDE_ART = 'pr-[clamp(0.75rem,(100%_-_10.25rem)*10000_+_6rem,6rem)]';
 const ART_ROOM = 'pointer-events-none absolute inset-0 [container-type:inline-size]';
 const ART = 'absolute right-12 top-4 size-10 [@container(width<10.25rem)]:hidden';
 const TIGHT = 'tight:flex-col tight:gap-0.5 tight:rounded-card tight:px-0 tight:py-1.5 tight:text-center tight:[font-variant-ligatures:none]';
@@ -273,22 +274,23 @@ function widestLetter(words: HTMLElement): number {
   return most;
 }
 
-function placeWords(row: HTMLElement | null) {
+function placeWords(row: HTMLElement | null, art: boolean) {
   const words = row?.lastElementChild;
   if (!row || !(words instanceof HTMLElement)) return;
   const wide = parseFloat(getComputedStyle(row).width);
   if (!wide) return;
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
-  row.toggleAttribute('data-under', wide <= LEAST_ROW * rem || widestLetter(words) > wide - FACE_AND_GAP * rem + 0.05);
+  const bare = art && parseFloat(getComputedStyle(row.parentElement!).width) < ART_LEAST * rem;
+  row.toggleAttribute('data-under', bare || wide <= LEAST_ROW * rem || widestLetter(words) > wide - FACE_AND_GAP * rem + 0.05);
 }
 
-function HeadingRow({ align, children }: { align: AboutBlock['align']; children: ReactNode }) {
+function HeadingRow({ align, art, children }: { align: AboutBlock['align']; art: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => placeWords(ref.current));
+  useLayoutEffect(() => placeWords(ref.current, art));
   useLayoutEffect(() => {
     const row = ref.current;
     if (!row) return;
-    const again = () => placeWords(row);
+    const again = () => placeWords(row, art);
     const sized = new ResizeObserver(again);
     for (const el of [row, ...row.children]) sized.observe(el);
     const stop = onFontArrives(again);
@@ -296,7 +298,7 @@ function HeadingRow({ align, children }: { align: AboutBlock['align']; children:
       sized.disconnect();
       stop();
     };
-  }, []);
+  }, [art]);
   return (
     <div ref={ref} className={cn('flex w-full items-center gap-4', JUSTIFY[align], HEADING_ROW, HEADING_UNDER[align])}>
       {children}
@@ -310,7 +312,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
   const big = cn('text-2xl leading-tight text-textPrimary', b.font === 'display' || b.font === 'geist' ? 'font-extrabold tracking-tight' : 'font-bold', HEADING_TITLE);
   const body = (
     <div className={cn('flex min-h-20 [container-type:inline-size]', banner && 'px-3 py-5', art && BESIDE_ART)}>
-      <HeadingRow align={b.align}>
+      <HeadingRow align={b.align} art={art}>
         <Face name={name} version={meta.avatar} className={HEADING_FACE} />
         {ink ? (
           <div className={cn('flex-1', HEADING_WORDS, ALIGN[b.align])}>

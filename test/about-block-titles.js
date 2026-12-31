@@ -502,16 +502,20 @@ const facesOf = (page, where) =>
       const drawn = circle?.getBoundingClientRect();
       const banner = row.closest('a')?.parentElement ?? row.parentElement;
       const spare = circle ? (banner.clientWidth * scale - (most * 10.25) / 3.5) / scale : null;
-      return { spare, circle: drawn?.width ? { left: drawn.left, right: drawn.right, top: drawn.top, bottom: drawn.bottom } : null, face: { left: at.left, right: at.right, top: at.top, bottom: at.bottom }, cell: box.width, left: at.left - line.left - side, right: line.right - side - at.right, top: at.top - box.top, bottom: box.bottom - at.bottom, wide: at.width, high: at.height, want: Math.min(most, line.width - 2 * side), out: Math.max(box.left - line.left, line.right - box.right) };
+      const words = cell.querySelector('h2').parentElement.getBoundingClientRect();
+      const taken = circle ? { row: words.width, full: line.width - 2 * side, under: words.top >= at.bottom - 0.5, left: words.left - line.left - side, kept: line.right - at.right, free: (6 * most) / 3.5 } : null;
+      return { spare, taken, circle: drawn?.width ? { left: drawn.left, right: drawn.right, top: drawn.top, bottom: drawn.bottom } : null, face: { left: at.left, right: at.right, top: at.top, bottom: at.bottom }, cell: box.width, left: at.left - line.left - side, right: line.right - side - at.right, top: at.top - box.top, bottom: box.bottom - at.bottom, wide: at.width, high: at.height, want: Math.min(most, line.width - 2 * side), out: Math.max(box.left - line.left, line.right - box.right) };
     }), where);
 const facesFit = (found, count, what) => {
   same(found.length, count, `${what}: headings`);
-  const wrong = found.flatMap(({ spare, circle, face, cell, left, right, top, bottom, wide, high, want, out }, i) => {
+  const wrong = found.flatMap(({ spare, taken, circle, face, cell, left, right, top, bottom, wide, high, want, out }, i) => {
     const at = `${i + 1}. of ${Math.round(cell)} px`;
     return [
       ...(Math.min(left, right, top, bottom, -out) < -0.5 ? [`${at}: passes the room by ${(-Math.min(left, right, top, bottom, -out)).toFixed(1)} px`] : []),
       ...(circle && circle.left < face.right && circle.right > face.left && circle.top < face.bottom && circle.bottom > face.top ? [`${at}: lies over the circle`] : []),
       ...(spare !== null && Math.abs(spare) >= 1 && spare > 0 !== Boolean(circle) ? [`${at}: ${circle ? 'a' : 'no'} circle with ${spare.toFixed(1)} px to spare`] : []),
+      ...(spare !== null && spare <= -1 && !(taken.under && Math.abs(taken.row - taken.full) < 0.5 && Math.abs(taken.left) < 0.5) ? [`${at}: words ${taken.row.toFixed(1)} px wide, not ${taken.full.toFixed(1)}`] : []),
+      ...(spare !== null && spare >= 1 && taken.kept < taken.free - 0.5 ? [`${at}: ${taken.kept.toFixed(1)} px kept for the circle, not ${taken.free.toFixed(1)}`] : []),
       ...(Math.abs(wide - high) > 0.5 ? [`${at}: ${wide.toFixed(1)} by ${high.toFixed(1)} px`] : []),
       ...(Math.abs(wide - want) > 0.5 ? [`${at}: ${wide.toFixed(1)} px wide, not ${want.toFixed(1)}`] : [])
     ];
@@ -1364,6 +1368,24 @@ const CASES = {
       await page.keyboard.press('Backspace');
       forms.push(await formOf(page, FACE));
       same(forms, ['beside', 'under', 'beside'], 'a wide letter typed and taken away');
+    }
+  },
+  'page: a blue banner gives the words its whole width where it draws no circle': {
+    views: ['tablet', 'tablet at 125'],
+    how: { blocks: ['left', 'center', 'right'].map((align, i) => block(`art${align}`, { ...BANNER, align, w: 5, row: 1 + i * 5 })) },
+    async run({ page }) {
+      const circles = [];
+      for (const over of [-60, -2, 2, 60, 2, -2, -60]) {
+        await page.evaluate((px) => {
+          const wide = 10.25 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 2 + px;
+          for (const cell of document.querySelectorAll('[data-kind]')) cell.style.width = `${wide}px`;
+          return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        }, over);
+        const found = await facesOf(page, PAGE);
+        facesFit(found, 3, `${over} px beside the limit`);
+        circles.push(found.filter(({ circle }) => circle).length);
+      }
+      same(circles, [0, 0, 3, 3, 3, 0, 0], 'circles');
     }
   },
   'page: the words of a heading stand in their place from the first frame': {
