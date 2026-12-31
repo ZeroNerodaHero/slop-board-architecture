@@ -158,6 +158,12 @@ const FLOORED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [[cou
 const LARGE = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> {2xl|W} moss', '> {xl|W} {2xl|il}', '> > {2xl|elm {xs|W} W}', '> {2xl|Wm} moss'].map((md, j) => block(`${font}big${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{2xl|W} moss', '- {2xl|W} moss', '## W {2xl|W} il', '1. {xl|W}\n2. {2xl|il}'].map((md, j) => block(`${font}wrd${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'card', 'none'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
+const again = (words, n) => Array(n).fill(words).join('\n');
+const WEEK = [
+  block('week', { kind: 'schedule', w: 6, h: 12, md: again('## monday\n\n- morning stream with friends\n- evening games\n\n1. warm up\n2. ranked\n\n> no stream when it rains\n', 7) }),
+  block('small', { kind: 'schedule', w: 1, h: 12, col: 8, font: 'mono', md: again('- a\n1. warm\n\n> rain\n', 7) }),
+  block('below', { w: 10, h: 6, row: 14, md: 'moss and elm '.repeat(120) })
+];
 const LISTS = 1000;
 const LISTED = [block('listed', { kind: 'schedule', md: Array.from({ length: LISTS }, (_, i) => ['- elm', '1. fern', '> moss'][i % 3]).join('\n\n') })];
 const QUOTED_LISTS = [block('quoted', { kind: 'quote', w: 1, md: Array.from({ length: LISTS }, (_, i) => ['- {2xl|W}', '1. fern', '> moss'][i % 3]).join('\n\n') })];
@@ -196,7 +202,7 @@ const LINKS = { layout: 'row', size: 'medium', links: [{ kind: 'github', url: 'h
 
 const shownIn = (view, blocks) => (VIEWS[view].width < 768 ? blocks.filter((b) => b.kind !== 'socials') : blocks);
 
-async function open(browser, view, { blocks, cols = 16, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null, joined = null }) {
+async function open(browser, view, { blocks, cols = 16, edit = false, shape, theme = VIEWS[view].theme || 'dark', avatar = null, joined = null, unmeasured = false }) {
   const { width, height, touch, size } = VIEWS[view];
   const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch, serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: theme });
   await context.addInitScript(([text, name, corners]) => {
@@ -207,6 +213,14 @@ async function open(browser, view, { blocks, cols = 16, edit = false, shape, the
     localStorage.setItem('settings.theme', JSON.stringify({ kind: 'preset', name }));
     if (corners) localStorage.setItem('settings.shape', JSON.stringify(corners));
   }, [size, theme, shape]);
+  if (unmeasured) {
+    await context.addInitScript(() => {
+      const { observe } = window.ResizeObserver.prototype;
+      window.ResizeObserver.prototype.observe = function (el, how) {
+        if (!el.closest('[aria-live]') && !el.querySelector(':scope > [aria-live]')) observe.call(this, el, how);
+      };
+    });
+  }
   const { host } = new URL(BASE);
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
@@ -1875,6 +1889,37 @@ const CASES = {
     only: 'chromium',
     how: { blocks: QUOTED_LISTS, cols: 32 },
     run: fewLayouts
+  },
+  'page: measuring a day never moves the line somebody reads': {
+    views: ['computer'],
+    how: { blocks: WEEK },
+    async run({ page, browser, view, name }) {
+      const plain = await open(browser, name, { blocks: WEEK, unmeasured: true });
+      const readAt = async (one, share) => {
+        await one.setViewportSize({ width: view.width, height: view.height });
+        await wait(300);
+        const line = await one.evaluateHandle((part) => {
+          window.scrollTo({ top: (document.scrollingElement.scrollHeight - window.innerHeight) * part, behavior: 'instant' });
+          const top = document.querySelector('main header').getBoundingClientRect().bottom;
+          return [...document.querySelectorAll('[data-kind] .about-md :is(li, p, h2)')].find((el) => el.getBoundingClientRect().top >= top);
+        }, share);
+        await wait(200);
+        const topOf = () => line.evaluate((el) => el.getBoundingClientRect().top);
+        const was = await topOf();
+        await one.setViewportSize({ width: 900, height: view.height });
+        await wait(300);
+        return { moved: (await topOf()) - was, marks: await one.locator('[data-flush]').count() };
+      };
+      try {
+        for (const share of [0.35, 0.6, 0.75]) {
+          const [measured, unmeasured] = [await readAt(page, share), await readAt(plain.page, share)];
+          same(measured.marks, unmeasured.marks, `${share}: lists without an indent`);
+          same(Math.abs(measured.moved - unmeasured.moved) <= 3, true, `${share}: the line moved ${Math.round(measured.moved)} px, ${Math.round(unmeasured.moved)} px without measuring`);
+        }
+      } finally {
+        await plain.context.close();
+      }
+    }
   },
   'page: the tiles of a gallery stay inside their block': {
     views: ALL,
