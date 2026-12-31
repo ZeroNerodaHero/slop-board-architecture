@@ -541,15 +541,24 @@ for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
       same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
       await heard(it, new RegExp(`${named(`${what} cooldown`, 'refused').source}$`));
     };
-CASES['about and tab title: both refused after settings is closed: both are told'] = async (it) => {
+CASES['about and tab title: both refused after settings is closed: both are told, one after the other, and the open notice keeps its words'] = async (it) => {
   await starts(it, 'about', ['refused', 'refused']);
   await it.into('about', 'group-tab-title');
   await it.type('group-tab-title', 'two');
   await it.keys('Enter');
   await it.out(2);
   await settles(it, true, 1);
+  await heard(it, /^about not saved not allowed$/);
+  await it.named('about not saved', 'not allowed');
   await it.answer();
-  await heard(it, /^about and tab title not saved not allowed$/);
+  await wait(1000);
+  await it.named('about not saved', 'not allowed');
+  same(await it.notices(), 1, 'how many notices once the second one is refused');
+  await it.press(`${TOLD}-ok`);
+  await heard(it, /^tab title not saved not allowed$/);
+  await it.named('tab title not saved', 'not allowed');
+  same(await it.notices(), 1, 'how many notices after ok');
+  await closes(it, 'ok', it.path());
 };
 const LEFT_FOR = ['home', 'another group', 'own profile'];
 const leftWith = async (it, what, ends, to) => {
@@ -678,23 +687,28 @@ for (const [one, [first, name, why]] of Object.entries(WAITS))
         await it.named(nameNext, whyNext);
         await closes(it, howNext, path);
       };
-CASES['the longest name of a group and two fields fit in the notice after the group was left for home'] = async (it) => {
+CASES['the longest name of a group and two fields that waited together fit in one notice after the group was left for home'] = async (it) => {
   const name = 'mossgardenmossgardenmossgardenmo';
   it.at.room.title = name;
-  it.at.ends = ['refused', 'refused'];
+  it.at.ends = ['refused', 'refused', 'refused'];
   await it.large();
   await it.fromList();
-  for (const id of ['group-about', 'group-tab-title']) {
+  for (const [id, letters] of [['group-badge', 'A'], ['group-about', 'two'], ['group-tab-title', 'two']]) {
     await it.into('about', id);
-    await it.type(id, 'two');
+    await it.type(id, letters);
     await it.keys('Enter');
   }
-  await it.out(2);
+  await it.out(3);
   await it.leaves();
   await it.goes('home');
   await it.answer();
+  await heard(it, new RegExp(`^${name} · badge not saved not allowed$`));
   await it.answer();
+  await it.answer();
+  await wait(1000);
+  await it.press(`${TOLD}-ok`);
   await heard(it, new RegExp(`^${name} · about and tab title not saved not allowed$`));
+  same(await it.notices(), 1, 'how many notices');
   same(await it.fits(), true, 'the notice fits');
 };
 for (const what of ['about', 'channel name']) {
@@ -1203,7 +1217,7 @@ ENDLESS.push(
     if (phone) await warns(it, 'group-manage-error');
     same(it.at.asked.length, 1, 'what was sent');
   }]),
-  ['a kick and a ban, settings closed: no answer and the group cannot be read: one notice names both, without a verdict', { crowd: 'public', waits: GIVEN_UP_MS * 2 }, async (it) => {
+  ['a kick and a ban, settings closed: no answer and the group cannot be read: two notices, one after the other, without a verdict', { crowd: 'public', waits: GIVEN_UP_MS * 2 }, async (it) => {
     await presses(it, KICK, 'answer');
     await wait(NEXT_TAP_MS);
     await it.press('[aria-label="ban fo3"]');
@@ -1211,9 +1225,14 @@ ENDLESS.push(
     it.at.readsFail = true;
     await it.press('#group-manage-close');
     await it.gone('group-manage');
-    await within(() => tells(it), 'kick pal1 and ban fo3 no answer', 'what is told', 14000);
-    await warns(it, 'group-action-error');
-    same(await it.notices(), 1, 'how many notices');
+    for (const words of ['kick pal1 no answer', 'ban fo3 no answer']) {
+      await within(() => tells(it), words, 'what is told', 14000);
+      await wait(words.startsWith('kick') ? 1500 : 0);
+      same([await tells(it), await it.notices()], [words, 1], 'what is told later and how many notices');
+      await warns(it, 'group-action-error');
+      await it.press('#group-action-error-ok');
+    }
+    await within(() => tells(it), '', 'what is told at the end');
   }],
   ...[['request', 'told by name', 'not kicked no answer'], ['answer', 'nothing is told', '']].map(([loses, how, words]) => [
     `kick: no answer and settings closed, ${loses === 'answer' ? 'done' : 'not done'}: ${how}`,
