@@ -3618,7 +3618,7 @@
       "how": [
         "It is one of the old blocks, so it can not be added new.",
         "The numbers fill in by themselves.",
-        "The text shrinks to fit a narrow tile."
+        "The text shrinks to fit a narrow tile, in a window of any width."
       ],
       "also": [
         "stats block",
