@@ -8,6 +8,7 @@ interface NoticeDialogProps {
   message?: string;
   more?: string;
   icon?: RemixiconComponentType;
+  short?: boolean;
   keeps?: (by: 'press' | 'back') => boolean;
   onGone?: () => void;
   onClose: () => void;
@@ -31,8 +32,13 @@ export function noticeParts(text: string): { title: string; message?: string } {
   return { title: text.slice(0, at), message: text.slice(at + 2) || undefined };
 }
 
-export function NoticeDialog({ id, title, message, more, icon, keeps, onGone, onClose }: NoticeDialogProps) {
+export function NoticeDialog({ icon, short, ...props }: NoticeDialogProps) {
+  const { title, message } = props;
   const hero = icon ?? noticeIcon(title, message);
+  return <NoticeBox {...props} hero={short ? undefined : hero} />;
+}
+
+function NoticeBox({ id, title, message, more, hero, keeps, onGone, onClose }: Omit<NoticeDialogProps, 'icon' | 'short'> & { hero?: RemixiconComponentType }) {
   return (
     <ConfirmDialog
       id={id}
@@ -69,13 +75,14 @@ export function TextNotice({
   lead,
   group,
   more,
+  short,
   keeps,
   onGone,
   onClose
-}: Pick<NoticeDialogProps, 'id' | 'more' | 'keeps' | 'onGone' | 'onClose'> & { text: string; what?: string; lead?: string; group?: string }) {
+}: Pick<NoticeDialogProps, 'id' | 'more' | 'short' | 'keeps' | 'onGone' | 'onClose'> & { text: string; what?: string; lead?: string; group?: string }) {
   if (!text) return null;
   const { title, message } = noticeParts(text);
   const named = lead ?? (what && title === 'not saved' ? `${what} not saved` : title);
   const words = group ? `${group} · ${named}` : named;
-  return <NoticeDialog id={id} title={words} message={message} more={more} icon={noticeIcon(title, message)} keeps={keeps} onGone={onGone} onClose={onClose} />;
+  return <NoticeDialog id={id} title={words} message={message} more={more} icon={noticeIcon(title, message)} short={short} keeps={keeps} onGone={onGone} onClose={onClose} />;
 }

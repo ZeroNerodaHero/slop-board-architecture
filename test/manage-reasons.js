@@ -43,7 +43,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
     '/api/following': [],
     '/api/dms': []
   };
-  return { answers, sent: [], trouble: 'server trouble', status: 500, silent: null, broken: '', held: null, drawn: longest };
+  return { answers, sent: [], trouble: 'server trouble', status: 500, silent: null, broken: '', lost: null, held: null, drawn: longest };
 }
 
 async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, old = false, gives = 0, ...room }) {
@@ -77,6 +77,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
     if (method !== 'GET' && at.held) await at.held;
     if (at.silent?.(method, pathname)) return;
+    if (method === 'GET' && at.broken === pathname && at.lost) return at.lost === 'cut' ? route.abort('connectionreset') : route.fulfill({ status: at.lost, body: '' });
     if (method === 'GET' && at.broken === pathname) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no list"}' });
     if (at.drawn && pathname.startsWith('/api/emotes/0')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: SMILE });
     const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [at.status, { error: at.trouble }] : [200, {}];
@@ -838,12 +839,13 @@ const holdsNext = (it) => {
 const told = async (it) => (await notices(it)).filter(([id]) => id !== 'emote-view');
 const okay = (it) => it.press('#emote-error-dialog button:has-text("ok")');
 const readersLine = (it) => it.page.locator('#emote-error').evaluate((one) => [one.textContent, one.getAttribute('aria-live')]);
-const listTold = async (it, when) => {
-  await it.until(() => told(it), [['emote-error-dialog', 'emotes no list ok']], `the notice of the list ${when}`, 6000);
+const listTold = async (it, when, reason = 'no list') => {
+  await it.until(() => told(it), [['emote-error-dialog', `emotes ${reason} ok`]], `the notice of the list ${when}`, 6000);
   const heard = await it.page.locator('#emote-error-dialog').evaluate((one) => ['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(one.getAttribute(key))?.textContent));
-  same(heard, ['emotes', 'no list'], 'the heading and the reason, as they are heard');
+  same(heard, ['emotes', reason], 'the heading and the reason, as they are heard');
+  same(await it.page.locator('#emote-error-dialog').evaluate((one) => [one.querySelector('#emote-error-dialog-icon') === null, one.querySelectorAll('h2 svg').length]), [true, 1], 'no large sign and the small one beside the heading');
   same(await it.page.locator('#emote-error-dialog').evaluate((one) => one.contains(document.activeElement)), true, 'the notice has the focus');
-  same(await readersLine(it), ['no list', null], 'the line for readers is not heard beside it');
+  same(await readersLine(it), [reason, null], 'the line for readers is not heard beside it');
   await okay(it);
   await it.until(() => told(it), [], 'the notice of the list after ok');
   await wait(300);
@@ -941,6 +943,14 @@ for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
       await listTold(it, 'at once');
       same(await top(it), before, 'the scroll place after ok');
     });
+for (const [size, how, end, lost] of [['390 wide', LOW_ENDS[0][1], 'a cut connection', 'cut'], ['390 wide', LOW_ENDS[0][1], 'a server that is away', 503], ['a computer', LOW_ENDS[4][1], 'a cut connection', 'cut']])
+  add(`a list of emotes that cannot be read for ${end}, the plus out of view: ${size}, the notice is as short as for any other reason`, { ...how, emotes: 49 }, async (it) => {
+    Object.assign(it.at, { drawn: true, trouble: '', lost });
+    await gridStands(it);
+    it.at.broken = EMOTE_LIST;
+    await STORED['a delete'](it);
+    await listTold(it, 'at once', 'could not reach the server');
+  });
 for (const [where, emotes, stores] of [['in a full group, after a delete', 50, STORED['a delete']], ['with its window open, after a rename', 2, (it) => renamesOpen(it)]])
   add(`a list of emotes that cannot be read ${where}: a phone, one notice says so`, { emotes }, async (it) => {
     Object.assign(it.at, { drawn: true, trouble: '' });

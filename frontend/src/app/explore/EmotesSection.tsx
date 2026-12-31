@@ -413,7 +413,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           onClose={() => closeView(viewed.id)}
         />
       )}
-      {noticed && <TextNotice id="emote-error-dialog" key={follows} text={fault?.notice ?? ''} onClose={closeNotice} />}
+      {noticed && <TextNotice id="emote-error-dialog" key={follows} text={fault?.notice ?? ''} short={fault?.list} onClose={closeNotice} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
