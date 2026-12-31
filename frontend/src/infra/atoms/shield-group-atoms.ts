@@ -8,7 +8,7 @@ import { askUnlockOnOpen, forgetUnlockAsk, shieldConfigAtom, shieldLocksAtom, sh
 import { type GroupHold, sealHoldOf } from '@/infra/composer-state';
 import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
-import { Overtaken, press } from '@/infra/press';
+import { Overtaken, press, Unknown } from '@/infra/press';
 import { tellEnd } from '@/infra/refusal-told';
 import { groupApi, type SealedLine } from '@/infra/shield/group-api';
 import { store } from '@/infra/store';
@@ -148,6 +148,7 @@ function hooksFor(group: string): SealHooks {
         at: [group, 'reaction', channel, line.id, emoji],
         wants: on,
         doing,
+        tries: on ? 'add reaction' : 'remove reaction',
         send: () => groupApi.react(group, channel, line.id, emoji, on, as),
         look: async () => {
           const held = await chat.lineNow(now(), line.id, seal);
@@ -353,14 +354,17 @@ export function makePrivate(group: string, keepers: string[]): Promise<string | 
       if (!error) await inTime(reloadRoom).catch(() => undefined);
       return error;
     })
-    .catch((err: unknown) => messageOf(err));
+    .catch((err: unknown) => {
+      if (err instanceof Unknown) throw err;
+      return messageOf(err);
+    });
 }
 
 export function approveJoin(group: string, name: string, kid: string | null): Promise<string | null> {
   return groupCrypto()
     .then((m) => m.approve(group, name, kid))
     .catch((err: unknown) => {
-      if (err instanceof Overtaken) throw err;
+      if (err instanceof Overtaken || err instanceof Unknown) throw err;
       return messageOf(err);
     });
 }

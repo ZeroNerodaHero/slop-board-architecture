@@ -279,7 +279,7 @@ CASES.push(
   ['delete: neither the answer nor the look comes: never called deleted', async (it) => {
     it.at.looksFail = true;
     await goes(it, PRESSES.delete, 'answer');
-    await within(it.tells, 'not deleted no answer', 'what is told', LONG);
+    await within(it.tells, 'delete message no answer', 'what is told', LONG);
     same(await hasOwn(it), true, 'the message is there');
     await settled(it, 1, 1);
   }],

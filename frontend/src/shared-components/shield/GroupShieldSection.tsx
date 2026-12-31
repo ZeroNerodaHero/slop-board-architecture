@@ -37,10 +37,10 @@ export function GroupShieldSection({ server, room, run }: { server: string; room
     const toldLate = late('saved', 'privacy');
     setBusy(true);
     setError('');
-    const failed = await makePrivate(server, picked);
+    const failed = await makePrivate(server, picked).catch((err: unknown) => err);
     setBusy(false);
     if (failed) {
-      if (!toldLate(failed)) setError(failed);
+      if (!toldLate(failed)) setError(messageOf(failed));
     } else if (at === closes.current) close();
   };
 

@@ -96,6 +96,7 @@ interface Kind {
   before: unknown
   after: unknown
   says: string
+  tries: string
   refused: string
 }
 const HAS = '/chat/garden/general/around/3-0'
@@ -111,6 +112,7 @@ const KINDS: Record<string, Kind> = {
     before: [1, 2, 3, 4, 5],
     after: [1, 2, 4, 5],
     says: 'not deleted',
+    tries: 'delete message',
     refused: 'not deleted: not allowed'
   },
   'a hidden preview': {
@@ -122,6 +124,7 @@ const KINDS: Record<string, Kind> = {
     before: CARD,
     after: null,
     says: 'not hidden',
+    tries: 'hide link preview',
     refused: 'not allowed'
   },
   'a pin': {
@@ -133,6 +136,7 @@ const KINDS: Record<string, Kind> = {
     before: { general: ['1-0'] },
     after: { general: ['3-0', '1-0'] },
     says: 'not pinned',
+    tries: 'pin message',
     refused: 'not allowed'
   },
   'an unpin': {
@@ -144,6 +148,7 @@ const KINDS: Record<string, Kind> = {
     before: { general: ['1-0'] },
     after: {},
     says: 'not unpinned',
+    tries: 'unpin message',
     refused: 'not allowed'
   },
   'a mute': {
@@ -155,6 +160,7 @@ const KINDS: Record<string, Kind> = {
     before: [],
     after: ['music'],
     says: 'not muted',
+    tries: 'mute #music',
     refused: 'not allowed'
   },
   'a star': {
@@ -166,6 +172,7 @@ const KINDS: Record<string, Kind> = {
     before: false,
     after: true,
     says: 'not favorited',
+    tries: 'favorite group',
     refused: ''
   }
 }
@@ -205,7 +212,7 @@ for (const [what, kind] of Object.entries(KINDS)) {
     await settle()
     await asks[0]!.ends(late())
     await asks[1]!.ends(late())
-    assert.deepEqual([kind.shows(), sent(), told(), flash()], [kind.before, [kind.ask, look], [`${kind.says}: no answer`], ''])
+    assert.deepEqual([kind.shows(), sent(), told(), flash()], [kind.before, [kind.ask, look], [`${kind.tries}: no answer`], ''])
   })
 
   test(`${what} that is refused is told as before, without a look`, async () => {
@@ -353,7 +360,7 @@ for (const [how, wire, isDone] of [
     chat.seal = null
     await asks[0]!.ends(late())
     assert.deepEqual([sent(), asks[0]!.body, looks], [['DELETE /channels/general/messages/s3'], undefined, ['general s3']])
-    assert.deepEqual(told(), isDone ? [] : ['not deleted: no answer'])
+    assert.deepEqual(told(), isDone ? [] : [wire ? 'not deleted: no answer' : 'delete message: no answer'])
     assert.doesNotMatch(JSON.stringify(store.get(waitingAtom)), /secret/)
   })
 

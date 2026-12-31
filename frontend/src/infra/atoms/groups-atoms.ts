@@ -161,6 +161,7 @@ export async function setGroupFavorite(name: string, favorite: boolean): Promise
       at: [name, 'favorite'],
       wants: favorite,
       doing,
+      tries: `${favorite ? 'favorite' : 'unfavorite'} group`,
       send: () => (favorite ? api.favoriteGroup(name) : api.unfavoriteGroup(name)),
       look: () => groupNow(name).then((now) => kept(!!now.favorite === favorite))
     });

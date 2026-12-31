@@ -1157,6 +1157,10 @@ const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
   ];
 });
 const KICK = ASKS.kick;
+const LONG_ROLE = 'keepersofthegardenandthelounge12';
+const BLIND = { kick: 'kick pal1', 'ban a member': 'ban pal1', 'time a member out': 'time out pal1', 'give a role': `give role ${LONG_ROLE}`, 'delete a channel': 'delete channel music', 'approve an ask': 'approve fo4' };
+const insideItsBox = (it) => it.page.evaluate(() => [...document.querySelectorAll('#group-manage-error, #group-manage-error h2')].every((box) => box.scrollWidth <= box.clientWidth));
+const warns = async (it, id) => same(await it.page.locator(`#${id}-icon`).count(), 1, 'the warning mark');
 ENDLESS.push(
   ['nsfw switch: no answer and told after 20 seconds', { crowd: 'public' }, async (it) => {
     await presses(it, ASKS['nsfw switch'], 'request');
@@ -1164,10 +1168,25 @@ ENDLESS.push(
     same(await tells(it), '', 'what is told after 18.5 seconds');
     await within(() => tells(it), 'not saved no answer', 'what is told after 20 seconds');
   }],
-  ['kick: no answer and the group cannot be read: told as not known', { crowd: 'public', waits: GIVEN_UP_MS }, async (it, phone) => {
-    await presses(it, KICK, 'answer');
+  ...Object.entries(BLIND).map(([what, words]) => [`${what}: no answer and the group cannot be read: what was tried is told, without a verdict`, { crowd: 'public', waits: GIVEN_UP_MS, set: ({ room }) => (room.roles[1].name = LONG_ROLE) }, async (it, phone) => {
+    await presses(it, ASKS[what], 'answer');
     it.at.readsFail = true;
-    await within(() => tells(it), phone ? 'not kicked no answer' : 'no answer', 'what is told');
+    await within(() => tells(it), `${words} no answer`, 'what is told');
+    same(await insideItsBox(it), true, 'the words stay inside');
+    if (phone) await warns(it, 'group-manage-error');
+    same(it.at.asked.length, 1, 'what was sent');
+  }]),
+  ['a kick and a ban, settings closed: no answer and the group cannot be read: one notice names both, without a verdict', { crowd: 'public', waits: GIVEN_UP_MS * 2 }, async (it) => {
+    await presses(it, KICK, 'answer');
+    await wait(NEXT_TAP_MS);
+    await it.press('[aria-label="ban fo3"]');
+    await within(async () => it.at.asked.length, 2, 'what was sent');
+    it.at.readsFail = true;
+    await it.press('#group-manage-close');
+    await it.gone('group-manage');
+    await within(() => tells(it), 'kick pal1 and ban fo3 no answer', 'what is told', 14000);
+    await warns(it, 'group-action-error');
+    same(await it.notices(), 1, 'how many notices');
   }],
   ...[['request', 'told by name', 'not kicked no answer'], ['answer', 'nothing is told', '']].map(([loses, how, words]) => [
     `kick: no answer and settings closed, ${loses === 'answer' ? 'done' : 'not done'}: ${how}`,

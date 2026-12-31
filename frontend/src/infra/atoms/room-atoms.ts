@@ -306,6 +306,7 @@ export async function setChannelMuted(server: string, channel: string, muted: bo
       at: [server, 'mute', place.uid ?? channel],
       wants: muted,
       doing: muted ? 'muted' : 'unmuted',
+      tries: `${muted ? 'mute' : 'unmute'} #${channel}`,
       send: () => (muted ? api.muteChannel(server, channel) : api.unmuteChannel(server, channel)),
       look: () => groupNow(server).then((now) => kept(!!now.muted?.includes(place.in(now)) === muted))
     });
@@ -354,6 +355,7 @@ export async function setPinned(server: string, channel: string, id: string, on:
       at: [server, 'pin', place.uid ?? channel, id],
       wants: on,
       doing: on ? 'pinned' : 'unpinned',
+      tries: `${on ? 'pin' : 'unpin'} message`,
       send: () => (on ? api.pinLine(server, channel, id) : api.unpinLine(server, channel, id)),
       look: () => groupNow(server).then((now) => kept(pinnedIn(now) === on))
     });

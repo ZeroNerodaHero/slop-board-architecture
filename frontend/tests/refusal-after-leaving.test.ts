@@ -132,6 +132,7 @@ test('a second error of the page takes the place of the first', () => {
 })
 
 const { refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
+const { Unknown } = await import('../src/infra/press.ts')
 const not = (doing: string, what: string | undefined, why = 'no answer') => undone(doing, what, new Error(why))
 
 test('a press that is not done is told as today on the page of its group, and by name on another one', () => {
@@ -148,6 +149,20 @@ test('a join or a leave nobody can know the end of is told without a verdict, a 
     assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), true), { text: `${asks} group: no answer`, lead: asks })
   }
   assert.deepEqual(refusalWords(withMore(undone('joined', undefined, cut, 'join'), not('left', undefined)), true), { text: 'join group and not left: no answer', lead: 'join and not left' })
+})
+
+test('a press nobody can know the end of names what was tried, alone, beside another and in a row', () => {
+  const tried = (tries: string, why = 'no answer') => undone('kicked', 'fo3', new Unknown(tries, new Error(why)))
+  const left = undone('left', undefined, new Error('no answer'), 'leave')
+  assert.deepEqual(refusalWords(withMore(left, tried('kick pal1')), true), { text: 'leave group and kick pal1: no answer', lead: 'leave and kick pal1' })
+  const kick = tried('kick fo3')
+  assert.deepEqual(refusalWords(kick, false), { text: 'kick fo3: no answer' })
+  assert.deepEqual(refusalWords(kick, true), { text: 'kick fo3: no answer', lead: 'kick fo3' })
+  assert.deepEqual(refusalWords(withMore(kick, tried('ban pal1')), false), { text: 'kick fo3 and ban pal1: no answer' })
+  assert.deepEqual(refusalWords(withMore(kick, not('banned', 'pal1')), true), { text: 'kick fo3 and not banned: no answer', lead: 'kick fo3 and pal1 not banned' })
+  const three = withMore(withMore(kick, not('banned', 'pal1', 'not allowed')), tried('kick pal2'))
+  assert.deepEqual(refusalWords(three, true), { text: '3 changes: no answer, not allowed', lead: '3 changes' })
+  assert.deepEqual(refusalWords(three, false), { text: '3 changes: no answer, not allowed' })
 })
 
 test('what a press says itself is not said twice', () => {
