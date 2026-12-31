@@ -81,7 +81,7 @@ export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; 
   const presses = unsaved.undone ?? [];
   const words = (own: boolean) =>
     together(
-      presses.map(({ doing, what, asks }) => asks ?? (own && what ? `${what} not ${doing}` : `not ${doing}`)),
+      presses.map(({ doing, what, asks }) => (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
   if (presses.length === 0) return { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };

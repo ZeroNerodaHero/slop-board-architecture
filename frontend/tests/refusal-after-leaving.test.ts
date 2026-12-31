@@ -144,10 +144,10 @@ test('a press that is not done is told as today on the page of its group, and by
 test('a join or a leave nobody can know the end of is told without a verdict, a known one with it', () => {
   const cut = new Error('no answer')
   for (const [doing, asks] of [['joined', 'join'], ['left', 'leave']] as const) {
-    assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), false), { text: `${asks}: no answer` })
-    assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), true), { text: `${asks}: no answer`, lead: asks })
+    assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), false), { text: `${asks} group: no answer` })
+    assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), true), { text: `${asks} group: no answer`, lead: asks })
   }
-  assert.deepEqual(refusalWords(withMore(undone('joined', undefined, cut, 'join'), not('left', undefined)), true), { text: 'join and not left: no answer', lead: 'join and not left' })
+  assert.deepEqual(refusalWords(withMore(undone('joined', undefined, cut, 'join'), not('left', undefined)), true), { text: 'join group and not left: no answer', lead: 'join and not left' })
 })
 
 test('what a press says itself is not said twice', () => {
