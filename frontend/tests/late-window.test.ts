@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, mock, test } from 'node:test'
 
-import { event, go, leave as leavePage, link, openPage, pass, release, says, setStage, settle, stage } from './fake-page.ts'
+import { event, go, leave as leavePage, link, openPage, pass, release, says, see, setStage, settle, stage } from './fake-page.ts'
 
 const KIDS = ({ children }: { children: unknown }) => children
 await setStage(
@@ -174,8 +174,10 @@ const roleSaves: [string, object][] = []
 const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
 const fieldSaves: string[] = []
 const inner = globalThis.fetch
+const turns: object[] = []
 const bare = (sent: unknown) => {
-  const { turn: _turn, ...body } = JSON.parse(String(sent))
+  const { turn, ...body } = JSON.parse(String(sent))
+  if (turn) turns.push(turn)
   return body
 }
 
@@ -2977,6 +2979,152 @@ for (const who of ['bob', null]) {
       assert.deepEqual([fieldSaves, broken], [[], []])
     })
 }
+
+const LOG_OUT = 'POST /api/logout'
+const SAVING: [string, () => Promise<unknown>, string, RegExp, () => string[], string[], string[]][] = [
+  ...PRESSED.map(([what, open, id, path, stored, [one, , three]]): (typeof SAVING)[number] => [what, open, id, path, stored, what === 'channel' ? ['one1', 'two2', 'three3'] : ['one', 'two', 'three'], [one, three]]),
+  ['filter word', () => manage('/groups/slop', 'automod'), 'automod-word', /\/words$/, () => fieldSaves, ['pal1', 'fo3', 'kit'], ['words: pal1', 'words: fo3', 'words: kit']],
+  ['ban', () => manage('/groups/slop', 'bans'), 'ban-name', /\/ban$/, () => fieldSaves, ['pal1', 'fo3', 'kit'], ['ban: pal1', 'ban: fo3', 'ban: kit']]
+]
+const pressAll = async (id: string, words: string[]) => {
+  for (const word of words) {
+    type(id, word)
+    await submit(id)
+  }
+}
+const logOut = async (leave: 'logout' | 'logoutAll' = 'logout') => {
+  const end = { done: undefined as boolean | undefined }
+  void auth[leave]().then((done) => (end.done = done))
+  await settle()
+  return end
+}
+const outs = () => said.filter((ask) => ask === LOG_OUT).length
+const letAllGo = async () => {
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await pass(500)
+}
+
+for (const [what, open, id, path, stored, words, all] of SAVING) {
+  test(`${what}: a log out waits for the save on its way and the ones behind it`, async () => {
+    await open()
+    slow = path
+    await pressAll(id, words)
+    const end = await logOut()
+    assert.deepEqual([waits.length, outs()], [1, 0])
+    await land()
+    assert.deepEqual([stored(), said.filter((ask) => !ask.startsWith('GET ')).at(-1), outs(), end.done], [all, LOG_OUT, 1, true])
+  })
+
+  for (const who of ['bob', 'ann'])
+    test(`${what}: a log out waits 5 seconds for a save that hangs, and nothing of it is sent or told once ${who} is in`, async () => {
+      await open()
+      slow = path
+      await pressAll(id, words)
+      const end = await logOut()
+      await pass(4_900)
+      assert.deepEqual([outs(), end.done], [0, undefined])
+      await pass(150)
+      assert.deepEqual([outs(), end.done, store.get(auth.meAtom)], [1, true, null])
+      await become(who)
+      await letAllGo()
+      await pass(30_000)
+      assert.deepEqual([stored(), stage.shown], [all.slice(0, 1), []])
+    })
+
+  test(`${what}: a page that is hidden while the log out waits sends the last press first`, async () => {
+    await open()
+    slow = path
+    await pressAll(id, words)
+    await logOut()
+    slow = null
+    said.length = 0
+    puts.length = fieldSaves.length = roleSaves.length = 0
+    await see('hidden')
+    await see('visible')
+    assert.deepEqual([stored().at(-1), said.indexOf(LOG_OUT) >= stored().length, outs()], [all.at(-1), true, 1])
+  })
+}
+
+test('a log out with nothing to save goes at once, also after a save that is done', async () => {
+  await inAbout()
+  await pressAll('group-about', ['one'])
+  void auth.logout()
+  assert.equal(outs(), 1)
+})
+
+test('log out everywhere waits for no save', async () => {
+  await inAbout()
+  slow = /\/about$/
+  await pressAll('group-about', ['one', 'two'])
+  void auth.logoutAll()
+  assert.equal(said.at(-1), 'POST /api/logout-all')
+})
+
+test('a save that hangs from the account before holds no log out of the next one', async () => {
+  await inAbout()
+  slow = /\/about$/
+  await pressAll('group-about', ['one', 'two'])
+  await become('bob')
+  void auth.logout()
+  assert.equal(outs(), 1)
+})
+
+test('a save that is refused holds the log out no longer than its answer', async () => {
+  await inAbout()
+  slow = refused = /\/about$/
+  await pressAll('group-about', ['one', 'two'])
+  const end = await logOut()
+  await land()
+  assert.deepEqual([outs(), end.done, fieldSaves], [1, true, []])
+})
+
+test('another account that comes while a log out waits stays logged in, and gets none of the saves', async () => {
+  await inAbout()
+  slow = /\/about$/
+  await pressAll('group-about', ['one', 'two'])
+  const end = await logOut()
+  localStorage.setItem('login-mark', `${Date.now() + 1}.other 0`)
+  await become('bob')
+  await letAllGo()
+  await pass(6_000)
+  assert.deepEqual([outs(), end.done, store.get(auth.meAtom), fieldSaves, stage.shown], [0, false, 'bob', ['about: one'], []])
+})
+
+test('a save a log out waits for keeps the number and the sight of its press', async () => {
+  room = { ...room, save_seq: 7 } as typeof room
+  await inAbout()
+  slow = /\/about$/
+  turns.length = 0
+  await pressAll('group-about', ['one', 'two', 'three'])
+  await logOut()
+  await land()
+  const [first, last] = turns as { page: string; n: number; seen?: number }[]
+  assert.deepEqual([turns.length, last!.page === first!.page, last!.n - first!.n, first!.seen, last!.seen], [2, true, 2, undefined, 7])
+})
+
+test('log out pressed again while it waits asks once', async () => {
+  await inAbout()
+  slow = /\/about$/
+  await pressAll('group-about', ['one', 'two'])
+  const ends = [await logOut(), await logOut()]
+  await land()
+  assert.deepEqual([outs(), ends.map(({ done }) => done), fieldSaves], [1, [true, true], ['about: one', 'about: two']])
+})
+
+test('a field saved while a log out waits for another one is waited for too', async () => {
+  await inAbout()
+  slow = /\/about$/
+  await pressAll('group-about', ['one'])
+  await logOut()
+  slow = /\/tab-title$/
+  await pressAll('group-tab-title', ['title'])
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  assert.deepEqual([waits.length, outs()], [1, 0])
+  await land()
+  assert.deepEqual([fieldSaves, outs()], [['about: one', 'tab-title: title'], 1])
+})
 
 for (const id of ['group-name', 'group-badge'])
   test(`${id}: the last press is sent when the page goes away while the one before is out`, async () => {

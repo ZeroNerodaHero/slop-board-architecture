@@ -34,6 +34,8 @@ interface Line {
   waiting: Press[];
   untold: Press[];
   each: boolean;
+  left: boolean;
+  done: Promise<void>;
 }
 
 const lines = new Map<string, Line>();
@@ -64,12 +66,14 @@ export async function inTurn<P>(key: string, go: Go<P>, each = false, how: How<P
   const press: Press = { ...how, go: go as Go<unknown>, cut: new AbortController(), pressed: pressedNow(how.seen?.()) };
   const running = lines.get(key);
   if (running) {
+    running.left = false;
     running.waiting = [...(each ? running.waiting : running.waiting.filter(({ by }) => by !== how.by)), press];
     return;
   }
-  const line: Line = { out: null, waiting: [], untold: [], each };
+  const line: Line = { out: null, waiting: [], untold: [], each, left: false, done: Promise.resolve() };
   lines.set(key, line);
-  await runLine(key, line, press);
+  line.done = runLine(key, line, press);
+  await line.done;
 }
 
 function sendNow(line: Line, press: Press, before: Press[]): Press {
@@ -92,12 +96,29 @@ function sentOnceMore(line: Line, press: Press): void {
   line.waiting = line.each ? [...allNow(line, [press]), ...line.waiting] : allNow(line, [press, ...line.waiting]);
 }
 
-function pageLeaves(): void {
-  for (const line of lines.values()) {
-    const out = line.out && !line.out.cut.signal.aborted ? [line.out] : [];
-    line.waiting = allNow(line, [...out, ...line.waiting]);
-  }
+function lastNow(line: Line): void {
+  const out = line.out && !line.out.cut.signal.aborted ? [line.out] : [];
+  line.waiting = allNow(line, [...out, ...line.waiting]);
 }
+
+const pageLeaves = (): void => lines.forEach(lastNow);
+
+export function leaveLines(): void {
+  for (const line of lines.values()) line.left = true;
+}
+
+const linesHere = (): Line[] => [...lines.values()].filter(({ left }) => !left);
+
+async function untilEnded(): Promise<void> {
+  const hidden = () => {
+    if (document.visibilityState === 'hidden') linesHere().forEach(lastNow);
+  };
+  document.addEventListener('visibilitychange', hidden, true);
+  for (let here = linesHere(); here.length > 0; here = linesHere()) await Promise.allSettled(here.map(({ done }) => done));
+  document.removeEventListener('visibilitychange', hidden, true);
+}
+
+export const linesEnded = (): Promise<void> | undefined => (linesHere().length > 0 ? untilEnded() : undefined);
 
 function staysUntilHandedOver(): string {
   const onTheWay = [...lines.values()].some(({ out, waiting }) => out?.sent || waiting.some(({ sent }) => sent));

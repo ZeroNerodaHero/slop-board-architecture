@@ -1,6 +1,6 @@
 const http = require('http');
 const playwright = require('./browser');
-const { becomes, site } = require('./manage-mock');
+const { becomes, pressLogOut, site } = require('./manage-mock');
 const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
@@ -53,6 +53,7 @@ async function standIn() {
   at.came = [];
   at.done = [];
   at.told = 0;
+  at.onLogOut = () => undefined;
   at.room.tab_title = 'a title';
   inOrder(at);
   const server = http.createServer((req, res) => {
@@ -67,6 +68,7 @@ async function standIn() {
       const say = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
       if (path === '/elsewhere') return res.writeHead(200, { 'content-type': 'text/html' }).end('elsewhere');
       if (path === '/slow-site') return wait(1500).then(() => res.writeHead(200, { 'content-type': 'text/html' }).end('elsewhere'));
+      if (path === '/api/logout') at.onLogOut();
       if (/^\/api\/(login|logout)$/.test(path)) return say(...(await at.respond(req.method, path, JSON.parse(Buffer.concat(parts).toString() || '{}'))));
       if (/^\/(api|chat|rt)\//.test(path)) {
         if (req.method === 'GET' || !path.includes('/garden/')) return say(...at.read(path));
@@ -514,6 +516,44 @@ CASES['about: what one account pressed is not sent as the next one when the page
   await becomes(it, 'pal1');
   await leave(it, LEAVES['the page is loaded again']);
   same([it.at.came, it.at.room.about], [[], was], 'saves that came after the page was left, and what is stored');
+};
+for (const what of ['about', 'role name', 'channel name'])
+  for (const slow of SLOW)
+    CASES[`${what}: a log out waits until the last press is stored, the first one ${slow}`] = async (it) => {
+      const [tab, row, id, now] = FIELDS[what];
+      const storedAtLogOut = [];
+      it.at.onLogOut = () => storedAtLogOut.push(now(it.at.room));
+      it.at.slow = slow;
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      await it.write(id, 'two');
+      await it.press('#group-manage-close');
+      await pressLogOut(it);
+      await wait(500);
+      same([storedAtLogOut, it.at.held.length], [[], 1], 'log outs before the answer, and saves on their way');
+      it.at.slow = null;
+      it.at.held.splice(0).forEach((answer) => answer());
+      await it.page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
+      same([storedAtLogOut, now(it.at.room), it.told], [['two'], 'two', []], 'what was stored at the log out, what is stored, and what is told');
+    };
+CASES['about: what waits when another tab logs out is not sent as the next one'] = async (it) => {
+  it.at.slow = 'stored';
+  await it.into('about');
+  await it.write('group-about', 'one');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.write('group-about', 'two');
+  const page = await it.page.context().newPage();
+  page.setDefaultTimeout(10000);
+  await page.goto(`${it.at.url}/groups/garden`);
+  await page.locator('#logout').waitFor({ state: 'attached' });
+  const press = (selector) => (it.phone ? page.locator(selector).tap() : page.locator(selector).click());
+  await becomes({ page, press, phone: it.phone }, 'pal1');
+  it.at.slow = null;
+  it.at.came.length = 0;
+  it.at.held.splice(0).forEach((answer) => answer());
+  await wait(500);
+  same([it.at.came, it.at.room.about, it.told], [[], 'one', []], 'saves that came as the next one, what is stored, and what is told');
 };
 (async () => {
   let failed = 0;
