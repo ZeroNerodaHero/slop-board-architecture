@@ -1,18 +1,22 @@
 import type { Pressed } from '@/infra/in-turn';
 import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { leftOf, leftUnwritten, refusedForSure } from '@/infra/api';
-import { Overtaken } from '@/infra/press';
+import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
+
+type End = 'stored' | 'not stored' | 'not known';
 
 interface Out {
   n: number;
-  stored: Promise<boolean>;
+  ends: Promise<End>;
   queued?: boolean;
 }
 
 interface Saves {
   stored: number;
   out: Set<Out>;
+  last: Map<number, Out>;
+  unknown: Set<number>;
 }
 
 type Numbers = { pressed: Pressed; parts?: Record<string, Pressed> };
@@ -26,43 +30,55 @@ const keysOf = (at: string[]) => {
 };
 
 function noted(key: string, one: Out): void {
-  const of = saves.get(key) ?? { stored: 0, out: new Set() };
+  const of = saves.get(key) ?? { stored: 0, out: new Set(), last: new Map(), unknown: new Set() };
   saves.set(key, of);
   of.out.add(one);
-  void one.stored.then((stored) => {
-    if (stored) of.stored = Math.max(of.stored, one.n);
+  if (!one.queued) {
+    of.last.set(one.n, one);
+    of.unknown.delete(one.n);
+  }
+  void one.ends.then((end) => {
     of.out.delete(one);
+    if (end === 'stored') of.stored = Math.max(of.stored, one.n);
+    if (of.last.get(one.n) === one) {
+      of.last.delete(one.n);
+      if (end === 'not known') of.unknown.add(one.n);
+    }
+    for (const n of of.unknown) if (n <= of.stored) of.unknown.delete(n);
   });
 }
 
 export function ownSave(at: string[], fields: string[], { pressed, parts }: Numbers, left: Promise<string[]>): void {
   const keyOf = keysOf(at);
   for (const field of fields) {
-    const stored = left.then(
-      (fields) => !fields.includes(field),
-      () => false
+    const ends = left.then(
+      (fields): End => (fields.includes(field) ? 'not stored' : 'stored'),
+      (err: unknown): End => (surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known')
     );
-    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, stored });
+    noted(keyOf(field), { n: parts?.[field]?.n ?? pressed.n, ends });
   }
 }
 
 export function ownPress(at: string[], field: string, { n }: Pressed, ended: Promise<unknown>): void {
-  noted(keysOf(at)(field), { n, stored: ended.then(() => false), queued: true });
+  noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), queued: true });
 }
 
-function overtakenIn(at: string[], fields: string[], n: number, queued: boolean): (which?: string[]) => Promise<boolean> {
+function overtakenIn(at: string[], fields: string[], n: number, queued: boolean): (left: boolean, which?: string[]) => Promise<boolean> {
   const keyOf = keysOf(at);
-  const newerStored = async (field: string): Promise<void> => {
+  const newerCovers = async (field: string, left: boolean): Promise<void> => {
     const of = saves.get(keyOf(field));
     while (of && of.stored <= n) {
       const newer = [...of.out].filter((one) => one.n > n && (queued || !one.queued));
-      if (newer.length === 0) throw NOT_OVERTAKEN;
-      await Promise.race(newer.map(({ stored }) => stored));
+      if (newer.length === 0) {
+        if (left && [...of.unknown].some((unknown) => unknown > n)) return;
+        throw NOT_OVERTAKEN;
+      }
+      await Promise.race(newer.map(({ ends }) => ends));
     }
     if (!of) throw NOT_OVERTAKEN;
   };
-  return (which = fields) =>
-    Promise.all(which.map(newerStored)).then(
+  return (left, which = fields) =>
+    Promise.all(which.map((field) => newerCovers(field, left))).then(
       () => true,
       () => false
     );
@@ -71,6 +87,7 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean)
 export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true): (err: unknown) => Promise<never> {
   const isOvertaken = overtakenIn(at, fields, n, queued);
   return async (err) => {
-    throw (leftUnwritten(err) || !refusedForSure(err)) && (await isOvertaken(leftOf(err))) ? new Overtaken() : err;
+    const left = leftUnwritten(err);
+    throw (left || !refusedForSure(err)) && (await isOvertaken(left, leftOf(err))) ? new Overtaken() : err;
   };
 }

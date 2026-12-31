@@ -47,6 +47,7 @@ let notice: { group?: string; lead?: string; close?: () => void } = {}
 Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
 const { waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { refusalWords } = await import('../src/infra/unsaved.ts')
+const { linesEnded } = await import('../src/infra/in-turn.ts')
 const leave = () => {
   leavePage()
   store.set(waitingAtom, [])
@@ -3243,7 +3244,7 @@ for (const settingsOpen of [true, false])
     assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news', 'newer', 'news'], []])
   })
 
-const settingsRename = async (answer: () => Response) => {
+const settingsRename = async (answer: () => Response, told?: RegExp) => {
   await nameLate()
   await shutOne(SHUT.edit)
   const [first] = waits.splice(0)
@@ -3256,6 +3257,7 @@ const settingsRename = async (answer: () => Response) => {
   lost = [PUT_ONE, answer]
   await submit('channel-name')
   await pass(500)
+  if (told) assert.match(String([inManage()].flat().join('')), told)
   await shut()
   return first!
 }
@@ -3446,6 +3448,147 @@ test('settings: the same rename pressed again after a newer one of the channel w
   await pass(500)
   lost = null
   assert.deepEqual([windowSent().length, stage.shown], [3, ['group-action-error: not saved: changed somewhere else']])
+})
+
+const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
+const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
+const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
+
+test('channel window: a rename left unwritten is not told when nobody can say how a newer one of the window ended', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  await shutOne(SHUT.edit)
+  const [older, newer] = waits.splice(0)
+  slow = null
+  lost = noAnswer(new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`))
+  newer!.go()
+  await pass(12_000)
+  assert.match(toldNow(), /save channel one.*no answer here/)
+  lost = leftBehind()
+  older!.go()
+  await pass(12_000)
+  lost = null
+  assert.doesNotMatch(toldNow(), /changed somewhere else/)
+})
+
+test('channel window: a rename left unwritten is not told when a newer press of both got no answer and somebody else changed its about', async () => {
+  await nameLate()
+  await shutOne(SHUT.edit)
+  await press('channel-edit-one')
+  type('channel-edit-name', 'newer')
+  type('channel-edit-about', 'words')
+  await submit('channel-edit-about')
+  await shutOne(SHUT.edit)
+  const [older] = waits.splice(0)
+  slow = null
+  room = ofOne({ name: 'newer', about: 'theirs' })
+  lost = leftBehind()
+  older!.go()
+  await pass(500)
+  assert.doesNotMatch(toldNow(), /changed somewhere else/)
+  await pass(32_000)
+  lost = null
+  assert.match(toldNow(), /save channel one.*no answer/)
+  assert.doesNotMatch(toldNow(), /changed somewhere else/)
+})
+
+test('channel window: a rename left unwritten is not told when a newer one in settings got no answer', async () => {
+  const first = await settingsRename(() => says(502, { error: 'no answer here' }), /no answer here/)
+  const before = toldNow()
+  lost = leftBehind()
+  first.go()
+  await pass(500)
+  lost = null
+  assert.equal(toldNow(), before)
+})
+
+test('channel window: a rename left unwritten is told when the newer one broke off and its second try is refused', async () => {
+  await nameLate()
+  await pressAgain('name', 'newer')
+  await shutOne(SHUT.edit)
+  const [older, newer] = waits.splice(0)
+  slow = null
+  let breaks = true
+  lost = [new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`), () => {
+    if (!breaks) return says(403, { error: 'not your channel' })
+    breaks = false
+    throw new TypeError('Load failed')
+  }]
+  newer!.go()
+  await pass(12_000)
+  lost = leftBehind()
+  older!.go()
+  await pass(500)
+  lost = null
+  assert.match(toldNow(), /not your channel/)
+  assert.match(toldNow(), /changed somewhere else/)
+})
+
+for (const [what, answer] of [
+  ['left because somebody else renamed it since', () => leftBehind()[1]()],
+  ['refused', () => says(403, { error: 'not your channel' })]
+] as const)
+  for (const closed of [false, true])
+    test(`channel window: the group shows the first try stored, so the second one that is ${what} is not told${closed ? ', the window closed' : ''}`, async () => {
+      await nameLate()
+      if (closed) await shutOne(SHUT.edit)
+      const [first] = waits.splice(0)
+      slow = PUT_ONE
+      room = ofOne({ name: 'news' })
+      lost = [PUT_ONE, () => {
+        throw new TypeError('Load failed')
+      }]
+      first!.go()
+      await pass(500)
+      const [second] = waits.splice(0)
+      slow = null
+      room = ofOne({ name: 'theirs' })
+      lost = [PUT_ONE, answer]
+      second?.go()
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([second !== undefined, has(SHUT.edit), stage.shown], [true, false, []])
+    })
+
+for (const [closed, found] of [[false, true], [true, true], [false, false], [true, false]] as const)
+  test(`channel window: a second try refused before the group ${found ? 'shows the first one stored is not told' : 'is read is told once the group does not show the first one'}${closed ? ', the window closed' : ''}`, async () => {
+    await nameLate()
+    if (closed) await shutOne(SHUT.edit)
+    const [first] = waits.splice(0)
+    slow = GROUP_READ
+    let breaks = true
+    lost = [PUT_ONE, () => {
+      if (!breaks) return says(403, { error: 'not your channel' })
+      breaks = false
+      throw new TypeError('Load failed')
+    }]
+    if (found) room = ofOne({ name: 'news' })
+    first!.go()
+    await pass(500)
+    assert.deepEqual([windowSent().length, waits.length, stage.shown, linesEnded() !== undefined], [2, 1, [], true])
+    slow = null
+    lost = null
+    await restLands()
+    const told = `${closed ? 'group-action-error: not saved' : 'channel-edit-status'}: not your channel`
+    assert.deepEqual([has(SHUT.edit), stage.shown, linesEnded()], [!found && !closed, found ? [] : [told], undefined])
+    if (has(SHUT.edit)) await shutOne(SHUT.edit)
+  })
+
+test('channel window: when the group cannot say how the first try ended, the refusal of the second one is told', async () => {
+  await nameLate()
+  const [first] = waits.splice(0)
+  let breaks = true
+  slow = null
+  lost = [new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`), () => {
+    if (!breaks) return says(403, { error: 'not your channel' })
+    breaks = false
+    throw new TypeError('Load failed')
+  }]
+  first!.go()
+  await pass(12_000)
+  lost = null
+  assert.deepEqual([has(SHUT.edit), stage.shown], [true, ['channel-edit-status: not your channel']])
+  await shutOne(SHUT.edit)
 })
 
 test('channel window: an older press of both that nobody overtook in the name is told at once, though a newer about is still out', async () => {
