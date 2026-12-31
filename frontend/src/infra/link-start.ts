@@ -13,6 +13,8 @@ const SITE_AND_PORT = /\.(?!https?:)[^.:]*:[\\/]?$/i;
 const SECOND_START = /^https?:[\\/]*[^\\/?#]+[\\/]+https?:?[\\/]/i;
 const SITE = /^https?:[\\/]*([^\\/?#]*)([\\/?#]*)/i;
 const START_ALONE = /^[^\p{L}\p{N}]*https?[^\p{L}\p{N}]*(?::\d*)?$/u;
+const ONLY_START = /^[\\/]*(?::?@)?https?$/i;
+const PLAIN_NAME = /^:?@?[a-z0-9._-]+$/;
 const START_BEHIND = /[^\p{L}\p{N}]https?[^\p{L}\p{N}]*$/u;
 const SIGN_FOR_COLON = /^https?[^\p{L}\p{N}\p{M}\p{So}:@%._-]/u;
 const SIGN_BEHIND_COLON = /^https?:[;,.]/i;
@@ -55,6 +57,7 @@ export function isBareSite(address: string): boolean {
 
 export function started(raw: string): Started {
   const typed = raw.trim();
+  if (ONLY_START.test(typed.normalize('NFKC').replace(UNSEEN, '').trim())) return { address: 'https:', own: true };
   const found = START.exec(typed)?.[0] ?? '';
   const start = found.replace(UNSEEN, '').trim();
   if (!start || SITE_AND_PORT.test(start)) return { address: typed && `https://${typed}`, own: false };
@@ -67,12 +70,13 @@ export function startFault({ address, own }: Started): StartFault | null {
   const name = site.normalize('NFKC').replace(UNSEEN, '').replaceAll('\u3002', '.').toLowerCase();
   const again = own || SECOND_START.test(address) ? 'twice' : 'begin';
   const twoSlashes = /^[\\/]{2}/.test(after);
-  if (START_ALONE.test(name) && (after || name.includes(':'))) return again;
+  const alone = own && PLAIN_NAME.test(name) && /^[\\/]?$/.test(after) && address.endsWith(site + after);
+  if (START_ALONE.test(name) && (name.includes(':') || (alone ? ONLY_START.test(name) : after))) return again;
   if (START_AT_END.test(name) && after) return again;
   if (START_BEHIND.test(name) && twoSlashes) return again;
   if (SIGN_FOR_COLON.test(name)) return again;
   if (SIGN_BEHIND_COLON.test(address)) return 'begin';
-  if (ONLY_SIGNS.test(name) && after) return 'begin';
+  if (ONLY_SIGNS.test(name) && after && !alone) return 'begin';
   if (!name || !twoSlashes || /[.[]/.test(name)) return null;
   if (name.endsWith(':')) return again;
   return own ? null : 'begin';

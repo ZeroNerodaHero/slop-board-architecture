@@ -34,7 +34,7 @@ async function open(browser, phone, md) {
   await context.routeWebSocket(/.*/, () => {});
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
   const live = { cols: 16, pcols: 3, blocks: Array.isArray(md) ? md : [typeof md === 'string' ? block(FIRST, 1, md) : { ...block(FIRST, 1, ''), ...md }, block(SECOND, 9, 'second')] };
-  const api = { draft: live, saves: 0, refused: 0 };
+  const api = { draft: live, saves: 0, refused: 0, hrefs: [] };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -49,6 +49,7 @@ async function open(browser, phone, md) {
         return json({ error: 'bad json body' }, 400);
       }
       api.saves += 1;
+      api.hrefs.push(blocks.find((b) => b.id === FIRST)?.href);
       api.draft = { blocks: blocks.map((b) => ({ ...b, md: [...b.md].slice(0, MAX).join('').trimEnd() })), cols, pcols };
       return json(page(api.draft, true));
     }
@@ -503,12 +504,13 @@ const pasteLink = ({ page }, text) =>
 
 const publicLinks = async ({ page }) => {
   await page.locator('.about-md').filter({ hasText: 'odd' }).first().waitFor();
-  return page.locator('a[href*="shop.example"]').evaluateAll((all) => [...new Set(all.map((one) => one.getAttribute('href')))]);
+  return page.locator('a[href*="shop.example"], a[href^="https://https/"]').evaluateAll((all) => [...new Set(all.map((one) => one.getAttribute('href')))]);
 };
 
 const sameJson = (now, want, what) => expect(JSON.stringify(now) === JSON.stringify(want), `${what}: ${JSON.stringify(now)}`);
 
 const OLD_LINK = 'https://https//shop.example/';
+const OLD_ALONE = 'https://https/';
 const OLD_SITE = 'https://shop.example)/';
 const keepsOld = async (at, old, words) => {
   await edit(at, SECOND);
@@ -551,6 +553,52 @@ const LEAVES = {
   escape: (at) => closed(at, ({ page }) => page.keyboard.press('Escape')),
   'a press beside the window': (at) => closed(at, ({ page }) => page.mouse.click(4, 60))
 };
+const reloaded = async (at) => {
+  await at.page.reload({ waitUntil: 'domcontentloaded' });
+  await at.page.locator('#about-edit').click();
+  await edit(at, FIRST);
+};
+const readsThrough = async (at, text, shown, words, saved) => {
+  const { page } = at;
+  const stop = async (want, when) => {
+    await linkReads(at, want, `${when}, of ${text}`);
+    const mark = await page.locator(LINK).evaluate((el) => [el.getAttribute('aria-invalid') === 'true', document.getElementById(el.getAttribute('aria-describedby'))?.textContent ?? '']);
+    sameJson(mark, [words !== '', words], `the mark ${when}, of ${text}`);
+    await until(() => href(at) === saved, `${saved || 'nothing'} is saved ${when}, of ${text}`);
+  };
+  await enterLink(at, '');
+  await until(() => href(at) === '', 'the field is empty');
+  await typeLink(at, text);
+  await stop(text, 'typed');
+  const from = at.api.hrefs.length;
+  await page.keyboard.press('Tab');
+  await stop(shown, 'after tab');
+  await typeLink(at, 'a');
+  await page.keyboard.press('Backspace');
+  await stop(shown, 'after a letter and back');
+  await page.keyboard.press('Tab');
+  await stop(shown, 'after the second tab');
+  await LEAVES['the cross'](at);
+  await stop(shown, 'opened again');
+  if (!saved) sameJson(at.api.hrefs.slice(from).filter(Boolean), [], `the links saved on the way, of ${text}`);
+};
+const readsAll = (rows, words) => ['odd', async (at) => {
+  await edit(at, FIRST);
+  for (const [text, saved = '', shown = saved || text] of rows) await readsThrough(at, text, shown, words, saved);
+  const [text, saved = '', shown = saved] = rows.at(-1);
+  await wait(900);
+  await until(() => href(at) === saved, `${saved || 'nothing'} is saved at last`);
+  await reloaded(at);
+  await linkReads(at, shown, `on a new page, of ${text}`);
+  expect((await at.page.locator(LINK).getAttribute('aria-invalid')) === null, 'the link is marked on a new page');
+}];
+const webName = (name) => `https://${name}.example/`;
+const CODED_SIGNS = [['a\u2215b', 'xn--ab-6bv'], ['a\u2044b', 'xn--ab-c6t'], ['a\u29f8b', 'xn--ab-88z'], ['a\u2571b', 'xn--ab-wfx'], ['a\ua789b', 'xn--ab-jz8h'], ['a\u01c3b', 'xn--ab-z1a'], ['a\u0338b', 'xn--ab-yyb'], ['a\u00b7b', 'xn--ab-0ea'], ['a\u30fbb', 'xn--ab-3n4a']];
+const OLD_LINKS = ['panel', 'image', 'gallery', 'buttons'].map((kind, i) => {
+  const href = webName(CODED_SIGNS[i][1]);
+  const items = [{ label: '', href, file: 0 }, ...(kind === 'buttons' ? [{ label: 'moss', href: '', file: 0 }] : [])];
+  return { ...block(`ooooooooo${i}`, 1 + 8 * (i % 2), 'words'), row: 5 + 6 * Math.floor(i / 2), h: 6, kind, ...(i < 2 ? { href, file: i } : { items }) };
+});
 const awayAndBack = async ({ context, page }, look) => {
   const other = await context.newPage();
   await other.goto('about:blank');
@@ -578,7 +626,7 @@ const LETTERED = 'https://m\u00fcnchen.example/';
 const PREVIEWED = [
   ['shop.example', 'https://shop.example/'], ['https://shop.example)', 'https://shop.example/'], ['"https://shop.example"', 'https://shop.example/'], ['(https://shop.example/moss_(plant))', 'https://shop.example/moss_(plant)'],
   ['\u200bhttps://shop.example/', 'https://shop.example/'], ['SHOP.example/A b', 'https://shop.example/A%20b'], ['https://shop.example/a|b', `https://shop.example/a${ENGINE === 'chromium' ? '%7C' : '|'}b`], ['https://shop.example\\a', 'https://shop.example/a'],
-  ['m\u00fcnchen.example', CODED, LETTERED], ['mu\u0308nchen.example', CODED, LETTERED], ['M\u00dcNCHEN.example', CODED, LETTERED], [CODED, CODED, LETTERED], ['sh\u043ep.example', 'https://xn--shp-ted.example/'],
+  ['m\u00fcnchen.example', CODED, LETTERED], ['mu\u0308nchen.example', CODED, LETTERED], ['M\u00dcNCHEN.example', CODED, LETTERED], [CODED, CODED, LETTERED], ['sh\u043ep.example', 'https://xn--shp-ted.example/'], ['a\u2215b.example', 'https://xn--ab-6bv.example/'],
   ['https://shop.example/?a=[1]', 'https://shop.example/?a=[1]'], ['shop.example.', 'https://shop.example./'], ['https://shop.example:443/', 'https://shop.example/'], ['https://shop.example:80/', 'https://shop.example:80/'],
   ['shop.example/a#b', 'https://shop.example/a#b'], ['https://shop.example/%41%c3%bc', 'https://shop.example/%41%c3%bc'], ['https://[::1])', 'https://[::1]/'],
   ['https//shop.example', ''], ['https://https://shop.example', ''], ['https://sh(op.example/a', ''], ['ftp://shop.example/a', ''], ['https://xn--a.example/', '']
@@ -2079,6 +2127,36 @@ const tests = {
     sameJson(await publicLinks(at), [], 'the links of the published page');
   }],
   'link: a page saved with the start as the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_LINK }, (at) => keepsOld(at, OLD_LINK, TWO_STARTS)],
+  'link: a page saved with only the start as the site name keeps that link until it is changed': [{ md: 'odd', href: OLD_ALONE }, (at) => keepsOld(at, OLD_ALONE, TWO_STARTS)],
+  'link: a start typed alone has no site, after a leave, a letter and back, and opened again': readsAll(['https:', 'http:', 'https://', 'http://', 'http', 'https'].map((text) => [text]), NO_SITE),
+  'link: a start behind a start stays marked, after a leave, a letter and back, and opened again': readsAll(['https://http', 'http://https', 'http://http', 'https://http/', 'http://https/', 'http://http/', 'https://https', 'https://https/'].map((text) => [text]), TWO_STARTS),
+  'link: a typed name with a sign like a part of an address shows its coded form': readsAll(CODED_SIGNS.map(([name, code]) => [`${name}.example`, webName(code)]), ''),
+  'link: a coded name with a sign like a part of an address stays coded': readsAll(CODED_SIGNS.map(([, code]) => [`${code}.example`, webName(code)]), ''),
+  'link: emoji, a quote and middle dots in their own spelling stay in their signs': readsAll([['\u{1f43a}', 'xn--fp8h'], ['sh\u201dop', 'xn--shop-hb7a'], ['col\u00b7lecci\u00f3', 'xn--collecci-ioa91d'], ['\u30a2\u30fb\u30a4', 'xn--ccke4x']].map(([name, code]) => [`${name}.example`, webName(code), webName(name)]), ''),
+  'link: a visitor and the preview read coded names on buttons, pictures and galleries': [[block(FIRST, 1, 'odd'), ...OLD_LINKS], async ({ page, phone }) => {
+    const want = OLD_LINKS.map((_, i) => `${CODED_SIGNS[i][1]}.example`).sort();
+    const reads = async (scope) => {
+      const read = new Set();
+      await until(async () => {
+        for (const name of await page.evaluate((within) => {
+          const root = document.querySelector(within);
+          const links = [...root.querySelectorAll('a[href*="://xn--"]')].map((one) => one.getAttribute('aria-label') ?? one.textContent.trim());
+          for (const el of [document.scrollingElement, root, ...root.querySelectorAll('*')]) {
+            if (el.scrollHeight > el.clientHeight + 40) el.scrollTop = el.scrollTop + el.clientHeight + 2 > el.scrollHeight ? 0 : el.scrollTop + el.clientHeight / 2;
+          }
+          return links;
+        }, scope)) read.add(name);
+        return read.size >= want.length;
+      }, `every link stands in ${scope}, only ${[...read]}`);
+      sameJson([...read].sort(), want, `the names read in ${scope}`);
+    };
+    if (phone) await page.locator('#about-more').click();
+    await page.locator('#about-preview').click();
+    await page.locator('#about-preview-close').waitFor();
+    await reads('dialog:has(#about-preview-close), [role=dialog]:has(#about-preview-close)');
+    await page.goto(`${BASE}/about-me/billy`, { waitUntil: 'domcontentloaded' });
+    await reads('body');
+  }],
   'link: a broken coded site name is marked, and the page is still saved': ['odd', async (at) => {
     await edit(at, FIRST);
     for (const text of ['https://xn--a.example/', 'xn--abc.example']) {

@@ -385,6 +385,59 @@ test('the preview gets the link a save sends, and an unchanged block stays the s
   assert.deepEqual([lead('https://https//shop.example/'), lead('https://shop.example)/')], [['https://https//shop.example/', true], ['https://shop.example)/', true]]);
 });
 
+test('a start alone is a link with no site, and a start behind a start is marked with and without its last slash', () => {
+  for (const raw of ['https', 'http', 'https:', 'http:', 'https:/', 'https://', 'http://', 'HTTPS', ' https ', '\u200bhttp', '\uff48\uff54\uff54\uff50\uff53', '//https', '@https']) assert.deepEqual([typedLink(raw), shownLink(raw)], [['empty', null, ''], raw], raw);
+  for (const raw of ['https://https', 'https://http', 'http://https', 'http://http', 'https:https', 'https:@https']) {
+    for (const whole of [raw, `${raw}/`]) assert.deepEqual([typedLink(whole), shownLink(whole)], [['twice', null, ''], whole], whole);
+  }
+  for (const old of ['https://https/', 'http://https/', 'https://http/', 'http://http/']) {
+    const block = blankBlock('text', { md: 'hi', href: old });
+    assert.deepEqual([linkFault(old), shownLink(old), wireBlock(block).href, withSentLink(block) === block, heldLink(`${old}a`)], ['twice', old, old, true, ''], old);
+  }
+  assert.deepEqual([wireBlock(blankBlock('text', { md: 'hi', href: 'https', held: heldLink('https') })).href, heldLink('https', 'https://shop.example/')], ['', 'https://shop.example/']);
+});
+
+test('every text the page writes into the link field reads back with the same mark and the same address', () => {
+  const parts = ['https', 'http', 'https:', 'https://', 'http://', 'shop', '.example', '.', '-', '_', '/', '//', '?', '#', ':', '8080', '@', '"', ')', ';', '%', ' ', '\u200b', '\uff48ttps', '\u3002', '\u00b7', '\u2215', '\u{1f43a}', '\\'];
+  const wrong: string[] = [];
+  const look = (raw: string, more: number) => {
+    const [clean, shown] = [cleanLink(raw), shownLink(raw)];
+    const again = clean === null ? shown === raw : linkFault(shown) === null && cleanLink(shown) === clean && shownLink(shown) === shown;
+    if (!again) wrong.push(`${raw} => ${shown}`);
+    if (more) for (const part of parts) look(raw + part, more - 1);
+  };
+  look('', 3);
+  assert.deepEqual(wrong.slice(0, 20), []);
+});
+
+test('a site name with a sign that reads as a part of an address stays coded', () => {
+  const coded = (name: string) => {
+    const web = new URL(`https://${name}.example/`).href;
+    for (const raw of [`${name}.example`, web]) {
+      typedLink(raw);
+      assert.deepEqual([shownLink(raw), cleanLink(raw)], [web, web], name);
+    }
+  };
+  const signs = {
+    slash: '\u2215\u2044\u29f8\u2571\u2041\u27cb\u1735\u31d3',
+    backslash: '\u2216\u2572\u27cd\u29f5\u29f9',
+    colon: '\ua789\u02d0\u02f8\u2236\u205a\u0589',
+    question: '\u0294\u0242\u2e2e',
+    hash: '\u266f\u2317\u29e3',
+    percent: '\u2030\u2052',
+    exclamation: '\u01c3',
+    stop: '\ua60e\u166e',
+    middleDot: '\u00b7\u30fb\u2027\u2219\u22c5\u2022',
+    strokeOver: '\u0335\u0336\u0337\u0338\u20d2'
+  };
+  for (const all of Object.values(signs)) for (const sign of all) coded(`ab${sign}cd`);
+  for (const name of ['ab\u30cecd', 'ab\u0903', 'ab\u06f0cd', 'ab\u13aecd', 'l\u00b7a', 'a\u00b7l', 'l\u00b7', '\u00b7l', 'l\u00b7l\u00b7a', '\u043c\u2215\u043e', '\u65e5\u2215\u672c', '\u05d0\u05c3\u05d1', '\u0628\u061f\u0628', '\u0628\u06d4\u0628', '\u0628\u066a\u0628', 'ab\u00bdcd']) coded(name);
+  assert.equal(shownLink('xn--ab-6bv.example'), 'https://xn--ab-6bv.example/');
+  const letters = ['col\u00b7lecci\u00f3', '\u30a2\u30fb\u30a4', '\u30a2\u30fbb', '\u65e5\u30fb\u672c', '\u30ce\u30fc\u30c8', 'b6\u30ce\u30fc\u30c8', '\u0926\u0941\u0903\u0916', '\u0628\u06f0\u06f1', '\u13ae\u13a0', '\u{1f43a}', 'sh\u201dop', 'ab\u2757cd'];
+  for (const name of letters) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
+  assert.equal(shownLink('m\u00fcnchen.a\u2215b.example'), `https://m\u00fcnchen.xn--ab-6bv.example/`);
+});
+
 test('a coded site name is read as its standard says', () => {
   const samples = {
     egbpdaj6bu4bxfgehfvwxn: '\u0644\u064a\u0647\u0645\u0627\u0628\u062a\u0643\u0644\u0645\u0648\u0634\u0639\u0631\u0628\u064a\u061f',
@@ -406,7 +459,7 @@ test('no letter on the way of a right block link is marked, but for the empty si
   for (const whole of ['https://shop.example/a', 'http://shop.example', 'shop.example:8080/page', 'https.example/a', 'https-shop.example/a', 'https://https.example/a', 'https://http-shop.example/a', 'www.shop.example/a//b']) {
     for (let n = 1; n <= whole.length; n += 1) {
       const raw = whole.slice(0, n);
-      assert.equal(linkFault(raw), /^https?:\/{0,2}$/.test(raw) ? 'empty' : null, raw);
+      assert.equal(linkFault(raw), raw === 'https://https' || raw === 'https://http' ? 'twice' : /^https?(?::\/{0,2})?$/.test(raw) ? 'empty' : null, raw);
     }
   }
 });
