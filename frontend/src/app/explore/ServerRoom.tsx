@@ -1630,7 +1630,7 @@ function ChannelDialog({
       <SheetGrab onDismiss={close} />
       <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-3">
         <div>
-          <h2 id={`${id}-title`} className="border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
+          <h2 id={`${id}-title`} className="break-words border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight">
             {editing ? `edit ${voice ? '' : '#'}${base.name}` : voice ? 'add a voice channel' : 'add a channel'}
           </h2>
         </div>
