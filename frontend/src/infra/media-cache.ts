@@ -30,3 +30,7 @@ export function keepLoaded(src: string, loaded?: HTMLImageElement) {
 export function forgetLoaded(src: string) {
   held.delete(src);
 }
+
+export function forgetAllLoaded() {
+  held.clear();
+}
