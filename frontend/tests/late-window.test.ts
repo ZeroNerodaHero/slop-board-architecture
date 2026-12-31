@@ -3539,13 +3539,19 @@ const cutByTheEnd = async (waiting: boolean) => {
   await pass(500)
   const [again] = waits.splice(0)
   if (waiting) {
+    await shut()
     await press('channel-edit-one')
     type('channel-edit-name', 'newer')
     await submit('channel-edit-name')
+    await shutOne(SHUT.edit)
     lost = [PUT_ONE, () => says(500, { error: 'broke' })]
     again!.go()
     await pass(500)
     lost = null
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
   }
   type('channel-name', 'second')
   await submit('channel-name')
@@ -3575,6 +3581,69 @@ for (const [when, waiting] of [['', false], [' and a newer one of the channel wi
     assert.deepEqual([windowSent(), inWindow()], [[], 'channel name not saved: name taken'])
   })
 }
+
+for (const [when, leaves] of [['when a connection breaks', false], ['when the page leaves and comes back', true]] as const)
+  test(`settings: a name saved again is sent although the one between, sent at once ${when}, is refused`, async () => {
+    let second
+    if (leaves) second = await cutByTheEnd(false)
+    else {
+      await openOne()
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await submit('channel-name')
+      type('channel-name', 'second')
+      await submit('channel-name')
+      lost = [PUT_ONE, () => {
+        throw new TypeError('Failed to fetch')
+      }]
+      waits.splice(0)[0]!.go()
+      await pass(500)
+      second = waits.splice(0)[0]!
+      slow = null
+    }
+    windowSent()
+    type('channel-name', 'news')
+    await submit('channel-name')
+    lost = [PUT_ONE, () => {
+      lost = null
+      return says(409, { error: 'name taken' })
+    }]
+    second.go()
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow()], [['news'], [], ''])
+  })
+
+for (const [what, path, first, back, other] of [
+  ['cooldown', /^PUT .*\/cooldown$/, ['channel-cooldown-30'], ['channel-cooldown-0'], ['channel-cooldown-15']],
+  ['who sees it', /^PUT .*\/roles$/, ['channel-role-red'], ['channel-role-red'], ['channel-role-blue']]
+] as const)
+  test(`settings: the old ${what} saved again is sent although the same one, sent at once when a connection breaks, gets no answer`, async () => {
+    const saves = async (ids: readonly string[]) => {
+      for (const id of ids) await press(id)
+      await submit('channel-name')
+    }
+    await openOne()
+    slow = /^PUT /
+    await saves(first)
+    await saves(back)
+    lost = [path, () => {
+      throw new TypeError('Failed to fetch')
+    }]
+    waits.splice(0)[0]!.go()
+    await pass(500)
+    const [second] = waits.splice(0)
+    slow = null
+    await saves(other)
+    await saves(what === 'cooldown' ? back : other)
+    lost = [path, () => {
+      lost = null
+      return says(502, { error: 'no answer here' })
+    }]
+    const before = said.length
+    second!.go()
+    await pass(12_000)
+    assert.deepEqual([said.slice(before).filter((ask) => path.test(ask)).length, stage.shown, inWindow()], [1, [], ''])
+  })
 
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
@@ -3799,6 +3868,24 @@ for (const [closed, found] of [[false, true], [true, true], [false, false], [tru
     if (has(SHUT.edit)) await shutOne(SHUT.edit)
   })
 
+test('channel window: a rename the page heard of while it was out counts as stored though the group cannot be read', async () => {
+  await nameLate()
+  const [first] = waits.splice(0)
+  slow = null
+  heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one' })
+  await settle()
+  let breaks = true
+  lost = [new RegExp(`${PUT_ONE.source}|${GROUP_READ.source}`), () => {
+    if (!breaks) return says(403, { error: 'not your channel' })
+    breaks = false
+    throw new TypeError('Load failed')
+  }]
+  first!.go()
+  await pass(500)
+  lost = null
+  assert.deepEqual([has(SHUT.edit), stage.shown], [false, []])
+})
+
 test('channel window: words the page had heard of before the save do not show that a broken request stored them', async () => {
   room = counted({ about: 'old' })
   await arrive('/groups/slop')
@@ -3943,7 +4030,16 @@ test('channel window: a press of both whose about is not stored is told, also on
   newer.go()
   await pass(32_000)
   slow = null
-  assert.match(toldNow(), /"no answer"/)
+  assert.deepEqual(stage.shown, ['group-action-error: not saved: no answer'])
+})
+
+test('channel window: when another manager changed the about of a press of both without an answer, the doubt is told once the name is put back', async () => {
+  const newer = await bothThenName('one', { about: '' })
+  room = named('one', 'theirs')
+  newer.go()
+  await pass(32_000)
+  slow = null
+  assert.match(toldNow(), /save channel one/)
 })
 
 test('channel window: an older press of both that nobody overtook in the name is told at once, though a newer about is still out', async () => {
