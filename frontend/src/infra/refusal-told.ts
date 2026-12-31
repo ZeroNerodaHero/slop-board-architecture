@@ -43,13 +43,19 @@ export const errorText = (error: PressError | null): string => {
 
 export const readable = (words: Edges, pane: Edges): boolean => words.top >= pane.top - ROUNDING && words.bottom <= pane.bottom + ROUNDING;
 
+function covered(line: HTMLElement, x: number, y: number): boolean {
+  const front = document.elementFromPoint(x, y)?.closest('dialog:modal, [data-notice-room][popover]');
+  return !!front && !front.contains(line);
+}
+
 export function lineInSight(line: HTMLElement | null): boolean {
   const pane = line?.parentElement?.getBoundingClientRect();
   if (!line || !pane) return false;
   const style = getComputedStyle(line);
   const [padding = 0, height = 0, letters = 0] = [style.paddingTop, style.lineHeight, style.fontSize].map((size) => parseFloat(size) || 0);
-  const top = line.getBoundingClientRect().top + padding + (height - letters) / 2;
-  return readable({ top, bottom: top + letters }, pane);
+  const box = line.getBoundingClientRect();
+  const top = box.top + padding + (height - letters) / 2;
+  return readable({ top, bottom: top + letters }, pane) && !covered(line, box.left + 1, top + letters / 2);
 }
 
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
