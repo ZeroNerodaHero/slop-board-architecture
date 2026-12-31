@@ -10,7 +10,9 @@ import { onEvents } from '@/infra/events';
 import type { GroupChange } from '@/infra/frames';
 import { Overtaken, press, Unknown } from '@/infra/press';
 import { tellEnd } from '@/infra/refusal-told';
+import { noWipeSince } from '@/infra/shield/db';
 import { groupApi, type SealedLine } from '@/infra/shield/group-api';
+import { forgetLines, keepOnlyChannels, keptLines, linesPlace } from '@/infra/shield/group-kept';
 import { store } from '@/infra/store';
 import { reacted, reactionsOf } from '@/shared-components/reaction-list';
 
@@ -41,8 +43,13 @@ const PAGE = 50;
 const STUCK_MS = 10_000;
 const ASKS_REST_MS = 1_000;
 
+type Query = Parameters<typeof groupApi.lines>[2];
+type Page = Awaited<ReturnType<typeof groupApi.lines>>;
+
 let current: string | null = null;
+let channelsTidied = '';
 let loaded = new Map<string, object>();
+let unlooked: (() => void)[] = [];
 let unsubs: (() => void)[] = [];
 let stuckTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -127,6 +134,72 @@ function mediaPlace(group: string) {
 
 const pageOf = ({ lines, next }: { lines: SealedLine[]; next: string | null }): SealedPage => ({ lines: lines.filter(isSealedLine).map(lineOf), next });
 
+const rowOf = (id: string) => Number(id.slice(1));
+
+function linesPlaceOf(group: string, channel: string): string | null {
+  const room = store.get(roomAtom);
+  const cid = room?.channels?.find((c) => c.name === channel)?.uid;
+  return room?.name === group && room.shield && cid ? linesPlace(room.shield.id, cid) : null;
+}
+
+function forgetLine(group: string, channel: string, id: string) {
+  const place = linesPlaceOf(group, channel);
+  if (place) void forgetLines(place, [rowOf(id)]).catch(() => undefined);
+}
+
+function coveredBy({ before, after, around, limit }: Query, { lines, next }: Page): [number, number] {
+  const rows = lines.map(({ id }) => rowOf(id));
+  const [first, last] = [rows[0] ?? Infinity, rows.at(-1) ?? 0];
+  const newer = after ? rows.length : around ? rows.filter((row) => row > rowOf(around)).length : 0;
+  const cut = !!(after || around) && newer >= (after ? limit : limit - Math.max(1, Math.floor(limit / 2)));
+  return [after ? rowOf(after) + 1 : next === null ? 0 : first, before ? rowOf(before) - 1 : cut ? last : Number.MAX_SAFE_INTEGER];
+}
+
+async function dropMissing(group: string, channel: string, query: Query, page: Page): Promise<void> {
+  const place = linesPlaceOf(group, channel);
+  if (!place) return;
+  const still = noWipeSince();
+  const missingIn = (rows: number[], { lines }: Page) => {
+    const there = new Set(lines.map(({ id }) => rowOf(id)));
+    return rows.filter((row) => !there.has(row));
+  };
+  const [from, to] = coveredBy(query, page);
+  if (from > to) return;
+  for (let missing = missingIn(await keptLines(place, from, to), page); missing.length > 0; ) {
+    const asked = { before: `s${missing.at(-1)! + 1}`, limit: PAGE };
+    const now = await groupApi.lines(group, channel, asked);
+    if (!still() || linesPlaceOf(group, channel) !== place) return;
+    const [low] = coveredBy(asked, now);
+    const gone = missingIn(missing, now).filter((row) => row >= low);
+    await forgetLines(place, gone);
+    const left = missing.filter((row) => row < low);
+    if (left.length === missing.length) return;
+    missing = left;
+  }
+}
+
+async function linesOf(group: string, channel: string, query: Query): Promise<Page> {
+  const page = await groupApi.lines(group, channel, query);
+  const look = () => void dropMissing(group, channel, query, page).catch(() => undefined);
+  if (store.get(shieldStateAtom) === 'ready') look();
+  else unlooked.push(look);
+  return page;
+}
+
+function lookNow() {
+  if (store.get(shieldStateAtom) === 'ready') for (const look of unlooked.splice(0)) look();
+}
+
+function tidyChannels() {
+  const room = store.get(roomAtom);
+  const uids = room?.channels?.map((c) => c.uid) ?? [];
+  if (!room?.shield || room.name !== current || store.get(shieldStateAtom) !== 'ready' || uids.length === 0 || !uids.every((uid) => uid !== undefined)) return;
+  const now = `${room.shield.id} ${[...uids].sort().join()}`;
+  if (now === channelsTidied) return;
+  channelsTidied = now;
+  void keepOnlyChannels(room.shield.id, new Set(uids), noWipeSince()).catch(() => undefined);
+}
+
 function hooksFor(group: string): SealHooks {
   const chat = serverChat(group);
   return {
@@ -134,11 +207,12 @@ function hooksFor(group: string): SealHooks {
       groupCrypto()
         .then((m) => m.send(group, channel, text, reply, taken, key, as))
         .catch((err: unknown) => messageOf(err)),
-    older: (channel, before) => groupApi.lines(group, channel, { before, limit: PAGE }).then(pageOf),
-    newest: (channel) => groupApi.lines(group, channel, { limit: PAGE }).then(pageOf),
-    newer: (channel, after) => groupApi.lines(group, channel, { after, limit: PAGE }).then((page) => pageOf(page).lines),
-    around: (channel, id) => groupApi.lines(group, channel, { around: id, limit: PAGE }).then(pageOf),
+    older: (channel, before) => linesOf(group, channel, { before, limit: PAGE }).then(pageOf),
+    newest: (channel) => linesOf(group, channel, { limit: PAGE }).then(pageOf),
+    newer: (channel, after) => linesOf(group, channel, { after, limit: PAGE }).then((page) => pageOf(page).lines),
+    around: (channel, id) => linesOf(group, channel, { around: id, limit: PAGE }).then(pageOf),
     open: (lines) => void openLines(group, lines, true),
+    gone: (channel, id) => forgetLine(group, channel, id),
     react: (channel, line, emoji, on, as) => {
       const same = sameAccount();
       const now = chat.nameNowOf(channel);
@@ -199,7 +273,7 @@ async function loadChannel(group: string, channel: string) {
   loaded.set(channel, ask);
   const late = serverChat(group).late.open();
   try {
-    const page = await groupApi.lines(group, channel, { limit: PAGE });
+    const page = await linesOf(group, channel, { limit: PAGE });
     if (current !== group || loaded.get(channel) !== ask) return;
     const lines = late.redo(page.lines.filter(isSealedLine).map(lineOf), channel);
     serverChat(group).putSealed(channel, lines, page.next);
@@ -227,6 +301,8 @@ function enter(room: GroupRoom) {
     store.sub(groupKeysAtom, showHold),
     store.sub(shieldStateAtom, () => {
       showHold();
+      tidyChannels();
+      lookNow();
       if (store.get(shieldStateAtom) === 'ready') void groupCrypto().then((m) => m.load(group));
     })
   ];
@@ -249,6 +325,8 @@ function leave() {
   store.set(chat.sealHoldAtom, null);
   forgetUnlockAsk(`group:${group}`);
   current = null;
+  channelsTidied = '';
+  unlooked = [];
   store.set(groupKeysAtom, null);
   void cryptoLoad?.then((m) => m.close());
 }
@@ -263,10 +341,12 @@ function sync() {
   if (current !== room.name) {
     leave();
     enter(room);
+    tidyChannels();
     return;
   }
   watchStuck(shield);
   showHold();
+  tidyChannels();
 }
 
 const REASONS = ['remove', 'leave', 'ban', 'manual', 'keys-reset'];
@@ -284,6 +364,7 @@ function onFact(group: string, change: GroupChange) {
     }
     case 'sealed_delete':
       chat.removeLine(change.id, change.channel);
+      forgetLine(group, change.channel, change.id);
       return;
     case 'sealed_react':
       chat.applyReact(change.channel, change.id, change.emoji, change.who, change.on);

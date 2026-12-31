@@ -91,8 +91,32 @@ export const change = <T>(store: Store, key: IDBValidKey, next: (there: T | unde
     still
   );
 export const putIf = <T>(store: Store, key: IDBValidKey, value: T, fits: (there: T | undefined) => boolean, still: () => boolean) => change<T>(store, key, (there) => (fits(there) ? value : undefined), still);
+export const putUnless = (store: Store, key: string, value: unknown, mark: string, still: () => boolean) =>
+  run(
+    store,
+    'readwrite',
+    (s) => {
+      const told = s.get(mark);
+      told.onsuccess = () => {
+        if (told.result === undefined) s.put(value, key);
+      };
+      return told;
+    },
+    still
+  );
 export const del = (store: Store, key: IDBValidKey) => run(store, 'readwrite', (s) => s.delete(key));
-export const keysWithin = (store: Store, lo: string, hi: string) => run(store, 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(lo, hi)));
+export const delToMark = (store: Store, key: string, mark: string) =>
+  run(store, 'readwrite', (s) => {
+    const there = s.get(key);
+    there.onsuccess = () => {
+      if (there.result === undefined) return;
+      s.delete(key);
+      s.put({ k: mark }, mark);
+    };
+    return there;
+  });
+export const delWithin = (store: Store, lo: string, hi: string, still?: () => boolean) => run(store, 'readwrite', (s) => s.delete(IDBKeyRange.bound(lo, hi)), still);
+export const keysWithin = (store: Store, lo: string, hi: string, most?: number) => run(store, 'readonly', (s) => s.getAllKeys(IDBKeyRange.bound(lo, hi), most));
 export const within = <T>(store: Store, lo: string, hi: string) => run<T[]>(store, 'readonly', (s) => s.getAll(IDBKeyRange.bound(lo, hi)) as IDBRequest<T[]>);
 
 const withSelf = async (stores: Store[], act: (tx: IDBTransaction, held: boolean, self: unknown) => boolean): Promise<boolean> => {

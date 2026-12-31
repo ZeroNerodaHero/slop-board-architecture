@@ -17,10 +17,11 @@ import { Unknown } from '@/infra/press';
 import { type Bytes, b64u, random, sameBytes, utf8 } from '@/infra/shield/codec';
 import { get, noWipeSince, put, within } from '@/infra/shield/db';
 import { fitBlobs, mentionsOf, midOf, NO_MEDIA, seenCheck } from '@/infra/shield/dm-logic';
-import { addSeen, cacheGet, cachePut, sawKept, seenBook } from '@/infra/shield/dm-store';
+import { addSeen, cacheGet, type Cached, cachePutUnless, sawKept, seenBook } from '@/infra/shield/dm-store';
 import { openGroup, sealGroup } from '@/infra/shield/envelope';
 import { groupApi, type GroupShieldLoad } from '@/infra/shield/group-api';
 import { checkGroup, epochOf, epochWire, wrapOf, wrapWire } from '@/infra/shield/group-check';
+import { goneMark, isMarkedGone, lineKeyOf, linesPlace, nameGroup, noLeaveSince, wentGone } from '@/infra/shield/group-kept';
 import { createEpoch, type Epoch, isForOtherKey, openWrap, type Reason, REASONS, wrapTo } from '@/infra/shield/group-keys';
 import { type EmbedCard, type Inner, type MediaRef, textInner } from '@/infra/shield/inner';
 import { fromWire, type PublicKey } from '@/infra/shield/keys';
@@ -66,6 +67,17 @@ const unheard = new Set<string>();
 const jitter = (ms: number) => Math.floor(Math.random() * ms);
 const placeOf = (sid: string) => `group:${sid}`;
 const rowOf = (id: string) => Number(id.slice(1));
+const staysHere = (group: string) => {
+  const unwiped = noWipeSince();
+  const inside = noLeaveSince(group);
+  return () => unwiped() && inside();
+};
+
+async function keepLine(cache: CryptoKey, place: string, entry: Cached, still: () => boolean) {
+  const key = lineKeyOf(place, entry.id);
+  await cachePutUnless(cache, place, entry, goneMark(key), () => still() && !wentGone(key)).catch(() => undefined);
+}
+
 const wipeKeys = (keys: Map<number, Uint8Array>) => {
   for (const K of keys.values()) K.fill(0);
   keys.clear();
@@ -203,7 +215,7 @@ const reload = (group: string, trying = false) => (current === group ? load(grou
 
 export async function load(group: string, fresh = false, trying = false): Promise<void> {
   const mine = ++gen;
-  const still = noWipeSince();
+  const still = staysHere(group);
   current = group;
   const signer = shieldSigner();
   const cache = shieldCacheKey();
@@ -277,6 +289,7 @@ export async function load(group: string, fresh = false, trying = false): Promis
   if (open) wipeKeys(open.keys);
   const keys = checked.state === 'ok' ? checked.keys : new Map<number, Bytes>();
   open = { group, sid, epochs: valid, keys, newest: checked.newest, names: namesOf(info), book, keeper: info.keeper, opening: new Map() };
+  void nameGroup(group, sid, still).catch(() => undefined);
   for (const [n, K] of keys) {
     const copy = Uint8Array.from(K);
     void keepKey(cache, sid, n, copy, still)
@@ -303,7 +316,7 @@ function cidOf(channel: string | undefined): string | null {
   return (store.get(roomAtom)?.channels ?? []).find((c) => c.name === channel)?.uid ?? null;
 }
 
-async function quoteOf(group: string, id: string): Promise<ChatReply | undefined> {
+async function quoteOf(group: string, channel: string | undefined, id: string): Promise<ChatReply | undefined> {
   const there = store.get(serverChat(group).linesAtom).find((l) => l.id === id);
   if (there && there.lock === 'ok') {
     return {
@@ -318,13 +331,16 @@ async function quoteOf(group: string, id: string): Promise<ChatReply | undefined
   }
   const o = open;
   const cache = shieldCacheKey();
-  const hit = o && cache ? await cacheGet(cache, placeOf(o.sid), rowOf(id)).catch(() => null) : null;
-  if (!hit || !o) return undefined;
+  const cid = cidOf(channel);
+  if (!o || !cache || !cid) return undefined;
+  const place = linesPlace(o.sid, cid);
+  const hit = await cacheGet(cache, place, rowOf(id)).catch(() => null);
+  if (!hit) return (await isMarkedGone(lineKeyOf(place, rowOf(id))).catch(() => false)) ? { id, gone: true } : undefined;
   return { id, from: o.names.get(hit.from) ?? '', text: [...hit.inner.text].slice(0, QUOTE_CHARS).join(''), images: hit.inner.images.length };
 }
 
 async function shownOf(group: string, sid: string, line: ChatLine, inner: Inner, from: string): Promise<Partial<ChatLine>> {
-  const reply = typeof inner.reply?.id === 'string' ? await quoteOf(group, inner.reply.id) : undefined;
+  const reply = typeof inner.reply?.id === 'string' ? await quoteOf(group, line.channel, inner.reply.id) : undefined;
   const media = mediaOf(inner, placeOf(sid), from);
   if (line.embedHidden) delete media.embed;
   return { text: inner.text, mentions: inner.mentions.length > 0 ? inner.mentions : undefined, reply, ...media, lock: 'ok' };
@@ -332,14 +348,16 @@ async function shownOf(group: string, sid: string, line: ChatLine, inner: Inner,
 
 async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<ChatLine>> {
   const still = noWipeSince();
+  const stays = staysHere(group);
   const cache = shieldCacheKey();
   const from = line.fromId;
   const cid = cidOf(line.channel);
   if (!cache || !from || !cid) return { lock: 'bad' };
+  const place = linesPlace(o.sid, cid);
   const row = rowOf(line.id);
   const mid = (line.sealed as { mid?: unknown }).mid;
   const seenKey = `g:${from}`;
-  const hit = await cacheGet(cache, placeOf(o.sid), row).catch(() => null);
+  const hit = await cacheGet(cache, place, row).catch(() => null);
   if (hit && hit.mid === mid && hit.from === from) {
     sawKept(seenKey, hit.mid, row, still);
     return shownOf(group, o.sid, line, hit.inner, from);
@@ -357,7 +375,7 @@ async function openOne(group: string, o: Open, line: ChatLine): Promise<Partial<
   const seen = seenCheck(book, opened.mid, row);
   if (seen === 'swapped' || seen === 'replay') return { lock: 'bad' };
   if (seen === 'new') addSeen(seenKey, book, opened.mid, row, still);
-  await cachePut(cache, placeOf(o.sid), { id: row, from, at: line.at, mid: opened.mid, inner: opened.inner }, still).catch(() => undefined);
+  await keepLine(cache, place, { id: row, from, at: line.at, mid: opened.mid, inner: opened.inner }, stays);
   return shownOf(group, o.sid, line, opened.inner, from);
 }
 
@@ -434,7 +452,7 @@ export async function send(group: string, channel: string, text: string, reply: 
   if (!cid) return 'update the app to chat here';
   if (taken.pictures.some((p) => !p.sealed) || (taken.video && !taken.video.sealed) || (taken.voice && !taken.voice.sealed)) return NO_MEDIA;
   const same = sameAccount();
-  const still = noWipeSince();
+  const still = staysHere(group);
   const words = encodeEmotes(text, group);
   if ([...plainEmotes(words)].length > SEALED_CHARS) return 'too long';
   const images = taken.pictures.map((p) => p.sealed as MediaRef);
@@ -468,7 +486,7 @@ export async function send(group: string, channel: string, text: string, reply: 
       if (!isSealedLine(answer)) return null;
       const line = lineOf(answer);
       const cache = shieldCacheKey();
-      if (cache) await cachePut(cache, placeOf(o.sid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }, still).catch(() => undefined);
+      if (cache) await keepLine(cache, linesPlace(o.sid, cid), { id: rowOf(line.id), from: signer.userId, at: line.at, mid: midOf(answer.sealed) ?? wire.mid, inner }, still);
       const shown = await shownOf(group, o.sid, line, inner, signer.userId);
       if (same()) serverChat(group).addSealed(channel, { ...line, ...unlessLocked(shown) });
       return null;
@@ -592,7 +610,7 @@ export async function flip(group: string, keepers: string[]): Promise<string | n
   if (!signer || !cache) return LOCKED;
   const same = sameAccount();
   const still = stillAllowed();
-  const kept = noWipeSince();
+  const kept = staysHere(group);
   const stopped = () => (same() ? LOCKED : null);
   const shieldId = crypto.randomUUID();
   const keyed = new Map<string, PublicKey>();
