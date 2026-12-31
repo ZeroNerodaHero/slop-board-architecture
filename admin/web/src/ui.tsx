@@ -98,7 +98,9 @@ export function Tooltip({ content, children }: { content: string | null; childre
       className="contents"
       onPointerEnter={show}
       onPointerLeave={hide}
-      onFocus={show}
+      onFocus={(e) => {
+        if (e.target.matches(':focus-visible')) show();
+      }}
       onBlur={hide}
       onPointerDown={hide}
       onKeyDown={(e) => {
@@ -116,6 +118,16 @@ export function Tooltip({ content, children }: { content: string | null; childre
         {content}
       </span>
     </span>
+  );
+}
+
+export function Cut({ text }: { text: string }) {
+  return (
+    <Tooltip content={text}>
+      <span className="block min-w-0">
+        <span className="pointer-events-none block truncate">{text}</span>
+      </span>
+    </Tooltip>
   );
 }
 
@@ -345,14 +357,14 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Chip({ children, tone = 'plain' }: { children: ReactNode; tone?: 'plain' | 'blue' | 'red' | 'green' }) {
+export function Chip({ children, tone = 'plain', className }: { children: ReactNode; tone?: 'plain' | 'blue' | 'red' | 'green'; className?: string }) {
   const tones = {
     plain: 'border-primaryStroke text-textSecondary',
     blue: 'border-primaryBlue/50 text-primaryBlue',
     red: 'border-decrease/50 text-decrease',
     green: 'border-increase/50 text-increase'
   };
-  return <span className={cn('inline-flex h-6 items-center rounded-control border px-2 text-xs font-semibold', tones[tone])}>{children}</span>;
+  return <span className={cn('inline-flex h-6 items-center rounded-control border px-2 text-xs font-semibold', tones[tone], className)}>{children}</span>;
 }
 
 export function Avatar({ name, src, size = 24, className }: { name: string; src: string | null; size?: number; className?: string }) {

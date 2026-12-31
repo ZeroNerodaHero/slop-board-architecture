@@ -368,7 +368,7 @@ function Status({ count, bad, savedAt }: { count: number; bad: boolean; savedAt:
   const tone = bad ? 'text-decrease' : count ? 'text-primaryBlue' : 'text-textTertiary';
   const dot = bad ? 'bg-decrease' : count ? 'bg-primaryBlue' : 'bg-increase';
   return (
-    <span id="sheet-status" aria-live="polite" className={cn('flex w-32 items-center gap-1.5 text-xs', tone)}>
+    <span id="sheet-status" aria-live="polite" className={cn('flex w-32 max-w-full items-center gap-1.5 text-xs', tone)}>
       <span aria-hidden className={cn('h-2 w-2 shrink-0', dot)} />
       <span className="truncate">{bad ? 'fix red rows' : count ? `${count} unsaved` : savedAt ? `saved ${savedAt}` : 'saved'}</span>
     </span>
@@ -381,6 +381,7 @@ export function BoardSheet({
   edits,
   onEdit,
   hidden,
+  covered,
   collapsed,
   onCollapse,
   onSaved,
@@ -391,6 +392,7 @@ export function BoardSheet({
   edits: Edits;
   onEdit: (e: Edits) => void;
   hidden: boolean;
+  covered: boolean;
   collapsed: boolean;
   onCollapse: () => void;
   onSaved: () => void;
@@ -441,9 +443,9 @@ export function BoardSheet({
   );
 
   return (
-    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-1 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden', collapsed && 'lg:hidden')}>
+    <aside id="board-sheet" aria-label="settings" className={cn('flex min-w-0 flex-1 flex-col bg-backgroundSecondary/55 lg:border-l lg:border-primaryStroke', hidden && 'max-lg:hidden', covered && 'invisible [&_dialog]:visible', collapsed && 'lg:hidden')}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-primaryStroke px-4 lg:border-b max-lg:sticky max-lg:bottom-0 max-lg:order-last max-lg:h-auto max-lg:border-t max-lg:bg-backgroundSecondary max-lg:pb-[calc(0.5rem+env(safe-area-inset-bottom))] max-lg:pt-2">
-        <h2 className="mr-auto border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">
+        <h2 className="mr-auto shrink-0 border-l-2 border-primaryBlue pl-2 text-sm font-semibold max-lg:hidden">
           <button
             id="sheet-collapse"
             type="button"
@@ -456,7 +458,7 @@ export function BoardSheet({
             <RiArrowRightSLine aria-hidden size={16} />
           </button>
         </h2>
-        <span className="max-lg:mr-auto">
+        <span className="min-w-0 max-lg:mr-auto">
           <Status count={dirty.size} bad={bad.size > 0} savedAt={savedAt} />
         </span>
         <Button id="sheet-revert" disabled={!dirty.size || busy} onClick={() => onEdit({})}>

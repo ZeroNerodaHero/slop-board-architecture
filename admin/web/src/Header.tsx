@@ -79,7 +79,7 @@ export function Header({
   standalone: boolean;
   onOut: () => void;
   onGitHubOut: () => void;
-  back?: { label: string; path: string };
+  back?: { label: string; path: string; narrow?: boolean };
   onAudit: () => void;
   auditOpen: boolean;
   onPassword?: () => void;
@@ -88,7 +88,7 @@ export function Header({
     <header className="flex flex-wrap items-center gap-2 md:flex-nowrap md:gap-3">
       {back && (
         <Tooltip content={back.label}>
-          <button id="back" type="button" aria-label={back.label} onClick={() => go(back.path)} className={ICON_BUTTON}>
+          <button id="back" type="button" aria-label={back.label} onClick={() => go(back.path)} className={cn(ICON_BUTTON, back.narrow && 'lg:hidden')}>
             <RiArrowLeftLine aria-hidden size={16} />
           </button>
         </Tooltip>

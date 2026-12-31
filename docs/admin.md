@@ -189,6 +189,17 @@ the edge cache, and keeps the row and the stored file. A removed upload answers 
 `/api/chat-images`, `/api/chat-audio`, `/api/board-files` and `/api/chat-videos`, and its row says
 `taken down`. Asking again is a 204 that changes nothing.
 
+A board's page (`BoardThreads.tsx`) has the table of threads on the left and one panel on the right. At
+`/boards/<slug>` the panel is the settings, at `/boards/<slug>/<thread>` it is that thread's posts
+(`ThreadPanel` in `BoardPosts.tsx`), drawn over the settings, which stay mounted with what is not saved.
+The first thread is one step in the browser's history and the next ones replace it (`openThread` and
+`leaveThread` in `nav.ts`). Under 1024 px the posts take the full width instead. A table narrower than
+720 px leaves out the `no.` and `imgs` columns and draws every state as an icon. An icon alone goes
+through `IconAction`, which gives it its word as a tooltip and `aria-label`.
+
+Safari shows its own tooltip over an element that cuts its text with dots. Under a `Tooltip`, put the
+cut text in an inner element with `pointer-events-none` (`Cut` in `ui.tsx`), so only ours shows.
+
 The news editor has the markdown box on the left and a live preview on the right, under the box on a
 phone. The preview is `NewsCard` in `news-text.tsx`: the row `/news` shows on a phone, its body drawn by the
 same `NewsBody`, in the site's default dark colors. The posts of a thread are drawn by `PostText.tsx` with the site's

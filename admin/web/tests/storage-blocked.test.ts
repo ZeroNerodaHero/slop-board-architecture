@@ -264,6 +264,22 @@ test('storage working: theme, range and board settings are kept over a reload', 
   assert.ok(asked.includes('/api/overview?range=30d'));
 });
 
+test('a thread address opens the folded panel with its posts, and leaving it brings the settings back', async () => {
+  kept['admin.board-sheet.collapsed'] = '1';
+  await open('/boards/random/hello-1a2b3c');
+  assert.ok(shown('board-page'));
+  assert.ok(shown('thread-panel'));
+  assert.ok(!shown('sheet-expand'));
+  assert.ok(asked.includes('/api/boards-admin/boards/random/threads/hello-1a2b3c/posts'));
+  assert.ok(find('id', 'board-sheet')!.attrs.class.split(' ').includes('invisible'));
+  const before = asked.length;
+  await visit('/boards/random');
+  assert.ok(!shown('thread-panel'));
+  assert.ok(!shown('sheet-expand'));
+  assert.ok(!find('id', 'board-sheet')!.attrs.class.split(' ').includes('invisible'));
+  assert.equal(asked.length, before);
+});
+
 test('storage full: a value another tab saves later wins over the one that could not be saved', async () => {
   storage = 'full';
   user = null;
