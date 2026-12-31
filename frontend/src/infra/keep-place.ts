@@ -71,6 +71,11 @@ export function offPlace(el: HTMLElement, was: Resized): number | null {
   return null;
 }
 
+export function payResized(el: HTMLElement, was: Resized): void {
+  const off = offPlace(el, was) ?? 0;
+  if (Math.abs(off) > 0.5) correct(el, off);
+}
+
 export function rowOnScreen(el: HTMLElement, id: string | null, off = 0): HTMLElement | null {
   const row = id === null ? null : el.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`);
   if (!row) return null;

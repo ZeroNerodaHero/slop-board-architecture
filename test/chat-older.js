@@ -364,7 +364,12 @@ async function staysLanded(page, id, act = null, comes = null) {
         opens([id], on);
         if (performance.now() < until) requestAnimationFrame(() => setTimeout(() => blinks(id, until, !on)));
       };
+      const opensEach = ([ids, ...rest]) => {
+        opens(ids);
+        if (rest.length) requestAnimationFrame(() => setTimeout(() => opensEach(rest)));
+      };
       const come = () => {
+        if (comes.each) return opensEach(comes.each);
         if (!comes.ids) return window.landsOlder();
         opens(comes.ids);
         if (comes.blinks) blinks(comes.blinks, performance.now() + comes.long);
@@ -1078,6 +1083,19 @@ const CASES = {
     for (const n of [230, 221, 212]) {
       const ids = Array.from({ length: 7 }, (_, i) => lineOf(n - i - 1).id);
       moves.push(await staysLanded(page, lineOf(n).id, null, { ids, blinks: lineOf(n + 1).id, long: BLINKS_MS, after: 1, wait: 0, most: STANDS_PX }));
+      await tell(page, [{ resume: true }]);
+      await page.waitForTimeout(1300);
+    }
+    return `${moves.map((by) => by.toFixed(1)).join(', ')}px`;
+  },
+  'link previews that open one after another above the line of a jump do not take it away': async ({ page }) => {
+    const moves = [];
+    for (const n of [230, 221, 212]) {
+      const above = Array.from({ length: 24 }, (_, i) => lineOf(n - i - 1).id);
+      const each = [above.slice(0, 5), above.slice(5, 10), ...above.slice(10).map((id) => [id])];
+      moves.push(await staysLanded(page, lineOf(n).id, null, { each, after: 3, wait: 0, most: STANDS_PX }));
+      const tall = await page.evaluate((id) => document.querySelector(`#chat-lines [data-id="${id}"]`).getBoundingClientRect().height, lineOf(n - 1).id);
+      expect(tall > 50, `the line above is ${tall}px tall`);
       await tell(page, [{ resume: true }]);
       await page.waitForTimeout(1300);
     }
