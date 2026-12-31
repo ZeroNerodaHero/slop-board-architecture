@@ -217,7 +217,14 @@ function ConfirmBox({
         {title}
       </h2>
       {closable && (
-        <button id={`${id}-close`} type="button" aria-label="close" disabled={held} onClick={pressed} className={cn(TOOL, 'absolute right-3.5 top-3.5')}>
+        <button
+          id={`${id}-close`}
+          type="button"
+          aria-label="close"
+          disabled={held}
+          onClick={pressed}
+          className={cn(TOOL, 'absolute right-3.5 top-3.5', opensOn === 'close' && 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue')}
+        >
           <RiCloseLine size={14} aria-hidden />
         </button>
       )}

@@ -275,7 +275,7 @@ const askStays = (size, yes) => async (page) => {
     expect(at === 'shield-optin-screen-close' && sent.length === 0 && bar.length === 1 && bar[0].includes('private dm pending'), `opened by ${how} the window is on ${at}, after enter the page sent "${sent}" and the bar is ${JSON.stringify(bar)}`);
   };
   await opens('a press', () => page.locator('#friend-chat-shield-view').click());
-  await opens('a key', () => page.keyboard.press('Enter'));
+  await opens('a key', () => page.locator('#friend-chat-shield-view').press('Enter'));
 };
 
 const HALF_TYPED = { isComposing: true, keyCode: 229 };
