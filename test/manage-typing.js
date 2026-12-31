@@ -1848,7 +1848,7 @@ const UNTOUCHED = {
     await it.leaves();
     await it.answer();
   }, 'one', 1, null],
-  'then the save is refused': [['one'], (it) => it.answer(), 'owner', 1, /^owner role not saved: not allowed$/]
+  'then the save is refused': [['one'], (it) => it.answer(), 'owner', 1, /^not allowed$/]
 };
 for (const [how, [typed, goes, last, sent, says]] of Object.entries(UNTOUCHED))
   for (const [held, newsFirst] of Object.entries(FIRST_SAVE).filter(([held]) => !says || held === 'on its way'))
