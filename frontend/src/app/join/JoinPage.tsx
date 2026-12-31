@@ -6,8 +6,11 @@ import { type InviteError, inviteError } from '@/app/join/invite-error';
 import { messageOf, statusOf } from '@/infra/api';
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
+import { presses } from '@/infra/atoms/group-presses';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { groupPath } from '@/infra/group-slugs';
+import { surelyNotDone } from '@/infra/press';
+import { nameGroup, tellEnd } from '@/infra/refusal-told';
 import { samePage } from '@/infra/same-page';
 import { groupApi, type InvitePreview } from '@/infra/shield/group-api';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -29,7 +32,14 @@ export function JoinPage() {
   const [busy, setBusy] = useState(false);
   const [sentAs, setSentAs] = useState<string | null>(null);
   const sent = !!me && sentAs === me;
-  useLayoutEffect(() => onAccountLeft(() => setError('')), []);
+  useLayoutEffect(
+    () =>
+      onAccountLeft(() => {
+        setError('');
+        setBusy(false);
+      }),
+    []
+  );
 
   useEffect(() => {
     let live = true;
@@ -49,7 +59,7 @@ export function JoinPage() {
     setBusy(true);
     setError('');
     try {
-      const answer = await groupApi.joinByCode(code);
+      const answer = await presses.joinByCode(preview.group, code, preview.auto_approve);
       if (answer?.pending) {
         setSentAs(me ?? null);
         return;
@@ -57,9 +67,14 @@ export function JoinPage() {
       reconnectChat();
       if (same() && here()) navigate(groupPath(preview.group));
     } catch (err) {
-      if (same() && !showIpBan(err, preview.group, preview.title)) setError(messageOf(err));
+      if (!same() || showIpBan(err, preview.group, preview.title)) return;
+      if (statusOf(err) !== undefined && surelyNotDone(err)) setError(messageOf(err));
+      else {
+        nameGroup(preview.group, title);
+        tellEnd(preview.group, 'joined', undefined, err);
+      }
     } finally {
-      setBusy(false);
+      if (same()) setBusy(false);
     }
   }
 
