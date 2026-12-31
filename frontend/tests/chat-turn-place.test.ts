@@ -159,9 +159,11 @@ class Sizes {
   run: (seen: { target: unknown }[]) => void
   constructor(run: (seen: { target: unknown }[]) => void) {
     this.run = run
+  }
+  observe = (el: unknown) => {
+    this.on.add(el)
     sizes.add(this)
   }
-  observe = (el: unknown) => void this.on.add(el)
   unobserve = nothing
   disconnect = () => void sizes.delete(this)
 }
@@ -431,25 +433,37 @@ test('a jump that lands is not aimed twice', () => {
   assert.equal(log().scrollTop, middleOf(20) + 60, 'a line still on screen is left alone')
 })
 
-test('a jump leaves its line alone while the lines around it keep changing height', () => {
-  const embed = { url: 'https://a.example/', title: 'a page' }
-  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
-  jumpTo(20)
-  draw(3)
-  for (let i = 0; i < 24; i += 1) {
-    act(() => talks.onWire({ type: 'embed', id: line(21).id, embed: i % 2 ? null : embed }, 'talk'))
-    globalThis.opened = { from: 20, by: VIEW }
-    draw(1)
-    assert.equal(log().scrollTop, middleOf(20), `turn ${i}`)
-  }
-  act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
-  draw(1)
-  assert.equal(log().scrollTop, middleOf(20) + VIEW, 'the height that came above is paid once')
-  act(() => room.resume(false))
-  draw()
-})
-
 const measured = () => act(() => sizes.forEach((one) => one.run([...one.on].map((target) => ({ target })))))
+const cardsRest = () => {
+  for (let i = 0; i < 12; i += 1) {
+    measured()
+    draw(1)
+  }
+}
+
+for (const [when, before, paid] of [
+  ['', nothing, VIEW],
+  [', also just after a wheel, when it is paid once the wheel rests', () => act(() => log().heard.wheel!.forEach((run) => run({ deltaY: -1 }))), 0]
+] as const)
+  test(`a jump leaves its line alone while the lines around it keep changing height${when}`, () => {
+    const embed = { url: 'https://a.example/', title: 'a page' }
+    const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+    before()
+    jumpTo(20)
+    draw(3)
+    for (let i = 0; i < 24; i += 1) {
+      act(() => talks.onWire({ type: 'embed', id: line(21).id, embed: i % 2 ? null : embed }, 'talk'))
+      globalThis.opened = { from: 20, by: VIEW }
+      draw(1)
+      assert.equal(log().scrollTop, middleOf(20) + (i ? paid : 0), `turn ${i}`)
+    }
+    clock += 1000
+    cardsRest()
+    assert.equal(log().scrollTop, middleOf(20) + VIEW, 'the height that came above is paid once')
+    act(() => room.resume(false))
+    draw()
+  })
+
 const previewsBeforePaint = (before = nothing) => {
   const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
   const comes = (embed: object | null) => act(() => [19, 18, 17].forEach((n) => talks.onWire({ type: 'embed', id: line(n).id, embed }, 'talk')))
@@ -518,6 +532,69 @@ test('previews leave the line of a jump where it was seen also when the jump cut
   draw()
   assert.equal(log().lines.length, had)
   older = Promise.resolve([])
+})
+
+const CARD = 68
+const cardsInTurn = (count: number, each: (scrolled: number, lift: number) => void, from = 0) => {
+  const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+  const embed = { url: 'https://a.example/', title: 'a page' }
+  for (let i = from; i < from + count; i += 1) {
+    act(() => {
+      talks.onWire({ type: 'embed', id: line(i % 10).id, embed: i % 20 < 10 ? embed : null }, 'talk')
+      globalThis.opened = { from: 10, by: CARD * (i + 1) }
+    })
+    draw(1)
+    measured()
+    const lift = Number(/translateY\((-?[\d.]+)px\)/.exec(String((log().querySelector(LIST)!.style as { transform?: string }).transform))?.[1] ?? 0)
+    each(log().scrollTop, lift)
+  }
+}
+const cardsGo = () => {
+  globalThis.opened = { from: 0, by: 0 }
+  act(() => room.resume(false))
+  draw()
+}
+
+for (const [name, starts] of [
+  ['the line of a jump', () => (jumpTo(20), draw())],
+  ['the line being read', () => readAt(300)]
+] as const)
+  test(`previews that open one after another above ${name} are paid as they come, so the list goes on drawing it`, () => {
+    starts()
+    const from = log().scrollTop
+    let most = 0
+    cardsInTurn(20, (scrolled, lift) => {
+      most = Math.max(most, Math.abs(lift))
+      assert.equal(scrolled - lift - from, globalThis.opened.by, 'the line is painted where it was')
+    })
+    assert.ok(most <= CARD, `the chat owed ${most} px, more than one preview`)
+    cardsRest()
+    assert.equal(log().scrollTop - from, globalThis.opened.by)
+    cardsGo()
+  })
+
+test('previews that open one after another do not scroll the chat under a finger or a wheel, and are paid once it rests', () => {
+  const row = new FakeElement('p')
+  const hands = {
+    finger: () => log().heard.touchstart!.forEach((run) => run({ target: row, touches: [{ clientY: 0 }] })),
+    wheel: () => log().heard.wheel!.forEach((run) => run({ deltaY: 1 }))
+  }
+  for (const [name, take] of Object.entries(hands)) {
+    jumpTo(20)
+    draw()
+    cardsInTurn(3, nothing)
+    act(take)
+    const { scrollTop } = log()
+    cardsInTurn(8, (scrolled) => assert.equal(scrolled, scrollTop, name), 3)
+    if (name === 'finger') {
+      row.heard.touchend!.forEach((run) => run({ touches: [] }))
+      tellWindow('touchend')
+    }
+    clock += 1000
+    cardsRest()
+    assert.equal(log().scrollTop - middleOf(20), globalThis.opened.by, name)
+    cardsGo()
+  }
 })
 
 test('a hand on the wheel, a finger, or a key ends the jump where it is', () => {

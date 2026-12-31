@@ -80,7 +80,7 @@ import { ChatSkeleton } from '@/shared-components/ChatSkeleton';
 import { ChatEmpty } from '@/shared-components/ChatEmpty';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { type RecordedClip, useChatRecorder } from '@/shared-components/useVoiceRecorder';
-import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
+import { backTo, correct, corrected, keepResized, liftOf, type LineSpot, lineSpotIn, offPlace, payResized, placeIn, type Resized, resizedNow, rowOnScreen, shiftToStay, showLineSpot } from '@/infra/keep-place';
 import { seenRows } from '@/infra/chat-window';
 import { fingerInGlide, forgetScroll, GLIDE_MS, glidesOn, handOn, keepFocus, noteScrollUp, pressing, turning, userScrolling, watchScrollIntent } from '@/infra/keyboard';
 import { chatTopicOf, compareIds } from '@/infra/rt/wire';
@@ -981,7 +981,10 @@ const ChatLog = memo(function ChatLog({
     const list = el?.querySelector<HTMLElement>(ROWS);
     if (!el || !list) return;
     unshift.current?.stop();
-    holding.current?.stop();
+    const running = holding.current;
+    running?.stop();
+    const byHand = !landedOn.current && (handOn(el) || turning(el));
+    if (running && !byHand && !turnsFree(el) && !ends?.()) payResized(el, was);
     holding.current = { was, ends, stop: keepResized(el, list, was, () => (holding.current = null), () => turnsFree(el), ends) };
   }, []);
 
