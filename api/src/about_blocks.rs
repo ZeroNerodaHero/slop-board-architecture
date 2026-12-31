@@ -2655,6 +2655,8 @@ mod tests {
 
         let (code, page) = put("two", Some("stamp-02"), Some(vec![start.clone(), "stamp-01".into()])).await;
         assert_eq!((code, version(&page).as_str()), (StatusCode::OK, "stamp-02"));
+        let stored = || async { sqlx::query_scalar::<_, DateTime<Utc>>("SELECT about_stamp_at FROM users WHERE id = $1").bind(id).fetch_one(&s.db).await.unwrap() };
+        let saved_at = stored().await;
         let (code, late) = put("one", Some("stamp-01"), Some(vec![start.clone()])).await;
         assert_eq!((code, late["code"].as_str(), version(&late).as_str()), (StatusCode::CONFLICT, Some("draft_moved"), "stamp-02"));
         let written = |v: &Value| v["now"].as_i64().unwrap() - v["age"].as_i64().unwrap();
@@ -2665,6 +2667,7 @@ mod tests {
         assert!(later["now"].as_i64() > late["now"].as_i64() && later["age"].as_i64() > late["age"].as_i64());
         assert!((written(&later) - written(&late)).abs() < 1_000 && (written(&later) - written(&page)).abs() < 1_000);
 
+        assert_eq!(stored().await, saved_at, "a refused save and a read leave the time of the last one");
         sqlx::query("UPDATE users SET about_stamp_at = about_stamp_at + interval '1 hour' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
         let ahead = read().await;
         assert!(ahead["age"].as_i64().unwrap() < 0);
