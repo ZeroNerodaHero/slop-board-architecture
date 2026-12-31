@@ -6,7 +6,6 @@ import { CatalogTile, NoThreads, OpText } from '@/app/board/catalog'
 import { LastPost } from '@/app/board/clock'
 import { boardColor } from '@/app/board/data'
 import { LeadThumb } from '@/app/board/lead-thumb'
-import { useNearScreen } from '@/app/board/near-screen'
 import { NewThreadButton } from '@/app/board/new-thread-button'
 import { type ListSpot, spotAt, spotTop } from '@/app/board/phone-spot'
 import { useFilters } from '@/app/board/prefs'
@@ -182,7 +181,7 @@ function Row({ card }: { card: ThreadCard }) {
   )
 }
 
-const Card = memo(function Card({ card, near }: { card: ThreadCard; near: boolean }) {
+const Card = memo(function Card({ card }: { card: ThreadCard }) {
   const pictured = !!card.thumb || !!card.video
   return (
     <Link
@@ -192,7 +191,7 @@ const Card = memo(function Card({ card, near }: { card: ThreadCard; near: boolea
     >
       {pictured && (
         <span className={cn('relative block overflow-hidden bg-backgroundTertiary', CARD_PICTURE)}>
-          {near && <LeadThumb src={card.thumb} video={card.video} side={320} />}
+          <LeadThumb src={card.thumb} video={card.video} side={320} />
         </span>
       )}
       <span className={CARD_WORDS}>
@@ -210,14 +209,9 @@ const Tile = memo(CatalogTile)
 
 const LIST: Record<PhoneView, string | undefined> = { rows: undefined, cards: CARDS, columns: COLUMNS }
 
-function PictureThread({ card, view, color }: { card: ThreadCard; view: PhoneView; color: string }) {
-  const row = useRef<HTMLLIElement>(null)
-  const near = useNearScreen(row, '#phone-board')
-  return (
-    <li ref={row} className="min-w-0">
-      {view === 'cards' ? <Card card={card} near={near} /> : <Tile card={card} color={color} locks pictured={near} />}
-    </li>
-  )
+function Thread({ card, view, color }: { card: ThreadCard; view: PhoneView; color: string }) {
+  if (view === 'rows') return <Row card={card} />
+  return <li className="min-w-0">{view === 'cards' ? <Card card={card} /> : <Tile card={card} color={color} locks />}</li>
 }
 
 export function PhoneBoard({
@@ -311,9 +305,9 @@ export function PhoneBoard({
         <NoThreads id="phone-board-empty" total={failed ? null : total} />
       ) : (
         <ul key={view} ref={list} id="phone-board-list" data-view={view} className={LIST[view]}>
-          {cards.map((card) =>
-            view === 'rows' ? <Row key={card.slug} card={card} /> : <PictureThread key={card.slug} card={card} view={view} color={boardColor(hue)} />
-          )}
+          {cards.map((card) => (
+            <Thread key={card.slug} card={card} view={view} color={boardColor(hue)} />
+          ))}
         </ul>
       )}
     </div>

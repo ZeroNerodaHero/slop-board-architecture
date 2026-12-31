@@ -93,11 +93,11 @@ interface FoundTile {
   text: ReactNode
 }
 
-const TileTop = memo(function TileTop({ card, bare, pictured }: { card: ThreadCard; bare: boolean; pictured: boolean }) {
+const TileTop = memo(function TileTop({ card, bare }: { card: ThreadCard; bare: boolean }) {
   return (
     <>
       <span className="relative mb-1 flex h-[150px] w-full items-center justify-center overflow-hidden bg-backgroundTertiary">
-        {pictured && <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />}
+        <LeadThumb src={card.thumb} video={card.video} side={320} className="group-hover:brightness-110" />
       </span>
       <span className="flex min-h-4 items-center gap-2 font-code text-xs tabular-nums text-textTertiary">
         {!bare && (
@@ -122,7 +122,7 @@ const TileTop = memo(function TileTop({ card, bare, pictured }: { card: ThreadCa
   )
 })
 
-export function CatalogTile({ card, color, found, locks = false, pictured = true }: { card: ThreadCard; color: string; found?: FoundTile; locks?: boolean; pictured?: boolean }) {
+export function CatalogTile({ card, color, found, locks = false }: { card: ThreadCard; color: string; found?: FoundTile; locks?: boolean }) {
   const lines = opLines(card.excerpt)
   return (
     <Link
@@ -130,7 +130,7 @@ export function CatalogTile({ card, color, found, locks = false, pictured = true
       preventScrollReset
       className="group block scroll-mt-[var(--page-top,5rem)] rounded-card text-left outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue"
     >
-      <TileTop card={card} bare={!!found && !found.counted} pictured={pictured} />
+      <TileTop card={card} bare={!!found && !found.counted} />
       {found?.tag}
       <span className="mt-0.5 flex items-start gap-1 text-sm font-semibold leading-snug" style={{ color }}>
         {card.sticky && (

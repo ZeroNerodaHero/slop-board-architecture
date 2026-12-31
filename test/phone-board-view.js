@@ -4,6 +4,7 @@ const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const LANES = Number(process.env.LANES || 4);
 const SHOTS = process.env.SHOTS;
+const CUT_OFF = /(due to access control checks|Importing a module script failed)\.$/;
 const NOW = Date.now();
 const VIEWS = ['rows', 'cards', 'columns'];
 const KEY = 'boards:phone-view';
@@ -77,7 +78,13 @@ async function open(browser, { path = '/board/random', width = 390, height = 760
   page.pictures = pictures;
   page.engine = browser.browserType().name();
   page.faults = [];
-  page.on('pageerror', (e) => page.faults.push(e.message));
+  let leaving = false;
+  page.on('framenavigated', () => (leaving = false));
+  page.on('pageerror', (e) => (leaving && CUT_OFF.test(e.message)) || page.faults.push(e.message));
+  page.again = async () => {
+    leaving = true;
+    await page.reload();
+  };
   await page.goto(BASE + path);
   if (computer) await page.locator('#board-threads a').first().waitFor();
   else if (!held) await page.locator('#phone-board-list a').first().waitFor();
@@ -236,7 +243,7 @@ const TESTS = {
       expect(now.across === (view === 'columns' ? 2 : 1) && now.wide <= 0, `${view}: ${now.across} next to each other`);
       expect(now.tiles.filter((one) => one.picked).length === 1 && now.tiles[VIEWS.indexOf(view)].picked, `${view} is not the picked one`);
     }
-    await page.reload();
+    await page.again();
     await until(page, (now) => now.shows === 'columns' && !now.menu, 'the display is forgotten');
     const wide = await start({ width: 1280, height: 800, view: 'cards', computer: true });
     expect((await wide.locator('#board-catalog').count()) === 1, 'the computer shows no catalog');
@@ -274,16 +281,6 @@ const TESTS = {
         if (view === 'cards') expect(marks.full - marks.bare > 150, `a card without a picture is ${marks.bare}px, one with is ${marks.full}px`);
         expect(marks.moves === 0, `${marks.moves} things move`);
         await shot(page, `board-${view}`);
-        if (view === 'rows') return;
-        const drawn = () => page.evaluate(() => { const all = [...document.querySelectorAll('#phone-board-list li')].map((row) => !!row.querySelector('img')); return { first: all[0], last: all.at(-2), count: all.filter(Boolean).length }; });
-        await scrollTo(page, 1e6);
-        await page.waitForFunction(() => !document.querySelector('#phone-board-list li:first-child img'), null, { timeout: 3000 });
-        const low = await drawn();
-        expect(low.last && low.count < 40, `at the end: ${JSON.stringify(low)}`);
-        await scrollTo(page, 0);
-        await page.waitForFunction(() => document.querySelector('#phone-board-list li:first-child img')?.complete);
-        const high = await drawn();
-        expect(high.first && !high.last, `back at the top: ${JSON.stringify(high)}`);
       }
     ])
   ),
@@ -312,7 +309,7 @@ const TESTS = {
         await page.locator('[data-post]').first().waitFor();
         await page.goBack();
         await until(page, (now) => now.top === before.top && now.first === before.first, `not back at ${before.top}`);
-        await page.reload();
+        await page.again();
         await until(page, (now) => now.top === before.top && now.first === before.first, `after a reload not at ${before.top}`);
         expect(page.faults.length === 0, page.faults.join());
       }
