@@ -1,4 +1,4 @@
-import { messageOf, refusedForSure } from '@/infra/api';
+import { LEFT_WORDS, messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft, onLeaving, sameAccount } from '@/infra/atoms/auth-atoms';
 import { inTurn, leaveLines, linesEnded, type Turn } from '@/infra/in-turn';
 import { Unknown } from '@/infra/press';
@@ -40,8 +40,10 @@ interface Book {
   presses: number;
   tell: Tell;
   same: () => boolean;
-  ends: ((stored: boolean) => void)[];
+  ends: ((end: SavesEnd) => void)[];
 }
+
+export type SavesEnd = 'stored' | 'not stored' | 'given up';
 
 export interface Press {
   owes: (parts: Part[]) => void;
@@ -131,12 +133,12 @@ function pressOf(book: Book, press: number, by: number): Press {
   };
 }
 
-function settles(book: Book): boolean {
-  if (!book.same()) return false;
+function settles(book: Book): SavesEnd {
+  if (!book.same()) return 'given up';
   const owed = [...book.owed.values()];
   const missing = owed.filter((one) => (book.known.has(one.field) ? book.known.get(one.field) !== one.value : !one.stored()));
   const left = missing.length > 0 ? missing : owed.filter((one) => one.already && !book.known.has(one.field));
-  if (left.length === 0) return true;
+  if (left.length === 0) return 'stored';
   book.tell({
     whats: together(
       left.map((one) => one.what),
@@ -148,16 +150,16 @@ function settles(book: Book): boolean {
     ),
     alone: book.presses === 1
   });
-  return false;
+  return left.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored';
 }
 
 function close(key: string, book: Book) {
   books.delete(key);
-  const stored = settles(book);
-  for (const end of book.ends) end(stored);
+  const ended = settles(book);
+  for (const end of book.ends) end(ended);
 }
 
-export function savesOut(key: string): Promise<boolean> | null {
+export function savesOut(key: string): Promise<SavesEnd> | null {
   const book = books.get(key);
   return book ? new Promise((end) => book.ends.push(end)) : null;
 }

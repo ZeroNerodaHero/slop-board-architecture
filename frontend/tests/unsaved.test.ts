@@ -6,7 +6,7 @@ import './alias.ts'
 const events = new EventTarget()
 Object.assign(globalThis, { addEventListener: events.addEventListener.bind(events) })
 
-const { ApiError } = await import('../src/infra/api.ts')
+const { ApiError, LEFT_WORDS } = await import('../src/infra/api.ts')
 const { namesOf, savesOut, saveInTurn, unsavedText, withMore } = await import('../src/infra/unsaved.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
@@ -21,14 +21,15 @@ const row = () => {
   const held: (() => void)[] = []
   const back = new Set<string>()
   const part = (field: string, value: string) => ({ field, what: `role ${field}`, value, owed: !back.has(field), stored: () => stored[field] === value })
-  const press = (by: number, values: Record<string, string>, end: 'ok' | 'refused' | 'lost' = 'ok', gone = false, also = '') => {
+  const press = (by: number, values: Record<string, string>, end: 'ok' | 'refused' | 'lost' | typeof LEFT_WORDS = 'ok', gone = false, also = '') => {
     const parts = Object.entries(values).map(([field, value]) => part(field, value))
     void saveInTurn(key, (next) => void (next && told.push(next)), parts, by, async (now: Press) => {
       if (gone) return now.gone()
       now.owes(parts)
       await new Promise<void>((go) => held.push(go))
-      if (end !== 'refused') for (const [field, value] of Object.entries(values)) Reflect.set(stored, field, value)
-      if (end !== 'ok') return now.failed(end === 'refused' ? new ApiError(end, 403) : new Error(end))
+      const refused = end === 'refused' || end === LEFT_WORDS
+      if (!refused) for (const [field, value] of Object.entries(values)) Reflect.set(stored, field, value)
+      if (end !== 'ok') return now.failed(refused ? new ApiError(end, 403) : new Error(end))
       for (const { field } of parts) now.done(field)
       now.done(also)
     })
@@ -196,16 +197,16 @@ test('a save that broke off is told only when the one sent in its place was not 
 })
 
 test('who waits for the saves that are out hears whether all of them were stored', async () => {
-  for (const [ends, stored] of [[['ok'], true], [['refused'], false], [['lost'], true], [['refused', 'ok'], true], [['ok', 'refused'], false]] as const) {
+  for (const [ends, ended] of [[['ok'], 'stored'], [['refused'], 'not stored'], [['lost'], 'stored'], [['refused', 'ok'], 'stored'], [['ok', 'refused'], 'not stored'], [[LEFT_WORDS], 'given up']] as const) {
     const { key, press, finish } = row()
     assert.equal(savesOut(key), null)
     for (const [i, end] of ends.entries()) press(1, { name: `value ${i}` }, end)
-    const heard: boolean[] = []
+    const heard: string[] = []
     void savesOut(key)!.then((end) => heard.push(end))
     void savesOut(key)!.then((end) => heard.push(end))
     assert.deepEqual(heard, [])
     await finish()
-    assert.deepEqual(heard, [stored, stored], ends.join(' then '))
+    assert.deepEqual(heard, [ended, ended], ends.join(' then '))
     assert.equal(savesOut(key), null)
   }
 })

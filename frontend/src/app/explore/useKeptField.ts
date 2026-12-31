@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { type GroupRoom, leftUnwritten, refusedForSure, type SaveTurn } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
-import type { Turn } from '@/infra/in-turn';
+import { lastHeld, type Turn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
 import { type Press, saveInTurn, savesOut, type Tell } from '@/infra/unsaved';
@@ -84,16 +84,32 @@ export function useKeptField<T>({
   const [lastPress, pressing] = useLastPress<T>();
   const [touched, touchedNow, touch] = useBox(false);
   const [followed, followedNow, setFollowed] = useBox<object | null>(null);
+  const [onItsWay, onItsWayNow, setOnItsWay] = useBox<{ value: T } | null>(null);
+
+  function showsOnItsWay() {
+    const key = turnKey(room.name, what);
+    const out = savesOut(key);
+    const value = lastHeld<T>(key);
+    const mine = out && value !== undefined ? { value } : null;
+    setOnItsWay(mine);
+    void out?.then((end) => {
+      if (!mine || onItsWayNow.current !== mine) return;
+      setOnItsWay(null);
+      if (end !== 'not stored') return;
+      touch(true);
+      put((now) => typedOn(now, read(roomNow(room)), mine.value, alike));
+    });
+  }
 
   function follow(whenStored: () => void): boolean {
     const out = touchedNow.current ? null : savesOut(turnKey(room.name, what));
     if (!out) return false;
     const mine = {};
     setFollowed(mine);
-    void out.then((stored) => {
+    void out.then((end) => {
       if (followedNow.current !== mine) return;
       setFollowed(null);
-      if (stored) whenStored();
+      if (end === 'stored') whenStored();
     });
     return true;
   }
@@ -154,11 +170,12 @@ export function useKeptField<T>({
   }
 
   return {
-    value: shownOf(typed, stored),
+    value: onItsWay ? onItsWay.value : shownOf(typed, stored),
     changed: changedOf(typed, stored, alike) || (touched && lastPress !== null && !alike(shownOf(typed, stored), lastPress)),
     type: (value) => {
       touch(true);
       setFollowed(null);
+      setOnItsWay(null);
       put((now) => typedOn(now, stored, value, alike));
     },
     hold: () => put(held),
@@ -167,6 +184,7 @@ export function useKeptField<T>({
       put(untouched(stored));
       touch(false);
       setFollowed(null);
+      showsOnItsWay();
     },
     save,
     untouched: !touched,

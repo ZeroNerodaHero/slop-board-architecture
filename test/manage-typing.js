@@ -420,9 +420,9 @@ const COOLDOWN = {
   'role name': ['role', (room) => room.roles[0].cooldown]
 };
 const SILENT_MS = 700;
-const heard = async (it, want) => {
+const heard = async (it, want, ms = 2500) => {
   if (!want) await wait(SILENT_MS);
-  const end = Date.now() + 2500;
+  const end = Date.now() + ms;
   let now = await it.said();
   while (want && !want.test(now) && Date.now() < end) {
     await wait(30);
@@ -2068,6 +2068,8 @@ const ownerForm = (it, want) =>
 const SAVING = 'open, its button off';
 const READY = 'open, its button ready';
 const NOT_STORED = /not allowed$/;
+const ownerNamed = (it, want) =>
+  within(() => it.page.evaluate(() => [document.getElementById('owner-role-name')?.value, document.getElementById('role-title')?.innerText.trim()].join(' / ')), `${want} / ${want}`, 'the name in the field and in the heading', 4000);
 const followRow = (name, size, run) => [false, true].forEach((phone) => AGAIN_ROWS.push([`owner role: ${name}`, size, run, phone]));
 const pressedAgain = async (it, hand, typed = ['one'], goes = AGAIN[CLOSED]) => {
   const { into, put } = KEYS_SAVE['owner role'];
@@ -2083,6 +2085,7 @@ const pressedAgain = async (it, hand, typed = ['one'], goes = AGAIN[CLOSED]) => 
   await ownerForm(it, SAVING);
   await wait(300);
   await ownerForm(it, SAVING);
+  await ownerNamed(it, typed.at(-1));
 };
 const ownerEnds = async (it, form, stored, sent, says = null) => {
   await ownerForm(it, form);
@@ -2161,6 +2164,56 @@ followRow('another tab after the button on the untouched form: the save ends as 
   await it.press('#manage-tab-members');
   await it.answer();
   await ownerEnds(it, 'closed', 'one', 1);
+});
+const namedRow = (name, typed, { ends = [], ...size }, run) =>
+  followRow(`opened again, ${name}`, size, async (it, phone) => {
+    it.at.ends = [...ends];
+    await savedAndOpenedAgain(it, 'owner role', typed);
+    await ownerNamed(it, typed.at(-1));
+    await it.page.locator('#owner-role-name').focus();
+    await it.page.locator('#owner-role-name').blur();
+    await ownerNamed(it, typed.at(-1));
+    await run(it, phone);
+  });
+namedRow('its save on its way: the field and the heading show the new name', ['one'], {}, async (it) => {
+  await it.answer();
+  await ownerEnds(it, READY, 'one', 1);
+  await ownerNamed(it, 'one');
+});
+namedRow('one save on its way and one waiting: they show the last name', ['one', 'three'], {}, async (it) => {
+  await it.answer();
+  await it.out(1);
+  await ownerNamed(it, 'three');
+  await it.answer();
+  await ownerEnds(it, READY, 'three', 2);
+  await ownerNamed(it, 'three');
+});
+namedRow('its save refused: they keep the new name, and save sends it again', ['one'], { ends: ['refused'] }, async (it, phone) => {
+  await it.answer();
+  await ownerEnds(it, READY, 'owner', 1, NOT_STORED);
+  await ownerNamed(it, 'one');
+  if (phone) await it.press('#group-manage-error-ok');
+  await OWNER_HANDS['the button'](it);
+  await it.out(1);
+  await it.answer();
+  await ownerEnds(it, 'closed', 'one', 2);
+});
+namedRow('the first save stored and the second refused: they keep the second name', ['one', 'three'], { ends: [null, 'refused'] }, async (it) => {
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+  await ownerEnds(it, READY, 'one', 2, NOT_STORED);
+  await ownerNamed(it, 'three');
+});
+namedRow('its save gets no reply: they keep the new name', ['one'], { waits: GIVEN_UP_MS }, async (it) => {
+  await heard(it, /no answer$/, 6000);
+  await ownerEnds(it, READY, 'owner', 1, /no answer$/);
+  await ownerNamed(it, 'one');
+});
+namedRow('its save lost to another manager: they show the name that is stored', ['one'], { ends: ['left'] }, async (it) => {
+  await it.answer();
+  await ownerEnds(it, READY, 'owner', 1, /changed somewhere else$/);
+  await ownerNamed(it, 'owner');
 });
 for (const hand of ['the button', 'enter'])
   followRow(`${hand} on the untouched form and no save is out: it closes at once and sends nothing`, {}, async (it) => {

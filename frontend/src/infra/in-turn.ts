@@ -48,6 +48,12 @@ export function pressedNow(seen?: number): Pressed {
   return { n: counted, seen, after: earlierPages() };
 }
 
+export function lastHeld<P>(key: string): P | undefined {
+  const line = lines.get(key);
+  const last = line?.waiting.at(-1) ?? line?.out;
+  return last?.holds?.() as P | undefined;
+}
+
 const goes = (line: Line, press: Press, waited: boolean): Promise<void> => press.go(waited, { cut: press.cut.signal, broke: () => sentOnceMore(line, press), pressed: press.pressed, late: waited });
 
 async function runLine(key: string, line: Line, first: Press): Promise<void> {
