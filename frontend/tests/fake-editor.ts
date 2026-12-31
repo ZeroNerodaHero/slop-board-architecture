@@ -331,9 +331,18 @@ function compare(a: Point, b: Point): number {
   return one.length - two.length;
 }
 
+export const drawn: { linesOf: (words: string) => number } = { linesOf: () => 1 };
+
 class FakeRange {
   from: Point = [page.body, 0];
   to: Point = [page.body, 0];
+  getBoundingClientRect() {
+    const { style } = this.from[0].parentElement!;
+    return { width: this.toString().length * 60 - (style.fontVariantLigatures === 'normal' && /tt|ff/.test(this.toString()) ? 9 : 0) };
+  }
+  getClientRects() {
+    return Array.from({ length: drawn.linesOf(this.toString()) }, (_, i) => ({ width: 9, height: 20, top: i * 20 }));
+  }
   get startContainer() {
     return this.from[0];
   }
@@ -486,6 +495,7 @@ const selection = {
 const page = Object.assign(new FakeElement('#document'), {
   nodeType: 9,
   activeElement: null,
+  fonts: [],
   documentElement: new FakeElement('html'),
   body: new FakeElement('body'),
   createElement: (name: string) => new FakeElement(name),
@@ -550,6 +560,10 @@ Object.assign(globalThis, {
   TextEvent: class {},
   CSS: { escape: (name: string) => name },
   MutationObserver: class {
+    observe() {}
+    disconnect() {}
+  },
+  ResizeObserver: class {
     observe() {}
     disconnect() {}
   },

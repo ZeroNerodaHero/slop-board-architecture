@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { afterEach, test } from 'node:test';
+
+import { box, drawn, html, open } from './fake-editor.ts';
+
+const { cutRules } = await import('../src/shared-components/about/typed-cut-words.ts');
+
+type Known = Parameters<typeof cutRules>[1];
+
+const APART = '{font-variant-ligatures:none}';
+const look = (known: Known = new Map()) => {
+  let rules = '';
+  cutRules(Object.assign(box(), { id: 'box' }) as unknown as HTMLElement, known, known.size > 0, (now) => (rules = now));
+  return rules;
+};
+let measured: string[] = [];
+const breaks = (...words: string[]) => {
+  measured = [];
+  drawn.linesOf = (word) => {
+    measured.push(word);
+    return words.includes(word) ? 2 : 1;
+  };
+};
+
+afterEach(() => (drawn.linesOf = () => 1));
+
+test('words that stay on one line get no rule', () => {
+  open('an otter off the cliff');
+  assert.equal(look(), '');
+});
+
+test('only the line with the broken word has its letters apart, and the box stays as it was', () => {
+  open('an otter\n\notterpuff');
+  const before = html();
+  breaks('otterpuff');
+  assert.equal(look(), `#box>:nth-child(2)${APART}`);
+  assert.equal(html(), before);
+});
+
+test('lines after each other share one rule', () => {
+  open('otterpuff\n\notterpuff\n\notterpuff\n\nmoss\n\notterpuff');
+  breaks('otterpuff');
+  assert.equal(look(), `#box>:nth-child(n+1):nth-child(-n+3),#box>:nth-child(5)${APART}`);
+});
+
+test('a broken bold word leaves the rest of its line joined', () => {
+  open('an otter **otterpuff**');
+  breaks('otterpuff');
+  assert.equal(look(), `#box>:nth-child(1)>:nth-child(1)${APART}`);
+});
+
+test('a bold word in a line with a broken word stays joined', () => {
+  open('otterpuff **otter**');
+  breaks('otterpuff');
+  assert.equal(look(), `#box>:nth-child(1) *{font-variant-ligatures:normal}#box>:nth-child(1)${APART}`);
+});
+
+test('a word the browser keeps in two texts is one word', () => {
+  open('otterpuff');
+  box().children[0]!.replaceChildren(document.createTextNode('ot') as never, document.createTextNode('terpuff') as never);
+  breaks('otterpuff');
+  assert.equal(look(), `#box>:nth-child(1)${APART}`);
+});
+
+test('a broken word without a joined pair gets no rule', () => {
+  open('mossriver');
+  breaks('mossriver');
+  assert.equal(look(), '');
+});
+
+test('only a line that changed is measured again', () => {
+  open('otterpuff\n\nan otter\n\nmoss');
+  const known: Known = new Map();
+  breaks('otterpuff', 'fluff');
+  look(known);
+  assert.deepEqual(measured, ['otterpuff', 'an', 'otter', 'moss']);
+  breaks('otterpuff', 'fluff');
+  look(known);
+  assert.deepEqual(measured, []);
+  box().children[2]!.replaceChildren(document.createTextNode('fluff') as never);
+  assert.equal(look(known), `#box>:nth-child(1),#box>:nth-child(3)${APART}`);
+  assert.deepEqual(measured, ['fluff']);
+});

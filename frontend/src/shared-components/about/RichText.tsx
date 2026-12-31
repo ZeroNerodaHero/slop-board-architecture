@@ -73,6 +73,7 @@ import {
   spotUnder,
   type Times
 } from './text-room';
+import { useTypedCutWords } from './typed-cut-words.ts';
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
 import { halfShot, knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
@@ -1034,6 +1035,8 @@ export function RichText({
     return () => changes.disconnect();
   }, [md, kit, editable, room, face]);
 
+  const cut = useTypedCutWords(ref);
+
   useEffect(() => {
     const el = ref.current;
     if (!el || !editable) return;
@@ -1365,6 +1368,7 @@ export function RichText({
         className={cn(RICH, EMPTY_HINT, editable ? `${HINT_ON_LINE} pointer-events-auto cursor-text select-text` : signFace(face), className)}
       />
       <style ref={numbers} />
+      <style ref={cut} />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
       )}

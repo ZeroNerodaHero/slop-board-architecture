@@ -1,0 +1,279 @@
+const { expect, runAll, until, wait } = require('./about-mock');
+const BOX = '#about-block-modal [contenteditable="true"]';
+const JOINED = 'otterpuffotterpuffotter';
+const FLYING = 'fireflyflickerfinflock';
+const ARROWS = '-->'.repeat(8);
+const WORDS = [JOINED, FLYING, ARROWS, `*${JOINED}* and moss`, `- ${JOINED}\n- moss`];
+const PAIRS = ['tt', 'ff', 'fi', 'fl'];
+
+const same = (got, want, what) => expect(JSON.stringify(got) === JSON.stringify(want), `${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+
+const place = (at, made) => {
+  const [first] = at.api.live.blocks;
+  const blocks = made.map((more, i) => ({ ...first, id: `cut${i}`, fill: 'none', h: 20, ...more }));
+  at.api.live = { cols: 16, blocks };
+  at.api.draft = { cols: 16, blocks };
+};
+
+const sized = async (at, size) => {
+  await at.tab.evaluate((text) => localStorage.setItem('settings.textSize', String(text)), size);
+  await at.reload();
+  await at.tab.locator('[data-kind]').first().waitFor();
+  await at.tab.evaluate(() => document.fonts.ready.then(() => undefined));
+  await wait(300);
+};
+
+const linesOf = (tab, where) =>
+  tab.locator(where).first().evaluate((cell) => {
+    const box = cell.matches('.about-md') ? cell : cell.querySelector('.about-md');
+    const edge = box.getBoundingClientRect();
+    const scale = edge.width / box.offsetWidth;
+    const range = document.createRange();
+    const lines = [];
+    let over = -99;
+    for (const row of box.querySelectorAll('p, li')) {
+      const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let top = null;
+      for (let node = walk.nextNode(); node; node = walk.nextNode())
+        for (let i = 0; i < node.length; i += 1) {
+          range.setStart(node, i);
+          range.setEnd(node, i + 1);
+          const r = [...range.getClientRects()].findLast(({ width }) => width > 0);
+          if (!r) continue;
+          if (top === null || Math.abs(r.top - top) > r.height / 2) lines.push('');
+          top = r.top;
+          lines[lines.length - 1] += node.data[i];
+          if (node.data[i].trim()) over = Math.max(over, (r.right - edge.right) / scale);
+        }
+    }
+    return { lines: lines.map((line) => line.trim()), over };
+  });
+
+const openBox = async (tab, id) => {
+  await tab.locator(`[data-block="${id}"] > [role=button]`).focus();
+  await tab.keyboard.press('Enter');
+  await tab.locator(BOX).waitFor();
+  await until(() => tab.locator(BOX).evaluate((el) => document.activeElement === el), 'the box has the caret');
+  await wait(300);
+};
+
+const closeBox = async ({ tab, press }) => {
+  await press('#about-modal-close');
+  await tab.locator('#about-modal-face').waitFor({ state: 'detached' });
+};
+
+const rounding = (tab) =>
+  tab.evaluate(() => {
+    const one = document.createElement('span');
+    one.style.cssText = 'position:absolute;font-size:13px';
+    document.body.append(one);
+    const whole = [...'aenors'].every((letter) => {
+      one.textContent = letter;
+      return Math.abs(one.getBoundingClientRect().width % 1) < 0.01;
+    });
+    one.remove();
+    return whole ? 1.05 : 0.5;
+  });
+
+const joinedIn = (tab, word) =>
+  tab.locator(BOX).evaluate((box, wanted) => {
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.data.includes(wanted)) return getComputedStyle(node.parentElement).fontVariantLigatures !== 'none';
+    return `no ${wanted}`;
+  }, word);
+
+const caretAt = (tab, at) =>
+  tab.locator(BOX).evaluate((box, wanted) => {
+    let left = wanted;
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (left <= node.length) return getSelection().collapse(node, left);
+      left -= node.length;
+    }
+    throw new Error(`no place ${wanted}`);
+  }, at);
+
+const caretOf = (tab) =>
+  tab.locator(BOX).evaluate((box) => {
+    const { anchorNode, anchorOffset } = getSelection();
+    const range = document.createRange();
+    range.setStart(box, 0);
+    range.setEnd(anchorNode, anchorOffset);
+    return range.toString().length;
+  });
+
+const paste = (tab, words) =>
+  tab.locator(BOX).evaluate((el, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, words);
+
+const text = (tab) => tab.locator(BOX).evaluate((el) => el.textContent.replaceAll('\u200b', ''));
+const html = (tab) => tab.locator(BOX).evaluate((el) => el.innerHTML);
+const saved = (at, id, want) => until(() => at.api.draft?.blocks.find((b) => b.id === id)?.md === want, `the saved words are ${want}, last ${JSON.stringify(at.api.draft?.blocks.find((b) => b.id === id)?.md)}`);
+
+const asOnThePage = (size) => async (at) => {
+  const { tab } = at;
+  const made = WORDS.flatMap((md, i) => [1, 2, 3].map((w, j) => ({ md, w, col: 1 + j * 4, row: 1 + i * 20 })));
+  place(at, made);
+  await sized(at, size);
+  const most = await rounding(tab);
+  const page = [];
+  for (const i of made.keys()) page.push(await linesOf(tab, `#profile-ann-cut${i}`));
+  await at.edit();
+  const wrong = [];
+  const judge = (what, i, { lines, over }) => {
+    const name = `${what} ${made[i].w} wide, ${made[i].md.slice(0, 8)}`;
+    if (over > most) wrong.push(`${name}: ${over.toFixed(1)} px over`);
+    if (lines.join('/') !== page[i].lines.join('/')) wrong.push(`${name}: ${lines.join('/')}, on the page ${page[i].lines.join('/')}`);
+  };
+  for (const i of made.keys()) {
+    judge('grid', i, await linesOf(tab, `[data-block="cut${i}"]`));
+    await openBox(tab, `cut${i}`);
+    judge('box', i, await linesOf(tab, BOX));
+    await closeBox(at);
+  }
+  same(wrong, [], 'broken words');
+};
+
+const undoTo = async (tab, want) => {
+  for (let i = 0; i < 20 && (await html(tab)) !== want; i += 1) await tab.keyboard.press('ControlOrMeta+z');
+  same(await html(tab), want, 'the box after every undo');
+};
+
+const growing = (pair) => async (at) => {
+  const { tab } = at;
+  const word = `mo${pair}`;
+  place(at, [{ md: word, w: 2 }]);
+  await sized(at, 100);
+  await at.edit();
+  await openBox(tab, 'cut0');
+  await caretAt(tab, word.length);
+  same(await joinedIn(tab, pair), true, `${word} is joined`);
+  const more = `${pair}o`.repeat(8);
+  await tab.keyboard.type(more);
+  same(await text(tab), word + more, 'the typed word');
+  same(await joinedIn(tab, pair), false, `${word + more} is joined`);
+  expect((await linesOf(tab, BOX)).over <= (await rounding(tab)), `${word + more} stands over the edge`);
+  for (let i = 0; i < more.length; i += 1) await tab.keyboard.press('Backspace');
+  same(await text(tab), word, 'the word after backspace');
+  same(await joinedIn(tab, pair), true, `${word} is joined again`);
+};
+
+const CASES = {
+  'computer only: a broken word stands in the box as on the page': asOnThePage(100),
+  'computer only: a broken word stands in the box as on the page at text 125': asOnThePage(125),
+  'computer only: words that do not break keep their joined letters': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: 'an otter off the cliff\n\nfive flat fish', w: 6 }, { md: `an otter\n\n${JOINED}`, w: 2, col: 9 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    for (const word of ['otter', 'cliff', 'five']) same(await joinedIn(tab, word), true, `${word} is joined`);
+    await closeBox(at);
+    await openBox(tab, 'cut1');
+    same(await joinedIn(tab, 'an otter'), true, 'the line above a broken word is joined');
+    same(await joinedIn(tab, JOINED), false, 'the broken word is joined');
+  },
+  'computer only: every joined pair of a line with a broken word is apart, and nothing else': async (at) => {
+    const { tab } = at;
+    const md = `an otter ${JOINED}\n\na little puff *cliff*`;
+    place(at, [{ md, w: 2 }]);
+    await sized(at, 100);
+    await at.edit();
+    const looks = (where) => tab.locator(where).evaluate((el) => [...el.querySelectorAll('p, em, i')].map((one) => getComputedStyle(one).fontVariantLigatures));
+    const plain = await tab.locator('[data-block="cut0"] .about-md').innerHTML();
+    same(await looks('[data-block="cut0"]'), ['none', 'normal', 'normal'], 'the letters in the grid');
+    await openBox(tab, 'cut0');
+    same(await looks(BOX), ['none', 'normal', 'normal'], 'the letters in the box');
+    same(await html(tab), plain, 'the box holds only its words');
+    for (const [spot, word] of [[3, 'xx'], [20, 'tt'], [9, 'ff']]) {
+      await caretAt(tab, spot);
+      await tab.keyboard.type(word);
+      same((await looks(BOX))[0], 'none', `the letters after ${word}`);
+    }
+    await undoTo(tab, plain);
+    await caretAt(tab, (await text(tab)).length);
+    await tab.keyboard.type(' elm');
+    await until(() => /elm\*?$/.test(at.api.draft.blocks[0].md), 'the words are saved');
+    same(at.api.draft.blocks[0].md.replace(/ elm(?=\*?$)/, ''), md, 'the saved words');
+  },
+  ...Object.fromEntries(PAIRS.map((pair) => [`computer only: ${pair} comes apart and joins again as a word grows and shrinks`, growing(pair)])),
+  'computer only: typing goes on before, inside and after a broken word': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: `${JOINED} moss`, w: 2 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    let words = `${JOINED} moss`;
+    const plain = await html(tab);
+    for (const [spot, what] of [[0, 'before'], [2, 'inside a pair'], [11, 'inside'], [JOINED.length, 'after']]) {
+      await caretAt(tab, spot);
+      await tab.keyboard.type('elm');
+      words = `${words.slice(0, spot)}elm${words.slice(spot)}`;
+      same(await text(tab), words, `typed ${what} the word`);
+      same(await caretOf(tab), spot + 3, `the caret ${what} the word`);
+      await tab.keyboard.press('ArrowLeft');
+      same(await caretOf(tab), spot + 2, `the caret one letter back, ${what} the word`);
+      await tab.keyboard.press('ArrowRight');
+      for (let i = 0; i < 3; i += 1) await tab.keyboard.press('Backspace');
+      words = `${words.slice(0, spot)}${words.slice(spot + 3)}`;
+      same([await text(tab), await caretOf(tab)], [words, spot], `taken back ${what} the word`);
+    }
+    same(await html(tab), plain, 'the box holds only its words');
+    await caretAt(tab, 5);
+    await paste(tab, 'fluff');
+    words = `otterfluff${words.slice(5)}`;
+    same([await text(tab), await caretOf(tab)], [words, 10], 'pasted inside the word');
+    await tab.locator(BOX).evaluate((box) => {
+      const { firstChild } = box.querySelector('p');
+      getSelection().setBaseAndExtent(firstChild, 5, firstChild, 10);
+    });
+    await tab.keyboard.type('s');
+    words = `otters${words.slice(10)}`;
+    same([await text(tab), await caretOf(tab)], [words, 6], 'typed over a pick');
+    await saved(at, 'cut0', words);
+    same(/ligature|data-cut|style=/.test(await html(tab)), false, 'a mark in the box');
+  },
+  'computer only: undo and redo in a broken word': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: JOINED, w: 2 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    const plain = await html(tab);
+    await caretAt(tab, 11);
+    await tab.keyboard.type('fitting');
+    const typed = `${JOINED.slice(0, 11)}fitting${JOINED.slice(11)}`;
+    same(await text(tab), typed, 'the typed word');
+    await undoTo(tab, plain);
+    same(await caretOf(tab), 11, 'the caret after undo');
+    for (let i = 0; i < 20 && (await text(tab)) !== typed; i += 1) await tab.keyboard.press('ControlOrMeta+Shift+z');
+    same([await text(tab), await caretOf(tab)], [typed, 18], 'after redo');
+    same(await joinedIn(tab, 'fitting'), false, 'the word after redo is joined');
+    await undoTo(tab, plain);
+    await saved(at, 'cut0', JOINED);
+  },
+  'computer only: letters composed in a broken word': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: JOINED, w: 2 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    await caretAt(tab, 11);
+    const keys = await at.context.newCDPSession(tab);
+    for (const part of ['f', 'fi', 'fitt']) {
+      await keys.send('Input.imeSetComposition', { text: part, selectionStart: part.length, selectionEnd: part.length });
+      same(await text(tab), JOINED.slice(0, 11) + part + JOINED.slice(11), `while ${part} is composed`);
+    }
+    await keys.send('Input.insertText', { text: 'fitting' });
+    const typed = `${JOINED.slice(0, 11)}fitting${JOINED.slice(11)}`;
+    same([await text(tab), await caretOf(tab)], [typed, 18], 'the composed word');
+    await saved(at, 'cut0', typed);
+    await tab.keyboard.press('ControlOrMeta+z');
+    same(await text(tab), JOINED, 'after undo');
+  }
+};
+
+runAll(CASES, { read: true });
