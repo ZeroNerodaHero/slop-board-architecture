@@ -515,17 +515,17 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
         let Some(poster) = poster else {
             return Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found"));
         };
-        let bytes = fetch(&s, id, &chat_images::key_of(poster, WEBP), None).await?;
+        let file = fetch(&s, id, &chat_images::key_of(poster, WEBP), None, 0).await?;
         let mut out = HeaderMap::new();
         out.insert(header::CONTENT_TYPE, HeaderValue::from_static(WEBP));
         out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
         out.insert(header::CACHE_CONTROL, cache);
-        return Ok((StatusCode::OK, out, bytes).into_response());
+        return Ok((StatusCode::OK, out, file).into_response());
     }
+    let len = len.max(0) as u64;
     match (kind.as_str(), video, key) {
         ("video", Some(video), _) if posted => Ok(Redirect::temporary(&format!("/api/chat-videos/{video}")).into_response()),
         ("video", Some(video), _) => {
-            let len = len.max(0) as u64;
             let mut out = HeaderMap::new();
             out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
             out.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -536,19 +536,19 @@ pub(crate) async fn show(State(s): State<AppState>, headers: HeaderMap, Me(me): 
                 out.insert(header::CONTENT_RANGE, HeaderValue::from_str(&format!("bytes */{len}")).unwrap_or(HeaderValue::from_static("bytes */0")));
                 return Ok((StatusCode::RANGE_NOT_SATISFIABLE, out).into_response());
             };
-            let bytes = fetch(&s, id, &chat_videos::key_of(video, &mime), range).await?;
+            let file = fetch(&s, id, &chat_videos::key_of(video, &mime), range, len).await?;
             let Some((start, _)) = range else {
-                return Ok((StatusCode::OK, out, bytes).into_response());
+                return Ok((StatusCode::OK, out, file).into_response());
             };
-            let end = start + (bytes.len() as u64).saturating_sub(1);
+            let end = start + file.len().saturating_sub(1);
             if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")) {
                 out.insert(header::CONTENT_RANGE, v);
             }
-            Ok((StatusCode::PARTIAL_CONTENT, out, bytes).into_response())
+            Ok((StatusCode::PARTIAL_CONTENT, out, file).into_response())
         }
         (_, _, Some(key)) => {
-            let bytes = fetch(&s, id, &key, None).await?;
-            Ok((StatusCode::OK, serve_headers(&mime, &name, flag("download=1"), public), bytes).into_response())
+            let file = fetch(&s, id, &key, None, len).await?;
+            Ok((StatusCode::OK, serve_headers(&mime, &name, flag("download=1"), public), file).into_response())
         }
         _ => Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
     }
@@ -558,13 +558,9 @@ fn cache_public(posted: bool, id: Uuid, path: &str, raw_query: Option<&str>) -> 
     posted && media::is_canonical_path(Kind::File, id, path) && matches!(raw_query, None | Some("download=1") | Some("poster=1"))
 }
 
-async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>) -> Result<Vec<u8>, ApiError> {
-    let got = match range {
-        Some((start, end)) => s3::get_range(&s.s3, key, start, end).await,
-        None => s3::get(&s.s3, key).await,
-    };
-    match got {
-        Ok(Some(bytes)) => Ok(bytes),
+async fn fetch(s: &AppState, id: Uuid, key: &str, range: Option<(u64, u64)>, len: u64) -> Result<s3::Pieces, ApiError> {
+    match s3::open(&s.s3, key, range, len).await {
+        Ok(Some(file)) => Ok(file),
         Ok(None) => Err(boards::coded(StatusCode::NOT_FOUND, "no such file", "not_found")),
         Err(e) => {
             log::warn!("board file {id}: {e}");

@@ -242,12 +242,8 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
             return Ok((StatusCode::RANGE_NOT_SATISFIABLE, out).into_response());
         }
     };
-    let got = match range {
-        Some((start, end)) => s3::get_range(&s.s3, &key, start, end).await,
-        None => s3::get(&s.s3, &key).await,
-    };
-    let bytes = match got {
-        Ok(Some(bytes)) => bytes,
+    let file = match s3::open(&s.s3, &key, range, len).await {
+        Ok(Some(file)) => file,
         Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such video")),
         Err(e) => {
             log::warn!("chat video {id}: {e}");
@@ -256,13 +252,13 @@ async fn show(State(s): State<AppState>, Me(me): Me, OriginalUri(uri): OriginalU
     };
     match range {
         Some((start, _)) => {
-            let end = start + (bytes.len() as u64).saturating_sub(1);
+            let end = start + file.len().saturating_sub(1);
             if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{end}/{len}")) {
                 out.insert(header::CONTENT_RANGE, v);
             }
-            Ok((StatusCode::PARTIAL_CONTENT, out, bytes).into_response())
+            Ok((StatusCode::PARTIAL_CONTENT, out, file).into_response())
         }
-        None => Ok((StatusCode::OK, out, bytes).into_response()),
+        None => Ok((StatusCode::OK, out, file).into_response()),
     }
 }
 
@@ -1526,5 +1522,75 @@ pub(crate) mod tests {
         assert_eq!(range_of(Some("bytes=5-1"), 100), Ok(None));
         assert_eq!(range_of(Some("items=0-1"), 100), Ok(None));
         assert_eq!(range_of(Some("bytes=x-1"), 100), Ok(None));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn large_files_on_their_way() {
+        use crate::heap::counted::in_use;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        if std::env::var_os("HEAP_FRESH_PROCESS").is_none() {
+            let name = "chat_videos::tests::large_files_on_their_way";
+            let run = Command::new(std::env::current_exe().unwrap()).args(["--exact", name, "--ignored", "--nocapture"]).env("HEAP_FRESH_PROCESS", "1").output().unwrap();
+            let said = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+            assert!(run.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        const LEN: usize = 20 * 1024 * 1024;
+        let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+        let (store, _serving) = s3::tests::holds(Bytes::from(vec![7; LEN]), true).await;
+        s.s3 = store;
+        let video: Uuid = sqlx::query_scalar(
+            "WITH p AS (INSERT INTO chat_images (id, mime) VALUES (gen_random_uuid(), 'image/webp') RETURNING id)
+             INSERT INTO chat_videos (id, mime, bytes, duration_ms, poster, posted_kind, posted_at) SELECT gen_random_uuid(), 'video/mp4', $1, 1000, p.id, 'public', now() FROM p RETURNING id",
+        )
+        .bind(LEN as i32)
+        .fetch_one(&s.db)
+        .await
+        .unwrap();
+        let audio: Uuid = sqlx::query_scalar("INSERT INTO chat_audio (id, mime, bytes, duration_ms, posted_kind, posted_at) VALUES (gen_random_uuid(), 'audio/webm', $1, 1000, 'public', now()) RETURNING id")
+            .bind(LEN as i32)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+        let file: Uuid = sqlx::query_scalar("INSERT INTO board_post_files (kind, mime, name, bytes, s3_key, posted_at) VALUES ('pdf', 'application/pdf', 'a.pdf', $1, 'board-files/a.pdf', now()) RETURNING id")
+            .bind(LEN as i32)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = crate::router(s.clone());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut took = Vec::new();
+        for path in [format!("/api/chat-videos/{video}"), format!("/api/chat-audio/{audio}"), format!("/api/board-files/{file}")] {
+            let mut open = Vec::new();
+            let mut before = 0;
+            for n in 0..=5 {
+                let mut reader = tokio::net::TcpStream::connect(addr).await.unwrap();
+                reader.write_all(format!("GET {path} HTTP/1.1\r\nhost: here\r\n\r\n").as_bytes()).await.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(reader.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                assert!(head.starts_with("HTTP/1.1 200") && head.contains(&format!("content-length: {LEN}\r\n")), "{head}");
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                if n == 0 {
+                    drop(reader);
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    before = in_use();
+                } else {
+                    open.push(reader);
+                }
+            }
+            took.push((in_use().saturating_sub(before) >> 10, path));
+        }
+        println!("KB for five at once: {took:?}");
+        for (table, id) in [("chat_videos", video), ("chat_audio", audio), ("board_post_files", file)] {
+            sqlx::query(&format!("DELETE FROM {table} WHERE id = $1")).bind(id).execute(&s.db).await.unwrap();
+        }
+        assert!(took.iter().all(|(kb, _)| *kb < 10 * 1024), "KB for five at once: {took:?}");
     }
 }
