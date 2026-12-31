@@ -5200,7 +5200,7 @@
       "pr": 889,
       "how": [
         "The person sees \"this network is banned here\".",
-        "They can press \"ask keepers\" to ask the people who run the group. If no answer comes for 20 seconds, the page says so and they can press again. Only an encrypted group can tell whether the ask arrived. With the window closed, a notice names the group.",
+        "They can press \"ask keepers\" to ask the people who run the group. If no answer comes for 20 seconds, the page says so and they can press again. Only an encrypted group can tell whether the ask arrived. With the window closed, a notice names the group, and a long name goes on in the next line.",
         "In a public group the ask stands at the top of the bans tab, with approve and deny. In a private group they are in the requests tab, and new ones appear by themselves. Everybody who may answer an ask hears of it.",
         "A yes lets them in for good. Lifting the ban lifts this too."
       ],

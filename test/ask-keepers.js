@@ -23,10 +23,10 @@ const ENDS = {
   cut: null
 };
 
-async function open(browser, phone, place, { kind = 'encrypted', loses = 'request', waits = GIVEN_UP_MS } = {}) {
+async function open(browser, phone, place, { kind = 'encrypted', loses = 'request', waits = GIVEN_UP_MS, title = 'green moss' } = {}) {
   const at = { asks: 0, filed: false };
   const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }];
-  const group = { name: 'moss', slug: 'moss', title: 'green moss', tag: 7, badge: 'MO', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: 3, mine: false, owner: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] };
+  const group = { name: 'moss', slug: 'moss', title, tag: 7, badge: 'MO', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: 3, mine: false, owner: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] };
   const room = () => ({ ...group, owner_role: 'owner', perms: NO_POWER, roles: [], favorite: false, tab_title: null, pins: {}, voice: {}, holders: {}, roster: [{ name: 'pal1', owner: true, avatar: null, joined: 1, roles: [], timeout: null }], roster_next: null, shield: null, join: kind === 'encrypted' ? { pending: at.filed } : null });
   const fern = () => ({ ...room(), name: 'fern', slug: 'fern', title: 'fern', tag: 8, badge: 'FE', public: false, join: null });
   const answers = {
@@ -36,7 +36,7 @@ async function open(browser, phone, place, { kind = 'encrypted', loses = 'reques
     '/api/explore': { yours: [], discover: [{ ...group, public: true }] },
     '/api/groups/moss/messages': { general: [] },
     '/api/groups/fern/messages': { general: [] },
-    '/api/groups/join/abc': { group: 'moss', title: 'green moss', icon: null, members: 3, auto_approve: false },
+    '/api/groups/join/abc': { group: 'moss', title, icon: null, members: 3, auto_approve: false },
     '/api/notifications': { settings: {}, items: [] },
     '/api/anon-requests': { requests: [] },
     '/api/news': { posts: [] },
@@ -211,6 +211,31 @@ CASES['a late notice is up when the window of another group comes: it is told ag
   await wait(500);
   same([it.at.asks, await it.tells()], [1, ''], 'what was sent, and told after ok');
 }];
+
+const LONG = 'm'.repeat(32);
+for (const [what, title, says] of [['a long name in one word', LONG, 'the name breaks'], ['an ordinary name', 'green moss', 'one line on a computer, two on a phone']])
+  CASES[`a late notice with ${what}: ${says}, the icon stands at the first line, nothing lies under the close button and nothing scrolls sideways`] = [PLACES['the page of the group'], { kind: 'public', waits: LATER_MS, title }, async (it, phone) => {
+    await it.press('#ip-banned-yes');
+    await it.shuts();
+    await it.told(UNKNOWN_LATE(title), LATER_MS);
+    const now = await it.page.evaluate(() => {
+      const box = document.getElementById('ip-banned-late-error');
+      const heading = document.getElementById('ip-banned-late-error-title');
+      const words = document.createRange();
+      words.selectNodeContents(heading.lastChild);
+      const lines = [...words.getClientRects()];
+      const icon = heading.querySelector('svg').getBoundingClientRect();
+      const tall = parseFloat(getComputedStyle(heading).lineHeight);
+      return {
+        lines: new Set(lines.map((line) => Math.round(line.top))).size,
+        tall: Math.round((heading.getBoundingClientRect().height / tall) * 10) / 10,
+        over: Math.max(...lines.map((line) => line.right)) > document.getElementById('ip-banned-late-error-close').getBoundingClientRect().left,
+        aside: box.scrollWidth - box.clientWidth,
+        off: Math.abs(icon.top + icon.height / 2 - heading.getBoundingClientRect().top - tall / 2) > 0.6
+      };
+    });
+    same([title === LONG ? now.lines > 1 : now.lines === (phone ? 2 : 1), now.tall === now.lines, now.over, now.aside, now.off], [true, true, false, 0, false], 'the lines, a heading as tall as its lines, under the close button, sideways, icon off the first line');
+  }];
 
 (async () => {
   let failed = 0;

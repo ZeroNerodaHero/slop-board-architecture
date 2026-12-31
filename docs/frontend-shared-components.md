@@ -238,7 +238,8 @@ modal on mount, so the browser keeps focus in it, closes it on escape and hands 
 to the button that asked. Every way out goes through the element's `close`, which says
 which answer it was. It is portalled onto the page's body,
 and not inside another dialog: a modal inside a modal closes the outer one with it. "no"
-has focus to begin with: a stray enter changes nothing.
+has focus to begin with: a stray enter changes nothing. With a small icon in the title (`icon`, every notice without a big one)
+a word too long for its line, such as a group name of 32 letters, breaks at any letter, and the icon stands at the first line.
 A notice (`NoticeDialog`, `TextNotice`) never takes the focus from somebody who types. It has that by itself
 (`infra/notice-focus.ts`, the one rule for all of them). While a field has the focus the notice looks the same but is not
 modal: its room (`data-notice-room`) is a popover in the top layer, a screen reader hears its words (`role="alert"`),

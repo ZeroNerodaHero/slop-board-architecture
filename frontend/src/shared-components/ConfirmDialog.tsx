@@ -202,9 +202,9 @@ function ConfirmBox({
       />
       <h2
         id={`${id}-title`}
-        className={cn('break-words border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon && 'flex items-center gap-2', closable && 'pr-10')}
+        className={cn('border-l-4 border-primaryBlue pl-3 text-xl font-semibold leading-tight', icon ? 'flex items-start gap-2 [overflow-wrap:anywhere]' : 'break-words', closable && 'pr-10')}
       >
-        {icon}
+        {icon && <span className="flex h-[1.25em] shrink-0 items-center">{icon}</span>}
         {title}
       </h2>
       {closable && (
