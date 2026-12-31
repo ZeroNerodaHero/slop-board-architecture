@@ -1,5 +1,7 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
+import { watchKeyboard } from '@/infra/keyboard';
+
 const LEAST_ROOM = 8;
 const px = (size: string) => parseFloat(size) || 0;
 
@@ -24,9 +26,31 @@ function fit(dialog: HTMLElement, id: string) {
   sign.style.height = size;
 }
 
-export function useNoticeFit(ref: RefObject<HTMLDialogElement | null>, id: string, words?: string): ((dialog: HTMLDialogElement) => void) | undefined {
+function onceTheKeyboardIsDown(measure: () => void): () => void {
+  const pressed = new AbortController();
+  const stop = () => {
+    unwatch();
+    pressed.abort();
+  };
+  const unwatch = watchKeyboard((now, before) => {
+    if (now.height <= before.height) return;
+    stop();
+    measure();
+  });
+  for (const press of ['pointerdown', 'keydown']) document.addEventListener(press, stop, { capture: true, signal: pressed.signal });
+  return stop;
+}
+
+interface Fit {
+  words?: string;
+  growsOnce?: boolean;
+}
+
+export function useWindowFit(ref: RefObject<HTMLDialogElement | null>, id: string, { words, growsOnce = false }: Fit): ((dialog: HTMLDialogElement) => void) | undefined {
   const on = words !== undefined;
   const fitted = useRef(words);
+  const settled = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => settled.current?.(), []);
   useLayoutEffect(() => {
     if (fitted.current === words) return;
     fitted.current = words;
@@ -56,8 +80,10 @@ export function useNoticeFit(ref: RefObject<HTMLDialogElement | null>, id: strin
       dialog.scrollTop = 0;
     };
     fit(dialog, id);
+    settled.current?.();
+    if (growsOnce && dialog.contains(document.activeElement)) settled.current = onceTheKeyboardIsDown(() => dialog.open && fit(dialog, id));
     toTop();
     requestAnimationFrame(toTop);
-    setTimeout(toTop);
+    setTimeout(toTop, 0);
   };
 }

@@ -7,16 +7,17 @@ import { TOOL } from '@/shared-components/about/tool';
 import { useUnreadSheet } from '@/shared-components/about/useUnreadSheet';
 import { Button } from '@/shared-components/Button';
 import { TextNotice } from '@/shared-components/NoticeDialog';
-import { useNoticeFit } from '@/shared-components/notice-fit';
 import { type Move, NoticeRoom, useBeside, useNoticePlace } from '@/shared-components/NoticeRoom';
 import { MODAL_BODY, SHEET_DIALOG, SheetGrab, useSheetBack } from '@/shared-components/MobileSheet';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
+import { useWindowFit } from '@/shared-components/window-fit';
 import { useEscapeHold, useWindowHold } from '@/shared-components/window-hold';
 import { cn } from '@/utils/cn';
 
 const FOOT = 'mt-6 flex items-center justify-end';
 const BUSY_AFTER_MS = 300;
 const RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue';
+const OPENS_AT_ITS_BUTTON = 'ip-banned';
 
 interface ConfirmDialogProps {
   id: string;
@@ -114,7 +115,9 @@ function ConfirmBox({
     leave();
     dialogRef.current?.close();
   };
-  const opens = useNoticeFit(dialogRef, id, noticeWords);
+  const asks = !alone && no !== null && id !== OPENS_AT_ITS_BUTTON;
+  const words = asks ? [title, message].filter((part) => typeof part === 'string').join('\n') : noticeWords;
+  const opens = useWindowFit(dialogRef, id, { words, growsOnce: asks });
   const { room, told, show, leave } = useBeside({
     move: onMove,
     focus: (dialog) => {

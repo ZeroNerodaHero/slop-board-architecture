@@ -133,12 +133,12 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
       const sheet = document.getElementById('group-manage').getBoundingClientRect();
       return one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 3 && left >= sheet.left && right <= sheet.right && top >= sheet.top && bottom <= sheet.bottom;
     });
-  const gains = (ban = true) => {
-    const role = at.answers['/api/groups/garden'].roles[0];
-    role.perms = { ...role.perms, ban };
+  const changesRole = (now) => {
+    const role = Object.assign(at.answers['/api/groups/garden'].roles[0], now);
     const { id, name, color, perms, cooldown } = role;
     for (const socket of sockets) socket.send(JSON.stringify({ type: 'group', group: 'garden', what: 'role', role: { id, name, color, perms, cooldown }, channels_changed: false }));
   };
+  const gains = (ban = true) => changesRole({ perms: { ...at.answers['/api/groups/garden'].roles[0].perms, ban } });
   const tabsTo = async (id) => {
     const now = () => page.evaluate(() => document.activeElement?.id);
     for (let i = 0; i < 40 && (await now()) !== id; i += 1) await page.keyboard.press(browser.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
@@ -151,7 +151,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
   const go = async (steps) => {
     for (const step of steps) await (step === GAINS_BAN ? gainsBan() : press(step));
   };
-  return { at, context, page, touch, press, pressOff, words, until, places, whole, go, gains, tabsTo };
+  return { at, context, page, touch, press, pressOff, words, until, places, whole, go, gains, changesRole, tabsTo };
 }
 
 const STRONGER = ['#manage-tab-roles', '#role-row-r1', GAINS_BAN];
@@ -1086,32 +1086,33 @@ for (const [size, how] of LOW_ENDS) {
     });
 }
 const NOTICE = '#emote-error-dialog';
-const drawnNotice = (it) =>
-  it.page.locator(NOTICE).evaluate((box) => {
+const drawnNotice = (it, window = NOTICE) =>
+  it.page.locator(window).evaluate((box) => {
     const part = (end) => document.getElementById(`${box.id}-${end}`);
     const edge = box.getBoundingClientRect();
     const inside = (one) => {
       const { left, right, top, bottom } = one.getBoundingClientRect();
       return left >= edge.left - 1 && right <= edge.right + 1 && top >= Math.max(edge.top, 0) - 1 && bottom <= Math.min(edge.bottom, innerHeight) + 1;
     };
-    const [space, sign] = [part('icon'), part('icon').querySelector('svg')];
+    const [space, sign] = [part('icon'), part('icon')?.querySelector('svg')];
+    const all = (...ends) => ends.map(part).filter(Boolean).every(inside);
     return {
       place: box.scrollTop,
-      heading: [part('title'), part('close')].every(inside),
-      rest: [part('message'), part('ok'), sign].every(inside),
-      ok: inside(part('ok')),
-      focus: document.activeElement === part('ok'),
+      heading: all('title', 'close'),
+      rest: all('message', 'ok', 'no', 'yes') && (!sign || inside(sign)),
+      ok: all('ok', 'no', 'yes'),
+      focus: document.activeElement === (part('ok') ?? part('no')),
       scrolls: box.scrollHeight - box.clientHeight > 1,
-      sign: Math.round(sign.getBoundingClientRect().height * 10) / 10,
+      sign: sign && Math.round(sign.getBoundingClientRect().height * 10) / 10,
       line: parseFloat(getComputedStyle(part('title')).lineHeight),
-      space: parseFloat(getComputedStyle(space).paddingTop),
-      written: [space.parentElement, space, sign].some((one) => one.hasAttribute('style'))
+      space: space && parseFloat(getComputedStyle(space).paddingTop),
+      written: [space?.parentElement, space, sign].some((one) => one?.hasAttribute('style'))
     };
   });
-const stillNotice = async (it) => {
-  await it.page.locator(`${NOTICE}[open]`).waitFor();
+const stillNotice = async (it, window = NOTICE) => {
+  await it.page.locator(`${window}[open]`).waitFor();
   let before = '';
-  for (let now = JSON.stringify(await drawnNotice(it)); now !== before; now = JSON.stringify(await drawnNotice(it))) {
+  for (let now = JSON.stringify(await drawnNotice(it, window)); now !== before; now = JSON.stringify(await drawnNotice(it, window))) {
     before = now;
     await wait(150);
   }
@@ -1129,7 +1130,7 @@ const failsAt = async (it, { width = 390, height }, words = 'try again later') =
   return stillNotice(it);
 };
 const opensWhole = ({ place, heading, rest, focus, scrolls, sign, line, space }, touch = true) =>
-  same([place, heading, rest, focus, scrolls, sign >= line - 0.1, !touch || space >= 8], [0, true, true, true, false, true, true], 'the notice is at its top, its heading, cross, sign, reason and ok are whole, ok has the focus, nothing is left to scroll, the sign is a line high or more, with its room');
+  same([place, heading, rest, focus, scrolls, sign >= line - 0.1, !touch || space >= 8], [0, true, true, true, false, true, true], 'the window is at its top, its heading, cross, sign, reason and buttons are whole, ok or no has the focus, nothing is left to scroll, the sign is a line high or more, with its room');
 const LOW_NOTICES = [['390x420, text 125', { height: 420, text: 125 }], ['320x420, text 125', { width: 320, height: 420, text: 125 }], ['667x375', { width: 667, height: 375 }], ['667x375, text 125', { width: 667, height: 375, text: 125 }], ['a computer, 1280x240', { touch: false, width: 1280, height: 240 }]];
 for (const [size, { touch, text, ...low }] of LOW_NOTICES)
   add(`a notice in a low window: ${size}, it opens at its heading and all of it fits`, { touch, text, width: low.width, emotes: 50 }, async (it) => opensWhole(await failsAt(it, low), touch));
@@ -1235,6 +1236,153 @@ for (const [how, leaves, stays] of [['the field is left', (it) => it.page.evalua
     await wait(100);
     same((await stillNotice(it)).written, false, 'the size after the window changed');
   });
+const LAST = Date.now();
+const BOARD = { slug: 'tech', title: 'tech', hue: 120, slots: 100, threads: 1, posts: 3, images: 0, archived: 0, category: 'main', postMax: 2000 };
+const POSTS = [1, 2, 3].map((id) => ({ id, text: `post ${id}`, at: LAST - 60000, op: id === 1, images: [], audio: null, file: null, reply: null }));
+const clicks = (it, selector) =>
+  it.page.waitForFunction((one) => {
+    const found = [...document.querySelectorAll(one)].at(-1);
+    found?.click();
+    return !!found;
+  }, selector);
+const inGroup = async (it) => {
+  const said = { id: 'm1', from: 'pal1', text: 'hello', verified: true, oauth_verified: false, groups: [], avatar: null, at: LAST, images: [], channel: 'general', reactions: [] };
+  it.at.answers['/api/groups/garden/messages'] = { general: [said] };
+  await it.page.goto(`${BASE}/groups/garden`);
+  await it.page.locator('#chat-lines').getByText('hello').waitFor();
+};
+const inThread = async (it) => {
+  Object.assign(it.at.answers, {
+    '/api/boards': { boards: [BOARD], totals: BOARD, at: LAST },
+    '/api/board-threads': { boards: [{ slug: 'tech', threads: [], next: null }] },
+    '/api/me/board-filters': { words: [] },
+    '/api/boards/tech/threads/t1': { board: BOARD, thread: { subject: 'a thread', archived: false, closed: false, replies: 2, views: 9, posts: POSTS, hasMoreAfter: false } }
+  });
+  await it.page.goto(`${BASE}/board/tech/t1`);
+  await it.page.getByText('post 3').first().waitFor();
+};
+const picks = async (it, menu, name) => {
+  await clicks(it, `${menu} [aria-label="more"]`);
+  await it.page.getByRole('menuitem', { name }).evaluate((one) => one.click());
+};
+const QUESTIONS = {
+  'delete role': ['#role-delete-confirm', (it) => it.go(['#manage-tab-roles', '#role-row-r1']), (it) => clicks(it, '#role-delete')],
+  'delete role with a long name': ['#role-delete-confirm', (it) => it.go(['#manage-tab-roles', '#role-row-r3']), (it) => clicks(it, '#role-delete')],
+  'leave group': ['#room-leave-confirm', async (it) => {
+    await inGroup(it);
+    if (it.touch) await clicks(it, '#group-drawer-open');
+    await it.page.locator('#room-leave').waitFor();
+  }, (it) => clicks(it, '#room-leave')],
+  'add friend': ['#ask-confirm', inThread, (it) => picks(it, '#thread', 'add friend')],
+  'time out': ['#mod-timeout', inGroup, (it) => picks(it, '#chat-lines', 'time out')]
+};
+const asksAt = async (it, what, { width = 390, height }) => {
+  const [question, way, asks] = QUESTIONS[what];
+  await way(it);
+  await resized(it, width, height);
+  await wait(NEXT_TAP_MS);
+  await asks(it);
+  return stillNotice(it, question);
+};
+const DESK_LOW = { touch: false, width: 1280, height: 240 };
+const DESK_FITS_SMALL = ['a computer, 1280x260', { touch: false, width: 1280, height: 260 }];
+for (const [what, sizes] of [
+  ['delete role', [...LOW_NOTICES.slice(0, 4), DESK_FITS_SMALL]],
+  ['leave group', [LOW_NOTICES[1]]],
+  ['add friend', [['390x420', { height: 420 }], LOW_NOTICES[3]]]
+])
+  for (const [size, { touch, text, ...low }] of sizes)
+    add(`a question in a low window: ${what}, ${size}, it opens at its heading and all of it fits`, { touch, text, width: low.width }, async (it) => opensWhole(await asksAt(it, what, low), touch));
+for (const [what, size, { touch, text, ...low }] of [
+  ['delete role', 'a computer, 1280x240', DESK_LOW],
+  ['delete role with a long name', '320x420, text 125', LOW_NOTICES[1][1]],
+  ['time out', '667x375, text 125', LOW_NOTICES[3][1]]
+])
+  add(`a question too tall for a low window: ${what}, ${size}, it opens at its heading, no has the focus and a scroll shows no and yes`, { touch, text, width: low.width, owner: what === 'time out', long: ['mw'.repeat(16)] }, async (it) => {
+    const { place, heading, ok, focus, scrolls, sign, line, written } = await asksAt(it, what, low);
+    same([place, heading, ok, focus, scrolls, sign === null ? written : Math.abs(sign - line) < 0.2], [0, true, false, true, true, sign !== null], 'the question is at its top, its heading is whole, no and yes are not, no has the focus, there is more to scroll, the sign is one line high or there is none and nothing is written');
+    const [question] = QUESTIONS[what];
+    await it.page.locator(question).evaluate((one) => one.scrollTo(0, one.scrollHeight));
+    same((await stillNotice(it, question)).ok, true, 'no and yes after the scroll');
+  });
+for (const [what, size, { touch, text, ...low }, high] of [
+  ['delete role', '390x420', { height: 420 }, 96],
+  ['delete role', '390x844, text 125', { height: 844, text: 125 }, 120],
+  ['delete role', 'a computer, 1280x275', { touch: false, width: 1280, height: 275 }, 44],
+  ['leave group', '390x420', { height: 420 }, 96],
+  ['add friend', '390x844', { height: 844 }, 96],
+  ['time out', '390x844', { height: 844 }, null]
+])
+  add(`a question that fits its window: ${what}, ${size}, its sign is as large as ever`, { touch, text, width: low.width, owner: what === 'time out' }, async (it) => {
+    const now = await asksAt(it, what, low);
+    same([now.place, now.heading, now.rest, now.focus, now.scrolls, now.sign, now.written], [0, true, true, true, false, high, false], 'the question is whole, no has the focus, the height of the sign, and whether a size was written');
+  });
+add('a question in a low window whose heading changes: 320x420, text 125, it is measured for its new words and stays where it is', { width: 320, text: 125 }, async (it) => {
+  const [question] = QUESTIONS['delete role'];
+  const renamed = async (name) => {
+    it.changesRole({ name });
+    await it.page.locator(`${question} h2`, { hasText: `delete role ${name}?` }).waitFor();
+    return stillNotice(it, question);
+  };
+  const short = await asksAt(it, 'delete role', { width: 320, height: 420 });
+  opensWhole(short);
+  const long = await renamed('mw'.repeat(16));
+  same([long.scrolls, Math.abs(long.sign - long.line) < 0.2, long.sign < short.sign], [true, true, true], 'the long name has more to scroll and a sign one line high');
+  await it.page.locator(question).evaluate((one) => one.scrollTo(0, 10));
+  same((await renamed('wm'.repeat(16))).place, 10, 'the scroll place under other words');
+  opensWhole(await renamed('readers'));
+  same((await stillNotice(it, question)).sign, short.sign, 'the sign under the first words');
+});
+add('a question on a phone that is turned: 375x667 and 667x375, text 125, its sign is smaller only while the window is low', { width: 375, text: 125 }, async (it) => {
+  const [question] = QUESTIONS['delete role'];
+  const signs = [(await asksAt(it, 'delete role', { width: 375, height: 667 })).sign];
+  for (const [width, height] of [[667, 375], [375, 667]]) {
+    await resized(it, width, height);
+    await wait(100);
+    const now = await stillNotice(it, question);
+    opensWhole(now);
+    signs.push(now.sign < 120, now.written);
+  }
+  same(signs, [120, true, true, false, false], 'the sign is smaller, and whether a size was written');
+});
+add('a question after ok on the notice of its refusal: a computer, 1280x240, it stays where it was', { touch: false }, async (it) => {
+  const [question] = QUESTIONS['leave group'];
+  await asksAt(it, 'leave group', DESK_LOW);
+  await it.press(`${question}-yes`);
+  await it.page.locator(`${question}-error-dialog[open]`).waitFor();
+  const under = await stillNotice(it, question);
+  await it.press(`${question}-error-dialog-ok`);
+  await it.page.locator(`${question}-error-dialog`).waitFor({ state: 'detached' });
+  const { place, sign, ok } = await stillNotice(it, question);
+  same([place, sign, ok], [under.place, under.sign, true], 'the scroll place, the sign, and no and yes');
+});
+const asksOverKeyboard = async (it, pressed) => {
+  await it.go(['#manage-tab-roles', '#role-row-r1']);
+  await it.page.locator('#role-name').focus();
+  await keyboardUp(it, 300);
+  await it.page.evaluate(async (press) => {
+    document.getElementById('role-delete').click();
+    for (let i = 0; i < 100 && !document.querySelector('#role-delete-confirm[open]'); i += 1) await null;
+    window.lowSign = document.querySelector('#role-delete-confirm-icon svg').getBoundingClientRect().height;
+    if (press) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+  }, pressed);
+  const now = await stillNotice(it, '#role-delete-confirm');
+  same([await it.page.evaluate(() => window.lowSign < 120), now.place, now.heading, now.rest, now.focus], [true, 0, true, true, true], 'it was measured over the keyboard, and it is whole at its top with the focus on no');
+  await keyboardUp(it, 0);
+  await wait(200);
+  return stillNotice(it, '#role-delete-confirm');
+};
+add('a question asked while a name is typed on a phone: text 125, its sign is as large as ever once the keyboard is down', { height: 700, text: 125 }, async (it) => {
+  const now = await asksOverKeyboard(it, false);
+  same([now.sign, now.space, now.written], [120, 40, false], 'the sign, its room, and whether a size was written');
+});
+add('a question asked while a name is typed on a phone, a key pressed before the keyboard is down: text 125, its sign grows no more until the window changes', { height: 700, text: 125 }, async (it) => {
+  const now = await asksOverKeyboard(it, true);
+  same([now.sign < 120, now.written], [true, true], 'the sign is smaller, and a size is written');
+  await resized(it, 390, 701);
+  await wait(100);
+  same((await stillNotice(it, '#role-delete-confirm')).written, false, 'the size after the window changed');
+});
 const room = (it) =>
   it.page.locator('#emote-add-why').evaluate((one) => {
     const box = one.getBoundingClientRect();
