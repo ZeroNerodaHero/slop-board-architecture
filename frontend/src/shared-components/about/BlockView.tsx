@@ -960,7 +960,8 @@ function inkOf(texts: Text[], size: number): Ink {
   };
 }
 
-function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number) {
+function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): Map<HTMLElement, string> {
+  const fitted = new Map<HTMLElement, string>();
   const widthsAs = (width: string) => {
     for (const one of large) one.style.width = width;
     return large.map((one) => parseFloat(getComputedStyle(one).width));
@@ -974,13 +975,16 @@ function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number) {
     view.style.width = '';
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
-    if (wide.size === 0) return;
+    if (wide.size === 0) break;
     large.forEach((one, i) => {
       const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
       const waits = one.matches('h2,h3') && large.some((inner) => inner !== one && wide.has(inner) && one.contains(inner));
-      if (wide.has(one) && !waits && !(outer && wide.has(outer))) one.style.fontSize = `${(sizes[i]! * rooms[i]!) / least[i]!}px`;
+      if (!wide.has(one) || waits || (outer && wide.has(outer))) return;
+      fitted.set(one, `${(sizes[i]! * rooms[i]!) / least[i]!}px`);
+      one.style.fontSize = fitted.get(one)!;
     });
   }
+  return fitted;
 }
 
 const MOST_GROUPS = 24;
@@ -989,7 +993,7 @@ const INSET = ':scope > :is(ul, ol, blockquote)';
 const MARKED = `ul,ol,blockquote,${LARGE}`;
 const COPY = 'position:absolute;inset-inline:0;padding-inline:inherit;display:flex;flex-direction:column;height:0;overflow:hidden;visibility:hidden;overflow-anchor:none';
 
-function markDay(el: HTMLElement, view: HTMLElement) {
+function markDay(el: HTMLElement, view: HTMLElement): Map<HTMLElement, string> {
   const inset = [...view.querySelectorAll<HTMLElement>(INSET)];
   const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
   for (const one of large) one.style.fontSize = '';
@@ -1005,16 +1009,17 @@ function markDay(el: HTMLElement, view: HTMLElement) {
       one.toggleAttribute('data-flush', least[i]! > room + 0.05);
     });
   }
-  if (large.length > 0 && widthAs(view, 'min-content') > room + 0.05) shrinkLetters(view, large, room);
+  const letters = large.length > 0 && widthAs(view, 'min-content') > room + 0.05 ? shrinkLetters(view, large, room) : new Map<HTMLElement, string>();
   shrinkMarks(el);
+  return letters;
 }
 
-function takeMarks(from: HTMLElement, to: HTMLElement) {
+function takeMarks(from: HTMLElement, to: HTMLElement, letters: Map<HTMLElement, string>) {
   const marked = from.querySelectorAll<HTMLElement>(MARKED);
   to.querySelectorAll<HTMLElement>(MARKED).forEach((one, i) => {
     const { style, dataset } = marked[i]!;
     for (const mark of ['data-flush', 'data-mark']) if (one.hasAttribute(mark) !== marked[i]!.hasAttribute(mark)) one.toggleAttribute(mark);
-    if (one.style.fontSize !== style.fontSize) one.style.fontSize = style.fontSize;
+    one.style.fontSize = letters.get(marked[i]!) ?? '';
     const size = dataset.mark === undefined ? '' : style.getPropertyValue('--mark');
     if (one.style.getPropertyValue('--mark') !== size) one.style.setProperty('--mark', size);
   });
@@ -1034,9 +1039,9 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
       const copy = el.cloneNode(true) as HTMLElement;
       room.append(copy);
       block.append(room);
-      markDay(copy, copy.querySelector<HTMLElement>('.about-md')!);
+      const letters = markDay(copy, copy.querySelector<HTMLElement>('.about-md')!);
       room.remove();
-      takeMarks(copy, el);
+      takeMarks(copy, el, letters);
     };
     fit();
     const sized = new ResizeObserver(fit);
