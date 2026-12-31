@@ -105,6 +105,37 @@ const heightKept = async (at, change, w) => {
   const { drawn, saved } = await narrowed(at, change, w);
   expect(drawn === saved, `the block is drawn ${drawn} rows and saved ${saved}`);
 };
+const formsKept = async (at) => {
+  const looks = (page) => page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map(({ style, firstElementChild }) => `${style.width} ${parseFloat(getComputedStyle(firstElementChild.querySelector('[data-size]') ?? firstElementChild).fontSize).toFixed(1)}`).join(', '));
+  const opened = async (page) => {
+    await page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter(({ style }) => style.width && !style.display).length === count, at.blocks.length);
+    await wait(500);
+  };
+  await at.page.waitForLoadState('networkidle');
+  await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
+  await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
+  await opened(at.page);
+  await at.page.evaluate(() => {
+    window.bare = [];
+    const look = () => {
+      window.bare.push([...document.querySelectorAll('[data-kind] .about-md')].filter(({ style }) => !style.width).length);
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
+  const other = await at.context.newPage();
+  await other.goto(`${BASE}/about-me/billy`);
+  await opened(other);
+  await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
+  await other.reload();
+  await opened(other);
+  const fresh = await looks(other);
+  await other.close();
+  await until(async () => (await looks(at.page)) === fresh, 'the words look as on a new page');
+  const [frames, most] = await at.page.evaluate(() => [window.bare.length, Math.max(...window.bare)]);
+  expect(frames > 10, `only ${frames} frames were drawn`);
+  expect(most === 0, `${most} of ${at.blocks.length} texts stand without their fitted width for a frame`);
+};
 const FONT_MS = 4000;
 const WIDTHS = [800, 1280, 1920];
 const firstSaved = {};
@@ -612,38 +643,13 @@ const CASES = {
     on: 'desktop',
     cols: 32,
     blocks: Array.from({ length: 60 }, (_, i) => block(`m${i}`, 1 + (i % 30), 1 + Math.floor(i / 30) * 8, 1, 8, `{2xl|${'Won moss '.repeat(60).trim()}}`)),
-    run: async (at) => {
-      const shown = () => at.page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter((words) => words.style.width && !words.style.display).length === count, at.blocks.length);
-      const looks = () => at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => `${words.style.width} ${parseFloat(getComputedStyle(words.querySelector('[data-size]')).fontSize).toFixed(1)}`).join(', '));
-      await at.page.waitForLoadState('networkidle');
-      await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
-      await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
-      await shown();
-      await wait(500);
-      await at.page.evaluate(() => {
-        window.bare = [];
-        const look = () => {
-          window.bare.push([...document.querySelectorAll('[data-kind] .about-md')].filter((words) => !words.style.width).length);
-          requestAnimationFrame(look);
-        };
-        requestAnimationFrame(look);
-      });
-      const other = await at.context.newPage();
-      await other.goto(`${BASE}/about-me/billy`);
-      await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
-      await other.close();
-      await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === 16, 'the text gets smaller');
-      await wait(1000);
-      const [frames, most] = await at.page.evaluate(() => [window.bare.length, Math.max(...window.bare)]);
-      expect(frames > 10, `only ${frames} frames were drawn`);
-      expect(most === 0, `${most} texts stand without their fitted width for a frame`);
-      const now = await looks();
-      await at.page.reload({ waitUntil: 'load' });
-      await shown();
-      await wait(500);
-      const fresh = await looks();
-      expect(now === fresh, `the words stay ${now.slice(0, 80)}, a new page has ${fresh.slice(0, 80)}`);
-    }
+    run: formsKept
+  },
+  'narrow blocks of many headings while the text gets smaller': {
+    on: 'desktop',
+    cols: 32,
+    blocks: Array.from({ length: 12 }, (_, i) => block(`m${i}`, 1 + i, 1, 1, 8, '# W\n'.repeat(2475))),
+    run: formsKept
   },
   'larger text behind the settings': {
     on: 'desktop',

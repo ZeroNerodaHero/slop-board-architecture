@@ -1318,7 +1318,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     let over = false;
     let facts = noFacts();
     const long = view.textContent.length > LONG;
-    const weight = long ? 1 + view.querySelectorAll(MARKED).length / PIECES : 1;
+    const weight = long ? 1 + Math.floor(view.querySelectorAll(MARKED).length / PIECES) : 1;
     const rest = (tall: number) => {
       view.style.setProperty('content-visibility', 'hidden');
       view.style.setProperty('contain-intrinsic-height', `${tall}px`);
