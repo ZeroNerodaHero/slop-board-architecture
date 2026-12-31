@@ -1,6 +1,7 @@
 const http = require('http');
 const playwright = require('./browser');
 const { becomes, site } = require('./manage-mock');
+const { pressSave } = require('./save-key');
 const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
@@ -197,6 +198,22 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS))
           same(it.asked, [], 'questions');
           cameOnce(it, how, 1);
         };
+for (const [how, go] of Object.entries(LEAVES))
+  for (const slow of SLOW)
+    CASES[`owner role: opened again and the save keys pressed on the untouched form, the only press is stored when ${how}, the first one ${slow}`] = async (it) => {
+      const [tab, row, id, now] = FIELDS['owner role'];
+      it.at.slow = slow;
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      await it.press('#owner-role-cancel');
+      await it.press(row);
+      await pressSave(it.page);
+      await wait(150);
+      await leave(it, go);
+      await it.until(() => now(it.at.room), 'one', 'what is stored');
+      cameOnce(it, how, 1);
+    };
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
   channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]

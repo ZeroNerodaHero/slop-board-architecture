@@ -1837,6 +1837,39 @@ const AGAIN_ROWS = Object.entries(KEYS_SAVE).flatMap(([what, { into, put, values
       await heard(it, null);
     }]));
 });
+const OWNER = KEYS_SAVE['owner role'];
+const UNTOUCHED = {
+  'while a second save waits': [['one', 'two'], async (it) => {
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+  }, 'two', 2, null],
+  'then the group is left': [['one'], async (it) => {
+    await it.leaves();
+    await it.answer();
+  }, 'one', 1, null],
+  'then the save is refused': [['one'], (it) => it.answer(), 'owner', 1, /^owner role not saved: not allowed$/]
+};
+for (const [how, [typed, goes, last, sent, says]] of Object.entries(UNTOUCHED))
+  for (const [held, newsFirst] of Object.entries(FIRST_SAVE).filter(([held]) => !says || held === 'on its way'))
+    AGAIN_ROWS.push([`owner role: closed and opened again, the save keys on the untouched form, ${how}, the first save ${held}: it ends as pressed`, {}, async (it) => {
+      it.at.newsFirst = newsFirst;
+      it.at.ends = says ? ['refused'] : [];
+      await OWNER.into(it);
+      for (const value of typed) {
+        await OWNER.put(it, value);
+        await pressSave(it.page);
+      }
+      await within(() => it.at.sent.length, 1, 'saves sent');
+      await it.press('#owner-role-cancel');
+      await OWNER.into(it);
+      await pressSave(it.page);
+      await wait(200);
+      await goes(it);
+      await wait(400);
+      same([OWNER.now(it.at.room), it.at.sent.length, it.at.held.length], [last, sent, 0], 'what is stored, how many saves and how many without an answer');
+      await heard(it, says);
+    }]);
 const WIDE = [
   ...KEYS_ROWS,
   ...AGAIN_ROWS,
