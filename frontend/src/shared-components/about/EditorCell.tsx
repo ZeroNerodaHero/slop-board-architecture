@@ -1,4 +1,4 @@
-import { type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
+import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, type PointerEvent } from 'react';
 
 import { type AboutBlock, blockPx, blockWord, hMax, type Rect, sideOf } from '@/infra/about-blocks';
 import { type UploadState } from '@/infra/upload';
@@ -49,6 +49,7 @@ export const EditorCell = memo(function EditorCell({
   busy,
   pill,
   docked,
+  side,
   limits,
   h
 }: {
@@ -69,6 +70,7 @@ export const EditorCell = memo(function EditorCell({
   busy: UploadState | null;
   pill: boolean | null;
   docked: boolean;
+  side: number;
   limits: Limits;
   h: CellHandlers;
 }) {
@@ -79,7 +81,7 @@ export const EditorCell = memo(function EditorCell({
       data-block={b.id}
       data-kind={b.kind}
       data-ghost={ghost || keyMove || undefined}
-      style={cellStyle(b)}
+      style={{ ...cellStyle(b), ...(side < b.pad && { '--most-side': `${side}px` }) } as CSSProperties}
       className={cn(
         'group/block relative min-w-0',
         ghost && 'pointer-events-none opacity-0',

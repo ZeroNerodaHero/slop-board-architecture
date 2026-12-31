@@ -32,7 +32,7 @@ const FRIENDS = {
   '/api/dm/pal': { name: 'pal', friends: true, lines: [PAL_LINE] },
   '/api/users/pal': { ...PAL, followers: 3, following: true }
 };
-const newApi = () => ({ live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0 });
+const newApi = () => ({ live: page('public'), draft: page('old words', 'second'), version: 'startversion-1', at: Date.now(), read: null, save: null, publish: null, publishes: null, answers: null, lives: null, sent: 0, who: { id: UID, name: NAME }, log: [], made: 0, slots: [null, null, null] });
 
 async function open(browser, engine, phone, shot, { friends = false, read = false, api = newApi() } = {}) {
   const { defaultBrowserType, ...device } = phone ? playwright.devices[engine === 'webkit' ? 'iPhone 13' : 'Pixel 7'] : {};
@@ -64,7 +64,7 @@ async function open(browser, engine, phone, shot, { friends = false, read = fals
       return json({ name: NAME, bio: api.bio });
     }
     if (/^\/api\/users\/\w+$/.test(p)) return json({ name: NAME, bio: api.bio ?? '', verified: true, avatar: null, presence: 'online', followers: 3, following: 2, has_page: true, socials: NO_LINKS });
-    if (p.endsWith('/presets')) return json({ slots: [null, null, null] });
+    if (p.endsWith('/presets')) return json({ slots: api.slots });
     const what = p.endsWith('/publish') ? 'publish' : method === 'PUT' && p.endsWith('/about-blocks') ? 'save' : null;
     if (what) {
       if (what === 'publish') api.sent += 1;

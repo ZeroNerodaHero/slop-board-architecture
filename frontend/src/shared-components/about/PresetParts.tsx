@@ -1,6 +1,7 @@
 import { RiArrowDownSFill, RiArrowDownSLine } from '@remixicon/react';
-import { Component, memo, type ReactNode, useMemo, useState } from 'react';
+import { Component, type CSSProperties, memo, type ReactNode, useMemo, useState } from 'react';
 
+import { blockPx, mostSide } from '@/infra/about-blocks';
 import { type Live, liveOf, type PresetDoc, type PresetSlots, thumbOf } from '@/infra/about-presets';
 import { buttonClassName } from '@/shared-components/Button';
 import type { MenuItem } from '@/shared-components/MenuButton';
@@ -69,7 +70,7 @@ function LiveFrame({ live, name, meta, className }: { live: Live; name: string; 
       <div style={{ width: PHONE_AT, transform: `scale(${width / PHONE_AT})` }} className="absolute left-0 top-0 origin-top-left">
         <GridFrame rows={live.rows} cols={live.cols} width={PHONE_AT}>
           {live.blocks.map((b) => (
-            <div key={b.id} data-kind={b.kind} style={cellStyle(b)} className="min-w-0">
+            <div key={b.id} data-kind={b.kind} style={{ ...cellStyle(b), '--most-side': `${mostSide(blockPx(PHONE_AT, live.cols, b.w))}px` } as CSSProperties} className="min-w-0">
               <BlockView b={b} name={name} meta={meta} still />
             </div>
           ))}

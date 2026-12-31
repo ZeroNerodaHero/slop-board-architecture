@@ -74,8 +74,9 @@ import {
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
 import { halfShot, knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
+import { numberRules } from './wide-numbers.ts';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 [.font-mono_&]:[--dot:1.3] [.font-serif_&]:[--dot:0.58] ${SIZED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -717,6 +718,7 @@ export function RichText({
   const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
   const told = useRef<{ what: Full; size: number } | null>(null);
   const ended = useRef(new Map<number, Full>());
+  const numbers = useRef<HTMLStyleElement>(null);
   const tellFull = (what: Full, again = false) => {
     const now = told.current?.what;
     const same = !again && now !== undefined && (now === 'look') === (what === 'look');
@@ -1011,6 +1013,20 @@ export function RichText({
     good.current = el.innerHTML;
     opened.current = good.current;
     if (editable) keepSpaces(el, good.current, lost.current, times.current);
+  }, [md, kit, editable, room, face]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      const rules = numberRules(el);
+      if (numbers.current && numbers.current.textContent !== rules) numbers.current.textContent = rules;
+    };
+    fit();
+    if (!editable) return;
+    const changes = new MutationObserver(fit);
+    changes.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['start'] });
+    return () => changes.disconnect();
   }, [md, kit, editable, room, face]);
 
   useEffect(() => {
@@ -1343,6 +1359,7 @@ export function RichText({
         }}
         className={cn(RICH, EMPTY_HINT, editable ? `${HINT_ON_LINE} pointer-events-auto cursor-text select-text` : signFace(face), className)}
       />
+      <style ref={numbers} />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
       )}
