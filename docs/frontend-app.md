@@ -226,6 +226,12 @@ Words are saved 600 ms after the last key, and at once when the page goes away o
 (`pagehide` and `visibilitychange` in `useDraft`). Only what still waits is written then, so a draft
 that was sent, deleted or changed in another tab stays as it is there.
 
+When the browser's storage is full (`putWhatFits` in `drafts.ts`), the copies of the home page
+(`last:`, `dropCopies` in `last-copy.ts`) go first; they are written again with the next answer. Then
+the small pictures go, the oldest draft's first and its first picture last, and only as many as
+needed. Words and drafts never go. With no room even for the words, or with storage refused, the
+drafts stay in the tab until it closes.
+
 Attached files live in the tab's memory in `kept-files.ts`, because a saved draft can only store
 their names and thumbs. A file is let go as soon as no open composer shows it and no saved draft
 lists it: after it is removed, refused or posted, or after its draft is deleted.

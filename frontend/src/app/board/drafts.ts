@@ -1,6 +1,7 @@
 import type { BoardKind } from '@/app/board/files'
 import { parseLine, plainLine } from '@/app/board/post-format'
 import type { KeptKey } from '@/app/board/send-key'
+import { dropCopies } from '@/infra/last-copy'
 
 export const DRAFTS_KEY = 'board.drafts'
 
@@ -60,19 +61,44 @@ export function readDrafts(): SavedDraft[] {
   return cache
 }
 
+function put(newestFirst: SavedDraft[]): boolean {
+  try {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(newestFirst))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function withoutOldest(newestFirst: SavedDraft[], pictures: number): SavedDraft[] {
+  let left = pictures
+  const bare = (item: DraftMedia) => (item.thumb && left-- > 0 ? { ...item, thumb: null } : item)
+  return newestFirst.toReversed().map((draft) => (left > 0 ? { ...draft, media: draft.media.toReversed().map(bare).toReversed() } : draft)).toReversed()
+}
+
+function putWhatFits(newestFirst: SavedDraft[]): boolean {
+  if (put(newestFirst) || (dropCopies() && put(newestFirst))) return true
+  const pictures = newestFirst.reduce((sum, draft) => sum + draft.media.filter((item) => item.thumb).length, 0)
+  if (pictures === 0) return false
+  let tooFew = 0
+  let enough = 1
+  while (!put(withoutOldest(newestFirst, enough))) {
+    if (enough === pictures) return false
+    tooFew = enough
+    enough = Math.min(pictures, enough * 2)
+  }
+  while (enough - tooFew > 1) {
+    const middle = (enough + tooFew) >> 1
+    if (put(withoutOldest(newestFirst, middle))) enough = middle
+    else tooFew = middle
+  }
+  return true
+}
+
 function write(list: SavedDraft[]) {
   const sorted = list.toSorted((a, b) => b.at - a.at)
   memory = sorted
-  try {
-    const text = JSON.stringify(sorted)
-    try {
-      localStorage.setItem(DRAFTS_KEY, text)
-    } catch {
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(sorted.map((draft, i) => (i === 0 ? draft : { ...draft, media: draft.media.map((item) => ({ ...item, thumb: null })) }))))
-    }
-  } catch {
-    cache = sorted
-  }
+  if (!putWhatFits(sorted)) cache = sorted
   listeners.forEach((fn) => fn())
 }
 
