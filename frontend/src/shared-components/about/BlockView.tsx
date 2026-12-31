@@ -1204,7 +1204,7 @@ function thinCopy<T extends Node>(from: T): T {
     if (!same) kept.set(kind, copy.appendChild(thin));
     else {
       if (alone) same.textContent = lettersOnce(same.textContent + inner.data);
-      if (copy instanceof HTMLOListElement) copy.start++;
+      if (copy instanceof HTMLOListElement) copy.appendChild(child.cloneNode(false));
     }
   }
   return copy;
