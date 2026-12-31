@@ -97,7 +97,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return now
   }
   if (method === 'PATCH' && older) return reply({}, 405)
-  const body = JSON.parse(String(init!.body)) as Partial<Settings>
+  const { turn: _turn, ...body } = JSON.parse(String(init!.body)) as Partial<Settings> & { turn?: unknown }
   const ok = await new Promise<boolean>((done, fail) => {
     init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
     saves.push({

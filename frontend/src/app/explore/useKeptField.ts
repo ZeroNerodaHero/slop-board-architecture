@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
 
-import { type GroupRoom, refusedForSure, type SaveTurn } from '@/infra/api';
+import { type GroupRoom, leftUnwritten, refusedForSure, type SaveTurn } from '@/infra/api';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
-import { roomAtom } from '@/infra/atoms/room-atoms';
+import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import type { Turn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
@@ -39,6 +39,11 @@ export function useLastPress<T>(): [T | null, (value: T) => Ends, () => void] {
     return (sent, { cut }) => sent.finally(() => !cut.aborted && setLast((now) => (now === press ? null : now)));
   };
   return [last && last.value, pressed, () => setLast(null)];
+}
+
+export async function readAgain(room: GroupRoom): Promise<GroupRoom> {
+  if (roomFollowed(room.name)) await reloadRoom();
+  return roomNow(room);
 }
 
 interface KeptField<T> {
@@ -90,7 +95,9 @@ export function useKeptField<T>({
       const live = roomFollowed(room.name);
       const now = live ? read(live) : stored;
       const shown = shownOf(asked, now);
-      const value = leaving && !fits(shown) ? ([...leaving.before].reverse().find(fits) ?? shown) : shown;
+      const older = leaving && !fits(shown) ? leaving.before.findLastIndex(fits) : -1;
+      const value = leaving?.before[older] ?? shown;
+      const pressed = leaving?.pressed[older] ?? turn.pressed;
       const done = () => {
         if (box.current.now === null || alike(box.current.now, value)) whenDone?.();
       };
@@ -110,10 +117,12 @@ export function useKeptField<T>({
       press.owes([part]);
       last.current = { value, saved: false };
       try {
-        await send(value, turn);
+        await send(value, { ...turn, pressed });
       } catch (err) {
         if (cut.aborted) return;
-        put((is) => missed(is, refusedForSure(err), alike));
+        const left = leftUnwritten(err);
+        put((is) => (left && is.now !== null && alike(is.now, value) ? untouched(read(roomNow(room))) : missed(is, refusedForSure(err), alike)));
+        if (left) void readAgain(room);
         return press.failed(err);
       }
       last.current = { value, saved: true };
@@ -122,7 +131,7 @@ export function useKeptField<T>({
       put((is) => landed(is, value, alike));
       done();
     };
-    void saveInTurn(turnKey(room.name, what), tell, [part], 0, (press, waited, turn: Turn<T>) => ends(go(press, waited, turn), turn), () => shownOf(asked, live()));
+    void saveInTurn(turnKey(room.name, what), tell, [part], 0, (press, waited, turn: Turn<T>) => ends(go(press, waited, turn), turn), { holds: () => shownOf(asked, live()), seen: () => roomNow(room).save_seq });
   }
 
   return {

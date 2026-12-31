@@ -12,6 +12,39 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 };
 
+function inOrder(at) {
+  const books = {};
+  let seq = 1;
+  const seen = () => {
+    at.room.save_seq = seq;
+    at.room.channels[1].save_seq = seq;
+  };
+  seen();
+  at.saves = (method, path, { turn, uid, ...body }) => {
+    const place = path.replace(/channels\/[\w-]+/, 'channels/*');
+    let left = false;
+    for (const [part, value] of Object.entries(body)) {
+      const book = (books[`${place} ${part}`] ??= { at: 0, by: null, last: {} });
+      const { n, seen, after = [] } = turn?.parts?.[part] ?? turn ?? {};
+      const before = book.by === turn?.page || after.some(([page, last]) => page === book.by && book.last[page] <= last);
+      const lost = turn && (book.last[turn.page] >= n || (seen < book.at && !before));
+      if (turn) book.last[turn.page] = Math.max(book.last[turn.page] ?? 0, n);
+      const same = book.value === JSON.stringify(value);
+      if (lost) {
+        left ||= !same;
+        delete body[part];
+        continue;
+      }
+      if (!same) Object.assign(book, { at: (seq += 1), by: turn?.page, value: JSON.stringify(value) });
+    }
+    at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
+    if (left) return [409, { error: 'changed somewhere else', code: 'save_left' }];
+    const answer = [200, Object.keys(body).length ? at.store(method, path, { uid, ...body }) : {}];
+    seen();
+    return answer;
+  };
+}
+
 async function standIn() {
   const at = site();
   at.slow = null;
@@ -21,6 +54,7 @@ async function standIn() {
   at.done = [];
   at.told = 0;
   at.room.tab_title = 'a title';
+  inOrder(at);
   const server = http.createServer((req, res) => {
     const parts = [];
     let left = false;
@@ -45,18 +79,17 @@ async function standIn() {
         const { slow } = at;
         const hold = () => new Promise((go) => at.held.push(go));
         if (slow === 'on its way') await hold();
-        if (left) return undefined;
+        if (slow === 'begun') await hold();
+        else if (left) return undefined;
         const body = JSON.parse(Buffer.concat(parts));
         const channel = path.split('/channels/')[1]?.split('/')[0];
         if (channel && channel !== at.room.channels[1].name && body.uid !== 'u2') {
           at.came.push('404');
           return say(404, { error: 'no such channel' });
         }
-        const done = at.store(req.method, path, body);
-        const { uid, ...saved } = body;
-        at.done.push(...Object.entries(saved).map((part) => JSON.stringify(part)));
+        const answer = at.saves(req.method, path, body);
         if (slow === 'stored') await hold();
-        return say(200, done);
+        return say(...answer);
       }
       const file = await fetch(BASE + req.url);
       return res.writeHead(file.status, { 'content-type': file.headers.get('content-type') || 'application/octet-stream' }).end(Buffer.from(await file.arrayBuffer()));
@@ -69,6 +102,26 @@ async function standIn() {
     server.close();
   };
   return at;
+}
+
+function handsOf(page, phone) {
+  const press = async (selector) => {
+    if (phone) await wait(NEXT_TAP_MS);
+    await (phone ? page.locator(selector).tap() : page.locator(selector).click());
+  };
+  return {
+    press,
+    into: async (tab, row) => {
+      if (await page.locator(`#manage-tab-${tab}`).isVisible()) await press(`#manage-tab-${tab}`);
+      if (row) await press(row);
+    },
+    write: async (id, words) => {
+      await press(`#${id}`);
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.type(words);
+      await page.keyboard.press('Enter');
+    }
+  };
 }
 
 async function open(browser, phone) {
@@ -100,10 +153,6 @@ async function open(browser, phone) {
   });
   await page.goto(`${at.url}/groups/garden?manage`);
   await page.locator('#manage-tab-bans').waitFor();
-  const press = async (selector) => {
-    if (phone) await wait(NEXT_TAP_MS);
-    await (phone ? page.locator(selector).tap() : page.locator(selector).click());
-  };
   const until = async (read, want, what) => {
     const end = Date.now() + 4000;
     while (JSON.stringify(read()) !== JSON.stringify(want) && Date.now() < end) await wait(20);
@@ -113,7 +162,6 @@ async function open(browser, phone) {
     at,
     page,
     phone,
-    press,
     asked,
     told,
     until,
@@ -121,16 +169,7 @@ async function open(browser, phone) {
       await context.close();
       at.close();
     },
-    into: async (tab, row) => {
-      if (await page.locator(`#manage-tab-${tab}`).isVisible()) await press(`#manage-tab-${tab}`);
-      if (row) await press(row);
-    },
-    write: async (id, words) => {
-      await press(`#${id}`);
-      await page.keyboard.press('ControlOrMeta+a');
-      await page.keyboard.type(words);
-      await page.keyboard.press('Enter');
-    }
+    ...handsOf(page, phone)
   };
 }
 
@@ -177,6 +216,17 @@ const FIELDS = {
   'role name': ['roles', '#role-row-r1', 'role-name', (room) => room.roles[0].name],
   'channel name': ['channels', '#channel-open-music', 'channel-name', (room) => room.channels[1].name]
 };
+const THEIRS = {
+  about: ['PUT', 'about', 'about'],
+  'tab title': ['PUT', 'tab-title', 'tab_title'],
+  'owner role': ['PUT', 'owner-role', 'name'],
+  'role name': ['PATCH', 'roles/r1', 'name'],
+  'channel name': ['PUT', 'channels/music', 'name']
+};
+const anotherSaves = ({ at }, what) => {
+  const [method, path, part] = THEIRS[what];
+  at.saves(method, `/api/groups/garden/${path}`, { [part]: 'theirs', uid: 'u2' });
+};
 const PRESSES = {
   'a press that waits': () => ['one', 'two'],
   'the old words, waiting': (was) => ['one', was],
@@ -215,6 +265,113 @@ for (const [how, go] of Object.entries(LEAVES))
       await it.until(() => now(it.at.room), 'one', 'what is stored');
       cameOnce(it, how, 1);
     };
+for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
+  for (const [how, go] of Object.entries(LEAVES)) {
+    CASES[`${what}: the last press stays when ${how} and the api ends the first one after it`] = async (it) => {
+      it.at.slow = 'begun';
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.until(() => it.at.held.length, 1, 'saves on their way');
+      await it.write(id, 'two');
+      await leave(it, go);
+      await it.until(() => now(it.at.room), 'two', 'what is stored');
+      it.at.came = it.at.came.filter((one) => one !== '404');
+      cameOnce(it, how, 1);
+    };
+    CASES[`${what}: what another manager saved stays when ${how} and the press is sent once more`] = async (it) => {
+      it.at.slow = 'stored';
+      await it.into(tab, row);
+      await it.write(id, 'one');
+      await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'one'], 'what is stored first');
+      anotherSaves(it, what);
+      await leave(it, go);
+      await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+      same(now(it.at.room), 'theirs', 'what is stored');
+    };
+  }
+  CASES[`${what}: a press after the page was loaded again stays, also when the older one is stored in between`] = async (it) => {
+    it.at.slow = 'begun';
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => it.at.held.length, 1, 'saves on their way');
+    await it.page.reload({ waitUntil: 'commit' });
+    await it.page.goto(`${it.at.url}/groups/garden?manage`);
+    await it.page.locator('#manage-tab-bans').waitFor();
+    await it.until(() => it.at.held.length, 2, 'saves of the page before');
+    const older = it.at.held.splice(0);
+    await it.into(tab, row);
+    await it.write(id, 'two');
+    await it.until(() => it.at.held.length, 1, 'saves of the page now');
+    await it.write(id, 'three');
+    it.at.held.splice(0)[0]();
+    await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'two'], 'the press that waited is on its way');
+    older[0]();
+    await it.until(() => now(it.at.room), 'one', 'the older press is stored in between');
+    it.at.held.splice(0)[0]();
+    await it.until(() => now(it.at.room), 'three', 'what is stored');
+    older[1]();
+    await wait(100);
+    same(now(it.at.room), 'three', 'what is stored after the older press came once more');
+  };
+  CASES[`${what}: a copy of the tab saves for itself, and the newer press of the two stays`] = async (it) => {
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => now(it.at.room), 'one', 'what is stored first');
+    const [copy] = await Promise.all([it.page.context().waitForEvent('page'), it.page.evaluate((url) => void window.open(url), `${it.at.url}/groups/garden?manage`)]);
+    copy.setDefaultTimeout(10000);
+    await copy.locator('#manage-tab-bans').waitFor();
+    same(await copy.evaluate(() => sessionStorage.length > 0), true, 'the copy has what the tab kept');
+    const its = handsOf(copy, it.phone);
+    const again = async (saved) => {
+      if (!row) return;
+      await it.page.locator(`#${id}`).waitFor({ state: 'detached' });
+      await it.press(what === 'channel name' ? `#channel-open-${saved}` : row);
+    };
+    await its.into(tab, what === 'channel name' ? '#channel-open-one' : row);
+    it.at.slow = 'begun';
+    await its.write(id, 'two');
+    await it.until(() => it.at.held.length, 1, 'saves of the copy');
+    await its.write(id, 'three');
+    it.at.held.splice(0)[0]();
+    await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'two'], 'the press of the copy that waited');
+    await again('one');
+    await it.write(id, 'four');
+    await it.until(() => it.at.held.length, 2, 'a newer press of the first tab');
+    const [waited, newer] = it.at.held.splice(0);
+    it.at.slow = null;
+    newer();
+    await it.until(() => now(it.at.room), 'four', 'the newer press is stored');
+    waited();
+    await wait(150);
+    same(now(it.at.room), 'four', 'what is stored after the older press of the copy');
+    if (what === 'channel name') return;
+    await copy.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor();
+    const ok = copy.locator('#group-manage-notice-ok, #group-manage-error-ok');
+    if (await ok.count()) await its.press(`#${await ok.first().getAttribute('id')}`);
+    await its.write(id, 'five');
+    await it.until(() => now(it.at.room), 'five', 'the next save of the copy');
+    await again('four');
+    await it.write(id, 'six');
+    await it.until(() => now(it.at.room), 'six', 'the next save of the first tab');
+  };
+  if (what === 'channel name') continue;
+  CASES[`${what}: a waiting press that would write over another manager's save is told, once`] = async (it) => {
+    it.at.slow = 'stored';
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => it.at.held.length, 1, 'saves on their way');
+    anotherSaves(it, what);
+    await it.write(id, 'two');
+    it.at.slow = null;
+    it.at.held.splice(0)[0]();
+    const words = it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' });
+    await words.first().waitFor();
+    await it.page.waitForFunction(([box, stored]) => document.getElementById(box)?.value === stored, [id, 'theirs']);
+    same([now(it.at.room), it.at.came.length], ['theirs', 2], 'what is stored, and the saves that came');
+    await leave(it, LEAVES['the page is loaded again']);
+    same([now(it.at.room), it.at.came], ['theirs', []], 'what is stored, and the saves that came after the page was left');
+  };
+}
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
   channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]

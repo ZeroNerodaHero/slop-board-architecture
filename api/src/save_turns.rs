@@ -1,0 +1,332 @@
+use std::collections::{BTreeMap, HashMap};
+
+use axum::http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::ApiError;
+
+pub(crate) const LEFT: &str = "changed somewhere else";
+pub(crate) const LEFT_CODE: &str = "save_left";
+const KEPT_SECS: i64 = 3600;
+const FIELDS_KEPT: usize = 256;
+const PRESSES_PER_ACCOUNT: usize = 64;
+const ACCOUNT_CHARS: usize = 16;
+const PAGE_CHARS: usize = 16;
+const PAGE_BYTES_READ: usize = 64;
+const PAGES_BEFORE: usize = 8;
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Press {
+    n: i64,
+    #[serde(default)]
+    seen: Option<i64>,
+    #[serde(default)]
+    after: Vec<(String, i64)>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Turn {
+    page: String,
+    #[serde(flatten)]
+    press: Press,
+    #[serde(default)]
+    parts: HashMap<String, Press>,
+}
+
+impl Turn {
+    fn press(&self, part: &str) -> &Press {
+        self.parts.get(part).unwrap_or(&self.press)
+    }
+}
+
+pub(crate) type By<'a> = Option<(Uuid, &'a Turn)>;
+
+pub(crate) fn by(who: Uuid, turn: &Option<Turn>) -> By<'_> {
+    turn.as_ref().map(|turn| (who, turn))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Now {
+    Same,
+    Other,
+    Unheard,
+}
+
+pub(crate) fn now_is(same: bool) -> Now {
+    if same {
+        Now::Same
+    } else {
+        Now::Other
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    Write,
+    Stored,
+    Left,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Field {
+    #[serde(default)]
+    at: i64,
+    #[serde(default)]
+    secs: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pages: BTreeMap<String, (i64, i64)>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Book {
+    #[serde(default)]
+    seq: i64,
+    #[serde(default)]
+    gone: i64,
+    #[serde(default)]
+    fields: BTreeMap<String, Field>,
+    #[serde(skip)]
+    dirty: bool,
+}
+
+pub(crate) fn left() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, LEFT).code(LEFT_CODE)
+}
+
+fn page_key(who: Uuid, page: &str) -> String {
+    let short = |bytes: &[u8], chars: usize| crate::boards::hex_of(&Sha256::digest(bytes))[..chars].to_owned();
+    short(who.as_bytes(), ACCOUNT_CHARS) + &short(&[who.as_bytes(), &page.as_bytes()[..page.len().min(PAGE_BYTES_READ)]].concat(), PAGE_CHARS)
+}
+
+impl Book {
+    fn of(stored: Value) -> Self {
+        serde_json::from_value(stored).unwrap_or_default()
+    }
+
+    pub(crate) fn seq(&self) -> i64 {
+        self.seq
+    }
+
+    pub(crate) fn asks(&mut self, field: &str, by: By<'_>, now: Now) -> Way {
+        self.asks_part(field, "", by, now)
+    }
+
+    pub(crate) fn asks_part(&mut self, field: &str, part: &str, by: By<'_>, now: Now) -> Way {
+        self.asks_at(field, part, by, now, chrono::Utc::now().timestamp())
+    }
+
+    fn asks_at(&mut self, field: &str, part: &str, by: By<'_>, now: Now, secs: i64) -> Way {
+        let mine = by.map(|(who, turn)| (page_key(who, &turn.page), turn.press(part)));
+        let kept = self.fields.get(field);
+        let changed_at = kept.map_or(self.gone, |kept| kept.at);
+        let lost = by.zip(mine.as_ref()).is_some_and(|((who, _), (page, press))| {
+            let newest = |page: &str| kept.and_then(|kept| kept.pages.get(page)).map(|(n, _)| *n);
+            let pressed_before = |by: &String| by == page || press.after.iter().take(PAGES_BEFORE).any(|(old, n)| page_key(who, old) == *by && newest(by).is_some_and(|newest| newest <= *n));
+            let spent = newest(page).is_some_and(|n| n >= press.n);
+            let moved = press.seen.is_some_and(|seen| changed_at > seen) && !kept.and_then(|kept| kept.by.as_ref()).is_some_and(pressed_before);
+            spent || moved
+        });
+        let changes = !lost && now == Now::Other;
+        if changes || mine.is_some() {
+            self.dirty = true;
+            let kept = self.fields.entry(field.to_owned()).or_default();
+            kept.secs = secs;
+            if changes {
+                self.seq += 1;
+                kept.at = self.seq;
+                kept.by = mine.as_ref().map(|(page, _)| page.clone());
+            }
+            if let Some((page, press)) = mine {
+                let spent = kept.pages.get(&page).map_or(press.n, |(n, _)| press.n.max(*n));
+                kept.pages.insert(page, (spent, kept.secs));
+            }
+        }
+        match (lost, now) {
+            (false, _) => Way::Write,
+            (true, Now::Same) => Way::Stored,
+            (true, _) => Way::Left,
+        }
+    }
+
+    fn prune(&mut self, secs: i64) {
+        let old = |at: i64| at < secs - KEPT_SECS;
+        for field in self.fields.values_mut() {
+            field.pages.retain(|_, (_, at)| !old(*at));
+        }
+        let gone = self.fields.values().filter(|field| old(field.secs)).map(|field| field.at).max();
+        self.gone = self.gone.max(gone.unwrap_or_default());
+        self.fields.retain(|_, field| !old(field.secs));
+        let mut presses: HashMap<String, Vec<(i64, String, String)>> = HashMap::new();
+        for (name, field) in &self.fields {
+            for (page, (_, at)) in &field.pages {
+                presses.entry(page.chars().take(ACCOUNT_CHARS).collect()).or_default().push((*at, name.clone(), page.clone()));
+            }
+        }
+        for mut mine in presses.into_values().filter(|mine| mine.len() > PRESSES_PER_ACCOUNT) {
+            mine.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
+            for (_, name, page) in mine.drain(PRESSES_PER_ACCOUNT..) {
+                if let Some(field) = self.fields.get_mut(&name) {
+                    field.pages.remove(&page);
+                }
+            }
+        }
+        if self.fields.len() > FIELDS_KEPT {
+            let mut ages: Vec<(i64, i64, String)> = self.fields.iter().map(|(name, field)| (field.secs, field.at, name.clone())).collect();
+            ages.sort_by(|a, b| b.cmp(a));
+            for (_, at, name) in ages.drain(FIELDS_KEPT..) {
+                self.gone = self.gone.max(at);
+                self.fields.remove(&name);
+            }
+        }
+    }
+
+    pub(crate) fn changed(&mut self) -> Option<Value> {
+        if !std::mem::take(&mut self.dirty) {
+            return None;
+        }
+        self.prune(chrono::Utc::now().timestamp());
+        serde_json::to_value(&*self).ok()
+    }
+
+    pub(crate) async fn keep_in_group(&mut self, tx: &mut sqlx::PgConnection, group: &str) -> Result<(), sqlx::Error> {
+        if let Some(book) = self.changed() {
+            sqlx::query("UPDATE groups SET save_turns = $2 WHERE name = $1").bind(group).bind(book).execute(tx).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn keep_in_channel(&mut self, tx: &mut sqlx::PgConnection, channel: Uuid) -> Result<(), sqlx::Error> {
+        if let Some(book) = self.changed() {
+            sqlx::query("UPDATE channels SET save_turns = $2 WHERE uid = $1").bind(channel).bind(book).execute(tx).await?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) async fn of_group(tx: &mut sqlx::PgConnection, group: &str) -> Result<Book, sqlx::Error> {
+    let stored: Option<Value> = sqlx::query_scalar("SELECT save_turns FROM groups WHERE name = $1 FOR NO KEY UPDATE").bind(group).fetch_optional(tx).await?;
+    Ok(stored.map(Book::of).unwrap_or_default())
+}
+
+pub(crate) async fn of_channel(tx: &mut sqlx::PgConnection, channel: Uuid) -> Result<Option<(String, i32, Book)>, sqlx::Error> {
+    let stored: Option<(String, i32, Value)> =
+        sqlx::query_as("SELECT name, cooldown, save_turns FROM channels WHERE uid = $1 FOR NO KEY UPDATE").bind(channel).fetch_optional(tx).await?;
+    Ok(stored.map(|(name, cooldown, book)| (name, cooldown, Book::of(book))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn turn(page: &str, n: i64) -> Turn {
+        serde_json::from_value(json!({ "page": page, "n": n })).unwrap()
+    }
+
+    #[test]
+    fn a_book_that_cannot_be_read_is_an_empty_one() {
+        for odd in [json!({}), json!([]), json!({ "seq": "x" }), json!({ "fields": 7 }), Value::Null] {
+            let mut book = Book::of(odd);
+            assert_eq!(book.asks("about", None, Now::Other), Way::Write);
+            assert!(book.seq() > 0);
+        }
+    }
+
+    #[test]
+    fn the_counter_only_goes_up_and_only_with_a_change() {
+        let mut book = Book::default();
+        for (secs, now, want) in [(50, Now::Other, 1), (40, Now::Other, 2), (60, Now::Same, 2), (60, Now::Unheard, 2), (70, Now::Other, 3)] {
+            book.asks_at("about", "", None, now, secs);
+            assert_eq!(book.seq(), want);
+        }
+    }
+
+    #[test]
+    fn an_account_pushes_out_only_its_own_presses() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut book = Book::default();
+        let first = turn("p", 9);
+        let now = chrono::Utc::now().timestamp();
+        book.asks_at("about", "", Some((ann, &first)), Now::Other, now - 5);
+        for i in 0..200 {
+            let other = turn(&format!("page {i}"), 1);
+            book.asks_at("about", "", Some((moss, &other)), Now::Other, now);
+        }
+        let stored = Book::of(book.changed().unwrap());
+        assert_eq!(stored.fields["about"].pages.len(), 1 + PRESSES_PER_ACCOUNT);
+        let mut stored = stored;
+        let older = turn("p", 8);
+        assert_eq!(stored.asks("about", Some((ann, &older)), Now::Other), Way::Left);
+    }
+
+    #[test]
+    fn a_book_is_kept_small_and_for_an_hour() {
+        let mut book = Book::default();
+        let now = chrono::Utc::now().timestamp();
+        let press = turn("p", 1);
+        book.asks_at("old", "", Some((Uuid::nil(), &press)), Now::Other, now - KEPT_SECS - 5);
+        for i in 0..2 * FIELDS_KEPT {
+            book.asks_at(&format!("ban:{i}"), "", None, Now::Other, now + i as i64);
+        }
+        let seq = book.seq();
+        let stored = Book::of(book.changed().unwrap());
+        assert_eq!((stored.fields.len(), stored.fields.contains_key("old"), stored.seq), (FIELDS_KEPT, false, seq));
+        assert!(stored.fields.contains_key(&format!("ban:{}", 2 * FIELDS_KEPT - 1)), "the newest stay");
+        assert!(book.changed().is_none(), "it is written once");
+    }
+
+    #[test]
+    fn a_change_that_is_no_longer_kept_still_counts_for_who_had_not_seen_it() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let now = chrono::Utc::now().timestamp();
+        let late = |seen: i64| -> Turn { serde_json::from_value(json!({ "page": "p", "n": 1, "seen": seen })).unwrap() };
+        for crowded in [true, false] {
+            let mut book = Book::default();
+            let theirs = turn("q", 1);
+            book.asks_at("about", "", Some((moss, &theirs)), Now::Other, now - if crowded { 5 } else { KEPT_SECS + 5 });
+            let at = book.seq();
+            for i in 0..if crowded { FIELDS_KEPT } else { 1 } {
+                book.asks_at(&format!("ban:{i}"), "", None, Now::Other, now);
+            }
+            let mut stored = Book::of(book.changed().unwrap());
+            assert!(!stored.fields.contains_key("about"));
+            assert_eq!(stored.asks("about", Some((ann, &late(at - 1))), Now::Other), Way::Left);
+            assert_eq!(stored.asks("about", Some((moss, &late(at))), Now::Other), Way::Write);
+        }
+    }
+
+    #[test]
+    fn a_press_names_only_so_many_pages_before_it() {
+        let who = Uuid::from_u128(1);
+        for (others, want) in [(PAGES_BEFORE - 1, Way::Write), (PAGES_BEFORE, Way::Left)] {
+            let mut book = Book::default();
+            let old = turn("old", 1);
+            book.asks("about", Some((who, &old)), Now::Other);
+            let after: Vec<Value> = (0..others).map(|i| json!([format!("page {i}"), 1])).chain([json!(["old", 1])]).collect();
+            let late: Turn = serde_json::from_value(json!({ "page": "new", "n": 1, "seen": 0, "after": after })).unwrap();
+            assert_eq!(book.asks("about", Some((who, &late)), Now::Other), want);
+        }
+    }
+
+    #[test]
+    fn a_long_page_word_costs_no_more_than_a_short_one() {
+        let long = "p".repeat(1 << 20);
+        assert_eq!(page_key(Uuid::nil(), &long), page_key(Uuid::nil(), &long[..PAGE_BYTES_READ]));
+        assert_ne!(page_key(Uuid::nil(), &long), page_key(Uuid::nil(), &long[..PAGE_BYTES_READ - 1]));
+    }
+
+    #[test]
+    fn a_book_names_no_account() {
+        let who = Uuid::from_u128(7);
+        let mut book = Book::default();
+        let press = turn("a page", 1);
+        book.asks("about", Some((who, &press)), Now::Other);
+        let stored = book.changed().unwrap().to_string();
+        assert!(!stored.contains(&who.to_string()) && !stored.contains("a page"));
+    }
+}

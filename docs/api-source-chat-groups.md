@@ -948,7 +948,8 @@ delete, a role given, a voice channel's delete, the channels' order, the word fi
 
 `async fn save_role`: What `update_role` (PUT, every field) and `change_role` (PATCH, some fields) share. The
 role is locked under `hold_keeps`, a field or power that is not in the change keeps its value of that
-moment, and the reach is checked there for the role as it was and as it becomes.
+moment, and the reach is checked there for the role as it was and as it becomes. With a `turn` each field and
+power is asked on its own (save_turns.rs), and those left unwritten are named in the answer's `left`.
 
 `async fn update_role`: `PUT /api/groups/:group/roles/:id`: the role replaced whole, name included: a rename is
 this, since the id is what the role is known by. The same reach as making it. The channels kept
@@ -1555,6 +1556,26 @@ the owner cannot see. A layout or size left out is the default; one given wrong 
 anything for gets its row here too; an empty list clears it. → `{ name, socials }` as kept.
 
 `fn origin`: `https://<host>` as the browser sees it. Caddy keeps the Host header and sets the proto.
+
+## `api/src/save_turns.rs`
+
+The order of the saves of a group's settings. See docs/groups.md, *the order of saves*.
+
+`struct Turn`: What a page sends with a save: its word, the number of the press, and what it had seen. `after` names the pages the tab showed before it.
+
+`struct Book`: One row's `save_turns`: the counter and, for each field, its last change and the newest press of each page. It is read and written under that row's lock. One that cannot be read is an empty one.
+
+`fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
+
+`enum Now`: `Same` and `Other` say whether the value asked for is the stored one. `Unheard` is for what nobody is told of (the filter): the counter stays.
+
+`fn page_key`: The account and the page's word, hashed: a page's number means nothing for another account, and the row names nobody.
+
+`fn prune`: What is older than an hour goes, and beyond 64 presses an account pushes out its own oldest.
+
+`fn changed`: The book to store, or nothing when it is as it was. A save writes it in the `UPDATE` of its value: two updates of one row in a transaction also wait for the rows it points to.
+
+`async fn of_group`, `async fn of_channel`: The book of a row, which is locked until the transaction ends.
 
 ## `api/src/schema.rs`
 

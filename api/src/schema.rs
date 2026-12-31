@@ -23,6 +23,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0019-files-to-let-go", include_str!("../migrations/0019-files-to-let-go.sql")),
     ("0020-notification-passed", include_str!("../migrations/0020-notification-passed.sql")),
     ("0021-profile-rev", include_str!("../migrations/0021-profile-rev.sql")),
+    ("0022-group-save-turns", include_str!("../migrations/0022-group-save-turns.sql")),
+    ("0023-channel-save-turns", include_str!("../migrations/0023-channel-save-turns.sql")),
 ];
 
 const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
@@ -37,6 +39,8 @@ const GIVES_UP_ON_A_BUSY_TABLE: &[&str] = &[
     "0018-notification-since",
     "0020-notification-passed",
     "0021-profile-rev",
+    "0022-group-save-turns",
+    "0023-channel-save-turns",
 ];
 
 const BUSY_TABLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);

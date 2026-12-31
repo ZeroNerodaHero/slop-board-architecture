@@ -174,6 +174,11 @@ const roleSaves: [string, object][] = []
 const parts: ({ add: string[]; remove: string[] } | undefined)[] = []
 const fieldSaves: string[] = []
 const inner = globalThis.fetch
+const bare = (sent: unknown) => {
+  const { turn: _turn, ...body } = JSON.parse(String(sent))
+  return body
+}
+
 globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const ask = `${init?.method ?? 'GET'} ${new URL(String(path), 'http://local/').pathname}`
   said.push(ask)
@@ -182,12 +187,12 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
       waits.push({ ask, go: next })
       init?.signal?.addEventListener('abort', () => (broken.push(ask), stop(init.signal!.reason)))
     })
-  if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(JSON.parse(String(init.body)))[0])}`)
+  if (init?.method === 'PUT' && ask.includes('/channels/')) puts.push(`${ask.split('/channels/')[1]} ${JSON.stringify(Object.values(bare(init.body))[0])}`)
   if (refused?.test(ask)) return says(400, refusal)
   if (lost?.[0].test(ask)) return lost[1]()
   const field = /^PUT .*\/slop\/(about|tab-title|name|badge|color|owner-role)$/.exec(ask)?.[1] ?? /^POST .*\/(ban|words)$/.exec(ask)?.[1]
   if (field) {
-    const body = JSON.parse(String(init!.body))
+    const body = bare(init!.body)
     fieldSaves.push(`${field}: ${Object.values(body)[0]}`)
     if (field === 'name') return says(200, { title: body.name, renamed_at: body.name === 'slop' ? null : Math.floor(Date.now() / 1000), slug: 'slop' })
     if (field === 'badge') return says(200, { badge: body.badge, badge_changed_at: Math.floor(Date.now() / 1000) })
@@ -197,20 +202,20 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
   const roleId = /^(PUT|PATCH) .*\/roles\/(\w+)$/.exec(ask)?.[2]
   if (roleId && older && init?.method === 'PATCH') return says(405, {})
   if (roleId) {
-    const body = JSON.parse(String(init?.body))
+    const body = bare(init?.body)
     roleSaves.push([init!.method!, body])
     const was = room.roles.find((one) => one.id === roleId) ?? role(roleId)
     return says(200, { ...was, ...body, id: roleId, perms: { ...was.perms, ...body.perms } })
   }
   if (init?.method === 'PUT' && /\/channels\/[\w-]+$/.test(ask)) {
-    const { name, uid: meant } = JSON.parse(String(init.body))
+    const { name, uid: meant } = bare(init.body)
     if (meant) meantFor = meant
     const uid = uidAt(ask)
     renamed.set(name, uid)
     return says(200, channelOf(name, { uid }))
   }
   if (init?.method === 'PUT' && /\/channels\/[\w-]+\/roles$/.test(ask)) {
-    const { roles, uid, add, remove } = JSON.parse(String(init.body))
+    const { roles, uid, add, remove } = bare(init.body)
     seers.push(roles)
     parts.push(add && { add, remove })
     meantFor = uid
@@ -219,7 +224,7 @@ globalThis.fetch = (async (path: string, init?: RequestInit) => {
     return says(200, { channel: ask.split('/').at(-2), roles: add ? [...had.filter((id) => !remove.includes(id) && !add.includes(id)), ...add] : roles })
   }
   if (init?.method === 'POST' && ask === 'POST /api/groups') owned.push(groupOf('new', true))
-  if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, madeChannel(JSON.parse(String(init.body))))
+  if (init?.method === 'POST' && ask.endsWith('/channels')) return says(201, madeChannel(bare(init.body)))
   if (init?.method === 'DELETE' && ask.includes('/channels/')) room = { ...room, channels: room.channels.filter((one) => !ask.endsWith(`/${one.name}`)) }
   return inner(path, init)
 }) as typeof fetch

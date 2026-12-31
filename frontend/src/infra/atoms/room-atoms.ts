@@ -47,6 +47,7 @@ import {
   waitsForName,
   withAbout,
   withGroupChange,
+  withSeq,
   withoutKept,
   withPin
 } from '@/infra/room-changes';
@@ -885,7 +886,10 @@ function applyNow(change: GroupChange): void {
   const room = store.get(roomAtom);
   if (change.what === 'unchannel' && !takenByAnother(room?.channels, change.channel, change.uid)) dropMark(open, change.channel);
   if (!room) return hearEarly(change);
-  if (change.what === 'channel_renamed') return hearRename(room, change.channel, change.name, change.uid);
+  if (change.what === 'channel_renamed') {
+    hearRename(room, change.channel, change.name, change.uid);
+    return store.set(roomAtom, withSeq(store.get(roomAtom) ?? room, change));
+  }
   const me = store.get(meAtom) ?? null;
   const ask = mustAsk(room, change, me);
   const next = withGroupChange(room, change, me);

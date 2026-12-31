@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-lists';
 import { turnKey, useBox } from '@/app/explore/useKeptField';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
-import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
+import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, leftUnwritten, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
 import { meAtom, sameAccount, untilViewerSure } from '@/infra/atoms/auth-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
@@ -186,7 +186,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
           setDraft('');
         } catch (err) {
           if (turn.cut.aborted) return;
-          const listed = statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data);
+          const listed = statusOf(err) === 409 && !leftUnwritten(err) && !isWriterChanged(err instanceof ApiError && err.data);
           if (listed && turn.leaving) {
             if (draftNow.current === draft) setDraft('');
             return setAgain((n) => n + 1);

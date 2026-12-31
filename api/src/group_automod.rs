@@ -13,8 +13,9 @@ use uuid::Uuid;
 
 use crate::auth::Me;
 use crate::automod::{self, Banned, Matcher, Mode, Settings, WordFault, MAX_WORDS, MAX_WORD_CHARS};
-use crate::group_mod::{hold_keeps, login, need, server, MODERATE};
+use crate::group_mod::{login, need, server, MODERATE};
 use crate::mod_pages::{self, Cursor, ListQuery, Page};
+use crate::save_turns::{self, Now, Turn, Way};
 use crate::{ApiError, ApiResult, AppState};
 
 pub(crate) const NOT_ALLOWED: &str = "that word isn't allowed here";
@@ -40,6 +41,8 @@ struct SettingsIn {
     window_minutes: i32,
     timeout_seconds: i32,
     warns_before_ban: i32,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +53,8 @@ struct SettingsPart {
     window_minutes: Option<i32>,
     timeout_seconds: Option<i32>,
     warns_before_ban: Option<i32>,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 impl From<SettingsIn> for SettingsPart {
@@ -61,6 +66,7 @@ impl From<SettingsIn> for SettingsPart {
             window_minutes: Some(all.window_minutes),
             timeout_seconds: Some(all.timeout_seconds),
             warns_before_ban: Some(all.warns_before_ban),
+            turn: all.turn,
         }
     }
 }
@@ -68,6 +74,8 @@ impl From<SettingsIn> for SettingsPart {
 #[derive(Deserialize)]
 struct WordIn {
     word: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 fn bad(words: impl Into<String>) -> ApiError {
@@ -227,7 +235,16 @@ async fn change_automod(State(s): State<AppState>, Path(group): Path<String>, Me
 async fn save_settings(s: &AppState, group: &str, who: &crate::auth::Account, body: &SettingsPart) -> ApiResult {
     check_settings(body)?;
     let mut tx = s.db.begin().await?;
-    hold_keeps(&mut tx, group).await?;
+    let mut book = save_turns::of_group(&mut tx, group).await?;
+    let by = save_turns::by(who.id, &body.turn);
+    let mut writes = |part: &str| book.asks(&format!("filter:{part}"), by, Now::Unheard) == Way::Write;
+    let enabled = body.enabled.filter(|_| writes("enabled"));
+    let mode = body.mode.filter(|_| writes("mode"));
+    let warns_before_timeout = body.warns_before_timeout.filter(|_| writes("warns_before_timeout"));
+    let window_minutes = body.window_minutes.filter(|_| writes("window_minutes"));
+    let timeout_seconds = body.timeout_seconds.filter(|_| writes("timeout_seconds"));
+    let warns_before_ban = body.warns_before_ban.filter(|_| writes("warns_before_ban"));
+    book.keep_in_group(&mut tx, group).await?;
     let row: SettingsRow = sqlx::query_as(
         "INSERT INTO group_automod AS now (group_name, enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version)
          VALUES ($1, COALESCE($2, false), COALESCE($3, $8), COALESCE($4, $9), COALESCE($5, $10), COALESCE($6, $11), COALESCE($7, $12), 1)
@@ -238,12 +255,12 @@ async fn save_settings(s: &AppState, group: &str, who: &crate::auth::Account, bo
          RETURNING enabled, mode, warns_before_timeout, window_minutes, timeout_seconds, warns_before_ban, version",
     )
     .bind(group)
-    .bind(body.enabled)
-    .bind(body.mode.map(Mode::as_str))
-    .bind(body.warns_before_timeout)
-    .bind(body.window_minutes)
-    .bind(body.timeout_seconds)
-    .bind(body.warns_before_ban)
+    .bind(enabled)
+    .bind(mode.map(Mode::as_str))
+    .bind(warns_before_timeout)
+    .bind(window_minutes)
+    .bind(timeout_seconds)
+    .bind(warns_before_ban)
     .bind(DEFAULTS.mode.as_str())
     .bind(DEFAULTS.warns_before_timeout)
     .bind(DEFAULTS.window_minutes)
@@ -267,15 +284,28 @@ async fn add_word(
     let (who, group) = moderator(&s, me, &group).await?;
     let Json(body) = body?;
     let (word, normalized) = word_of(&body.word)?;
-    let created_at = put_word(&s.db, &group, &word, &normalized, who.id).await?;
+    let created_at = put_word(&s.db, &group, &word, &normalized, who.id, &body.turn).await?;
     automod::forget(&group);
     log::info!("{}: banned a word in {group}", who.name);
     Ok((StatusCode::CREATED, Json(word_json(&word, &normalized, created_at, None))))
 }
 
-async fn put_word(db: &sqlx::PgPool, group: &str, word: &str, normalized: &str, by: Uuid) -> Result<DateTime<Utc>, ApiError> {
+fn listed() -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, "that word is already on the list")
+}
+
+async fn put_word(db: &sqlx::PgPool, group: &str, word: &str, normalized: &str, by: Uuid, turn: &Option<Turn>) -> Result<DateTime<Utc>, ApiError> {
     let mut tx = db.begin().await?;
     sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(group).execute(&mut *tx).await?;
+    let mut book = save_turns::of_group(&mut tx, group).await?;
+    let way = book.asks(&format!("word:{normalized}"), save_turns::by(by, turn), Now::Unheard);
+    book.keep_in_group(&mut tx, group).await?;
+    if way == Way::Left {
+        let there: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM group_banned_words WHERE group_name = $1 AND normalized = $2)").bind(group).bind(normalized).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        return Err(if there { listed() } else { save_turns::left() });
+    }
     let held: i64 = sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(group).fetch_one(&mut *tx).await?;
     if held >= MAX_WORDS {
         return Err(bad(format!("{MAX_WORDS} words at most")));
@@ -292,7 +322,7 @@ async fn put_word(db: &sqlx::PgPool, group: &str, word: &str, normalized: &str, 
     .fetch_optional(&mut *tx)
     .await?;
     let Some(created_at) = made else {
-        return Err(ApiError::new(StatusCode::CONFLICT, "that word is already on the list"));
+        return Err(listed());
     };
     bump(&mut *tx, group).await?;
     tx.commit().await?;
@@ -409,7 +439,7 @@ mod tests {
     use super::*;
 
     fn body(t: i32, w: i32, secs: i32, b: i32) -> SettingsPart {
-        SettingsIn { enabled: true, mode: Mode::Censor, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b }.into()
+        SettingsIn { enabled: true, mode: Mode::Censor, warns_before_timeout: t, window_minutes: w, timeout_seconds: secs, warns_before_ban: b, turn: None }.into()
     }
 
     #[test]
@@ -602,7 +632,7 @@ mod tests {
         for i in 0..20 {
             let db = wide.clone();
             let group = group.clone();
-            set.spawn(async move { put_word(&db, &group, &format!("new{i}"), &format!("new{i}"), who).await });
+            set.spawn(async move { put_word(&db, &group, &format!("new{i}"), &format!("new{i}"), who, &None).await });
         }
         let (mut added, mut refused) = (0, 0);
         while let Some(done) = set.join_next().await {

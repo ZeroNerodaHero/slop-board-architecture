@@ -133,6 +133,67 @@ const page = () => {
   return { sent, ask, ends }
 }
 
+test('every sending of a press has the number and the sight of that press', async () => {
+  const turns: [string, Turn<string>][] = []
+  const lets: (() => void)[] = []
+  let sight = 5
+  const ask = (name: string) =>
+    void inTurn(
+      'numbers',
+      async (_, turn: Turn<string>) => {
+        turns.push([name, turn])
+        await new Promise<void>((next) => {
+          turn.cut.addEventListener('abort', () => next())
+          lets.push(next)
+        })
+      },
+      false,
+      { by: name, holds: () => name, seen: () => sight }
+    )
+  ask('a')
+  sight = 6
+  ask('b')
+  sight = 7
+  ask('c')
+  sight = 8
+  lets.shift()!()
+  await new Promise((next) => setImmediate(next))
+  leave()
+  const [first, second, end] = turns.map(([name, { pressed, late, leaving }]) => ({ name, ...pressed, late, before: leaving?.before, older: leaving?.pressed }))
+  const n = first!.n
+  assert.deepEqual(first, { name: 'a', n, seen: 5, after: [], late: false, before: undefined, older: undefined })
+  assert.deepEqual(second, { name: 'b', n: n + 1, seen: 6, after: [], late: true, before: undefined, older: undefined })
+  assert.deepEqual(end, { name: 'c', n: n + 2, seen: 7, after: [], late: true, before: ['b'], older: [{ n: n + 1, seen: 6, after: [] }] })
+  lets.forEach((go) => go())
+  await new Promise((next) => setImmediate(next))
+})
+
+test('a press whose request broke off goes once more under its own number, as a late one', async () => {
+  const turns: Turn<string>[] = []
+  const ask = (name: string, seen: number) =>
+    inTurn(
+      'broken numbers',
+      async (_, turn: Turn<string>) => {
+        turns.push(turn)
+        await new Promise((next) => setImmediate(next))
+        if (!turn.leaving) turn.broke?.()
+      },
+      false,
+      { by: name, holds: () => name, seen: () => seen }
+    )
+  const line = ask('a', 5)
+  void ask('b', 6)
+  await line
+  const n = turns[0]!.pressed.n
+  assert.deepEqual(
+    turns.map(({ pressed, late, leaving }) => [pressed.n, pressed.seen, late, leaving?.pressed.map((one) => [one.n, one.seen])]),
+    [
+      [n, 5, false, undefined],
+      [n + 1, 6, true, [[n, 5]]]
+    ]
+  )
+})
+
 test('a page that goes away sends the last press once more, with all that has no answer', async () => {
   const { sent, ask, ends } = page()
   ask('leaves', 'a')

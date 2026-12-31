@@ -17,6 +17,7 @@ use crate::auth::{Account, Me};
 use crate::chat::{clean_text, pages_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
+use crate::save_turns::{self, By, Turn, Way};
 use crate::send_once::{self, Saved};
 use crate::set_aside::{free_streams, move_stream, move_stream_back, RENAME_KEEPS_KEY};
 use crate::timings::Redis;
@@ -237,11 +238,13 @@ pub(crate) struct Renamed {
     pub(crate) title: String,
     pub(crate) renamed_at: Option<i64>,
     pub(crate) slug: String,
+    pub(crate) seq: i64,
 }
 
 pub(crate) struct Reticked {
     pub(crate) badge: String,
     pub(crate) badge_changed_at: Option<i64>,
+    pub(crate) seq: i64,
 }
 
 pub(crate) fn clean_ticker(raw: &str, banned: &crate::automod::Matcher) -> Result<String, ApiError> {
@@ -256,7 +259,7 @@ pub(crate) fn clean_ticker(raw: &str, banned: &crate::automod::Matcher) -> Resul
     Ok(ticker)
 }
 
-pub(crate) async fn set_ticker(db: &PgPool, group: &str, raw: &str) -> Result<Reticked, ApiError> {
+pub(crate) async fn set_ticker(db: &PgPool, group: &str, raw: &str, by: By<'_>) -> Result<Reticked, ApiError> {
     let banned = crate::group_automod::matcher_now(db, group).await?;
     let badge = clean_ticker(raw, &banned)?;
     let mut tx = db.begin().await?;
@@ -271,19 +274,24 @@ pub(crate) async fn set_ticker(db: &PgPool, group: &str, raw: &str) -> Result<Re
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(no_such_group)?;
-    if now == badge {
-        return Ok(Reticked { badge, badge_changed_at: at });
+    let mut book = save_turns::of_group(&mut tx, group).await?;
+    let way = book.asks("badge", by, save_turns::now_is(now == badge));
+    if now == badge || way == Way::Left {
+        book.keep_in_group(&mut tx, group).await?;
+        tx.commit().await?;
+        return if way == Way::Left { Err(save_turns::left()) } else { Ok(Reticked { badge, badge_changed_at: at, seq: book.seq() }) };
     }
     if let Some(days) = wait {
         return Err(rename_wait("badge", days));
     }
-    let at: i64 = sqlx::query_scalar("UPDATE groups SET badge = $2, badge_changed_at = now() WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM badge_changed_at))::bigint")
+    let at: i64 = sqlx::query_scalar("UPDATE groups SET badge = $2, badge_changed_at = now(), save_turns = COALESCE($3, save_turns) WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM badge_changed_at))::bigint")
         .bind(group)
         .bind(&badge)
+        .bind(book.changed())
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Reticked { badge, badge_changed_at: Some(at) })
+    Ok(Reticked { badge, badge_changed_at: Some(at), seq: book.seq() })
 }
 
 pub(crate) fn slug_for(title: &str, tag: Option<i32>) -> String {
@@ -331,7 +339,7 @@ pub(crate) async fn alias_paths(State(s): State<AppState>, mut req: axum::extrac
     next.run(req).await
 }
 
-pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<Renamed, ApiError> {
+pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str, by: By<'_>) -> Result<Renamed, ApiError> {
     let title = group_name(raw)?;
     if reserved_group(&title) {
         return Err(ApiError::new(StatusCode::CONFLICT, "name taken"));
@@ -349,8 +357,13 @@ pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(no_such_group)?;
-    if shown_title(group, now.as_deref()) == title {
-        return Ok(Renamed { title, renamed_at: at, slug });
+    let same = shown_title(group, now.as_deref()) == title;
+    let mut book = save_turns::of_group(&mut tx, group).await?;
+    let way = book.asks("name", by, save_turns::now_is(same));
+    if same || way == Way::Left {
+        book.keep_in_group(&mut tx, group).await?;
+        tx.commit().await?;
+        return if way == Way::Left { Err(save_turns::left()) } else { Ok(Renamed { title, renamed_at: at, slug, seq: book.seq() }) };
     }
     if let Some(days) = wait {
         return Err(rename_wait("rename", days));
@@ -369,14 +382,15 @@ pub(crate) async fn rename_group(db: &PgPool, group: &str, raw: &str) -> Result<
         }
         sqlx::query("INSERT INTO group_slugs (slug, group_name) VALUES ($1, $2) ON CONFLICT (slug) DO NOTHING").bind(&next).bind(group).execute(&mut *tx).await?;
     }
-    let at: i64 = sqlx::query_scalar("UPDATE groups SET title = $2, renamed_at = now(), slug = NULLIF($3, name) WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM renamed_at))::bigint")
+    let at: i64 = sqlx::query_scalar("UPDATE groups SET title = $2, renamed_at = now(), slug = NULLIF($3, name), save_turns = COALESCE($4, save_turns) WHERE name = $1 RETURNING (EXTRACT(EPOCH FROM renamed_at))::bigint")
         .bind(group)
         .bind(&title)
         .bind(&next)
+        .bind(book.changed())
         .fetch_one(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(Renamed { title, renamed_at: Some(at), slug: next })
+    Ok(Renamed { title, renamed_at: Some(at), slug: next, seq: book.seq() })
 }
 
 pub(crate) async fn hold_memberships(tx: &mut sqlx::PgConnection, user: Uuid) -> Result<(), sqlx::Error> {
@@ -1225,25 +1239,28 @@ pub(crate) struct ChannelView {
     uid: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hidden: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_seq: Option<i64>,
 }
 
 type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool);
+type ChannelRowInTurn = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool, i64);
 
 pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, user: Option<Uuid>, admin: bool, may_manage: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
     let sql = format!(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden, COALESCE((c.save_turns->>'seq')::bigint, 0) FROM channels c
          LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
     );
-    let rows: Vec<ChannelRow> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await?;
+    let rows: Vec<ChannelRowInTurn> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await?;
     Ok(rows
         .into_iter()
-        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden)| {
+        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden, seq)| {
             let mine = user.is_some() && made_by_id == user;
             let can_edit = mine || may_manage || admin;
             let can_delete = !home && can_edit;
-            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid), hidden: Some(hidden) }
+            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid), hidden: Some(hidden), save_seq: (may_manage || admin).then_some(seq) }
         })
         .collect())
 }
@@ -1438,7 +1455,8 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 kind: row.kind.unwrap_or_else(|| "text".into()),
                 user_limit: row.user_limit.unwrap_or(0),
                 uid: None,
-                hidden: None
+                hidden: None,
+                save_seq: None,
             });
         }
     }
@@ -1547,6 +1565,8 @@ struct ChannelCooldown {
     seconds: i32,
     #[serde(default)]
     uid: Option<String>,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 async fn set_channel_cooldown(
@@ -1569,16 +1589,27 @@ async fn set_channel_cooldown(
     if !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't set a channel's cooldown"));
     }
-    let done: Option<String> = sqlx::query_scalar("UPDATE channels SET cooldown = $3 WHERE server = $1 AND CASE WHEN $4::uuid IS NULL THEN name = $2 ELSE uid = $4 END RETURNING name")
+    let no_such_channel = || ApiError::new(StatusCode::NOT_FOUND, "no such channel");
+    let mut tx = s.db.begin().await?;
+    let held: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND CASE WHEN $3::uuid IS NULL THEN name = $2 ELSE uid = $3 END FOR NO KEY UPDATE")
         .bind(&server)
         .bind(&channel)
-        .bind(body.seconds)
         .bind(uid)
-        .fetch_optional(&s.db)
+        .fetch_optional(&mut *tx)
         .await?;
-    let channel = done.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "no such channel"))?;
+    let held = held.ok_or_else(no_such_channel)?;
+    let (channel, now, mut book) = save_turns::of_channel(&mut tx, held).await?.ok_or_else(no_such_channel)?;
+    let way = book.asks("cooldown", save_turns::by(who.id, &body.turn), save_turns::now_is(now == body.seconds));
+    if way == Way::Write {
+        sqlx::query("UPDATE channels SET cooldown = $2, save_turns = COALESCE($3, save_turns) WHERE uid = $1").bind(held).bind(body.seconds).bind(book.changed()).execute(&mut *tx).await?;
+    }
+    book.keep_in_channel(&mut tx, held).await?;
+    tx.commit().await?;
+    if way == Way::Left {
+        return Err(save_turns::left());
+    }
     log::info!("{}: the cooldown of #{channel} in {server} is {}s", who.name, body.seconds);
-    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds })).await;
+    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds, "seq": book.seq() })).await;
     Ok(Json(json!({ "cooldown": body.seconds })))
 }
 
@@ -1649,6 +1680,8 @@ struct ChannelEdit {
     name: Option<String>,
     #[serde(default)]
     about: Option<String>,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 async fn reaches_channel(db: &PgPool, who: Uuid, server: &str, channel: &str, admin: bool) -> Result<String, ApiError> {
@@ -1743,6 +1776,7 @@ fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidde
         user_limit,
         uid: Some(uid),
         hidden: Some(hidden),
+        save_seq: None,
     }))
 }
 
@@ -1765,15 +1799,19 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     }
     let reworded = body.about.as_deref().map(clean_about);
     let stored = |row: &ChannelRow| wanted.as_ref().is_none_or(|name| *name == row.0) && reworded.as_ref().is_none_or(|about| *about == row.1);
-    if meant.is_none() && stored(&row) {
+    let by = save_turns::by(who.id, &body.turn);
+    if meant.is_none() && by.is_none() && stored(&row) {
         return Ok(edited(row));
     }
     let mut tx = s.db.begin().await?;
     take_turn(&mut tx, &server, uid, wanted.as_deref()).await?;
     let row = channel_row(&mut *tx, &server, &channel, Some(uid)).await?.filter(|row| meant.is_some() || row.0 == channel).ok_or_else(no_such_channel)?;
-    if stored(&row) {
-        tx.rollback().await?;
-        return Ok(edited(row));
+    let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
+    let way = wanted.as_ref().map_or(Way::Write, |name| book.asks("name", by, save_turns::now_is(*name == row.0)));
+    if way == Way::Left || stored(&row) {
+        book.keep_in_channel(&mut tx, uid).await?;
+        tx.commit().await?;
+        return if way == Way::Left { Err(save_turns::left()) } else { Ok(edited(row)) };
     }
     let (channel, was_about, kind) = (row.0.clone(), row.1.clone(), row.5.clone());
     let name = wanted.unwrap_or_else(|| channel.clone());
@@ -1781,12 +1819,13 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     let old_room = format!("{server}/{channel}");
     let new_room = format!("{server}/{name}");
     let done: Result<Option<String>, sqlx::Error> =
-        sqlx::query_scalar(&format!("UPDATE channels SET name = $3, about = COALESCE($4, about){} WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about", if renaming { format!(", {RENAME_KEEPS_KEY}") } else { String::new() }))
+        sqlx::query_scalar(&format!("UPDATE channels SET name = $3, about = COALESCE($4, about), save_turns = COALESCE($6, save_turns){} WHERE server = $1 AND name = $2 AND uid = $5 RETURNING about", if renaming { format!(", {RENAME_KEEPS_KEY}") } else { String::new() }))
             .bind(&server)
             .bind(&channel)
             .bind(&name)
             .bind(&reworded)
             .bind(uid)
+            .bind(book.changed())
             .fetch_optional(&mut *tx)
             .await;
     let now_about = match done {
@@ -1826,7 +1865,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell_channel_also(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid }), &holders).await;
+        tell_channel_also(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid, "seq": book.seq() }), &holders).await;
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
@@ -2477,7 +2516,7 @@ mod tests {
         }
 
         async fn renames(&self, from: &str, to: &str) {
-            let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None };
+            let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None, turn: None };
             let _ = edit_channel(State(self.s.clone()), Path((self.group.clone(), from.into())), self.me(), Ok(Json(edit))).await.ok().unwrap();
         }
 
@@ -3438,7 +3477,7 @@ mod tests {
                             let at = Path((it.group.clone(), "memes".to_owned()));
                             match way {
                                 "delete" => delete_channel(State(it.s.clone()), at, Query(Meant::default()), it.me()).await.map(|_| ()),
-                                _ => edit_channel(State(it.s.clone()), at, it.me(), Ok(Json(ChannelEdit { uid: None, name: Some(format!("jokes{}", low)), about: None }))).await.map(|_| ()),
+                                _ => edit_channel(State(it.s.clone()), at, it.me(), Ok(Json(ChannelEdit { uid: None, name: Some(format!("jokes{}", low)), about: None, turn: None }))).await.map(|_| ()),
                             }
                             .map_err(|e| e.message().to_owned())
                         })
@@ -3484,7 +3523,7 @@ mod tests {
             let renames = || {
                 let it = it.clone();
                 tokio::spawn(async move {
-                    let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None };
+                    let edit = ChannelEdit { uid: None, name: Some(to.into()), about: None, turn: None };
                     let done = edit_channel(State(it.s.clone()), Path((it.group.clone(), "memes".into())), it.me(), Ok(Json(edit))).await;
                     done.map(|_| ()).map_err(|e| (e.status().as_u16(), e.message().to_owned()))
                 })
@@ -3643,7 +3682,7 @@ mod tests {
         let me = || Me(Some(crate::auth::Account { id: who, name: format!("miss{run}") }));
         let err = reaches_channel(&pool, who, &gone, "general", false).await.unwrap_err();
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
-        let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5, uid: None }))).await.unwrap_err();
+        let err = set_channel_cooldown(State(s.clone()), Path((gone.clone(), "general".into())), me(), Ok(Json(ChannelCooldown { seconds: 5, uid: None, turn: None }))).await.unwrap_err();
         assert_eq!((err.status(), err.message()), (StatusCode::NOT_FOUND, "no such group"));
         let err = delete_channel(State(s.clone()), Path((gone.clone(), "general".into())), Query(Meant::default()), me()).await.unwrap_err();
         assert_eq!(err.status(), StatusCode::NOT_FOUND);
@@ -4012,14 +4051,14 @@ mod tests {
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         let (slug, tag) = make_group(&pool, who, &name, &format!("{prefix}old"), "T", "#ffffff", "", true, 2).await.expect("made");
         let (other, _) = make_group(&pool, who, &name, &format!("{prefix}new"), "T", "#ffffff", "", true, 2).await.expect("made another");
-        assert_eq!(rename_group(&pool, &slug, "BAD NAME!").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, &"x".repeat(33)).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, "").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(rename_group(&pool, &slug, "trending").await.err().unwrap().status(), StatusCode::CONFLICT);
-        assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine").await.err().unwrap().status(), StatusCode::NOT_FOUND);
-        let same = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("same name is a no-op");
+        assert_eq!(rename_group(&pool, &slug, "BAD NAME!", None).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, &"x".repeat(33), None).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "", None).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(rename_group(&pool, &slug, "trending", None).await.err().unwrap().status(), StatusCode::CONFLICT);
+        assert_eq!(rename_group(&pool, &format!("{prefix}none"), "fine", None).await.err().unwrap().status(), StatusCode::NOT_FOUND);
+        let same = rename_group(&pool, &slug, &format!("{prefix}old"), None).await.expect("same name is a no-op");
         assert_eq!((same.title.as_str(), same.renamed_at, same.slug.as_str()), (format!("{prefix}old").as_str(), None, slug.as_str()));
-        let first = rename_group(&pool, &slug, &format!(" {}New ", prefix.to_uppercase())).await.expect("first rename");
+        let first = rename_group(&pool, &slug, &format!(" {}New ", prefix.to_uppercase()), None).await.expect("first rename");
         assert_eq!(first.title, format!("{prefix}new"));
         assert!(first.renamed_at.is_some());
         assert_eq!(first.slug, tagged(&format!("{prefix}new"), tag));
@@ -4033,13 +4072,13 @@ mod tests {
         assert_eq!(slug_of(&pool, &slug).await.unwrap().as_deref(), Some(first.slug.as_str()));
         assert_eq!(crate::group_mod::server(&pool, &first.slug).await.unwrap(), slug);
         assert_eq!(badges_named(&pool, std::slice::from_ref(&slug)).await.unwrap()[0].title.as_deref(), Some(format!("{prefix}new").as_str()));
-        let err = rename_group(&pool, &slug, &format!("{prefix}again")).await.err().expect("second rename too soon");
+        let err = rename_group(&pool, &slug, &format!("{prefix}again"), None).await.err().expect("second rename too soon");
         assert_eq!(err.status(), StatusCode::CONFLICT);
         assert_eq!(err.message(), "rename in 180d");
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '179 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        assert_eq!(rename_group(&pool, &slug, &format!("{prefix}again")).await.err().expect("a day short").message(), "rename in 1d");
+        assert_eq!(rename_group(&pool, &slug, &format!("{prefix}again"), None).await.err().expect("a day short").message(), "rename in 1d");
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '180 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        let again = rename_group(&pool, &slug, &format!("{prefix}again")).await.expect("after 180 days");
+        let again = rename_group(&pool, &slug, &format!("{prefix}again"), None).await.expect("after 180 days");
         assert_eq!(again.title, format!("{prefix}again"));
         for old in [&slug, &first.slug, &again.slug] {
             assert_eq!(key_of(&pool, old).await.unwrap().as_deref(), Some(slug.as_str()), "{old} still opens the group");
@@ -4048,14 +4087,14 @@ mod tests {
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '200 days' WHERE name = $1").bind(&other).execute(&pool).await.unwrap();
         let other_tag: i32 = sqlx::query_scalar("SELECT tag FROM groups WHERE name = $1").bind(&other).fetch_one(&pool).await.unwrap();
         if other_tag != tag {
-            let shared = rename_group(&pool, &other, &format!("{prefix}again")).await.expect("titles are not unique, slugs are");
+            let shared = rename_group(&pool, &other, &format!("{prefix}again"), None).await.expect("titles are not unique, slugs are");
             assert_ne!(shared.slug, again.slug);
         }
         sqlx::query("UPDATE groups SET tag = $2, title = 'placeholder', renamed_at = now() - interval '200 days' WHERE name = $1").bind(&other).bind(tag).execute(&pool).await.unwrap();
-        assert_eq!(rename_group(&pool, &other, &format!("{prefix}new")).await.err().expect("an old slug is kept").message(), "name taken");
-        assert_eq!(rename_group(&pool, &other, &format!("{prefix}again")).await.err().expect("a live slug is kept").message(), "name taken");
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}new"), None).await.err().expect("an old slug is kept").message(), "name taken");
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}again"), None).await.err().expect("a live slug is kept").message(), "name taken");
         sqlx::query("UPDATE groups SET renamed_at = now() - interval '200 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        let back = rename_group(&pool, &slug, &format!("{prefix}old")).await.expect("back to the first name");
+        let back = rename_group(&pool, &slug, &format!("{prefix}old"), None).await.expect("back to the first name");
         assert_eq!(back.slug, slug);
         let col: Option<String> = sqlx::query_scalar("SELECT slug FROM groups WHERE name = $1").bind(&slug).fetch_one(&pool).await.unwrap();
         assert_eq!(col, None);
@@ -4077,28 +4116,28 @@ mod tests {
         let who = crate::auth::tests::row(&pool, &name, Some("hash")).await;
         let (slug, _) = make_group(&pool, who, &name, &format!("{prefix}t4t"), "T4T", "#ffffff", "", true, 2).await.expect("made");
         let (other, _) = make_group(&pool, who, &name, &format!("{prefix}b"), "B", "#ffffff", "", true, 2).await.expect("made another");
-        assert_eq!(set_ticker(&pool, &slug, "toolong").await.err().unwrap().status(), StatusCode::BAD_REQUEST);
-        assert_eq!(set_ticker(&pool, &format!("{prefix}none"), "gay").await.err().unwrap().status(), StatusCode::NOT_FOUND);
-        let same = set_ticker(&pool, &slug, "t4t").await.expect("same badge is a no-op");
+        assert_eq!(set_ticker(&pool, &slug, "toolong", None).await.err().unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(set_ticker(&pool, &format!("{prefix}none"), "gay", None).await.err().unwrap().status(), StatusCode::NOT_FOUND);
+        let same = set_ticker(&pool, &slug, "t4t", None).await.expect("same badge is a no-op");
         assert_eq!((same.badge.as_str(), same.badge_changed_at), ("T4T", None));
-        let first = set_ticker(&pool, &slug, " gay ").await.expect("first change");
+        let first = set_ticker(&pool, &slug, " gay ", None).await.expect("first change");
         assert_eq!(first.badge, "GAY");
         assert!(first.badge_changed_at.is_some());
         assert_eq!(badge_of(&pool, &name).await.unwrap().unwrap().badge, "GAY");
-        let again = set_ticker(&pool, &slug, "gay").await.expect("same badge is still a no-op");
+        let again = set_ticker(&pool, &slug, "gay", None).await.expect("same badge is still a no-op");
         assert_eq!(again.badge_changed_at, first.badge_changed_at);
-        let err = set_ticker(&pool, &slug, "q").await.err().expect("second change too soon");
+        let err = set_ticker(&pool, &slug, "q", None).await.err().expect("second change too soon");
         assert_eq!(err.status(), StatusCode::CONFLICT);
         assert_eq!(err.message(), "badge in 180d");
         sqlx::query("UPDATE groups SET badge_changed_at = now() - interval '179 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        assert_eq!(set_ticker(&pool, &slug, "q").await.err().expect("a day short").message(), "badge in 1d");
-        let renamed = rename_group(&pool, &slug, &format!("{prefix}gay")).await.expect("a badge change does not lock the name");
+        assert_eq!(set_ticker(&pool, &slug, "q", None).await.err().expect("a day short").message(), "badge in 1d");
+        let renamed = rename_group(&pool, &slug, &format!("{prefix}gay"), None).await.expect("a badge change does not lock the name");
         assert!(renamed.renamed_at.is_some());
         sqlx::query("UPDATE groups SET badge_changed_at = now() - interval '180 days' WHERE name = $1").bind(&slug).execute(&pool).await.unwrap();
-        assert_eq!(set_ticker(&pool, &slug, "q").await.expect("after 180 days").badge, "Q");
-        rename_group(&pool, &other, &format!("{prefix}c")).await.expect("rename the other group");
-        assert_eq!(set_ticker(&pool, &other, "c").await.expect("a rename does not lock the badge").badge, "C");
-        assert_eq!(rename_group(&pool, &other, &format!("{prefix}d")).await.err().expect("the name is still locked").message(), "rename in 180d");
+        assert_eq!(set_ticker(&pool, &slug, "q", None).await.expect("after 180 days").badge, "Q");
+        rename_group(&pool, &other, &format!("{prefix}c"), None).await.expect("rename the other group");
+        assert_eq!(set_ticker(&pool, &other, "c", None).await.expect("a rename does not lock the badge").badge, "C");
+        assert_eq!(rename_group(&pool, &other, &format!("{prefix}d"), None).await.err().expect("the name is still locked").message(), "rename in 180d");
         clean_up(&pool, &prefix, who).await;
     }
 
