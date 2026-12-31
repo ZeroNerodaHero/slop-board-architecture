@@ -1780,6 +1780,13 @@ fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidde
     }))
 }
 
+fn naming(Json(mut channel): Json<Value>, left: &[&str]) -> Json<Value> {
+    if !left.is_empty() {
+        channel["left"] = json!(left);
+    }
+    Json(channel)
+}
+
 async fn change_channel(s: &AppState, group: &str, channel: String, who: &Account, body: &ChannelEdit) -> ApiResult {
     let (server, channel) = channel_names(&group, &channel)?;
     let server = reaches_channel(&s.db, who.id, &server, &channel, s.admins.iter().any(|a| a.id == who.id)).await?;
@@ -1808,11 +1815,22 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     take_turn(&mut tx, &server, uid, wanted.as_deref()).await?;
     let row = channel_row(&mut *tx, &server, &channel, Some(uid)).await?.filter(|row| meant.is_some() || row.0 == channel).ok_or_else(no_such_channel)?;
     let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
-    let way = wanted.as_ref().map_or(Way::Write, |name| book.asks("name", by, save_turns::now_is(*name == row.0)));
-    if way == Way::Left || stored(&row) {
+    let asked = usize::from(wanted.is_some()) + usize::from(reworded.is_some());
+    let mut left = Vec::new();
+    let mut writes = |part: &'static str, same: bool| {
+        let way = book.asks_part(part, part, by, save_turns::now_is(same));
+        if way == Way::Left {
+            left.push(part);
+        }
+        way == Way::Write
+    };
+    let wanted = wanted.filter(|name| writes("name", *name == row.0));
+    let reworded = reworded.filter(|about| writes("about", *about == row.1));
+    let as_it_was = wanted.as_ref().is_none_or(|name| *name == row.0) && reworded.as_ref().is_none_or(|about| *about == row.1);
+    if as_it_was {
         book.keep_in_channel(&mut tx, uid).await?;
         tx.commit().await?;
-        return if way == Way::Left { Err(save_turns::left()) } else { Ok(edited(row, manages.then(|| book.seq()))) };
+        return if left.len() == asked { Err(save_turns::left()) } else { Ok(naming(edited(row, manages.then(|| book.seq())), &left)) };
     }
     let (channel, was_about, kind) = (row.0.clone(), row.1.clone(), row.5.clone());
     let name = wanted.unwrap_or_else(|| channel.clone());
@@ -1870,9 +1888,9 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
-        tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about })).await;
+        tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about, "uid": uid, "seq": book.seq() })).await;
     }
-    Ok(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9), (manages || renaming).then(|| book.seq())))
+    Ok(naming(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9), (manages || renaming).then(|| book.seq())), &left))
 }
 
 pub(crate) const CHANNEL_CHANGED: &str = "that channel has changed";

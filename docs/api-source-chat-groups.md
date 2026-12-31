@@ -1372,8 +1372,10 @@ change when it comes is answered at once, as ever. The row is changed by its uid
 that takes the name in between is left alone: 404 `no such channel`. Only what was sent is written: an `about` left
 out stays as the row has it when the rename lands, one another caller just saved too, and an empty one clears it. A change goes through even when the caller hangs up. Then whoever sits in a voice one is seated under the new name. → the channel as the room
 lists it; a `channel_renamed` fact (`channel` the old name, `name` the new, `uid` the channel's own) when the name
-changed, then a `channel_about` fact (`channel`, `about`) when the line did, to every open
+changed, then a `channel_about` fact (`channel`, `about`, `uid`, `seq`) when the line did, to every open
 room that sees the channel. A page on the channel moves to the new address. Nothing changed is 200 and nothing.
+The name and the about each ask the channel's book for their turn (docs/groups.md, *the order of saves*): the one that is left is named in `left` of
+the answer while the other is written, and 409 `changed somewhere else` when nothing was.
 
 `async fn delete_channel`: `DELETE /api/groups/:group/channels/:channel`: refused with 409 when `?uid=` is not the uid the name has now. Who made the channel, who made the server,
 or an admin. The home channel (`general`, under whatever name it has now) stays, and so does

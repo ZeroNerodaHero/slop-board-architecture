@@ -3667,7 +3667,7 @@ mod tests {
         path: String,
         body: Box<dyn Fn(usize) -> Value + Sync>,
         read: String,
-        lane: Option<&'static str>,
+        lane: Option<String>,
     }
 
     impl Saved {
@@ -3686,10 +3686,11 @@ mod tests {
         let named: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(member).fetch_one(&k.db).await.unwrap();
         let of_group = |column: &str| format!("SELECT COALESCE({column}::text, '') FROM groups WHERE name = $1");
         let of_role = |column: &str| format!("SELECT {column}::text FROM roles WHERE group_name = $1 AND id = '{staff}'");
+        let room: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
         let words = ["one", "two", "three"];
         let colors = ["#111111", "#222222", "#333333"];
         let badges = ["ONE", "TWO", "TRE"];
-        let save = |what, method, path: &str, lane, read, body: Box<dyn Fn(usize) -> Value + Sync>| Saved { what, method, path: path.to_owned(), body, read, lane };
+        let save = |what, method, path: &str, lane: Option<&str>, read, body: Box<dyn Fn(usize) -> Value + Sync>| Saved { what, method, path: path.to_owned(), body, read, lane: lane.map(str::to_owned) };
         let title = k.group.clone();
         vec![
             save("about", "PUT", "/about", None, of_group("about"), Box::new(move |i| json!({ "about": words[i] }))),
@@ -3720,6 +3721,8 @@ mod tests {
                 format!("SELECT COALESCE((SELECT reason FROM bans WHERE group_name = $1 AND user_id = '{member}'), '')"),
                 Box::new(move |i| json!({ "name": named, "reason": words[i] })),
             ),
+            save("channel about", "PUT", "/channels/staff", Some("staff"), "SELECT about FROM channels WHERE server = $1 AND name = 'staff'".to_owned(), Box::new(move |i| json!({ "about": words[i] }))),
+            save("channel name", "PUT", "/channels/staff", Some(&room.to_string()), format!("SELECT name FROM channels WHERE server = $1 AND uid = '{room}'"), Box::new(move |i| json!({ "name": format!("room-{}", words[i]), "uid": room }))),
         ]
     }
 
@@ -3739,7 +3742,7 @@ mod tests {
         async fn seen(&self, who: &str, channel: Option<&str>) -> Value {
             let room = self.send("GET", who, "", json!({})).await.1;
             match channel {
-                Some(channel) => room["channels"].as_array().unwrap().iter().find(|c| c["name"] == channel).unwrap()["save_seq"].clone(),
+                Some(channel) => room["channels"].as_array().unwrap().iter().find(|c| c["name"] == channel || c["uid"] == channel).unwrap()["save_seq"].clone(),
                 None => room["save_seq"].clone(),
             }
         }
@@ -3794,7 +3797,7 @@ mod tests {
             let since: Option<String> = sqlx::query_scalar(banned).bind(&k.group).fetch_one(&k.db).await.unwrap();
             assert!(k.heard().await > 0, "{what}: told once");
             assert!(k.says("owner", &save, 1, press()).await.0.is_success(), "{what}");
-            assert_eq!(k.heard().await > 0, what != "channel seers", "{what}: told again, for whoever missed it");
+            assert_eq!(k.heard().await > 0, !["channel seers", "channel about", "channel name"].contains(&what), "{what}: told again, for whoever missed it");
             assert_eq!(since, sqlx::query_scalar::<_, Option<String>>(banned).bind(&k.group).fetch_one(&k.db).await.unwrap(), "a ban is not made anew");
         }
         k.done().await;
@@ -3807,7 +3810,7 @@ mod tests {
         for save in saves_of(&k).await {
             let what = save.what;
             let press = |n: i64, seen: &Value| Some(json!({ "page": what, "n": n, "seen": seen }));
-            let seen = k.seen("owner", save.lane).await;
+            let seen = k.seen("owner", save.lane.as_deref()).await;
             assert!(k.says("owner", &save, 0, press(1, &seen)).await.0.is_success(), "{what}");
             let mine = k.value(&save).await;
             assert!(k.says("helper", &save, 1, None).await.0.is_success(), "{what}");
@@ -3817,10 +3820,10 @@ mod tests {
             assert!(is_left(k.says("owner", &save, 0, press(2, &seen)).await), "{what}: a press that never came, sent late");
             assert!(is_left(k.says("owner", &save, 0, Some(json!({ "page": what, "n": 2 }))).await), "{what}: the first try of it, later still");
             assert_eq!(k.value(&save).await, theirs, "{what}: the other change stands");
-            let seen = k.seen("owner", save.lane).await;
+            let seen = k.seen("owner", save.lane.as_deref()).await;
             assert!(k.says("owner", &save, 0, press(3, &seen)).await.0.is_success(), "{what}: a change that was seen before the press is written over");
             assert_eq!(k.value(&save).await, mine, "{what}");
-            let seen = k.seen("owner", save.lane).await;
+            let seen = k.seen("owner", save.lane.as_deref()).await;
             for value in [1, 0] {
                 k.value(&save).await;
                 assert!(k.says("helper", &save, value, None).await.0.is_success(), "{what}");
@@ -3903,14 +3906,6 @@ mod tests {
         let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
         let mut saves = saves_of(&k).await;
         saves.retain(|save| !["name", "badge"].contains(&save.what));
-        saves.push(Saved {
-            what: "channel name",
-            method: "PUT",
-            path: "/channels/staff".to_owned(),
-            body: Box::new(move |i| json!({ "name": format!("pair{i}"), "uid": uid })),
-            read: format!("SELECT name FROM channels WHERE server = $1 AND uid = '{uid}'"),
-            lane: None,
-        });
         let (mut pairs, mut wrong) = (0, Vec::new());
         for save in &saves {
             let mut stored = Vec::new();
@@ -3957,7 +3952,7 @@ mod tests {
             let written = |said: (StatusCode, Value)| said.0.is_success() && said.1["left"].is_null();
             let old = format!("old {what}");
             assert!(written(says("owner", 2, json!({ "page": old, "n": 1 })).await), "{what}");
-            let seen = k.seen("owner", save.lane).await;
+            let seen = k.seen("owner", save.lane.as_deref()).await;
             assert!(written(says("owner", 0, json!({ "page": old, "n": 2, "seen": seen })).await), "{what}");
             let after = json!([["another", 4], [old, 2]]);
             let late = json!({ "page": "new", "n": 1, "seen": seen, "after": after });
@@ -3988,21 +3983,13 @@ mod tests {
         let mut saves = saves_of(&k).await;
         saves.retain(|save| !save.what.starts_with("ban"));
         let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
-        saves.push(Saved {
-            what: "channel name",
-            method: "PUT",
-            path: "/channels/staff".to_owned(),
-            body: Box::new(move |i| json!({ "name": format!("wait{i}"), "uid": uid })),
-            read: format!("SELECT name FROM channels WHERE server = $1 AND uid = '{uid}'"),
-            lane: None,
-        });
         let maker = k.people.iter().find(|p| p.0 == "stranger").unwrap().1;
         sqlx::query("UPDATE groups SET created_by_id = $2, created_by = (SELECT name FROM users WHERE id = $2) WHERE name = $1").bind(&k.group).bind(maker).execute(&k.db).await.unwrap();
         sqlx::query("UPDATE channels SET created_by_id = $2 WHERE server = $1").bind(&k.group).bind(maker).execute(&k.db).await.unwrap();
         for save in &saves {
             let what = save.what;
             k.value(save).await;
-            let of_channel = ["channel name", "channel cooldown"].contains(&what);
+            let of_channel = ["channel name", "channel about", "channel cooldown"].contains(&what);
             let mut hold = k.db.begin().await.unwrap();
             sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(maker).execute(&mut *hold).await.unwrap();
             if of_channel {
@@ -4157,6 +4144,70 @@ mod tests {
         let (older, newer) = tokio::join!(save("owner", "older", json!({ "page": "p", "n": 5 })), later);
         assert!(older.0.is_success() || is_left(older));
         assert_eq!((newer.0, name().await), (StatusCode::OK, "newer".to_owned()));
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_about_put_back_by_a_newer_press_stays() {
+        let mut k = keeps("sva").await;
+        saves_of(&k).await;
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let now = async || -> (String, String) { sqlx::query_as("SELECT name, about FROM channels WHERE uid = $1").bind(uid).fetch_one(&k.db).await.unwrap() };
+        let send = async |who: &str, mut body: Value, turn: Value| {
+            body["uid"] = json!(uid);
+            body["turn"] = turn;
+            k.send("PUT", who, "/channels/staff", body).await
+        };
+        let about = async || now().await.1;
+        assert_eq!(send("owner", json!({ "about": "first" }), json!({ "page": "p", "n": 1 })).await.0, StatusCode::OK);
+        assert_eq!(send("owner", json!({ "about": "first" }), json!({ "page": "p", "n": 3 })).await.0, StatusCode::OK);
+        assert!(is_left(send("owner", json!({ "about": "between" }), json!({ "page": "p", "n": 2 })).await));
+        assert_eq!(about().await, "first");
+        let seen = k.seen("owner", Some("staff")).await;
+        assert_eq!(send("owner", json!({ "about": "mine" }), json!({ "page": "p", "n": 4, "seen": seen })).await.0, StatusCode::OK);
+        assert_eq!(send("owner", json!({ "about": "mine" }), json!({ "page": "p", "n": 4, "seen": seen })).await.0, StatusCode::OK, "stored is stored");
+        assert_eq!(k.send("PUT", "helper", "/channels/staff", json!({ "about": "theirs" })).await.0, StatusCode::OK);
+        assert!(is_left(send("owner", json!({ "about": "mine" }), json!({ "page": "p", "n": 4, "seen": seen })).await));
+        assert!(is_left(send("owner", json!({ "about": "other" }), json!({ "page": "p", "n": 5, "seen": seen })).await));
+        assert_eq!(about().await, "theirs");
+
+        let both = json!({ "name": "mine", "about": "both" });
+        let (status, said) = send("owner", both.clone(), json!({ "page": "p", "n": 6, "seen": seen })).await;
+        assert_eq!((status, &said["left"], &said["name"], &said["about"]), (StatusCode::OK, &json!(["about"]), &json!("mine"), &json!("theirs")), "the name is written, the about is somebody else's");
+        assert_eq!(now().await, ("mine".to_owned(), "theirs".to_owned()));
+        let seen = k.seen("owner", Some("mine")).await;
+        assert_eq!(k.send("PUT", "helper", "/channels/mine", json!({ "name": "staff" })).await.0, StatusCode::OK);
+        let (status, said) = send("owner", json!({ "name": "ours", "about": "both" }), json!({ "page": "p", "n": 7, "seen": seen })).await;
+        assert_eq!((status, &said["left"], &said["name"], &said["about"]), (StatusCode::OK, &json!(["name"]), &json!("staff"), &json!("both")), "the about is written, the name is somebody else's");
+        assert_eq!(now().await, ("staff".to_owned(), "both".to_owned()));
+        let (status, said) = send("owner", json!({ "name": "staff", "about": "late" }), json!({ "page": "p", "n": 6 })).await;
+        assert_eq!((status, &said["left"], now().await), (StatusCode::OK, &json!(["about"]), ("staff".to_owned(), "both".to_owned())), "the name is stored already, so only the about is told as left");
+        let parts = json!({ "page": "p", "n": 8, "seen": -1, "parts": { "name": { "n": 8, "seen": i64::MAX }, "about": { "n": 8, "seen": seen } } });
+        let (status, said) = send("owner", json!({ "name": "part", "about": "late" }), parts).await;
+        assert_eq!((status, &said["left"], now().await), (StatusCode::OK, &json!(null), ("part".to_owned(), "late".to_owned())), "each part names what it saw");
+        assert_eq!(send("helper", json!({ "about": "last" }), json!({ "page": "p", "n": 1 })).await.0, StatusCode::OK, "another account counts for itself");
+        assert_eq!(about().await, "last");
+        let seen = k.seen("owner", Some("part")).await;
+        let news = k.every_fact().await.into_iter().rfind(|fact| fact.0 == "channel_about").unwrap().1;
+        assert_eq!((&news["uid"], &news["seq"]), (&json!(uid), &seen));
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_name_and_about_sent_twice_leave_an_about_changed_in_between() {
+        let k = keeps("svz").await;
+        saves_of(&k).await;
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let now = async || -> (String, String) { sqlx::query_as("SELECT name, about FROM channels WHERE uid = $1").bind(uid).fetch_one(&k.db).await.unwrap() };
+        let press = json!({ "name": "crew", "about": "mine", "uid": uid, "turn": { "page": "p", "n": 1 } });
+        assert_eq!(k.send("PUT", "owner", "/channels/staff", press.clone()).await.0, StatusCode::OK);
+        assert_eq!(now().await, ("crew".to_owned(), "mine".to_owned()));
+        assert_eq!(k.send("PUT", "helper", "/channels/crew", json!({ "about": "theirs", "uid": uid })).await.0, StatusCode::OK);
+        let (status, said) = k.send("PUT", "owner", "/channels/crew", press).await;
+        assert_eq!(now().await, ("crew".to_owned(), "theirs".to_owned()), "the number of the press is spent for its about too");
+        assert_eq!((status, &said["name"], &said["about"], &said["left"]), (StatusCode::OK, &json!("crew"), &json!("theirs"), &json!(["about"])));
         k.done().await;
     }
 

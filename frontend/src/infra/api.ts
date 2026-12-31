@@ -53,6 +53,13 @@ export function leftUnwritten(err: unknown): boolean {
 
 export const LEFT_WORDS = 'changed somewhere else';
 
+export const partsLeft = (left: string[]): ApiError => new ApiError(LEFT_WORDS, 409, { code: 'save_left', left });
+
+export function leftOf(err: unknown): string[] | undefined {
+  const data = leftUnwritten(err) && err instanceof ApiError ? (err.data as { left?: string[] }) : {};
+  return data.left;
+}
+
 export class CutShort extends ApiError {
   constructor(message: string) {
     super(message, CUT_SHORT);
@@ -367,6 +374,7 @@ export interface GroupRole {
 }
 
 export type SavedRole = Counted<GroupRole> & { left?: string[] };
+export type SavedChannel = Channel & { left?: string[] };
 
 export interface RoleBody {
   name: string;
@@ -765,6 +773,7 @@ export interface SaveTurn {
   cut: AbortSignal;
   broke?: () => void;
   pressed: Pressed;
+  parts?: Record<string, Pressed>;
   late: boolean;
   leaving?: unknown;
 }
@@ -793,7 +802,7 @@ async function heardInTurn<T>(sent: Promise<T>, turn?: SaveTurn): Promise<T> {
 }
 
 const savedInTurn = <T>(method: string, path: string, body: object, turn?: SaveTurn): Promise<T> =>
-  heardInTurn(orNoAnswer(request<T>(method, path, turn ? { ...body, turn: inOrder(turn) } : body, inItsTurn(turn))), turn);
+  heardInTurn(orNoAnswer(request<T>(method, path, turn ? { ...body, turn: inOrder(turn, turn.parts) } : body, inItsTurn(turn))), turn);
 
 export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
@@ -1090,7 +1099,7 @@ export const api = {
   setChannelOrder: (server: string, order: string[]) => request<{ order: string[] }>('PUT', `/api/groups/${encodeURIComponent(server)}/channels`, { order }),
   editChannel: (server: string, channel: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn) => {
     const path = `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}`;
-    return givesUp ? savedInTurn<Channel>('PUT', path, edit, turn) : request<Channel>('PUT', path, edit);
+    return givesUp ? savedInTurn<SavedChannel>('PUT', path, edit, turn) : request<SavedChannel>('PUT', path, edit);
   },
   deleteChannel: (server: string, channel: string, uid?: string) =>
     request<null>('DELETE', `/api/groups/${encodeURIComponent(server)}/channels/${encodeURIComponent(channel)}${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
