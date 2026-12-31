@@ -166,7 +166,7 @@ const CITED_FITS = ['card', 'none'].flatMap((fill, i) => laid({ [`cite${i}`]: { 
 const SHELLS = { text: { kind: 'text', fill: 'none' }, card: { kind: 'text' }, panel: { kind: 'panel', title: 'a', fill: 'none' }, filled: { kind: 'panel', title: 'a' } };
 const SHELLED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '- Wm\n- elm', '9. Wm\n10. elm', 'Wm *moss*', '{2xl|W} Wm', '> {2xl|W} moss', '- {2xl|W} elm'].flatMap((md, j) => Object.entries(SHELLS).map(([name, shell], k) => block(`${name}${i}${j}`, { ...shell, ...(k % 2 && i % 2 && { fill: 'accent', accent: '#ff8800' }), md, font, w: 1, h: 30, col: 1 + i * 7 + j, row: 1 + k * 30 }))));
 const shelledOf = (widths) => Object.entries(SHELLS).flatMap(([name, shell], i) => ['> Wm moss', '- elm\n- moss', '9. Wm\n10. elm', '{2xl|W} moss'].map((md, j) => widths.map((w, k) => block(`${name}${j}${w}`, { ...shell, md, w, h: 12, col: 1 + widths.slice(0, k).reduce((a, b) => a + b, 0), row: 1 + (i * 4 + j) * 12 })))).flat();
-const SHELLED_FITS = shelledOf([6, 8, 16]);
+const SHELLED_FITS = shelledOf([3, 4, 6, 8, 11]);
 const again = (words, n) => Array(n).fill(words).join('\n');
 const WEEK = [
   block('week', { kind: 'schedule', w: 6, h: 12, md: again('## monday\n\n- morning stream with friends\n- evening games\n\n1. warm up\n2. ranked\n\n> no stream when it rains\n', 7) }),
@@ -1249,7 +1249,7 @@ const CASES = {
     views: ['small tablet', 'tablet', SMALLEST, 'small tablet at 80'],
     how: { blocks: SHELLED, cols: 32, edit: true },
     async run({ page }) {
-      for (const one of SHELLED.filter(({ kind }) => kind === 'panel').slice(0, 14)) {
+      for (const one of SHELLED.filter(({ kind }) => kind === 'panel').filter((_, i) => i % 3 === 0)) {
         await openWindow(page, one.id);
         await shelledFit(page, FACE, [one], `window of ${one.id}`);
         await closeWindow(page);

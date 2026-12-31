@@ -1011,10 +1011,10 @@ function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number, o
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
     if (wide.size === 0) break;
+    const holders = new Set([...wide].map((one) => one.parentElement?.closest('h2,h3')));
     large.forEach((one, i) => {
       const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
-      const waits = one.matches('h2,h3') && large.some((inner) => inner !== one && wide.has(inner) && one.contains(inner));
-      if (!wide.has(one) || waits || (outer && wide.has(outer))) return;
+      if (!wide.has(one) || holders.has(one) || (outer && wide.has(outer))) return;
       fitted.set(one, `${(sizes[i]! * Math.max(1, rooms[i]!)) / least[i]!}px`);
       one.style.fontSize = fitted.get(one)!;
     });
@@ -1032,7 +1032,10 @@ const lackAt = ({ ink }: Part, size: number, room: number) => ink(Math.max(1, ro
 
 function lacks(parts: Part[], ownOf: (one: HTMLElement) => number): boolean {
   const drawn = parts.map((part) => ({ part, size: sizeOf(part.one), full: ownOf(part.one) }));
-  return drawn.some(({ part, size, full }) => lackAt(part, size, roomOf(part.line)) > SLIVER || drawn.some((other) => other.full < full && other.size > size + EXACT));
+  const largest = new Map<number, number>();
+  for (const { size, full } of drawn) largest.set(full, Math.max(largest.get(full) ?? 0, size));
+  const steps = [...largest];
+  return drawn.some(({ part, size, full }) => lackAt(part, size, roomOf(part.line)) > SLIVER || steps.some(([own, most]) => own < full && most > size + EXACT));
 }
 
 function* fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number, letters: Map<HTMLElement, string>): Steps {
