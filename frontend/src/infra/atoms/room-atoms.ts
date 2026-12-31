@@ -431,7 +431,12 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   const heard: GroupChange[] = [];
   edits.add(heard);
   const sending = sent(() => api.editChannel(server, from, edit, givesUp, turn));
-  if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left));
+  const isShown = (field: string) => {
+    const words = fields[field as keyof typeof fields];
+    const here = store.get(roomAtom);
+    return here?.name === server && !!here.channels?.some((one) => (uid ? one.uid === uid : one.name === (fields.name ?? from)) && one[field as keyof typeof fields] === words);
+  };
+  if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left), isShown);
   const done = await sending.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
   if (!room || room.name !== server) return done;
