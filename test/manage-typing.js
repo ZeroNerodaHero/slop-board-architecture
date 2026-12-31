@@ -1802,8 +1802,44 @@ for (const [what, part] of Object.entries(KEYS_SAVE)) {
       await wait(400);
     });
 }
+const LATE = 'answered 4 seconds late';
+const CLOSED = 'the form is closed and opened again';
+const AGAIN = {
+  [CLOSED]: (it, { cancel }) => it.press(cancel),
+  'another tab is opened and this one again': (it) => it.press('#manage-tab-members'),
+  'settings is closed and opened again': async (it) => {
+    await it.press('#group-manage-close');
+    await it.gone('group-manage');
+    await it.settings();
+  }
+};
+const CANCELS = { channel: '#channel-cancel', owner: '#owner-role-cancel', role: '#role-cancel' };
+const AGAIN_ROWS = Object.entries(KEYS_SAVE).flatMap(([what, { into, put, values: [, one], now }]) => {
+  const cancel = CANCELS[what.split(' ')[0]];
+  return Object.entries(AGAIN).filter(([how]) => cancel || how !== CLOSED).flatMap(([how, goes]) =>
+    [...Object.keys(FIRST_SAVE), LATE].filter((held) => how === CLOSED || held === 'on its way').map((held) => [`${what}: ${how} while its save is ${held}, the save keys on the untouched form send nothing`, {}, async (it) => {
+      it.at.newsFirst = FIRST_SAVE[held] ?? false;
+      it.at.slowly = held === LATE ? 4000 : 0;
+      await into(it);
+      await put(it, one);
+      await pressSave(it.page);
+      await within(() => it.at.sent.length, 1, 'saves sent');
+      await goes(it, { cancel });
+      await (what === 'channel name' && now(it.at.room) === one ? it.into('channels', 'channel-name', 'channel-open-one') : into(it));
+      await pressSave(it.page);
+      await wait(300);
+      for (let i = 0; i < 2; i += 1) {
+        it.at.held.splice(0).forEach((go) => go());
+        await within(() => now(it.at.room), one, 'what is stored', 6000);
+        await wait(400);
+      }
+      same([now(it.at.room), it.at.sent.length, it.at.held.length], [one, 1, 0], 'what is stored, how many saves and how many without an answer');
+      await heard(it, null);
+    }]));
+});
 const WIDE = [
   ...KEYS_ROWS,
+  ...AGAIN_ROWS,
   ...[1280, 768].flatMap((width) => [100, 125].flatMap((text) => Object.entries(PLACES).map(([name, run]) => [`${width} wide, text ${text}, scrolled to ${name}`, { width, text }, run]))),
   ...Object.entries(ONCE).map(([name, run]) => [`scrolled, ${name}`, {}, run]),
   ...Object.entries(PRESSES).flatMap(([name, press]) => [false, true].map((phone) => [`refused out of sight, ${name}: the notice says what was not done`, { height: press[1] === 'roles' ? 240 : 330, members: MEMBERS }, pressed(press), phone])),

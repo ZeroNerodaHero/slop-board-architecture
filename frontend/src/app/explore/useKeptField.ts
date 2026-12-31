@@ -31,14 +31,14 @@ export const roomNow = (room: GroupRoom): GroupRoom => roomFollowed(room.name) ?
 
 type Ends = (sent: Promise<void>, turn: Turn<unknown>) => Promise<void>;
 
-export function useLastPress<T>(): [T | null, (value: T) => Ends] {
+export function useLastPress<T>(): [T | null, (value: T) => Ends, () => void] {
   const [last, setLast] = useState<{ value: T } | null>(null);
   const pressed = (value: T): Ends => {
     const press = { value };
     setLast(press);
     return (sent, { cut }) => sent.finally(() => !cut.aborted && setLast((now) => (now === press ? null : now)));
   };
-  return [last && last.value, pressed];
+  return [last && last.value, pressed, () => setLast(null)];
 }
 
 interface KeptField<T> {
@@ -73,7 +73,7 @@ export function useKeptField<T>({
   const stored = read(room);
   const [typed, box, put] = useBox(untouched(stored));
   const last = useRef<{ value: T; saved: boolean } | null>(null);
-  const [lastPress, pressing] = useLastPress<T>();
+  const [lastPress, pressing, startsNew] = useLastPress<T>();
 
   function save(whenDone?: () => void) {
     const same = sameAccount();
@@ -131,7 +131,10 @@ export function useKeptField<T>({
     type: (value) => put((now) => typedOn(now, stored, value, alike)),
     hold: () => put(held),
     leave: () => put((now) => left(now, alike)),
-    reset: () => put(untouched(stored)),
+    reset: () => {
+      put(untouched(stored));
+      startsNew();
+    },
     save
   };
 }
