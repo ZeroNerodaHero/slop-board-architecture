@@ -512,6 +512,26 @@ for (const [part, [change, [first, second], path, key, theirs, now]] of Object.e
       await it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
       same([now(it.at.room), it.told.some((words) => words.includes('changed somewhere else'))], [stored, true], 'what is stored, and whether it is told');
     };
+CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
+  const { room } = it.at;
+  const shown = async (want, what) => {
+    const now = () => it.page.evaluate(() => [document.querySelector('#group-members-count').textContent, ...[...document.querySelectorAll('#manage-members > li')].map((row) => row.dataset.member)]);
+    for (const end = Date.now() + 4000; JSON.stringify(await now()) !== JSON.stringify(want) && Date.now() < end; ) await wait(50);
+    same(await now(), want, what);
+  };
+  const ban = (seq, members) => says(it, [['banned', { who: 'pal1', reason: '', members, seq }]]);
+  await it.into('members');
+  await shown(['1', 'ann'], 'the count and the list at first');
+  room.roster.push({ ...room.roster[0], name: 'pal1', owner: false });
+  Object.assign(room, { members: 5, save_seq: 9 });
+  await says(it, [['seers', {}]]);
+  await shown(['5', 'ann', 'pal1'], 'the count and the list after the read');
+  await ban(7, 3);
+  await wait(200);
+  await shown(['5', 'ann', 'pal1'], 'the count and the list after the older ban');
+  await ban(10, 4);
+  await shown(['4', 'ann'], 'the count and the list after the newer ban');
+};
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
   channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]
