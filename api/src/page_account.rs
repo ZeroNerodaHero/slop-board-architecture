@@ -74,7 +74,7 @@ pub(crate) async fn check(State(s): State<AppState>, req: Request, next: Next) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use reqwest::Method as Verb;
     use serde_json::{json, Value};
     use uuid::Uuid;
@@ -113,9 +113,9 @@ mod tests {
 
     const POSTING: [&str; 5] = ["/api/boards/{slug}/threads", "/api/boards/{slug}/threads/{thread}/posts", "/api/board-images", "/api/board-audio", "/api/board-files"];
 
-    struct Site {
-        s: AppState,
-        base: String,
+    pub(crate) struct Site {
+        pub(crate) s: AppState,
+        pub(crate) base: String,
     }
 
     struct Answer {
@@ -130,7 +130,7 @@ mod tests {
     }
 
     impl Site {
-        async fn open() -> Site {
+        pub(crate) async fn open() -> Site {
             let s = crate::test_state(test_db().await, crate::shield::Config::from_vars(|_| None)).await;
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
@@ -139,7 +139,7 @@ mod tests {
             Site { s, base }
         }
 
-        async fn person(&self, tag: &str) -> (Account, String) {
+        pub(crate) async fn person(&self, tag: &str) -> (Account, String) {
             let name = format!("{tag}{}{}", std::process::id(), rand::random::<u16>());
             let account = Account { id: row(&self.s.db, &name, Some("h")).await, name };
             let cookie = format!("login={}", open_login(&self.s.db, &account).await.unwrap());
@@ -164,7 +164,7 @@ mod tests {
             sqlx::query_scalar(sql).bind(who).fetch_one(&self.s.db).await.unwrap()
         }
 
-        async fn close(self, people: &[Uuid]) {
+        pub(crate) async fn close(self, people: &[Uuid]) {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             for sql in [
                 "DELETE FROM groups WHERE created_by_id = ANY($1)",
@@ -179,7 +179,7 @@ mod tests {
         }
     }
 
-    async fn group_of(site: &Site, owner: &Account) -> String {
+    pub(crate) async fn group_of(site: &Site, owner: &Account) -> String {
         let server = format!("pa{}{}", std::process::id(), rand::random::<u16>());
         sqlx::query("INSERT INTO groups (name, badge, color, created_by_id) VALUES ($1, 'P', '#ffffff', $2)").bind(&server).bind(owner.id).execute(&site.s.db).await.unwrap();
         for (at, (channel, kind)) in [("general", "text"), ("lounge", "voice")].into_iter().enumerate() {

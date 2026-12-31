@@ -184,7 +184,8 @@ function site(crowd) {
     [/^POST invites\/share$/, () => lists.invites.unshift({ ...lists.invites[0], code: 'share', url: '/join/share', created_at: Date.now(), expires_at: Date.now() + 7 * 24 * 3600000 })],
     [/^DELETE $/, () => (at.deleted = true)]
   ];
-  at.respond = async (method, path, body) => {
+  const refusal = (asks) => (/^POST (channels|roles)$/.test(asks) ? [409, { error: 'name taken' }] : [404, { error: 'they are not in the group' }]);
+  at.respond = async (method, path, body, id) => {
     if (path === '/api/logout') answers['/api/me'] = { name: null };
     if (path === '/api/login') answers['/api/me'] = { ...me, id: '00000000-0000-0000-0000-000000000002', name: body.name };
     if (path === '/api/logout' || path === '/api/login') return [200, { name: answers['/api/me'].name }];
@@ -210,6 +211,12 @@ function site(crowd) {
     if (does) {
       at.asked.push(asks);
       if (at.loses === 'broken') return [500, { error: 'server trouble' }];
+      if (at.loses.startsWith('line')) {
+        if (at.asked.length > 1) return id && id === at.pressed ? [200, /^POST channels$/.test(asks) ? room.channels.at(-1) : /^POST roles$/.test(asks) ? room.roles.at(-1) : null] : refusal(asks);
+        if (at.loses === 'line') at.pressed = id;
+        does[1](does[0].exec(asks)[1], body);
+        return null;
+      }
       if (at.loses === 'answer') does[1](does[0].exec(asks)[1], body);
       return new Promise(() => undefined);
     }

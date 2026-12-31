@@ -771,6 +771,8 @@ export function keyed(key: string): RequestOptions {
   return { headers: { 'idempotency-key': key } };
 }
 
+const pressId = (method: string): Record<string, string> => (pressWait === undefined || method === 'GET' ? {} : { 'x-press': crypto.randomUUID() });
+
 const GROUP_EDIT = /^\/api\/groups\b(?!.*\/read$)/;
 const groupEditHeard = new Set<() => void>();
 
@@ -791,7 +793,7 @@ export async function request<T>(method: string, path: string, body?: unknown, o
   const timeoutMs = options.timeoutMs ?? pressWait;
   const res = fetch(path, {
     method,
-    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...options.headers },
+    headers: { ...(body === undefined ? {} : { 'content-type': raw ? body.type : 'application/json' }), ...pageAccount(method), ...pressId(method), ...options.headers },
     body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
     signal: options.signal ?? (timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs)),
     cache: options.cache,
