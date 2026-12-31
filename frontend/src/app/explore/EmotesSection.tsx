@@ -48,6 +48,7 @@ const PRESS = 'transition-[border-color,color,transform] duration-100 active:sca
 const NAME_BAR =
   'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100 [clip-path:inset(-1px_-1px_-1px_max(-1px,(6rem_-_2.02px_-_100%)*99999))]';
 
+const QUIET_MS = 100;
 const EDGE = 1;
 const GAP = 1;
 
@@ -109,6 +110,7 @@ interface Fault {
   line: string;
   notice: string;
   unseen?: boolean;
+  list?: boolean;
 }
 
 const plain = (words: string): Fault => ({ line: words, notice: words });
@@ -120,6 +122,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [manage, setManage] = useState(false);
   const [fault, setFault] = useState<Fault | null>(null);
   const [unread, setUnread] = useState('');
+  const [follows, setFollows] = useState(0);
+  const [hushed, setHushed] = useState(false);
+  const placeless = useRef(false);
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
   const failed = up.state?.phase === 'fail' ? up.state : null;
@@ -132,6 +137,14 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const gridRef = useRef<HTMLUListElement | null>(null);
   const [fit, setFit] = useState(0);
 
+  function plusHidden() {
+    const plus = gridRef.current?.querySelector('#emote-add');
+    return Boolean(plus && outOfView(plus));
+  }
+
+  const ofList = (words: string): Fault => ({ line: words, notice: `emotes: ${words}`, unseen: plusHidden(), list: true });
+  const stands = (was: Fault | null): was is Fault => was !== null && !was.list && (was.unseen === true || placeless.current);
+
   async function load() {
     try {
       const answer = await inTime(() => api.groupEmotes(server));
@@ -141,7 +154,8 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       setUnread('');
     } catch (err) {
       const words = messageOf(err);
-      setFault((was) => (was?.unseen ? { ...was, line: words } : plain(words)));
+      const next = ofList(words);
+      setFault((was) => (stands(was) ? { ...was, line: words } : next));
       setUnread(words);
     }
   }
@@ -163,6 +177,12 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       gone = true;
     };
   }, [server]);
+
+  useEffect(() => {
+    if (!hushed) return;
+    const soon = setTimeout(() => setHushed(false), QUIET_MS);
+    return () => clearTimeout(soon);
+  }, [hushed]);
 
   useEffect(() => {
     if (failedId === null) return;
@@ -195,16 +215,16 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       await Promise.all([load(), loadMyEmotes()]);
     } catch (err) {
       if (toldLate(err)) return;
-      const plus = gridRef.current?.querySelector('#emote-add');
       const line = messageOf(err);
       const why = err instanceof Unknown ? err.why : line.replace(NAMES_THE_PRESS, '');
-      setFault({ line, notice: tries ? `${tries}: ${why}` : line, unseen: Boolean(plus && outOfView(plus)) });
+      setFault({ line, notice: tries ? `${tries}: ${why}` : line, unseen: plusHidden() });
     }
   }
 
   async function pick(file: File) {
     const list = emotes ?? [];
     setFault(null);
+    setUnread('');
     const chosen: { picture?: Blob; name?: string } = {};
     const cut = await cropNamedPicture(file, EMOTE_PICTURE, {
       initial: nameFromFile(file),
@@ -226,12 +246,18 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     );
     if (!sent) return;
     await new Promise((done) => setTimeout(done, HOLD_MS + FADE_MS));
-    await act(async () => undefined, 'saved', 'emotes');
+    setFault((was) => (stands(was) ? was : null));
+    setUnread('');
+    await Promise.all([load(), loadMyEmotes()]);
   }
 
   function closeNotice() {
-    setFault(fault?.unseen && unread ? plain(unread) : null);
+    const next = unread && !fault?.list ? ofList(unread) : null;
+    setFault(next);
     setUnread('');
+    if (!next) return;
+    setFollows((n) => n + 1);
+    setHushed(!placeless.current && !next.unseen);
   }
 
   function closeView(id: string) {
@@ -249,6 +275,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const addRow = Math.floor(add / EMOTE_COLUMNS) + 1;
   const addColumn = add % EMOTE_COLUMNS;
   const noticed = !hasAdd || viewed !== null || fault?.unseen === true;
+  useLayoutEffect(() => {
+    placeless.current = !hasAdd || viewed !== null;
+  });
   const failedWords = quiet === failedId ? failed?.error : '';
   const error = fault?.line ?? '';
   const why = uploading && !failed ? '' : error || failedWords;
@@ -268,7 +297,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
         }}
       />
       <p id="emote-error" aria-live={noticed ? undefined : 'polite'} className="sr-only">
-        {error}
+        {hushed ? '' : error}
       </p>
       <ul ref={gridRef} id="emote-grid" aria-label="emotes" aria-busy={emotes === null || uploading} className="group/grid relative grid w-full grid-cols-5 gap-2.5">
         {slots.map((slot, i) => {
@@ -287,6 +316,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                   aria-haspopup="dialog"
                   onClick={() => {
                     setFault(null);
+                    setUnread('');
                     setRenaming(null);
                     setViewing(emote.id);
                   }}
@@ -383,7 +413,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
           onClose={() => closeView(viewed.id)}
         />
       )}
-      {noticed && <TextNotice id="emote-error-dialog" text={fault?.notice ?? ''} onClose={closeNotice} />}
+      {noticed && <TextNotice id="emote-error-dialog" key={follows} text={fault?.notice ?? ''} onClose={closeNotice} />}
       {deleting && (
         <ConfirmDialog
           id="emote-delete-confirm"
