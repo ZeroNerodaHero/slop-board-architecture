@@ -17,6 +17,7 @@ use crate::chat::clean_text;
 use crate::groups;
 use crate::mod_pages;
 use crate::s3;
+use crate::save_turns::{self, Turn, Way};
 use crate::set_aside::To;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -77,6 +78,17 @@ fn bits_of(appearance: bool, roles: bool, channels: bool, kick: bool, ban: bool,
     }
     bits
 }
+
+const POWERS: [(&str, i32); 8] = [
+    ("appearance", APPEARANCE),
+    ("roles", ROLES),
+    ("channels", CHANNELS),
+    ("kick", KICK),
+    ("ban", BAN),
+    ("voice", VOICE),
+    ("emotes", EMOTES),
+    ("filter", FILTER),
+];
 
 fn perms_json(bits: i32) -> Value {
     json!({
@@ -284,7 +296,7 @@ fn role_name(raw: &str) -> Result<String, ApiError> {
     Ok(name)
 }
 
-async fn owner_role_of(db: &sqlx::PgPool, group: &str) -> Result<String, sqlx::Error> {
+async fn owner_role_of<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<String, sqlx::Error> {
     sqlx::query_scalar("SELECT owner_role FROM groups WHERE name = $1").bind(group).fetch_one(db).await
 }
 
@@ -331,6 +343,8 @@ struct RoleIn {
     channels: Vec<String>,
     #[serde(default)]
     cooldown: i32,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize, Default)]
@@ -359,6 +373,8 @@ struct RolePart {
     #[serde(default)]
     perms: PermsPart,
     cooldown: Option<i32>,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 struct RoleChange {
@@ -367,18 +383,19 @@ struct RoleChange {
     given: i32,
     taken: i32,
     cooldown: Option<i32>,
+    turn: Option<Turn>,
 }
 
 impl From<RoleIn> for RoleChange {
     fn from(all: RoleIn) -> Self {
         let given = all.perms.bits();
-        Self { name: Some(all.name), color: Some(all.color), given, taken: !given, cooldown: Some(all.cooldown) }
+        Self { name: Some(all.name), color: Some(all.color), given, taken: !given, cooldown: Some(all.cooldown), turn: all.turn }
     }
 }
 
 impl From<RolePart> for RoleChange {
     fn from(part: RolePart) -> Self {
-        Self { name: part.name, color: part.color, given: part.perms.set_to(true), taken: part.perms.set_to(false), cooldown: part.cooldown }
+        Self { name: part.name, color: part.color, given: part.perms.set_to(true), taken: part.perms.set_to(false), cooldown: part.cooldown, turn: part.turn }
     }
 }
 
@@ -400,6 +417,8 @@ struct ChannelRolesIn {
     uid: Option<String>,
     add: Option<Vec<uuid::Uuid>>,
     remove: Option<Vec<uuid::Uuid>>,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
@@ -420,28 +439,38 @@ struct BanIn {
     name: String,
     #[serde(default)]
     reason: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
 struct AboutIn {
     #[serde(default)]
     about: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
 struct RenameIn {
     name: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
 struct BadgeIn {
     badge: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
 struct TabTitleIn {
     #[serde(default)]
     tab_title: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
@@ -449,6 +478,15 @@ struct ColorIn {
     color: String,
     #[serde(default)]
     text_color: Option<String>,
+    #[serde(default)]
+    turn: Option<Turn>,
+}
+
+#[derive(Deserialize)]
+struct OwnerRoleIn {
+    name: String,
+    #[serde(default)]
+    turn: Option<Turn>,
 }
 
 #[derive(Deserialize)]
@@ -535,6 +573,7 @@ struct RoomRow {
     owner_role: String,
     adult: bool,
     adult_locked: bool,
+    save_seq: i64,
     #[sqlx(flatten)]
     shield: crate::shield_groups::ShieldColumns,
 }
@@ -548,6 +587,7 @@ async fn room_row<'e>(db: impl sqlx::PgExecutor<'e>, slug: &str) -> Result<Optio
                 (EXTRACT(EPOCH FROM g.banner_at))::bigint AS banner,
                 g.public, g.title, g.tab_title, (EXTRACT(EPOCH FROM g.renamed_at))::bigint AS renamed_at,
                 g.tag, g.member_order, g.owner_role, g.adult_content AS adult, g.adult_locked_by IS NOT NULL AS adult_locked,
+                COALESCE((g.save_turns->>'seq')::bigint, 0) AS save_seq,
                 g.shield_id, g.shield_epoch, (EXTRACT(EPOCH FROM g.shield_rotate_since) * 1000)::bigint AS shield_rotate_since
          FROM groups g
          WHERE g.name = COALESCE((SELECT name FROM groups WHERE name = $1), (SELECT group_name FROM group_slugs WHERE slug = $1))",
@@ -563,7 +603,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let newest = crate::visit_mark::newest(&mut s.redis.clone()).await;
     let mut db = s.db.acquire().await?;
     let RoomRow {
-        name: group, slug, badge, badge_changed_at, color, text_color, about, members, icon, banner, public, title, tab_title, renamed_at, tag, member_order, owner_role, adult, adult_locked, shield,
+        name: group, slug, badge, badge_changed_at, color, text_color, about, members, icon, banner, public, title, tab_title, renamed_at, tag, member_order, owner_role, adult, adult_locked, save_seq, shield,
     } = room_row(&mut *db, &asked).await?.ok_or_else(missing)?;
     let Seat { mine, favorite, held } = match user {
         Some(id) => seat_of(&mut *db, id, &group).await?,
@@ -592,7 +632,7 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
     let (shield, join) = crate::shield_groups::room_view(&mut db, &group, user, mine, shield.on()).await?;
     drop(db);
     let voice = if sees { voice_in(&s, &group, &seen).await } else { json!({}) };
-    Ok(Json(json!({
+    let mut room = json!({
         "name": group,
         "slug": slug,
         "badge": badge,
@@ -629,7 +669,11 @@ pub(crate) async fn room(State(s): State<AppState>, Path(group): Path<String>, Q
         "shield": shield,
         "join": join,
         "told": newest.map(|newest| json!({ "id": newest.sealed(&group, user), "to": me.as_ref().map(|a| &a.name) })),
-    })))
+    });
+    if powers != 0 {
+        room["save_seq"] = json!(save_seq);
+    }
+    Ok(Json(room))
 }
 
 async fn voice_in(s: &AppState, group: &str, seen: &[String]) -> Value {
@@ -784,9 +828,15 @@ async fn put_about(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
     let about = groups::clean_about(&body.about);
-    sqlx::query("UPDATE groups SET about = $2 WHERE name = $1").bind(&group).bind(&about).execute(&s.db).await?;
-    groups::tell(&s, &group, "about", json!({ "about": about })).await;
-    Ok(Json(json!({ "about": about })))
+    let done = json!({ "about": about });
+    let mut tx = s.db.begin().await?;
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
+    let now: Option<String> = sqlx::query_scalar("SELECT about FROM groups WHERE name = $1").bind(&group).fetch_optional(&mut *tx).await?;
+    let way = book.asks("about", save_turns::by(who.id, &body.turn), save_turns::now_is(now.as_ref() == Some(&about)));
+    if way == Way::Write {
+        sqlx::query("UPDATE groups SET about = $2, save_turns = COALESCE($3, save_turns) WHERE name = $1").bind(&group).bind(&about).bind(book.changed()).execute(&mut *tx).await?;
+    }
+    end_turn(&s, tx, &group, book, way, "about", done).await
 }
 
 async fn put_name(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<RenameIn>, JsonRejection>) -> ApiResult {
@@ -794,9 +844,9 @@ async fn put_name(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
-    let groups::Renamed { title, renamed_at, slug } = groups::rename_group(&s.db, &group, &body.name).await?;
+    let groups::Renamed { title, renamed_at, slug, seq } = groups::rename_group(&s.db, &group, &body.name, save_turns::by(who.id, &body.turn)).await?;
     log::info!("{}: renamed the group {group} to {title} at /groups/{slug}", who.name);
-    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at, "slug": slug })).await;
+    groups::tell(&s, &group, "title", json!({ "title": title, "renamed_at": renamed_at, "slug": slug, "seq": seq })).await;
     Ok(Json(json!({ "title": title, "renamed_at": renamed_at, "slug": slug })))
 }
 
@@ -805,9 +855,9 @@ async fn put_badge(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
-    let groups::Reticked { badge, badge_changed_at } = groups::set_ticker(&s.db, &group, &body.badge).await?;
+    let groups::Reticked { badge, badge_changed_at, seq } = groups::set_ticker(&s.db, &group, &body.badge, save_turns::by(who.id, &body.turn)).await?;
     log::info!("{}: set the badge of {group} to {badge}", who.name);
-    groups::tell(&s, &group, "badge", json!({ "badge": badge, "badge_changed_at": badge_changed_at })).await;
+    groups::tell(&s, &group, "badge", json!({ "badge": badge, "badge_changed_at": badge_changed_at, "seq": seq })).await;
     Ok(Json(json!({ "badge": badge, "badge_changed_at": badge_changed_at })))
 }
 
@@ -817,9 +867,15 @@ async fn put_tab_title(State(s): State<AppState>, Path(group): Path<String>, Me(
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
     let tab_title = groups::clean_tab_title(&body.tab_title)?;
-    sqlx::query("UPDATE groups SET tab_title = $2 WHERE name = $1").bind(&group).bind(&tab_title).execute(&s.db).await?;
-    groups::tell(&s, &group, "tab_title", json!({ "tab_title": tab_title })).await;
-    Ok(Json(json!({ "tab_title": tab_title })))
+    let done = json!({ "tab_title": tab_title });
+    let mut tx = s.db.begin().await?;
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
+    let now: Option<Option<String>> = sqlx::query_scalar("SELECT tab_title FROM groups WHERE name = $1").bind(&group).fetch_optional(&mut *tx).await?;
+    let way = book.asks("tab_title", save_turns::by(who.id, &body.turn), save_turns::now_is(now.as_ref() == Some(&tab_title)));
+    if way == Way::Write {
+        sqlx::query("UPDATE groups SET tab_title = $2, save_turns = COALESCE($3, save_turns) WHERE name = $1").bind(&group).bind(&tab_title).bind(book.changed()).execute(&mut *tx).await?;
+    }
+    end_turn(&s, tx, &group, book, way, "tab_title", done).await
 }
 
 async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<ColorIn>, JsonRejection>) -> ApiResult {
@@ -828,16 +884,31 @@ async fn put_color(State(s): State<AppState>, Path(group): Path<String>, Me(me):
     let group = server(&s.db, &group).await?;
     need(&s, who.id, &group, APPEARANCE).await?;
     let color = groups::clean_color(&body.color)?;
-    let text_color: Option<String> = match body.text_color.as_deref() {
-        Some(raw) => {
-            let text_color = groups::clean_text_color(Some(raw))?;
-            sqlx::query("UPDATE groups SET color = $2, text_color = $3 WHERE name = $1").bind(&group).bind(&color).bind(&text_color).execute(&s.db).await?;
-            text_color
-        }
-        None => sqlx::query_scalar("UPDATE groups SET color = $2 WHERE name = $1 RETURNING text_color").bind(&group).bind(&color).fetch_one(&s.db).await?,
-    };
-    groups::tell(&s, &group, "color", json!({ "color": color, "text_color": text_color })).await;
-    Ok(Json(json!({ "color": color, "text_color": text_color })))
+    let asked = body.text_color.as_deref().map(|raw| groups::clean_text_color(Some(raw))).transpose()?;
+    let mut tx = s.db.begin().await?;
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
+    let (was, was_text): (String, Option<String>) = sqlx::query_as("SELECT color, text_color FROM groups WHERE name = $1").bind(&group).fetch_one(&mut *tx).await?;
+    let text_color = asked.unwrap_or_else(|| was_text.clone());
+    let way = book.asks("color", save_turns::by(who.id, &body.turn), save_turns::now_is(was == color && was_text == text_color));
+    if way == Way::Write {
+        sqlx::query("UPDATE groups SET color = $2, text_color = $3, save_turns = COALESCE($4, save_turns) WHERE name = $1").bind(&group).bind(&color).bind(&text_color).bind(book.changed()).execute(&mut *tx).await?;
+    }
+    end_turn(&s, tx, &group, book, way, "color", json!({ "color": color, "text_color": text_color })).await
+}
+
+async fn end_turn(s: &AppState, mut tx: sqlx::Transaction<'_, sqlx::Postgres>, group: &str, mut book: save_turns::Book, way: Way, what: &str, done: Value) -> ApiResult {
+    book.keep_in_group(&mut tx, group).await?;
+    tx.commit().await?;
+    if way == Way::Left {
+        return Err(save_turns::left());
+    }
+    groups::tell(s, group, what, in_seq(done.clone(), book.seq())).await;
+    Ok(Json(done))
+}
+
+fn in_seq(mut fact: Value, seq: i64) -> Value {
+    fact["seq"] = json!(seq);
+    fact
 }
 
 fn role_json(id: uuid::Uuid, name: &str, color: &str, perms: i32, channels: &[String], cooldown: i32) -> Value {
@@ -1113,12 +1184,36 @@ async fn save_role(s: &AppState, group: &str, id: uuid::Uuid, who: &crate::auth:
     let mut tx = s.db.begin().await?;
     hold_keeps(&mut tx, &group).await?;
     let me = shaper_in(&mut *tx, s, who.id, &group).await?;
-    let was: Option<i32> = sqlx::query_scalar("SELECT perms FROM roles WHERE id = $1 AND group_name = $2 FOR NO KEY UPDATE").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
-    let was = was.ok_or_else(no_such_role)?;
-    let perms = (was & !change.taken) | change.given;
-    if !me.reaches(was) || !me.reaches(perms) {
+    let was: Option<(String, String, i32, i32)> =
+        sqlx::query_as("SELECT name, color, cooldown, perms FROM roles WHERE id = $1 AND group_name = $2 FOR NO KEY UPDATE").bind(id).bind(&group).fetch_optional(&mut *tx).await?;
+    let (was_name, was_color, was_cooldown, was) = was.ok_or_else(no_such_role)?;
+    if !me.reaches(was) || !me.reaches((was & !change.taken) | change.given) {
         return Err(out_of_reach());
     }
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
+    let mut left = Vec::new();
+    let mut writes = |part: &'static str, same: bool| {
+        let way = book.asks_part(&format!("role:{id}:{part}"), part, save_turns::by(who.id, &change.turn), save_turns::now_is(same));
+        if way == Way::Left {
+            left.push(part);
+        }
+        way == Way::Write
+    };
+    let name = name.filter(|name| writes("name", *name == was_name));
+    let color = color.filter(|color| writes("color", *color == was_color));
+    let cooldown = cooldown.filter(|cooldown| writes("cooldown", *cooldown == was_cooldown));
+    let written: i32 = POWERS
+        .iter()
+        .filter(|(_, bit)| (change.given | change.taken) & ALL & bit != 0)
+        .filter(|(part, bit)| writes(part, (was & bit != 0) == (change.given & bit != 0)))
+        .map(|(_, bit)| bit)
+        .sum();
+    book.keep_in_group(&mut tx, &group).await?;
+    if !left.is_empty() && written == 0 && name.is_none() && color.is_none() && cooldown.is_none() {
+        tx.commit().await?;
+        return Err(save_turns::left());
+    }
+    let perms = (was & !(change.taken & written)) | (change.given & written);
     let taken: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM roles WHERE group_name = $1 AND lower(name) = lower($2) AND id <> $3)")
         .bind(&group)
         .bind(&name)
@@ -1146,8 +1241,11 @@ async fn save_role(s: &AppState, group: &str, id: uuid::Uuid, who: &crate::auth:
     };
     tx.commit().await?;
     let channels = crate::db_pool::follow_up(|| kept_and_seen(&s.db, id, who.id, me.admin)).await?;
-    let role = role_json(id, &name, &color, perms, &channels, cooldown);
-    groups::tell(s, &group, "role", role_fact(id, &name, &color, perms, cooldown, false)).await;
+    let mut role = role_json(id, &name, &color, perms, &channels, cooldown);
+    if !left.is_empty() {
+        role["left"] = json!(left);
+    }
+    groups::tell(s, &group, "role", in_seq(role_fact(id, &name, &color, perms, cooldown, false), book.seq())).await;
     crate::voice::drop_unseeing(s, &group, None).await;
     Ok(Json(role))
 }
@@ -1273,6 +1371,13 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
     if !reach {
         return Err(out_of_reach());
     }
+    let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
+    let way = book.asks("seers", save_turns::by(who.id, &body.turn), save_turns::now_is(changed.is_empty() && hidden == was_hidden));
+    if way == Way::Left {
+        book.keep_in_channel(&mut tx, uid).await?;
+        tx.commit().await?;
+        return Err(save_turns::left());
+    }
     sqlx::query("DELETE FROM channel_roles WHERE server = $1 AND channel = $2").bind(&group).bind(&channel).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT $1, $2, unnest($3::uuid[]) ON CONFLICT DO NOTHING")
         .bind(&group)
@@ -1281,8 +1386,9 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
         .execute(&mut *tx)
         .await?;
     if hidden != was_hidden {
-        sqlx::query("UPDATE channels SET hidden = $2 WHERE uid = $1").bind(uid).bind(hidden).execute(&mut *tx).await?;
+        sqlx::query("UPDATE channels SET hidden = $2, save_turns = COALESCE($3, save_turns) WHERE uid = $1").bind(uid).bind(hidden).bind(book.changed()).execute(&mut *tx).await?;
     }
+    book.keep_in_channel(&mut tx, uid).await?;
     tx.commit().await?;
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some((&channel, uid))).await;
@@ -1493,7 +1599,7 @@ async fn transfer_ownership(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn rename_owner_role(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<NameIn>, JsonRejection>) -> ApiResult {
+async fn rename_owner_role(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, body: Result<Json<OwnerRoleIn>, JsonRejection>) -> ApiResult {
     let who = me.ok_or_else(login)?;
     let Json(body) = body?;
     let group = server(&s.db, &group).await?;
@@ -1509,10 +1615,15 @@ async fn rename_owner_role(State(s): State<AppState>, Path(group): Path<String>,
     if taken {
         return Err(name_taken());
     }
-    sqlx::query("UPDATE groups SET owner_role = $2 WHERE name = $1").bind(&group).bind(&name).execute(&s.db).await?;
-    log::info!("{}: the owner role of {group} is {name}", who.name);
-    groups::tell(&s, &group, "owner_role", json!({ "name": name })).await;
-    Ok(Json(json!({ "name": name })))
+    let mut tx = s.db.begin().await?;
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
+    let now = owner_role_of(&mut *tx, &group).await?;
+    let way = book.asks("owner_role", save_turns::by(who.id, &body.turn), save_turns::now_is(now == name));
+    if way == Way::Write {
+        sqlx::query("UPDATE groups SET owner_role = $2, save_turns = COALESCE($3, save_turns) WHERE name = $1").bind(&group).bind(&name).bind(book.changed()).execute(&mut *tx).await?;
+        log::info!("{}: the owner role of {group} is {name}", who.name);
+    }
+    end_turn(&s, tx, &group, book, way, "owner_role", json!({ "name": name })).await
 }
 
 async fn revoke_owner(State(s): State<AppState>, Path((group, name)): Path<(String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
@@ -1961,8 +2072,10 @@ async fn ban(State(s): State<AppState>, Path(group): Path<String>, Me(me): Me, b
         return Err(an_owner_stays());
     }
     let reason = groups::clean_about(&body.reason);
-    if !put_ban(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason).await? {
-        return Err(an_owner_stays());
+    match put_ban_in_turn(&s.db, &s.redis, &group, (user, &name), Some(who.id), &reason, save_turns::by(who.id, &body.turn)).await? {
+        Put::Banned => {}
+        Put::Owner => return Err(an_owner_stays()),
+        Put::Left => return Err(save_turns::left()),
     }
     crate::voice::drop_from_voice(&s, &group, user).await;
     if let Err(e) = crate::db_pool::follow_up(|| groups::delete_if_empty(&s, &group)).await {
@@ -1980,30 +2093,73 @@ pub(crate) async fn put_ban(
     by: Option<uuid::Uuid>,
     reason: &str,
 ) -> Result<bool, sqlx::Error> {
+    Ok(put_ban_in_turn(db, redis, group, (user, name), by, reason, None).await? != Put::Owner)
+}
+
+#[derive(PartialEq, Eq)]
+enum Put {
+    Banned,
+    Left,
+    Owner,
+}
+
+async fn put_ban_in_turn(
+    db: &sqlx::PgPool,
+    redis: &crate::timings::Redis,
+    group: &str,
+    (user, name): (uuid::Uuid, &str),
+    by: Option<uuid::Uuid>,
+    reason: &str,
+    turn: save_turns::By<'_>,
+) -> Result<Put, sqlx::Error> {
     let mut tx = db.begin().await?;
     groups::hold_memberships(&mut tx, user).await?;
     hold_keeps(&mut tx, group).await?;
+    let (mut seq, mut stored) = (None, false);
+    if by.is_some() {
+        let now: Option<String> = sqlx::query_scalar("SELECT reason FROM bans WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).fetch_optional(&mut *tx).await?;
+        let mut book = save_turns::of_group(&mut tx, group).await?;
+        let way = book.asks(&ban_field(user), turn, save_turns::now_is(now.as_deref() == Some(reason)));
+        book.keep_in_group(&mut tx, group).await?;
+        if way == Way::Left {
+            tx.commit().await?;
+            return Ok(Put::Left);
+        }
+        stored = way == Way::Stored;
+        seq = Some(book.seq());
+    }
     sqlx::query("SELECT 1 FROM users WHERE id = $1 OR id = $2 ORDER BY id FOR KEY SHARE").bind(user).bind(by).execute(&mut *tx).await?;
-    let Some((gone, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(false) };
+    let Some((gone, rotate)) = put_out_in(&mut tx, group, user, by).await? else { return Ok(Put::Owner) };
     sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(group).bind(user).execute(&mut *tx).await?;
-    sqlx::query(
-        "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
-    )
-    .bind(group)
-    .bind(user)
-    .bind(by)
-    .bind(reason)
-    .execute(&mut *tx)
-    .await?;
-    crate::ip_bans::ban_nets(&mut tx, group, user, by).await?;
+    if !stored {
+        sqlx::query(
+            "INSERT INTO bans (group_name, user_id, by_id, reason) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (group_name, user_id) DO UPDATE SET by_id = $3, reason = $4, banned_at = now()",
+        )
+        .bind(group)
+        .bind(user)
+        .bind(by)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await?;
+        crate::ip_bans::ban_nets(&mut tx, group, user, by).await?;
+    }
     tx.commit().await?;
     let members = groups::member_count(db, group).await?;
     let mut r = redis.clone();
     let to: Vec<String> = gone.then(|| name.to_owned()).into_iter().collect();
-    crate::presence::publish_group_and_tell(&mut r, group, "banned", &json!({ "who": name, "reason": reason, "members": members }), &to).await;
+    let fact = json!({ "who": name, "reason": reason, "members": members });
+    let fact = match seq {
+        Some(seq) => in_seq(fact, seq),
+        None => fact,
+    };
+    crate::presence::publish_group_and_tell(&mut r, group, "banned", &fact, &to).await;
     crate::shield_groups::tell_rotate_on(&mut r, group, "ban", rotate).await;
-    Ok(true)
+    Ok(Put::Banned)
+}
+
+fn ban_field(user: uuid::Uuid) -> String {
+    format!("ban:{user}")
 }
 
 async fn ban_count<'e>(db: impl sqlx::PgExecutor<'e>, group: &str) -> Result<i64, sqlx::Error> {
@@ -2065,11 +2221,14 @@ async fn unban(State(s): State<AppState>, Path((group, name)): Path<(String, Str
     let name = name.trim().to_lowercase();
     let user = account(&s.db, &name).await?;
     let mut tx = s.db.begin().await?;
+    let mut book = save_turns::of_group(&mut tx, &group).await?;
     let lifted = sqlx::query("DELETE FROM bans WHERE group_name = $1 AND user_id = $2").bind(&group).bind(user).execute(&mut *tx).await?;
     crate::ip_bans::lift(&mut tx, &group, user, &who.name).await?;
+    book.asks(&ban_field(user), None, save_turns::now_is(lifted.rows_affected() == 0));
+    book.keep_in_group(&mut tx, &group).await?;
     tx.commit().await?;
     if lifted.rows_affected() > 0 {
-        groups::tell(&s, &group, "unbanned", json!({ "who": name })).await;
+        groups::tell(&s, &group, "unbanned", json!({ "who": name, "seq": book.seq() })).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -3481,6 +3640,515 @@ mod tests {
             sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.db).await.unwrap();
             sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(self.people.iter().map(|p| p.1).collect::<Vec<_>>()).execute(&self.db).await.unwrap();
         }
+    }
+
+    struct Saved {
+        what: &'static str,
+        method: &'static str,
+        path: String,
+        body: Box<dyn Fn(usize) -> Value + Sync>,
+        read: String,
+        lane: Option<&'static str>,
+    }
+
+    impl Saved {
+        fn turn(&self, value: usize, turn: Value) -> Value {
+            let mut body = (self.body)(value);
+            body["turn"] = turn;
+            body
+        }
+    }
+
+    async fn saves_of(k: &Keeps) -> Vec<Saved> {
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND name LIKE '%-helper'").bind(&k.group).execute(&k.db).await.unwrap();
+        let staff = k.roles["staff"];
+        let ids = [k.roles["helpers"], k.roles["shapers"], k.roles["keepers"]];
+        let member = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+        let named: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(member).fetch_one(&k.db).await.unwrap();
+        let of_group = |column: &str| format!("SELECT COALESCE({column}::text, '') FROM groups WHERE name = $1");
+        let of_role = |column: &str| format!("SELECT {column}::text FROM roles WHERE group_name = $1 AND id = '{staff}'");
+        let words = ["one", "two", "three"];
+        let colors = ["#111111", "#222222", "#333333"];
+        let badges = ["ONE", "TWO", "TRE"];
+        let save = |what, method, path: &str, lane, read, body: Box<dyn Fn(usize) -> Value + Sync>| Saved { what, method, path: path.to_owned(), body, read, lane };
+        let title = k.group.clone();
+        vec![
+            save("about", "PUT", "/about", None, of_group("about"), Box::new(move |i| json!({ "about": words[i] }))),
+            save("tab title", "PUT", "/tab-title", None, of_group("tab_title"), Box::new(move |i| json!({ "tab_title": words[i] }))),
+            save("color", "PUT", "/color", None, of_group("color || COALESCE(text_color, '')"), Box::new(move |i| json!({ "color": colors[i], "text_color": colors[2 - i] }))),
+            save("name", "PUT", "/name", None, of_group("title"), Box::new(move |i| json!({ "name": format!("{title}{}", words[i]) }))),
+            save("badge", "PUT", "/badge", None, of_group("badge"), Box::new(move |i| json!({ "badge": badges[i] }))),
+            save("owner role", "PUT", "/owner-role", None, of_group("owner_role"), Box::new(move |i| json!({ "name": words[i] }))),
+            save("role name", "PATCH", &format!("/roles/{staff}"), None, of_role("name"), Box::new(move |i| json!({ "name": format!("role {}", words[i]) }))),
+            save("role color", "PATCH", &format!("/roles/{staff}"), None, of_role("color"), Box::new(move |i| json!({ "color": colors[i] }))),
+            save("role cooldown", "PATCH", &format!("/roles/{staff}"), None, of_role("cooldown"), Box::new(|i| json!({ "cooldown": 10 * (i + 1) }))),
+            save("role powers", "PATCH", &format!("/roles/{staff}"), None, of_role("perms"), Box::new(|i| json!({ "perms": { "kick": i == 0, "ban": i == 1 } }))),
+            save("whole role", "PUT", &format!("/roles/{staff}"), None, of_role("name || cooldown"), Box::new(move |i| json!({ "name": format!("whole {}", words[i]), "color": colors[i], "cooldown": i }))),
+            save("channel cooldown", "PUT", "/channels/staff/cooldown", Some("staff"), "SELECT cooldown::text FROM channels WHERE server = $1 AND name = 'staff'".to_owned(), Box::new(|i| json!({ "seconds": 10 * (i + 1) }))),
+            save(
+                "channel seers",
+                "PUT",
+                "/channels/both/roles",
+                Some("both"),
+                "SELECT COALESCE(string_agg(role_id::text, ' ' ORDER BY role_id), '') FROM channel_roles WHERE server = $1 AND channel = 'both'".to_owned(),
+                Box::new(move |i| json!({ "roles": [ids[i]] })),
+            ),
+            save(
+                "ban",
+                "POST",
+                "/ban",
+                None,
+                format!("SELECT COALESCE((SELECT reason FROM bans WHERE group_name = $1 AND user_id = '{member}'), '')"),
+                Box::new(move |i| json!({ "name": named, "reason": words[i] })),
+            ),
+        ]
+    }
+
+    impl Keeps {
+        async fn value(&self, save: &Saved) -> String {
+            sqlx::query("UPDATE groups SET renamed_at = NULL, badge_changed_at = NULL WHERE name = $1").bind(&self.group).execute(&self.db).await.unwrap();
+            sqlx::query_scalar(&save.read).bind(&self.group).fetch_one(&self.db).await.unwrap()
+        }
+
+        async fn says(&self, who: &str, save: &Saved, value: usize, turn: Option<Value>) -> (StatusCode, Value) {
+            let body = turn.map_or_else(|| (save.body)(value), |turn| save.turn(value, turn));
+            let said = self.send(save.method, who, &save.path, body).await;
+            assert!(said.1["turn"].is_null() && said.1["seq"].is_null(), "{}: an answer names no turn: {}", save.what, said.1);
+            said
+        }
+
+        async fn seen(&self, who: &str, channel: Option<&str>) -> Value {
+            let room = self.send("GET", who, "", json!({})).await.1;
+            match channel {
+                Some(channel) => room["channels"].as_array().unwrap().iter().find(|c| c["name"] == channel).unwrap()["save_seq"].clone(),
+                None => room["save_seq"].clone(),
+            }
+        }
+    }
+
+    impl Keeps {
+        async fn heard(&mut self) -> usize {
+            let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut self.redis, crate::presence::EVENTS_KEY, format!("({}", self.since), "+").await.unwrap();
+            if let Some(last) = after.ids.last() {
+                self.since = last.id.clone();
+            }
+            after.ids.iter().filter(|e| e.get::<String>("name").as_deref() == Some(self.group.as_str())).count()
+        }
+    }
+
+    const PASSED: StatusCode = StatusCode::CONFLICT;
+
+    fn is_left((status, body): (StatusCode, Value)) -> bool {
+        let some_parts = status == StatusCode::OK && body["left"].as_array().is_some_and(|left| !left.is_empty());
+        some_parts || status == PASSED && body == json!({ "error": "changed somewhere else", "code": "save_left" })
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_older_save_that_comes_last_is_not_written() {
+        let k = keeps("svo").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            assert!(k.says("owner", &save, 1, Some(json!({ "page": what, "n": 2 }))).await.0.is_success(), "{what}");
+            let newest = k.value(&save).await;
+            assert!(is_left(k.says("owner", &save, 0, Some(json!({ "page": what, "n": 1 }))).await), "{what}: the older press is told apart");
+            assert_eq!(k.value(&save).await, newest, "{what}: the newer press stands");
+            assert!(k.says("owner", &save, 1, Some(json!({ "page": what, "n": 2 }))).await.0.is_success(), "{what}: a press that is stored is stored");
+            assert!(k.says("owner", &save, 1, Some(json!({ "page": what, "n": 4 }))).await.0.is_success(), "{what}: the same words again");
+            assert!(is_left(k.says("owner", &save, 0, Some(json!({ "page": what, "n": 3 }))).await), "{what}: words put back by a newer press stay too");
+            assert_eq!(k.value(&save).await, newest, "{what}");
+            assert!(k.says("owner", &save, 0, Some(json!({ "page": what, "n": 5 }))).await.0.is_success(), "{what}");
+            assert_ne!(k.value(&save).await, newest, "{what}: the next press is written");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_stored_press_that_comes_once_more_is_told_again() {
+        let mut k = keeps("svy").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            let press = || Some(json!({ "page": what, "n": 1 }));
+            assert!(k.says("owner", &save, 1, press()).await.0.is_success(), "{what}");
+            let banned = "SELECT max(banned_at)::text FROM bans WHERE group_name = $1";
+            let since: Option<String> = sqlx::query_scalar(banned).bind(&k.group).fetch_one(&k.db).await.unwrap();
+            assert!(k.heard().await > 0, "{what}: told once");
+            assert!(k.says("owner", &save, 1, press()).await.0.is_success(), "{what}");
+            assert_eq!(k.heard().await > 0, what != "channel seers", "{what}: told again, for whoever missed it");
+            assert_eq!(since, sqlx::query_scalar::<_, Option<String>>(banned).bind(&k.group).fetch_one(&k.db).await.unwrap(), "a ban is not made anew");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_save_sent_once_more_leaves_what_somebody_else_changed() {
+        let k = keeps("svr").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            let press = |n: i64, seen: &Value| Some(json!({ "page": what, "n": n, "seen": seen }));
+            let seen = k.seen("owner", save.lane).await;
+            assert!(k.says("owner", &save, 0, press(1, &seen)).await.0.is_success(), "{what}");
+            let mine = k.value(&save).await;
+            assert!(k.says("helper", &save, 1, None).await.0.is_success(), "{what}");
+            let theirs = k.value(&save).await;
+            assert_ne!(mine, theirs, "{what}");
+            assert!(is_left(k.says("owner", &save, 0, press(1, &seen)).await), "{what}: a stored press comes once more");
+            assert!(is_left(k.says("owner", &save, 0, press(2, &seen)).await), "{what}: a press that never came, sent late");
+            assert!(is_left(k.says("owner", &save, 0, Some(json!({ "page": what, "n": 2 }))).await), "{what}: the first try of it, later still");
+            assert_eq!(k.value(&save).await, theirs, "{what}: the other change stands");
+            let seen = k.seen("owner", save.lane).await;
+            assert!(k.says("owner", &save, 0, press(3, &seen)).await.0.is_success(), "{what}: a change that was seen before the press is written over");
+            assert_eq!(k.value(&save).await, mine, "{what}");
+            let seen = k.seen("owner", save.lane).await;
+            for value in [1, 0] {
+                k.value(&save).await;
+                assert!(k.says("helper", &save, value, None).await.0.is_success(), "{what}");
+            }
+            assert!(is_left(k.says("owner", &save, 2, press(4, &seen)).await), "{what}: changed and changed back");
+            assert_eq!(k.value(&save).await, mine, "{what}");
+            assert!(k.says("owner", &save, 2, Some(json!({ "page": what, "n": 5 }))).await.0.is_success(), "{what}: a first try is written as ever");
+            assert_ne!(k.value(&save).await, mine, "{what}");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_order_number_orders_one_page_of_one_account_only() {
+        let k = keeps("svp").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            assert!(k.says("owner", &save, 0, Some(json!({ "page": what, "n": i64::MAX }))).await.0.is_success(), "{what}");
+            let far = k.value(&save).await;
+            assert!(k.says("helper", &save, 1, Some(json!({ "page": what, "n": 1 }))).await.0.is_success(), "{what}: the same page name of another account");
+            let theirs = k.value(&save).await;
+            assert_ne!(theirs, far, "{what}: a number far ahead holds nobody else back");
+            assert!(k.says("owner", &save, 2, Some(json!({ "page": "q".to_owned() + what, "n": 1 }))).await.0.is_success(), "{what}: another page of the same account");
+            assert_ne!(k.value(&save).await, theirs, "{what}");
+            assert!(k.says("owner", &save, 0, None).await.0.is_success(), "{what}: a page that sends no number");
+            assert_eq!(k.value(&save).await, far, "{what}");
+            assert!(k.says("helper", &save, 1, Some(json!({ "page": what, "n": 2, "seen": i64::MAX }))).await.0.is_success(), "{what}: a page may say it saw everything");
+            assert_eq!(k.value(&save).await, theirs, "{what}");
+            assert!(k.says("owner", &save, 0, Some(json!({ "page": "r".to_owned() + what, "n": 1, "seen": -1 }))).await.0 == PASSED, "{what}: one that says it saw nothing loses its own save");
+            assert_eq!(k.value(&save).await, theirs, "{what}");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn two_saves_that_arrive_together_end_with_the_newer_press() {
+        let k = keeps("svt").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            for (round, first) in [(0, 1), (1, 0)] {
+                let n = 10 * (round + 1);
+                assert!(k.says("owner", &save, 2, Some(json!({ "page": what, "n": n }))).await.0.is_success(), "{what}");
+                assert_ne!(k.value(&save).await, "");
+                let mut hold = k.db.begin().await.unwrap();
+                sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+                sqlx::query("SELECT 1 FROM channels WHERE server = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+                let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+                let press = |value: usize| k.says("owner", &save, value, Some(json!({ "page": what, "n": n + 1 + value as i64 })));
+                let later = async {
+                    k.waiting(holder, 1).await;
+                    let (second, ()) = tokio::join!(press(1 - first), async {
+                        k.waiting(holder, 2).await;
+                        hold.commit().await.unwrap();
+                    });
+                    second
+                };
+                let (one, two) = tokio::join!(press(first), later);
+                let (older, newer) = if first == 0 { (one, two) } else { (two, one) };
+                if first == 0 && ["name", "badge"].contains(&what) {
+                    assert!(older.0.is_success() && newer.1["code"] == "rename_cooldown", "{what}: one change in 180 days, as ever: {newer:?}");
+                    k.value(&save).await;
+                    continue;
+                }
+                assert!(newer.0.is_success(), "{what}: the newer press is written: {newer:?}");
+                assert!(older.0.is_success() || is_left(older), "{what}");
+                let stored = k.value(&save).await;
+                assert!(k.says("owner", &save, 1, None).await.0.is_success(), "{what}");
+                assert_eq!(k.value(&save).await, stored, "{what}: the newer press stands, {first} first");
+            }
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn pairs_sent_a_moment_apart_end_with_the_newer_press() {
+        let k = keeps("svm").await;
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let mut saves = saves_of(&k).await;
+        saves.retain(|save| !["name", "badge"].contains(&save.what));
+        saves.push(Saved {
+            what: "channel name",
+            method: "PUT",
+            path: "/channels/staff".to_owned(),
+            body: Box::new(move |i| json!({ "name": format!("pair{i}"), "uid": uid })),
+            read: format!("SELECT name FROM channels WHERE server = $1 AND uid = '{uid}'"),
+            lane: None,
+        });
+        let (mut pairs, mut wrong) = (0, Vec::new());
+        for save in &saves {
+            let mut stored = Vec::new();
+            for value in 0..2 {
+                assert!(k.says("owner", save, value, None).await.0.is_success(), "{}", save.what);
+                stored.push(k.value(save).await);
+            }
+            for round in 0..80 {
+                let (gap, newer_first, newer) = (round as u64 % 2, round / 2 % 2 == 1, round / 4 % 2);
+                let n = 10 * (round as i64 + 1);
+                let after = async |ms: u64, value: usize, n: i64| {
+                    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                    k.says("owner", save, value, Some(json!({ "page": save.what, "n": n }))).await
+                };
+                let (older, last) = if newer_first {
+                    let (last, older) = tokio::join!(after(0, newer, n + 1), after(gap, 1 - newer, n));
+                    (older, last)
+                } else {
+                    tokio::join!(after(0, 1 - newer, n), after(gap, newer, n + 1))
+                };
+                pairs += 1;
+                let now = k.value(save).await;
+                if now != stored[newer] || !last.0.is_success() || !(older.0.is_success() || is_left(older)) {
+                    wrong.push(format!("{} round {round}, {gap} ms apart, newer first {newer_first}: {} and {now}, not {}", save.what, last.0, stored[newer]));
+                }
+            }
+        }
+        k.done().await;
+        println!("{} of {pairs} pairs in the wrong order", wrong.len());
+        assert!(pairs >= 720 && wrong.is_empty(), "{} of {pairs}: {}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_press_after_a_reload_wins_over_the_page_before_it() {
+        let k = keeps("svb").await;
+        for save in saves_of(&k).await {
+            let what = save.what;
+            let says = async |who: &str, value: usize, turn: Value| {
+                k.value(&save).await;
+                k.says(who, &save, value, Some(turn)).await
+            };
+            sqlx::query("UPDATE groups SET save_turns = '{}' WHERE name = $1").bind(&k.group).execute(&k.db).await.unwrap();
+            let written = |said: (StatusCode, Value)| said.0.is_success() && said.1["left"].is_null();
+            let old = format!("old {what}");
+            assert!(written(says("owner", 2, json!({ "page": old, "n": 1 })).await), "{what}");
+            let seen = k.seen("owner", save.lane).await;
+            assert!(written(says("owner", 0, json!({ "page": old, "n": 2, "seen": seen })).await), "{what}");
+            let after = json!([["another", 4], [old, 2]]);
+            let late = json!({ "page": "new", "n": 1, "seen": seen, "after": after });
+            assert!(written(says("owner", 1, late.clone()).await), "{what}: pressed after the reload, so it is newer");
+            let newest = k.value(&save).await;
+            assert!(is_left(says("owner", 0, json!({ "page": old, "n": 2, "seen": seen })).await), "{what}: the older press comes once more");
+            assert_eq!(k.value(&save).await, newest, "{what}");
+
+            assert!(written(says("owner", 0, json!({ "page": old, "n": 3 })).await), "{what}: the older page lives on");
+            let lives = k.value(&save).await;
+            assert!(is_left(says("owner", 1, json!({ "page": "new", "n": 2, "seen": seen, "after": after })).await), "{what}: a press the later page did not know of stands");
+            assert!(is_left(says("owner", 1, json!({ "page": "third", "n": 1, "seen": seen })).await), "{what}: a page that names none before it");
+            assert_eq!(k.value(&save).await, lives, "{what}");
+
+            assert!(written(says("helper", 1, json!({ "page": old, "n": 1 })).await), "{what}");
+            let theirs = k.value(&save).await;
+            assert_ne!(theirs, lives, "{what}");
+            assert!(is_left(says("owner", 0, json!({ "page": "new", "n": 3, "seen": seen, "after": [[old, 9]] })).await), "{what}: the same word of another account is somebody else");
+            assert_eq!(k.value(&save).await, theirs, "{what}");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_save_waits_for_no_other_row_than_its_own() {
+        let k = keeps("svk").await;
+        let mut saves = saves_of(&k).await;
+        saves.retain(|save| !save.what.starts_with("ban"));
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        saves.push(Saved {
+            what: "channel name",
+            method: "PUT",
+            path: "/channels/staff".to_owned(),
+            body: Box::new(move |i| json!({ "name": format!("wait{i}"), "uid": uid })),
+            read: format!("SELECT name FROM channels WHERE server = $1 AND uid = '{uid}'"),
+            lane: None,
+        });
+        let maker = k.people.iter().find(|p| p.0 == "stranger").unwrap().1;
+        sqlx::query("UPDATE groups SET created_by_id = $2, created_by = (SELECT name FROM users WHERE id = $2) WHERE name = $1").bind(&k.group).bind(maker).execute(&k.db).await.unwrap();
+        sqlx::query("UPDATE channels SET created_by_id = $2 WHERE server = $1").bind(&k.group).bind(maker).execute(&k.db).await.unwrap();
+        for save in &saves {
+            let what = save.what;
+            k.value(save).await;
+            let of_channel = ["channel name", "channel cooldown"].contains(&what);
+            let mut hold = k.db.begin().await.unwrap();
+            sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE").bind(maker).execute(&mut *hold).await.unwrap();
+            if of_channel {
+                sqlx::query("SELECT 1 FROM groups WHERE name = $1 FOR UPDATE").bind(&k.group).execute(&mut *hold).await.unwrap();
+            }
+            let said = tokio::time::timeout(std::time::Duration::from_secs(4), k.says("owner", save, 1, Some(json!({ "page": what, "n": 1 })))).await;
+            hold.rollback().await.unwrap();
+            assert!(said.is_ok_and(|said| said.0.is_success()), "{what}: it waited for a row it does not change");
+        }
+        assert!(saves.iter().filter(|save| save.what.starts_with("channel")).count() >= 3);
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_save_and_a_new_channel_of_its_name_never_block_each_other() {
+        let k = keeps("svd").await;
+        saves_of(&k).await;
+        let mut broke = Vec::new();
+        for round in 0..120 {
+            let (name, next, renames) = (format!("a{round}"), format!("b{round}"), round % 2 == 1);
+            let made = k.send("POST", "owner", "/channels", json!({ "name": name })).await;
+            assert_eq!(made.0, StatusCode::CREATED, "{made:?}");
+            let uid = made.1["uid"].clone();
+            let turn = json!({ "page": "p", "n": round + 1 });
+            let (path, body, add) = if renames {
+                (format!("/channels/{name}"), json!({ "name": next, "uid": uid, "turn": turn }), &next)
+            } else {
+                (format!("/channels/{name}/cooldown"), json!({ "seconds": 5, "uid": uid, "turn": turn }), &name)
+            };
+            let gap = |ms: u64| tokio::time::sleep(std::time::Duration::from_millis(ms));
+            let (saved, added) = tokio::join!(
+                async {
+                    gap(round as u64 / 2 % 3).await;
+                    k.send("PUT", "owner", &path, body).await
+                },
+                async {
+                    gap(round as u64 / 6 % 3).await;
+                    k.send("POST", "helper", "/channels", json!({ "name": add })).await
+                }
+            );
+            for (what, (status, said)) in [("save", saved), ("new channel", added)] {
+                if status.is_server_error() {
+                    broke.push(format!("{round} {what}: {status} {said}"));
+                }
+            }
+            sqlx::query("DELETE FROM channels WHERE server = $1 AND (name LIKE 'a%' OR name LIKE 'b%') AND name <> 'both'").bind(&k.group).execute(&k.db).await.unwrap();
+        }
+        k.done().await;
+        assert!(broke.is_empty(), "{} of 120: {}", broke.len(), broke.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_role_save_loses_only_the_parts_that_are_newer() {
+        let k = keeps("svl").await;
+        saves_of(&k).await;
+        let path = format!("/roles/{}", k.roles["staff"]);
+        let row = async || -> (String, String, i32, i32) { sqlx::query_as("SELECT name, color, cooldown, perms FROM roles WHERE id = $1").bind(k.roles["staff"]).fetch_one(&k.db).await.unwrap() };
+        let seen = k.seen("owner", None).await;
+        assert_eq!(k.send("PATCH", "helper", &path, json!({ "cooldown": 60, "perms": { "ban": true } })).await.0, StatusCode::OK);
+        let part = json!({ "name": "crew", "cooldown": 5, "perms": { "ban": false, "kick": true }, "turn": { "page": "p", "n": 1, "seen": seen } });
+        let (status, said) = k.send("PATCH", "owner", &path, part.clone()).await;
+        assert_eq!((status, &said["left"], &said["cooldown"], &said["perms"]["ban"], &said["perms"]["kick"]), (StatusCode::OK, &json!(["cooldown", "ban"]), &json!(60), &json!(true), &json!(true)));
+        assert_eq!(row().await, ("crew".to_owned(), "#ffffff".to_owned(), 60, BAN | KICK));
+        let now = k.seen("owner", None).await;
+        let parts = json!({ "name": "late", "cooldown": 7, "turn": { "page": "p", "n": 3, "seen": now, "parts": { "cooldown": { "n": 2, "seen": seen } } } });
+        assert_eq!(k.send("PATCH", "owner", &path, parts).await.1["left"], json!(["cooldown"]), "a part may name an older press");
+        assert_eq!(row().await, ("late".to_owned(), "#ffffff".to_owned(), 60, BAN | KICK));
+        let whole = k.send("PATCH", "owner", &path, json!({ "color": "#123456" })).await;
+        assert_eq!((whole.0, whole.1["left"].is_null()), (StatusCode::OK, true), "a save without a turn says nothing new");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_name_put_back_by_a_newer_press_stays() {
+        let k = keeps("svn").await;
+        saves_of(&k).await;
+        let uid: uuid::Uuid = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        let name = async || -> String { sqlx::query_scalar("SELECT name FROM channels WHERE uid = $1").bind(uid).fetch_one(&k.db).await.unwrap() };
+        let save = async |who: &str, to: &str, turn: Value| k.send("PUT", who, "/channels/staff", json!({ "name": to, "uid": uid, "turn": turn })).await;
+        assert_eq!(save("owner", "staff", json!({ "page": "p", "n": 2 })).await.0, StatusCode::OK);
+        assert!(is_left(save("owner", "between", json!({ "page": "p", "n": 1 })).await));
+        assert_eq!(name().await, "staff");
+        let seen = k.seen("owner", Some("staff")).await;
+        assert_eq!(save("owner", "mine", json!({ "page": "p", "n": 3, "seen": seen })).await.0, StatusCode::OK);
+        assert_eq!(save("owner", "mine", json!({ "page": "p", "n": 3, "seen": seen })).await.0, StatusCode::OK, "stored is stored");
+        assert_eq!(k.send("PUT", "helper", "/channels/mine", json!({ "name": "theirs" })).await.0, StatusCode::OK);
+        assert!(is_left(save("owner", "mine", json!({ "page": "p", "n": 3, "seen": seen })).await));
+        assert!(is_left(save("owner", "other", json!({ "page": "p", "n": 4, "seen": seen })).await));
+        assert_eq!(name().await, "theirs");
+        assert_eq!(save("helper", "last", json!({ "page": "p", "n": 1 })).await.0, StatusCode::OK, "another account counts for itself");
+        assert_eq!(save("owner", "far", json!({ "page": "q", "n": i64::MAX })).await.0, StatusCode::OK);
+        assert_eq!(k.send("PUT", "helper", "/channels/far", json!({ "name": "staff" })).await.0, StatusCode::OK);
+        let mut hold = k.db.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM channels WHERE uid = $1 FOR UPDATE").bind(uid).execute(&mut *hold).await.unwrap();
+        let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *hold).await.unwrap();
+        let later = async {
+            k.waiting(holder, 1).await;
+            tokio::join!(save("owner", "newer", json!({ "page": "p", "n": 6 })), async {
+                k.waiting(holder, 2).await;
+                hold.commit().await.unwrap();
+            })
+            .0
+        };
+        let (older, newer) = tokio::join!(save("owner", "older", json!({ "page": "p", "n": 5 })), later);
+        assert!(older.0.is_success() || is_left(older));
+        assert_eq!((newer.0, name().await), (StatusCode::OK, "newer".to_owned()));
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn words_and_the_filter_keep_the_newest_press() {
+        let k = keeps("svw").await;
+        saves_of(&k).await;
+        let words = async || -> i64 { sqlx::query_scalar("SELECT count(*) FROM group_banned_words WHERE group_name = $1").bind(&k.group).fetch_one(&k.db).await.unwrap() };
+        let add = async |n: i64| k.send("POST", "owner", "/automod/words", json!({ "word": "moss", "turn": { "page": "p", "n": n } })).await;
+        assert_eq!(add(1).await.0, StatusCode::CREATED);
+        assert_eq!(add(1).await.1["error"], json!("that word is already on the list"));
+        let before = k.seen("owner", None).await;
+        assert_eq!(k.ask("DELETE", "helper", "/automod/words/moss").send().await.unwrap().status(), StatusCode::NO_CONTENT);
+        assert!(is_left(add(1).await), "a word somebody took off the list stays off it");
+        assert_eq!(words().await, 0);
+        assert_eq!(add(2).await.0, StatusCode::CREATED);
+        let filter = async |n: i64, part: Value| {
+            let mut body = part;
+            body["turn"] = json!({ "page": "p", "n": n });
+            k.send("PATCH", "owner", "/automod", body).await
+        };
+        assert_eq!(filter(4, json!({ "window_minutes": 7 })).await.1["window_minutes"], json!(7));
+        let (status, now) = filter(3, json!({ "window_minutes": 5, "warns_before_ban": 9 })).await;
+        assert_eq!((status, &now["window_minutes"], &now["warns_before_ban"]), (StatusCode::OK, &json!(7), &json!(9)), "each part has its own order");
+        assert_eq!(k.send("PATCH", "helper", "/automod", json!({ "window_minutes": 11 })).await.1["window_minutes"], json!(11));
+        assert_eq!(k.seen("owner", None).await, before, "nothing about words or the filter shows in what a member may read");
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_order_of_saves_shows_only_to_those_who_save() {
+        let mut k = keeps("svs").await;
+        for who in ["member", "stranger", "nobody"] {
+            let room = k.send("GET", who, "", json!({})).await.1;
+            assert!(room["save_seq"].is_null() && room["channels"].as_array().unwrap().iter().all(|c| c["save_seq"].is_null()), "{who}");
+        }
+        assert_eq!(k.seen("owner", None).await, json!(0));
+        let member = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+        sqlx::query("UPDATE channels SET created_by_id = $2 WHERE server = $1 AND home").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+        let room = k.send("GET", "member", "", json!({})).await.1;
+        assert_eq!((&room["channels"][0]["can_edit"], &room["channels"][0]["save_seq"]), (&json!(true), &Value::Null), "who made a channel is not told when its roles change");
+        let role = k.send("PATCH", "shaper", &format!("/roles/{}", k.roles["staff"]), json!({ "color": "#111111" })).await;
+        assert_eq!(role.0, StatusCode::OK);
+        let told = k.facts().await;
+        assert_eq!(told.last().unwrap().1["seq"], k.seen("shaper", None).await, "news and the room name the same change");
+        for (path, body) in [("/about", json!({ "about": "x" })), ("/channels/staff/cooldown", json!({ "seconds": 5 })), ("/channels/staff", json!({ "name": "y" }))] {
+            let plain = k.send("PUT", "member", path, body.clone()).await;
+            let mut asked = body;
+            asked["turn"] = json!({ "page": "p", "n": 1, "seen": -1 });
+            assert_eq!(k.send("PUT", "member", path, asked).await, plain, "{path}: the same answer with a number");
+        }
+        let kept: Value = sqlx::query_scalar("SELECT save_turns FROM channels WHERE server = $1 AND name = 'staff'").bind(&k.group).fetch_one(&k.db).await.unwrap();
+        assert_eq!(kept, json!({}), "a refused caller leaves nothing behind");
+        k.done().await;
     }
 
     fn listed(v: &Value) -> Vec<&str> {
@@ -5613,7 +6281,7 @@ mod tests {
                     match way_out {
                         "leave" => groups::leave_group(&s.db, new.id, &group).await.map(|_| StatusCode::NO_CONTENT),
                         "kick" => kick(State(s), Path(group), Me(Some(moderator)), Ok(Json(NameIn { name: new.name }))).await,
-                        _ => ban(State(s), Path(group), Me(Some(moderator)), Ok(Json(BanIn { name: new.name, reason: String::new() }))).await,
+                        _ => ban(State(s), Path(group), Me(Some(moderator)), Ok(Json(BanIn { name: new.name, reason: String::new(), turn: None }))).await,
                     }
                 })
             };
@@ -5685,7 +6353,7 @@ mod tests {
                     match way_out {
                         "leave" => groups::leave(State(s), Path(group), Me(Some(goer))).await,
                         "kick" => kick(State(s), Path(group), Me(Some(owner)), Ok(Json(NameIn { name: goer.name }))).await,
-                        _ => ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: goer.name, reason: String::new() }))).await,
+                        _ => ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: goer.name, reason: String::new(), turn: None }))).await,
                     }
                 })
             };
@@ -5930,7 +6598,7 @@ mod tests {
                     if automod {
                         return put_ban(&s.db, &s.redis, &group, (comer.id, &comer.name), None, "automod").await.map(|done| assert!(done)).map_err(ApiError::from);
                     }
-                    ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: comer.name, reason: String::new() }))).await.map(|_| ())
+                    ban(State(s), Path(group), Me(Some(owner)), Ok(Json(BanIn { name: comer.name, reason: String::new(), turn: None }))).await.map(|_| ())
                 }
             };
             let joining = {

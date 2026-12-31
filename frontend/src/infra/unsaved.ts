@@ -153,7 +153,7 @@ export async function saveInTurn<P>(
   parts: Part[],
   by: number,
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
-  holds?: () => P
+  { holds, seen }: { holds?: () => P; seen?: () => number | undefined } = {}
 ): Promise<void> {
   const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount() };
   books.set(key, book);
@@ -176,7 +176,7 @@ export async function saveInTurn<P>(
         await go(pressOf(book, press, by), waited, turn);
       },
       false,
-      { by, holds }
+      { by, holds, seen }
     );
   } finally {
     if (first) close(key, book);

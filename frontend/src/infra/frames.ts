@@ -27,7 +27,9 @@ export interface HeldRole {
   color: string;
 }
 
-export type GroupChange =
+export type GroupChange = GroupFact & { seq?: number };
+
+type GroupFact =
   | { what: 'joined'; who: string; avatar: number | null; joined: number; members: number; has_page?: boolean | null }
   | { what: 'left'; who: string; by: 'leave' | 'kick'; members: number }
   | { what: 'banned'; who: string; reason: string; members: number }

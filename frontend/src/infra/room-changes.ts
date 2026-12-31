@@ -118,7 +118,19 @@ const isMe = (who: string, me: Me): boolean => me !== null && who === me;
 
 export const isOutside = (room: GroupRoom): boolean => !room.mine && !room.admin && !room.shield;
 
-export function withGroupChange(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
+const later = (was: number | undefined, seq: number): number | undefined => (was === undefined ? undefined : Math.max(was, seq));
+
+export function withSeq(room: GroupRoom, change: GroupChange): GroupRoom {
+  const { seq } = change;
+  if (seq === undefined) return room;
+  if (change.what !== 'channel_cooldown' && change.what !== 'channel_renamed') return room.save_seq === undefined ? room : { ...room, save_seq: later(room.save_seq, seq) };
+  const name = change.what === 'channel_renamed' ? change.name : change.channel;
+  return { ...room, channels: room.channels?.map((c) => (c.name === name ? { ...c, save_seq: later(c.save_seq, seq) } : c)) };
+}
+
+export const withGroupChange = (room: GroupRoom, change: GroupChange, me: Me): GroupRoom => withSeq(withFact(room, change, me), change);
+
+function withFact(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
   switch (change.what) {
     case 'joined': {
       if (isMe(change.who, me)) return room;

@@ -222,7 +222,8 @@ function site(crowd) {
     }
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return at.read(path);
-    at.sent.push(Object.values(body)[0]);
+    const { turn: _turn, ...saved } = body;
+    at.sent.push(Object.values(saved)[0]);
     const hold = at.slowly ? new Promise((go) => setTimeout(go, at.sent.length === 1 ? at.slowly : 0)) : new Promise((go) => at.held.push(go));
     const end = at.ends.shift();
     if (end) {
@@ -237,14 +238,14 @@ function site(crowd) {
     if (!at.newsFirst) await hold;
     const channel = /\/channels\/([\w-]+)/.exec(path)?.[1];
     if (channel && channelAt(path, body.uid) < 0) return [404, { error: 'no such channel' }];
-    const [what, news, done] = save[1](body, path);
+    const [what, news, done] = save[1](saved, path);
     at.before?.();
     if (what) at.news(what, news);
     if (at.newsFirst) await hold;
     return [200, done];
   };
   at.read = (path) => (path in answers ? [200, answers[path]] : [404, null]);
-  at.store = (method, path, body) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body, path)[2];
+  at.store = (method, path, { turn: _turn, ...body }) => SAVES.find(([ask]) => ask.test(`${method} ${path}`))[1](body, path)[2];
   return at;
 }
 

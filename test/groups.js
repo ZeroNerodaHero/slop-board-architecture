@@ -1447,9 +1447,13 @@ const dropAll = async (ctx, names) => {
     expect(UUID.test(highlightsUid), `the channel's uid is ${highlightsUid}`);
     await q.click('#manage-tab-channels');
     const puts = [];
+    const turns = [];
     const countPuts = (r) => {
       const at = new URL(r.url()).pathname;
-      if (r.method() === 'PUT' && at.startsWith(`/api/groups/${madeName}/channels/highlights`)) puts.push(`${at.split('/').pop()} ${r.postData()}`);
+      if (r.method() !== 'PUT' || !at.startsWith(`/api/groups/${madeName}/channels/highlights`)) return;
+      const { turn, ...saved } = r.postDataJSON();
+      puts.push(`${at.split('/').pop()} ${JSON.stringify(saved)}`);
+      turns.push(turn);
     };
     q.on('request', countPuts);
     await openChannel('highlights');
@@ -1464,6 +1468,7 @@ const dropAll = async (ctx, names) => {
     await q.click('#channel-save');
     await closed();
     expect(puts.join(', ') === `roles ${JSON.stringify({ roles: [staffersId], uid: highlightsUid, add: [staffersId], remove: [] })}, cooldown ${JSON.stringify({ seconds: 30, uid: highlightsUid })}`, `the save sent ${puts.join(', ')}`);
+    expect(turns.every((turn) => turn?.page && turn.page === turns[0].page && turn.n > 0 && turn.n === turns[0].n && !('seen' in turn)), `the two saves of one press carry ${JSON.stringify(turns)}`);
     await q.waitForSelector('#group-channels [aria-label="only staffers"]', { timeout: 10000 });
     await q.waitForSelector('#manage-channels li[data-channel="highlights"] [aria-label="only staffers"]', { timeout: 5000 });
     const keptRoom = await body(await manager.get(`/api/groups/${madeName}`));
