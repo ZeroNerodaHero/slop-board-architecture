@@ -17,6 +17,7 @@ import {
   isVideo,
   markdownToHtml,
   PAD_DEFAULT,
+  padOf,
   type TextFit,
   textFit,
   todayIndex
@@ -44,6 +45,7 @@ import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { markLines } from './link-lines';
+import { atOnce, onResize, settleLater, type Steps } from './narrow-words.ts';
 import { RichText } from './RichText';
 import { useRoom } from './room';
 
@@ -196,6 +198,7 @@ function Shell({
   children,
   pad = true,
   fit,
+  frame,
   guide = false,
   className
 }: {
@@ -204,6 +207,7 @@ function Shell({
   children: ReactNode;
   pad?: boolean;
   fit?: TextFit;
+  frame?: RefObject<HTMLDivElement | null>;
   guide?: boolean;
   className?: string;
 }) {
@@ -218,6 +222,7 @@ function Shell({
   const style = { ...room, ...back };
   return (
     <div
+      ref={frame}
       style={{ ...style, ...fit?.style, ...paint.style }}
       className={cn(
         'relative flex h-full min-w-0 flex-col gap-2',
@@ -530,15 +535,17 @@ const LINKED_CARD = 'hover:[&>div]:border-primaryBlue focus-visible:[&>div]:bord
 
 function TextBlock({ b, name, edit, ink }: { b: AboutBlock; name: string; edit: boolean; ink?: Inline }) {
   const html = htmlOf(b);
+  const frame = useRef<HTMLDivElement>(null);
+  const whole = useWholeWords(frame, `${b.font} ${b.fill} ${ink ? b.md : html}`, b.fill === 'none' ? 0 : padOf(b.pad), !ink?.editable);
   if (!html && !edit) return null;
   const linked = Boolean(b.href) && !ink && !edit;
   const fit = b.fill !== 'none' ? textFit(b) : undefined;
   const shell = (
-    <Shell b={b} name={name} fit={fit} guide={Boolean(ink?.editable)}>
+    <Shell b={b} name={name} fit={fit} frame={frame} guide={Boolean(ink?.editable)}>
       {ink ? (
-        <Rich b={b} ink={ink} />
+        <Rich b={b} ink={ink} className={whole} />
       ) : html ? (
-        <HtmlView html={html} plain={linked} className="[&_h3]:text-sm" />
+        <HtmlView html={html} plain={linked} className={cn('[&_h3]:text-sm', whole)} />
       ) : (
         <p className="text-sm text-textTertiary">write something</p>
       )}
@@ -603,8 +610,12 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
       : { backgroundImage: b.fill === 'image' ? `url("${fileSrc(name, b.bg)}")` : blendBg(b) };
   const paint = look(b, b.fill !== 'none', b.fill !== 'none');
   const label = b.label ?? '';
+  const html = htmlOf(b);
+  const frame = useRef<HTMLDivElement>(null);
+  const whole = useWholeWords(frame, `${b.font} ${b.fill} ${html}`, b.fill === 'none' ? 0 : PAD_DEFAULT);
   return (
     <div
+      ref={frame}
       style={{ ...sideRoom(b.fill === 'none' ? 0 : PAD_DEFAULT), ...paint.style }}
       className={cn(
         'flex h-full min-w-0 flex-col overflow-hidden [[data-fitting]_&]:overflow-visible',
@@ -626,7 +637,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
         )
       )}
       <div className={cn('flex flex-1 flex-col gap-2', b.fill === 'none' ? 'pt-2' : 'p-3')}>
-        <HtmlView html={htmlOf(b)} />
+        <HtmlView html={html} className={whole} />
         {!edit && <LinkOut b={b} />}
         {label && (
           <div className={ROOM}>
@@ -834,22 +845,29 @@ const FLUSH_WORDS = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_
 
 const FLUSH_IN_QUOTE = cn(FLUSH_LISTS, '[&_blockquote:is([data-flush],[data-flush]_*)]:pl-[clamp(0px,calc(100%+var(--spill,0px)-2px-var(--widest)),0.5rem)]');
 
-const DAY_NUMBERS = '[&_ol[data-mark]>li::marker]:text-[length:var(--mark)]';
+const DAY_NUMBERS = '[&_ol[data-mark]>li::marker]:!text-[length:var(--mark)]';
+
+const WHOLE_WORDS = cn(FLUSH_WORDS, DAY_NUMBERS);
 
 const LEAST_MARK = 0.75;
 
-function fittingMarks(panel: HTMLElement, rows: { list: HTMLOListElement; line: Element; size: number; room: number }[]) {
+function* fittingMarks(panel: HTMLElement, rows: { list: HTMLOListElement; line: Element; size: number; room: number }[], gap = ' '): Steps<number[]> {
+  if (rows.length === 0) return [];
   const probes = rows.map(({ list, line, size }) => {
     const probe = document.createElement('span');
-    probe.textContent = `${list.start + list.children.length - 1}.${list.closest('[data-flush]') ? '' : ' '}`;
+    probe.textContent = `${list.start + list.children.length - 1}.${list.closest('[data-flush]') ? '' : gap}`;
     probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font-variant-numeric:tabular-nums';
     const { fontFamily, fontWeight, fontStyle, letterSpacing } = getComputedStyle(line);
     Object.assign(probe.style, { fontFamily, fontWeight, fontStyle, letterSpacing, fontSize: `${size}px` });
     return probe;
   });
+  yield 'write';
   panel.append(...probes);
   for (let round = 0; round < 4; round++) {
+    yield 'read';
     const wide = probes.map((probe) => probe.getBoundingClientRect().width);
+    yield 'write';
+    if (wide.every((px, i) => px <= rows[i]!.room + 0.05)) break;
     probes.forEach((probe, i) => {
       if (wide[i]! > rows[i]!.room + 0.05) probe.style.fontSize = `${(parseFloat(probe.style.fontSize) * rows[i]!.room) / wide[i]!}px`;
     });
@@ -858,10 +876,12 @@ function fittingMarks(panel: HTMLElement, rows: { list: HTMLOListElement; line: 
   return probes.map((probe) => parseFloat(probe.style.fontSize));
 }
 
-function shrinkMarks(panel: HTMLElement) {
+function* shrinkMarks(panel: HTMLElement, all = false): Steps {
   const rows = [...panel.querySelectorAll<HTMLOListElement>('.about-md ol')].flatMap((list) => (list.lastElementChild ? [{ list, line: list.lastElementChild }] : []));
   if (rows.length === 0) return;
+  yield 'write';
   for (const { list } of rows) list.removeAttribute('data-mark');
+  yield 'read';
   const setMark = (list: HTMLElement, size: number) => {
     list.style.setProperty('--mark', `${size}px`);
     list.toggleAttribute('data-mark', true);
@@ -870,7 +890,7 @@ function shrinkMarks(panel: HTMLElement) {
   const left = panel.getBoundingClientRect().left;
   const indented = sized.filter(({ list }) => !list.closest('[data-flush]')).map((row) => ({ ...row, room: row.line.getBoundingClientRect().left - left }));
   const tight = new Set<HTMLElement>();
-  fittingMarks(panel, indented).forEach((size, i) => {
+  (yield* fittingMarks(panel, indented)).forEach((size, i) => {
     const { list, words, size: drawn } = indented[i]!;
     if (list.closest('[data-flush]')) return;
     if (size < words * LEAST_MARK) {
@@ -878,22 +898,27 @@ function shrinkMarks(panel: HTMLElement) {
       tight.add(list);
     } else if (size < drawn) setMark(list, size);
   });
+  yield 'write';
   const full = sized.filter(({ list, words, size }) => tight.has(list) || (list.closest('[data-flush]') && size < words * LEAST_MARK));
   for (const { list, words } of full) setMark(list, words);
-  const inside = full.map((row) => ({ ...row, size: row.words, room: row.line.getBoundingClientRect().width }));
-  fittingMarks(panel, inside).forEach((size, i) => {
+  yield 'read';
+  const lined = full.map((row) => ({ ...row, size: row.words })).concat(all ? sized.filter((row) => !full.includes(row) && row.list.closest('[data-flush]')) : []);
+  const inside = lined.map((row) => ({ ...row, room: row.line.getBoundingClientRect().width }));
+  (yield* fittingMarks(panel, inside)).forEach((size, i) => {
     if (size < inside[i]!.size) setMark(inside[i]!.list, size);
   });
 }
 
 const LARGE = '[data-size],h2,h3';
 
-const widthAs = (one: HTMLElement, width: string) => {
+function* widthAs(one: HTMLElement, width: string): Steps<number> {
   one.style.width = width;
+  yield 'read';
   const px = parseFloat(getComputedStyle(one).width);
+  yield 'write';
   one.style.width = '';
   return px;
-};
+}
 
 const SLANT = 0.25;
 const SCAN = 96;
@@ -960,18 +985,23 @@ function inkOf(texts: Text[], size: number): Ink {
   };
 }
 
-function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): Map<HTMLElement, string> {
+function* shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): Steps<Map<HTMLElement, string>> {
   const fitted = new Map<HTMLElement, string>();
-  const widthsAs = (width: string) => {
+  const widthsAs = function* (width: string): Steps<number[]> {
     for (const one of large) one.style.width = width;
-    return large.map((one) => parseFloat(getComputedStyle(one).width));
+    yield 'read';
+    const widths = large.map((one) => parseFloat(getComputedStyle(one).width));
+    yield 'write';
+    return widths;
   };
   for (let round = 0; round < 4; round++) {
+    yield 'read';
+    const sizes = large.map((one) => parseFloat(getComputedStyle(one).fontSize));
+    yield 'write';
     view.style.width = `${room}px`;
     for (const one of large) one.style.display = 'inline-block';
-    const rooms = widthsAs('100%');
-    const sizes = large.map((one) => parseFloat(getComputedStyle(one).fontSize));
-    const least = widthsAs('min-content');
+    const rooms = yield* widthsAs('100%');
+    const least = yield* widthsAs('min-content');
     view.style.width = '';
     for (const one of large) one.style.display = one.style.width = '';
     const wide = new Set(large.filter((_, i) => least[i]! > rooms[i]! + 0.05));
@@ -980,7 +1010,7 @@ function shrinkLetters(view: HTMLElement, large: HTMLElement[], room: number): M
       const outer = one.parentElement?.closest<HTMLElement>('[data-size]');
       const waits = one.matches('h2,h3') && large.some((inner) => inner !== one && wide.has(inner) && one.contains(inner));
       if (!wide.has(one) || waits || (outer && wide.has(outer))) return;
-      fitted.set(one, `${(sizes[i]! * rooms[i]!) / least[i]!}px`);
+      fitted.set(one, `${(sizes[i]! * Math.max(1, rooms[i]!)) / least[i]!}px`);
       one.style.fontSize = fitted.get(one)!;
     });
   }
@@ -993,30 +1023,37 @@ const INSET = ':scope > :is(ul, ol, blockquote)';
 const MARKED = `ul,ol,blockquote,${LARGE}`;
 const COPY = 'position:absolute;inset-inline:0;padding-inline:inherit;display:flex;flex-direction:column;height:0;overflow:hidden;visibility:hidden;overflow-anchor:none';
 
-function fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number, letters: Map<HTMLElement, string>) {
+const lackAt = ({ ink }: Part, size: number, room: number) => ink(Math.max(1, room) / size) * size - room;
+
+function lacks(parts: Part[], ownOf: (one: HTMLElement) => number): boolean {
+  const drawn = parts.map((part) => ({ part, size: sizeOf(part.one), full: ownOf(part.one) }));
+  return drawn.some(({ part, size, full }) => lackAt(part, size, roomOf(part.line)) > SLIVER || drawn.some((other) => other.full < full && other.size > size + EXACT));
+}
+
+function* fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number, letters: Map<HTMLElement, string>): Steps {
+  yield 'read';
   const rem = sizeOf(document.documentElement);
   if (room <= 0 || room > ROOMY * rem) return;
   const words = sizeOf(view);
   const ownOf = (one: HTMLElement) => own.get(one) ?? words;
-  const lackOf = ({ line, ink }: Part, size: number) => {
-    const has = roomOf(line);
-    return ink(Math.max(1, has) / size) * size - has;
-  };
   const tight = [...view.querySelectorAll<HTMLElement>('blockquote')]
     .map((quote) => ({ quote, parts: partsOf(quote) }))
-    .filter(({ parts }) => {
-      const drawn = parts.map((part) => ({ part, size: sizeOf(part.one), full: ownOf(part.one) }));
-      return drawn.some(({ part, size, full }) => lackOf(part, size) > SLIVER || drawn.some((other) => other.full < full && other.size > size + EXACT));
-    });
+    .filter(({ parts }) => lacks(parts, ownOf));
+  if (tight.length === 0) return;
+  yield 'write';
   for (const { quote, parts } of tight) {
     quote.toggleAttribute('data-flush', true);
     quote.style.minWidth = `${room}px`;
     for (const { one } of parts) if (letters.delete(one)) one.style.fontSize = '';
   }
-  const gaps = tight.map(({ parts }) => rem / 2 - Math.max(0, ...parts.map((part) => lackOf(part, Math.min(words, ownOf(part.one))))));
+  yield 'read';
+  const gaps = tight.map(({ parts }) => rem / 2 - Math.max(0, ...parts.map((part) => lackAt(part, Math.min(words, ownOf(part.one)), roomOf(part.line)))));
+  yield 'write';
   tight.forEach(({ quote }, i) => quote.style.setProperty('--gap', `${Math.max(rem / 4, gaps[i]!)}px`));
+  yield 'read';
   const fitted = tight.map(({ quote, parts }) => ({ parts, sizes: sizesThatFit(quote, parts, 0, EXACT) }));
   const shrunk = fitted.filter(({ parts, sizes }) => parts.some(({ one }) => sizes.get(one)! < ownOf(one) - 0.01));
+  yield 'write';
   for (const { sizes } of shrunk) {
     for (const [one, px] of sizes) {
       one.style.fontSize = `${px}px`;
@@ -1025,7 +1062,23 @@ function fitCited(view: HTMLElement, own: Map<HTMLElement, number>, room: number
   }
 }
 
-function markDay(el: HTMLElement, view: HTMLElement): Map<HTMLElement, string> {
+function* fitPlain(view: HTMLElement, own: Map<HTMLElement, number>, letters: Map<HTMLElement, string>): Steps {
+  yield 'read';
+  const words = sizeOf(view);
+  const parts = partsOf(view).filter(({ line }) => !line.closest<HTMLElement>('blockquote')?.style.minWidth);
+  if (!lacks(parts, (one) => own.get(one) ?? words)) return;
+  yield 'write';
+  for (const { one } of parts) if (letters.delete(one)) one.style.fontSize = '';
+  yield 'read';
+  const sizes = sizesThatFit(view, parts, 0, EXACT);
+  yield 'write';
+  for (const [one, px] of sizes) {
+    one.style.fontSize = `${px}px`;
+    letters.set(one, one.style.fontSize);
+  }
+}
+
+function* markDay(el: HTMLElement, view: HTMLElement, plain = false): Steps<Map<HTMLElement, string>> {
   const inset = [...view.querySelectorAll<HTMLElement>(INSET)];
   const large = [...view.querySelectorAll<HTMLElement>(LARGE)];
   for (const one of large) one.style.fontSize = '';
@@ -1033,22 +1086,27 @@ function markDay(el: HTMLElement, view: HTMLElement): Map<HTMLElement, string> {
     one.style.fontSize = one.style.minWidth = '';
     one.style.removeProperty('--gap');
   }
+  yield 'read';
   const own = new Map(large.map((one) => [one, sizeOf(one)]));
-  const room = widthAs(el, '100vw');
+  yield 'write';
+  const room = yield* widthAs(el, '100vw');
   for (const one of view.querySelectorAll('[data-flush]')) one.removeAttribute('data-flush');
   const each = Math.ceil(inset.length / MOST_GROUPS);
   for (let at = 0; at < inset.length; at += each) {
     const group = inset.slice(at, at + each);
     for (const one of group) one.style.width = 'min-content';
+    yield 'read';
     const least = group.map((one) => parseFloat(getComputedStyle(one).width));
+    yield 'write';
     group.forEach((one, i) => {
       one.style.width = '';
       one.toggleAttribute('data-flush', least[i]! > room + 0.05);
     });
   }
-  const letters = large.length > 0 && widthAs(view, 'min-content') > room + 0.05 ? shrinkLetters(view, large, room) : new Map<HTMLElement, string>();
-  fitCited(view, own, room, letters);
-  shrinkMarks(el);
+  const letters = large.length > 0 && (yield* widthAs(view, 'min-content')) > room + 0.05 ? yield* shrinkLetters(view, large, room) : new Map<HTMLElement, string>();
+  yield* fitCited(view, own, room, letters);
+  if (plain) yield* fitPlain(view, own, letters);
+  yield* shrinkMarks(el, plain);
   return letters;
 }
 
@@ -1080,7 +1138,7 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
       const copy = el.cloneNode(true) as HTMLElement;
       room.append(copy);
       block.append(room);
-      const letters = markDay(copy, copy.querySelector<HTMLElement>('.about-md')!);
+      const letters = atOnce(markDay(copy, copy.querySelector<HTMLElement>('.about-md')!));
       room.remove();
       takeMarks(copy, el, letters);
     };
@@ -1097,6 +1155,122 @@ function useFlush(panel: RefObject<HTMLDivElement | null>, html: string) {
       stop();
     };
   }, [panel, html]);
+}
+
+const INDENT = 1.25;
+const PLAIN = 5;
+const RARE = /[\u{fb50}-\u{fdff}\u{10000}-\u{1efff}]/u;
+const NEARLY_NARROW = 260;
+const UNTOLD = 320;
+const NARROW_PX = 14;
+const NARROW_REM = 3.7;
+
+const VIEW_STYLES = ['width', 'margin-left', 'font-size'];
+const APART = 'position:absolute;height:0;overflow:hidden;visibility:hidden;contain:strict;overflow-anchor:none';
+
+function dropMarks(view: HTMLElement) {
+  for (const name of VIEW_STYLES) view.style.removeProperty(name);
+  for (const one of view.querySelectorAll<HTMLElement>(MARKED)) {
+    one.removeAttribute('data-flush');
+    one.removeAttribute('data-mark');
+    for (const name of ['font-size', 'min-width', '--gap', '--mark']) one.style.removeProperty(name);
+  }
+}
+
+function* fitsAsDrawn(view: HTMLElement, left: number, right: number, scale: number, numbers: boolean): Steps<boolean> {
+  yield 'read';
+  const from = view.getBoundingClientRect().left;
+  const reach = (line: HTMLElement) => {
+    const { paddingLeft, borderLeftWidth } = getComputedStyle(line);
+    return right - (line.getBoundingClientRect().left - from) / scale - parseFloat(paddingLeft) - parseFloat(borderLeftWidth);
+  };
+  if (partsOf(view).some((part) => lackAt(part, sizeOf(part.one), reach(part.line)) > SLIVER)) return false;
+  if (!numbers) return true;
+  const rows = [...view.querySelectorAll<HTMLOListElement>('ol')].flatMap((list) => {
+    const line = list.lastElementChild;
+    return line ? [{ list, line, size: parseFloat(getComputedStyle(line, '::marker').fontSize), room: line.getBoundingClientRect().left - from + (left + SLIVER) * scale }] : [];
+  });
+  return (yield* fittingMarks(view.parentElement!, rows, '')).every((size, i) => size >= rows[i]!.size - 0.01);
+}
+
+function* fitWords(frame: HTMLElement, view: HTMLElement): Steps {
+  const body = view.parentElement!;
+  const { width, borderLeftWidth, borderRightWidth, paddingLeft } = getComputedStyle(frame);
+  const inner = parseFloat(width) - parseFloat(borderLeftWidth) - parseFloat(borderRightWidth);
+  const left = parseFloat(paddingLeft) + (body === frame ? 0 : parseFloat(getComputedStyle(body).paddingLeft));
+  const scale = frame.getBoundingClientRect().width / parseFloat(width) || 1;
+  const numbers = inner <= NARROW_PX + NARROW_REM * sizeOf(document.documentElement) && view.querySelector('ol') !== null;
+  const room = Math.max(0, roomOf(body));
+  const untouched = view.style.width === '';
+  if (!(inner > 0) || (untouched && !numbers && (yield* fitsAsDrawn(view, left, inner - left, scale, false)))) return;
+  yield 'write';
+  const cover = document.createElement('div');
+  cover.style.cssText = `${APART};width:${inner}px`;
+  const holder = document.createElement('div');
+  holder.style.width = `${room}px`;
+  const copy = view.cloneNode(true) as HTMLElement;
+  dropMarks(copy);
+  holder.append(copy);
+  cover.append(holder);
+  body.append(cover);
+  const fits = (!untouched || numbers) && (yield* fitsAsDrawn(copy, left, inner - left, scale, numbers));
+  yield 'write';
+  if (fits) {
+    cover.remove();
+    dropMarks(view);
+    return;
+  }
+  holder.style.width = holder.style.maxWidth = `${inner}px`;
+  const letters = yield* markDay(holder, copy, true);
+  yield 'write';
+  const wide = letters.size > 0 || copy.querySelector('[data-flush]') ? inner : Math.min(inner, Math.max(room, yield* widthAs(copy, 'min-content')));
+  const at = Math.min(inner - wide, Math.max(0, left - (wide - room) / 2));
+  cover.remove();
+  takeMarks(copy, view, letters);
+  view.style.fontSize = letters.get(copy) ?? '';
+  view.style.width = `${wide}px`;
+  view.style.marginLeft = `${at - left}px`;
+}
+
+function useWholeWords(frame: RefObject<HTMLDivElement | null>, words: string, side: number, on = true): string | undefined {
+  const room = useRoom();
+  const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const view = el?.querySelector<HTMLElement>('.about-md');
+    const cell = el?.closest<HTMLElement>('[data-kind]') ?? el?.parentElement;
+    if (!near || !el || !view || !cell) return;
+    const most = (view.querySelector(LARGE) || RARE.test(view.textContent) ? ROOMY : PLAIN) + (view.querySelector(INSET) ? INDENT : 0);
+    let seen = '';
+    let small = false;
+    const steps = function* (): Steps {
+      const rem = sizeOf(document.documentElement);
+      const { width } = getComputedStyle(cell);
+      if (seen === `${width} ${rem}`) return;
+      seen = `${width} ${rem}`;
+      const was = small;
+      small = parseFloat(width) - 2 * side <= most * rem;
+      if (small) yield* fitWords(el, view);
+      else if (was) {
+        yield 'write';
+        dropMarks(view);
+      }
+    };
+    const fit = () => settleLater(steps());
+    fit();
+    const stops = [cell, view].map((one) => onResize(one, fit));
+    const stop = onFontArrives(() => {
+      if (!small) return;
+      scanned.clear();
+      seen = '';
+      fit();
+    });
+    return () => {
+      for (const end of [...stops, stop]) end();
+      if (small) dropMarks(view);
+    };
+  }, [frame, words, side, near, room]);
+  return near ? WHOLE_WORDS : undefined;
 }
 
 function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
@@ -1131,7 +1305,7 @@ function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolea
         {shows === 'day' ? (
           <DayText text={b.days?.[day] ?? ''} />
         ) : shows === 'md' ? (
-          <HtmlView html={html} className={cn(FLUSH_WORDS, DAY_NUMBERS)} />
+          <HtmlView html={html} className={WHOLE_WORDS} />
         ) : (
           <p className="truncate text-textTertiary">nothing set</p>
         )}
@@ -1459,7 +1633,7 @@ function useQuoteLetters(quote: RefObject<HTMLQuoteElement | null>, html: string
       const sizes = sizesThatFit(view, all, spare);
       const shrunk = [...sizes].some(([one, px]) => px < sizeOf(one) - 0.01);
       if (shrunk) for (const [one, px] of sizes) one.style.fontSize = `${px}px`;
-      if (flush.length > 0) shrinkMarks(el);
+      if (flush.length > 0) atOnce(shrinkMarks(el));
       fitName(spare, shrunk ? Math.max(...sizes.values()) : Infinity);
     };
     fit();

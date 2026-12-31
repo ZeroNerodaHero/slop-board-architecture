@@ -16,6 +16,7 @@ const VIEWS = {
   'computer at 80': { width: 1280, height: 800, touch: false, size: 80 },
   'small tablet': { width: 800, height: 1000, touch: true, size: 100 },
   'small tablet at 125': { width: 800, height: 1000, touch: true, size: 125 },
+  'small tablet at 80': { width: 800, height: 1000, touch: true, size: 80 },
   'small computer': { width: 1060, height: 900, touch: false, size: 100 },
   computer: { width: 1280, height: 800, touch: false, size: 100, theme: 'light' },
   'computer at 125': { width: 1280, height: 800, touch: false, size: 125 },
@@ -23,7 +24,7 @@ const VIEWS = {
   'wide computer': { width: 1920, height: 1000, touch: false, size: 100 }
 };
 const SMALLEST = 'small tablet at 125';
-const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'computer at 125', 'computer at 110', 'wide computer'].includes(view));
+const ALL = Object.keys(VIEWS).filter((view) => ![SMALLEST, 'small tablet', 'small tablet at 80', 'computer at 125', 'computer at 110', 'wide computer'].includes(view));
 const WORD = 'extraordinarilylongottersong';
 const SHORT = 'a song of otters';
 const LINK = 'https://example.com/';
@@ -162,6 +163,10 @@ const BIG_WORDS = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['{
 const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12 }, bold: { kind: 'schedule', md: '> {xl|W} {lg|elm}', h: 12 } }, [3, 4]);
 const CITED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '> *Wm* elm', '> {2xl|W} moss', '> > Wm', '> elm\n> Wm', '- elm\n> Wm'].map((md, j) => block(`${font}cite${j}`, { kind: 'schedule', md, font, fill: ['card', 'none', 'accent', 'none'][i], w: 1, h: 30, col: 1 + i * 6 + j })));
 const CITED_FITS = ['card', 'none'].flatMap((fill, i) => laid({ [`cite${i}`]: { kind: 'schedule', md: '> Wm moss', fill, h: 12 }, [`big${i}`]: { kind: 'schedule', md: '> {2xl|W} moss', fill, h: 12 } }, [4, 6]).map((b) => ({ ...b, row: b.row + i * 28 })));
+const SHELLS = { text: { kind: 'text', fill: 'none' }, card: { kind: 'text' }, panel: { kind: 'panel', title: 'a', fill: 'none' }, filled: { kind: 'panel', title: 'a' } };
+const SHELLED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '- Wm\n- elm', '9. Wm\n10. elm', 'Wm *moss*', '{2xl|W} Wm', '> {2xl|W} moss', '- {2xl|W} elm'].flatMap((md, j) => Object.entries(SHELLS).map(([name, shell], k) => block(`${name}${i}${j}`, { ...shell, ...(k % 2 && i % 2 && { fill: 'accent', accent: '#ff8800' }), md, font, w: 1, h: 30, col: 1 + i * 7 + j, row: 1 + k * 30 }))));
+const shelledOf = (widths) => Object.entries(SHELLS).flatMap(([name, shell], i) => ['> Wm moss', '- elm\n- moss', '9. Wm\n10. elm', '{2xl|W} moss'].map((md, j) => widths.map((w, k) => block(`${name}${j}${w}`, { ...shell, md, w, h: 12, col: 1 + widths.slice(0, k).reduce((a, b) => a + b, 0), row: 1 + (i * 4 + j) * 12 })))).flat();
+const SHELLED_FITS = shelledOf([6, 8, 16]);
 const again = (words, n) => Array(n).fill(words).join('\n');
 const WEEK = [
   block('week', { kind: 'schedule', w: 6, h: 12, md: again('## monday\n\n- morning stream with friends\n- evening games\n\n1. warm up\n2. ranked\n\n> no stream when it rains\n', 7) }),
@@ -932,16 +937,18 @@ const citedIn = (page, where) =>
     };
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
     return [...document.querySelectorAll(spots)].map((cell) => {
-      const panel = cell.querySelector('[aria-live]');
-      const drawn = panel.parentElement;
+      const day = cell.querySelector('[aria-live]');
+      const drawn = day?.parentElement ?? cell.querySelector('.about-md').closest('.h-full');
+      const panel = day ?? drawn;
       const scale = drawn.getBoundingClientRect().width / drawn.offsetWidth;
       const edge = parseFloat(getComputedStyle(drawn).borderLeftWidth) * scale;
       const box = drawn.getBoundingClientRect();
       const inner = panel.getBoundingClientRect();
       const quotes = [...panel.querySelectorAll('blockquote')];
       let over = -Infinity;
-      for (const quote of quotes) {
-        const walk = document.createTreeWalker(quote, NodeFilter.SHOW_TEXT);
+      let early = -Infinity;
+      for (const part of day ? quotes : [cell.querySelector('.about-md')]) {
+        const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
         const range = document.createRange();
         for (let text = walk.nextNode(); text; text = walk.nextNode()) {
           const css = getComputedStyle(text.parentElement);
@@ -949,28 +956,60 @@ const citedIn = (page, where) =>
             if (!letter.trim()) return;
             range.setStart(text, i);
             range.setEnd(text, i + 1);
+            early = Math.max(early, (box.left + edge - range.getBoundingClientRect().left) / scale);
             over = Math.max(over, (range.getBoundingClientRect().left + inkOf(letter, css) * scale - Math.min(inner.right, box.right - edge)) / scale);
           });
         }
       }
       return {
         over,
-        out: (quotes[0].getBoundingClientRect().left - box.left - edge) / scale,
+        early,
+        out: quotes.length ? (quotes[0].getBoundingClientRect().left - box.left - edge) / scale : 0,
         gaps: quotes.map((quote) => Math.round((parseFloat(getComputedStyle(quote).paddingLeft) * 160) / rem) / 10),
-        sizes: [quotes[0], ...quotes[0].querySelectorAll('[data-size]')].map((one) => Math.round((parseFloat(getComputedStyle(one).fontSize) * 160) / rem) / 10)
+        sizes: quotes.slice(0, 1).flatMap((quote) => [quote, ...quote.querySelectorAll('[data-size]')]).map((one) => Math.round((parseFloat(getComputedStyle(one).fontSize) * 160) / rem) / 10)
       };
     });
   }, where);
-const citedFit = async (page, where, blocks, what) => {
-  const most = await rounding(page);
+const citedFit = async (page, where, blocks, what, { roomy = () => false, tip = 0 } = {}) => {
+  const most = (await rounding(page)) + tip;
   const found = await rested(() => citedIn(page, where), ({ over }) => over > most);
   const named = (wrong, tell) => found.flatMap((one, i) => (wrong(one, blocks[i]) ? [`${blocks[i].id}: ${tell(one)}`] : []));
   same(found.length, blocks.length, `${what}: quotes`);
   same(named(({ over }) => over > most, ({ over }) => `${over.toFixed(1)} px cut`), [], `${what}: letters cut`);
-  same(named(({ out }, { md }) => out < -0.5 || (md.startsWith('>') && out > 2), ({ out }) => `${out.toFixed(1)} px`), [], `${what}: bars away from the edge`);
+  same(named((one, { md }) => one.out < -0.5 || (md.startsWith('>') && one.out > 2 && !roomy(one)), ({ out }) => `${out.toFixed(1)} px`), [], `${what}: bars away from the edge`);
   same(named(({ gaps }) => gaps.some((gap) => gap < 4 || gap > 12), ({ gaps }) => `${gaps}`), [], `${what}: gaps`);
   same(await stepsIn(page, where), [], `${what}: larger letters under the words`);
 };
+const shelledFit = async (page, where, blocks, what) => {
+  const italic = ({ md }) => md.includes(' *');
+  const roomy = ({ gaps }) => gaps[0] === 12;
+  await citedFit(page, where, blocks, what, { roomy, tip: blocks.some(italic) ? 0.7 : 0 });
+  const named = (found, wrong) => found.flatMap((one, i) => (wrong(one, i) ? [`${blocks[i].id}: ${JSON.stringify(one)}`] : [])).slice(0, 6);
+  same(named(await citedIn(page, where), ({ early }) => early > 0.5), [], `${what}: letters before the block`);
+  const most = await rounding(page);
+  same(named(await citedIn(page, where), ({ over }, i) => over > most && !italic(blocks[i])), [], `${what}: upright letters cut`);
+  const marks = await marksOf(page, where);
+  same(named(marks, ({ out }) => out > 0.5), [], `${what}: numbers cut`);
+  same(named(marks, ({ over, share }) => share < 0.745 && over < -1), [], `${what}: numbers too small`);
+};
+const setOf = (page, where) =>
+  page.evaluate((spots) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    return [...document.querySelectorAll(spots)].map((cell) => {
+      const words = cell.querySelector('.about-md');
+      const root = words.closest('.h-full');
+      const { borderLeftWidth } = getComputedStyle(root);
+      const large = words.querySelector('[data-size]');
+      const inset = words.querySelector('ul, ol, blockquote');
+      return {
+        own: [words, ...words.querySelectorAll('*')].filter((one) => one.dataset.flush !== undefined || one.dataset.mark !== undefined || /width|margin|font-size|gap/.test(one.getAttribute('style') ?? '')).length,
+        side: Math.round(words.getBoundingClientRect().left - root.getBoundingClientRect().left - parseFloat(borderLeftWidth)),
+        indent: inset ? Math.round(parseFloat(getComputedStyle(inset).paddingLeft) / rem) : 0,
+        size: Math.round((parseFloat(getComputedStyle(large ?? words).fontSize) / rem) * 10) / 10
+      };
+    });
+  }, where);
+const asWritten = (blocks, text = 1) => blocks.map(({ kind, fill, md }) => ({ own: 0, side: fill === 'none' ? 0 : Math.round(12 * (kind === 'panel' ? text : 1)), indent: md.startsWith('>') ? 12 : md.startsWith('{') ? 0 : 20, size: md.startsWith('{') ? 28 : 14 }));
 const indentsOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) =>
@@ -988,10 +1027,11 @@ const KERNED = /^W by (0\.\d|1\.0)$/;
 const marksOf = (page, where) =>
   page.evaluate((spots) =>
     [...document.querySelectorAll(spots)].map((cell) => {
-      const panel = cell.querySelector('[aria-live]');
+      const day = cell.querySelector('[aria-live]');
+      const panel = day ?? cell.querySelector('.about-md').closest('.h-full');
       const lists = [...panel.querySelectorAll('ol')];
       const list = lists.at(-1);
-      if (!list) return { over: 0, flush: false, small: false, share: 1 };
+      if (!list) return { over: 0, out: 0, flush: false, small: false, share: 1 };
       const line = list.lastElementChild;
       const { fontSize } = getComputedStyle(line, '::marker');
       const probe = document.createElement('span');
@@ -1000,9 +1040,12 @@ const marksOf = (page, where) =>
       probe.style.cssText = `position:absolute;white-space:pre;font-variant-numeric:tabular-nums;font-size:${fontSize}`;
       line.append(probe);
       const row = line.getBoundingClientRect();
-      const over = probe.getBoundingClientRect().width - (flush ? row.width : row.left - panel.getBoundingClientRect().left);
+      const over = probe.getBoundingClientRect().width - (flush ? row.width : row.left - panel.getBoundingClientRect().left - (day ? 0 : parseFloat(getComputedStyle(panel).borderLeftWidth)));
+      const wide = probe.getBoundingClientRect().width;
+      probe.textContent = probe.textContent.trim();
+      const space = wide - probe.getBoundingClientRect().width;
       probe.remove();
-      return { over: Math.round(over * 10) / 10, flush, small: !flush && list.hasAttribute('data-mark'), share: Math.round((parseFloat(fontSize) / parseFloat(getComputedStyle(line).fontSize)) * 1000) / 1000 };
+      return { over: Math.round(over * 10) / 10, out: Math.round((over - space) * 10) / 10, flush, small: !flush && list.hasAttribute('data-mark'), share: Math.round((parseFloat(fontSize) / parseFloat(getComputedStyle(line).fontSize)) * 1000) / 1000 };
     }), where);
 const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
@@ -1190,6 +1233,52 @@ const CASES = {
     async run({ page }) {
       const found = await citedIn(page, PAGE);
       same(found.map(({ gaps, sizes }) => [...gaps, ...sizes]), CITED_FITS.map(({ md }) => (md.includes('2xl') ? [12, 14, 28] : [12, 14])), 'indents and sizes');
+    }
+  },
+  'page: a quote, a list and plain words of a narrow text block or panel are whole and inside it': {
+    views: ['small tablet', 'tablet', SMALLEST, 'small tablet at 80'],
+    how: { blocks: SHELLED, cols: 32 },
+    run: ({ page }) => shelledFit(page, PAGE, SHELLED, 'page')
+  },
+  'grid: a quote, a list and plain words of a narrow text block or panel are whole and inside it': {
+    views: ['small tablet', 'tablet', SMALLEST, 'small tablet at 80'],
+    how: { blocks: SHELLED, cols: 32, edit: true },
+    run: ({ page }) => shelledFit(page, GRID, SHELLED, 'grid')
+  },
+  'window: a quote, a list and plain words of a narrow panel are whole and inside it': {
+    views: ['small tablet', 'tablet', SMALLEST, 'small tablet at 80'],
+    how: { blocks: SHELLED, cols: 32, edit: true },
+    async run({ page }) {
+      for (const one of SHELLED.filter(({ kind }) => kind === 'panel').slice(0, 14)) {
+        await openWindow(page, one.id);
+        await shelledFit(page, FACE, [one], `window of ${one.id}`);
+        await closeWindow(page);
+      }
+    }
+  },
+  'page: words that fit in a text block or a panel keep their indent, size and padding': {
+    views: ['small tablet', 'computer'],
+    how: { blocks: SHELLED_FITS, cols: 32 },
+    async run({ page, view }) {
+      same(await setOf(page, PAGE), asWritten(SHELLED_FITS), 'looks');
+      await page.setViewportSize({ width: 780, height: view.height });
+      await wait(300);
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      same(await setOf(page, PAGE), asWritten(SHELLED_FITS), 'looks in a wide window');
+    }
+  },
+  'page: a narrow text block or panel that grows wide gets its indent, size and padding back': {
+    views: ['small tablet at 125'],
+    how: { blocks: SHELLED_FITS.map((b) => ({ ...b, w: 1 })).map((b, i) => ({ ...b, h: 8, col: 1 + (i % 8), row: 1 + Math.floor(i / 8) * 8 })), cols: 8 },
+    async run({ page, view }) {
+      const narrow = await setOf(page, PAGE);
+      await page.setViewportSize({ width: 1900, height: view.height });
+      await wait(400);
+      same(await setOf(page, PAGE), asWritten(SHELLED_FITS, 1.25), 'looks in a wide window');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      same(await setOf(page, PAGE), narrow, 'looks, narrow again');
     }
   },
   'page: a large letter in the quote of a day that fits keeps its size': {
