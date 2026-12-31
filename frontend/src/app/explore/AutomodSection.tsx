@@ -185,13 +185,21 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
           words.putFull((list) => withFirst(list, made, wordKey));
           setDraft('');
         } catch (err) {
-          if (turn.cut.aborted || toldLate(err)) return;
-          if (statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data)) setAlready(word);
+          if (turn.cut.aborted) return;
+          const listed = statusOf(err) === 409 && !isWriterChanged(err instanceof ApiError && err.data);
+          if (listed && turn.leaving) {
+            if (draftNow.current === draft) setDraft('');
+            return setAgain((n) => n + 1);
+          }
+          if (toldLate(err)) return;
+          if (listed) setAlready(word);
           else if (statusOf(err) === 400 && messageOf(err).endsWith('words at most')) setFull(true);
           else setError(messageOf(err));
         } finally {
-          if (sending.current === word) sending.current = null;
-          setAdding(null);
+          if (!turn.cut.aborted) {
+            if (sending.current === word) sending.current = null;
+            setAdding(null);
+          }
         }
       },
       true
