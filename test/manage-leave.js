@@ -280,12 +280,35 @@ Object.entries(LEAVES).forEach(([how, go], i) =>
     };
   })
 );
-for (const [what, [tab, row, id, now]] of fields)
-  CASES[`${what}: broken off once while the page stays, it is stored and nothing is told`] = async (it) => {
+const BUSY = {
+  'channel name': [...FIELDS['channel name'], '#channel-save'],
+  'filter word': ['automod', null, 'automod-word', null, '#automod-word-add'],
+  ban: ['bans', null, 'ban-name', null, '#ban-submit']
+};
+for (const [what, [tab, row, id, now, button]] of Object.entries({ ...FIELDS, ...BUSY }))
+  CASES[`${what}: broken off once while the page stays, it is stored, nothing is told${button ? ' and its button stays off' : ''}`] = async (it) => {
     it.at.breaks = 'the first';
+    it.at.slow = 'on its way';
     await it.into(tab, row);
+    if (button)
+      await it.page.evaluate((button) => {
+        const drawn = (window.drawn = []);
+        const look = () => {
+          const now = document.querySelector(button)?.disabled ? 'off' : 'ready';
+          if (drawn.at(-1) !== now) drawn.push(now);
+          if (!window.answered) requestAnimationFrame(look);
+        };
+        document.addEventListener('submit', () => requestAnimationFrame(() => requestAnimationFrame(look)), { capture: true, once: true });
+      }, button);
     await it.write(id, 'one');
-    await it.until(() => now(it.at.room), 'one', 'what is stored');
+    await it.until(() => it.at.held.length, 1, 'saves sent once more');
+    if (button) {
+      await wait(200);
+      same(await it.page.evaluate(() => ((window.answered = true), window.drawn)), ['off'], 'how its button was drawn until the answer');
+    }
+    it.at.slow = null;
+    it.at.held.splice(0).forEach((answer) => answer());
+    if (now) await it.until(() => now(it.at.room), 'one', 'what is stored');
     await wait(400);
     same([it.at.done.length, it.told], [1, []], 'how often it was stored, and what is told');
   };

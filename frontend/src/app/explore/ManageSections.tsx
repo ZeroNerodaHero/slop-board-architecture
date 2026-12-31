@@ -1792,6 +1792,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(now, open) ? null : now));
   }
 
+  const settled = (open: ChannelDraft) => setSaving((now) => (now?.draft === open ? null : now));
+
   async function send(asked: ChannelDraft, pressed: Channel, stay: boolean, waited: boolean, press: Press, turn: Turn<ChannelDraft>) {
     const { cut, leaving } = turn;
     const same = sameAccount();
@@ -1810,7 +1812,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     if (leaving) {
       leaving.cut();
-      return sendAtOnce(open, item, live, stay, leaving.before, press, turn);
+      setSaving({ stay, draft: open });
+      return sendAtOnce(open, item, live, stay, leaving.before, press, turn).finally(() => settled(open));
     }
     const clean = cleanName(open.name);
     const inOpen = (edit: (now: ChannelDraft) => ChannelDraft) => {
@@ -1889,7 +1892,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     } catch (err) {
       if (!cut.aborted) press.failed(err);
     } finally {
-      setSaving((now) => (now?.draft === open ? null : now));
+      settled(open);
     }
   }
 
