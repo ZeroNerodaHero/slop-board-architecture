@@ -1,10 +1,11 @@
 use axum::body::{to_bytes, Body};
 use axum::extract::{FromRequestParts, MatchedPath, Request, State};
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::auth::Me;
 use crate::send_once::{self, Broke, Saved};
@@ -13,6 +14,7 @@ use crate::{ApiError, AppState};
 pub(crate) const HEADER: &str = "x-press";
 const GROUP: &str = "/api/groups/{group}/";
 const MOST_KEPT: usize = 64 * 1024;
+const LONGEST_WHAT: usize = 160;
 
 struct Stopped(Response);
 
@@ -32,6 +34,14 @@ fn is_press(method: &Method, path: &str) -> bool {
 fn pressed(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(HEADER).and_then(|raw| raw.to_str().ok());
     send_once::clean(raw).ok().flatten().map(str::to_owned)
+}
+
+fn what_of(method: &Method, uri: &Uri) -> String {
+    let what = format!("press {method} {uri}");
+    if what.len() <= LONGEST_WHAT {
+        return what;
+    }
+    format!("press {:x}", Sha256::digest(what.as_bytes()))
 }
 
 async fn keep(saved: Saved, res: Response) -> Response {
@@ -62,7 +72,7 @@ fn again(made: &Value) -> Option<Response> {
 pub(crate) async fn check(State(s): State<AppState>, req: Request, next: Next) -> Response {
     let path = req.extensions().get::<MatchedPath>().map_or("", MatchedPath::as_str);
     let Some(id) = pressed(req.headers()).filter(|_| is_press(req.method(), path)) else { return next.run(req).await };
-    let what = format!("press {} {}", req.method(), req.uri());
+    let what = what_of(req.method(), req.uri());
     let (mut parts, body) = req.into_parts();
     let who = match Me::from_request_parts(&mut parts, &s).await {
         Ok(Me(me)) => me.map(|me| me.id),
@@ -117,6 +127,33 @@ mod tests {
         ] {
             assert_eq!(is_press(&method, path), wanted, "{method} {path}");
         }
+    }
+
+    #[test]
+    fn a_press_is_remembered_under_a_short_name_of_its_own() {
+        let me = Some(Uuid::from_u128(1));
+        let name = |who: Option<Uuid>, method: Method, path: &str, id: &str| send_once::key_of(who, &what_of(&method, &path.parse().unwrap()), Some(id)).unwrap();
+        let plain = "/api/groups/garden/channels/music";
+        let long = format!("{plain}?x={}", "a".repeat(1_000));
+        let names = [
+            name(me, Method::PUT, plain, "k"),
+            name(me, Method::PUT, &long, "k"),
+            name(me, Method::PUT, &format!("{long}b"), "k"),
+            name(me, Method::DELETE, &long, "k"),
+            name(me, Method::PUT, &long, "l"),
+            name(Some(Uuid::from_u128(2)), Method::PUT, &long, "k"),
+        ];
+        assert_eq!(names.iter().collect::<std::collections::HashSet<_>>().len(), names.len());
+        assert_eq!(names[1], name(me, Method::PUT, &long, "k"));
+        assert_eq!(names[0], format!("sent:{}:press PUT {plain}:k", Uuid::from_u128(1)), "the api before this one finds it too");
+        let most = "a".repeat(80);
+        for letters in 0..300 {
+            let held = name(me, Method::DELETE, &format!("{plain}?x={}", "a".repeat(letters)), &most);
+            assert!(held.len() < 300, "{letters}: {}", held.len());
+        }
+        assert!(names.iter().all(|name| name.len() < 200));
+        let (group, uid) = ("g".repeat(32), Uuid::from_u128(1));
+        assert!(what_of(&Method::DELETE, &format!("/api/groups/{group}/channels/{group}?uid={uid}").parse().unwrap()).contains(&group));
     }
 
     #[test]
@@ -181,6 +218,39 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         assert_eq!((gone.0, there.0), (404, 204), "a refusal is not kept");
         assert_eq!((one.0, two.0), (204, 204), "both at once");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn a_press_to_a_long_address_is_remembered_under_a_short_name() {
+        let site = Site::open().await;
+        let (ann, cookie) = site.person("olann").await;
+        let group = group_of(&site, &ann).await;
+        joins(&site, &group, ann.id).await;
+        sqlx::query("UPDATE memberships SET owner = true WHERE group_name = $1 AND user_id = $2").bind(&group).bind(ann.id).execute(&site.s.db).await.unwrap();
+        let path = format!("/api/groups/{group}/channels?x={}", "a".repeat(1_000));
+        let channel = json!({ "name": "music", "kind": "text", "about": "" });
+        let id = Uuid::from_u128(rand::random()).to_string();
+        let first = press(&site, &cookie, Some(&id), Verb::POST, &path, channel.clone()).await;
+        let mut held = Vec::new();
+        let mut at = 0u64;
+        loop {
+            let (next, names): (u64, Vec<String>) = redis::cmd("SCAN").arg(at).arg("MATCH").arg(format!("sent:{}:*", ann.id)).arg("COUNT").arg(1000).query_async(&mut site.s.redis.clone()).await.unwrap();
+            held.extend(names);
+            at = next;
+            if at == 0 {
+                break;
+            }
+        }
+        let second = press(&site, &cookie, Some(&id), Verb::POST, &path, channel.clone()).await;
+        let other = press(&site, &cookie, Some(&id), Verb::POST, &format!("{path}b"), channel).await;
+        let made: i64 = sqlx::query_scalar("SELECT count(*) FROM channels WHERE server = $1 AND name = 'music'").bind(&group).fetch_one(&site.s.db).await.unwrap();
+        site.close(&[ann.id]).await;
+        assert!((200..300).contains(&first.0), "{first:?}");
+        assert_eq!(second, first);
+        assert_eq!((other.0, made), (409, 1));
+        let sizes: Vec<usize> = held.iter().map(String::len).collect();
+        assert!(sizes.len() == 1 && sizes[0] < 200, "{sizes:?}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
