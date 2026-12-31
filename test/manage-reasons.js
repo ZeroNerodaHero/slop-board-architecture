@@ -43,7 +43,7 @@ function site({ owner = false, full = false, locked = false, maker = false, emot
     '/api/following': [],
     '/api/dms': []
   };
-  return { answers, sent: [], trouble: 'server trouble', status: 500, silent: null, held: null, drawn: longest };
+  return { answers, sent: [], trouble: 'server trouble', status: 500, silent: null, broken: '', held: null, drawn: longest };
 }
 
 async function open(browser, { touch = true, width = touch ? 390 : 1280, height = touch ? 844 : 800, text = 100, old = false, gives = 0, ...room }) {
@@ -77,6 +77,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     if (method !== 'GET' && pathname !== '/api/errors') at.sent.push(`${method} ${pathname}`);
     if (method !== 'GET' && at.held) await at.held;
     if (at.silent?.(method, pathname)) return;
+    if (method === 'GET' && at.broken === pathname) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no list"}' });
     if (at.drawn && pathname.startsWith('/api/emotes/0')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: SMILE });
     const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [at.status, { error: at.trouble }] : [200, {}];
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
@@ -827,6 +828,46 @@ add('an emote that failed, the plus out of view: after ok a name that is taken i
   await it.until(async () => (await told()).length, 1, 'the notice of the name');
   same((await told())[0].includes('taken'), true, `the words of the name: ${await told()}`);
 });
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
+  for (const order of ['after', 'before'])
+    add(`an emote that failed, the plus out of view: ${size}, a list that cannot be read, asked ${order} it, is told after ok`, { ...how, emotes: 49 }, async (it) => {
+      const holds = () => new Promise((done) => (it.at.held = new Promise((go) => done(go))));
+      const list = '/api/groups/garden/emotes';
+      const sent = (what) => it.until(() => it.at.sent.filter((one) => one.startsWith(`${what} ${list}/`)).length, 1, `the ${what} that was sent`);
+      const line = () => it.page.locator('#emote-error').textContent();
+      const first = [['emote-error-dialog', 'delete emote wave_0 try again later ok']];
+      it.at.drawn = true;
+      await gridStands(it);
+      const stored = await holds();
+      for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
+      await it.page.locator('#emote-rename-form input').fill('leaf');
+      await it.page.keyboard.press('Enter');
+      await sent('PATCH');
+      await it.press('#emote-view-close');
+      await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+      const refused = await holds();
+      for (const step of FAIL.slice(1)) await it.press(step);
+      await sent('DELETE');
+      const reads = async () => {
+        it.at.trouble = '';
+        it.at.broken = list;
+        stored();
+        await it.until(line, 'no list', 'the list could not be read');
+      };
+      const refuses = async () => {
+        it.at.trouble = 'try again later';
+        refused();
+        await it.until(() => notices(it), first, 'the notice of the delete');
+      };
+      for (const step of order === 'after' ? [refuses, reads] : [reads, refuses]) await step();
+      same(await notices(it), first, 'the notice when both have failed');
+      await it.press('#emote-error-dialog button:has-text("ok")');
+      await it.until(() => notices(it), [], 'the notice after ok');
+      const quiet = () => it.page.locator('#emote-error').evaluate((one) => [one.textContent, one.getAttribute('aria-live')]);
+      await it.until(quiet, ['no list', 'polite'], 'the line for readers after ok');
+      same((await plusLooks(it)).slice(0, 2), ['add emote: no list', true], 'the red plus after ok');
+      if (how.touch !== false) same(await it.page.locator('#emote-add-why').innerText(), 'no list', 'the line at the plus');
+    });
 for (const [size, how] of LOW_ENDS) {
   const touch = how.touch !== false;
   add(`an emote that failed, the plus out of view: ${size}, one notice says why and the page stands`, { ...how, emotes: 49 }, (it) => {

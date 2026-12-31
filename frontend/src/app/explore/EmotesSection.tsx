@@ -112,6 +112,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   const [manage, setManage] = useState(false);
   const [error, setError] = useState('');
   const [unseen, setUnseen] = useState('');
+  const [unread, setUnread] = useState('');
   const up = useUpload();
   const uploading = up.state !== null && up.state.phase !== 'done';
   const failed = up.state?.phase === 'fail' ? up.state : null;
@@ -130,8 +131,10 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
       setEmotes(answer.emotes);
       setMax(answer.max);
       setManage(answer.manage);
+      setUnread('');
     } catch (err) {
       setError(messageOf(err));
+      setUnread(messageOf(err));
     }
   }
 
@@ -179,6 +182,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     const toldLate = late(doing, what);
     setError('');
     setUnseen('');
+    setUnread('');
     try {
       await work();
       await Promise.all([load(), loadMyEmotes()]);
@@ -219,8 +223,9 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
   }
 
   function closeNotice() {
-    setError('');
+    setError(unseen && unread);
     setUnseen('');
+    setUnread('');
   }
 
   function closeView(id: string) {
