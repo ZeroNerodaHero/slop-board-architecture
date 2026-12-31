@@ -30,7 +30,7 @@ import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { focusNowhere, KeepRowFocus } from '@/app/explore/KeepRowFocus';
-import { roomFollowed, roomNow, turnKey, useBox, useKeptField } from '@/app/explore/useKeptField';
+import { roomFollowed, roomNow, turnKey, useBox, useKeptField, useLastPress } from '@/app/explore/useKeptField';
 import { type Drill, drillIn, drillOut } from '@/app/explore/role-drill';
 import { asksWithBans, NSFW_TIP, nsfwLock, privacyToggle } from '@/app/explore/group-privacy';
 import {
@@ -1675,6 +1675,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const [draft, openNow, setDraft] = useBox<ChannelDraft | null>(null);
   const [adding, setAdding] = useState(false);
   const [saving, setSaving] = useState<{ stay: boolean; draft: ChannelDraft } | null>(null);
+  const [lastPress, pressing] = useLastPress<ChannelDraft>();
   const last = useRef<{ draft: ChannelDraft; saved: boolean } | null>(null);
   const wantedOf = useRef(new Map<number, ChannelDraft>());
   const [sure, setSure] = useState<Channel | null>(null);
@@ -1724,7 +1725,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     typedAt.current = caretNow();
   }, [draft]);
 
-  const channelDirty = !!open && !!draftItem && (cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
+  const takenBack = !!open && !!lastPress && sameOpening(lastPress, open) && !alikeChannel(lastPress, open);
+  const channelDirty = !!open && !!draftItem && (takenBack || cleanName(open.name) !== open.from || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
   const channelSaveRef = useSaveShortcut({ dirty: channelDirty, enabled: !!open, press: false, save: () => persist(true) });
 
   async function add(kind: ChannelKind) {
@@ -1746,8 +1748,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(open.opening, open);
+    const ends = pressing(open);
     void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), () => open
+      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), () => open
     );
   }
 
@@ -2096,7 +2099,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
                 </Button>
-                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || (saving !== null && alikeChannel(saving.draft, open))}>
+                <Button ref={channelSaveRef} id="channel-save" type="submit" size="sm" variant="primary" className="text-white" disabled={!ok || (saving !== null && !takenBack && alikeChannel(saving.draft, open))}>
                   save
                 </Button>
               </div>

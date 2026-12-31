@@ -61,10 +61,10 @@ function site(crowd) {
       room.channels[i] = { ...room.channels[i], cooldown: seconds };
       return ['channel_cooldown', { channel: room.channels[i].name, cooldown: seconds }, { cooldown: seconds }];
     }],
-    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ add, remove = [] }) => {
+    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ roles, add = roles, remove = room.roles.map(({ id }) => id).filter((id) => !add.includes(id)) }) => {
       const { name } = room.channels[1];
       room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : remove.includes(role.id) ? { ...role, channels: [] } : role));
-      return ['seers', {}, { channel: name, roles: add, hidden: false }];
+      return ['seers', {}, { channel: name, roles, hidden: false }];
     }],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
     [/^POST .*\/garden\/ban$/, () => [null, null, null]]
@@ -214,7 +214,7 @@ function site(crowd) {
     const save = SAVES.find(([ask]) => ask.test(`${method} ${path}`));
     if (!save) return at.read(path);
     at.sent.push(Object.values(body)[0]);
-    const hold = new Promise((go) => at.held.push(go));
+    const hold = at.slowly ? new Promise((go) => setTimeout(go, at.sent.length === 1 ? at.slowly : 0)) : new Promise((go) => at.held.push(go));
     const end = at.ends.shift();
     if (end) {
       await hold;

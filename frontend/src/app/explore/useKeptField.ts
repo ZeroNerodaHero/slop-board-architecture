@@ -6,7 +6,7 @@ import { roomAtom } from '@/infra/atoms/room-atoms';
 import type { Turn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
-import { saveInTurn, type Tell } from '@/infra/unsaved';
+import { type Press, saveInTurn, type Tell } from '@/infra/unsaved';
 
 type Edit<T> = T | ((now: T) => T);
 
@@ -28,6 +28,18 @@ export function roomFollowed(server: string): GroupRoom | null {
 }
 
 export const roomNow = (room: GroupRoom): GroupRoom => roomFollowed(room.name) ?? room;
+
+type Ends = (sent: Promise<void>, turn: Turn<unknown>) => Promise<void>;
+
+export function useLastPress<T>(): [T | null, (value: T) => Ends] {
+  const [last, setLast] = useState<{ value: T } | null>(null);
+  const pressed = (value: T): Ends => {
+    const press = { value };
+    setLast(press);
+    return (sent, { cut }) => sent.finally(() => !cut.aborted && setLast((now) => (now === press ? null : now)));
+  };
+  return [last && last.value, pressed];
+}
 
 interface KeptField<T> {
   value: T;
@@ -61,6 +73,7 @@ export function useKeptField<T>({
   const stored = read(room);
   const [typed, box, put] = useBox(untouched(stored));
   const last = useRef<{ value: T; saved: boolean } | null>(null);
+  const [lastPress, pressing] = useLastPress<T>();
 
   function save(whenDone?: () => void) {
     const same = sameAccount();
@@ -70,7 +83,8 @@ export function useKeptField<T>({
     const pressed = shownOf(asked, live());
     const value = typeof pressed === 'string' ? pressed.trim() : JSON.stringify(pressed).toLowerCase();
     const part = { field: what, what: named, value, stored: () => alike(shownOf(asked, live()), live()) };
-    void saveInTurn(turnKey(room.name, what), tell, [part], 0, async (press, waited, turn: Turn<T>) => {
+    const ends = pressing(pressed);
+    const go = async (press: Press, waited: boolean, turn: Turn<T>) => {
       const { cut, leaving } = turn;
       if (!same()) return;
       const live = roomFollowed(room.name);
@@ -107,12 +121,13 @@ export function useKeptField<T>({
       if (!same()) return;
       put((is) => landed(is, value, alike));
       done();
-    }, () => shownOf(asked, live()));
+    };
+    void saveInTurn(turnKey(room.name, what), tell, [part], 0, (press, waited, turn: Turn<T>) => ends(go(press, waited, turn), turn), () => shownOf(asked, live()));
   }
 
   return {
     value: shownOf(typed, stored),
-    changed: changedOf(typed, stored, alike),
+    changed: changedOf(typed, stored, alike) || (lastPress !== null && !alike(shownOf(typed, stored), lastPress)),
     type: (value) => put((now) => typedOn(now, stored, value, alike)),
     hold: () => put(held),
     leave: () => put((now) => left(now, alike)),
