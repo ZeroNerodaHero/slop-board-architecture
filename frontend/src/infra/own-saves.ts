@@ -84,10 +84,19 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean)
     );
 }
 
-export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true): (err: unknown) => Promise<never> {
+export function foundStored(at: string[], field: string, n: number): void {
+  const of = saves.get(keysOf(at)(field));
+  if (of) of.stored = Math.max(of.stored, n);
+}
+
+export function storedSince(at: string[], field: string, n: number): boolean {
+  return (saves.get(keysOf(at)(field))?.stored ?? 0) > n;
+}
+
+export function unlessOvertaken(at: string[], fields: string[], n: number, queued = true, missing: () => string[] = () => fields): (err: unknown) => Promise<never> {
   const isOvertaken = overtakenIn(at, fields, n, queued);
   return async (err) => {
     const left = leftUnwritten(err);
-    throw (left || !refusedForSure(err)) && (await isOvertaken(left, leftOf(err))) ? new Overtaken() : err;
+    throw (left || !refusedForSure(err)) && (await isOvertaken(left, left ? leftOf(err) : missing())) ? new Overtaken() : err;
   };
 }
