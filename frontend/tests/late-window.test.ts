@@ -2897,6 +2897,108 @@ const restLands = async () => {
   await pass(500)
 }
 
+const counted = (more: object = {}) => ({ ...room, channels: room.channels.map((one) => ({ ...one, save_seq: 7, ...(one.name === 'one' && more) })) })
+
+test('channel window: sent once more, each field says what the page had seen of it', async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 9 })
+  await settle()
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  slow = PUT_ONE
+  await submit('channel-edit-about')
+  wholePuts.length = 0
+  await pageEnds()
+  const [{ body: { turn, ...edit } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
+  assert.deepEqual([edit, turn.parts], [{ name: 'news', about: 'words', uid: 'one' }, { about: { n: turn.n, seen: 9 }, name: { n: turn.n, seen: 7 } }])
+})
+
+for (const [what, answer] of [
+  ['the api wrote nothing', () => says(409, { error: 'changed somewhere else', code: 'save_left' })],
+  ['the api wrote the name only', () => says(200, channelOf('news', { uid: 'one', about: 'theirs', save_seq: 9, left: ['about'] }))]
+] as const)
+  test(`channel window: changed by somebody else meanwhile, it stays open, says so and shows what is stored: ${what}`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-name', 'news')
+    type('channel-edit-about', 'words')
+    const name = what.endsWith('only') ? 'news' : 'other'
+    lost = [/^PUT /, () => ((room = ofOne({ name, about: 'theirs' })), answer())]
+    await submit('channel-edit-about')
+    await pass(500)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown, propsAt('channel-edit-name').value, propsAt('channel-edit-about').value, propsAt('channel-edit-submit').disabled], [true, ['channel-edit-status: changed somewhere else'], name, 'theirs', true])
+    await shutOne(SHUT.edit)
+  })
+
+test('channel window: the first request is stored and breaks off, somebody else renames: it says so and shows their name and my about', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  let first = true
+  lost = [PUT_ONE, () => {
+    if (!first) return says(200, channelOf('other', { uid: 'one', about: 'words', save_seq: 9, left: ['name'] }))
+    first = false
+    room = ofOne({ name: 'other', about: 'words' })
+    throw new TypeError('Load failed')
+  }]
+  await submit('channel-edit-about')
+  await pass(500)
+  lost = null
+  assert.deepEqual([has(SHUT.edit), stage.shown, propsAt('channel-edit-name').value, propsAt('channel-edit-about').value], [true, ['channel-edit-status: changed somewhere else'], 'other', 'words'])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: changed by somebody else and the group cannot be read: it says so, keeps the words, and shows what is stored once it is read', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  const fields = () => [stage.shown.join(), propsAt('channel-edit-name').value, propsAt('channel-edit-about').value, propsAt('channel-edit-submit').disabled]
+  let wrote = false
+  lost = [/^(PUT .*|GET .*\/slop)$/, () => {
+    if (wrote) return says(500, { error: 'broke' })
+    wrote = true
+    room = ofOne({ about: 'theirs' })
+    return says(409, { error: 'changed somewhere else', code: 'save_left' })
+  }]
+  await submit('channel-edit-about')
+  await pass(500)
+  const line = 'channel-edit-status: changed somewhere else'
+  assert.deepEqual(fields(), [line, 'news', 'words', false])
+  type('channel-edit-name', 'later')
+  lost = null
+  await pass(60_000)
+  assert.deepEqual(fields(), [line, 'later', 'theirs', false])
+  await shutOne(SHUT.edit)
+})
+
+for (const [what, left, told] of [
+  ['the about, which a newer press of the window changed', ['about'], []],
+  ['the name, which somebody else changed', ['name'], ['group-action-error: not saved: changed somewhere else']]
+] as const)
+  test(`channel window: an older press of both is stored but for ${what}: told only when it was somebody else`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-name', 'news')
+    type('channel-edit-about', 'words')
+    slow = PUT_ONE
+    await submit('channel-edit-about')
+    await pressAgain('about', 'newer')
+    const [older, newer] = waits.splice(0)
+    slow = null
+    newer!.go()
+    await pass(500)
+    lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', about: 'newer', save_seq: 9, left }))]
+    older!.go()
+    await pass(500)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown], [false, told])
+  })
+
 test('channel window: the same words saved again from a window opened again are told as stored when the first request broke off', async () => {
   await editLate()
   await pressAgain('about', 'words')
@@ -3180,6 +3282,22 @@ for (const [what, open, id, path, stored, words, all] of SAVING) {
     assert.deepEqual([stored().at(-1), said.indexOf(LOG_OUT) >= stored().length, outs()], [all.at(-1), true, 1])
   })
 }
+
+for (const [what, late] of [['about', editLate], ['name', nameLate]] as const)
+  test(`channel window, ${what}: a log out waits 5 seconds for a save that hangs, and nothing of it is sent or told once bob is in`, async () => {
+    await late()
+    await shutOne(SHUT.edit)
+    windowSent()
+    const end = await logOut()
+    await pass(4_900)
+    assert.deepEqual([outs(), end.done], [0, undefined])
+    await pass(150)
+    assert.deepEqual([outs(), end.done, store.get(auth.meAtom)], [1, true, null])
+    await become('bob')
+    await letAllGo()
+    await pass(30_000)
+    assert.deepEqual([windowSent(), stage.shown], [[], []])
+  })
 
 test('a log out with nothing to save goes at once, also after a save that is done', async () => {
   await inAbout()

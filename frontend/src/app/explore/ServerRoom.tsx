@@ -69,6 +69,7 @@ import {
   groupWords,
   homeChannel,
   isVoice,
+  leftUnwritten,
   messageOf,
   type GroupRoom,
   type PinnedLine,
@@ -95,6 +96,7 @@ import {
   pinsTickAtom,
   reloadLines,
   reloadRoom,
+  roomReads,
   roomAtom,
   roomErrorAtom,
   roomGoneAtom,
@@ -1456,6 +1458,7 @@ function ChannelDialog({
   const [status, setStatus] = useState('');
   const here = useWindowUp();
   const [base, setBase] = useState({ name: editing?.name ?? '', about: editing?.about ?? '' });
+  const [refused, setRefused] = useState<{ name: string; about: string; reads: number } | null>(null);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
@@ -1479,6 +1482,18 @@ function ChannelDialog({
   const close = () => dialogRef.current?.close();
   useSheetBack(close, true, false, place);
 
+  if (refused && own && roomReads() > refused.reads) {
+    if (name === refused.name) setName(own.name);
+    if (about === refused.about) setAbout(own.about);
+    setBase({ name: own.name, about: own.about });
+    setRefused(null);
+  }
+
+  function showStored() {
+    setRefused({ name, about, reads: roomReads() });
+    void reloadRoom();
+  }
+
   async function saveEdit(): Promise<boolean> {
     if (!editing || !ok || sending) return false;
     if (fault) {
@@ -1491,6 +1506,7 @@ function ChannelDialog({
     }
     setSending(true);
     setStatus('');
+    setRefused(null);
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const same = sameAccount();
@@ -1508,8 +1524,9 @@ function ChannelDialog({
         }
       },
       true,
-      { seen: () => seenOf(own, 'name') }
+      { seen: () => ({ name: seenOf(own, 'name'), about: seenOf(own, 'about') }) }
     );
+    if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) setBase({ name: clean, about: about.trim() });
     else
       for (const err of end.errors)

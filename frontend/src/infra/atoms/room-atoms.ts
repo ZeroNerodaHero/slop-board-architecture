@@ -15,6 +15,7 @@ import {
   isVoice,
   messageOf,
   type ChannelEdit,
+  type SavedChannel,
   type SaveTurn,
   type SeersChange,
   type Server,
@@ -273,6 +274,8 @@ export function leaveRoom(): void {
   store.set(channelRenamesAtom, null);
 }
 
+export const roomReads = (): number => roomLanded;
+
 export function reloadRoom(): Promise<void> {
   return open ? loadRoom() : Promise.resolve();
 }
@@ -421,18 +424,20 @@ export async function savedInRoom<T>(
   return done;
 }
 
-export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn, sent: (send: () => Promise<Channel>) => Promise<Channel> = (send) => send()): Promise<void> {
+export async function editChannel(server: string, from: string, edit: ChannelEdit, givesUp = false, turn?: SaveTurn, sent: (send: () => Promise<SavedChannel>) => Promise<SavedChannel> = (send) => send()): Promise<SavedChannel> {
   const heard: GroupChange[] = [];
   edits.add(heard);
   const done = await sent(() => api.editChannel(server, from, edit, givesUp, turn)).finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
-  if (!room || room.name !== server) return;
+  if (!room || room.name !== server) return done;
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
   if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) hearRename(room, from, done.name, done.uid);
   const now = withSeq(store.get(roomAtom) ?? room, change);
   store.set(roomAtom, now);
-  if (edit.about === undefined || heard.some((change) => change.what === 'channel_about' && change.channel === done.name && change.about === done.about)) return;
-  if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withAbout(now, done.name, done.about));
+  const reworded = { what: 'channel_about' as const, channel: done.name, about: done.about, uid: done.uid, seq: done.save_seq };
+  if (edit.about === undefined || isOlder(now, reworded) || heard.some((change) => change.what === 'channel_about' && change.channel === done.name && change.about === done.about)) return done;
+  if (!takenByAnother(now.channels, done.name, done.uid)) store.set(roomAtom, withSeq(withAbout(now, reworded), reworded));
+  return done;
 }
 
 export function channelUid(server: string, channel: string): string | undefined {

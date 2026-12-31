@@ -43,7 +43,7 @@ type GroupFact =
   | { what: 'unchannel'; channel: string; uid?: string }
   | { what: 'channel_cooldown'; channel: string; cooldown: number; uid?: string }
   | { what: 'channel_renamed'; channel: string; name: string; uid?: string }
-  | { what: 'channel_about'; channel: string; about: string }
+  | { what: 'channel_about'; channel: string; about: string; uid?: string }
   | { what: 'channel_order'; order: string[] }
   | { what: 'about'; about: string }
   | { what: 'title'; title: string; renamed_at: number | null; slug?: string }

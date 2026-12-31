@@ -22,7 +22,8 @@ function inOrder(at) {
   seen();
   at.saves = (method, path, { turn, uid, ...body }) => {
     const place = path.replace(/channels\/[\w-]+/, 'channels/*');
-    let left = false;
+    const left = [];
+    const asked = Object.keys(body).length;
     for (const [part, value] of Object.entries(body)) {
       const book = (books[`${place} ${part}`] ??= { at: 0, by: null, last: {} });
       const { n, seen, after = [] } = turn?.parts?.[part] ?? turn ?? {};
@@ -31,7 +32,7 @@ function inOrder(at) {
       if (turn) book.last[turn.page] = Math.max(book.last[turn.page] ?? 0, n);
       const same = book.value === JSON.stringify(value);
       if (lost) {
-        left ||= !same;
+        if (!same) left.push(part);
         delete body[part];
         continue;
       }
@@ -39,11 +40,12 @@ function inOrder(at) {
     }
     at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
     if (path.endsWith('/automod')) return [200, at.store(method, path, body)[2]];
-    if (left) return [409, { error: 'changed somewhere else', code: 'save_left' }];
-    const [what, news, done] = Object.keys(body).length ? at.store(method, path, { uid, ...body }) : [null, null, {}];
+    const splits = place.endsWith('channels/*');
+    if (left.length && (!splits || left.length === asked)) return [409, { error: 'changed somewhere else', code: 'save_left' }];
+    const [what, news, done] = Object.keys(body).length || left.length ? at.store(method, path, { uid, ...body }) : [null, null, {}];
     seen();
     if (what) at.unsaid.push([what, { ...news, seq }]);
-    return [200, done && { ...done, seq }];
+    return [200, done && { ...done, seq, ...(left.length && { left }) }];
   };
 }
 
@@ -951,7 +953,7 @@ const WINDOW = {
   about: ['channel-edit-about', (room) => room.channels[1].about],
   name: ['channel-edit-name', (room) => room.channels[1].name]
 };
-const windowPress = async (it, what, slow, words = 'one') => {
+const windowPress = async (it, what, slow, words = 'one', others = {}) => {
   it.at.slow = slow;
   if (it.phone && !(await it.page.locator('#channel-edit-music').isVisible())) {
     await it.press('#group-drawer-open');
@@ -959,6 +961,7 @@ const windowPress = async (it, what, slow, words = 'one') => {
   }
   if (!it.phone) await it.page.locator('#group-channels li', { hasText: '#music' }).hover();
   await it.press('#channel-edit-music');
+  for (const [other, more] of Object.entries(others)) await it.page.locator(`#${WINDOW[other][0]}`).fill(more);
   await it.write(WINDOW[what][0], words);
 };
 const windowOut = async (it, what, slow) => {
@@ -1044,13 +1047,42 @@ for (const [what, [id, now]] of Object.entries(WINDOW)) {
       same([storedAtLogOut, now(it.at.room), it.told], [['one'], 'one', []], 'what was stored at the log out, what is stored, and what is told');
     };
 }
-CASES["channel window, name: what another manager saved stays when the page is loaded again and the press is sent once more"] = async (it) => {
-  await windowOut(it, 'name', 'stored');
-  same(it.at.room.channels[1].name, 'one', 'what is stored first');
-  anotherSaves(it, 'channel name');
+for (const [what, [id, now]] of Object.entries(WINDOW)) {
+  const theySave = ({ at }) => at.saves('PUT', '/api/groups/garden/channels/music', { [what]: 'theirs', uid: 'u2' });
+  CASES[`channel window, ${what}: what another manager saved stays when the page is loaded again and the press is sent once more`] = async (it) => {
+    await windowOut(it, what, 'stored');
+    same(now(it.at.room), 'one', 'what is stored first');
+    theySave(it);
+    await leave(it, LEAVES['the page is loaded again']);
+    await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+    same(now(it.at.room), 'theirs', 'what is stored');
+  };
+  CASES[`channel window, ${what}: what another manager saved stays when the page is loaded again and the first one never arrived`] = async (it) => {
+    await windowOut(it, what, 'on its way');
+    theySave(it);
+    await leave(it, LEAVES['the page is loaded again']);
+    await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
+    same(now(it.at.room), 'theirs', 'what is stored');
+  };
+  CASES[`channel window, ${what}: broken off once and changed by another manager meanwhile, it says so and shows what is stored`] = async (it) => {
+    it.at.breaks = 'the first';
+    await windowOut(it, what, 'on its way');
+    theySave(it);
+    it.at.slow = null;
+    it.at.held.splice(0).forEach((answer) => answer());
+    await it.page.locator('#channel-edit-status').filter({ hasText: 'changed somewhere else' }).waitFor();
+    same([await it.page.locator(`#${id}`).inputValue(), await windowButton(it), now(it.at.room)], ['theirs', 'save', 'theirs'], 'the field, the button, and what is stored');
+    await leave(it, LEAVES['the page is loaded again']);
+    same([it.at.came, now(it.at.room)], [[], 'theirs'], 'saves that came after the page was left, and what is stored');
+  };
+}
+CASES['channel window, name and about in one press: the name is stored and what another manager made of the about stays when the page is loaded again'] = async (it) => {
+  await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  it.at.saves('PUT', '/api/groups/garden/channels/music', { about: 'theirs', uid: 'u2' });
   await leave(it, LEAVES['the page is loaded again']);
   await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
-  same(it.at.room.channels[1].name, 'theirs', 'what is stored');
+  same([WINDOW.name[1](it.at.room), WINDOW.about[1](it.at.room)], ['one', 'theirs'], 'what is stored');
 };
 (async () => {
   let failed = 0;

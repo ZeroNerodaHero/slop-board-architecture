@@ -88,10 +88,11 @@ export function missedRenames(was: Channel[], now: Channel[], shown: string): Ch
   return steps;
 }
 
-export function withAbout(room: GroupRoom, channel: string, about: string): GroupRoom {
+export function withAbout(room: GroupRoom, fact: { channel: string; about: string; uid?: string }): GroupRoom {
+  const { about } = fact;
   const channels = room.channels ?? [];
-  if (!channels.some((c) => c.name === channel && c.about !== about)) return room;
-  return { ...room, channels: channels.map((c) => (c.name === channel ? { ...c, about } : c)) };
+  if (!channels.some((c) => isIts(c, fact) && c.about !== about)) return room;
+  return { ...room, channels: channels.map((c) => (isIts(c, fact) ? { ...c, about } : c)) };
 }
 
 function withinLoaded(room: GroupRoom, member: GroupMember): boolean {
@@ -122,9 +123,9 @@ export const isOutside = (room: GroupRoom): boolean => !room.mine && !room.admin
 type Counter = Pick<GroupRoom, 'save_seq' | 'field_seqs'>;
 
 export type RoomField = 'about' | 'tab_title' | 'color' | 'title' | 'badge' | 'owner_role' | `role:${string}` | `ban:${string}`;
-export type ChannelField = 'name' | 'cooldown' | 'seers';
+export type ChannelField = 'name' | 'about' | 'cooldown' | 'seers';
 
-const CHANNEL_FIELDS: Partial<Record<GroupChange['what'], ChannelField>> = { channel_renamed: 'name', channel_cooldown: 'cooldown', seers_saved: 'seers' };
+const CHANNEL_FIELDS: Partial<Record<GroupChange['what'], ChannelField>> = { channel_renamed: 'name', channel_about: 'about', channel_cooldown: 'cooldown', seers_saved: 'seers' };
 
 export const banField = (who: string): RoomField => `ban:${who.toLowerCase()}`;
 
@@ -157,7 +158,7 @@ const isIts = (channel: Channel, { uid, channel: name }: { uid?: string; channel
 
 function toldOf(room: GroupRoom, change: GroupChange): Channel | undefined {
   if (change.what === 'channel_renamed') return room.channels?.find((c) => isIts(c, { uid: change.uid, channel: change.name }));
-  return change.what === 'channel_cooldown' || change.what === 'seers_saved' ? room.channels?.find((c) => isIts(c, change)) : undefined;
+  return change.what === 'channel_about' || change.what === 'channel_cooldown' || change.what === 'seers_saved' ? room.channels?.find((c) => isIts(c, change)) : undefined;
 }
 
 export function isOlder(room: GroupRoom, change: GroupChange): boolean {
@@ -224,7 +225,7 @@ function withFact(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
       if (!(room.channels ?? []).some((c) => c.name === change.channel)) return room;
       return { ...room, pins: withPin(room.pins, change.channel, change.id, change.what === 'pin') };
     case 'channel_about':
-      return withAbout(room, change.channel, change.about);
+      return withAbout(room, change);
     case 'channel_cooldown':
       return { ...room, channels: (room.channels ?? []).map((c) => (isIts(c, change) ? { ...c, cooldown: change.cooldown } : c)) };
     case 'seers_saved': {

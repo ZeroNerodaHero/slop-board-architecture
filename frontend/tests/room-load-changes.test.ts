@@ -2224,6 +2224,48 @@ const seenOfSide = () => {
 }
 const about = () => [shown()!.about, seenOf(shown() as never, 'about')]
 
+const aboutOfSide = () => {
+  const side = shown()!.channels.find(({ uid }) => uid === 'u-side') as Parameters<typeof seenOf>[0] & { about: string }
+  return [side.about, seenOf(side, 'about'), seenOf(side, 'name')]
+}
+const words = (about: string, seq: number) => ({ what: 'channel_about', channel: 'side', about, uid: 'u-side', seq }) as const
+
+test("two abouts of a channel arrive in the wrong order: the newer words stay, and its name's count does not move", async () => {
+  counts()
+  await arrive(false)
+  await tell(words('newer', 12))
+  await tell(words('older', 11))
+  assert.deepEqual(aboutOfSide(), ['newer', 12, 10])
+})
+
+test('my about is answered after a newer one was heard: the newer words stay', async () => {
+  counts()
+  await arrive(false)
+  void editChannel(server, 'side', { about: 'mine', uid: 'u-side' })
+  await settle()
+  await tell(words('theirs', 12))
+  await edits[0]!(channel('side', { uid: 'u-side', about: 'mine', save_seq: 11 }))
+  assert.deepEqual(aboutOfSide().slice(0, 2), ['theirs', 12])
+})
+
+test('my about is answered with the old name after a rename was heard: the words come with their count', async () => {
+  counts()
+  await arrive(false)
+  void editChannel(server, 'side', { about: 'mine', uid: 'u-side' })
+  await settle()
+  await tell({ what: 'channel_renamed', channel: 'side', name: 'new', uid: 'u-side', seq: 12 })
+  await edits[0]!(channel('side', { uid: 'u-side', about: 'mine', save_seq: 11 }))
+  assert.deepEqual(aboutOfSide(), ['mine', 11, 12])
+})
+
+test("news of a channel's about with its old name comes after its rename: the words come with their count", async () => {
+  counts()
+  await arrive(false)
+  await tell({ what: 'channel_renamed', channel: 'side', name: 'new', uid: 'u-side', seq: 12 })
+  await tell(words('theirs', 11))
+  assert.deepEqual(aboutOfSide(), ['theirs', 11, 12])
+})
+
 test('two renames of a channel arrive in the wrong order: the newer name stays, and nothing newer than it was seen', async () => {
   counts()
   await arrive(false)
