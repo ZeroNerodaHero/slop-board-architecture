@@ -1,4 +1,7 @@
-const { expect, runAll, until, wait, wordsOf } = require('./about-mock');
+const { expect, runAll, tooSlow, until, wait, wordsOf } = require('./about-mock');
+
+const LATE_MS = 480;
+const PRESSES = 5;
 
 const go = (tab, path) =>
   tab.evaluate((to) => {
@@ -126,6 +129,34 @@ const pressTwice = async (at, gap, late = 0) => {
     if (await notice(at).count()) await closesByOk(at);
   }
   throw new Error(`no two presses landed ${gap} ms apart`);
+};
+const pressBeside = async (at, ms) => {
+  const gaps = [];
+  while (gaps.length < PRESSES) {
+    await refusedOnWayBack(at);
+    await hearPresses(at);
+    await at.tab.evaluate(() => {
+      const look = () => {
+        if (document.querySelector('#about-unsent-notice[open]')) return;
+        window.notUpAt = performance.now();
+        setTimeout(look);
+      };
+      look();
+    });
+    await pressAt(at, await spotOf(at, wayBack(at)));
+    await isUp(at, ms);
+    await pressAt(at, [at.phone ? 200 : 1000, 60]);
+    await at.tab.waitForFunction(() => window.pressTimes.length > 1);
+    const gap = Math.round(await at.tab.evaluate(() => window.pressTimes[1] - window.notUpAt));
+    if (gap < LATE_MS) {
+      await staysUp(at, `pressed beside it ${gap} ms after it came`);
+      return closesByOk(at);
+    }
+    gaps.push(gap);
+    await wait(700);
+    if (await notice(at).count()) await closesByOk(at);
+  }
+  throw tooSlow(gaps, `every press beside the notice came ${LATE_MS} ms after it or later`);
 };
 const refusedOnWayBack = async (at) => {
   if (!(await at.tab.locator('#about-edit').count())) await back(at);
@@ -307,14 +338,7 @@ runAll({
     for (const gap of [250, 400]) await pressTwice(at, gap, 700);
   },
   'refused while away: a press beside the notice as it comes up leaves it up, ok closes it at once': async (at) => {
-    for (const ms of [0, 120, 300]) {
-      await refusedOnWayBack(at);
-      await pressAt(at, await spotOf(at, wayBack(at)));
-      await isUp(at, ms);
-      await pressAt(at, [at.phone ? 200 : 1000, 60]);
-      await staysUp(at, `pressed beside it after ${ms} ms`);
-      await closesByOk(at);
-    }
+    for (const ms of [0, 120, 300]) await pressBeside(at, ms);
     await refusedOnWayBack(at);
     await pressAt(at, await spotOf(at, wayBack(at)));
     await isUp(at, at.phone ? 500 : 0);

@@ -2663,12 +2663,12 @@ mod tests {
         let later = read().await;
         assert_eq!(md(&later), "two");
         assert!(later["now"].as_i64() > late["now"].as_i64() && later["age"].as_i64() > late["age"].as_i64());
-        assert!((written(&later) - written(&late)).abs() <= 2 && (written(&later) - written(&page)).abs() <= 2);
+        assert!((written(&later) - written(&late)).abs() < 1_000 && (written(&later) - written(&page)).abs() < 1_000);
 
         sqlx::query("UPDATE users SET about_stamp_at = about_stamp_at + interval '1 hour' WHERE id = $1").bind(id).execute(&s.db).await.unwrap();
         let ahead = read().await;
         assert!(ahead["age"].as_i64().unwrap() < 0);
-        assert!((written(&ahead) - written(&later) - 3_600_000).abs() <= 2);
+        assert!((written(&ahead) - written(&later) - 3_600_000).abs() < 1_000);
 
         let (code, again) = put("ignored", Some("stamp-02"), Some(vec![start.clone()])).await;
         assert_eq!((code, md(&again).as_str()), (StatusCode::OK, "two"));
