@@ -33,8 +33,6 @@ interface PageFrameProps {
   fit?: boolean;
   fitMin?: string;
   boardHead?: boolean;
-  backTo?: string;
-  viewTransition?: boolean;
   phoneBar?: ReactNode;
   deskBar?: ReactNode;
   search?: ReactNode;
@@ -42,8 +40,7 @@ interface PageFrameProps {
   children: ReactNode;
 }
 
-export function HomeLink({ reload = false, className, to, viewTransition, arrow }: { reload?: boolean; className?: string; to?: string; viewTransition?: boolean; arrow?: boolean }) {
-  if (to) return <HomeAnchor to={to} label="back" className={className} viewTransition={viewTransition} />;
+export function HomeLink({ reload = false, className, arrow }: { reload?: boolean; className?: string; arrow?: boolean }) {
   return reload ? <HomeAnchor to="/" label="home" reload className={className} /> : <BackLink className={className} arrow={arrow} />;
 }
 
@@ -58,7 +55,6 @@ function HomeAnchor({
   reload = false,
   onClick,
   className,
-  viewTransition,
   arrow = false
 }: {
   to: string;
@@ -66,7 +62,6 @@ function HomeAnchor({
   reload?: boolean;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
   className?: string;
-  viewTransition?: boolean;
   arrow?: boolean;
 }) {
   return (
@@ -75,8 +70,6 @@ function HomeAnchor({
       to={to}
       aria-label={label}
       onClick={onClick}
-      viewTransition={viewTransition || undefined}
-      preventScrollReset={viewTransition || undefined}
       reloadDocument={reload || undefined}
       data-prefetch={reload ? 'off' : undefined}
       className={buttonClassName('secondary', cn('shrink-0', RAIL_BUTTON, className))}
@@ -86,17 +79,15 @@ function HomeAnchor({
   );
 }
 
-function MobileHomeLink({ to, viewTransition }: { to?: string; viewTransition?: boolean }) {
+function MobileHomeLink() {
   const back = usePhoneBack();
   return (
     <Link
       id="home"
-      to={to ?? back.to}
-      replace={to ? undefined : back.replace}
-      aria-label={to ? 'back' : backWords(back.label)}
-      viewTransition={viewTransition || undefined}
-      preventScrollReset={viewTransition || undefined}
-      onClick={to ? undefined : back.onClick}
+      to={back.to}
+      replace={back.replace}
+      aria-label={backWords(back.label)}
+      onClick={back.onClick}
       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control border border-transparent text-textSecondary focus-visible:border-primaryBlue focus-visible:outline-none"
     >
       <RiArrowLeftSLine aria-hidden size={24} />
@@ -144,11 +135,11 @@ function SectionCrumb({ titleId, title, className }: { titleId?: string; title: 
 const BUBBLE_HEADER =
   'bubble:border-transparent bubble:px-3 bubble:pt-4 bubble:before:absolute bubble:before:inset-x-0 bubble:before:bottom-0 bubble:before:top-2 bubble:before:-z-10 bubble:before:rounded-panel bubble:before:bg-backgroundSecondary';
 
-function TopActions({ bell = true, home = false, backTo, viewTransition }: { bell?: boolean; home?: boolean; backTo?: string; viewTransition?: boolean }) {
+function TopActions({ bell = true, home = false }: { bell?: boolean; home?: boolean }) {
   return (
     <div className={cn('ml-auto flex shrink-0 items-center', home ? 'gap-1' : 'gap-2')}>
       {bell && <NotificationsBell />}
-      {home && <MobileHomeLink to={backTo} viewTransition={viewTransition} />}
+      {home && <MobileHomeLink />}
     </div>
   );
 }
@@ -268,8 +259,6 @@ export function PageFrame({
   fit = false,
   fitMin,
   boardHead = false,
-  backTo,
-  viewTransition,
   phoneBar,
   deskBar,
   search,
@@ -367,7 +356,7 @@ export function PageFrame({
                   {mobileEnd}
                 </div>
               ) : (
-                <TopActions bell={false} home={homeInActions && !section} backTo={backTo} viewTransition={viewTransition} />
+                <TopActions bell={false} home={homeInActions && !section} />
               )}
               <PhoneYou className="-mr-4 self-start" />
             </div>
@@ -452,7 +441,7 @@ export function PageFrame({
           start={
             title && (
               <div className="flex min-w-0 items-center gap-3">
-                <HomeLink to={backTo} viewTransition={viewTransition} />
+                <HomeLink />
                 <h1 id={titleId} className={boardHead ? BOARD_TITLE : TITLE}>
                   {title}
                 </h1>

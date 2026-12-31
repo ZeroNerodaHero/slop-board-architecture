@@ -23,12 +23,11 @@ const { QueryClientProvider } = await import('@tanstack/react-query')
 const { MemoryRouter, Route, Routes } = await import('react-router-dom')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { NewsPage } = await import('../src/app/home/NewsPage.tsx')
-const { NewsPostPage } = await import('../src/app/home/NewsPostPage.tsx')
 
 const NOW = new Date(2026, 11, 24, 16, 12).getTime()
 const local = (month: number, day: number, hour: number, minute = 0, year = 2026) => new Date(year, month - 1, day, hour, minute).getTime()
 
-test('the gutter writes the day, and the post page adds the year', () => {
+test('the gutter writes the day, and the card adds the year', () => {
   assert.equal(newsDay(local(12, 24, 14, 12)), 'dec 24')
   assert.equal(newsDay(local(1, 3, 0)), 'jan 3')
   assert.equal(newsDayYear(local(12, 24, 14, 12)), 'dec 24 2026')
@@ -76,7 +75,7 @@ const draw = (at: string) =>
     createElement(
       QueryClientProvider,
       { client: queryClient },
-      createElement(MemoryRouter, { initialEntries: [at] }, createElement(Routes, null, createElement(Route, { path: '/news', element: createElement(NewsPage) }), createElement(Route, { path: '/news/:slug', element: createElement(NewsPostPage) })))
+      createElement(MemoryRouter, { initialEntries: [at] }, createElement(Routes, null, createElement(Route, { path: '/news', element: createElement(NewsPage) })))
     )
   )
 const count = (html: string, what: RegExp) => [...html.matchAll(what)].length
@@ -107,14 +106,9 @@ test('every state of the list is drawn in the gutter', () => {
   assert.match(failed, /id="news-failed"[\s\S]*before:bg-decrease[\s\S]*data-gutter[\s\S]*just now[\s\S]*news did not load[\s\S]*id="news-retry"/)
 })
 
-test('a post sits in the gutter with newer and older', () => {
-  assert.match(draw('/news/two'), /id="news-post-loading"[\s\S]*data-gutter/)
-  queryClient.setQueryData(['site-news'], { posts: POSTS })
-  const middle = draw('/news/two')
-  assert.match(middle, /data-gutter[^>]*><span[^>]*>dec 23 2026</)
-  assert.match(middle, /id="news-post-newer"[^>]*href="\/news\/one"|href="\/news\/one"[^>]*id="news-post-newer"/)
-  assert.match(middle, /id="news-post-older"[^>]*href="\/news\/three"|href="\/news\/three"[^>]*id="news-post-older"/)
-  assert.match(draw('/news/one'), /<button[^>]*id="news-post-newer"[^>]*disabled|<button[^>]*disabled[^>]*id="news-post-newer"/)
-  assert.match(draw('/news/three'), /<button[^>]*id="news-post-older"[^>]*disabled|<button[^>]*disabled[^>]*id="news-post-older"/)
-  queryClient.clear()
+test('every title and every line of the rail leads to its news in the list', () => {
+  const full = list({ posts: POSTS })
+  for (const { id } of POSTS) assert.equal(count(full, new RegExp(`href="/news#${id}"`, 'g')), 2, id)
+  assert.doesNotMatch(full, /href="\/news\//)
+  assert.equal(count(full, /aria-current/g), 1)
 })

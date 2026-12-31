@@ -204,7 +204,7 @@ test('a thread opened straight from its link gives its place to its board, also 
   }
 });
 
-const STARTS = ['/?view=groups', '/?view=boards', '/', '/board/tech', '/board/tech/one', '/board/tech/archive', '/profile/ann', '/groups', '/news', '/news/hello', '/people'];
+const STARTS = ['/?view=groups', '/?view=boards', '/', '/board/tech', '/board/tech/one', '/board/tech/archive', '/profile/ann', '/groups', '/news', '/people'];
 
 test('the arrow of a group opens the page the group was opened from, whatever was switched inside it, also after a reload', async () => {
   for (const from of STARTS)
@@ -309,15 +309,14 @@ test('a channel opened after signing out does not bring the old page back', asyn
   assert.equal(await arrow(), '/?view=groups');
 });
 
-test('a news post and the news list never lead to each other in a circle', async () => {
-  const { arrow, label } = await visit('/link', '/board/tech', '/news/hello', '/news/older');
-  const seen: string[] = [];
-  for (let i = 0; i < 2; i++) seen.push(`${label()} ${await arrow()}`);
-  assert.deepEqual(seen, ['news /news', '/tech/ /board/tech']);
-  leave();
-  const listed = await visit('/link', '/news', '/news/hello', '/news/older');
-  assert.equal(await listed.arrow(), '/news');
-  assert.equal(await listed.back(), '/link');
+test('a link to one news keeps the page before it, also from an old address', async () => {
+  for (const old of [false, true]) {
+    const { go, arrow, label } = await visit('/link', '/board/tech', old ? '/news/hello' : '/news#hello');
+    if (old) await go('/news#hello', true);
+    await go('/news#older', true);
+    assert.equal(`${label()} ${await arrow()}`, '/tech/ /board/tech');
+    leave();
+  }
 });
 
 test('the arrow of a wide window still knows only where threads came from', async () => {

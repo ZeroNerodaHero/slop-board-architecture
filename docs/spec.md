@@ -20,7 +20,7 @@ Do not build these.
 | page | url |
 |---|---|
 | home | `/` |
-| news | `/news`, a post `/news/:slug` |
+| news | `/news`, one of them `/news#<slug>`; the older `/news/<slug>` gives its place to it |
 | boards | `/board`, a board `/board/:board`, its archive `/board/:board/archive`, a thread `/board/:board/:slug` |
 | groups | `/groups`, a group or a channel `/groups/:server/:channel?` |
 | profile | `/profile/:name` |

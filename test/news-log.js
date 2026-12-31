@@ -36,10 +36,10 @@ async function open(browser, screen, path, news) {
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const p = new URL(route.request().url()).pathname;
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
-    if (p.startsWith('/api/news')) {
+    if (p === '/api/news') {
       await news.gate;
       if (news.status) return json({ error: 'no' }, news.status);
-      return p === '/api/news' ? json({ posts: news.posts }) : json({ post: news.posts.find((post) => p.endsWith(`/${post.slug}`)) });
+      return json({ posts: news.posts });
     }
     if (p === '/api/config/turnstile') return json({ enabled: false, siteKey: null });
     if (p === '/api/me') return json({ error: 'not logged in' }, 401);
@@ -132,7 +132,7 @@ async function run(engine, type) {
       } else {
         const rail = page.locator('#news-rail');
         for (const id of ['long-post', 'older-23', 'board-changes']) {
-          await rail.locator(`a[href="/news/${id}"]`).click();
+          await rail.locator(`a[href="/news#${id}"]`).click();
           await page.waitForTimeout(300);
           const spot = await page.evaluate((slug) => {
             const box = document.querySelector(`[data-entry="${slug}"]`).getBoundingClientRect();
@@ -140,7 +140,7 @@ async function run(engine, type) {
             const end = Math.ceil(scrollY + innerHeight) >= document.documentElement.scrollHeight - 1;
             return { gap: Math.round(box.top - bar), seen: box.top >= bar && box.top < innerHeight, end, on: document.querySelector('#news-rail [aria-current]').getAttribute('href') };
           }, id);
-          check(`${at}: the rail jumps to ${id}`, new URL(page.url()).pathname === '/news' && spot.seen && (spot.end || spot.gap === 32) && spot.on === `/news/${id}`, JSON.stringify(spot));
+          check(`${at}: the rail jumps to ${id}`, new URL(page.url()).pathname === '/news' && spot.seen && (spot.end || spot.gap === 32) && spot.on === `/news#${id}`, JSON.stringify(spot));
         }
         await page.mouse.move(500, 400);
         let top = await page.evaluate(() => scrollY);
@@ -149,23 +149,9 @@ async function run(engine, type) {
           await page.waitForTimeout(200);
         }
         check(`${at}: the wheel goes to the top`, top === 0, `at ${top}`);
-        await page.waitForFunction(() => document.querySelector('#news-rail [aria-current]').getAttribute('href') === '/news/new-profile-header');
+        await page.waitForFunction(() => document.querySelector('#news-rail [aria-current]').getAttribute('href') === '/news#new-profile-header');
         check(`${at}: the rail follows the page`, true);
       }
-      await page.locator('#news-list a[href="/news/board-changes"]').first().click();
-      await page.waitForSelector('#news-post');
-      check(`${at}: a title opens its post`, page.url().endsWith('/news/board-changes'));
-      await page.click('#news-post-older');
-      await page.waitForFunction(() => document.querySelector('#news-post-title')?.textContent === 'link previews in threads');
-      await page.click('#news-post-newer');
-      await page.waitForFunction(() => document.querySelector('#news-post-title')?.textContent === 'board changes');
-      check(`${at}: older and newer step through posts`, true);
-      await page.context().close();
-
-      page = await open(browser, screen, '/news/long-post', { posts: POSTS });
-      await page.waitForSelector('#news-post');
-      check(`${at}: a long post fits`, await fits(page));
-      if (phone) check(`${at}: a post has 44 px controls`, (await small(page)).length === 0, JSON.stringify(await small(page)));
       await page.context().close();
 
       if (phone) return;

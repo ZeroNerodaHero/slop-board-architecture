@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-const { newsSlug, newsPath, findNews } = await import('../src/app/home/news-slug.ts')
+const { newsSlug, newsPath, newsNamed, findNews } = await import('../src/app/home/news-slug.ts')
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, '../src', path), 'utf8')
 
@@ -17,8 +17,8 @@ test('news slugs are url safe', () => {
 
 test('a news post opens by its clean slug, even an old one with spaces', () => {
   const old = { id: 'fcd336e0', slug: 'testing news' }
-  assert.equal(newsPath(old), '/news/testing-news')
-  assert.equal(newsPath({ id: 'abc', slug: '🎉' }), '/news/abc')
+  assert.equal(newsPath(old), '/news#testing-news')
+  assert.equal(newsPath({ id: 'abc', slug: '🎉' }), '/news#abc')
   assert.equal(findNews([old], 'testing-news'), old)
   assert.equal(findNews([old], 'testing news'), old)
   assert.equal(findNews([old], 'fcd336e0'), old)
@@ -26,6 +26,16 @@ test('a news post opens by its clean slug, even an old one with spaces', () => {
   assert.equal(findNews([old], '---'), undefined)
   const exact = { id: 'b', slug: 'testing-news' }
   assert.equal(findNews([old, exact], 'testing-news'), exact)
+})
+
+test('an address names its news after the # or, in an old link, as a page', () => {
+  const named = (to: string) => newsNamed(new URL(to, 'http://local'))
+  assert.equal(named('/news#testing-news'), 'testing-news')
+  assert.equal(named('/news/#testing-news'), 'testing-news')
+  assert.equal(named('/news/testing%20news'), 'testing news')
+  assert.equal(named('/news/testing-news/?a=1#x'), 'testing-news')
+  assert.equal(named('/news/%E0%A4%A'), '%E0%A4%A')
+  for (const none of ['/news', '/news/', '/news?a=1', '/news/a/b', '/newsletter#a', '/board/tech#p4']) assert.equal(named(none), '', none)
 })
 
 test('home news cards show the body through the markdown renderer, never html', () => {
@@ -38,8 +48,8 @@ test('home news cards show the body through the markdown renderer, never html', 
   assert.match(list, /no news yet/)
   const text = read('app/home/news-text.tsx')
   assert.match(text, /siteMarkdownToHtml/)
-  for (const file of ['app/home/news-text.tsx', 'app/home/NewsLog.tsx', 'app/home/NewsPostPage.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
+  for (const file of ['app/home/news-text.tsx', 'app/home/NewsLog.tsx', 'app/home/NewsPage.tsx', 'app/home/boards-feed.tsx']) {
     assert.doesNotMatch(read(file), /dangerouslySetInnerHTML|innerHTML/)
   }
-  assert.match(read('router.tsx'), /path: '\/news\/:slug'/)
+  assert.match(read('router.tsx'), /path: '\/news\/:slug\?', handle: NewsPage\.load/)
 })
