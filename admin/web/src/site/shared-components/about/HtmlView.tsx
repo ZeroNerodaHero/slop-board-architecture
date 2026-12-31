@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useMemo } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useRef } from 'react';
 
 import { httpUrl, listStart, sitePath, textSize } from '@/infra/markdown';
 import { ExternalLink } from '@/shared-components/ExternalLink';
@@ -6,6 +6,7 @@ import { SiteLink } from '@/shared-components/SiteLink';
 import { cn } from '@/utils/cn';
 
 import { drawCheaply } from './cheap-drawing.ts';
+import { apart, joins, useCutWords } from './cut-words.ts';
 import { drawnSigns, tooDear, weightOf } from './drawing-cost.ts';
 import { useRoom } from './room';
 import { PARTS, signFace, wrapSigns } from './sign-font.ts';
@@ -126,9 +127,11 @@ export function HtmlView({ html, className, plain = false, site = false, from = 
     if (face === 'parts') wrapSigns(doc.body);
     return Array.from(doc.body.childNodes, (child, i) => render(child, String(i), { plain, site, from }));
   }, [html, plain, site, from, cheap, face]);
+  const root = useRef<HTMLDivElement>(null);
+  const cut = useCutWords(root, nodes, !site && joins(html));
   return (
-    <div className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, signFace(face), className)}>
-      {nodes}
+    <div ref={root} className={cn('about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary [overflow-wrap:anywhere]', SIZED, signFace(face), className)}>
+      {apart(nodes, cut)}
     </div>
   );
 }

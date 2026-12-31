@@ -95,6 +95,7 @@ import { useUnreadSheet } from './useUnreadSheet';
 import { WholeLine } from './WholeLine';
 import { BlockView, type PageMeta } from './BlockView';
 import { type CellHandlers, EditorCell } from './EditorCell';
+import { Refit } from './cut-words';
 import { DESIGN_WIDTH } from './drawing-cost';
 import { editorLimits } from './editor-room';
 import { markLines } from './link-lines';
@@ -1611,7 +1612,7 @@ export function AboutEditor({
     };
   });
 
-  const blockNodes = blocks.map((b) => {
+  const blockCells = blocks.map((b) => {
     const keyMove = moving?.id === b.id && moving.keys;
     const ghost = moving?.id === b.id && !moving.keys;
     const on = b.id === sel && !ghost;
@@ -1642,6 +1643,7 @@ export function AboutEditor({
       />
     );
   });
+  const blockNodes = <Refit.Provider value={refitNow}>{blockCells}</Refit.Provider>;
   const selBlock = scaled ? blocks.find((b) => b.id === sel) : undefined;
   const actBlock = scaled || resizing || lifted || (moving?.id === sel && !moving.keys) ? undefined : blocks.find((b) => b.id === sel);
   const actions = actBlock && (

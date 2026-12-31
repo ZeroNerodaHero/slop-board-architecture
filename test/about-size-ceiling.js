@@ -258,7 +258,10 @@ async function longRuns(browser, phone, place) {
         return out.join(' ');
       };
       return [...document.querySelectorAll(`${where} .about-md`)].map((el) => {
-        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const plain = el.cloneNode(true);
+        for (const word of plain.querySelectorAll('[data-cut]')) word.replaceWith(...word.childNodes);
+        plain.normalize();
+        const walk = document.createTreeWalker(plain, NodeFilter.SHOW_TEXT);
         let texts = 0;
         while (walk.nextNode()) texts += walk.currentNode.data.split('\u200b').length;
         const cut = el.cloneNode(true);
