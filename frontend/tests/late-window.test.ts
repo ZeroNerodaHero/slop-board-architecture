@@ -253,6 +253,7 @@ const role = (id: string) => ({ id, name: id, color: '#5865f2', perms: PERMS, ch
 const roomOf = (name: string) => ({ ...groupOf(name, true), channels: ['general', 'one', 'two'].map((one) => channelOf(one)), icon: null, banner: null, perms: PERMS, roles: [role('red'), role('blue')], pins: {}, voice: {}, roster: [], roster_next: null, holders: {}, shield: null, join: null })
 let room = roomOf('slop')
 let myName = 'ann'
+let timed = ['bob']
 let owned: ReturnType<typeof groupOf>[] = []
 let cap = 2
 
@@ -265,7 +266,7 @@ stage.answer = (path) => {
   if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
   if (path.endsWith('/roles')) return says(200, { ...role('fresh') })
   if (/^\/api\/groups\/\w+\/emotes$/.test(path)) return says(200, { emotes: [{ id: 'e1', name: 'first', by: 'ann' }], max: 50, manage: true })
-  if (path.endsWith('/timeouts')) return says(200, { items: [{ name: 'bob', avatar: null, until: Math.floor(Date.now() / 1000) + 3600, reason: '', by: 'ann', member: true, created_at: 1 }], next_cursor: null, total: 1 })
+  if (path.endsWith('/timeouts')) return says(200, { items: timed.map((name) => ({ name, avatar: null, until: Math.floor(Date.now() / 1000) + 3600, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: timed.length })
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
@@ -298,6 +299,7 @@ beforeEach(() => {
   cap = 2
   room = roomOf('slop')
   myName = 'ann'
+  timed = ['bob']
   store.set(auth.meAtom, 'ann')
 })
 
@@ -863,7 +865,7 @@ const encrypt = async () => {
   await yesTo('group-shield-keepers')
 }
 const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
-  ['a timeout is not lifted', 'not lifted', 'timeouts-error-dialog: ', /^DELETE .*\/timeout\/bob$/, async () => (await inTab('timeouts'), await press('timeouts-lift-bob'))],
+  ['a timeout is not lifted', 'not lifted', 'timeouts-error-dialog: lift timeout bob: ', /^DELETE .*\/timeout\/bob$/, async () => (await inTab('timeouts'), await press('timeouts-lift-bob'))],
   ['a name is not banned', 'not banned', 'bans-error-dialog: ', /^POST .*\/ban$/, async () => (await inTab('bans'), type('ban-name', 'dan'), await submit('ban-name'))],
   ['a name is not unbanned', 'not unbanned', 'bans-error-dialog: ', /^DELETE .*\/bans\/cat$/, async () => (await inTab('bans'), await press('bans-unban-cat'), await yesTo('unban-confirm'))],
   ['the filter mode is not saved', 'not saved', 'automod-error-dialog: ', /^PATCH .*\/automod$/, async () => (await inTab('automod'), await press('automod-mode-block'))],
@@ -872,7 +874,7 @@ const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
   ['a filter word is not removed', 'not removed', 'automod-error-dialog: ', /^DELETE .*\/words\/bad$/, async () => (await inTab('automod'), await press('automod-remove-bad'), await yesTo('automod-remove-confirm'))],
   ['a group picture is not saved', 'not saved', '', null, pickFor('manage-icon-pick')],
   ['an emote is not added', 'not added', 'emote-upload-error-dialog: upload emote wave: ', null, pickEmote],
-  ['a timeout is not extended', 'not extended', 'timeouts-error-dialog: ', /^POST .*\/timeout$/, extend],
+  ['a timeout is not extended', 'not extended', 'timeouts-error-dialog: extend timeout bob: ', /^POST .*\/timeout$/, extend],
   ['a group banner is not saved', 'not saved', '', null, pickFor('manage-banner-pick')],
   ['an emote is not renamed', 'not saved', 'emote-error-dialog: rename emote first: ', /^PATCH .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-rename'), type('emote-rename-e1', 'second'), await submit('emote-rename-e1'))],
   ['an emote is not deleted', 'not deleted', 'emote-error', /^DELETE .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-delete'), await yesTo('emote-delete-confirm'))],
@@ -1027,6 +1029,77 @@ test('a lift without an answer leaves the row of a timeout made longer since', a
   await pressWith('data-pick', '600')
   await givesUp(slow)
   assert.deepEqual([stage.shown, has('timeouts-lift-bob')], [[], true])
+})
+
+const LIFT = (name: string) => new RegExp(`^DELETE .*/timeout/${name}$`)
+const EXTEND = /^POST .*\/timeout$/
+const outOf = async (...work: [string, 'lift' | 'extend'][]) => {
+  timed = ['bob', 'dan']
+  await inTab('timeouts')
+  slow = /timeout(\/\w+)?$/
+  for (const [name, what] of work) {
+    if (what === 'lift') await press(`timeouts-lift-${name}`)
+    else {
+      await pressWith('aria-label', `extend ${name}`)
+      await pressWith('data-pick', '600')
+    }
+  }
+  assert.equal(waits.length, work.length)
+}
+const refuses = async (ask: RegExp, why: string) => {
+  const [held] = waits.splice(waits.findIndex((one) => ask.test(one.ask)), 1)
+  refused = ask
+  refusal = { error: why }
+  held!.go()
+  await pass(500)
+  refused = null
+}
+const oneByOne = async (...all: string[]) => {
+  for (const words of all) {
+    assert.deepEqual(stage.shown, [`timeouts-error-dialog: ${words}`])
+    flushSync(() => notice.close!())
+    await settle()
+  }
+  assert.deepEqual([stage.shown, inManage()], [[], ''])
+}
+
+test('two people whose lifts fail are both told, the second after ok on the first', async () => {
+  await outOf(['bob', 'lift'], ['dan', 'lift'])
+  await refuses(LIFT('bob'), 'first')
+  await refuses(LIFT('dan'), 'second')
+  await oneByOne('lift timeout bob: first', 'lift timeout dan: second')
+})
+
+test('a lift and an extension of one person that fail are both told, the second after ok on the first', async () => {
+  await outOf(['bob', 'lift'], ['bob', 'extend'])
+  await refuses(LIFT('bob'), 'first')
+  await refuses(EXTEND, 'second')
+  await oneByOne('lift timeout bob: first', 'extend timeout bob: second')
+})
+
+test('two people whose lifts fail for the same reason each have a notice with their name', async () => {
+  await outOf(['bob', 'lift'], ['dan', 'lift'])
+  await refuses(LIFT('dan'), 'same')
+  await refuses(LIFT('bob'), 'same')
+  await oneByOne('lift timeout dan: same', 'lift timeout bob: same')
+})
+
+test('a lift that fails again with the words that are up is not told again', async () => {
+  await outOf(['bob', 'lift'])
+  await refuses(LIFT('bob'), 'same')
+  await press('timeouts-lift-bob')
+  await refuses(LIFT('bob'), 'same')
+  await oneByOne('lift timeout bob: same')
+})
+
+test('of one person who waits only the newest failure is told, a lift or an extension alike', async () => {
+  for (const [older, newer] of [['lift', 'extend'], ['extend', 'lift']] as const) {
+    await outOf(['bob', 'lift'], ['dan', older], ['dan', newer])
+    await refuses(LIFT('bob'), 'first')
+    for (const [what, why] of [[older, 'older'], [newer, 'newer']] as const) await refuses(what === 'lift' ? LIFT('dan') : EXTEND, why)
+    await oneByOne('lift timeout bob: first', `${newer} timeout dan: newer`)
+    leave()
+  }
 })
 
 test('an error of manage is also said where the channel is gone', async () => {

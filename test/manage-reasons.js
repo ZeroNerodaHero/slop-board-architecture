@@ -1715,6 +1715,59 @@ const failInOrder = async (it, order) => {
   same([await it.page.evaluate(() => window.mostOpen), await crossSeen(it)], [1, 0], 'the most notices open at once, and the cross');
   await plainAgain(it);
 };
+const TIMEOUTS = '/api/groups/garden/timeouts';
+const NOT_LIFTED = 'timeouts-error-dialog';
+const LIFTS = ['pal1', 'pal2'].map((name, i) => [name, ['first reason', 'second reason'][i]]);
+const LIFT_NOTICES = LIFTS.map(([name, why]) => [NOT_LIFTED, `lift timeout ${name} ${why} ok`]);
+const liftsFail = async (it) => {
+  const now = Math.floor(Date.now() / 1000);
+  it.at.answers[TIMEOUTS] = { items: LIFTS.map(([name]) => ({ name, avatar: null, until: now + 3000, reason: '', by: 'ann', member: true, created_at: now })), next_cursor: null, total: LIFTS.length };
+  await it.press('#manage-tab-timeouts');
+  const out = [];
+  for (const [i, [name, why]] of LIFTS.entries()) {
+    const answer = holdsNext(it);
+    await wait(NEXT_TAP_MS);
+    await it.press(`#timeouts-lift-${name}`);
+    await it.until(() => it.at.sent.length, i + 1, `the lift of ${name} that was sent`);
+    out.push([answer, why]);
+  }
+  await mostOpen(it);
+  for (const [answer, why] of out) {
+    const came = it.page.waitForResponse((one) => one.request().method() === 'DELETE');
+    Object.assign(it.at, { status: 403, trouble: why });
+    answer();
+    await came;
+    await wait(250);
+    same(await notices(it), [LIFT_NOTICES[0]], `the first notice keeps its words after ${why}`);
+  }
+};
+for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]]) {
+  add(`timeout notices in turn: ${size}, the lifts of two people fail, the second is told after ok on the first`, { ...how, owner: true }, async (it) => {
+    await liftsFail(it);
+    for (const [i, one] of LIFT_NOTICES.entries()) {
+      await it.until(() => notices(it), [one], `notice ${i + 1}, alone`);
+      const [name, why] = LIFTS[i];
+      const heard = await it.page.locator(`#${NOT_LIFTED}`).evaluate((box) => [...['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(box.getAttribute(key))?.textContent), box.contains(document.activeElement)]);
+      same(heard, [`lift timeout ${name}`, why, true], `the heading, the reason and the focus of notice ${i + 1}`);
+      same(await it.page.locator(`#${NOT_LIFTED}-icon`).count(), 1, 'the large sign');
+      if (i > 0) await wait(500);
+      await it.press(`#${NOT_LIFTED}-ok`);
+    }
+    await it.until(() => notices(it), [], 'the notices after the last ok');
+    await wait(300);
+    same([await notices(it), await it.page.evaluate(() => window.mostOpen), it.at.sent.length], [[], 1, LIFTS.length], 'nothing is told again, the most notices open at once, and what was sent');
+  });
+}
+add('timeout notices in turn: a phone, a second tap on ok leaves the second notice open', { owner: true }, async (it) => {
+  await liftsFail(it);
+  await wait(NEXT_TAP_MS);
+  const { x, y, width, height } = await it.page.locator(`#${NOT_LIFTED}-ok`).boundingBox();
+  for (const pause of [120, 700]) {
+    await it.page.touchscreen.tap(x + width / 2, y + height / 2);
+    await wait(pause);
+  }
+  same(await notices(it), [LIFT_NOTICES[1]], 'the notices after two quick taps');
+});
 const LOW_PHONE = { height: 420, emotes: 49 };
 for (const last of ['upload', 'rename'])
   add(`an upload and a rename that failed, both out of view: a phone, the ${last}'s notice comes after ok on the first, and each keeps its words`, LOW_PHONE, (it) => failInOrder(it, last === 'upload' ? ['rename', 'upload'] : ['upload', 'rename']));

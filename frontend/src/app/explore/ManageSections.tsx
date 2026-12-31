@@ -25,6 +25,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import { AutomodSection } from '@/app/explore/AutomodSection';
+import { closeFirst, NOTHING_TOLD, tell } from '@/app/explore/emote-notices';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
 import { CARD_ACTION, clearOnEscape, ListBox, ModCard, ModField, nameMatch, useClock, useModEvents, usePaged, useSlashFocus } from '@/app/explore/ModLists';
@@ -80,7 +81,7 @@ import { Overtaken } from '@/infra/press';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { type Part, type Press, saveInTurn, savesOut, type Tell } from '@/infra/unsaved';
+import { type Part, type Press, saveInTurn, savesOut, type Tell, whyAlone } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -1129,7 +1130,8 @@ function TimeoutsSection({ server, run }: ManageProps) {
   const tick = useAtomValue(timeoutsTickAtom);
   const late = useLateError(run);
   const [q, setQ] = useState('');
-  const [error, setError] = useState('');
+  const [told, setTold] = useState(NOTHING_TOLD);
+  const [front] = told.notices;
   const field = useRef<HTMLInputElement | null>(null);
   const list = usePaged<GroupTimeout, Page<GroupTimeout>>((ask) => api.groupTimeouts(server, ask), q, timeoutKey, `${server}:${tick}`);
   const now = useClock(1000, (list.items?.length ?? 0) > 0);
@@ -1145,20 +1147,25 @@ function TimeoutsSection({ server, run }: ManageProps) {
     list.put((rows) => withFirst(rows, fresh, timeoutKey));
   });
 
+  function fails(name: string, tries: string, err: unknown) {
+    const notice = `${tries} timeout ${name}: ${whyAlone(err)}`;
+    setTold((now) => tell(now, { about: name, line: notice, notice, unseen: true }, true));
+  }
+
   async function lift(item: GroupTimeout) {
     const toldLate = late('lifted', `timeout of ${item.name}`);
     try {
       await presses.liftTimeout(server, item.name);
       list.put((rows) => rows.filter((t) => t.name !== item.name));
     } catch (err) {
-      if (!toldLate(err)) setError(messageOf(err));
+      if (!toldLate(err)) fails(item.name, 'lift', err);
     }
   }
 
   function extend(item: GroupTimeout, add: string) {
     const toldLate = late('extended', `timeout of ${item.name}`);
     presses.timeout(server, item.name, extendedSeconds(item.until, add), { reason: item.reason, was: item.until, add: Number(add) }).catch((err: unknown) => {
-      if (!toldLate(err)) setError(messageOf(err));
+      if (!toldLate(err)) fails(item.name, 'extend', err);
     });
   }
 
@@ -1249,7 +1256,7 @@ function TimeoutsSection({ server, run }: ManageProps) {
           );
         })}
       </ListBox>
-      <TextNotice id="timeouts-error-dialog" text={error} onClose={() => setError('')} />
+      {front && <TextNotice id="timeouts-error-dialog" key={front.id} text={front.notice} onClose={() => setTold((now) => closeFirst(now, true))} />}
     </div>
   );
 }

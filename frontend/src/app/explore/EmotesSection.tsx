@@ -7,10 +7,9 @@ import { cropNamedPicture } from '@/infra/atoms/crop-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { EMOTE_COLUMNS, EMOTE_NAME, EMOTE_NAME_RULE, emoteRows, emoteSlots, emoteSrc, type GroupEmote, loadMyEmotes, MAX_EMOTES, rowsThatFit } from '@/infra/emotes';
 import { EMOTE_PICTURE } from '@/infra/picture';
-import { Unknown } from '@/infra/press';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { UNREACHED } from '@/infra/unreached';
-import { NAMES_THE_PRESS } from '@/infra/unsaved';
+import { whyAlone } from '@/infra/unsaved';
 import { FADE_MS, HOLD_MS, uploadError, useUpload } from '@/infra/upload';
 import { TOOL } from '@/shared-components/about/tool';
 import { Button } from '@/shared-components/Button';
@@ -219,8 +218,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
     } catch (err) {
       if (toldLate(err)) return;
       const line = messageOf(err);
-      const why = err instanceof Unknown ? err.why : line.replace(NAMES_THE_PRESS, '');
-      fails({ about: emote, line, notice: `${tries}: ${why}`, unseen: plusHidden() });
+      fails({ about: emote, line, notice: `${tries}: ${whyAlone(err)}`, unseen: plusHidden() });
     }
   }
 
