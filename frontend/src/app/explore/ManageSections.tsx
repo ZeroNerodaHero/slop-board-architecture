@@ -1555,6 +1555,13 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
   return now === 'everyone' ? null : 'pick';
 }
 
+const PICK_WHO = 'pick everyone or a role';
+
+function withSeers(now: ChannelDraft, sent: string[], picked: string[], tried = now.tried.seers): ChannelDraft {
+  if (sent.length > 0 && seersPicked(now) === 'hidden') return { ...now, tried: { ...now.tried, seers: [...tried, seersWord(sent)] } };
+  return { ...now, opened: now.opened && now.roles !== picked, was: { ...now.was, roles: sent, hidden: false }, tried: { ...now.tried, seers: [] } };
+}
+
 function cooldownOwed({ cooldown, was, tried }: ChannelDraft, item: Channel): boolean {
   return cooldown !== was.cooldown || mayHaveArrived(tried.cooldown, item.cooldown ?? 0, cooldown);
 }
@@ -1620,9 +1627,12 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
   const stored = { roles: keptTo(room, item.name).map((role) => role.id), hidden: item.hidden, cooldown: item.cooldown ?? 0 };
   const next = { ...now, was: { ...now.was }, tried: { ...now.tried } };
   if (left.includes('seers')) {
-    if (seersPicked(now) === seersPicked(sent)) Object.assign(next, { roles: stored.roles, opened: false });
-    Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden });
-    next.tried.seers = [];
+    if (stored.roles.length > 0 && seersPicked(now) === 'hidden') next.tried.seers = [...now.tried.seers, seersWord(stored.roles)];
+    else {
+      if (seersPicked(now) === seersPicked(sent)) Object.assign(next, { roles: stored.roles, opened: false });
+      Object.assign(next.was, { roles: stored.roles, hidden: stored.hidden });
+      next.tried.seers = [];
+    }
   }
   if (left.includes('cooldown')) {
     if (now.cooldown === sent.cooldown) next.cooldown = stored.cooldown;
@@ -1861,12 +1871,25 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       press.overtaken(field);
     };
     const inOpen = inOpening(open);
+    const pick = new Error(PICK_WHO);
+    const isPicked = () => {
+      if (seers?.roles.length && seersPicked(open) === 'hidden') throw pick;
+      press.done('seers');
+    };
     const ends = await Promise.allSettled([
-      orders && seers && setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')).then(done('seers'), orLeft('seers')),
+      orders &&
+        seers &&
+        savedInRoom(
+          server,
+          setChannelRoles(server, item.name, seers.roles, item.uid, seers.change, turnOf('seers')),
+          () => false,
+          ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: item.name, uid: item.uid, roles, hidden: hidden === true, seq })
+        ).then(isPicked, orLeft('seers')),
       orders && !isVoice(item) && cooldown !== undefined && api.setChannelCooldown(server, item.name, cooldown, item.uid, turnOf('cooldown')).then(done('cooldown'), orLeft('cooldown')),
       name !== undefined && rename(item.name, name, item.uid, turnOf('name')).then(done('name'), orLeft('name'))
     ]);
-    const missed = ends.find((end) => end.status === 'rejected');
+    const failed = ends.filter((end) => end.status === 'rejected');
+    const missed = failed.find(({ reason }) => reason !== pick) ?? failed[0];
     if (missed) press.failed(missed.reason);
     if (!same()) return;
     if (missed) {
@@ -1880,12 +1903,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       if (left.length > 0) showStored(open, left);
       return;
     }
-    inOpen((now) => ({
-      ...now,
-      opened: now.opened && (!seers || now.roles !== open.roles),
-      was: { ...now.was, cooldown: cooldown ?? now.was.cooldown, ...(seers ? { roles: seers.roles, hidden: false } : {}) },
-      tried: UNTRIED
-    }));
+    inOpen((now) => {
+      const next = { ...now, was: { ...now.was, cooldown: cooldown ?? now.was.cooldown }, tried: UNTRIED };
+      return seers ? withSeers(next, seers.roles, open.roles, now.tried.seers) : next;
+    });
     last.current = { draft: open, saved: true };
     if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(now, open) ? null : now));
     if (left.length > 0) showStored(open, left);
@@ -1957,7 +1978,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     press.owes(channelParts(open, live, item));
     try {
         const seers = orders ? seersOwed(open, live, item) : null;
-        if (seers === 'pick') throw new Error('pick everyone or a role');
+        if (seers === 'pick') throw new Error(PICK_WHO);
         await orLeft('seers', async () => {
           if (seers !== 'send') return;
           await orTried(
@@ -1972,12 +1993,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         });
         if (!same()) return;
         if (!left.includes('seers'))
-          inOpen((now) => ({
-            ...now,
-            opened: now.opened && now.roles !== open.roles,
-            was: { ...now.was, roles: open.roles, hidden: seers ? false : now.was.hidden },
-            tried: { ...now.tried, seers: [] }
-          }));
+          inOpen((now) => {
+            if (seers) return withSeers(now, open.roles, open.roles);
+            return { ...now, opened: now.opened && now.roles !== open.roles, was: { ...now.was, roles: open.roles }, tried: { ...now.tried, seers: [] } };
+          });
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         await orLeft('cooldown', async () => {
           if (!orders || isVoice(item) || !cooldownOwed(open, itemNow)) return;
@@ -2050,7 +2069,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const cooldowns = COOLDOWNS.includes(open.cooldown) ? COOLDOWNS : [...COOLDOWNS, open.cooldown].sort((a, b) => a - b);
       const shown = room.roles.filter((role) => open.roles.includes(role.id));
       const stays = isHome ? `${name} stays everyone's` : null;
-      const everyone = open.roles.length === 0 && (open.opened === true || !item.hidden);
+      const sendsRoles = saving?.draft.opening === open.opening && saving.draft.roles.length > 0;
+      const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || (open.was.hidden && (sendsRoles || open.tried.seers.length > 0))));
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li
@@ -2154,7 +2174,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft({ ...open, roles: [], opened: true, unhides: item.hidden });
+                          if (!isHome) setDraft({ ...open, roles: [], opened: true, unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) });
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />

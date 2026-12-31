@@ -528,6 +528,28 @@ for (const [part, [change, [first, second], path, key, theirs, now]] of Object.e
       await it.page.locator('#group-manage-notice, #group-manage-error').filter({ hasText: 'changed somewhere else' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
       same([now(it.at.room), it.told.some((words) => words.includes('changed somewhere else'))], [stored, true], 'what is stored, and whether it is told');
     };
+CASES['channel visibility: a role taken back in a hidden channel while its save is out does not open it to everyone'] = async (it) => {
+  it.at.room.channels[1].hidden = true;
+  const seers = () => [it.at.room.channels[1].hidden, it.at.room.roles.filter(({ channels }) => channels.length).map(({ id }) => id)];
+  const lit = () => it.page.locator('[aria-labelledby=channel-seers-label] [aria-pressed=true]').evaluateAll((all) => all.map((one) => one.id));
+  await it.into('channels');
+  await says(it, [['seers', {}]]);
+  await it.page.locator('#channel-open-music', { hasText: 'hidden' }).waitFor();
+  await it.press('#channel-open-music');
+  same(await lit(), [], 'what is picked in a hidden channel');
+  it.at.slow = 'on its way';
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  await it.press('#channel-role-r1');
+  await it.press('#channel-save');
+  it.at.slow = null;
+  it.at.held.splice(0)[0]();
+  await it.page.locator('#group-manage-error').filter({ hasText: 'pick everyone or a role' }).first().waitFor({ timeout: 4000 }).catch(() => undefined);
+  await wait(200);
+  same([seers(), it.at.came.length, it.told.some((words) => words.includes('pick everyone or a role'))], [[false, ['r1']], 1, true], 'who sees it, the saves that came, and whether it is told');
+  same(await lit(), [], 'what is picked after it was told');
+};
 CASES['a late ban: older than the last read of the group it changes nothing, a newer one takes the member off the list'] = async (it) => {
   const { room } = it.at;
   const shown = async (want, what) => {
