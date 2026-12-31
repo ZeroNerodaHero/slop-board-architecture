@@ -343,6 +343,34 @@ const TESTS = {
     await steady(page, '11 / 11');
   },
   ...Object.fromEntries(
+    [390, 1280].map((width) => [
+      `${width} wide: a picture of a post opens and steps at the address the page has, at every opening`,
+      async (open) => {
+        const state = {};
+        const page = await open({ width, state });
+        await visit(page);
+        await scrollTo(page, '#p6');
+        await page.waitForFunction(() => {
+          const drawn = [...document.querySelectorAll('#p6-media img')];
+          return drawn.length > 1 && drawn.every((img) => img.complete && img.naturalWidth);
+        });
+        await wait(300);
+        const had = state.asked.length;
+        for (let turn = 1; turn <= 2; turn += 1) {
+          await page.locator('#p6-media button').first().click();
+          await until(page, (now) => now.picture?.startsWith('pic2'), 'not open');
+          await page.keyboard.press('ArrowRight');
+          await until(page, (now) => now.picture?.startsWith('pic3'), 'not at the next');
+          await wait(400);
+          const again = state.asked.slice(had).filter((one) => (width < 768 ? !one.includes('thumb') : one.includes('show=1')));
+          expect(!again.length, `opening ${turn} asked for ${again}`);
+          await page.keyboard.press('Escape');
+          await shut(page);
+        }
+      }
+    ])
+  ),
+  ...Object.fromEntries(
     [[390, 760, 9], [844, 390, 21], [1280, 800, 21]].map(([width, height, places]) => [
       `${width} wide: the row holds ${places} of 50, the ring walks to the middle and to the end, and a press opens that one`,
       async (open) => {
@@ -845,7 +873,10 @@ const TESTS = {
             await visit(page);
             await scrollTo(page, '#p6');
             await page.locator('#p6-media button').first().click();
-            await until(page, (now) => now.picture === 'pic2?show=1', 'not open');
+            await page.locator(`${VIEW} [data-media-slide="open"] [data-sensitive]`).waitFor();
+            await wait(300);
+            expect(!state.asked?.includes('pic2?show=1') && !(await seen(page)).picture, 'shown before the press');
+            await uncover(page);
             await elsewhere(page, state, next);
             if (stays) expect((await seen(page)).picture === 'pic2?show=1', 'it went');
             else await shut(page);
