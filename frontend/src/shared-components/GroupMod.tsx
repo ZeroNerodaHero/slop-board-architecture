@@ -16,7 +16,8 @@ import { type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom';
 
 import { api, type GroupMember, type GroupRoom, type MemberLine, messageOf } from '@/infra/api';
-import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
+import { askAgain } from '@/infra/ask-again';
+import { mayRecover, meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { type ChatLine, lineKey, serverChat } from '@/infra/atoms/chat-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { roomAtom } from '@/infra/atoms/room-atoms';
@@ -269,11 +270,20 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const [next, setNext] = useState<string | null | undefined>(undefined);
   const logs = readsLog(room);
   const [busy, setBusy] = useState(logs);
+  const [resting, setResting] = useState(false);
+  const [again] = useState(() =>
+    askAgain(
+      () => setResting(false),
+      () => true
+    )
+  );
+  const asked = useRef<object | null>(null);
   const loadKey = `${server}\n${name}\n${logs}`;
   const [loadedKey, setLoadedKey] = useState(loadKey);
   if (loadedKey !== loadKey) {
     setLoadedKey(loadKey);
     setBusy(logs);
+    setResting(false);
   }
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Pending>({});
@@ -309,37 +319,52 @@ function MemberInfo({ server, name, onClose }: { server: string; name: string; o
   const fromRoster = room?.roster?.find((m) => m.name === name);
   const shown = fromRoster ?? member;
 
-  const page = (before: string | null) =>
-    api.groupMemberMessages(server, name, before).then(
-      (got) => {
+  const page = (before: string | null) => {
+    const mine = {};
+    asked.current = mine;
+    return api
+      .groupMemberMessages(server, name, before)
+      .then((got) => {
+        if (asked.current !== mine) return;
+        if (!Array.isArray(got?.lines)) throw new Error('messages did not load');
+        again.stop();
         setLines((had) => (before ? [...had, ...got.lines] : got.lines));
         setNext(got.next);
         setError('');
         setBusy(false);
-      },
-      (err: unknown) => {
+      })
+      .catch((err: unknown) => {
+        if (asked.current !== mine) return;
         setError(messageOf(err));
         setBusy(false);
-      }
-    );
+        if (!before) return;
+        setResting(true);
+        again.missed(mayRecover(err) ? err : null);
+      });
+  };
   const more = (before: string) => {
     setBusy(true);
+    again.asking();
     void page(before);
   };
   useEffect(() => {
     if (!logs) return;
     void page(null);
+    return () => {
+      asked.current = null;
+      again.stop();
+    };
   }, [server, name, logs]);
 
   useEffect(() => {
     const el = end.current;
-    if (!el || !next || busy) return;
+    if (!el || !next || busy || resting) return;
     const seen = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) void more(next);
     });
     seen.observe(el);
     return () => seen.disconnect();
-  }, [next, busy]);
+  }, [next, busy, resting]);
 
   const can = modPowers(room, me, name);
   const seat = voiceSeatOf(room, name);
