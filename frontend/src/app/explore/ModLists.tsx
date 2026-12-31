@@ -3,6 +3,8 @@ import { type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, typ
 
 import { joined, markedParts, PAGE_SIZE, reshelved, SEARCH_DELAY_MS, type Shelf, tickets, typingTarget } from '@/app/explore/mod-lists';
 import type { Page, PageAsk } from '@/infra/api';
+import { askAgain } from '@/infra/ask-again';
+import { mayRecover } from '@/infra/atoms/auth-atoms';
 import { type ModListEvent, modListEventAtom } from '@/infra/atoms/room-atoms';
 import { shouldIgnore } from '@/infra/save-shortcut';
 import { store } from '@/infra/store';
@@ -68,6 +70,12 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
   const held = useRef<T[] | null>(null);
   const whole = useRef<Shelf<T, P> | null>(null);
   const [ticket] = useState(tickets);
+  const [again] = useState(() =>
+    askAgain(
+      () => setMore(false),
+      () => true
+    )
+  );
 
   useEffect(() => {
     loader.current = load;
@@ -78,6 +86,16 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
     held.current = list;
     setItems(list);
   }, []);
+
+  const dropMore = useCallback(() => {
+    extra.current?.abort();
+    extra.current = null;
+    busy.current = false;
+    again.stop();
+    setMore(false);
+  }, [again]);
+
+  useEffect(() => dropMore, [dropMore]);
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -91,6 +109,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
         .then((page) => {
           if (ctl.signal.aborted || !ticket.live(mine)) return;
           was.current = q;
+          dropMore();
           if (!q) whole.current = { items: page.items, last: page, next: page.next_cursor, total: page.total };
           keep(page.items);
           setLast(page);
@@ -108,7 +127,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       clearTimeout(timer);
       ctl.abort();
     };
-  }, [q, refresh, keep, ticket]);
+  }, [q, refresh, keep, ticket, dropMore]);
 
   const loadMore = useCallback(() => {
     if (!next || busy.current) return;
@@ -116,25 +135,27 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
     const ctl = new AbortController();
     extra.current = ctl;
     setMore(true);
-    loader.current({ q: asked, cursor: next, limit: PAGE_SIZE, signal: ctl.signal }).then(
-      (page) => {
+    again.asking();
+    loader
+      .current({ q: asked, cursor: next, limit: PAGE_SIZE, signal: ctl.signal })
+      .then((page) => {
         if (ctl.signal.aborted) return;
-        busy.current = false;
         const list = joined(held.current ?? [], page.items, keyer.current);
+        busy.current = false;
+        again.stop();
         if (!asked && whole.current) whole.current = { ...whole.current, items: list, next: page.next_cursor, total: page.total };
         keep(list);
         setTotal(page.total);
         if (!asked) setCount(page.total);
         setNext(page.next_cursor);
         setMore(false);
-      },
-      () => {
+      })
+      .catch((err: unknown) => {
         if (extra.current !== ctl) return;
         busy.current = false;
-        setMore(false);
-      }
-    );
-  }, [next, asked, keep]);
+        again.missed(mayRecover(err) ? err : null);
+      });
+  }, [next, asked, keep, again]);
 
   const put = useCallback(
     (fn: (list: T[]) => T[]) => {
@@ -157,9 +178,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       const base = whole.current;
       if (base === null) return;
       ticket.drop();
-      extra.current?.abort();
-      busy.current = false;
-      setMore(false);
+      dropMore();
       const after = reshelved(base, fn);
       whole.current = after;
       was.current = '';
@@ -171,7 +190,7 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
       setNext(after.next);
       setFailed(false);
     },
-    [keep, ticket]
+    [keep, ticket, dropMore]
   );
 
   const holds = useCallback((key: string) => (held.current ?? []).some((t) => keyer.current(t) === key), []);
