@@ -1867,15 +1867,16 @@ const CASES = {
     how: { blocks: KEPT, edit: true },
     async run({ page, browser, name }) {
       const named = (values) => values.map((value, i) => `${KEPT[i].kind}: ${value}`);
-      const only = (value, bare) => KEPT.map(({ kind }) => `${kind}: ${bare.includes(kind) ? 'none' : value}`);
+      const only = (value, bare) => KEPT.map(({ kind }) => `${kind}: ${bare[kind] ?? value}`);
+      const grounds = only('rgb(255, 233, 168)', { image: 'rgb(0, 0, 0)', divider: 'none' });
       const visitor = await open(browser, name, { blocks: KEPT });
       try {
-        same(named(await groundsOf(visitor.page, PAGE)), only('rgb(255, 233, 168)', ['image', 'divider']), 'grounds on the page');
+        same(named(await groundsOf(visitor.page, PAGE)), grounds, 'grounds on the page');
       } finally {
         await visitor.context.close();
       }
-      same(named(await groundsOf(page, `${GRID} [data-fit]`)), only('rgb(255, 233, 168)', ['image', 'divider']), 'grounds in the grid');
-      same(named(await fillChips(page)), only(`fill color ${STORED}`, ['image']), 'fill in the window');
+      same(named(await groundsOf(page, `${GRID} [data-fit]`)), grounds, 'grounds in the grid');
+      same(named(await fillChips(page)), only(`fill color ${STORED}`, { image: 'none' }), 'fill in the window');
     }
   }
 };
