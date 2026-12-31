@@ -3,6 +3,7 @@ import { useAtomValue } from 'jotai';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { OwnStatus } from '@/app/profile/OwnStatus';
 import { BioReader, useCut } from '@/app/profile/PhoneBio';
 import { ActionsRoom, PhoneProfileActions } from '@/app/profile/PhoneProfileActions';
 import { MyPicture, PhonePicture } from '@/app/profile/ProfileHeader';
@@ -75,6 +76,8 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
   const peek = useProfileCard(name, true, false, true);
   const { card, presence, failed, gone, retry } = peek;
   const bio = card?.bio;
+  const [low, setLow] = useState<boolean | null>(null);
+  if (low === null && card) setLow(!card.bio);
   const [line, setLine] = useState<HTMLElement | null>(null);
   const cut = useCut(line, bio);
   useEffect(() => {
@@ -103,7 +106,8 @@ function Person({ name, mine, avatar, state }: { name: string; mine: boolean; av
         <h1 id="profile-title" className={NAME}>
           {name}
         </h1>
-        {bio && (
+        {mine && <OwnStatus phone saved={bio ?? ''} low={low !== false} />}
+        {!mine && bio && (
           <p ref={setLine} id="profile-line" dir="auto" className={BIO}>
             {signPieces(bio)}
           </p>

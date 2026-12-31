@@ -130,7 +130,7 @@ export function installMobileKeyboard() {
   let hadKeyboard = false;
   let full = window.innerHeight;
   let fullWidth = window.innerWidth;
-  const pin = () => hold('focus');
+  const pin = () => (focused?.closest('[data-in-bar]') ? release('focus') : hold('focus'));
   const unpin = () => release('focus');
 
   let frame = 0;

@@ -34,16 +34,14 @@ import { profileTabUp, startSave, tellIfTabGone } from '@/infra/atoms/profile-re
 import { loadGroups, myBadgesAtom } from '@/infra/atoms/groups-atoms';
 import {
   BIO_LATE_MS,
-  bioInOneLine,
+  BIO_MOST,
   canEditProfileAtom,
   clearAvatarStatus,
   closeMyBio,
-  holdMyBio,
   identityChanged,
   keepMyBio,
   letGoOfMyBio,
   loadMyProfile,
-  lookAtMyBio,
   myAvatarVersionAtom,
   myBioWaits,
   openMyBio,
@@ -52,9 +50,7 @@ import {
   profileAvatarStatusAtom,
   profileBioAtom,
   profileBioStatusAtom,
-  profileBioWaitsAtom,
   profileForAtom,
-  takeNewerBio,
   typeMyBio,
   whyNotEditAtom
 } from '@/infra/atoms/profile-atoms';
@@ -79,6 +75,7 @@ import { SaveTip } from '@/shared-components/SaveTip';
 import { Socials } from '@/shared-components/Socials';
 import { SocialsEditor } from '@/shared-components/SocialsEditor';
 import { Tooltip } from '@/shared-components/Tooltip';
+import { putInOneLine, useBioField } from '@/shared-components/useBioField';
 import { useSaveShortcut } from '@/shared-components/useSaveShortcut';
 import { cn } from '@/utils/cn';
 
@@ -333,22 +330,13 @@ function Rename({ me }: { me: string }) {
   );
 }
 
-const MAX_BIO_CHARS = 200;
 const COUNTER_FROM = 100;
 const SAVE_DELAY_MS = 800;
 const BUBBLE_LINE = 22;
-const PRESS_ENDS = ['pointerup', 'pointercancel', 'contextmenu', 'dragend'];
 
 function fitBubble(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
   el.style.height = `${Math.min(BUBBLE_LINE * 2, Math.max(BUBBLE_LINE, el.scrollHeight))}px`;
-}
-
-function putInOneLine(el: HTMLTextAreaElement) {
-  const { words, caret } = bioInOneLine(el.value, el.selectionEnd);
-  if (words === el.value) return;
-  el.value = words;
-  el.setSelectionRange(caret, caret);
 }
 
 function BioOnItsWay() {
@@ -381,11 +369,10 @@ function BioOnItsWay() {
 
 function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
   const area = useRef<HTMLTextAreaElement>(null);
-  const pressed = useRef(false);
-  const waits = useAtomValue(profileBioWaitsAtom);
+  const { waits, hold, press } = useBioField(area);
   const timer = useRef<number | undefined>(undefined);
   const used = chars(bio.trim());
-  const left = MAX_BIO_CHARS - used;
+  const left = BIO_MOST - used;
   const live = bio.length > 0 && canEdit;
 
   useLayoutEffect(() => {
@@ -399,25 +386,6 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
     const watch = new ResizeObserver(() => fitBubble(el));
     watch.observe(box);
     return () => watch.disconnect();
-  }, []);
-
-  useLayoutEffect(() => {
-    if (waits && document.activeElement === area.current) area.current?.blur();
-  }, [waits]);
-
-  const isPicked = () => area.current !== null && (pressed.current || area.current.selectionStart !== area.current.selectionEnd);
-
-  useEffect(() => {
-    const released = () => {
-      pressed.current = false;
-      takeNewerBio();
-    };
-    document.addEventListener('selectionchange', takeNewerBio);
-    for (const end of PRESS_ENDS) document.addEventListener(end, released, true);
-    return () => {
-      document.removeEventListener('selectionchange', takeNewerBio);
-      for (const end of PRESS_ENDS) document.removeEventListener(end, released, true);
-    };
   }, []);
 
   function flush(left: boolean) {
@@ -458,11 +426,8 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
             putInOneLine(e.target);
             change(e.target.value);
           }}
-          onFocus={() => {
-            holdMyBio(isPicked);
-            lookAtMyBio();
-          }}
-          onPointerDown={() => (pressed.current = true)}
+          onFocus={hold}
+          onPointerDown={press}
           onBlur={() => flush(true)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || shouldIgnore(e.nativeEvent)) return;
@@ -471,7 +436,7 @@ function StatusBubble({ bio, canEdit }: { bio: string; canEdit: boolean }) {
           }}
           aria-label="status"
           placeholder="status"
-          maxLength={MAX_BIO_CHARS}
+          maxLength={BIO_MOST}
           disabled={!canEdit || waits}
           aria-busy={waits || undefined}
           autoComplete="off"

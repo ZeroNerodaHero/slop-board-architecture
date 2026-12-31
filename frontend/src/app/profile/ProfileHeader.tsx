@@ -2,6 +2,7 @@ import { RiCheckLine, RiImageLine, RiPencilLine } from '@remixicon/react';
 import { useAtomValue } from 'jotai';
 import { type ReactNode, type Ref, useContext, useEffect, useRef, useState } from 'react';
 
+import { OwnStatus } from '@/app/profile/OwnStatus';
 import { meAtom } from '@/infra/atoms/auth-atoms';
 import { peeksAtom } from '@/infra/atoms/follow-atoms';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
@@ -190,6 +191,8 @@ function Person({ name, mine, state, pageAvatar, editing, noteRef }: ProfileHead
           <span className="shrink-0 text-textPrimary">editing about</span>
           <span ref={noteRef} className="contents" />
         </>
+      ) : ready && mine ? (
+        <OwnStatus saved={peek.card?.bio ?? ''} />
       ) : ready ? (
         <p id="profile-line" dir="auto" className="truncate">
           {signPieces(peek.card?.bio ?? '')}
