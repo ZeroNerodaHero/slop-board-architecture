@@ -63,6 +63,9 @@ for (const [what, held, told, up] of [
   ['an encrypted group, not filed', { join: { pending: false } }, ['window: not sent: no answer'], 'moss'],
   ['an encrypted group, filed', { join: { pending: true } }, [], null],
   ['let in meanwhile', { mine: true, join: null }, [], null],
+  ['an encrypted group, the answer is for another account that has an ask', { join: { pending: true }, told: { id: 't1', to: 'pal1' } }, ['window: no answer: you can ask again'], 'moss'],
+  ['an encrypted group, the answer is for another account without an ask', { join: { pending: false }, told: { id: 't1', to: 'pal1' } }, ['window: no answer: you can ask again'], 'moss'],
+  ['an encrypted group, filed, the answer is for this account', { join: { pending: true }, told: { id: 't1', to: 'ann' } }, [], null],
   ['a public group, which does not tell', { public: true, join: null }, ['window: no answer: you can ask again'], 'moss'],
   ['a private group without encryption, which does not tell', { public: false, join: null }, ['window: no answer: you can ask again'], 'moss']
 ] as const)

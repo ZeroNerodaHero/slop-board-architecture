@@ -5,8 +5,9 @@ import { useLayoutEffect, useState } from 'react';
 import { api, messageOf, refusedForSure } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { accountAtom, onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
+import { asMe } from '@/infra/atoms/group-presses';
 import { closeIpBan, ipBannedAtom } from '@/infra/atoms/ip-ban-atoms';
-import { looked, press } from '@/infra/press';
+import { press } from '@/infra/press';
 import { titleOf } from '@/infra/refusal-told';
 import { store } from '@/infra/store';
 import { NAMES_THE_PRESS } from '@/infra/unsaved';
@@ -38,7 +39,7 @@ const askKeepers = async (group: string) => {
     doing: 'sent',
     send: () => api.askPastIpBan(group),
     look: async () => {
-      const room = await looked(() => api.group(group, 1));
+      const room = await asMe(group);
       if (room.mine || room.join?.pending) return room;
       if (!room.join) throw new NoAnswer();
       missing = true;

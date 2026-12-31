@@ -95,7 +95,7 @@ const sinceOnServer = (asked: number): { from: number; to: number } => {
   return { from: (asked - gap.most) / 1000 - TIMEOUT_SLACK_SECS, to: (Date.now() - gap.least) / 1000 + TIMEOUT_SLACK_SECS };
 };
 
-const asMe = async (server: string): Promise<GroupRoom> => {
+export const asMe = async (server: string): Promise<GroupRoom> => {
   const room = await looked(() => api.group(server, 1));
   if (room.told && room.told.to !== store.get(meAtom)) throw new NoAnswer();
   return room;
