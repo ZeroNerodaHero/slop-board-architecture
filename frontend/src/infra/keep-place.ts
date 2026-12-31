@@ -209,8 +209,8 @@ export function showRowSpot(el: HTMLElement, list: Element, spot: RowSpot): void
 
 export type LineSpot = { id: string; into: number; below: number };
 
-export function lineSpotIn(el: HTMLElement, list: Element): LineSpot | null {
-  const edge = el.getBoundingClientRect().top;
+export function lineSpotIn(el: HTMLElement, list: Element, off = 0): LineSpot | null {
+  const edge = el.getBoundingClientRect().top + off;
   for (const item of rowsBelow(list.children, edge)) {
     const row = item.querySelector<HTMLElement>('[data-id]');
     if (row?.dataset.id) return { id: row.dataset.id, ...partShown(row, edge) };

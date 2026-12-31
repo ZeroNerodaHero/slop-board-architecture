@@ -573,6 +573,26 @@ for (const [name, starts] of [
     cardsGo()
   })
 
+for (const by of [-23, 39])
+  test(`a chat heard scrolling while its text stands ${by} px off for a moment keeps the line being read in a new width`, () => {
+    const talks = room as unknown as { onWire: (msg: object, channel: string) => void }
+    const comes = (embed: object | null) => act(() => talks.onWire({ type: 'embed', id: line(5).id, embed }, 'talk'))
+    readAt(405)
+    comes({ url: 'https://a.example/', title: 'a page' })
+    globalThis.opened = { from: 10, by }
+    scrolled()
+    draw(1)
+    globalThis.opened = { from: 0, by: 0 }
+    cardsRest()
+    assert.equal(log().scrollTop, 405, 'the text is back in its place')
+    for (const width of [900, 1280]) {
+      turn(width, 20)
+      assert.equal(log().scrollTop, 405, `${width} px wide`)
+    }
+    comes(null)
+    cardsGo()
+  })
+
 test('previews that open one after another do not scroll the chat under a finger or a wheel, and are paid once it rests', () => {
   const row = new FakeElement('p')
   const hands = {
