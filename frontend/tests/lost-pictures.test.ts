@@ -610,6 +610,67 @@ test('one address in a private and a public place: after a log out only the publ
   assert.equal(whole(), 1)
 })
 
+const { keepLoaded, wasLoaded } = await import('../src/infra/media-cache.ts')
+
+for (const [how, next] of [['a log out', null], ['another account', 'bob'], ['an ask who is here', undefined]] as const)
+  test(`the store of shown pictures is emptied by ${how}`, async () => {
+    const [first, second] = [srcOf(), srcOf()]
+    await show([first])
+    keepLoaded(second)
+    assert.deepEqual([wasLoaded(first), wasLoaded(second)], [true, true])
+    store.set(meAtom, next)
+    await settle()
+    assert.deepEqual([wasLoaded(first), wasLoaded(second)], [false, false])
+    assert.deepEqual(boxes(), ['ok'])
+  })
+
+test('the store of shown pictures stays full through a log in and a new name', async () => {
+  const { nameChanged } = await import('../src/infra/atoms/auth-atoms.ts')
+  const usual = stage.answer
+  become(null)
+  const src = srcOf()
+  await show([src])
+  become('ann')
+  await settle()
+  assert.equal(wasLoaded(src), true)
+  stage.answer = (path, search) => (path === '/api/me' ? says(200, { id: 'id-1', name: 'anna' }) : usual(path, search))
+  await nameChanged('anna')
+  await settle()
+  stage.answer = usual
+  assert.equal(store.get(meAtom), 'anna')
+  assert.equal(wasLoaded(src), true)
+})
+
+test('a picture that comes after the account changed is shown and not put in the store', async () => {
+  const [before, after] = [srcOf(), srcOf()]
+  const held: (() => void)[] = (slow = [])
+  await show([before])
+  become(null)
+  become('bob')
+  slow = null
+  for (const answer of held) answer()
+  await settle()
+  assert.deepEqual(boxes(), ['ok'])
+  assert.equal(wasLoaded(before), false)
+  await show([after])
+  assert.equal(wasLoaded(after), true)
+})
+
+test('a lost picture that comes back after the account changed is not put in the store', async () => {
+  const src = srcOf()
+  answerOf = () => 503
+  await show([src])
+  answerOf = () => 'ok'
+  const held: (() => void)[] = (slow = [])
+  await pass(1_000)
+  assert.equal(held.length, 1)
+  become(null)
+  slow = null
+  for (const answer of held) answer()
+  await settle()
+  assert.equal(wasLoaded(src), false)
+})
+
 test('the face of who logs in after a loss is asked for as usual', async () => {
   answerOf = () => 503
   await draw(face(faces(1)[0]!))

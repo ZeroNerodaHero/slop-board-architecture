@@ -4,7 +4,7 @@ import { ApiError } from '@/infra/api';
 import { askAgain, SLOW_MS } from '@/infra/ask-again';
 import { mayRecover, onAccountLeft, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { onEvents } from '@/infra/events';
-import { keepLoaded } from '@/infra/media-cache';
+import { forgetAllLoaded, keepLoaded } from '@/infra/media-cache';
 import { store } from '@/infra/store';
 
 interface Reader {
@@ -151,6 +151,7 @@ export function waitForPicture(src: string, reader: Reader): () => void {
   };
 }
 
+onAccountLeft(forgetAllLoaded);
 onAccountLeft(() => {
   for (const [src, one] of lost) {
     for (const reader of one.readers) if (!reader.forAnyone) one.readers.delete(reader);

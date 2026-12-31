@@ -1,6 +1,7 @@
 import { RiFileDamageLine } from '@remixicon/react';
 import { type CSSProperties, type ImgHTMLAttributes, type ReactNode, type RefObject, useState } from 'react';
 
+import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { usePictureBack } from '@/infra/lost-pictures';
 import { keepLoaded, wasLoaded } from '@/infra/media-cache';
 import { type BoxShape, boxStyle } from '@/infra/picture-size';
@@ -8,10 +9,11 @@ import { useMediaPending } from '@/shared-components/media-context';
 import { cn } from '@/utils/cn';
 
 type Phase = 'loading' | 'ok' | 'bad';
-type Seen = { src: string | null; phase: Phase; instant: boolean };
+type Seen = { src: string | null; phase: Phase; instant: boolean; same: () => boolean };
 
 function seenOf(src: string | null): Seen {
-  return src && wasLoaded(src) ? { src, phase: 'ok', instant: true } : { src, phase: 'loading', instant: false };
+  const loaded = src !== null && wasLoaded(src);
+  return { src, phase: loaded ? 'ok' : 'loading', instant: loaded, same: sameAccount() };
 }
 
 export const SKELETON = 'bg-backgroundTertiary';
@@ -57,7 +59,7 @@ export function MediaBox({
   const seen = state.src === shown ? state : seenOf(shown);
   if (seen !== state) setState(seen);
   const { phase, instant } = seen;
-  usePictureBack(phase === 'bad' ? shown : null, () => setState({ src: shown, phase: 'ok', instant: true }), onError);
+  usePictureBack(phase === 'bad' ? shown : null, () => setState({ ...seen, phase: 'ok', instant: true }), onError);
   return (
     <span
       data-media-box={shown ? phase : 'pending'}
@@ -81,12 +83,12 @@ export function MediaBox({
             loading={instant || !lazy ? 'eager' : 'lazy'}
             decoding={instant ? 'sync' : 'async'}
             onLoad={(e) => {
-              keepLoaded(shown);
-              if (phase !== 'ok') setState({ src: shown, phase: 'ok', instant: false });
+              if (seen.same()) keepLoaded(shown);
+              if (phase !== 'ok') setState({ ...seen, phase: 'ok', instant: false });
               onLoad?.(e.currentTarget);
             }}
             onError={() => {
-              setState({ src: shown, phase: 'bad', instant: false });
+              setState({ ...seen, phase: 'bad', instant: false });
               onError?.();
             }}
             className={cn(
