@@ -255,6 +255,10 @@ const logIn = async (page, state, name) => {
   await page.locator('#auth-submit').click();
   await page.locator('#auth-dialog').waitFor({ state: 'detached' });
   await wait(700);
+  if (page.viewportSize().width >= 768) return;
+  await page.locator('#user-drawer-back').click();
+  await page.locator('[data-drawer-open]').waitFor({ state: 'detached' });
+  await wait(700);
 };
 const uncover = async (page) => {
   await page.locator(`${VIEW} [data-media-slide="open"]`).getByRole('button', { name: 'show sensitive picture' }).click();
