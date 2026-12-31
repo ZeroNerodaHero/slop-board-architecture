@@ -290,10 +290,8 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Small
     if !begun {
         return Small::Late;
     }
-    match step.wait_for(|step| matches!(step, Step::Done(_))).await.as_deref() {
-        Ok(Step::Done(small)) => small.clone(),
-        _ => Small::Late,
-    }
+    let done = step.wait_for(|step| matches!(step, Step::Done(_))).await.map(|step| step.clone());
+    if let Ok(Step::Done(small)) = done { small } else { Small::Late }
 }
 
 fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making> {
