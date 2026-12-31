@@ -2073,7 +2073,7 @@ for (const [how, goes] of Object.entries(AGAIN).filter(([how]) => how !== CLOSED
       await it.answer();
       await ownerEnds(it, form, stored, 1, says);
     });
-for (const [heardOf, newsFirst, form, stored, says] of [['nobody knows of it', false, READY, 'owner', / no answer$/], ['the group shows it', true, 'closed', 'one', null]])
+for (const [heardOf, newsFirst, form, stored, says] of [['nobody knows of it', false, READY, 'owner', /no answer$/], ['the group shows it', true, 'closed', 'one', null]])
   followRow(`the button on the untouched form, its save gets no reply, ${heardOf}: ${says ? 'it stays open and says so' : 'it closes'}`, { waits: GIVEN_UP_MS }, async (it) => {
     it.at.newsFirst = newsFirst;
     await pressedAgain(it, 'the button');
