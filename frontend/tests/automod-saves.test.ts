@@ -32,6 +32,7 @@ registerHooks({
 await import('./alias.ts')
 
 const nothing = () => undefined
+const heard: Record<string, (() => void)[]> = {}
 type FakeNode = Record<string, unknown>
 const page: FakeNode = { nodeType: 9, nodeName: '#document', addEventListener: nothing, removeEventListener: nothing, activeElement: null }
 const nodeOf = (name: string): FakeNode => ({
@@ -59,13 +60,14 @@ Object.assign(globalThis, {
   location: new URL('http://localhost/'),
   localStorage: { getItem: () => null, setItem: nothing, removeItem: nothing },
   HTMLIFrameElement: class {},
-  addEventListener: nothing,
+  addEventListener: (what: string, then: () => void) => void (heard[what] ??= []).push(then),
   removeEventListener: nothing,
   document: { ...page, documentElement: nodeOf('html'), querySelector: () => null, getElementById: () => null, visibilityState: 'visible' }
 })
 
 type Settings = import('../src/infra/api.ts').GroupAutomodSettings
-type Save = { group: string; method: string; body: Partial<Settings>; go: (ok?: boolean) => Promise<void> }
+type Sent = { n: number; parts: Record<string, { n: number }> }
+type Save = { group: string; method: string; body: Partial<Settings>; turn: Sent; keepalive: boolean; cut: () => boolean; breaks: () => Promise<void>; go: (ok?: boolean) => Promise<void> }
 
 const START: Settings = { enabled: true, mode: 'block', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 5 }
 let kept: Record<string, Settings> = {}
@@ -97,13 +99,20 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return now
   }
   if (method === 'PATCH' && older) return reply({}, 405)
-  const { turn: _turn, ...body } = JSON.parse(String(init!.body)) as Partial<Settings> & { turn?: unknown }
+  const { turn, ...body } = JSON.parse(String(init!.body)) as Partial<Settings> & { turn: Sent }
   const ok = await new Promise<boolean>((done, fail) => {
     init?.signal?.addEventListener('abort', () => fail(init.signal?.reason))
     saves.push({
       group,
       method,
       body,
+      turn,
+      keepalive: init?.keepalive ?? false,
+      cut: () => init?.signal?.aborted ?? false,
+      breaks: async () => {
+        fail(new TypeError('Load failed'))
+        await settle()
+      },
       go: async (works = true) => {
         done(works)
         await settle()
@@ -498,4 +507,111 @@ test('the same account back while its save runs picks its changes up', async () 
   await finish()
   assert.deepEqual(saved(), { ...SAME, ban: 6, window: 11 })
   assert.deepEqual(shown(), saved())
+})
+
+const pageLeaves = async () => {
+  heard.pagehide!.forEach((then) => then())
+  await settle()
+}
+
+test('a press without an answer is sent once more when the page goes away, with its own number', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await pageLeaves()
+  const [first, again] = saves
+  assert.deepEqual([saves.length, first!.cut(), first!.keepalive, again!.keepalive, again!.body], [2, true, false, true, { warns_before_ban: 6 }])
+  assert.deepEqual(again!.turn.parts, first!.turn.parts)
+  await pageLeaves()
+  assert.equal(saves.length, 2)
+  await finish(true)
+  assert.deepEqual([saved().ban, error()], [6, ''])
+})
+
+test('every press that is out or waits goes in one save when the page goes away, the last of each', async () => {
+  set('automod-mode', 'censor')
+  await settle()
+  set('automod-ban', 6)
+  set('automod-ban', 7)
+  set('automod-enabled', false)
+  await pageLeaves()
+  const [first, again] = saves
+  assert.deepEqual([saves.length, first!.cut(), again!.body], [2, true, { mode: 'censor', warns_before_ban: 7, enabled: false }])
+  const { mode, warns_before_ban, enabled } = again!.turn.parts
+  assert.equal(mode!.n, first!.turn.parts.mode!.n)
+  assert.ok(mode!.n < warns_before_ban!.n && warns_before_ban!.n < enabled!.n && enabled!.n === again!.turn.n)
+  await again!.go()
+  assert.deepEqual([shown(), error()], [{ ...SAME, enabled: false, mode: 'censor', ban: 7 }, ''])
+  assert.deepEqual(saved(), shown())
+})
+
+test('a page that comes back after it went away saves the next change behind the one it sent', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await pageLeaves()
+  set('automod-window', 11)
+  await settle()
+  assert.equal(saves.length, 2)
+  await saves[1]!.go()
+  assert.deepEqual([saves.length, saves[2]!.body, saves[2]!.keepalive], [3, { window_minutes: 11 }, false])
+  await saves[2]!.go()
+  assert.deepEqual([saved(), shown(), error()], [{ ...SAME, ban: 6, window: 11 }, { ...SAME, ban: 6, window: 11 }, ''])
+})
+
+test('nothing is sent when the page goes away and every press was answered', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await saves.shift()!.go()
+  set('automod-window', 11)
+  await settle()
+  await saves.shift()!.go(false)
+  assert.equal(error(), 'server is down')
+  set('automod-window', 12)
+  await settle()
+  limits.at(-1)!.end.abort(ended.reason)
+  await settle()
+  assert.equal(error(), 'could not reach the server')
+  saves = []
+  await pageLeaves()
+  assert.equal(saves.length, 0)
+})
+
+for (const [who, as] of [['another account', 'bob'], ['nobody', null]] as const)
+  test(`nothing is sent as ${who} when the page goes away`, async () => {
+    set('automod-ban', 6)
+    await settle()
+    set('automod-window', 11)
+    await settle()
+    flushSync(() => store.set(meAtom, as))
+    await pageLeaves()
+    assert.deepEqual([saves.length, saves[0]!.cut()], [1, false])
+    await saves.shift()!.go()
+    assert.deepEqual([saves.length, saved().window], [0, 10])
+  })
+
+test('nothing is sent when the page goes away while the account is checked, and all of it once it is known', async () => {
+  set('automod-ban', 6)
+  await settle()
+  set('automod-window', 11)
+  store.set(viewerUnsureAtom, true)
+  await pageLeaves()
+  assert.equal(saves.length, 1)
+  store.set(viewerUnsureAtom, false)
+  await finish(true)
+  assert.deepEqual([saved(), shown(), error()], [{ ...SAME, ban: 6, window: 11 }, { ...SAME, ban: 6, window: 11 }, ''])
+})
+
+test('a save that broke off is sent once more at once, and told only when that breaks off too', async () => {
+  set('automod-ban', 6)
+  await settle()
+  await saves.shift()!.breaks()
+  assert.deepEqual([saves.length, saves[0]!.keepalive, saves[0]!.body, shown().ban, error()], [1, true, { warns_before_ban: 6 }, 6, ''])
+  await saves.shift()!.go()
+  assert.deepEqual([saved().ban, shown().ban, error()], [6, 6, ''])
+  set('automod-ban', 7)
+  await settle()
+  await saves.shift()!.breaks()
+  await saves.shift()!.breaks()
+  assert.deepEqual([saves.length, shown().ban, error() !== ''], [0, 6, true])
+  await pageLeaves()
+  assert.equal(saves.length, 0)
 })

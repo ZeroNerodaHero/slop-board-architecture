@@ -5135,7 +5135,7 @@
       "how": [
         "In censor mode the word is starred out and the message still goes through.",
         "In block mode the message is refused and the person gets warnings, then a timeout, and a ban if the group turns that on.",
-        "The list holds up to 500 words of up to 64 letters. A change sends only what you pressed. If a change fails after you closed the window, the group's page says so.",
+        "The list holds up to 500 words of up to 64 letters. A change sends only what you pressed, also when you close the page right after. If a change fails after you closed the window, the group's page says so.",
         "Owners and roles with the bypass filter power are not checked."
       ],
       "also": [

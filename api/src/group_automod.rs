@@ -237,7 +237,7 @@ async fn save_settings(s: &AppState, group: &str, who: &crate::auth::Account, bo
     let mut tx = s.db.begin().await?;
     let mut book = save_turns::of_group(&mut tx, group).await?;
     let by = save_turns::by(who.id, &body.turn);
-    let mut writes = |part: &str| book.asks(&format!("filter:{part}"), by, Now::Unheard) == Way::Write;
+    let mut writes = |part: &str| book.asks_part(&format!("filter:{part}"), part, by, Now::Unheard) == Way::Write;
     let enabled = body.enabled.filter(|_| writes("enabled"));
     let mode = body.mode.filter(|_| writes("mode"));
     let warns_before_timeout = body.warns_before_timeout.filter(|_| writes("warns_before_timeout"));

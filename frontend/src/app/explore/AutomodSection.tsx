@@ -6,10 +6,10 @@ import { listedTwin, listPhase, WORD_CAP, withFirst } from '@/app/explore/mod-li
 import { turnKey, useBox } from '@/app/explore/useKeptField';
 import { clearOnEscape, ListBox, Marked, ModField, usePaged, useSlashFocus } from '@/app/explore/ModLists';
 import { api, ApiError, type AutomodMode, type GroupAutomodSettings, type GroupBannedWord, leftUnwritten, messageOf, refusedForSure, statusOf, type WordsPage } from '@/infra/api';
-import { meAtom, sameAccount, untilViewerSure } from '@/infra/atoms/auth-atoms';
+import { meAtom, sameAccount, untilViewerSure, viewerSure } from '@/infra/atoms/auth-atoms';
 import { presses } from '@/infra/atoms/group-presses';
 import { SAVE_WAIT_MS, whyNotSaved } from '@/infra/atoms/notification-atoms';
-import { inTurn } from '@/infra/in-turn';
+import { inTurn, type Pressed, pressedNow, type Turn } from '@/infra/in-turn';
 import { isWriterChanged } from '@/infra/page-account';
 import { store } from '@/infra/store';
 import { Button } from '@/shared-components/Button';
@@ -60,6 +60,8 @@ interface Saves {
   kept: GroupAutomodSettings | null;
   waiting: Partial<GroupAutomodSettings>;
   unsure: Partial<GroupAutomodSettings>;
+  presses: Record<string, Pressed>;
+  out: Turn<unknown> | null;
   show: ((settings: GroupAutomodSettings, why: string) => void) | null;
 }
 
@@ -73,29 +75,36 @@ function shownFor(kept: GroupAutomodSettings, sent: Partial<GroupAutomodSettings
   return Object.fromEntries(Object.keys(sent).map((key) => [key, kept[key as keyof GroupAutomodSettings]]));
 }
 
-async function save(mine: Saves, from: GroupAutomodSettings) {
-  let kept = from;
-  let why = '';
-  running.add(mine);
-  while (Object.keys(mine.waiting).length > 0) {
-    await untilViewerSure();
-    if (store.get(meAtom) !== mine.me) break;
-    const sent = mine.waiting;
-    try {
-      const part = { ...mine.unsure, ...sent };
-      kept = await api.saveGroupAutomod(mine.server, part, { ...kept, ...part }, SAVE_WAIT_MS);
-      mine.kept = kept;
-      mine.unsure = {};
-      mine.waiting = notYetSent(mine.waiting, sent);
-    } catch (err) {
-      if (!refusedForSure(err)) mine.unsure = { ...mine.unsure, ...shownFor(kept, sent) };
-      if (mine.waiting !== sent) continue;
-      mine.waiting = {};
-      why = whyNotSaved(err);
-    }
+async function send(mine: Saves, turn: Turn<unknown>) {
+  if (!viewerSure()) await untilViewerSure();
+  if (turn.cut.aborted) return;
+  if (store.get(meAtom) !== mine.me) {
+    running.delete(mine);
+    return;
   }
+  const { kept, waiting: sent } = mine;
+  if (!kept || Object.keys(sent).length === 0) return;
+  turn.leaving?.cut();
+  mine.out = turn;
+  const part = { ...mine.unsure, ...sent };
+  const parts = Object.fromEntries(Object.entries(mine.presses).filter(([key]) => key in sent));
+  let why = '';
+  try {
+    const now = await api.saveGroupAutomod(mine.server, part, { ...kept, ...part }, turn, parts, SAVE_WAIT_MS);
+    if (mine.out !== turn) return;
+    mine.kept = now;
+    mine.unsure = {};
+    mine.waiting = notYetSent(mine.waiting, sent);
+  } catch (err) {
+    if (mine.out !== turn) return;
+    if (!refusedForSure(err)) mine.unsure = { ...mine.unsure, ...shownFor(kept, sent) };
+    if (mine.waiting !== sent) return;
+    mine.waiting = {};
+    why = whyNotSaved(err);
+  }
+  if (Object.keys(mine.waiting).length > 0) return;
   running.delete(mine);
-  if (store.get(meAtom) === mine.me) mine.show?.(kept, why);
+  if (store.get(meAtom) === mine.me) mine.show?.(mine.kept ?? kept, why);
 }
 
 const wordKey = (w: GroupBannedWord) => w.normalized;
@@ -122,7 +131,7 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
 
   useEffect(() => {
     let live = true;
-    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, unsure: {}, show: null };
+    const mine: Saves = [...running].find((s) => s.server === server && s.me === me) ?? { server, me, kept: null, waiting: {}, unsure: {}, presses: {}, out: null, show: null };
     saves.current = mine;
     mine.show = (got, why) => {
       setSettings(got);
@@ -149,9 +158,12 @@ export function AutomodSection({ server, run }: { server: string; run: Run }) {
   function change(part: Partial<GroupAutomodSettings>) {
     const mine = saves.current;
     if (!mine?.kept) return;
+    const pressed = pressedNow();
     mine.waiting = { ...mine.waiting, ...part };
+    for (const key of Object.keys(part)) mine.presses[key] = pressed;
     setSettings({ ...mine.kept, ...mine.waiting });
-    if (!running.has(mine)) void save(mine, mine.kept);
+    running.add(mine);
+    void inTurn(turnKey(server, 'filter'), (_, turn) => send(mine, turn), false, { by: mine, pressed });
   }
 
   const term = draft.trim();
