@@ -134,7 +134,7 @@ impl Book {
         let changes = !lost && now == Now::Other;
         if changes || mine.is_some() {
             self.dirty = true;
-            let kept = self.fields.entry(field.to_owned()).or_default();
+            let kept = self.fields.entry(field.to_owned()).or_insert_with(|| Field { at: changed_at, ..Field::default() });
             kept.secs = secs;
             if changes {
                 self.seq += 1;
@@ -296,8 +296,22 @@ mod tests {
             let mut stored = Book::of(book.changed().unwrap());
             assert!(!stored.fields.contains_key("about"));
             assert_eq!(stored.asks("about", Some((ann, &late(at - 1))), Now::Other), Way::Left);
+            let other: Turn = serde_json::from_value(json!({ "page": "r", "n": 1, "seen": at - 1 })).unwrap();
+            assert_eq!(stored.asks("about", Some((ann, &other)), Now::Other), Way::Left, "a press that was left does not make it forgotten");
             assert_eq!(stored.asks("about", Some((moss, &late(at))), Now::Other), Way::Write);
         }
+    }
+
+    #[test]
+    fn asking_for_what_is_stored_does_not_make_a_forgotten_change_unseen() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let mut book = Book::of(json!({ "seq": 5, "gone": 4 }));
+        let late = |page: &str, seen: i64| -> Turn { serde_json::from_value(json!({ "page": page, "n": 1, "seen": seen })).unwrap() };
+        assert_eq!(book.asks("about", Some((ann, &turn("p", 1))), Now::Same), Way::Write);
+        let mut stored = Book::of(book.changed().unwrap());
+        assert_eq!(stored.asks("about", Some((moss, &late("q", 3))), Now::Other), Way::Left);
+        assert_eq!(stored.asks("about", Some((moss, &late("r", 4))), Now::Other), Way::Write);
+        assert_eq!(stored.seq(), 6);
     }
 
     #[test]
