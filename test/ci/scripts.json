@@ -161,6 +161,7 @@
     { "script": "thread-keyboard", "on": "build", "engines": ["chromium", "webkit"], "seconds": 15 },
     { "script": "thread-landing", "on": "build", "engines": ["chromium", "webkit"], "seconds": 50 },
     { "script": "thread-turn", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 60, "webkit": 80 } },
+    { "script": "thread-cards", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "thread-embeds", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "video-links", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 25 } },
     { "script": "windows-keep-page", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": { "chromium": 95, "webkit": 245 } },

@@ -44,6 +44,7 @@ const NAMED: &str = "WITH asked AS (SELECT id, id::text AS dashed, replace(id::t
      UNION SELECT image_id FROM board_posts WHERE image_id = ANY($1)
      UNION SELECT audio_id FROM board_posts WHERE audio_id = ANY($1)
      UNION SELECT image_id FROM board_post_images WHERE image_id = ANY($1)
+     UNION SELECT image_id FROM board_post_cards WHERE image_id = ANY($1)
      UNION SELECT poster FROM board_post_files WHERE poster = ANY($1)
      UNION SELECT video_id FROM board_post_files WHERE video_id = ANY($1)
      UNION SELECT thumb_image_id FROM board_threads WHERE thumb_image_id = ANY($1)";

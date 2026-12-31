@@ -4,10 +4,11 @@ import { type FocusEvent as ReactFocusEvent, memo, useCallback, useEffect, useLa
 import { Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom'
 
 import { BoardDropZone, ReplyComposer, type ReplyTarget } from '@/app/board/compose'
-import { askedPosts, boardKeys, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
+import { askedPosts, boardKeys, hideCard, useAsks, useMine, useThreadPosts, useThreadView } from '@/app/board/data'
 import { BoardError, failureOf } from '@/app/board/failure'
 import { PostAttachments } from '@/app/board/attach-row'
 import { HumanCheck, useHumanTokens } from '@/app/board/human'
+import { KeepOverCards } from '@/app/board/keep-cards'
 import { openedThread } from '@/app/board/lead'
 import { PostEmbeds } from '@/app/board/post-embeds'
 import { plainSnippet } from '@/app/board/post-format'
@@ -23,7 +24,7 @@ import { ApiError } from '@/infra/api'
 import { meAtom, onAccountLeft, openAuthDialog, sameAccount } from '@/infra/atoms/auth-atoms'
 import { chatStyleAtom } from '@/infra/atoms/settings-atoms'
 import { keptTops } from '@/infra/kept-tops'
-import { holdPlace, type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
+import { holdPlace, keepRowOver, type RowSpot, rowSpotIn, showRowSpot } from '@/infra/keep-place'
 import { forgetScroll, pressing, userScrolling, watchScrollIntent } from '@/infra/keyboard'
 import { COMPOSER_BOTTOM } from '@/infra/mobile'
 import { mediaKey, stepIn } from '@/infra/media-gallery'
@@ -141,6 +142,7 @@ const PostLine = memo(function PostLine({
   onAsk,
   onJump,
   onQuote,
+  onHideCard,
   known,
   replies,
   op
@@ -153,6 +155,7 @@ const PostLine = memo(function PostLine({
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
   onQuote: (id: number) => void
+  onHideCard?: (post: Post) => void
   known: ReadonlyMap<number, Post>
   replies: number
   op: boolean
@@ -243,7 +246,7 @@ const PostLine = memo(function PostLine({
               <PostText text={post.text} known={known} onJump={onJump} />
             </div>
           )}
-          <PostEmbeds text={post.text} />
+          <PostEmbeds text={post.text} still={post.still} card={post.card} onHide={onHideCard && (() => onHideCard(post))} />
       </div>
     </article>
   )
@@ -257,7 +260,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   const shape = useAtomValue(chatStyleAtom)
   const me = useAtomValue(meAtom)
   const { thread: found, missing, failure, retry, more, rest, loadMore, loadToEnd } = useThreadPosts(board, slug)
-  const mine = useMine(board, slug)
+  const { mine, hidesCards } = useMine(board, slug)
   useThreadView(board, slug)
   const opened = found && openedThread(spec, slug, found)
   useKeepOpened(opened, missing ? { board, slug } : null)
@@ -270,6 +273,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   const [view, setView] = useState<{ post: number; key: string } | null>(null)
   const [reply, setReply] = useState<ReplyTarget | null>(null)
   const [askFailed, setAskFailed] = useState<string | null>(null)
+  const [hideFailed, setHideFailed] = useState<string | null>(null)
   const [askSure, setAskSure] = useState<((sure: boolean) => void) | null>(null)
   useLayoutEffect(
     () =>
@@ -477,6 +481,22 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
     },
     [pinPost]
   )
+  const onHideCard = useCallback(
+    (post: Post) => {
+      hideCard(board, slug, post).catch((err) => setHideFailed(failureOf(err)))
+    },
+    [board, slug, setHideFailed]
+  )
+  const keepOverCards = (grew: boolean) => {
+    const el = scroller.current
+    if (!el || !posts.current) return null
+    if (pin.current !== null) return () => void holdPin()
+    const back = keepRowOver(el, posts.current, grew)
+    return () => {
+      back()
+      held.current = el.scrollTop
+    }
+  }
   const jump = useCallback((id: number) => {
     pin.current = null
     setLit(id)
@@ -699,6 +719,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
             >
               {phone && <PhoneThreadHead subject={thread.subject} />}
               <div ref={posts} className={cn(!closed && (phone && !reply ? 'pb-1.5' : 'pb-9'))}>
+              <KeepOverCards posts={thread.posts} keep={keepOverCards}>
               {thread.posts.map((post) => (
                 <OpenMediaContext.Provider key={post.id} value={openFrom(post)}>
                   {phone ? (
@@ -711,6 +732,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
                       onAsk={onAsk}
                       onJump={jump}
                       onQuote={onQuote}
+                      onHideCard={hidesCards ? onHideCard : undefined}
                       known={byId}
                     />
                   ) : (
@@ -723,6 +745,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
                       onAsk={onAsk}
                       onJump={jump}
                       onQuote={onQuote}
+                      onHideCard={hidesCards ? onHideCard : undefined}
                       known={byId}
                       replies={backlinks.get(post.id) ?? 0}
                       op={post.op}
@@ -730,6 +753,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
                   )}
                 </OpenMediaContext.Provider>
               ))}
+              </KeepOverCards>
               </div>
             </div>
             <div
@@ -785,6 +809,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
           />
         )}
         {askFailed && <BoardError id="ask-failed" words={askFailed} onClose={() => setAskFailed(null)} />}
+        {hideFailed && <BoardError id="hide-failed" words={hideFailed} onClose={() => setHideFailed(null)} />}
         {askSure && (
           <ConfirmDialog
             id="ask-confirm"

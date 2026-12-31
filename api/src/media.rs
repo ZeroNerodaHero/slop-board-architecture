@@ -428,7 +428,7 @@ pub(crate) enum Unlisted {
 
 pub(crate) async fn on_a_board(db: impl sqlx::PgExecutor<'_>, kind: Kind, id: Uuid) -> Result<bool, sqlx::Error> {
     let sql = match kind {
-        Kind::Image => "SELECT EXISTS (SELECT 1 FROM board_posts WHERE image_id = $1) OR EXISTS (SELECT 1 FROM board_post_images WHERE image_id = $1)",
+        Kind::Image => "SELECT EXISTS (SELECT 1 FROM board_posts WHERE image_id = $1) OR EXISTS (SELECT 1 FROM board_post_images WHERE image_id = $1) OR EXISTS (SELECT 1 FROM board_post_cards WHERE image_id = $1)",
         Kind::Audio => "SELECT EXISTS (SELECT 1 FROM board_posts WHERE audio_id = $1)",
         Kind::Video | Kind::File => return Ok(false),
     };

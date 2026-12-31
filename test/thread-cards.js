@@ -1,0 +1,293 @@
+const playwright = require('./browser');
+const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, '');
+const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
+const ONLY = new RegExp(process.env.ONLY || '');
+const LANES = Number(process.env.LANES || 3);
+const SHOTS = process.env.SHOTS;
+const NOW = Date.now();
+const TUBE = 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+const STORY = 'https://news.example.com/story';
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+const expect = (cond, what) => {
+  if (!cond) throw new Error(what);
+};
+const BOARD = { slug: 'tech', title: 'tech', hue: 210, slots: 100, threads: 1, posts: 30, images: 2, archived: 0, category: 'main', postMax: 2000 };
+const picId = (n) => `0c8f1b0e-1111-4222-8333-${String(n).padStart(12, '0')}`;
+const image = (n) => ({ id: picId(n), src: `/api/chat-images/${picId(n)}`, aspect: n % 2 ? 1.5 : 0.75 });
+const post = (id, text, pictures = [], over = {}) => ({ id, text, at: NOW - 9e6 + id * 60000, op: id === 1, images: pictures.map(image), audio: null, file: null, reply: null, ...over });
+const card = (n, over = {}) => ({ url: STORY, site: 'example news', title: 'a bridge opens over the river after nine years', description: 'more words', image: { id: picId(n), width: 864, height: 486 }, ...over });
+const STILL = { url: TUBE, image: { id: picId(90), width: 480, height: 360 } };
+const drawing = (n) => `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="100%" height="100%" fill="hsl(${(n * 47) % 360} 45% 35%)"/><circle cx="600" cy="200" r="90" fill="hsl(${(n * 47 + 40) % 360} 70% 65%)"/><path d="M0 600L300 260 520 480 680 340 900 600z" fill="hsl(${(n * 47 + 200) % 360} 35% 25%)"/></svg>`;
+const SHOWN = [
+  post(1, `two pictures, words, a video ${TUBE} and a page ${STORY}`, [1, 2], { card: card(3), still: STILL }),
+  post(2, STORY, [], { card: card(4) }),
+  post(3, `a page without a picture ${STORY}`, [], { card: card(5, { image: undefined }) }),
+  post(4, `only a video ${TUBE}`, [], { still: STILL }),
+  post(5, 'nothing to show')
+];
+const LONG = Array.from({ length: 30 }, (_, i) => post(i + 1, `comment ${i + 1} with ${'a few more words '.repeat(1 + (i % 4))}${i % 3 ? '' : STORY}`));
+
+function answer(url, posts) {
+  const p = url.pathname;
+  if (p === '/api/me') return { id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true };
+  if (p === '/api/boards') return { boards: [BOARD], totals: BOARD, at: NOW };
+  if (p.endsWith('/mine')) return { postIds: [], hidesCards: true };
+  if (p === '/api/boards/tech/threads/one') return { board: BOARD, thread: { subject: 'videos and links', archived: false, closed: false, replies: posts.length - 1, views: 9, posts, hasMoreAfter: false } };
+  if (p === '/api/boards/tech/threads') return { board: BOARD, threads: [], next: null };
+  if (p === '/api/me/board-filters') return { hiddenBoards: [], words: [], hiddenThreads: [] };
+  if (p === '/api/notifications') return { settings: {}, items: [] };
+  if (p === '/api/config/turnstile') return { enabled: false, siteKey: null };
+  if (p === '/api/oauth/providers') return { providers: [] };
+  if (p === '/api/news' || p === '/api/feed') return { posts: [] };
+  if (['/api/groups', '/api/following', '/api/dms', '/api/people'].includes(p)) return [];
+  return undefined;
+}
+
+async function open(browser, { width, posts, refuse = false }) {
+  const phone = width < 768;
+  const context = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, deviceScaleFactor: SHOTS ? 2 : 1, hasTouch: phone, isMobile: phone, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  await context.addInitScript(() => {
+    if (window !== top) return;
+    delete window.SharedWorker;
+    delete window.RTCPeerConnection;
+  });
+  const state = { live: false, push: () => {}, asked: [], pictures: [], hidden: [] };
+  await context.routeWebSocket(/.*/, () => {});
+  await context.routeWebSocket(/\/rt$/, (ws) => {
+    state.push = (frame) => ws.send(JSON.stringify(frame));
+    ws.onMessage((raw) => {
+      const said = JSON.parse(String(raw));
+      if (said.type === 'hello') state.push({ type: 'ready' });
+      if (said.type === 'sub') state.push({ type: 'subbed', rev: said.rev, topics: said.topics, refused: [], evicted: [] });
+      state.live ||= said.type === 'sub' && said.topics.includes('board:tech:one');
+    });
+  });
+  const { host } = new URL(BASE);
+  await context.route((url) => url.host !== host, (route) => {
+    const url = new URL(route.request().url());
+    if (!/^https?:$/.test(url.protocol)) return route.fallback();
+    state.asked.push(url.host);
+    return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body style="background:#123">player' });
+  });
+  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt|events)\//, (route) => {
+    const url = new URL(route.request().url());
+    const picture = url.pathname.match(/^\/api\/chat-images\/0c8f1b0e-1111-4222-8333-(\d+)$/)?.[1];
+    if (picture) {
+      state.pictures.push(Number(picture));
+      return route.fulfill({ contentType: 'image/svg+xml', body: drawing(Number(picture)) }).catch(() => undefined);
+    }
+    if (url.pathname.endsWith('/card/hide')) {
+      state.hidden.push(url.pathname);
+      return route.fulfill(refuse ? { status: 403, contentType: 'application/json', body: '{"error":"admins only"}' } : { status: 204 }).catch(() => undefined);
+    }
+    const body = answer(url, posts);
+    return route.fulfill({ status: body === undefined ? 404 : 200, contentType: 'application/json', body: JSON.stringify(body ?? { error: 'none' }) }).catch(() => undefined);
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  await page.goto(`${BASE}/board/tech/one`, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.locator('#p1').waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  for (let tries = 0; !state.live && tries < 200; tries += 1) await wait(50);
+  expect(state.live, 'the thread never asked for its live news');
+  await wait(300);
+  const send = (id, what, part = 'card') => state.push({ type: 'board_post_card', board: 'tech', slug: 'one', postId: id, part, card: what });
+  return { page, state, send };
+}
+
+const scrollTo = (page, where) =>
+  page.evaluate(async (where) => {
+    const el = document.getElementById('thread');
+    if (where === 'end') el.scrollTop = el.scrollHeight;
+    else el.scrollTop += document.getElementById(where).getBoundingClientRect().top - el.getBoundingClientRect().top - 90;
+    await new Promise((done) => setTimeout(done, 250));
+  }, where);
+
+const record = (page, id) =>
+  page.evaluate((id) => {
+    const el = document.getElementById('thread');
+    window.seen = [];
+    const look = () => {
+      window.seen.push({ row: document.getElementById(id).getBoundingClientRect().top, end: el.scrollHeight - el.scrollTop - el.clientHeight, cards: document.querySelectorAll('[data-link-embed]').length });
+      window.frame = requestAnimationFrame(look);
+    };
+    look();
+  }, id);
+
+const recorded = async (page, cards) => {
+  await page.waitForFunction((n) => document.querySelectorAll('[data-link-embed]').length === n, cards);
+  await wait(400);
+  return page.evaluate(() => (cancelAnimationFrame(window.frame), window.seen));
+};
+
+const spread = (all) => Math.max(...all) - Math.min(...all);
+
+const TESTS = {};
+for (const width of [1440, 390]) {
+  TESTS[`${width} wide: pictures, the text, the player with its still, then the card`] = async (start) => {
+    const { page, state } = await start({ width, posts: SHOWN });
+    const all = await page.evaluate(() =>
+      [1, 2, 3, 4, 5].map((n) => {
+        const row = document.getElementById(`p${n}`);
+        const edges = (el) => {
+          const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+          return { left, top, right, bottom, width, height };
+        };
+        const own = (el) => !el.closest('[data-embeds], [data-link-embed]');
+        const words = [...row.querySelectorAll('p')].filter(own);
+        return {
+          row: edges(row),
+          pictures: [...row.querySelectorAll('img')].filter((el) => own(el) && el.getBoundingClientRect().height > 60).map(edges),
+          words: words.length ? edges(words.at(-1)) : null,
+          players: [...row.querySelectorAll('[data-embed]')].map(edges),
+          cards: [...row.querySelectorAll('[data-link-embed]')].map(edges),
+          boxes: [...row.querySelectorAll('[data-embed-image]')].map(edges)
+        };
+      })
+    );
+    expect(all.map((one) => `${one.players.length}${one.cards.length}${one.boxes.length}`).join() === '111,011,010,100,000', `players, cards and their pictures: ${JSON.stringify(all.map((one) => [one.players.length, one.cards.length, one.boxes.length]))}`);
+    expect(all[0].pictures.length >= 2 && all[0].pictures.every((one) => one.top < all[0].words.top), 'the pictures are not above the text');
+    for (const [i, { row, words, players, cards }] of all.entries()) {
+      let foot = words?.bottom ?? row.top;
+      for (const one of [...players, ...cards]) {
+        expect(one.top >= foot - 0.5, `p${i + 1}: something under the text starts at ${one.top}, above ${foot}`);
+        expect(one.left >= row.left && one.right <= row.right + 0.5 && one.bottom <= row.bottom + 0.5, `p${i + 1}: it leaves the post`);
+        foot = one.bottom;
+      }
+      for (const one of cards) expect(one.width <= 360.5, `p${i + 1}: the card is ${one.width} wide`);
+    }
+    expect(Math.abs(all[1].boxes[0].width / all[1].boxes[0].height - 16 / 9) < 0.02, 'the picture box has another shape');
+    expect(state.asked.length === 0, `asked other sites: ${state.asked}`);
+    expect(state.pictures.includes(90), 'the still was never asked for');
+    if (!SHOTS) return;
+    await page.screenshot({ path: `${SHOTS}/cards-${width}-first.png` });
+    await page.locator('#p2').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await wait(500);
+    await page.screenshot({ path: `${SHOTS}/cards-${width}-comments.png` });
+  };
+
+  TESTS[`${width} wide: a card arrives above without moving what is read`] = async (start) => {
+    const { page, send } = await start({ width, posts: LONG });
+    await scrollTo(page, 'p20');
+    await record(page, 'p20');
+    send(4, card(4));
+    send(7, card(7, { image: undefined }));
+    const seen = await recorded(page, 2);
+    expect(spread(seen.map((one) => one.row)) <= 1, `the row being read moved: ${[...new Set(seen.map((one) => Math.round(one.row)))]}`);
+    await record(page, 'p20');
+    send(4, null);
+    const after = await recorded(page, 1);
+    expect(spread(after.map((one) => one.row)) <= 1, `it moved as a card was hidden: ${[...new Set(after.map((one) => Math.round(one.row)))]}`);
+  };
+
+  TESTS[`${width} wide: a card under what is read, and one at the top, move nothing`] = async (start) => {
+    const { page, send } = await start({ width, posts: LONG });
+    await record(page, 'p1');
+    send(1, card(4));
+    send(25, card(5));
+    const seen = await recorded(page, 2);
+    expect(spread(seen.map((one) => one.row)) <= 1, `the first post moved: ${[...new Set(seen.map((one) => Math.round(one.row)))]}`);
+    const { pictures } = await page.evaluate(() => ({ pictures: document.querySelectorAll('#p25 [data-embed-image] img').length }));
+    expect(pictures <= 1, 'more than one picture in a card');
+  };
+
+  TESTS[`${width} wide: a thread at its end stays there`] = async (start) => {
+    const { page, send } = await start({ width, posts: LONG });
+    await scrollTo(page, 'end');
+    await record(page, 'p30');
+    send(30, card(4));
+    const seen = await recorded(page, 1);
+    const far = seen.filter((one) => one.end > 1.5);
+    expect(far.length === 0, `it left the end: ${far.map((one) => Math.round(one.end))}`);
+    await record(page, 'p30');
+    send(4, card(6));
+    const above = await recorded(page, 2);
+    expect(above.every((one) => one.end <= 1.5) && spread(above.map((one) => one.row)) <= 1, 'a card further up moved the end');
+  };
+
+  TESTS[`${width} wide: hiding a card, and a refusal that brings it back`] = async (start) => {
+    for (const refuse of [false, true]) {
+      const { page, state } = await start({ width, posts: SHOWN, refuse });
+      const hide = page.locator('#p2 [data-embed-hide]');
+      await page.locator('#p2 [data-link-embed]').scrollIntoViewIfNeeded();
+      if (width > 768) await page.locator('#p2 [data-link-embed]').hover();
+      await hide.click();
+      for (let tries = 0; !state.hidden.length && tries < 100; tries += 1) await wait(50);
+      expect(state.hidden.join() === '/api/boards/tech/threads/one/posts/2/card/hide', `asked ${state.hidden}`);
+      if (refuse) await page.locator('#hide-failed').waitFor();
+      await wait(200);
+      expect((await page.locator('#p2 [data-link-embed]').count()) === Number(refuse), refuse ? 'the refused card stayed away' : 'the card still shows');
+    }
+  };
+
+  TESTS[`${width} wide: a tile with its still opens the player only after a press`] = async (start) => {
+    const { page, state } = await start({ width, posts: SHOWN });
+    const tile = page.locator('#p4 [data-embed]');
+    await tile.scrollIntoViewIfNeeded();
+    await page.locator('#p4 [data-embed] img').waitFor();
+    const was = await tile.boundingBox();
+    expect((await page.locator('iframe').count()) === 0 && state.asked.length === 0, `asked before a press: ${state.asked}`);
+    await tile.locator('[data-embed-play]').click();
+    await tile.locator('iframe').waitFor();
+    for (let tries = 0; !state.asked.length && tries < 100; tries += 1) await wait(50);
+    expect(state.asked.length > 0 && state.asked.every((one) => one === 'www.youtube-nocookie.com'), `asked ${state.asked}`);
+    const now = await tile.boundingBox();
+    expect(Math.abs(now.width - was.width) < 0.5 && Math.abs(now.height - was.height) < 0.5, 'the tile changed its size');
+  };
+
+  TESTS[`${width} wide: a still arrives live in the room its tile had`] = async (start) => {
+    const { page, send } = await start({ width, posts: [post(1, 'words'), post(2, TUBE), post(3, 'under it')] });
+    const at = () => page.locator('#p3').boundingBox();
+    const was = await at();
+    send(2, STILL, 'still');
+    await page.locator('#p2 [data-embed] img').waitFor();
+    expect(Math.abs((await at()).y - was.y) < 0.5, 'the comment under it moved');
+  };
+}
+
+TESTS['390 wide: pressing comment snaps to the end, and a card leaves it there'] = async (start) => {
+  const { page, send } = await start({ width: 390, posts: LONG });
+  await scrollTo(page, 'p10');
+  await page.locator('#reply-text').tap();
+  await page.waitForFunction(() => {
+    const el = document.getElementById('thread');
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= 1.5;
+  });
+  await wait(700);
+  await record(page, 'p30');
+  send(30, card(4));
+  send(6, card(6));
+  const seen = await recorded(page, 2);
+  const far = seen.filter((one) => one.end > 1.5);
+  expect(far.length === 0, `it left the end in ${far.length} of ${seen.length} frames, last ${JSON.stringify(seen.at(-1))}`);
+};
+
+(async () => {
+  let failed = 0;
+  for (const engine of ENGINES) {
+    const browser = await playwright[engine].launch();
+    const jobs = Object.entries(TESTS).filter(([name]) => ONLY.test(`${engine}: ${name}`));
+    const lane = async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) {
+        const [name, run] = job;
+        const pages = [];
+        try {
+          await run(async (options) => {
+            const opened = await open(browser, options);
+            pages.push(opened.page);
+            return opened;
+          });
+          console.log(`PASS  ${engine}: ${name}`);
+        } catch (e) {
+          failed += 1;
+          console.log(`FAIL  ${engine}: ${name}  ${e.message.split('\n')[0]}`);
+        }
+        await Promise.all(pages.map((page) => page.context().close()));
+      }
+    };
+    await Promise.all(Array.from({ length: LANES }, lane));
+    await browser.close();
+  }
+  console.log(failed ? `${failed} FAILED` : 'ALL PASS');
+  process.exit(failed ? 1 : 0);
+})();

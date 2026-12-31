@@ -78,6 +78,7 @@ pub(crate) async fn sweep(s: AppState) {
     let mut tick = ticks();
     loop {
         tick.tick().await;
+        crate::board_cards::sweep(&s).await;
         if !lease(&s).await {
             continue;
         }

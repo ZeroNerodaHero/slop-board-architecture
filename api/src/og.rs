@@ -40,7 +40,7 @@ const TWITCH_PAGES: [&str; 19] = [
     "activate",
 ];
 const STREAMABLE_PAGES: [&str; 3] = ["login", "privacy", "terms"];
-const STOPS: &str = "\u{3001}\u{3002}\u{ff0c}\u{ff0e}\u{ff01}\u{ff1f}\u{ff1a}\u{ff1b}\u{2026}\u{2014}\u{201c}\u{201d}\u{ff08}\u{ff09}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{300a}\u{300b}\u{3008}\u{3009}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
+pub(crate) const STOPS: &str = "\u{3001}\u{3002}\u{ff0c}\u{ff0e}\u{ff01}\u{ff1f}\u{ff1a}\u{ff1b}\u{2026}\u{2014}\u{201c}\u{201d}\u{ff08}\u{ff09}\u{300c}\u{300d}\u{300e}\u{300f}\u{3010}\u{3011}\u{300a}\u{300b}\u{3008}\u{3009}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}";
 const TRAIL: &str = ".,;:!?'\"\u{00bb}\u{201d}\u{2019}";
 const BRACKETS: [(char, char); 4] = [('(', ')'), ('[', ']'), ('{', '}'), ('<', '>')];
 
@@ -510,6 +510,10 @@ pub(crate) fn plays_inline(url: &Url) -> bool {
     if VIDEO_HOSTS.contains(&site_host(url).as_str()) {
         return true;
     }
+    is_video_file(url)
+}
+
+pub(crate) fn is_video_file(url: &Url) -> bool {
     let path = url.path().to_ascii_lowercase();
     [".mp4", ".webm", ".mov"].iter().any(|ext| path.ends_with(ext))
 }

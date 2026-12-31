@@ -207,6 +207,15 @@ export function showRowSpot(el: HTMLElement, list: Element, spot: RowSpot): void
   }
 }
 
+export function keepRowOver(el: HTMLElement, list: Element, grew: boolean): () => void {
+  const left = el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (!grew && el.scrollTop > 0 && left <= END_PX) return () => void (el.scrollTop = el.scrollHeight - el.clientHeight - left);
+  const row = rowsBelow(list.children, el.getBoundingClientRect().top)[0];
+  if (el.scrollTop <= 0 || !row) return () => undefined;
+  const at = row.getBoundingClientRect().top - el.getBoundingClientRect().top;
+  return () => bring(el, row, 0, at);
+}
+
 export type LineSpot = { id: string; into: number; below: number };
 
 export function lineSpotIn(el: HTMLElement, list: Element, off = 0): LineSpot | null {

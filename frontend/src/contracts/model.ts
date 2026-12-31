@@ -1,4 +1,5 @@
 import type { GroupBadge } from '@/infra/api'
+import type { LinkEmbed } from '@/infra/link-embed'
 
 export const SEND_TIMEOUT_MS = 30_000
 
@@ -77,6 +78,8 @@ export interface Post {
   fileAt?: number | null
   reply: ReplyPreview | null
   author?: Author
+  card?: LinkEmbed | null
+  still?: LinkEmbed | null
 }
 
 export interface Thread {
@@ -166,6 +169,16 @@ export interface BoardPostRemoved {
   postId: number
   images?: number
   last?: LastReply[]
+}
+
+export type CardPart = 'card' | 'still'
+
+export interface BoardPostCard {
+  board: string
+  slug: string
+  postId: number
+  part: CardPart
+  card: unknown
 }
 
 export interface BoardThreadState {
