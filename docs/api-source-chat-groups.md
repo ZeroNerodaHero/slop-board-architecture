@@ -1568,7 +1568,7 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `struct Turn`: What a page sends with a save: its word, the number of the press, and what it had seen. `after` names the pages the tab showed before it.
 
-`struct Book`: One row's `save_turns`: the counter and, for each field, its last change and the newest press of each page. It is read and written under that row's lock. One that cannot be read is an empty one.
+`struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), whose page that was, and the newest press of each page. `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
 
 `fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
 
@@ -1576,7 +1576,7 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `fn page_key`: The account and the page's word, hashed: a page's number means nothing for another account, and the row names nobody.
 
-`fn prune`: What is older than an hour goes, and beyond 64 presses an account pushes out its own oldest.
+`fn prune`: What is older than an hour goes, beyond 64 presses an account pushes out its own oldest, and beyond 256 fields the oldest go. `gone` rises to the highest counter of a field that went.
 
 `fn changed`: The book to store, or nothing when it is as it was. A save writes it in the `UPDATE` of its value: two updates of one row in a transaction also wait for the rows it points to.
 

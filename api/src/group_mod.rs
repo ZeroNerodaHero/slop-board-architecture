@@ -3979,6 +3979,38 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn what_a_row_has_forgotten_holds_back_who_had_not_seen_it() {
+        let k = keeps("svf").await;
+        let forget = async |counter: i64| {
+            for of in ["groups SET save_turns = $2 WHERE name = $1", "channels SET save_turns = $2 WHERE server = $1"] {
+                sqlx::query(&format!("UPDATE {of}")).bind(&k.group).bind(json!({ "seq": counter, "gone": counter })).execute(&k.db).await.unwrap();
+            }
+        };
+        for save in saves_of(&k).await {
+            let what = save.what;
+            let written = |said: &(StatusCode, Value)| said.0.is_success() && said.1["left"].is_null();
+            assert!(written(&k.says("owner", &save, 0, None).await), "{what}");
+            let stored = k.value(&save).await;
+            forget(5).await;
+            for page in ["a", "b"] {
+                assert!(is_left(k.says("owner", &save, 2, Some(json!({ "page": page, "n": 1, "seen": 4 }))).await), "{what}: page {page}");
+                assert_eq!(k.value(&save).await, stored, "{what}: page {page}");
+            }
+            forget(11).await;
+            let same = k.says("owner", &save, 0, Some(json!({ "page": "c", "n": 1 }))).await;
+            assert!(written(&same), "{what}: {}", same.1);
+            assert_eq!(k.value(&save).await, stored, "{what}");
+            assert!(is_left(k.says("helper", &save, 2, Some(json!({ "page": "d", "n": 1, "seen": 10 }))).await), "{what}: somebody else");
+            assert_eq!(k.value(&save).await, stored, "{what}");
+            let next = k.says("owner", &save, 1, Some(json!({ "page": "c", "n": 2, "seen": 10 }))).await;
+            assert!(written(&next), "{what}: the next save of the page that was answered: {}", next.1);
+            assert_ne!(k.value(&save).await, stored, "{what}");
+        }
+        k.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn a_save_waits_for_no_other_row_than_its_own() {
         let k = keeps("svk").await;
         let mut saves = saves_of(&k).await;

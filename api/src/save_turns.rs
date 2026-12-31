@@ -123,7 +123,7 @@ impl Book {
     fn asks_at(&mut self, field: &str, part: &str, by: By<'_>, now: Now, secs: i64) -> Way {
         let mine = by.map(|(who, turn)| (page_key(who, &turn.page), turn.press(part)));
         let kept = self.fields.get(field);
-        let changed_at = kept.map_or(self.gone, |kept| kept.at);
+        let changed_at = kept.map(|kept| kept.at).filter(|at| *at > 0).unwrap_or(self.gone);
         let lost = by.zip(mine.as_ref()).is_some_and(|((who, _), (page, press))| {
             let newest = |page: &str| kept.and_then(|kept| kept.pages.get(page)).map(|(n, _)| *n);
             let pressed_before = |by: &String| by == page || press.after.iter().take(PAGES_BEFORE).any(|(old, n)| page_key(who, old) == *by && newest(by).is_some_and(|newest| newest <= *n));
@@ -139,6 +139,8 @@ impl Book {
             if changes {
                 self.seq += 1;
                 kept.at = self.seq;
+            }
+            if changes || (!lost && kept.by.is_none()) {
                 kept.by = mine.as_ref().map(|(page, _)| page.clone());
             }
             if let Some((page, press)) = mine {
@@ -305,13 +307,44 @@ mod tests {
     #[test]
     fn asking_for_what_is_stored_does_not_make_a_forgotten_change_unseen() {
         let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
-        let mut book = Book::of(json!({ "seq": 5, "gone": 4 }));
+        let mut book = Book::of(json!({ "seq": 5, "gone": 4, "fields": { "color": { "at": 5, "secs": i64::MAX } } }));
         let late = |page: &str, seen: i64| -> Turn { serde_json::from_value(json!({ "page": page, "n": 1, "seen": seen })).unwrap() };
         assert_eq!(book.asks("about", Some((ann, &turn("p", 1))), Now::Same), Way::Write);
         let mut stored = Book::of(book.changed().unwrap());
         assert_eq!(stored.asks("about", Some((moss, &late("q", 3))), Now::Other), Way::Left);
         assert_eq!(stored.asks("about", Some((moss, &late("r", 4))), Now::Other), Way::Write);
         assert_eq!(stored.seq(), 6);
+    }
+
+    #[test]
+    fn a_page_that_was_answered_can_save_again_though_an_older_change_is_forgotten() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let late = |page: &str, n: i64| -> Turn { serde_json::from_value(json!({ "page": page, "n": n, "seen": 10 })).unwrap() };
+        for about in [json!({}), json!({ "about": { "at": 0, "secs": i64::MAX } })] {
+            let mut fields = json!({ "color": { "at": 11, "secs": i64::MAX } });
+            fields.as_object_mut().unwrap().extend(about.as_object().unwrap().clone());
+            let mut book = Book::of(json!({ "seq": 11, "gone": 11, "fields": fields }));
+            assert_eq!(book.asks("about", Some((ann, &turn("p", 1))), Now::Same), Way::Write);
+            let mut stored = Book::of(book.changed().unwrap());
+            assert_eq!(stored.asks("about", Some((moss, &late("q", 1))), Now::Other), Way::Left, "who had not seen the forgotten change is still held back");
+            assert_eq!(stored.asks("about", Some((ann, &late("p", 2))), Now::Other), Way::Write);
+            assert_eq!(stored.asks("about", Some((moss, &late("q", 2))), Now::Other), Way::Left);
+            assert_eq!(stored.asks("about", Some((moss, &turn("q", 3))), Now::Other), Way::Write);
+            assert_eq!(stored.asks("about", Some((ann, &late("p", 3))), Now::Other), Way::Left, "a change by somebody else after it still counts");
+        }
+    }
+
+    #[test]
+    fn a_stored_number_of_0_is_read_as_the_highest_that_is_forgotten() {
+        let who = Uuid::from_u128(1);
+        let late = |page: &str, seen: i64| -> Turn { serde_json::from_value(json!({ "page": page, "n": 1, "seen": seen })).unwrap() };
+        for (gone, seen, want) in [(4, 3, Way::Left), (4, 4, Way::Write), (0, 0, Way::Write)] {
+            let mut book = Book::of(json!({ "seq": 5, "gone": gone, "fields": { "about": { "at": 0, "secs": 0 } } }));
+            assert_eq!(book.asks("about", Some((who, &late("p", seen))), Now::Other), want);
+            if want == Way::Left {
+                assert_eq!(book.asks("about", Some((who, &late("q", seen))), Now::Other), want, "a save that was left does not open it");
+            }
+        }
     }
 
     #[test]
