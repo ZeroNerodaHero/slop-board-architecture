@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test'
 
 import './alias.ts'
 
-const { awayOf, closeLeft, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
+const { awayOf, closeLeft, endingOf, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
@@ -142,13 +142,12 @@ test('a press that is not done is told as today on the page of its group, and by
   assert.deepEqual(refusalWords(not('saved', undefined), true), { text: 'not saved: no answer', lead: 'not saved' })
 })
 
-test('a join or a leave nobody can know the end of is told without a verdict, a known one with it', () => {
+test('a join or a leave nobody can know the end of is told without a verdict', () => {
   const cut = new Error('no answer')
   for (const [doing, asks] of [['joined', 'join'], ['left', 'leave']] as const) {
     assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), false), { text: `${asks} group: no answer` })
     assert.deepEqual(refusalWords(undone(doing, undefined, cut, asks), true), { text: `${asks} group: no answer`, lead: asks })
   }
-  assert.deepEqual(refusalWords(withMore(undone('joined', undefined, cut, 'join'), not('left', undefined)), true), { text: 'join group and not left: no answer', lead: 'join and not left' })
 })
 
 test('a press nobody can know the end of names what was tried, alone, beside another and in a row', () => {
@@ -159,10 +158,9 @@ test('a press nobody can know the end of names what was tried, alone, beside ano
   assert.deepEqual(refusalWords(kick, false), { text: 'kick fo3: no answer' })
   assert.deepEqual(refusalWords(kick, true), { text: 'kick fo3: no answer', lead: 'kick fo3' })
   assert.deepEqual(refusalWords(withMore(kick, tried('ban pal1')), false), { text: 'kick fo3 and ban pal1: no answer' })
-  assert.deepEqual(refusalWords(withMore(kick, not('banned', 'pal1')), true), { text: 'kick fo3 and not banned: no answer', lead: 'kick fo3 and pal1 not banned' })
-  const three = withMore(withMore(kick, not('banned', 'pal1', 'not allowed')), tried('kick pal2'))
-  assert.deepEqual(refusalWords(three, true), { text: '3 changes: no answer, not allowed', lead: '3 changes' })
-  assert.deepEqual(refusalWords(three, false), { text: '3 changes: no answer, not allowed' })
+  const three = withMore(withMore(kick, tried('ban pal1', 'server trouble')), tried('kick pal2'))
+  assert.deepEqual(refusalWords(three, true), { text: '3 changes: no answer, server trouble', lead: '3 changes' })
+  assert.deepEqual(refusalWords(three, false), { text: '3 changes: no answer, server trouble' })
 })
 
 test('what a press says itself is not said twice', () => {
@@ -187,7 +185,7 @@ test('a field and a press of one group are two notices, in the order they came, 
       nameGroup('garden', 'garden')
       const down = groupPageUp('garden')
       const tells = [() => tellAfterLeaving('garden', refused('about')), () => tellAfterLeaving('garden', not('kicked', 'fo3'))]
-      const closes = [() => closeLeft('garden'), () => closeLeft('garden', true)]
+      const closes = [() => closeLeft('garden'), () => closeLeft('garden', 'not done')]
       const says = ['not saved: not allowed', 'not kicked: no answer']
       const [first, second] = pressFirst ? [1, 0] : [0, 1]
       tells[first]!()
@@ -201,3 +199,41 @@ test('a field and a press of one group are two notices, in the order they came, 
       if (!leaves) down()
     }
 })
+
+const cut = new Error('no answer')
+const open = undone('left', undefined, cut, 'leave')
+const tried = (tries: string) => undone('kicked', 'moss', new Unknown(tries, cut))
+const kick = tried('kick moss')
+const mute = not('muted', '#general')
+const ban = not('banned', 'fo3', 'not allowed')
+const star = not('favorited', undefined)
+for (const [what, ends, page, away] of [
+  ['one nobody knows, one not done', [open, mute], ['leave group: no answer', 'not muted: no answer'], ['leave', '#general not muted']],
+  ['one not done, one nobody knows', [mute, open], ['not muted: no answer', 'leave group: no answer'], ['#general not muted', 'leave']],
+  ['each with its own reason', [open, ban], ['leave group: no answer', 'not banned: not allowed'], ['leave', 'fo3 not banned']],
+  ['three, the third joins its kind', [open, mute, star], ['leave group: no answer', 'not muted and not favorited: no answer'], ['leave', '#general not muted and not favorited']],
+  ['three, the third joins the first', [mute, open, ban], ['not muted and not banned: no answer, not allowed', 'leave group: no answer'], ['#general not muted and fo3 not banned', 'leave']],
+  ['a field among them', [open, refused('about'), mute], ['leave group: no answer', 'not saved: not allowed', 'not muted: no answer'], ['leave', undefined, '#general not muted']],
+  ['a kick nobody knows, a ban not done', [kick, ban], ['kick moss: no answer', 'not banned: not allowed'], ['kick moss', 'fo3 not banned']],
+  ['a leave and a kick nobody knows, a ban not done', [open, ban, kick], ['leave group and kick moss: no answer', 'not banned: not allowed'], ['leave and kick moss', 'fo3 not banned']],
+  ['three nobody knows and one not done', [kick, mute, tried('ban pal1'), tried('unban pal2')], ['3 changes: no answer', 'not muted: no answer'], ['3 changes', '#general not muted']],
+  ['one nobody knows and three not done', [kick, mute, ban, star], ['kick moss: no answer', 'not saved: no answer, not allowed'], ['kick moss', undefined]]
+] as const)
+  test(`presses that ended in two ways are two notices, ${what}`, () => {
+    for (const leaves of [false, true]) {
+      nameGroup('garden', 'garden')
+      const down = groupPageUp('garden')
+      for (const one of ends) tellAfterLeaving('garden', one)
+      if (leaves) down()
+      const told = []
+      for (let front = store.get(frontAtom); front && told.length < 5; front = store.get(frontAtom)) {
+        const one = pageRefusalOf(front, 'garden') ?? awayOf(front)
+        assert.ok(one)
+        const { text, lead } = refusalWords(one.unsaved, one.title !== null)
+        told.push(leaves ? lead : text)
+        closeLeft('garden', endingOf(one))
+      }
+      assert.deepEqual(told, leaves ? away : page)
+      if (!leaves) down()
+    }
+  })
