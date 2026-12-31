@@ -255,6 +255,22 @@ test('an address with a look-alike host shows the real one behind it, as a writt
   assert.equal(host('https://WWW.example.com'), null)
 })
 
+test('an address that opens another host than the typed one shows the real one behind it', () => {
+  const host = (text: string) => postLinks(text, ORIGIN)[0]?.host
+  for (const [text, want] of [
+    ['https://example.com%2eevil.com/a', 'example.com.evil.com'],
+    ['https://%D0%B0pple.com', 'xn--pple-43d.com'],
+    ['www.example.com%2Eevil.com', 'example.com.evil.com'],
+    ['HTTPS://%65xample.com:443/a', 'example.com'],
+    ['http://example.com%2eevil.com:8080?a#b', 'example.com.evil.com'],
+    ['https://boo\u212a.com', 'book.com']
+  ] as const)
+    assert.equal(host(text), want, text)
+  for (const text of ['https://Example.com', 'www.example.com', 'WWW.Example.COM/A', 'https://example.com:443/a', 'http://example.com:80', 'https://example.com:80/a', 'https://example.com:8443/a', 'https://example.com:0443/a', 'https://xn--pple-43d.com', 'https://example.com?a=%2e', 'https://example.com#x:1', 'https://example.com/%2e%2e/b'])
+    assert.equal(host(text), null, text)
+  for (const text of ['https://example.com%2fevil.com/a', 'https://example.com%3a443/a', 'https://example.com%40evil.com', 'https://example.com%00.evil.com']) assert.deepEqual(parseInline(text, ORIGIN), [{ kind: 'text', text }], text)
+})
+
 test('the links of a post come in the order they are drawn', () => {
   const text = 'a https://example.com/1 **b [two](https://example.com/2) www.example.com/3**\r\n\r\n>[x](https://127.0.0.1) https://example.com/4\n# *https://example.com/1*'
   assert.deepEqual(

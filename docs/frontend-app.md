@@ -111,6 +111,13 @@ The commit the pages were built from. Filled in by vite `define` (see vite.confi
 
 `export function compactCount`: A count short enough for a phone's title row: `34`, `1.2k`, `3m`.
 
+## `frontend/src/utils/real-host.ts`
+
+`export function realHost`: The host a typed address opens, for the words behind it, or null when it is the host that is
+typed. Capitals and a port do not count.
+
+`export function shownHost`: The host of an address without a leading `www.`.
+
 ## `frontend/src/utils/since.ts`
 
 `export function since`: How long since something started, in words: "just started", "live for 12 min", "live for 3 hr",
@@ -382,7 +389,7 @@ What a post can use, and nothing else:
   text that was typed. The anchor is `ExternalLink` with `ugc`, and its leave dialog's go link
   carries `ugc` too.
 - A link shows no host only when it stands alone and its label is plain words or exactly its
-  address (ASCII, same scheme, host, port, path, query and fragment). Otherwise the real host
+  address (ASCII, same scheme, host, port, path, query and fragment, its host typed as it is). Otherwise the real host
   follows the label inside the anchor in the dim colour: `label (evil.com)`, lowercased, in
   punycode, without a leading `www.`. Text or an unseen character right beside a link can finish
   another site's name (`paypal.com/[login](...)`, `[paypal](...)<zero width>.com`), so:
@@ -420,8 +427,9 @@ the login cookie has no `Domain`.
 
 A bare `https://...`, `http://...` or `www....` address (not right behind a letter or digit) is a link to
 itself: its words are the address as typed, `www.` opens as https, and it goes through the same `safeHref` as
-a written link. What that refuses is plain text, whole. An address whose host is typed with letters outside
-ASCII is followed by its real host, like a written link. An address is one opaque piece: no mark is read inside
+a written link. What that refuses is plain text, whole. When the browser opens another host than the
+typed one (`example.com%2eevil.com`, letters outside ASCII), the real host follows it, like after a written link
+(`realHost` in `utils/real-host.ts`, which chat links use too; capitals and a port do not count). An address is one opaque piece: no mark is read inside
 it. It ends before a space, `[`, `]`, `<`, `>`, `"`, a backtick, a backslash and the wide punctuation a chat link
 ends at (`LinkedText.tsx`). Stars, closing punctuation and an unmatched `)` or `}` at its end are left outside
 it, so `*see https://x.com*` is italic, `(address)` links the address alone and `Foo_(bar)` stays whole. A trailing star stays in the address unless a star mark is open and the star follows a

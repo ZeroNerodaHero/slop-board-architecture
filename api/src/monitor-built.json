@@ -1080,7 +1080,7 @@
       "pr": 983,
       "how": [
         "Write *italic*, **bold**, [link](https://example.com), # header or >greentext.",
-        "A link shows its site in brackets when its words could mislead.",
+        "A link shows its site in brackets when its words or its address could mislead.",
         "A plain web address is a link too, also one that starts with www."
       ],
       "also": [
@@ -4970,7 +4970,7 @@
       "date": "2026-11-20",
       "pr": 76,
       "how": [
-        "The window says \"you are leaving this site\" and shows where the link goes.",
+        "The window says \"you are leaving this site\" and shows where the link goes. An address in chat that opens another site than it seems has the real one behind it.",
         "You can stay, go on, or tick \"don't ask again\".",
         "On a phone it is a short sheet with the site name big and an arrow button.",
         "You can turn the question back on in settings with \"ask before leaving\"."

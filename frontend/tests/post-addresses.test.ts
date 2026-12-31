@@ -13,6 +13,7 @@ registerHooks({
     return next(/^\.{1,2}\/(?:[\w-]+\/)*[\w-]+$/.test(specifier) && context.parentURL?.includes('/src/') ? `${specifier}.ts` : specifier, context)
   },
   load(url, context, next) {
+    if (url.endsWith('/infra/emotes.ts')) return { format: 'module-typescript', source: readFileSync(fileURLToPath(url), 'utf8').replace('(subscribe, () => version)', '(subscribe, () => version, () => version)'), shortCircuit: true }
     if (!url.endsWith('.tsx')) return next(url, context)
     const compilerOptions = { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext }
     return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions }).outputText, shortCircuit: true }
@@ -22,6 +23,7 @@ await import('./alias.ts')
 Object.assign(globalThis, { location: new URL('https://nodentity.xyz/board/tech') })
 
 const { PostText } = await import('../src/app/board/quotes.tsx')
+const { LinkedText } = await import('../src/shared-components/LinkedText.tsx')
 const { ThreadPreview } = await import('../src/app/board/thread-preview.tsx')
 
 const LONG = 'https://www.example.com/r/words/comments/1yy1ibt/some_long_title_of_a_page_that_never_ends_here/'
@@ -40,6 +42,7 @@ const TEXTS: Record<string, string[]> = {
   [`it is gone.\n\n>see ${LONG}\n# www.example.com`]: [LONG, 'www.example.com'],
   '**bold https://example.com/a** and *www.example.com/b*': ['https://example.com/a', 'www.example.com/b'],
   '[words](https://example.com/c) (https://example.com/d).': ['words', 'https://example.com/d'],
+  'https://example.com%2eevil.com/a [https://example.com%2eevil.com/a](https://example.com%2eevil.com/a)': Array(2).fill('https://example.com%2eevil.com/a (example.com.evil.com)'),
   'https://\u0430pple.com': ['https://\u0430pple.com (xn--pple-43d.com)'],
   '>https://user:password@example.com https://127.0.0.1/ https://nodentity.xyz/api/x': [],
   [`https://example.com/${'a'.repeat(600)}`]: []
@@ -57,6 +60,20 @@ test('a posted address opens like a written link and www opens as https', () => 
   const [plain, written] = ['https://example.com/a', '[https://example.com/a](https://example.com/a)'].map(posted)
   assert.equal(plain, written)
   assert.match(posted('www.example.com/a'), /<a data-site="www\.example\.com" class="[^"]*" href="https:\/\/www\.example\.com\/a" target="_blank" rel="noopener noreferrer nofollow ugc">www\.example\.com\/a<\/a>/)
+})
+
+test('a chat line writes the real host behind an address that opens another one', () => {
+  const said = (text: string) => renderToStaticMarkup(createElement(LinkedText, { text }))
+  for (const [text, want] of [
+    ['https://example.com%2eevil.com/a', 'example.com.evil.com'],
+    ['www.example.com%2eevil.com', 'example.com.evil.com'],
+    ['https://example.com@evil.com/a', 'evil.com'],
+    ['https://evil.com\\@example.com', 'evil.com'],
+    ['https://%D0%B0pple.com', 'xn--pple-43d.com']
+  ] as const)
+    assert.deepEqual(linked(said(`see ${text} ok`)), [`${text} (${want})`], text)
+  for (const text of ['https://Example.com', 'www.example.com/a', 'https://example.com:443/a', 'http://example.com:8080', 'http://127.0.0.1:8080/', 'http://localhost/a']) assert.deepEqual(linked(said(`see ${text} ok`)), [text], text)
+  assert.deepEqual(linked(said('https://example.com%2fevil.com')), [])
 })
 
 test('hundreds of addresses in one text draw fast', () => {

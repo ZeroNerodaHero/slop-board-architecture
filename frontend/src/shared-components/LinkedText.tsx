@@ -14,6 +14,7 @@ import { ExternalLink, siteOf } from '@/shared-components/ExternalLink';
 import { Mention } from '@/shared-components/Mention';
 import { drawnWhole, textBound } from '@/shared-components/text-bound';
 import { cn } from '@/utils/cn';
+import { realHost } from '@/utils/real-host';
 
 const LINK_RE =
   /(^|[^\p{L}\p{N}])((?:https?:\/\/|www\.)[^\s\u3001\u3002\uff0c\uff0e\uff01\uff1f\uff1a\uff1b\u2026\u2014\u201c\u201d\uff08\uff09\u300c\u300d\u300e\u300f\u3010\u3011\u300a\u300b\u3008\u3009\uff3b\uff3d\uff5b\uff5d]+)/giu;
@@ -148,17 +149,24 @@ function Mentioned({ text, mentions, signs }: { text: string; mentions: readonly
 }
 
 function TalkLink({ text, href, signs }: { text: string; href: string; signs: Signs }) {
+  const host = realHost(text, href);
+  const words = (
+    <>
+      {markedPieces(text, signs)}
+      {host && <bdi className="text-textTertiary">{` (${host})`}</bdi>}
+    </>
+  );
   if (isSameOrigin(href)) {
     const url = new URL(href);
     return (
       <Link to={url.pathname + url.search + url.hash} className={LINK}>
-        {markedPieces(text, signs)}
+        {words}
       </Link>
     );
   }
   return (
     <ExternalLink href={href} from={TALK_FROM} title={siteOf(href)} data-site={siteOf(href)} className={LINK}>
-      {markedPieces(text, signs)}
+      {words}
     </ExternalLink>
   );
 }
