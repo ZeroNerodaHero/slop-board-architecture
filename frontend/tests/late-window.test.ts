@@ -3450,6 +3450,59 @@ test('settings: the same rename pressed again after a newer one of the channel w
   assert.deepEqual([windowSent().length, stage.shown], [3, ['group-action-error: not saved: changed somewhere else']])
 })
 
+const cutByTheEnd = async (waiting: boolean) => {
+  await arrive('/groups/slop')
+  await press('group-manage-open')
+  await pass(300)
+  await press('manage-tab-channels')
+  await press('channel-open-one')
+  type('channel-name', 'news')
+  lost = [PUT_ONE, () => {
+    lost = null
+    slow = /^PUT /
+    throw new TypeError('Failed to fetch')
+  }]
+  await submit('channel-name')
+  await pass(500)
+  const [again] = waits.splice(0)
+  if (waiting) {
+    await press('channel-edit-one')
+    type('channel-edit-name', 'newer')
+    await submit('channel-edit-name')
+    lost = [PUT_ONE, () => says(500, { error: 'broke' })]
+    again!.go()
+    await pass(500)
+    lost = null
+  }
+  type('channel-name', 'second')
+  await submit('channel-name')
+  globalThis.dispatchEvent(new Event('pagehide'))
+  await settle()
+  slow = null
+  const out = waits.splice(0)
+  return out[windowSent().slice(-out.length).findIndex(({ name }) => name === 'second')]!
+}
+
+for (const [when, waiting] of [['', false], [' and a newer one of the channel window holds the first', true]] as const) {
+  test(`settings: a name saved again is sent when the page comes back while the save sent as it went away is still out${when}`, async () => {
+    const second = await cutByTheEnd(waiting)
+    type('channel-name', 'news')
+    await submit('channel-name')
+    second.go()
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow()], [['news'], [], ''])
+  })
+
+  test(`settings: when the save sent as the page went away is refused, its own reason is told${when}`, async () => {
+    const second = await cutByTheEnd(waiting)
+    lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+    second.go()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([windowSent(), inWindow()], [[], 'channel name not saved: name taken'])
+  })
+}
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]

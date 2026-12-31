@@ -1600,6 +1600,13 @@ function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | u
 
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
+function onceCut(cut: AbortSignal, err: unknown): Promise<never> {
+  return new Promise((_, stop) => {
+    if (cut.aborted) stop(err);
+    else cut.addEventListener('abort', () => stop(err), { once: true });
+  });
+}
+
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
   if (!item) return now;
@@ -1876,8 +1883,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (left.length > 0) showStored(open, left);
   }
 
-  const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) =>
-    editChannel(server, from, { name, uid }, true, turn).catch(unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false));
+  const rename = (from: string, name: string, uid: string | undefined, turn: SaveTurn) => {
+    const orOvertaken = unlessOvertaken([server, uid ?? from], ['name'], turn.pressed.n, false);
+    return editChannel(server, from, { name, uid }, true, turn).catch((err: unknown) => Promise.race([onceCut(turn.cut, err), orOvertaken(err)]));
+  };
 
   const settled = (open: ChannelDraft) => setSaving((now) => (now?.draft === open ? null : now));
 
