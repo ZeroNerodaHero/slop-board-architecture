@@ -2118,7 +2118,7 @@ const pushTwice = async (it, [heard, push], ms) => {
   await push(it, spot);
   await it.page.waitForFunction((after) => performance.now() - window.pushedAt[0] >= after, ms, { polling: 5 });
   await push(it, spot);
-  await wait(400);
+  await wait(NEXT_TAP_MS);
   return it.page.evaluate(() => window.pushedAt[1] - window.pushedAt[0]);
 };
 for (const [what, size] of [['emote', { ...LOW_PHONE, touch: false }], ['timeout', { owner: true, touch: false }]]) {
