@@ -8,6 +8,7 @@ const ENDS = {
   cut: { answer: null, says: / \S+/ },
   banned: { answer: [403, { error: 'you are banned' }], says: / you are banned$/ },
   deleted: { answer: [404, { error: 'no such group' }], says: / no such group$/ },
+  left: { answer: [409, { error: 'changed somewhere else', code: 'save_left' }], says: / changed somewhere else$/ },
   'turned down': { answer: [400, { error: 'too long' }], says: / too long$/ }
 };
 
