@@ -78,6 +78,7 @@ async function open(browser, { touch = true, width = touch ? 390 : 1280, height 
     if (method !== 'GET' && at.held) await at.held;
     if (at.silent?.(method, pathname)) return;
     if (method === 'GET' && at.broken === pathname && at.lost) return at.lost === 'cut' ? route.abort('connectionreset') : route.fulfill({ status: at.lost, body: '' });
+    if (at.cut?.(method, pathname)) return route.abort();
     if (method === 'GET' && at.broken === pathname) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no list"}' });
     if (at.drawn && pathname.startsWith('/api/emotes/0')) return route.fulfill({ status: 200, contentType: 'image/svg+xml', body: SMILE });
     const [status, body] = method === 'GET' ? (pathname in at.answers ? [200, at.answers[pathname]] : [404, null]) : at.trouble ? [at.status, { error: at.trouble }] : [200, {}];
@@ -1204,6 +1205,320 @@ add('an upload that failed: a phone, the tap on the cross that starts the next u
   await it.until(() => it.page.locator('#emote-add-why').count(), 0, 'the words after the next upload began');
   await it.until(uploads, 2, 'uploads that were sent');
 });
+
+const LEAF_FILE = { name: 'leaf.png', mimeType: 'image/png', buffer: PICTURE };
+const EMOTES = '/api/groups/garden/emotes';
+const NEWEST = '00000000-0000-4000-8000-000000000099';
+const NOT_SENT = 'emote-upload-error-dialog';
+const uploadsSent = (it) => it.at.sent.filter((one) => one === `POST ${EMOTES}`).length;
+const crossShows = (it) =>
+  pane(it, (one) => {
+    const plus = document.getElementById('emote-add').getBoundingClientRect();
+    const cross = 1.75 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return one.getBoundingClientRect().bottom - (plus.top + plus.bottom - cross) / 2;
+  });
+const showsCrossBy = async (it, by) => {
+  const now = await crossShows(it);
+  await pane(it, (one, add) => (one.scrollTop = Math.floor(one.scrollTop + add)), -now);
+  await pane(it, (one, add) => (one.scrollTop += add), by);
+};
+const toTop = (it) => pane(it, (one) => (one.scrollTop = 0));
+const startsUpload = async (it, { name = 'wave', byPress = false } = {}) => {
+  const answer = holdsNext(it);
+  if (byPress) {
+    const asked = it.page.waitForEvent('filechooser');
+    await it.press(PLUS);
+    await (await asked).setFiles(LEAF_FILE);
+  } else await it.page.locator('#emote-file').setInputFiles(LEAF_FILE);
+  await it.page.locator('#crop-use:not([disabled])').waitFor();
+  await it.page.locator('#crop-name').fill(name);
+  await it.press('#crop-use');
+  await it.until(() => uploadsSent(it), 1, 'uploads that were sent');
+  await it.page.locator('#crop').waitFor({ state: 'hidden' });
+  return answer;
+};
+const watchesCross = (it) =>
+  it.page.evaluate(() => {
+    window.crossSeen = 0;
+    const grid = document.getElementById('emote-grid');
+    new MutationObserver(() => (window.crossSeen += grid.querySelectorAll('[data-upload-phase=fail]').length)).observe(grid, { subtree: true, childList: true, attributes: true });
+  });
+const crossSeen = (it) => it.page.evaluate(() => window.crossSeen);
+const listReads = (it) => {
+  const seen = [];
+  it.page.on('request', (one) => one.method() === 'GET' && new URL(one.url()).pathname === EMOTES && seen.push(1));
+  return () => seen.length;
+};
+const saysNotSent = async (it, name, reason) => {
+  const heading = `upload emote ${name}`;
+  await it.until(() => notices(it), [[NOT_SENT, `${heading} ${reason} ok`]], 'the notice', 6000);
+  const box = it.page.locator(`#${NOT_SENT}`);
+  same(await box.evaluate((one) => ['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(one.getAttribute(key))?.textContent)), [heading, reason], 'the heading and the reason, as they are heard');
+  same(await box.evaluate((one) => [one, ...one.querySelectorAll('h2, p')].every((part) => part.scrollWidth <= part.clientWidth + 1)), true, 'no word is cut');
+  same(await box.locator(`#${NOT_SENT}-icon svg`).count(), 1, 'the large sign');
+  same([await it.words(), await it.page.locator('#emote-error').textContent(), await it.page.locator('#emote-add-why').count(), await crossSeen(it)], [[], '', 0, 0], 'the tooltips, the line for readers, the line at the plus and the cross');
+};
+const okNotSent = async (it) => {
+  await it.press(`#${NOT_SENT}-ok`);
+  await it.until(async () => (await notices(it)).filter(([id]) => id === NOT_SENT), [], 'the notice after ok');
+};
+const plainAgain = async (it) => {
+  await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+  await wait(300);
+  same([await plusLooks(it), await notices(it), await crossSeen(it), await it.page.locator(PLUS).getAttribute('data-emote-slot')], [['add emote', false, true], [], 0, 'add'], 'the plus after ok');
+};
+const crossStays = async (it, reason) => {
+  await it.page.locator('#manage-emotes [data-upload-phase=fail] [role=img]').waitFor();
+  await it.until(it.words, [reason], 'the tooltip of the cross');
+  same(await notices(it), [], 'no notice');
+};
+for (const [size, how] of LOW_ENDS)
+  add(`an upload that failed, the cross out of view: ${size}, one notice says why and no cross stands after ok`, { ...how, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const reads = listReads(it);
+    Object.assign(it.at, { status: 409, trouble: LONG_WORDS });
+    const answer = await startsUpload(it, { name: size.includes('320') ? LONGEST : 'wave' });
+    await watchesCross(it);
+    await toTop(it);
+    same((await crossShows(it)) < 0, true, 'the cross is out of view');
+    answer();
+    await saysNotSent(it, size.includes('320') ? LONGEST : 'wave', LONG_WORDS);
+    same(await top(it), 0, 'the scroll place');
+    await okNotSent(it);
+    same([await top(it), reads()], [0, 0], 'the scroll place after ok, and how often the list was read');
+    await plainAgain(it);
+    const asked = it.page.waitForEvent('filechooser');
+    await it.press(PLUS);
+    await (await asked).setFiles(LEAF_FILE);
+    await it.press('#crop-use:not([disabled])');
+    await it.until(() => uploadsSent(it), 2, 'uploads that were sent');
+  });
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
+  add(`an upload that failed, the cross out of view: ${size}, picked at the plus and scrolled away, the page stands when the focus goes back`, { ...how, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const answer = await startsUpload(it, { byPress: true });
+    await watchesCross(it);
+    await toTop(it);
+    same((await crossShows(it)) < 0, true, 'the cross is out of view');
+    await it.page.locator(PLUS).evaluate((one) => one.focus({ preventScroll: true }));
+    const now = async () => [await top(it), await it.page.evaluate(() => document.activeElement?.id)];
+    same(await now(), [0, 'emote-add'], 'the scroll place, and the focus on the plus out of view');
+    answer();
+    await saysNotSent(it, 'wave', 'server trouble');
+    same(await top(it), 0, 'the scroll place');
+    await okNotSent(it);
+    await wait(500);
+    same(await now(), [0, 'emote-add'], 'the scroll place and the focus after ok');
+    await plainAgain(it);
+  });
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[1], LOW_ENDS[4], ['a computer, text 125', { touch: false, text: 125 }]]) {
+  add(`an upload that failed: ${size}, one px of the cross in view, the cross says why and no notice`, { ...how, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const answer = await startsUpload(it);
+    await showsCrossBy(it, 1);
+    const [shown, before] = [await crossShows(it), await top(it)];
+    same(shown > 0 && shown <= 1, true, `the cross is in view by ${shown}`);
+    answer();
+    await crossStays(it, 'server trouble');
+    const drawn = await it.page.evaluate(() => document.getElementById('manage-panel-emotes').getBoundingClientRect().bottom - document.querySelector('[data-upload-phase=fail] [role=img]').getBoundingClientRect().top);
+    same([Math.abs(drawn - shown) < 0.1, await top(it)], [true, before], `the cross stands ${drawn} in view, not ${shown}, and the scroll place`);
+  });
+  add(`an upload that failed: ${size}, one px less, a strip of the tile without the cross, the notice says why`, { ...how, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const answer = await startsUpload(it);
+    await watchesCross(it);
+    await showsCrossBy(it, 0);
+    const [shown, before] = [await crossShows(it), await top(it)];
+    same([shown <= 0 && shown > -1, (await plusBelowEdge(it)) < 0], [true, true], `the cross is in view by ${shown}, and a strip of the tile`);
+    answer();
+    await saysNotSent(it, 'wave', 'server trouble');
+    await okNotSent(it);
+    same(await top(it), before, 'the scroll place after ok');
+    await plainAgain(it);
+  });
+}
+const renames = async (it, name, to) => {
+  for (const step of [`[data-emote=${name}]`, '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill(to);
+  await it.page.keyboard.press('Enter');
+  await it.press('#emote-view-close');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+};
+add('an upload that failed, the group full meanwhile: a phone, there is no plus and the notice says why', { emotes: 49 }, async (it) => {
+  await gridStands(it);
+  const answer = await startsUpload(it);
+  await watchesCross(it);
+  Object.assign(it.at, { held: null, trouble: '' });
+  it.at.answers[EMOTES].emotes.push({ id: NEWEST, name: 'bud', by: 'pal1' });
+  await renames(it, 'wave_0', 'sun');
+  await it.until(() => it.page.locator(PLUS).count(), 0, 'the plus in a full group');
+  Object.assign(it.at, { status: 409, trouble: 'this group has 50 emotes already' });
+  answer();
+  await saysNotSent(it, 'wave', 'this group has 50 emotes already');
+  await okNotSent(it);
+  same(await notices(it), [], 'the notices after ok');
+});
+const LOST = 'could not reach the server';
+for (const [where, by] of [['out of view', null], ['in view', 1]])
+  for (const saved of [true, false])
+    add(`an upload that could not reach the server, the cross ${where}: a phone, the list is read once more ${saved ? 'and shows an emote that was saved' : 'and says nothing when it cannot be read'}`, { height: 420, emotes: 47 }, async (it) => {
+      it.at.drawn = true;
+      await gridStands(it);
+      const answer = await startsUpload(it);
+      await watchesCross(it);
+      if (by === null) await toTop(it);
+      else await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+      const reads = listReads(it);
+      it.at.cut = (method) => method === 'POST';
+      if (saved) it.at.answers[EMOTES].emotes.push({ id: NEWEST, name: 'wave', by: 'ann' });
+      else it.at.broken = EMOTES;
+      answer();
+      if (by === null) await it.until(() => notices(it), [[NOT_SENT, `upload emote wave ${LOST} ok`]], 'the notice');
+      else await crossStays(it, LOST);
+      await it.until(reads, 1, 'how often the list was read');
+      await it.until(() => it.page.locator('[data-emote=wave]').count(), saved ? 1 : 0, 'the emote that was saved');
+      await wait(1000);
+      same(reads(), 1, 'how often the list was read in the end');
+      if (by === null) {
+        await saysNotSent(it, 'wave', LOST);
+        await okNotSent(it);
+        await plainAgain(it);
+      } else {
+        same([await notices(it), await it.page.locator('[data-upload-phase=fail] [role=img]').getAttribute('aria-label')], [[], LOST], 'the cross after the list was read');
+        await it.page.locator('#emote-add-why').waitFor({ timeout: 5000 });
+        same(await it.page.locator('#emote-add-why').innerText(), LOST, 'the words under the cross');
+      }
+      same([await it.page.locator('#emote-error').textContent(), await it.page.locator(PLUS).getAttribute('aria-label')], ['', by === null ? 'add emote' : 'uploading the emote'], 'nothing is said of the list');
+    });
+add('an upload that could not reach the server, the cross in view: a phone, a saved emote that fills the group takes the plus away and the notice says why', { emotes: 49 }, async (it) => {
+  await gridStands(it);
+  const answer = await startsUpload(it);
+  await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+  it.at.cut = (method) => method === 'POST';
+  const list = it.at.answers[EMOTES].emotes;
+  list.push({ id: NEWEST, name: 'wave', by: 'ann' });
+  answer();
+  await it.until(() => notices(it), [[NOT_SENT, `upload emote wave ${LOST} ok`]], 'the notice');
+  same([await it.page.locator(PLUS).count(), await it.page.locator('[data-emote=wave]').count()], [0, 1], 'the plus and the emote that was saved');
+  await okNotSent(it);
+  Object.assign(it.at, { held: null, trouble: '', cut: null });
+  list.shift();
+  for (const step of FAIL.slice(1)) await it.press(step);
+  await it.page.locator(PLUS).waitFor();
+  await watchesCross(it);
+  await plainAgain(it);
+});
+add('an upload that could not reach the server: a phone, a list that could not be read before it and can be now leaves no red plus', { height: 420, emotes: 47 }, async (it) => {
+  await gridStands(it);
+  const answer = await startsUpload(it);
+  await watchesCross(it);
+  const stored = holdsNext(it);
+  await renames(it, 'wave_0', 'sun');
+  await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+  Object.assign(it.at, { trouble: '', broken: EMOTES });
+  stored();
+  await it.until(async () => [await it.page.locator('#emote-error').textContent(), await notices(it)], ['no list', []], 'the list could not be read');
+  await toTop(it);
+  Object.assign(it.at, { broken: '', cut: (method) => method === 'POST' });
+  answer();
+  await saysNotSent(it, 'wave', LOST);
+  await okNotSent(it);
+  await plainAgain(it);
+});
+add('an upload that could not reach the server: a phone, an older answer to the list read once more does not undo a newer one', { height: 420, emotes: 47 }, async (it) => {
+  await gridStands(it);
+  const answer = await startsUpload(it);
+  await toTop(it);
+  it.at.cut = (method) => method === 'POST';
+  let late;
+  const old = new Promise((done) => (late = done));
+  const list = it.at.answers[EMOTES];
+  const older = JSON.stringify(list);
+  let asked = 0;
+  await it.page.route(`**${EMOTES}`, async (route) => {
+    if (route.request().method() !== 'GET' || asked > 0) return route.fallback();
+    asked += 1;
+    await old;
+    return route.fulfill({ status: 200, contentType: 'application/json', body: older });
+  });
+  answer();
+  await it.until(() => asked, 1, 'the list is read again');
+  await okNotSent(it);
+  Object.assign(it.at, { held: null, trouble: '' });
+  it.at.answers[EMOTES] = { ...list, emotes: list.emotes.map((one) => (one.name === 'wave_0' ? { ...one, name: 'sun' } : one)) };
+  await renames(it, 'wave_0', 'sun');
+  await it.page.locator('[data-emote=sun]').waitFor();
+  const came = it.page.waitForEvent('requestfinished', (one) => one.method() === 'GET' && new URL(one.url()).pathname === EMOTES);
+  late();
+  await came;
+  await wait(500);
+  same(await it.page.locator('[data-emote=sun]').count(), 1, 'the new name after the older answer');
+});
+for (const last of ['upload', 'rename'])
+  add(`an upload and a rename that failed, both out of view: a phone, two notices, the ${last}'s on top, and each keeps its words`, { height: 420, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const upload = await startsUpload(it);
+    await watchesCross(it);
+    await toTop(it);
+    const rename = holdsNext(it);
+    await renames(it, 'wave_0', 'sun');
+    await it.until(() => it.at.sent.filter((one) => one.startsWith('PATCH')).length, 1, 'the rename that was sent');
+    Object.assign(it.at, { status: 409, trouble: 'try again later' });
+    const said = { upload: [NOT_SENT, 'upload emote wave try again later ok'], rename: ['emote-error-dialog', 'rename emote wave_0 try again later ok'] };
+    const first = last === 'upload' ? 'rename' : 'upload';
+    const sorted = async () => (await notices(it)).sort();
+    ({ upload, rename })[first]();
+    await it.until(sorted, [said[first]], 'the first notice');
+    ({ upload, rename })[last]();
+    await it.until(sorted, [said.upload, said.rename].sort(), 'both notices');
+    await wait(300);
+    for (const [now, left] of [[last, [said[first]]], [first, []]]) {
+      await it.press(`#${said[now][0]}-ok`);
+      await it.until(sorted, left, `the notices after ok on the ${now}'s`);
+    }
+    same(await crossSeen(it), 0, 'the cross');
+    await plainAgain(it);
+  });
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]]) {
+  add(`an upload that failed while a new name is typed: ${size}, the notice comes beside the field and the letters go on`, { ...how, emotes: 49 }, async (it) => {
+    await gridStands(it);
+    const answer = await startsUpload(it);
+    await watchesCross(it);
+    await toTop(it);
+    for (const step of ['[data-emote=wave_0]', '#emote-view-rename']) await it.press(step);
+    const field = it.page.locator('#emote-rename-form input');
+    await field.fill('su');
+    answer();
+    await it.page.locator(`#${NOT_SENT}`).waitFor();
+    await it.page.keyboard.type('n');
+    same([await field.inputValue(), await field.evaluate((one) => one === document.activeElement)], ['sun', true], 'the field while the notice stands');
+    same((await notices(it)).find(([id]) => id === NOT_SENT)?.[1], 'upload emote wave server trouble ok', 'the notice');
+    await okNotSent(it);
+    same([await field.inputValue(), await crossSeen(it)], ['sun', 0], 'the field after ok');
+  });
+  add(`an upload that failed with an emote's window open: ${size}, out of view the notice comes over it, in view the cross stands behind it as ever`, { ...how, emotes: 49 }, async (it) => {
+    const windows = async () => (await notices(it)).map(([id]) => id);
+    await gridStands(it);
+    const first = await startsUpload(it);
+    await watchesCross(it);
+    await toTop(it);
+    await it.press('[data-emote=wave_0]');
+    first();
+    await it.until(windows, ['emote-view', NOT_SENT], 'the notice over the window');
+    await okNotSent(it);
+    same(await windows(), ['emote-view'], 'the window after ok');
+    await it.press('#emote-view-close');
+    await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+    it.at.sent.length = 0;
+    const second = await startsUpload(it);
+    await it.page.locator(PLUS).scrollIntoViewIfNeeded();
+    await it.press('[data-emote=wave_48]');
+    second();
+    await it.page.locator('#manage-emotes [data-upload-phase=fail] [role=img]').waitFor({ state: 'attached' });
+    await wait(500);
+    same(await windows(), ['emote-view'], 'the window alone');
+  });
+}
 
 const UNDER = {
   'an emote': ['[data-emote=wave_1]', false],

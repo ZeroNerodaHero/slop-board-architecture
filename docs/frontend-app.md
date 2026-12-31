@@ -34,7 +34,7 @@ and the verified mark). See docs/accounts.md.
 `export function EmotesSection`: The manage dialog's `emotes` tab (docs/chat.md "emotes"): the group's custom emotes, for an
 owner or a role with the emotes power. `add emote` picks a file, and the crop dialog takes it
 from there: a square over the picture (dragged, its corners pulled, the slider and the wheel to
-zoom), the name under it, and `save` sends both, the dialog staying up to say a refusal. The
+zoom), the name under it, and `save` closes the dialog and sends both; a refusal is said in the grid or in a notice (docs/groups.md). The
 grid is each emote's picture with its `:name:` on a bar shown on hover, focus and touch, but never in a tile
 under 6rem, where the bar (1.5rem) would cover more than a quarter; the button's `aria-label` keeps the name. The picture's margin inside the border is 0.5rem, and a twelfth of the tile under 6rem. An upload's picture in the plus tile stands where the emote will at every tile size, with the emote's rounded corners; it is laid out from the tile's outer edge, so its inset adds the 1px border, and it fills what is left: a size counted with `calc` alone rounds 1/64px off, which moves a drawn edge by a pixel at some widths. A click opens the big
 view (`#emote-view`) with who put it up, and a rename and a delete for a manager. A change reads the login's own emotes again (`loadMyEmotes`), so the

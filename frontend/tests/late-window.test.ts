@@ -869,7 +869,7 @@ const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
   ['a filter word is not added', 'not added', 'automod-error-dialog: ', /^POST .*\/words$/, async () => (await inTab('automod'), type('automod-word', 'worse'), await submit('automod-word'))],
   ['a filter word is not removed', 'not removed', 'automod-error-dialog: ', /^DELETE .*\/words\/bad$/, async () => (await inTab('automod'), await press('automod-remove-bad'), await yesTo('automod-remove-confirm'))],
   ['a group picture is not saved', 'not saved', '', null, pickFor('manage-icon-pick')],
-  ['an emote is not added', 'not added', '', null, pickEmote],
+  ['an emote is not added', 'not added', 'emote-upload-error-dialog: upload emote wave: ', null, pickEmote],
   ['a timeout is not extended', 'not extended', 'timeouts-error-dialog: ', /^POST .*\/timeout$/, extend],
   ['a group banner is not saved', 'not saved', '', null, pickFor('manage-banner-pick')],
   ['an emote is not renamed', 'not saved', 'emote-error-dialog: rename emote first: ', /^PATCH .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-rename'), type('emote-rename-e1', 'second'), await submit('emote-rename-e1'))],
