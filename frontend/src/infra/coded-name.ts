@@ -42,7 +42,7 @@ const OWN_LETTERS = {
   '\\p{scx=Lisu}': '\ua4f8\ua4fd',
   '\\p{scx=Bamum}': '\ua6eb',
   '\\p{scx=Meetei_Mayek}': '\uabec',
-  [JAPANESE]: '\u3033\u30ce\u4e36\u4e3f'
+  [JAPANESE]: '\u3033\u30bd\u30be\u30ce\u30f3\u4e36\u4e3f\u4e40\u4e41'
 };
 const AWAY_FROM_HOME = new RegExp(Object.entries(OWN_LETTERS).map(([own, signs]) => `(?:^|[^${own}])[${signs}](?:$|[^${own}])`).join('|'), 'u');
 const MIDDLE_DOT_ALONE = /(?:^|[^l])\u00b7|\u00b7(?:$|[^l])/;

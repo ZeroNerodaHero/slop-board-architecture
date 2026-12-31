@@ -442,6 +442,10 @@ test('a site name with a sign that reads as a part of an address stays coded', (
       assert.deepEqual([shownLink(raw), cleanLink(raw)], [`https://${name}/`, web], name);
     }
   }
+  for (const sign of '\u30ce\u30bd\u30be\u30f3\u4e36\u4e3f\u4e40\u4e41') {
+    for (const name of [`ab${sign}cd`, `ab${sign}`, `${sign}cd`, sign, `1${sign}-2`]) coded(name);
+    for (const name of [`ab\u30ab${sign}cd`, `ab${sign}\u30abcd`, `\u65e5${sign}`, `b6${sign}\u30fc\u30c8`]) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
+  }
   for (const name of ['a\u00b7l.cat', '\u00b7l.cat', 'l\u00b7.cat', 'l\u00b7l.cat.example', 'l\u00b7l.mycat', 'l\u00b7l.cat.']) assert.equal(shownLink(name), new URL(`https://${name}/`).href, name);
   assert.equal(shownLink('m\u00fcnchen.a\u2215b.example'), `https://m\u00fcnchen.xn--ab-6bv.example/`);
 });
