@@ -2009,6 +2009,115 @@ for (const [what, selectors] of Object.entries(HANDS))
           await heard(it, null);
         }]);
   }
+const OWNER_HANDS = handsOf(HANDS['owner role']);
+const ownerForm = (it, want) =>
+  within(() => it.page.evaluate(() => {
+    const save = document.getElementById('owner-role-save');
+    return !save ? 'closed' : save.disabled ? 'open, its button off' : 'open, its button ready';
+  }), want, 'the owner role form', 6000);
+const SAVING = 'open, its button off';
+const READY = 'open, its button ready';
+const NOT_STORED = /not allowed$/;
+const followRow = (name, size, run) => [false, true].forEach((phone) => AGAIN_ROWS.push([`owner role: ${name}`, size, run, phone]));
+const pressedAgain = async (it, hand, typed = ['one'], goes = AGAIN[CLOSED]) => {
+  const { into, put } = KEYS_SAVE['owner role'];
+  await into(it);
+  for (const value of typed) {
+    await put(it, value);
+    await pressSave(it.page);
+  }
+  await within(() => it.at.sent.length, 1, 'saves sent');
+  await goes(it, { cancel: CANCELS.owner });
+  await into(it);
+  await OWNER_HANDS[hand](it);
+  await ownerForm(it, SAVING);
+  await wait(300);
+  await ownerForm(it, SAVING);
+};
+const ownerEnds = async (it, form, stored, sent, says = null) => {
+  await ownerForm(it, form);
+  await wait(300);
+  await ownerForm(it, form);
+  same([it.at.room.owner_role, it.at.sent.length], [stored, sent], 'what is stored and how many saves');
+  await heard(it, says);
+};
+for (const hand of Object.keys(OWNER_HANDS)) {
+  const pressed = `${hand} on the untouched form while its save is`;
+  for (const [held, newsFirst] of Object.entries(FIRST_SAVE))
+    followRow(`${pressed} ${held}: open until it is stored, then closed`, {}, async (it) => {
+      it.at.newsFirst = newsFirst;
+      await pressedAgain(it, hand);
+      await it.answer();
+      await ownerEnds(it, 'closed', 'one', 1);
+    });
+  followRow(`${pressed} on its way and is refused: it stays open and says why`, {}, async (it) => {
+    it.at.ends = ['refused'];
+    await pressedAgain(it, hand);
+    await it.answer();
+    await ownerEnds(it, READY, 'owner', 1, NOT_STORED);
+  });
+  followRow(`${pressed} on its way and a second one waits: open until both are stored`, {}, async (it) => {
+    await pressedAgain(it, hand, ['one', 'three']);
+    await it.answer();
+    await it.out(1);
+    await ownerForm(it, SAVING);
+    await it.answer();
+    await ownerEnds(it, 'closed', 'three', 2);
+  });
+}
+for (const [how, goes] of Object.entries(AGAIN).filter(([how]) => how !== CLOSED))
+  for (const [end, form, stored, says] of [[null, 'closed', 'one', null], ['refused', READY, 'owner', NOT_STORED]])
+    followRow(`${how}, the button on the untouched form, the save ${end ?? 'stored'}: ${end ? 'it stays open' : 'open until then'}`, {}, async (it) => {
+      it.at.ends = [end];
+      await pressedAgain(it, 'the button', ['one'], goes);
+      await it.answer();
+      await ownerEnds(it, form, stored, 1, says);
+    });
+for (const [heardOf, newsFirst, form, stored, says] of [['nobody knows of it', false, READY, 'owner', / no answer$/], ['the group shows it', true, 'closed', 'one', null]])
+  followRow(`the button on the untouched form, its save gets no reply, ${heardOf}: ${says ? 'it stays open and says so' : 'it closes'}`, { waits: GIVEN_UP_MS }, async (it) => {
+    it.at.newsFirst = newsFirst;
+    await pressedAgain(it, 'the button');
+    await ownerEnds(it, form, stored, 1, says);
+  });
+followRow('a new name typed after the button on the untouched form: it is saved too', {}, async (it) => {
+  await pressedAgain(it, 'the button');
+  await it.write('owner-role-name', 'three');
+  await ownerForm(it, READY);
+  await OWNER_HANDS['the button'](it);
+  await it.answer();
+  await it.out(1);
+  await ownerForm(it, READY);
+  await it.answer();
+  await ownerEnds(it, 'closed', 'three', 2);
+});
+followRow('cancel after the button on the untouched form, then opened again: it stays open', {}, async (it) => {
+  const { into, put } = KEYS_SAVE['owner role'];
+  await into(it);
+  await put(it, 'one');
+  await OWNER_HANDS['the button'](it);
+  await it.out(1);
+  await it.press(CANCELS.owner);
+  await into(it);
+  await OWNER_HANDS['the button'](it);
+  await ownerForm(it, SAVING);
+  await it.press(CANCELS.owner);
+  await into(it);
+  await ownerForm(it, READY);
+  await it.answer();
+  await ownerEnds(it, READY, 'one', 1);
+});
+followRow('another tab after the button on the untouched form: the save ends as pressed', {}, async (it) => {
+  await pressedAgain(it, 'the button');
+  await it.press('#manage-tab-members');
+  await it.answer();
+  await ownerEnds(it, 'closed', 'one', 1);
+});
+for (const hand of ['the button', 'enter'])
+  followRow(`${hand} on the untouched form and no save is out: it closes at once and sends nothing`, {}, async (it) => {
+    await KEYS_SAVE['owner role'].into(it);
+    await OWNER_HANDS[hand](it);
+    await ownerEnds(it, 'closed', 'owner', 0);
+  });
 const WIDE = [
   ...KEYS_ROWS,
   ...AGAIN_ROWS,

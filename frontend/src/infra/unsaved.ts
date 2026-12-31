@@ -40,6 +40,7 @@ interface Book {
   presses: number;
   tell: Tell;
   same: () => boolean;
+  ends: ((stored: boolean) => void)[];
 }
 
 export interface Press {
@@ -130,13 +131,12 @@ function pressOf(book: Book, press: number, by: number): Press {
   };
 }
 
-function close(key: string, book: Book) {
-  books.delete(key);
-  if (!book.same()) return;
+function settles(book: Book): boolean {
+  if (!book.same()) return false;
   const owed = [...book.owed.values()];
   const missing = owed.filter((one) => (book.known.has(one.field) ? book.known.get(one.field) !== one.value : !one.stored()));
   const left = missing.length > 0 ? missing : owed.filter((one) => one.already && !book.known.has(one.field));
-  if (left.length === 0) return;
+  if (left.length === 0) return true;
   book.tell({
     whats: together(
       left.map((one) => one.what),
@@ -148,6 +148,18 @@ function close(key: string, book: Book) {
     ),
     alone: book.presses === 1
   });
+  return false;
+}
+
+function close(key: string, book: Book) {
+  books.delete(key);
+  const stored = settles(book);
+  for (const end of book.ends) end(stored);
+}
+
+export function savesOut(key: string): Promise<boolean> | null {
+  const book = books.get(key);
+  return book ? new Promise((end) => book.ends.push(end)) : null;
 }
 
 export async function saveInTurn<P>(
@@ -158,7 +170,7 @@ export async function saveInTurn<P>(
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
   { holds, seen }: { holds?: () => P; seen?: () => number | undefined } = {}
 ): Promise<void> {
-  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount() };
+  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount(), ends: [] };
   books.set(key, book);
   if (!book.same()) {
     book.owed.clear();

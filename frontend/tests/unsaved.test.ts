@@ -7,7 +7,7 @@ const events = new EventTarget()
 Object.assign(globalThis, { addEventListener: events.addEventListener.bind(events) })
 
 const { ApiError } = await import('../src/infra/api.ts')
-const { namesOf, saveInTurn, unsavedText, withMore } = await import('../src/infra/unsaved.ts')
+const { namesOf, savesOut, saveInTurn, unsavedText, withMore } = await import('../src/infra/unsaved.ts')
 const auth = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 type Unsaved = import('../src/infra/unsaved.ts').Unsaved
@@ -40,7 +40,7 @@ const row = () => {
     }
     return told.map((one) => [namesOf(one.whats), unsavedText(one)])
   }
-  return { stored, back, press, finish, told }
+  return { key, stored, back, press, finish, told }
 }
 
 test('a line that outlives a logout still tells the next login', async () => {
@@ -192,5 +192,20 @@ test('a save that broke off is told only when the one sent in its place was not 
     await answer()
     events.dispatchEvent(new Event('pagehide'))
     assert.deepEqual([told.map((one) => unsavedText(one)), lets.length], [words, 0])
+  }
+})
+
+test('who waits for the saves that are out hears whether all of them were stored', async () => {
+  for (const [ends, stored] of [[['ok'], true], [['refused'], false], [['lost'], true], [['refused', 'ok'], true], [['ok', 'refused'], false]] as const) {
+    const { key, press, finish } = row()
+    assert.equal(savesOut(key), null)
+    for (const [i, end] of ends.entries()) press(1, { name: `value ${i}` }, end)
+    const heard: boolean[] = []
+    void savesOut(key)!.then((end) => heard.push(end))
+    void savesOut(key)!.then((end) => heard.push(end))
+    assert.deepEqual(heard, [])
+    await finish()
+    assert.deepEqual(heard, [stored, stored], ends.join(' then '))
+    assert.equal(savesOut(key), null)
   }
 })
