@@ -1,0 +1,46 @@
+export interface Fault {
+  about: string;
+  line: string;
+  notice: string;
+  unseen: boolean;
+}
+
+export interface Told {
+  plus: Fault | null;
+  notices: readonly (Fault & { id: number })[];
+}
+
+export const LIST = 'list';
+export const UPLOAD = 'upload';
+export const NOTHING_TOLD: Told = { plus: null, notices: [] };
+
+let made = 0;
+
+export const linesOf = ({ notices }: Told): readonly Fault[] => notices.filter((one) => one.about !== UPLOAD);
+
+export function tell(now: Told, fault: Fault, placeless: boolean): Told {
+  const [up] = now.notices;
+  if (!up && !fault.unseen && !placeless) return { ...now, plus: fault };
+  const next = { ...fault, id: ++made };
+  const plus = fault.about === UPLOAD ? now.plus : null;
+  if (now.notices.some((one) => one !== up && one.about === fault.about)) return { plus, notices: now.notices.map((one) => (one !== up && one.about === fault.about ? next : one)) };
+  if (up?.about === fault.about && up.notice === fault.notice) return now;
+  return { plus, notices: [...now.notices, next] };
+}
+
+export const plusGone = (now: Told): Told => (now.plus ? tell({ ...now, plus: null }, now.plus, true) : now);
+
+export function closeFirst(now: Told, hidden: boolean): Told {
+  const [next, ...more] = now.notices.slice(1);
+  if (!next) return { ...now, notices: [] };
+  const atPlus = more.length === 0 && !hidden && (next.about === LIST || !next.unseen);
+  return atPlus ? { plus: next, notices: [] } : { ...now, notices: [next, ...more] };
+}
+
+const withoutWaiting = ({ notices }: Told, about: string): Told['notices'] => notices.filter((one, i) => i === 0 || one.about !== about);
+
+export const listRead = (now: Told, quietly: boolean): Told => ({ plus: quietly && now.plus?.about === LIST ? null : now.plus, notices: withoutWaiting(now, LIST) });
+
+export const uploadTurn = (now: Told): Told => ({ plus: null, notices: withoutWaiting(now, LIST) });
+
+export const pressed = ({ notices }: Told, about: string): Told => ({ plus: null, notices: notices.filter((one) => one.about !== about) });

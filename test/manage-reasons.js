@@ -870,7 +870,9 @@ const deletesHeld = async (it, emote = FAIL[1]) => {
   return refused;
 };
 const DELETED = [['emote-error-dialog', 'delete emote wave_0 try again later ok']];
-const bothFail = async (it, order, stored, refused, first) => {
+const OF_LIST = [['emote-error-dialog', 'emotes no list ok']];
+const bothFail = async (it, order, stored, refused, change) => {
+  const first = order === 'after' ? change : OF_LIST;
   const reads = async () => {
     it.at.trouble = '';
     it.at.broken = EMOTE_LIST;
@@ -880,30 +882,39 @@ const bothFail = async (it, order, stored, refused, first) => {
   const refuses = async () => {
     it.at.trouble = 'try again later';
     refused();
-    await it.until(() => told(it), first, 'the notice of the change');
+    if (order === 'after') await it.until(() => told(it), first, 'the notice of the change');
+    else await it.until(async () => (await readersLine(it))[0], 'delete emote wave_0: try again later', 'the change that failed');
   };
   for (const step of order === 'after' ? [refuses, reads] : [reads, refuses]) await step();
   await wait(200);
   same([await told(it), (await readersLine(it))[1]], [first, null], 'the notice when both have failed');
 };
+const secondTold = async (it, order, change) => {
+  await okay(it);
+  if (order === 'after') return listTold(it, 'after ok');
+  await it.until(() => told(it), change, 'the notice of the change after ok');
+  await wait(500);
+  await okay(it);
+  await it.until(() => told(it), [], 'the notice of the change after ok on it');
+  await wait(300);
+  same([await told(it), (await readersLine(it))[0]], [[], ''], 'nothing is told again');
+};
 for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
   for (const order of ['after', 'before'])
-    add(`an emote that failed, the plus out of view: ${size}, a list that cannot be read, asked ${order} it, is told after ok`, { ...how, emotes: 49 }, async (it) => {
+    add(`an emote that failed, the plus out of view: ${size}, a list that cannot be read, asked ${order} it, ${order === 'after' ? 'is told after ok' : 'keeps its notice and the emote is told after ok'}`, { ...how, emotes: 49 }, async (it) => {
       it.at.drawn = true;
       await gridStands(it);
       const stored = await renamesHeld(it);
       await bothFail(it, order, stored, await deletesHeld(it), DELETED);
-      await okay(it);
-      await listTold(it, 'after ok');
+      await secondTold(it, order, DELETED);
     });
 for (const order of ['after', 'before'])
-  add(`a list of emotes that cannot be read in a full group: a phone, asked ${order} a delete that failed, is told after ok`, { emotes: 50 }, async (it) => {
+  add(`a list of emotes that cannot be read in a full group: a phone, asked ${order} a delete that failed, ${order === 'after' ? 'is told after ok' : 'keeps its notice and the delete is told after ok'}`, { emotes: 50 }, async (it) => {
     it.at.drawn = true;
     await it.press(FAIL[0]);
     const stored = await renamesHeld(it);
     await bothFail(it, order, stored, await deletesHeld(it), DELETED);
-    await okay(it);
-    await listTold(it, 'after ok');
+    await secondTold(it, order, DELETED);
   });
 for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
   add(`a list of emotes that cannot be read while an emote is open: ${size}, asked after a rename that failed, is told after ok`, { ...how, emotes: 2 }, async (it) => {
@@ -1103,7 +1114,7 @@ for (const [size, { touch, text, ...low }, high] of [['390x420', { height: 420 }
     opensWhole(now, false);
     same([now.sign, now.written], [high, false], 'the height of the sign, and whether a size was written');
   });
-add('a notice in a low window whose words change: 390x420, text 125, it is measured again', { text: 125, emotes: 50 }, async (it) => {
+add('a notice in a low window after ok on another: 390x420, text 125, it is measured for its own words', { text: 125, emotes: 50 }, async (it) => {
   it.at.drawn = true;
   await it.press(FAIL[0]);
   const renamed = await renamesHeld(it);
@@ -1111,10 +1122,23 @@ add('a notice in a low window whose words change: 390x420, text 125, it is measu
   opensWhole(long);
   it.at.trouble = 'try again later';
   renamed();
-  await it.until(() => told(it), [['emote-error-dialog', 'rename emote wave_1 try again later ok']], 'the notice of the rename');
+  await it.until(async () => (await readersLine(it))[0], 'try again later', 'the rename that failed');
+  same([await told(it), await stillNotice(it)], [[['emote-error-dialog', `delete emote wave_0 ${LONG_WORDS} ok`]], long], 'the notice of the delete, its words and its sign, while the rename waits');
+  await okay(it);
+  await it.until(() => told(it), [['emote-error-dialog', 'rename emote wave_1 try again later ok']], 'the notice of the rename after ok');
   const short = await stillNotice(it);
   opensWhole(short);
-  same([long.sign < 120, short.sign], [true, 120], 'the sign is smaller under long words and large again under short ones');
+  const written = () => it.page.locator(NOTICE).evaluate((box) => {
+    const sign = document.querySelector(`#${box.id}-icon svg`);
+    return [sign.parentElement.parentElement, sign.parentElement, sign].map((part) => part.getAttribute('style'));
+  });
+  const sizes = await written();
+  same([long.sign < 120, short.sign, sizes[2]], [true, 120, null], 'the sign is smaller under long words, large under short ones, and no size is written on it');
+  await wait(500);
+  await okay(it);
+  await it.until(() => told(it), [], 'the notices after the last ok');
+  await refuses(it, await sendsRename(it, 'wave_1', 'moon'), 'try again later');
+  same([await told(it), await stillNotice(it), await written()], [[['emote-error-dialog', 'rename emote wave_1 try again later ok']], short, sizes], 'the same notice opened alone, its sizes and what is written on its parts');
 });
 add('a notice on a phone that is turned: 390x844 and 844x390, its sign is as large as ever', { emotes: 50 }, async (it) => {
   const signs = [(await failsAt(it, { height: 844 })).sign];
@@ -1591,30 +1615,194 @@ add('an upload that could not reach the server: a phone, an older answer to the 
   await wait(500);
   same(await it.page.locator('[data-emote=sun]').count(), 1, 'the new name after the older answer');
 });
+const CHANGE_FAILED = 'emote-error-dialog';
+const EMOTE_NOTICE = {
+  upload: [NOT_SENT, 'upload emote wave no room ok'],
+  rename: [CHANGE_FAILED, 'rename emote wave_0 first reason ok'],
+  delete: [CHANGE_FAILED, 'delete emote wave_1 second reason ok'],
+  list: [CHANGE_FAILED, 'emotes no list ok']
+};
+const presses = (it, method) => it.at.sent.filter((one) => one.startsWith(`${method} ${EMOTES}/`)).length;
+const sendsRename = async (it, name, to) => {
+  const answer = holdsNext(it);
+  const sent = presses(it, 'PATCH');
+  await renames(it, name, to);
+  await it.until(() => presses(it, 'PATCH'), sent + 1, 'the rename that was sent');
+  return answer;
+};
+const sendsDelete = async (it, name) => {
+  const answer = holdsNext(it);
+  const sent = presses(it, 'DELETE');
+  for (const step of [`[data-emote=${name}]`, ...FAIL.slice(2)]) await it.press(step);
+  await it.until(() => presses(it, 'DELETE'), sent + 1, 'the delete that was sent');
+  return answer;
+};
+const answers = async (it, answer, { trouble = '', broken = '', lost }) => {
+  const came = it.page.waitForResponse((one) => (broken ? one.request().method() === 'GET' : one.request().method() !== 'GET') && new URL(one.url()).pathname.startsWith(EMOTES));
+  Object.assign(it.at, { status: 409, trouble, broken, lost });
+  answer();
+  await came;
+  await wait(250);
+};
+const stores = (it, answer, lost) => answers(it, answer, { broken: EMOTES, lost });
+const refuses = (it, answer, trouble) => answers(it, answer, { trouble });
+const inTurn = async (it, all) => {
+  for (const [i, [id, words]] of all.entries()) {
+    await it.until(() => told(it), [[id, words]], `notice ${i + 1}, alone`);
+    same(await it.page.locator(`#${id}`).evaluate((one) => one.contains(document.activeElement)), true, `the focus in notice ${i + 1}`);
+    same(await it.page.locator('#emote-error').getAttribute('aria-live').then((live) => live === null || id === NOT_SENT), true, `the line for readers beside notice ${i + 1}`);
+    if (i > 0) await wait(500);
+    await it.press(`#${id}-ok`);
+  }
+  await it.until(() => told(it), [], 'the notices after the last ok');
+  await wait(300);
+  same([await told(it), await it.page.locator('#emote-error').textContent()], [[], ''], 'nothing is told again');
+};
+const mostOpen = (it) =>
+  it.page.evaluate(() => {
+    window.mostOpen = 0;
+    const count = () => (window.mostOpen = Math.max(window.mostOpen, document.querySelectorAll('dialog[open][id$=error-dialog]').length));
+    new MutationObserver(count).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
+  });
+const failInOrder = async (it, order) => {
+  await gridStands(it);
+  const wants = {};
+  if (order.includes('upload')) wants.upload = await startsUpload(it);
+  await watchesCross(it);
+  await toTop(it);
+  if (order.includes('rename')) wants.rename = await sendsRename(it, 'wave_0', 'sun');
+  if (order.includes('delete')) wants.delete = await sendsDelete(it, 'wave_1');
+  if (order.includes('list')) wants.list = await sendsRename(it, 'wave_2', 'moon');
+  await mostOpen(it);
+  const why = { upload: 'no room', rename: 'first reason', delete: 'second reason' };
+  for (const what of order) {
+    await (what === 'list' ? stores(it, wants.list) : refuses(it, wants[what], why[what]));
+    same(await told(it), [EMOTE_NOTICE[order[0]]], `the first notice keeps its words when the ${what} has failed`);
+  }
+  await inTurn(it, order.map((what) => EMOTE_NOTICE[what]));
+  same([await it.page.evaluate(() => window.mostOpen), await crossSeen(it)], [1, 0], 'the most notices open at once, and the cross');
+  await plainAgain(it);
+};
+const LOW_PHONE = { height: 420, emotes: 49 };
 for (const last of ['upload', 'rename'])
-  add(`an upload and a rename that failed, both out of view: a phone, two notices, the ${last}'s on top, and each keeps its words`, { height: 420, emotes: 49 }, async (it) => {
+  add(`an upload and a rename that failed, both out of view: a phone, the ${last}'s notice comes after ok on the first, and each keeps its words`, LOW_PHONE, (it) => failInOrder(it, last === 'upload' ? ['rename', 'upload'] : ['upload', 'rename']));
+for (const order of [['list', 'upload'], ['upload', 'list'], ['rename', 'delete'], ['rename', 'list', 'upload'], ['upload', 'list', 'delete'], ['list', 'upload', 'rename', 'delete']])
+  add(`emote notices in turn: a phone, ${order.join(', then ')}, each after ok on the one before`, LOW_PHONE, (it) => failInOrder(it, order));
+add('emote notices in turn: a computer, rename, then list, then upload, each after ok on the one before', { ...LOW_PHONE, touch: false }, (it) => failInOrder(it, ['rename', 'list', 'upload']));
+const behindOne = async (it, meanwhile, then) => {
+  await gridStands(it);
+  const first = await sendsDelete(it, 'wave_1');
+  const go = await meanwhile();
+  await watchesCross(it);
+  await toTop(it);
+  await refuses(it, first, 'second reason');
+  await go();
+  await inTurn(it, [EMOTE_NOTICE.delete, ...then]);
+};
+add('emote notices in turn: a phone, a rename and then a delete of one emote wait, only the delete is told', LOW_PHONE, (it) =>
+  behindOne(
+    it,
+    async () => {
+      const [rename, gone] = [await sendsRename(it, 'wave_0', 'sun'), await sendsDelete(it, 'wave_0')];
+      return async () => {
+        await refuses(it, rename, 'first reason');
+        await refuses(it, gone, 'third reason');
+      };
+    },
+    [[CHANGE_FAILED, 'delete emote wave_0 third reason ok']]
+  )
+);
+add('emote notices in turn: a phone, a rename of one emote and a delete of another wait, both are told', LOW_PHONE, (it) =>
+  behindOne(
+    it,
+    async () => {
+      const [rename, gone] = [await sendsRename(it, 'wave_0', 'sun'), await sendsDelete(it, 'wave_2')];
+      return async () => {
+        await refuses(it, rename, 'first reason');
+        await refuses(it, gone, 'third reason');
+      };
+    },
+    [EMOTE_NOTICE.rename, [CHANGE_FAILED, 'delete emote wave_2 third reason ok']]
+  )
+);
+add('emote notices in turn: a phone, the list cannot be read twice while a notice is up, the newer words are told once', LOW_PHONE, (it) =>
+  behindOne(
+    it,
+    async () => {
+      const [one, two] = [await sendsRename(it, 'wave_0', 'sun'), await sendsRename(it, 'wave_2', 'moon')];
+      return async () => {
+        await stores(it, one);
+        await stores(it, two, 503);
+      };
+    },
+    [[CHANGE_FAILED, `emotes ${LOST} ok`]]
+  )
+);
+add('emote notices in turn: a phone, two uploads fail while a notice is up, the newer words are told once', LOW_PHONE, (it) =>
+  behindOne(
+    it,
+    async () => {
+      const one = await startsUpload(it);
+      return async () => {
+        await refuses(it, one, 'no room');
+        it.at.sent.length = 0;
+        const two = await startsUpload(it, { name: 'bud' });
+        same(await told(it), [EMOTE_NOTICE.delete], 'the first notice while the next picture is sent');
+        await refuses(it, two, 'too big');
+      };
+    },
+    [[NOT_SENT, 'upload emote bud too big ok']]
+  )
+);
+add('emote notices in turn: a phone, the plus in view at ok, the list stands there only when nothing waits behind it', LOW_PHONE, async (it) => {
+  await gridStands(it);
+  const list = await sendsRename(it, 'wave_2', 'moon');
+  const gone = await sendsDelete(it, 'wave_1');
+  const rename = await sendsRename(it, 'wave_0', 'sun');
+  await watchesCross(it);
+  await refuses(it, rename, 'first reason');
+  await stores(it, list);
+  await refuses(it, gone, 'second reason');
+  await pane(it, () => document.getElementById('emote-add').scrollIntoView({ block: 'center' }));
+  await inTurn(it, [EMOTE_NOTICE.rename, EMOTE_NOTICE.list, EMOTE_NOTICE.delete]);
+  await plainAgain(it);
+});
+add("emote notices in turn: a phone, a new name saved for another emote leaves the notice that is up, the list's comes after ok", LOW_PHONE, async (it) => {
+  await gridStands(it);
+  await toTop(it);
+  const rename = await sendsRename(it, 'wave_0', 'sun');
+  for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill('leaf');
+  await refuses(it, rename, 'first reason');
+  const answer = holdsNext(it);
+  await it.page.keyboard.press('Enter');
+  await it.until(() => presses(it, 'PATCH'), 2, 'the renames that were sent');
+  await stores(it, answer);
+  await inTurn(it, [EMOTE_NOTICE.rename, EMOTE_NOTICE.list]);
+});
+for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]])
+  add(`emote notices in turn: ${size}, a new name is typed while the upload's notice waits behind a rename's`, { ...how, emotes: 49 }, async (it) => {
     await gridStands(it);
     const upload = await startsUpload(it);
-    await watchesCross(it);
     await toTop(it);
-    const rename = holdsNext(it);
-    await renames(it, 'wave_0', 'sun');
-    await it.until(() => it.at.sent.filter((one) => one.startsWith('PATCH')).length, 1, 'the rename that was sent');
-    Object.assign(it.at, { status: 409, trouble: 'try again later' });
-    const said = { upload: [NOT_SENT, 'upload emote wave try again later ok'], rename: ['emote-error-dialog', 'rename emote wave_0 try again later ok'] };
-    const first = last === 'upload' ? 'rename' : 'upload';
-    const sorted = async () => (await notices(it)).sort();
-    ({ upload, rename })[first]();
-    await it.until(sorted, [said[first]], 'the first notice');
-    ({ upload, rename })[last]();
-    await it.until(sorted, [said.upload, said.rename].sort(), 'both notices');
-    await wait(300);
-    for (const [now, left] of [[last, [said[first]]], [first, []]]) {
-      await it.press(`#${said[now][0]}-ok`);
-      await it.until(sorted, left, `the notices after ok on the ${now}'s`);
-    }
-    same(await crossSeen(it), 0, 'the cross');
-    await plainAgain(it);
+    const rename = await sendsRename(it, 'wave_0', 'sun');
+    for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
+    const field = it.page.locator('#emote-rename-form input');
+    await field.fill('l');
+    const stands = async (typed, all, when) =>
+      same([await field.inputValue(), await field.evaluate((one) => one === document.activeElement), (await told(it)).filter(([id]) => id.endsWith('error-dialog'))], [typed, true, all], when);
+    await refuses(it, rename, 'first reason');
+    await it.page.keyboard.type('e');
+    await stands('le', [EMOTE_NOTICE.rename], 'the field and the notice of the rename');
+    await refuses(it, upload, 'no room');
+    await it.page.keyboard.type('a');
+    await stands('lea', [EMOTE_NOTICE.rename], 'the field and the notices when the upload has failed');
+    await it.press(`#${CHANGE_FAILED}-ok`);
+    await it.until(() => told(it), [EMOTE_NOTICE.upload], 'the notice of the upload after ok');
+    same(await field.inputValue(), 'lea', 'the field after ok');
+    await wait(500);
+    await okNotSent(it);
+    same([await field.inputValue(), await told(it)], ['lea', []], 'the field after the last ok');
   });
 for (const [size, how] of [LOW_ENDS[0], LOW_ENDS[4]]) {
   add(`an upload that failed while a new name is typed: ${size}, the notice comes beside the field and the letters go on`, { ...how, emotes: 49 }, async (it) => {
