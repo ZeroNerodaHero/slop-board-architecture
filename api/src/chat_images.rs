@@ -315,7 +315,7 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
 
 async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, tell: &watch::Sender<Step>) -> Small {
     let key = thumb_key(id, side);
-    let (turn, waited) = match THUMBS.try_acquire() {
+    let (turn, waited) = match THUMBS.try_acquire_many(1) {
         Ok(turn) => (turn, false),
         Err(_) => match THUMBS.acquire().await {
             Ok(turn) => (turn, true),
