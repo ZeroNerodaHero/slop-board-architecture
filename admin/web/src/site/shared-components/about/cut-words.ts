@@ -6,12 +6,12 @@ const LETTERS = '\\p{Script=Latin}\\p{Script=Greek}\\p{Script=Cyrillic}\\p{Scrip
 const RUN = new RegExp(`[${LETTERS}][${LETTERS}\\p{M}]+|[-<>]{2,}`, 'gu');
 const PAIR = new RegExp(`(?=([${LETTERS}]{2}|[-<>]{2}))`, 'gu');
 const TAGS = /<[^>]*>/g;
-const SPACE = /[ \t\n\u2000-\u200b\u3000]/;
+export const SPACE = /[ \t\n\u2000-\u200b\u3000]/;
 const HEIGHT_TURNS = 5;
 const WIDEST_LETTER = 1.3;
 const PROBE = 100;
 const MOVED = 0.5;
-const MARKER = 3;
+export const MARKER = 3;
 const SIZES_ASKED = 20;
 const BLOCKS = 'p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th,div,figcaption';
 const NONE: ReadonlySet<number> = new Set();
@@ -83,14 +83,18 @@ export function unspaced(text: string, from: number, to: number, enough: number)
   return end - start + (start === 0 ? MARKER : 0);
 }
 
+export function roomIn(block: HTMLElement): number {
+  const { width, paddingLeft, paddingRight } = getComputedStyle(block);
+  return parseFloat(width) - parseFloat(paddingLeft) - parseFloat(paddingRight);
+}
+
 export function lettersThatFit(block: HTMLElement): number {
   const sized = block.querySelectorAll<HTMLElement>('[data-size]');
   if (sized.length > SIZES_ASKED) return 0;
-  const { width, paddingLeft, paddingRight, fontSize } = getComputedStyle(block);
-  const room = parseFloat(width) - parseFloat(paddingLeft) - parseFloat(paddingRight);
+  const { fontSize } = getComputedStyle(block);
   const outer = block.closest<HTMLElement>('[data-size]');
   const largest = Math.max(...[fontSize, ...Array.from(outer ? [outer, ...sized] : sized, (one) => getComputedStyle(one).fontSize)].map(parseFloat));
-  return room / (WIDEST_LETTER * largest) || 0;
+  return roomIn(block) / (WIDEST_LETTER * largest) || 0;
 }
 
 export function drawsJoined(holder: HTMLElement, words: readonly string[]): boolean[] {

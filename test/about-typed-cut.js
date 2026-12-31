@@ -137,6 +137,68 @@ const asOnThePage = (size) => async (at) => {
   same(wrong, [], 'broken words');
 };
 
+const wideOf = (tab, where) =>
+  tab.locator(where).first().evaluate((cell) => parseFloat(getComputedStyle(cell.matches('.about-md') ? cell : cell.querySelector('.about-md')).width));
+
+const asWideAsThePage = (size) => async (at) => {
+  const { tab } = at;
+  const made = ['none', 'card'].flatMap((fill, i) => [1, 2, 3].map((w, j) => ({ md: 'an otter by the river', fill, w, col: 1 + j * 4, row: 1 + i * 20 })));
+  place(at, made);
+  await sized(at, size);
+  const page = [];
+  for (const i of made.keys()) page.push(await wideOf(tab, `#profile-ann-cut${i}`));
+  expect(page.some((px) => Math.abs(px - Math.round(px)) > 0.2), `every block is a whole number of px wide: ${page}`);
+  await at.edit();
+  const wrong = [];
+  for (const [i, { w, fill }] of made.entries()) {
+    const grid = await wideOf(tab, `[data-block="cut${i}"]`);
+    await openBox(tab, `cut${i}`);
+    const box = await wideOf(tab, BOX);
+    await closeBox(at);
+    if (Math.max(Math.abs(grid - page[i]), Math.abs(box - page[i])) > 0.02) wrong.push(`${w} wide, ${fill}: page ${page[i]}, grid ${grid}, box ${box}`);
+  }
+  same(wrong, [], 'widths');
+};
+
+const trueLines = (tab, where) =>
+  tab.locator(where).first().evaluate((cell) => {
+    const box = cell.matches('.about-md') ? cell : cell.querySelector('.about-md');
+    const room = parseFloat(getComputedStyle(box).width);
+    const range = document.createRange();
+    const lines = [...box.querySelectorAll('p')].flatMap((row) => {
+      const found = [];
+      const { firstChild } = row;
+      let top = null;
+      for (let i = 0; i < firstChild.length; i += 1) {
+        range.setStart(firstChild, i);
+        range.setEnd(firstChild, i + 1);
+        const r = [...range.getClientRects()].findLast(({ width }) => width > 0);
+        if (!r) continue;
+        if (top === null || Math.abs(r.top - top) > r.height / 2) found.push({ row, words: '' });
+        top = r.top;
+        found.at(-1).words += firstChild.data[i];
+      }
+      return found;
+    });
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    const spans = lines.map(({ row, words }) => {
+      const look = getComputedStyle(row);
+      const span = document.createElement('span');
+      span.style.display = 'inline-block';
+      for (const name of ['fontSize', 'fontWeight', 'fontFamily', 'letterSpacing', 'wordSpacing', 'fontVariantLigatures']) span.style[name] = look[name];
+      span.textContent = words.trim();
+      probe.append(span);
+      return span;
+    });
+    document.body.append(probe);
+    const over = spans.map((span) => span.getBoundingClientRect().width - room);
+    probe.remove();
+    return lines.map(({ words }, i) => ({ words: words.trim(), over: over[i] }));
+  });
+
+const TAILS = ['fine', 'and', 'rain', 'cliff', 'of it', 'fish', 'sun', 'moss', 'by near sun and'];
+
 const undoTo = async (tab, want) => {
   for (let i = 0; i < 20 && (await html(tab)) !== want; i += 1) await tab.keyboard.press('ControlOrMeta+z');
   same(await html(tab), want, 'the box after every undo');
@@ -164,6 +226,26 @@ const growing = (pair) => async (at) => {
 const CASES = {
   'computer only: a broken word stands in the box as on the page': asOnThePage(100),
   'computer only: a broken word stands in the box as on the page at text 125': asOnThePage(125),
+  'computer only: the box is as wide as the block on the page': asWideAsThePage(100),
+  'computer only: the box is as wide as the block on the page at text 125': asWideAsThePage(125),
+  'computer only: the word behind a broken word stays inside the edge': async (at) => {
+    const { tab } = at;
+    const long = `${JOINED}puffotterpuff`;
+    place(at, [1, 2, 3].map((w, i) => ({ md: TAILS.map((tail) => `${long} ${tail}`).join('\n\n'), w, h: 40, col: 1 + i * 4 })));
+    await sized(at, 100);
+    await at.edit();
+    const wrong = [];
+    const judge = (what, lines) => wrong.push(...lines.filter(({ over }) => over > 1).map(({ words, over }) => `${what}: ${words} is ${over.toFixed(2)} px over`));
+    same(await tab.locator('[data-block="cut0"] .about-md').evaluate((el) => [...el.children].slice(-2).map((row) => [row.textContent.split(' ')[1], getComputedStyle(row).wordSpacing])), [['moss', '0px'], ['by', '0px']], 'the spaces of lines that fit');
+    for (const i of [0, 1, 2]) {
+      judge(`grid ${i + 1} wide`, await trueLines(tab, `[data-block="cut${i}"]`));
+      await openBox(tab, `cut${i}`);
+      judge(`box ${i + 1} wide`, await trueLines(tab, BOX));
+      same(/style=/.test(await html(tab)), false, 'a mark of the measuring in the box');
+      await closeBox(at);
+    }
+    same(wrong, [], 'lines over the edge');
+  },
   'computer only: words that do not break keep their joined letters': async (at) => {
     const { tab } = at;
     place(at, [{ md: 'an otter off the cliff\n\nfive flat fish', w: 6 }, { md: `an otter\n\n${JOINED}`, w: 2, col: 9 }]);

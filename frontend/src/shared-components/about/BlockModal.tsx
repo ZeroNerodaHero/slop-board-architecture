@@ -27,6 +27,8 @@ const LIVE = 'input, textarea, button, a, [contenteditable="true"], [role=slider
 
 const shown = (el: HTMLElement) => el.getClientRects().length > 0;
 
+const wideOf = (el: HTMLElement) => Math.round((parseFloat(getComputedStyle(el).width) || 0) * 64) / 64;
+
 function typeIn(host: HTMLElement | null): boolean {
   const editable = host?.querySelector<HTMLElement>('[contenteditable="true"]');
   if (!editable) return false;
@@ -86,7 +88,7 @@ export function BlockModal({
     if (!at || !room) return;
     let held = false;
     const measure = () => {
-      const w = at.offsetWidth;
+      const w = wideOf(at);
       const h = at.offsetHeight;
       if (!w || !h) return;
       const cs = getComputedStyle(room);
