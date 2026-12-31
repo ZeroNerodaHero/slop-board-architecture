@@ -3,10 +3,14 @@ import { afterEach, test } from 'node:test'
 
 import './alias.ts'
 
-const { awayOf, closeLeft, endingOf, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
+const { awayOf, closeLeft, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
 
+const closeFirst = (group: string) => {
+  const one = store.get(waitingAtom).find((one) => one.group === group && 'unsaved' in one)
+  if (one && 'unsaved' in one) closeLeft(one.id)
+}
 const refused = (what: string) => ({ whats: [what], whys: ['not allowed'], alone: true })
 const told = () => store.get(waitingAtom).map((one) => ('unsaved' in one ? [one.group, one.title, one.unsaved.whats.join()] : [one.group, one.error]))
 
@@ -16,7 +20,7 @@ test('a refusal is for the page of the group while that page is there', () => {
   const down = groupPageUp('moss')
   tellAfterLeaving('moss', refused('about'))
   assert.deepEqual(told(), [['moss', null, 'about']])
-  closeLeft('moss')
+  closeFirst('moss')
   down()
   assert.deepEqual(told(), [])
 })
@@ -45,7 +49,7 @@ test('a refusal of one group is never that of the group whose page is there', ()
   tellAfterLeaving('moss', refused('about'))
   tellAfterLeaving('garden', refused('badge'))
   assert.deepEqual(told(), [['moss', 'moss', 'about'], ['garden', null, 'badge']])
-  closeLeft('moss')
+  closeFirst('moss')
   assert.deepEqual(told(), [['garden', null, 'badge']])
   down()
 })
@@ -64,7 +68,7 @@ test('a refusal told with the name stays that one when the page comes back', () 
   tellAfterLeaving('moss', refused('about'))
   const down = groupPageUp('moss')
   tellAfterLeaving('moss', refused('badge'))
-  assert.deepEqual(told(), [['moss', 'moss', 'about,badge']])
+  assert.deepEqual(told(), [['moss', 'moss', 'about'], ['moss', null, 'badge']])
   down()
 })
 
@@ -88,8 +92,8 @@ const onGarden = () => {
 
 const TELLS = {
   'the error of the page': [() => tellPageError('garden', 'broke'), () => tellPageError('garden', ''), ['broke', '', '']],
-  'its own refusal': [() => tellAfterLeaving('garden', refused('badge')), () => closeLeft('garden'), ['', 'badge', '']],
-  'a refusal of another group': [() => tellAfterLeaving('moss', refused('about')), () => closeLeft('moss'), ['', '', 'moss']]
+  'its own refusal': [() => tellAfterLeaving('garden', refused('badge')), () => closeFirst('garden'), ['', 'badge', '']],
+  'a refusal of another group': [() => tellAfterLeaving('moss', refused('about')), () => closeFirst('moss'), ['', '', 'moss']]
 } as const
 
 for (const [one, [tell, close, shown]] of Object.entries(TELLS))
@@ -114,7 +118,7 @@ test('an error of a page that is not drawn holds nothing up, and does not take t
   assert.deepEqual(drawn(), ['', '', 'moss'])
   const down = groupPageUp('garden')
   assert.deepEqual(drawn(), ['', '', 'moss'])
-  closeLeft('moss')
+  closeFirst('moss')
   assert.deepEqual(drawn(), ['broke', '', ''])
   tellPageError('garden', '')
   down()
@@ -185,16 +189,15 @@ test('a field and a press of one group are two notices, in the order they came, 
       nameGroup('garden', 'garden')
       const down = groupPageUp('garden')
       const tells = [() => tellAfterLeaving('garden', refused('about')), () => tellAfterLeaving('garden', not('kicked', 'fo3'))]
-      const closes = [() => closeLeft('garden'), () => closeLeft('garden', 'not done')]
-      const says = ['not saved: not allowed', 'not kicked: no answer']
+            const says = ['not saved: not allowed', 'not kicked: no answer']
       const [first, second] = pressFirst ? [1, 0] : [0, 1]
       tells[first]!()
       tells[second]!()
       if (leaves) down()
       assert.equal(words(), says[first])
-      closes[first]!()
+      closeFirst('garden')
       assert.equal(words(), says[second])
-      closes[second]!()
+      closeFirst('garden')
       assert.equal(words(), null)
       if (!leaves) down()
     }
@@ -212,14 +215,14 @@ for (const [what, ends, page, away] of [
   ['one not done, one nobody knows', [mute, open], ['not muted: no answer', 'leave group: no answer'], ['#general not muted', 'leave']],
   ['each with its own reason', [open, ban], ['leave group: no answer', 'not banned: not allowed'], ['leave', 'fo3 not banned']],
   ['three, the third joins its kind', [open, mute, star], ['leave group: no answer', 'not muted and not favorited: no answer'], ['leave', '#general not muted and not favorited']],
-  ['three, the third joins the first', [mute, open, ban], ['not muted and not banned: no answer, not allowed', 'leave group: no answer'], ['#general not muted and fo3 not banned', 'leave']],
+  ['three, the third is not put into the open one', [mute, open, ban], ['not muted: no answer', 'leave group: no answer', 'not banned: not allowed'], ['#general not muted', 'leave', 'fo3 not banned']],
   ['a field among them', [open, refused('about'), mute], ['leave group: no answer', 'not saved: not allowed', 'not muted: no answer'], ['leave', undefined, '#general not muted']],
   ['a kick nobody knows, a ban not done', [kick, ban], ['kick moss: no answer', 'not banned: not allowed'], ['kick moss', 'fo3 not banned']],
-  ['a leave and a kick nobody knows, a ban not done', [open, ban, kick], ['leave group and kick moss: no answer', 'not banned: not allowed'], ['leave and kick moss', 'fo3 not banned']],
-  ['three nobody knows and one not done', [kick, mute, tried('ban pal1'), tried('unban pal2')], ['3 changes: no answer', 'not muted: no answer'], ['3 changes', '#general not muted']],
+  ['a leave and a kick nobody knows, a ban not done', [open, ban, kick], ['leave group: no answer', 'not banned: not allowed', 'kick moss: no answer'], ['leave', 'fo3 not banned', 'kick moss']],
+  ['four nobody knows and one not done', [kick, mute, tried('ban pal1'), tried('unban pal2'), open], ['kick moss: no answer', 'not muted: no answer', '3 changes: no answer'], ['kick moss', '#general not muted', '3 changes']],
   ['one nobody knows and three not done', [kick, mute, ban, star], ['kick moss: no answer', 'not saved: no answer, not allowed'], ['kick moss', undefined]]
 ] as const)
-  test(`presses that ended in two ways are two notices, ${what}`, () => {
+  test(`presses that ended in two ways are never one notice, ${what}`, () => {
     for (const leaves of [false, true]) {
       nameGroup('garden', 'garden')
       const down = groupPageUp('garden')
@@ -231,9 +234,51 @@ for (const [what, ends, page, away] of [
         assert.ok(one)
         const { text, lead } = refusalWords(one.unsaved, one.title !== null)
         told.push(leaves ? lead : text)
-        closeLeft('garden', endingOf(one))
+        closeLeft(one.id)
       }
       assert.deepEqual(told, leaves ? away : page)
       if (!leaves) down()
     }
   })
+
+const KINDS = {
+  'a field': [refused('about'), refused('badge'), refused('tab title'), 'about not saved', 'badge and tab title not saved'],
+  'not done': [mute, ban, star, 'not muted', 'not banned and not favorited'],
+  'not known': [open, kick, tried('ban pal1'), 'leave group', 'kick moss and ban pal1']
+} as const
+const MOVES = {
+  'on its page': [true, () => undefined],
+  'on another page': [false, () => undefined],
+  'the page goes meanwhile': [true, (down: () => void) => down()],
+  'the page comes meanwhile': [false, () => void groupPageUp('garden')]
+} as const
+for (const [kind, [first, second, third, says, later]] of Object.entries(KINDS))
+  for (const [other, [between, , , among]] of Object.entries({ nothing: [null, null, null, ''] as const, ...KINDS }))
+    for (const [where, [up, moves]] of Object.entries(MOVES))
+      if (other !== kind)
+        test(`an open notice keeps its words, ${kind} with ${other} waiting, ${where}`, () => {
+          const front = () => {
+            const now = store.get(frontAtom)
+            return pageRefusalOf(now, 'garden') ?? awayOf(now)
+          }
+          const reads = () => {
+            const { text, what } = refusalWords(front()!.unsaved, false)
+            return what ? `${what} ${text.split(': ')[0]}` : text.split(': ')[0]
+          }
+          nameGroup('garden', 'garden')
+          const down = groupPageUp('garden')
+          if (!up) down()
+          tellAfterLeaving('garden', first)
+          const { id, unsaved } = front()!
+          if (between) tellAfterLeaving('garden', between)
+          moves(down)
+          tellAfterLeaving('garden', second)
+          tellAfterLeaving('garden', third)
+          assert.deepEqual([front()!.id, front()!.unsaved, reads()], [id, unsaved, says])
+          const told = [reads()]
+          closeLeft(id)
+          closeLeft(id)
+          for (; front() && told.length < 5; closeLeft(front()!.id)) told.push(reads())
+          assert.deepEqual(told, [says, ...(between ? [among] : []), later])
+          groupPageUp('garden')()
+        })

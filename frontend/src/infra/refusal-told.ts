@@ -73,6 +73,7 @@ export function noticeOf({ line, where }: Told, phone: boolean): Refusal {
 }
 
 export interface LeftRefusal {
+  id: number;
   group: string;
   title: string | null;
   unsaved: Unsaved;
@@ -86,8 +87,8 @@ export interface PageError {
 type Waiting = LeftRefusal | PageError;
 
 const isRefusal = (one: Waiting): one is LeftRefusal => 'unsaved' in one;
-export type Ending = 'field' | 'not done' | 'not known';
-export const endingOf = ({ unsaved: { undone } }: Pick<LeftRefusal, 'unsaved'>): Ending => (!undone ? 'field' : undone.some(({ asks, tries }) => asks ?? tries) ? 'not known' : 'not done');
+type Ending = 'field' | 'not done' | 'not known';
+const endingOf = ({ unsaved: { undone } }: Pick<LeftRefusal, 'unsaved'>): Ending => (!undone ? 'field' : undone.some(({ asks, tries }) => asks ?? tries) ? 'not known' : 'not done');
 const ofPage = (one: Waiting): boolean => !isRefusal(one) || one.title === null;
 
 export const waitingAtom = atom<readonly Waiting[]>([]);
@@ -106,6 +107,7 @@ export const pageRefusalOf = (front: Waiting | null, group: string): LeftRefusal
 export const awayOf = (front: Waiting | null): LeftRefusal | null => (front && isRefusal(front) && front.title !== null ? front : null);
 
 const titles = new Map<string, string>();
+let refusals = 0;
 
 export const titleOf = (group: string): string => titles.get(group) ?? group;
 
@@ -128,9 +130,10 @@ export function groupPageUp(group: string): () => void {
 
 export function tellAfterLeaving(group: string, unsaved: Unsaved): void {
   change((now) => {
-    const was = now.filter(isRefusal).find((one) => one.group === group && endingOf(one) === endingOf({ unsaved }));
+    const up = store.get(frontAtom);
+    const was = now.filter(isRefusal).find((one) => one !== up && one.group === group && endingOf(one) === endingOf({ unsaved }));
     const title = store.get(pageUpAtom) === group ? null : titleOf(group);
-    return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { group, title, unsaved });
+    return replaced(now, was, was ? { ...was, unsaved: withMore(was.unsaved, unsaved) } : { id: ++refusals, group, title, unsaved });
   });
 }
 
@@ -140,7 +143,7 @@ export function tellEnd(group: string, doing: string, what: string | undefined, 
   else tellAfterLeaving(group, undone(doing, what, err, surelyNotDone(err) ? undefined : ASKS[doing]));
 }
 
-export const closeLeft = (group: string, ending: Ending = 'field'): void => change((now) => now.filter((one) => !isRefusal(one) || one.group !== group || endingOf(one) !== ending));
+export const closeLeft = (id: number): void => change((now) => now.filter((one) => !isRefusal(one) || one.id !== id));
 
 export function tellPageError(group: string, error: string): void {
   change((now) => {

@@ -428,6 +428,30 @@ for (const [where, to, [first, second], also] of FOLLOWS)
     await wait(500);
     same([await it.tells(), it.at.asked], ['', ['garden/leave']], 'what is told at the end and what was sent');
   }]);
+for (const [where, to, first, second] of [
+  ['on the page of the group', '', 'not muted', 'not favorited'],
+  ['on another page', '/news', 'garden · #general not muted', 'garden · not favorited']
+])
+  CASES.push([`a mute and a star that were not done, the star ends while the notice of the mute is up, ${where}: the open notice keeps its words, the star is told after it`, { path: '/groups/garden' }, { mine: true, waits: 6000 }, async (it, phone) => {
+    if (phone) await it.press('#group-drawer-open');
+    await it.page.locator('#channel-mute-general').hover();
+    await it.press('#channel-mute-general');
+    await wait(2000);
+    await it.press('#group-favorite');
+    if (to) await it.goes(to);
+    await it.told(`${first} no answer`, 12000);
+    const open = [`${first} no answer`, 1, `${first} / no answer`];
+    same(await HEARD(it), open, 'the notice when it opens, its mark, its name and what it says');
+    const node = await it.page.locator(NOTICE).elementHandle();
+    await wait(4000);
+    same([await HEARD(it), await it.notices(), await node.evaluate((now, id) => now === document.querySelector(id), NOTICE)], [open, 1, true], 'the open notice once the star has ended');
+    await it.press(`${NOTICE}-ok`);
+    await it.told(`${second} no answer`);
+    same([await HEARD(it), await it.notices()], [[`${second} no answer`, 1, `${second} / no answer`], 1], 'the second notice, its mark, its name and how many');
+    await closesIt(it);
+    await wait(500);
+    same(await it.tells(), '', 'what is told at the end');
+  }]);
 
 const run = async () => {
   const playwright = require('./browser');
