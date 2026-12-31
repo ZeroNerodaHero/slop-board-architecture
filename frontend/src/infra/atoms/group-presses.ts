@@ -287,7 +287,7 @@ export const presses = {
           look: hadWords ? () => shown(server, looked(() => api.group(server, 1)).then(savedOrNot)) : inRoom(server, saved, savedOrNot)
         })
       );
-      if (done.left?.length) throw partsLeft(done.left);
+      if (done.left?.length) throw partsLeft(done.left, done.name);
       return done;
     };
     return orOvertaken ? save().catch(unlessCut(turn.cut, orOvertaken)) : save();

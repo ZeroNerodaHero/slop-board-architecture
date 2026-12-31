@@ -456,6 +456,11 @@ export function channelUid(server: string, channel: string): string | undefined 
   return room?.name === server ? room.channels?.find((c) => c.name === channel)?.uid : undefined;
 }
 
+export function channelNameHere(server: string, uid?: string): string | undefined {
+  const room = store.get(roomAtom);
+  return uid && room?.name === server ? room.channels?.find((c) => c.uid === uid)?.name : undefined;
+}
+
 async function inTheMeant<T>(server: string, ask: Promise<T>): Promise<T> {
   try {
     return await ask;

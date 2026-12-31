@@ -69,8 +69,10 @@ import {
   groupWords,
   homeChannel,
   isVoice,
+  leftOf,
   leftUnwritten,
   messageOf,
+  nameBeside,
   type GroupRoom,
   type PinnedLine,
   type SavedChannel,
@@ -88,6 +90,7 @@ import { loadMyEmotes } from '@/infra/emotes';
 import type { TakeFiles } from '@/infra/file-drop';
 import { type Presence, PRESENCE_WORD, presenceOfAtom, presencesAtom } from '@/infra/atoms/presence-atoms';
 import {
+  channelNameHere,
   channelRenamesAtom,
   enterRoom,
   leaveRoom,
@@ -1445,6 +1448,11 @@ const withSeen = ({ seen, seenIn }: ReturnType<typeof shownOf>, from: ReturnType
 
 const withField = (now: ReturnType<typeof shownOf>, from: typeof now, field: keyof Typing) => ({ ...now, [field]: from[field], ...withSeen(now, from, field) });
 
+function whatNotSaved(channel: string, sent: string[], err: unknown): string {
+  const left = leftUnwritten(err) ? (leftOf(err) ?? sent) : [];
+  return left.length === 1 ? `${channel} ${left[0]}` : channel;
+}
+
 function ChannelDialog({
   server,
   channels,
@@ -1539,6 +1547,9 @@ function ChannelDialog({
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const hadWords = showsAny(server, now, edit);
+    const nameHere = () => channelNameHere(server, now.uid);
+    let heardName = now.name;
+    const stopHearing = store.sub(roomAtom, () => (heardName = nameHere() ?? heardName));
     const same = sameAccount();
     const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
     const tries: Promise<unknown>[] = [];
@@ -1565,6 +1576,8 @@ function ChannelDialog({
       { seen: () => base.seen }
     );
     await Promise.race([sent, stored]);
+    stopHearing();
+    const named = (err: unknown) => `${voice ? '' : '#'}${nameHere() ?? nameBeside(err) ?? heardName}`;
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
@@ -1574,7 +1587,7 @@ function ChannelDialog({
     } else
       for (const err of end.errors)
         if (here.current) setStatus(messageOf(err));
-        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
+        else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', whatNotSaved(named(err), Object.keys(edit), err), err, undefined, true));
     setSending(false);
     return end.saved !== null;
   }

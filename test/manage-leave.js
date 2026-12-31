@@ -1242,6 +1242,42 @@ CASES['channel window, name and about in one press: the name is stored and what 
   await it.until(() => it.at.came.length, 1, 'saves that came after the page was left');
   same([WINDOW.name[1](it.at.room), WINDOW.about[1](it.at.room)], ['one', 'theirs'], 'what is stored');
 };
+const LONG_NAME = 'w'.repeat(32);
+const CHANGED = 'changed somewhere else';
+const theirsIn = (more) => (it) => it.at.saves('PUT', '/api/groups/garden/channels/music', { ...more, uid: 'u2' });
+for (const [what, theirs, title] of [
+  ['the about left, the name stored', { about: 'theirs' }, '#one about not saved'],
+  ['the name left, the about stored', { name: 'theirs' }, '#theirs name not saved'],
+  ['both left', { name: 'theirs', about: 'theirs' }, '#theirs not saved'],
+  ['the name left behind one of 32 letters', { name: LONG_NAME }, `#${LONG_NAME} name not saved`]
+])
+  CASES[`channel window closed, name and about in one press, ${what}: the notice names the channel over the reason`] = async (it) => {
+    if (title.length > 32) await it.page.setViewportSize({ width: it.phone ? 320 : 1280, height: 700 });
+    await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
+    await it.until(() => it.at.held.length, 1, 'saves on their way');
+    await it.press('#channel-edit button:has-text("cancel")');
+    await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    theirsIn(theirs)(it);
+    await says(it, newsOf(it));
+    it.at.held.splice(0).forEach((answer) => answer());
+    await it.page.locator('#group-action-error').waitFor();
+    await wait(300);
+    const told = await it.page.locator('#group-action-error').evaluate((box) => {
+      const part = (attribute) => document.getElementById(box.getAttribute(attribute))?.textContent;
+      const head = box.querySelector('h2');
+      return [part('aria-labelledby'), part('aria-describedby'), head.scrollWidth <= head.clientWidth && box.scrollWidth <= box.clientWidth, document.querySelectorAll('dialog[open]').length];
+    });
+    same(told, [title, CHANGED, true, 1], 'the title, the reason, whether they fit, and how many notices');
+    same([WINDOW.name[1](it.at.room), WINDOW.about[1](it.at.room)], [theirs.name ?? 'one', theirs.about ?? 'one'], 'what is stored');
+  };
+CASES['channel window open, name and about in one press, the about left: its line gives the reason alone'] = async (it) => {
+  await windowPress(it, 'name', 'on its way', 'one', { about: 'one' });
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  theirsIn({ about: 'theirs' })(it);
+  it.at.held.splice(0).forEach((answer) => answer());
+  await it.page.locator('#channel-edit-status').waitFor();
+  same([await it.page.locator('#channel-edit-status-title').textContent(), await it.page.locator('#channel-edit-status-message').count(), await it.page.locator('#group-action-error').count()], [CHANGED, 0, 0], 'the title, its message, and notices of the page');
+};
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {

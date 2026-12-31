@@ -15,6 +15,7 @@ export interface Undone {
   what?: string;
   asks?: string;
   tries?: string;
+  named?: boolean;
 }
 
 export type Tell = (unsaved: Unsaved | null) => void;
@@ -84,15 +85,16 @@ export const NAMES_THE_PRESS = /^not (\w+): /;
 
 export const whyAlone = (err: unknown): string => (err instanceof Unknown ? err.why : messageOf(err).replace(NAMES_THE_PRESS, ''));
 
-export function undone(doing: string, what: string | undefined, err: unknown, asks?: string): Unsaved {
+export function undone(doing: string, what: string | undefined, err: unknown, asks?: string, named = false): Unsaved {
   if (err instanceof Unknown) return { whats: [], whys: [err.why], alone: false, undone: [{ doing, what, tries: err.tries }] };
   const why = messageOf(err);
   const [says = '', own = doing] = NAMES_THE_PRESS.exec(why) ?? [];
-  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }) }] };
+  return { whats: [], whys: [why.slice(says.length)], alone: false, undone: [{ doing: own, what, ...(asks && { asks }), ...(named && { named }) }] };
 }
 
-export function refusalWords(unsaved: Unsaved, named: boolean): { text: string; what?: string; lead?: string } {
+export function refusalWords(unsaved: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
   const presses = unsaved.undone ?? [];
+  const named = away || (presses.length > 0 && presses.every((one) => one.named));
   const words = (own: boolean) =>
     together(
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
