@@ -17,7 +17,7 @@ use crate::chat::clean_text;
 use crate::groups;
 use crate::mod_pages;
 use crate::s3;
-use crate::save_turns::{self, Turn, Way};
+use crate::save_turns::{self, Now, Turn, Way};
 use crate::set_aside::To;
 use crate::{ApiError, ApiResult, AppState};
 
@@ -1374,7 +1374,11 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
         return Err(out_of_reach());
     }
     let (.., mut book) = save_turns::of_channel(&mut tx, uid).await?.ok_or_else(no_such_channel)?;
-    let way = book.asks("seers", save_turns::by(who.id, &body.turn), save_turns::now_is(changed.is_empty() && hidden == was_hidden));
+    let now = match save_turns::now_is(changed.is_empty() && hidden == was_hidden) {
+        Now::Same if part => Now::PartSame,
+        now => now,
+    };
+    let way = book.asks("seers", save_turns::by(who.id, &body.turn), now);
     if way == Way::Left {
         book.keep_in_channel(&mut tx, uid).await?;
         tx.commit().await?;
@@ -4006,6 +4010,14 @@ mod tests {
             assert!(written(&next), "{what}: the next save of the page that was answered: {}", next.1);
             assert_ne!(k.value(&save).await, stored, "{what}");
         }
+        let (helpers, shapers) = (k.roles["helpers"], k.roles["shapers"]);
+        let adds = async |role: uuid::Uuid, turn: Value| k.send("PUT", "owner", "/channels/both/roles", json!({ "roles": [], "add": [role], "remove": [], "turn": turn })).await;
+        assert!(k.send("PUT", "owner", "/channels/both/roles", json!({ "roles": [helpers] })).await.0.is_success());
+        forget(11).await;
+        assert!(adds(helpers, json!({ "page": "e", "n": 1 })).await.0.is_success(), "a role that is there already");
+        assert!(is_left(adds(shapers, json!({ "page": "e", "n": 2, "seen": 10 })).await), "it said nothing of the other role");
+        let sees: Vec<uuid::Uuid> = k.all_kept().await.into_iter().filter(|(channel, _)| channel == "both").map(|(_, role)| role).collect();
+        assert_eq!(sees, [helpers]);
         k.done().await;
     }
 

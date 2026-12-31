@@ -51,6 +51,7 @@ pub(crate) fn by(who: Uuid, turn: &Option<Turn>) -> By<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Now {
     Same,
+    PartSame,
     Other,
     Unheard,
 }
@@ -140,7 +141,7 @@ impl Book {
                 self.seq += 1;
                 kept.at = self.seq;
             }
-            if changes || (!lost && kept.by.is_none()) {
+            if changes || (!lost && now == Now::Same && kept.by.is_none()) {
                 kept.by = mine.as_ref().map(|(page, _)| page.clone());
             }
             if let Some((page, press)) = mine {
@@ -150,7 +151,7 @@ impl Book {
         }
         match (lost, now) {
             (false, _) => Way::Write,
-            (true, Now::Same) => Way::Stored,
+            (true, Now::Same | Now::PartSame) => Way::Stored,
             (true, _) => Way::Left,
         }
     }
@@ -332,6 +333,20 @@ mod tests {
             assert_eq!(stored.asks("about", Some((moss, &turn("q", 3))), Now::Other), Way::Write);
             assert_eq!(stored.asks("about", Some((ann, &late("p", 3))), Now::Other), Way::Left, "a change by somebody else after it still counts");
         }
+    }
+
+    #[test]
+    fn a_save_that_does_not_say_all_that_is_stored_opens_nothing_for_its_page() {
+        let (ann, moss) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let late: Turn = serde_json::from_value(json!({ "page": "p", "n": 2, "seen": 10 })).unwrap();
+        for now in [Now::PartSame, Now::Unheard] {
+            let mut book = Book::of(json!({ "seq": 11, "gone": 11, "fields": { "color": { "at": 11, "secs": i64::MAX } } }));
+            assert_eq!(book.asks("seers", Some((ann, &turn("p", 1))), now), Way::Write);
+            assert_eq!(book.asks("seers", Some((moss, &turn("q", 1))), now), Way::Write);
+            assert_eq!(book.asks("seers", Some((ann, &late)), Now::Other), Way::Left);
+        }
+        let mut book = Book::of(json!({ "seq": 11, "gone": 11 }));
+        assert_eq!(book.asks("seers", Some((ann, &late)), Now::PartSame), Way::Stored);
     }
 
     #[test]

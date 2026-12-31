@@ -1568,11 +1568,11 @@ The order of the saves of a group's settings. See docs/groups.md, *the order of 
 
 `struct Turn`: What a page sends with a save: its word, the number of the press, and what it had seen. `after` names the pages the tab showed before it.
 
-`struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), whose page that was, and the newest press of each page. `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
+`struct Book`: One row's `save_turns`: the counter and, for each field, the counter at its last change (what was forgotten, when it has not changed since it came in), the page noted for it (which made that change, or asked for exactly what is stored while nobody was noted), and the newest press of each page. `gone` is the highest counter of what was forgotten. It is read and written under that row's lock. One that cannot be read is an empty one.
 
 `fn asks`, `fn asks_part`: May this save be written? `Write`, `Stored` (it is not written, and its value is the stored one) or `Left`. It notes the press and the change, so it is asked once, right before the write and in its transaction.
 
-`enum Now`: `Same` and `Other` say whether the value asked for is the stored one. `Unheard` is for what nobody is told of (the filter): the counter stays.
+`enum Now`: `Same` and `Other` say whether the value asked for is the stored one. `PartSame` is a save that names only a part of the value, and that part is stored. `Unheard` is for what nobody is told of (the filter): the counter stays.
 
 `fn page_key`: The account and the page's word, hashed: a page's number means nothing for another account, and the row names nobody.
 
