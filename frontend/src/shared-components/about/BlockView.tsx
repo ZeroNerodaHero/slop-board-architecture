@@ -1,5 +1,4 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { useAtomValue } from 'jotai';
 import { type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -26,6 +25,7 @@ import {
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { onFontArrives } from '@/infra/font-arrivals';
 import { hostOf } from '@/infra/socials';
+import { store } from '@/infra/store';
 import type { Full } from '@/infra/title-edit';
 import { buttonClassName } from '@/shared-components/Button';
 import { ExternalLink } from '@/shared-components/ExternalLink';
@@ -1306,7 +1306,6 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
   const room = useRoom();
   const drawn = useRef(false);
   const cheap = useMemo(() => (tooDear(weightOf(html), room) ? room : null), [html, room]);
-  const textSize = useAtomValue(textSizeAtom);
   const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
   useLayoutEffect(() => {
     const el = frame.current;
@@ -1361,20 +1360,23 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     if (long && !drawn.current) view.style.display = 'none';
     fit();
     const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps, weight)));
-    const stop = onFontArrives(() => {
-      if (!small) return;
-      scanned.clear();
-      seen = '';
-      fit();
-    });
+    stops.push(
+      store.sub(textSizeAtom, fit),
+      onFontArrives(() => {
+        if (!small) return;
+        scanned.clear();
+        seen = '';
+        fit();
+      })
+    );
     return () => {
       over = true;
       forgetSoon(steps);
-      for (const end of [...stops, stop]) end();
+      for (const end of stops) end();
       if (long) wake();
       if (small) dropMarks(view);
     };
-  }, [frame, words, side, near, cheap, textSize]);
+  }, [frame, words, side, near, cheap]);
   return near ? WHOLE_WORDS : undefined;
 }
 

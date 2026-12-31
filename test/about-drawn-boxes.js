@@ -607,6 +607,42 @@ const CASES = {
       expect(now === fresh, `the words stay ${now}, a new page has ${fresh}`);
     }
   },
+  'many long narrow texts while the text gets smaller': {
+    on: 'desktop',
+    cols: 32,
+    blocks: Array.from({ length: 60 }, (_, i) => block(`m${i}`, 1 + (i % 30), 1 + Math.floor(i / 30) * 8, 1, 8, `{2xl|${'Won moss '.repeat(60).trim()}}`)),
+    run: async (at) => {
+      const shown = () => at.page.waitForFunction((count) => [...document.querySelectorAll('[data-kind] .about-md')].filter((words) => words.style.width && !words.style.display).length === count, at.blocks.length);
+      const looks = () => at.page.evaluate(() => [...document.querySelectorAll('[data-kind] .about-md')].map((words) => `${words.style.width} ${parseFloat(getComputedStyle(words.querySelector('[data-size]')).fontSize).toFixed(1)}`).join(', '));
+      await at.page.evaluate(() => localStorage.setItem('settings.textSize', '125'));
+      await at.page.goto(`${BASE}/about-me/billy`, { waitUntil: 'load' });
+      await shown();
+      await wait(500);
+      await at.page.evaluate(() => {
+        window.bare = [];
+        const look = () => {
+          window.bare.push([...document.querySelectorAll('[data-kind] .about-md')].filter((words) => !words.style.width).length);
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      });
+      const other = await at.context.newPage();
+      await other.goto(`${BASE}/about-me/billy`);
+      await other.evaluate(() => localStorage.setItem('settings.textSize', '100'));
+      await other.close();
+      await until(async () => (await at.page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))) === 16, 'the text gets smaller');
+      await wait(1000);
+      const [frames, most] = await at.page.evaluate(() => [window.bare.length, Math.max(...window.bare)]);
+      expect(frames > 10, `only ${frames} frames were drawn`);
+      expect(most === 0, `${most} texts stand without their fitted width for a frame`);
+      const now = await looks();
+      await at.page.reload({ waitUntil: 'load' });
+      await shown();
+      await wait(500);
+      const fresh = await looks();
+      expect(now === fresh, `the words stay ${now.slice(0, 80)}, a new page has ${fresh.slice(0, 80)}`);
+    }
+  },
   'larger text behind the settings': {
     on: 'desktop',
     run: async (at) => {
@@ -681,12 +717,18 @@ const CASES = {
     cols: 32,
     blocks: thin(1),
     run: async (at) => {
-      await at.keys('tall', 'Alt+Shift+ArrowRight');
-      await narrowed(at, () => at.page.locator('#about-undo').click(), 1);
-      await narrowed(at, () => at.page.locator('#about-redo').click(), 2);
-      await at.keys('tall', 'Alt+Shift+ArrowLeft');
-      await narrowed(at, () => at.page.locator('#about-undo').click(), 2);
-      await narrowed(at, () => at.page.locator('#about-redo').click(), 1);
+      const keptAs = async (way, w, h) => {
+        const { saved } = await narrowed(at, () => at.page.locator(`#about-${way}`).click(), w);
+        expect(saved === h, `${way} to ${w} columns saves ${saved} rows, not ${h}`);
+      };
+      const first = at.blocks[0].h;
+      const wide = (await narrowed(at, () => at.keys('tall', 'Alt+Shift+ArrowRight'), 2)).saved;
+      await keptAs('undo', 1, first);
+      await keptAs('redo', 2, wide);
+      const thinner = await narrowed(at, () => at.keys('tall', 'Alt+Shift+ArrowLeft'), 1);
+      expect(thinner.saved === thinner.drawn, `the block is drawn ${thinner.drawn} rows and saved ${thinner.saved}`);
+      await keptAs('undo', 2, wide);
+      await keptAs('redo', 1, thinner.saved);
     }
   },
   'fonts that arrive late': {
