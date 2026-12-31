@@ -89,6 +89,8 @@ Object.assign(globalThis, {
   matchMedia: () => ({ matches: false, addEventListener: nothing, removeEventListener: nothing }),
   addEventListener: hear,
   removeEventListener: unhear,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame: nothing,
   document: {
     ...page,
     addEventListener: hear,
