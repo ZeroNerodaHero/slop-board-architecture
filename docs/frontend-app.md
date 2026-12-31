@@ -36,7 +36,7 @@ owner or a role with the emotes power. `add emote` picks a file, and the crop di
 from there: a square over the picture (dragged, its corners pulled, the slider and the wheel to
 zoom), the name under it, and `save` sends both, the dialog staying up to say a refusal. The
 grid is each emote's picture with its `:name:` on a bar shown on hover, focus and touch, but never in a tile
-under 6rem, where the bar (1.5rem) would cover more than a quarter; the button's `aria-label` keeps the name. a click opens the big
+under 6rem, where the bar (1.5rem) would cover more than a quarter; the button's `aria-label` keeps the name. The picture's margin inside the border is 0.5rem, and a twelfth of the tile under 6rem. A click opens the big
 view (`#emote-view`) with who put it up, and a rename and a delete for a manager. A change reads the login's own emotes again (`loadMyEmotes`), so the
 composer's list and the picker have it at once.
 

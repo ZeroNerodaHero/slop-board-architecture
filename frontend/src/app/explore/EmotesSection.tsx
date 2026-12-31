@@ -246,7 +246,7 @@ export function EmotesSection({ server, run }: { server: string; run: Run }) {
                     on ? 'border-primaryBlue' : 'border-primaryStroke'
                   )}
                 >
-                  <span className="absolute inset-2 flex items-center justify-center">
+                  <span className="absolute inset-[min(0.5rem,(100%_+_2.02px)/12)] flex items-center justify-center">
                     <PlainPicture src={emoteSrc(emote.id)} forAnyone={false} draggable={false} loading="lazy" decoding="async" className="h-auto max-h-full w-auto max-w-full rounded-emote" />
                   </span>
                   <span

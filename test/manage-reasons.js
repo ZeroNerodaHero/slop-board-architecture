@@ -921,10 +921,24 @@ const tiles = (it) =>
       const shown = window.barShown(tile);
       return { bar: shown, covered, says: tile.getAttribute('aria-label'), share: shown && Math.round((1000 * bar.getBoundingClientRect().height) / tile.getBoundingClientRect().height) / 1000 };
     }), SPOTS);
-const allBare = async (it, what) => it.until(() => tiles(it), [0, 1].map((i) => ({ bar: false, covered: [], says: `:wave_${i}:`, share: false })), what);
+const margins = async (it, bare, what) => {
+  const off = await it.page.evaluate((bare) =>
+    [...document.querySelectorAll('[data-emote-slot=emote]')].flatMap((tile) => {
+      const [out, picture] = [tile, tile.querySelector('img')].map((one) => one.getBoundingClientRect());
+      const line = parseFloat(getComputedStyle(tile).borderTopWidth);
+      const want = bare ? out.width / 12 : parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+      return [picture.left - out.left, picture.top - out.top, out.right - picture.right, out.bottom - picture.bottom].map((gap) => gap - line).filter((gap) => Math.abs(gap - want) > 0.1).map((gap) => `${gap}, not ${want}`);
+    }), bare);
+  same(off, [], `the margins of the pictures, ${bare ? 'a twelfth of the tile' : 'half a rem'}, ${what}`);
+};
+const allBare = async (it, what) => {
+  await it.until(() => tiles(it), [0, 1].map((i) => ({ bar: false, covered: [], says: `:wave_${i}:`, share: false })), what);
+  await margins(it, true, what);
+};
 const allBarred = async (it, what) => {
   await it.until(async () => (await tiles(it)).map(({ bar, says }) => [bar, says]), [0, 1].map((i) => [true, `:wave_${i}:`]), what);
   for (const { share } of await tiles(it)) same(share > 0.1 && share <= 0.25, true, `the bar covers a quarter or less, ${share}, ${what}`);
+  await margins(it, false, what);
 };
 const FIRST = '[data-emote=wave_0]';
 const first = (it) =>
@@ -962,6 +976,7 @@ for (const [text, [small, large]] of Object.entries(TURNS))
 const walks = async (it, bar, rest) => {
   await toTiles(it);
   await it.until(() => first(it), [rest, false], 'at rest');
+  await margins(it, !bar, 'at rest');
   await it.page.locator(`button${FIRST}`).hover();
   await it.until(() => first(it), [bar, true], 'under a mouse');
   await it.page.mouse.move(2, 2);
