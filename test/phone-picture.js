@@ -141,6 +141,7 @@ const read = (page) =>
     const middle = (el) => (el ? (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2 : null);
     const bar = document.querySelector('#phone-board-rule') && document.querySelector('#phone-back');
     const plus = document.querySelector('#board-new-thread');
+    const view = document.querySelector('#board-view');
     const at = box(plus);
     const hits = at && [[-4.5, 0], [0, -3.5], [38.5, 0], [0, 39.5]].every(([x, y]) => plus.contains(document.elementFromPoint(at.left + (x || 18), at.top + (y || 18))));
     return {
@@ -148,13 +149,14 @@ const read = (page) =>
       left: you.getBoundingClientRect().left,
       buttons: document.querySelectorAll('#user-drawer-open').length,
       plus: at,
+      view: box(view),
       search: box(document.querySelector('#board-search-open')),
       label: plus?.getAttribute('aria-label'),
       words: plus?.textContent,
       hits,
       name: box(name),
       cut: name && name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis',
-      line: bar && [you.querySelector('canvas, img') ?? you.querySelector('#user-drawer-open, [aria-hidden]'), bar.querySelector('svg'), name, plus].map(middle).filter((at) => at !== null),
+      line: bar && [you.querySelector('canvas, img') ?? you.querySelector('#user-drawer-open, [aria-hidden]'), bar.querySelector('svg'), name, plus, view].map(middle).filter((at) => at !== null),
       back: bar?.textContent,
       title: document.querySelector('#board-title')?.textContent,
       said: bar?.getAttribute('aria-label'),
@@ -212,13 +214,13 @@ const TESTS = {
             if (board) {
               expect(now.label === 'new thread' && !now.words, `${path}: the + says ${now.label} ${now.words}`);
               expect(now.hits, `${path}: the + is smaller than 44px`);
-              expect(now.plus.right - now.plus.left === 36 && now.plus.bottom - now.plus.top === 36 && now.plus.right === now.search.left - 8 && now.search.right === now.left - 4, `${path}: the + is at ${JSON.stringify(now.plus)}, the search at ${JSON.stringify(now.search)}`);
+              expect(now.view && now.plus.right - now.plus.left === 36 && now.plus.bottom - now.plus.top === 36 && now.plus.right === now.view.left - 8 && now.view.right - now.view.left === 36 && now.view.bottom - now.view.top === 36 && now.view.right === now.search.left - 8 && now.search.right === now.left - 4, `${path}: the + is at ${JSON.stringify(now.plus)}, the view button at ${JSON.stringify(now.view)}, the search at ${JSON.stringify(now.search)}`);
               expect(now.name.right <= now.plus.left, `${path}: the name runs into the +`);
             }
             if (now.line) {
               const slug = path.split('/')[2];
               const archive = path.endsWith('/archive');
-              expect(now.line.length === (board ? 4 : 3) && now.line.every((at) => Math.abs(at - now.line[0]) < 0.3), `${path}: picture, arrow, name and + are centred at ${now.line}`);
+              expect(now.line.length === (board ? 5 : archive ? 4 : 3) && now.line.every((at) => Math.abs(at - now.line[0]) < 0.3), `${path}: picture, arrow, name, + and view button are centred at ${now.line}`);
               expect(now.back === `/${slug}/${archive ? 'archive' : ''}`, `${path}: the header says ${now.back}`);
               expect(now.title === (/one$/.test(path) ? undefined : `/${slug}/`) && now.said.includes(`/${slug}/`), `${path}: the title is ${now.title}, the arrow ${now.said}`);
             }
@@ -290,8 +292,8 @@ const TESTS = {
     const page = await start('ann', 390, true);
     for (const path of ['/board/tech', '/board/tech/archive', '/board/tech/one']) {
       await visit(page, path, 'ann', true);
-      const at = await page.evaluate(() => [...document.querySelectorAll('#user-drawer-open canvas, #phone-back svg, #phone-back .animate-pulse, #board-new-thread')].map((el) => (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2));
-      expect(at.length === (path === '/board/tech' ? 4 : 3) && at.every((one) => Math.abs(one - at[0]) < 0.3), `${path}: centred at ${at}`);
+      const at = await page.evaluate(() => [...document.querySelectorAll('#user-drawer-open canvas, #phone-back svg, #phone-back .animate-pulse, #board-new-thread, #board-view')].map((el) => (el.getBoundingClientRect().top + el.getBoundingClientRect().bottom) / 2));
+      expect(at.length === { '/board/tech': 5, '/board/tech/archive': 4, '/board/tech/one': 3 }[path] && at.every((one) => Math.abs(one - at[0]) < 0.3), `${path}: centred at ${at}`);
     }
   },
   'the + opens the new thread form': async (start) => {
