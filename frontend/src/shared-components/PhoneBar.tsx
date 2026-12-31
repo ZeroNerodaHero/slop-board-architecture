@@ -6,12 +6,14 @@ import { backWords, type PhoneBack } from '@/infra/back-trail';
 import { PhoneYou } from '@/shared-components/PhoneYou';
 import { SearchTurnContext, useSearchTurn } from '@/shared-components/search-turn';
 import { Bone } from '@/shared-components/Skeleton';
+import { cn } from '@/utils/cn';
 
 export const BAR_BUTTON = "relative mx-1 mb-[5px] size-9 shrink-0 px-0 py-0 after:absolute after:-inset-[5px] after:content-[''] max-md:min-h-9";
+export const TIGHT_BUTTON = cn(BAR_BUTTON, 'mx-[min(0.25rem,1.25vw)] size-[min(2.25rem,11.25vw)] max-md:min-h-0');
 
 const LastRow = memo(({ row }: { row: ReactNode }) => row, (_, next) => !next.row);
 
-export function PhoneBar({ back, name, color, titleId, tag, search, children }: { back: PhoneBack; name: string | null; color?: string; titleId?: string; tag?: string; search?: ReactNode; children?: ReactNode }) {
+export function PhoneBar({ back, name, color, titleId, tag, tight = false, search, children }: { back: PhoneBack; name: string | null; color?: string; titleId?: string; tag?: string; tight?: boolean; search?: ReactNode; children?: ReactNode }) {
   const Name = titleId ? 'h1' : 'span';
   const goesTo = backWords(back.label);
   const bar = useRef<HTMLDivElement>(null);
@@ -31,15 +33,18 @@ export function PhoneBar({ back, name, color, titleId, tag, search, children }: 
               replace={back.replace}
               onClick={back.onClick}
               aria-label={name && name !== back.label ? `${name}, ${goesTo}` : goesTo}
-              className="mr-auto flex h-full min-w-11 items-center gap-1.5 rounded-control pb-[5px] pl-2 pr-2.5 active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue"
+              className={cn(
+                'mr-auto flex h-full min-w-11 items-center gap-1.5 rounded-control pb-[5px] pl-2 pr-2.5 active:bg-backgroundSecondary focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primaryBlue',
+                tight && 'gap-[min(0.375rem,1.875vw)] pl-[min(0.5rem,2.5vw)] pr-[min(0.625rem,3.125vw)]'
+              )}
             >
               <RiArrowLeftSLine aria-hidden size={20} className="shrink-0 text-textTertiary" />
               {name ? (
-                <span className="flex min-w-0 items-baseline gap-2 font-code">
-                  <Name id={titleId} className="min-w-0 truncate text-lg font-bold leading-[22px]" style={{ color }}>
+                <span className={cn('flex min-w-0 items-baseline gap-2 font-code', tight && 'gap-[min(0.5rem,1.5vw)]')}>
+                  <Name id={titleId} className={cn('min-w-0 truncate text-lg font-bold leading-[22px]', tight && 'text-[min(1.125rem,5.625vw)] leading-[22px]')} style={{ color }}>
                     {name}
                   </Name>
-                  {tag && <span className="shrink-0 text-xs leading-[14px] text-textTertiary">{tag}</span>}
+                  {tag && <span className={cn('shrink-0 text-xs leading-[14px] text-textTertiary', tight && 'text-[min(0.75rem,3.4vw)] leading-[14px]')}>{tag}</span>}
                 </span>
               ) : (
                 <Bone className="h-[18px] w-24" />

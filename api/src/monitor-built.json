@@ -494,7 +494,7 @@
       "group": "boards",
       "name": "card view",
       "what": "Shows threads as a grid of picture cards.",
-      "where": "any board, the view options button, \"catalog\"",
+      "where": "any board on a computer, the view options button, \"catalog\"",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
@@ -533,7 +533,7 @@
       "group": "boards",
       "name": "list view",
       "what": "Shows threads one under another with their last replies.",
-      "where": "any board, the view options button, \"list\"",
+      "where": "any board on a computer, the view options button, \"list\"",
       "date": "2026-12-18",
       "pr": 1115,
       "how": [
@@ -553,14 +553,13 @@
       "group": "boards",
       "name": "view menu",
       "what": "Changes how a board is shown, sorted and filtered.",
-      "where": "any board on a computer, the view options button at the top, left of the +",
+      "where": "any board, the view options button at the top, next to the +",
       "date": "2026-12-18",
       "pr": 1089,
       "how": [
-        "Pick \"catalog\" or \"list\", then sort by bump, new or replies.",
+        "On a computer pick \"catalog\" or \"list\", on a phone \"rows\", \"cards\" or \"two columns\". Then sort by bump, new or replies.",
         "Pinned threads stay on top in every sort.",
-        "The keys 1 and 2 switch the view while the menu is open.",
-        "Your choice is remembered in this browser, and \"reset\" puts it back."
+        "Your choice is remembered in this browser, for phones and computers apart. \"reset\" puts the sort and the hidden words back."
       ],
       "also": [
         "view options",
@@ -575,7 +574,7 @@
       "group": "boards",
       "name": "hide threads by word",
       "what": "Hides every thread that has a word you pick.",
-      "where": "any board on a computer, the view options button, \"hide threads with word…\"",
+      "where": "any board, the view options button, \"hide threads with word…\"",
       "date": "2026-12-17",
       "pr": 914,
       "how": [
@@ -4428,19 +4427,21 @@
       "id": "phone-board-page",
       "group": "phone",
       "name": "phone board page",
-      "what": "Shows a board as a list with one small header row.",
+      "what": "Shows a board as rows, big cards or two columns, with one small header row.",
       "where": "open a board on a phone",
       "date": "2026-12-24",
       "pr": 1762,
       "how": [
-        "The header has back, the board name, the thread count, a round + for a new thread, and your pfp.",
-        "Each row shows the picture, title, replies and views.",
+        "The header has back, the board name, a round + for a new thread, the view options, the search, and your pfp.",
+        "Each row or card shows the picture, title, replies and views. Two columns show the cards of the computer.",
         "Coming back from a thread puts you at the same place in the list."
       ],
       "also": [
         "board header",
         "thread list",
-        "catalog on phone"
+        "catalog on phone",
+        "phone cards",
+        "two columns"
       ]
     },
     {

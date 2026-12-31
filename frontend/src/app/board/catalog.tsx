@@ -1,4 +1,4 @@
-import { RiArchiveLine, RiChat3Line, RiImageLine, RiPushpinLine } from '@remixicon/react'
+import { RiArchiveLine, RiChat3Line, RiImageLine, RiLockLine, RiPushpinLine } from '@remixicon/react'
 import { memo, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom'
 
@@ -122,7 +122,7 @@ const TileTop = memo(function TileTop({ card, bare }: { card: ThreadCard; bare: 
   )
 })
 
-export function CatalogTile({ card, color, found }: { card: ThreadCard; color: string; found?: FoundTile }) {
+export function CatalogTile({ card, color, found, locks = false }: { card: ThreadCard; color: string; found?: FoundTile; locks?: boolean }) {
   const lines = opLines(card.excerpt)
   return (
     <Link
@@ -140,6 +140,7 @@ export function CatalogTile({ card, color, found }: { card: ThreadCard; color: s
             </span>
           </Tooltip>
         )}
+        {locks && card.closed && <RiLockLine role="img" aria-label="locked" size={12} className="mt-0.5 shrink-0 text-decrease" />}
         <span className="min-w-0 [overflow-wrap:anywhere]">{found ? found.subject : signPieces(card.subject)}</span>
       </span>
       {(found?.text || lines.length > 0) && <span className="mt-0.5 block max-h-[4.8em] overflow-hidden text-xs leading-[1.2] text-textPrimary">{found?.text ?? <OpText text={card.excerpt} />}</span>}

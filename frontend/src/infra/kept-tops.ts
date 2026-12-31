@@ -2,8 +2,13 @@ import { readKept, writeKept } from './session-kept.ts';
 
 const KEEP = 50;
 
-export function keptTops(name: string): { get: (place: string) => number | undefined; set: (place: string, top: number) => void } {
-  const tops = new Map(readKept<[string, number]>(name).list);
+export interface Kept<T> {
+  get: (place: string) => T | undefined;
+  set: (place: string, top: T) => void;
+}
+
+export function keptPlaces<T>(name: string): Kept<T> {
+  const tops = new Map(readKept<[string, T]>(name).list);
   if (typeof window !== 'undefined') window.addEventListener('pagehide', () => writeKept(name, [...tops]));
   return {
     get: (place) => tops.get(place),
@@ -15,3 +20,5 @@ export function keptTops(name: string): { get: (place: string) => number | undef
     }
   };
 }
+
+export const keptTops = (name: string): Kept<number> => keptPlaces<number>(name);

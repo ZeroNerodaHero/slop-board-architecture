@@ -108,6 +108,7 @@
     { "script": "board-plus", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 30 } },
     { "script": "phone-bulletin-header", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 5, "webkit": 10 } },
     { "script": "phone-picture", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 240, "webkit": 260 } },
+    { "script": "phone-board-view", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 45 } },
     { "script": "phone-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 45, "webkit": 50 } },
     { "script": "thread-pictures", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 55 } },
     { "script": "thread-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 25, "webkit": 35 } },

@@ -699,14 +699,27 @@ board's name are one link, with a rule in the board's colour under the row.
   `/news`, a profile and the rest go to `/`. Signing out marks every trail as left (`leaveTrails`), and the arrow
   then uses those same places. The group search of `/groups` stays for a step back
   (`infra/kept-words.ts`). On a computer only threads use the trails (`useBackTarget`).
-- `PhoneBoard` keeps its scroll by history entry (`place`), so back lands on the same row, also after a reload, and a
-  fresh visit starts at the top. It always sorts by bump and ignores the desktop's sort; hidden words still apply.
+- `PhoneBoard` draws the threads in one of three displays: `rows` (the start), `cards` (one column, the picture as wide as the
+  card, then title, text and counts) and `columns` (two columns of the desktop's `CatalogTile`). A card without a picture is only
+  text. The bones have the shape of the display. Pictures ask for the 160px size in rows and the 320px size in the other two.
+  The choice is `phone` in `view-prefs.ts` with a key of its own (`boards:phone-view`), so the desktop's catalog or list stays as it is.
+- Sort and hidden words are the desktop's (`arrange`, `listAllows`), done in `stage.tsx`. A board has all its threads loaded, so a
+  sort is right for the whole board. The archive comes in pages: with a sort other than bump the phone loads all of them first and
+  shows the bones until then.
+- It keeps its place by history entry (`place`), so back lands on the same thread, also after a reload, and a fresh visit starts at
+  the top. A place (`ListSpot` in `phone-spot.ts`) is the scroll and the thread at the top. In the same display, width and hidden
+  words the scroll is used; after a change of one of them the thread goes to the top, or the next one when it is hidden. A
+  new sort starts at the top. In rows a turned phone keeps the scroll, since rows have one height.
 - A phone thread keeps its scroll the same way (`thread-tops`, `infra/kept-tops.ts`): a step back or a reload lands where
   it was left, and loads more posts first when it has to. A new visit starts at the top or at the post in the address.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
-- `PhoneBoardBar` adds the only new-thread button on a phone, a + left of the search button. The archive has none, and has the small word `archive` behind the name.
-- Between the + and the picture is the search button, on the archive too. It turns the row into the field of the site search
+- `PhoneBoardBar` adds the only new-thread button on a phone, a + at the left of the buttons. The archive has none, and has the small word `archive` behind the name.
+- The three buttons and the name are `tight`: with large text on a narrow phone they stop growing at a share of the width, so the name keeps room.
+- Next is the button of `ViewMenu` (`view-menu.tsx`, the desktop's menu with `phone`), with the same blue dot while a sort or a hidden word is on.
+  On a phone the menu has the three displays as tiles with a small drawing in place of catalog and list, on the archive too, and stays open when one is
+  pressed. The keys 1 to 3 pick one. A tap beside the menu only closes it (`eatClick`), and phone back closes it first (`useSheetBack`).
+- Between that and the picture is the search button, on the archive too. It turns the row into the field of the site search
   with this board as a chip in it (`site-search.md`), with an arrow that closes it; the picture stays. The field holds a step in the
   history like a sheet (`useSheetBack`), so phone back closes it first. Closing takes the words out. The last threads the viewer was on,
   then the results, lie over the list (`PhoneBoardUnder`), which stays as it is under them (`inert`, with its scroll), and back from a
