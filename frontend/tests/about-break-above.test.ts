@@ -54,4 +54,24 @@ for (const [name, agent] of [
         assert.equal(html(), now);
       });
     }
+  for (const [what, md, left, last] of [
+    ['bold words into plain ones', 'one\n**two cat**\n\nthree dog', '<strong>NEW</strong>', '&nbsp;dog'],
+    ['plain words into bold ones', 'one\ntwo cat\n\n**three dog**', 'NEW', '<strong>&nbsp;dog</strong>']
+  ] as const)
+    test(`${name}: a line and a line break pasted over ${what} from behind a line break keep the space in front of the next word`, () => {
+      browser(agent);
+      Object.assign(engine, { splits: true, shows: true });
+      open(md);
+      const was = html();
+      getSelection()!.setBaseAndExtent(wordAt('two'), 0, wordAt('three'), 5);
+      paste('NEW\n');
+      const now = html();
+      assert.equal(now.replace('<strong></strong>', ''), `<p>one<br>${left}</p><p>${last}</p>`);
+      for (let i = 0; i < 3 && html() !== was; i += 1) undo([0, 0]);
+      assert.equal(html(), was);
+      assert.equal(text(), md);
+      assert.deepEqual(picked(), [FROM, TO]);
+      for (let i = 0; i < 3 && html() !== now; i += 1) redo([0, 0]);
+      assert.equal(html(), now);
+    });
 }
