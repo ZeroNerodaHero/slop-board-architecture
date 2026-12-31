@@ -90,6 +90,7 @@ async function open(browser, { width = 390, me = 'ann', settings = {}, state = {
     const url = new URL(route.request().url());
     const picture = url.pathname.match(/^\/api\/chat-images\/(pic\d+)$/)?.[1];
     if (picture) {
+      if (picture === state.covered && !url.searchParams.has('show')) return route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"sensitive"}' }).catch(() => undefined);
       (state.asked ??= []).push(`${picture}${url.search}`);
       return route.fulfill({ status: 200, contentType: 'image/svg+xml', headers: { 'cache-control': 'public, max-age=600' }, body: drawing(picture) }).catch(() => undefined);
     }
@@ -166,7 +167,15 @@ const steady = async (page, count) => {
 };
 const start = async (page, count) => {
   await page.locator(BUTTON).click();
-  await at(page, count);
+  await (count === null ? until(page, (now) => now.picture, 'not open') : at(page, count));
+};
+const shut = async (page) => {
+  await until(page, (now) => !now.open, 'still open');
+  await wait(600);
+};
+const openThread = async (page, name) => {
+  await page.locator(`a[href$="/${name}"]:visible`).first().click();
+  await page.locator(BUTTON).waitFor();
 };
 const swipe = (page, from, to, y = 380) =>
   page.evaluate(
@@ -374,6 +383,7 @@ const TESTS = {
     await start(page, '5 /');
     await page.keyboard.press('Escape');
     await until(page, (now) => !now.open, 'still open');
+    await visit(page);
     await scrollTo(page, '#p8');
     await start(page, '4 /');
   },
@@ -555,6 +565,173 @@ const TESTS = {
         await wait(400);
         expect(!(await page.locator('#friend-chat').count()), 'the next escape leaves the chat open');
       }
+    ])
+  ),
+  ...Object.fromEntries(
+    [390, 1280].flatMap((width) =>
+      Object.entries({ ...CLOSES, ...(width === 390 && { back: (page) => page.evaluate(() => history.back()) }) }).map(([name, close]) => [
+        `${width} wide: closed by ${name}, it opens again at the same picture`,
+        async (open) => {
+          const page = await open({ width });
+          await visit(page);
+          await start(page, '1 /');
+          for (let i = 2; i <= 6; i += 1) {
+            await page.keyboard.press('ArrowRight');
+            await at(page, `${i} /`);
+          }
+          await until(page, (now) => now.picture === 'pic6', 'pic6 is not open');
+          await wait(400);
+          await shoot(page, `${width}-closed-by-${name.replaceAll(' ', '-')}`);
+          await close(page);
+          await shut(page);
+          await scrollTo(page, '#p35');
+          await page.locator(BUTTON).click();
+          expect((await until(page, (now) => now.picture, 'no picture')).picture === 'pic6', 'another picture came first');
+          await at(page, '6 /');
+          await wait(400);
+          await shoot(page, `${width}-again-after-${name.replaceAll(' ', '-')}`);
+          await page.keyboard.press('ArrowLeft');
+          await at(page, '5 /');
+          await close(page);
+          await shut(page);
+          await start(page, '5 /');
+        }
+      ])
+    )
+  ),
+  ...Object.fromEntries(
+    [390, 1280].flatMap((width) => [
+      [
+        `${width} wide: posts that come and go in between do not move it, a removed one gives its place to the next`,
+        async (open) => {
+          const state = {};
+          const page = await open({ width, state });
+          await visit(page, 'fifty');
+          for (const end = Date.now() + 8000; !state.live && Date.now() < end; ) await wait(50);
+          const on = { board: 'tech', slug: 'fifty' };
+          const again = async (picture, count) => {
+            await page.locator(BUTTON).click();
+            expect((await until(page, (now) => now.picture, 'no picture')).picture === picture, `not ${picture}`);
+            await at(page, count);
+            await page.keyboard.press('Escape');
+            await shut(page);
+          };
+          await start(page, '1 / 50');
+          for (let i = 2; i <= 18; i += 1) await page.keyboard.press('ArrowRight');
+          await at(page, '18 / 50');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          state.push({ type: 'board_post', ...on, post: post(11, [51, 52]), closed: false });
+          await page.locator('#p11-media').waitFor({ state: 'attached' });
+          await again('pic18', '18 / 52');
+          state.push({ type: 'board_post_removed', ...on, postId: 2, images: 5 });
+          await page.locator('#p2-media').waitFor({ state: 'detached' });
+          await again('pic18', '13 / 47');
+          state.push({ type: 'board_post_removed', ...on, postId: 1, images: 5 });
+          state.push({ type: 'board_post_removed', ...on, postId: 4, images: 5 });
+          await page.locator('#p4-media').waitFor({ state: 'detached' });
+          await again('pic21', '6 / 37');
+          for (const id of [5, 6, 7, 8, 9, 10, 11]) state.push({ type: 'board_post_removed', ...on, postId: id, images: 5 });
+          await page.locator('#p11-media').waitFor({ state: 'detached' });
+          await again('pic15', '5 / 5');
+        }
+      ],
+      [
+        `${width} wide: a picture pressed in a post in between is not remembered`,
+        async (open) => {
+          const page = await open({ width });
+          await visit(page);
+          await start(page, '1 /');
+          for (let i = 2; i <= 5; i += 1) await page.keyboard.press('ArrowRight');
+          await at(page, '5 /');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await scrollTo(page, '#p6');
+          await page.locator('#p6-media button').first().click();
+          expect((await at(page, '1 / 2')).picture?.split('?')[0] === 'pic2', 'not the pressed picture');
+          await page.keyboard.press('ArrowRight');
+          await at(page, '2 / 2');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await start(page, '5 /');
+        }
+      ],
+      ...Object.entries({
+        'the board': async (page) => {
+          await page.evaluate(() => history.back());
+          await until(page, (now) => now.path === '/board/tech', 'not on the board');
+          await openThread(page, 'fifty');
+        },
+        'another thread': async (page) => {
+          await page.evaluate(() => {
+            history.pushState({}, '', '/board/tech/one');
+            dispatchEvent(new PopStateEvent('popstate'));
+          });
+          await page.locator('#p10').waitFor({ state: 'detached' });
+          await start(page, null);
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await page.evaluate(() => history.back());
+        },
+        'another page': async (page) => {
+          await page.evaluate(() => {
+            history.pushState({}, '', '/news');
+            dispatchEvent(new PopStateEvent('popstate'));
+          });
+          await page.locator(BUTTON).waitFor({ state: 'detached' });
+          await page.evaluate(() => history.back());
+        },
+        'a reload': (page) => page.reload()
+      }).map(([name, leave]) => [
+        `${width} wide: ${name} and back, it opens at the picture on screen`,
+        async (open) => {
+          const page = await open({ width });
+          await page.goto(`${BASE}/board/tech`);
+          await openThread(page, 'fifty');
+          await page.locator('#p10').waitFor();
+          await start(page, '1 / 50');
+          for (let i = 2; i <= 7; i += 1) await page.keyboard.press('ArrowRight');
+          await at(page, '7 / 50');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await start(page, '7 / 50');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await leave(page);
+          await page.locator('#p10').waitFor();
+          await scrollTo(page, '#p1');
+          await start(page, '1 / 50');
+          const kept = await page.evaluate(() => [location.pathname + location.search + location.hash, JSON.stringify({ ...localStorage, ...sessionStorage }).includes('pic7')].join());
+          expect(kept === '/board/tech/fifty,false', `kept outside the page: ${kept}`);
+        }
+      ]),
+      [
+        `${width} wide: a sensitive picture that was shown is covered again`,
+        async (open) => {
+          const page = await open({ width, state: { covered: 'pic2' } });
+          await visit(page);
+          await start(page, '1 /');
+          await page.keyboard.press('ArrowRight');
+          await at(page, '2 /');
+          await page.getByRole('button', { name: 'show sensitive picture' }).click();
+          await until(page, (now) => now.picture === 'pic2?show=1' || now.picture?.startsWith('pic2?'), 'not shown');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await page.evaluate(() => {
+            window.bare = 0;
+            const look = () => {
+              const img = document.querySelector('#chat-picture-view [data-media-picture]');
+              if (img?.getAttribute('src')?.includes('show')) window.bare += 1;
+              requestAnimationFrame(look);
+            };
+            look();
+          });
+          await start(page, '2 /');
+          await page.locator(`${VIEW} [data-media-slide="open"] [data-sensitive]`).waitFor();
+          await wait(300);
+          expect((await page.evaluate(() => window.bare)) === 0, 'the picture was drawn without its cover');
+        }
+      ]
     ])
   ),
   'phone back closes only the viewer, then leaves the thread': async (open) => {

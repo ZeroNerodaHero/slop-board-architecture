@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 await import('./alias.ts')
-const { threadMedia } = await import('../src/app/board/post-media.ts')
+const { keptSpot, spotAt, threadMedia } = await import('../src/app/board/post-media.ts')
 const { heardClock, swipeStep, wheelSteps } = await import('../src/infra/media-steps.ts')
 
 const read = (path: string) => readFileSync(new URL(`../src/${path}`, import.meta.url), 'utf8')
@@ -18,6 +18,19 @@ test('the whole thread, in order, with a video in the middle and several in one 
   assert.deepEqual(shots.map((shot) => (shot.item.kind === 'picture' ? shot.item.id : shot.item.video.id)), ['a', 'b', 'v1', 'c', 'a'])
   assert.deepEqual(shots.map((shot) => shot.key), ['1:0', '3:0', '3:1', '3:2', '5:0'])
   assert.deepEqual(threadMedia([post(1, [])] as never), [])
+})
+
+test('the gallery opens again at the same shot, else at the nearest one that is there', () => {
+  const posts = [post(1, ['a']), post(3, ['b'], { file: clip, fileAt: 1 }), post(5, ['c', 'd']), post(8, ['e'])]
+  const at = (...ids: number[]) => threadMedia(posts.filter(({ id }) => ids.includes(id)) as never)
+  const left = { second: 2.5, playing: false }
+  const kept = spotAt(at(1, 3, 5, 8), 2, left)
+  assert.deepEqual(kept, { at: 2, key: '3:1', post: 3, left })
+  assert.deepEqual(keptSpot(at(1, 3, 5, 8), kept), kept)
+  assert.deepEqual(keptSpot(at(3, 5, 8), kept), { ...kept, at: 1 })
+  assert.deepEqual(keptSpot(at(1, 5, 8), kept), { at: 1, key: '5:0', post: 5, left: undefined })
+  assert.deepEqual(keptSpot(at(5, 8), kept), { at: 0, key: '5:0', post: 5, left: undefined })
+  assert.deepEqual(keptSpot(at(1), kept), { at: 0, key: '1:0', post: 1, left: undefined })
 })
 
 test('one trackpad flick is one step, tail and all', () => {

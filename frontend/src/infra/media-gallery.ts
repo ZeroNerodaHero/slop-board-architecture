@@ -9,6 +9,11 @@ export interface Sender {
 
 export type MediaItem = ({ kind: 'picture'; id: string; ratio?: number } | { kind: 'video'; video: ChatVideo }) & { sender?: Sender };
 
+export interface VideoLeft {
+  second: number;
+  playing: boolean;
+}
+
 export interface MediaLine {
   from: string;
   avatar?: number | null;

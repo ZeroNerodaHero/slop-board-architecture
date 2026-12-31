@@ -651,6 +651,12 @@ or below it (`firstInView`), else the first of the thread. A press on a picture 
 
 - `stage.tsx` holds it, beside the page and not in it, so a turned phone keeps the picture that is open. It holds the picture opened from a
   row of a board's list the same way.
+- Closed, it leaves its place behind in `BoardStage` (`GallerySpot` in `post-media.ts`: the shot's key, its post and, for a video, the second and
+  whether it played), and the button opens it there again. It is words and numbers only, no picture or element. When the shot is gone
+  `keptSpot` takes the next one of the thread, else the last. Another thread, the board, another page or a reload forgets it, and a picture
+  pressed in a post neither reads nor changes it.
+- `MediaView` tells the second in `onClose` and takes it back as `left`. It counts for that one opening: a step away and back starts the video
+  at its beginning. A sensitive one is covered again, and goes on at its second once shown.
 - A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round
   at the ends.
 - Within twelve of the last loaded one it asks for the next page of posts, until the thread is whole. Until then the count

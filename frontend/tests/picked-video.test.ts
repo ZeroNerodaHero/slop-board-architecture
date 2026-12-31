@@ -68,5 +68,5 @@ test('both boxes use the posted player, and it goes with the draft', () => {
   assert.match(read('app/board/picked-shot.tsx'), /<MediaView items=\{items\} at=\{0\} onClose=\{onClose\} \/>/)
   assert.equal(compose.match(/<PickedPlayer /g)?.length, 2)
   assert.match(compose, /const playing = opening && files\.some\(\(item\) => item\.key === opening\.key\) \? opening\.video : null/)
-  assert.match(read('shared-components/MediaView.tsx'), /onClose=\{\(e\) => \{\s*e\.stopPropagation\(\);\s*onClose\(\);/)
+  assert.match(read('shared-components/MediaView.tsx'), /onClose=\{\(e\) => \{\s*e\.stopPropagation\(\);[^}]*\n\s*onClose\(/)
 })

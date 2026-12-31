@@ -189,7 +189,7 @@ const seen = (page) =>
       const what = el.querySelector('[data-sensitive]') ? 'sensitive' : el.querySelector('[data-media-gone]') ? 'gone' : el.querySelector('[data-media-play], video') ? 'video' : 'picture';
       const inner = [...el.children].find((one) => !one.matches('[data-window-shade], .h-\\[var\\(--strip\\)\\]'));
       const img = el.querySelector('img:not([data-media-waits] img)');
-      return { what, open: el.dataset.mediaSlide === 'open', waits: !!el.querySelector('[data-media-waits]'), play: !!el.querySelector('[data-media-play]'), src: img?.getAttribute('src')?.split('/').pop().split('?')[0] ?? null, frame: box(el), ...box(inner) };
+      return { what, open: el.dataset.mediaSlide === 'open', waits: !!el.querySelector('[data-media-waits]') || (!!inner && getComputedStyle(inner).visibility === 'hidden'), play: !!el.querySelector('[data-media-play]'), src: img?.getAttribute('src')?.split('/').pop().split('?')[0] ?? null, frame: box(el), ...box(inner) };
     };
     const track = document.querySelector('[data-media-track]');
     const video = document.querySelector('#chat-picture-view video');
@@ -600,7 +600,7 @@ const TESTS = {
     await drag(page, 900, 400);
     const now = await settled(page);
     const [, one, next] = sides(now);
-    expect(near(one.top, still.top) && near(one.width, still.width) && near(one.left - still.left, -500 + LOCK), `it was at ${still.left} and is at ${one.left}`);
+    expect(near(one.top, still.top) && near(one.width, still.width) && near(one.left - still.left, -500 + LOCK), `it was at ${still.left}, ${still.width} wide, and is at ${one.left}, ${one.width} wide`);
     expect(next.left - still.left > 700 && next.left < 1280, `the next one is at ${next.left}`);
     await page.finger.up();
     await at(page, '2 / 16');

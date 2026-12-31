@@ -3,7 +3,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
 
 import { clockOf } from '@/infra/chat-audio';
 import { type MediaGone, posterSrc, videoSrc } from '@/infra/chat-video';
-import { type MediaItem, mediaKey } from '@/infra/media-gallery';
+import { type MediaItem, mediaKey, type VideoLeft } from '@/infra/media-gallery';
 import { PITCH } from '@/infra/media-glide';
 import { Button } from '@/shared-components/Button';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
@@ -33,13 +33,14 @@ interface MediaSlideProps {
   touch: boolean;
   src: string | null;
   thumb: string | null;
+  left: VideoLeft | undefined;
   onLoad: (src: string) => void;
   onSize: (w: number, h: number) => void;
   onError: (src: string) => void;
   onShow: () => void;
 }
 
-export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy, touch, src, thumb, onLoad, onSize, onError, onShow }: MediaSlideProps) {
+export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy, touch, src, thumb, left, onLoad, onSize, onError, onShow }: MediaSlideProps) {
   const key = mediaKey(item) + (shown ? ':shown' : '');
   const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const word = item.kind;
@@ -78,6 +79,7 @@ export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy,
           probe={src ?? posterSrc(item.video.poster)}
           ratio={ratio ?? (item.video.width && item.video.height ? item.video.width / item.video.height : undefined)}
           high={high}
+          left={left}
           seconds={item.video.duration_ms ? item.video.duration_ms / 1000 : 0}
           onLoad={onLoad}
           onSize={onSize}
@@ -157,13 +159,14 @@ interface VideoProps {
   probe: string;
   ratio: number | undefined;
   high: string;
+  left: VideoLeft | undefined;
   seconds: number;
   onLoad: (src: string) => void;
   onSize: (w: number, h: number) => void;
   onError: (src: string) => void;
 }
 
-function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high, seconds, onLoad, onSize, onError }: VideoProps) {
+function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high, left, seconds, onLoad, onSize, onError }: VideoProps) {
   const video = useRef<HTMLVideoElement | null>(null);
   useLeftVideo(video);
   const [early] = useState(!open);
@@ -173,20 +176,22 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
   const ratio = known ?? (early ? WIDE : undefined);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(left?.second ?? 0);
   const [length, setLength] = useState(seconds);
   if (!moving && live !== wanted) {
     setLive(wanted);
     setSeen(false);
     setPlaying(false);
     setMuted(false);
-    setNow(0);
+    setNow(left?.second ?? 0);
   }
   const fit = ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc((${high} - 4.5rem) * ${ratio}))` };
 
   useEffect(() => {
     const el = video.current;
     if (!el) return;
+    if (left?.second) el.currentTime = left.second;
+    if (left && !left.playing) return;
     void el.play().catch(() => {
       if (!el.isConnected) return;
       el.muted = true;
@@ -198,7 +203,7 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
   const firstFrame = (el: HTMLVideoElement) => {
     if (seen || !touch) return;
     const show = () => setSeen(true);
-    if ('requestVideoFrameCallback' in el) el.requestVideoFrameCallback(show);
+    if (!el.paused && 'requestVideoFrameCallback' in el) el.requestVideoFrameCallback(show);
     else requestAnimationFrame(() => requestAnimationFrame(show));
   };
 

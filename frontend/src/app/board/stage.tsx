@@ -15,7 +15,7 @@ import { threadCounts } from '@/app/board/last-post'
 import { PhoneBoard, PhoneBoardBar, PhoneBoardBones } from '@/app/board/phone-board'
 import { openedThread } from '@/app/board/lead'
 import { PhoneThreadBar } from '@/app/board/phone-thread'
-import { threadMedia } from '@/app/board/post-media'
+import { type GallerySpot, keptSpot, spotAt, threadMedia } from '@/app/board/post-media'
 import { BoardBones, PHONE_STAGE, PhoneThreadBones, STAGE, TitleBone } from '@/app/board/skeleton'
 import { firstInView, PicturesButton, ThreadGallery } from '@/app/board/thread-gallery'
 import { ThreadCounts } from '@/app/board/thread-counts'
@@ -67,14 +67,20 @@ export function BoardStage() {
   const list = useBoardCards({ board: slug, archive, unloaded: archived.unloaded, query: mobile ? '' : query, cards: allowedCards, prefs, keep: thread, filters })
   const { drawn, grow } = useDrawnCards(list, slug, searchPlace, prefs.view === 'list' && !archive ? Math.ceil(window.innerHeight / 90) : Math.ceil(window.innerHeight / 200) * 6)
   const phoneCards = useMemo(() => (mobile && ready ? arrange(source.filter((card) => listAllows(card, filters)), prefs) : []), [mobile, ready, source, filters, prefs])
-  const [gallery, setGallery] = useState<{ place: string; start: number } | null>(null)
+  const [gallery, setGallery] = useState<{ place: string; start: GallerySpot } | null>(null)
   if (gallery && gallery.place !== place) setGallery(null)
+  const [kept, setKept] = useState<{ place: string; spot: GallerySpot } | null>(null)
+  if (kept && kept.place !== place) setKept(null)
+  const closeGallery = (spot?: GallerySpot) => {
+    setGallery(null)
+    if (spot) setKept({ place, spot })
+  }
   const [shot, setShot] = useState<{ place: string; id: string } | null>(null)
   const shotPlace = `${searchPlace}/${thread}`
   if (shot && shot.place !== shotPlace) setShot(null)
   const showShot = useCallback((id: string) => setShot({ place: shotPlace, id }), [shotPlace])
   const shots = threadMedia(posts.thread?.posts ?? [])
-  const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: firstInView(shots) })} />
+  const pictures = shots.length > 0 && <PicturesButton phone={mobile} onOpen={() => setGallery({ place, start: kept ? keptSpot(shots, kept.spot) : spotAt(shots, firstInView(shots)) })} />
   const starred = posts.thread && posts.board && starredOf(openedThread(posts.board, thread, posts.thread))
   const star = starred && <ThreadStar key={place} phone={mobile} thread={starred} newest={posts.thread?.posts.at(-1)?.id} />
   const [headed, setHeaded] = useState({ place: '', pictured: false })
@@ -116,7 +122,7 @@ export function BoardStage() {
         {page}
       </div>
       {gallery?.place === place && (
-        <ThreadGallery key={place} shots={shots} start={gallery.start} rest={!!posts.thread?.hasMoreAfter} more={posts.more} loadMore={posts.loadMore} onClose={() => setGallery(null)} />
+        <ThreadGallery key={place} shots={shots} start={gallery.start} rest={!!posts.thread?.hasMoreAfter} more={posts.more} loadMore={posts.loadMore} onClose={closeGallery} />
       )}
       {shot?.place === shotPlace && <MediaView items={[{ kind: 'picture', id: shot.id }]} at={0} onClose={() => setShot(null)} />}
       {board && composing?.board === slug && (

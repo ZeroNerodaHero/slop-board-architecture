@@ -3,6 +3,7 @@ const playwright = require('./browser');
 const BASE = new URL(process.env.BASE_URL || 'http://localhost:5173');
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
+const SHOTS = process.env.SHOTS;
 const LANES = Number(process.env.LANES || 3);
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const SOON = 1000;
@@ -261,6 +262,112 @@ const TESTS = {
     return net.stops('7', 'leaving the profile');
   }
 };
+const again = async (page, close) => {
+  await close(page);
+  await gone(page);
+  await wait(600);
+  await page.click('#thread-pictures');
+  await page.locator(PLAYER).waitFor();
+};
+const toSecond = async (page, second) => {
+  await page.click('#thread-pictures');
+  await plays(page, 'one');
+  await page.keyboard.press('ArrowRight');
+  await plays(page, 'two');
+  await page.locator(PLAYER).evaluate((el, to) => {
+    el.currentTime = to;
+  }, second);
+  await until(async () => (await state(page)).at > second, `${second} seconds in`);
+};
+const pause = async (page) => {
+  await page.click('#chat-video-play');
+  await until(async () => (await state(page)).paused, 'paused');
+  return (await state(page)).at;
+};
+const shown = (page) =>
+  page.evaluate(() => {
+    const cover = document.querySelector('[data-media-slide="open"] [data-media-cover]');
+    return { label: document.querySelector('#chat-video-now').textContent, count: document.querySelector('#chat-picture-count').textContent, cover: !!cover && getComputedStyle(cover).visibility === 'visible' };
+  });
+for (const phone of [true, false]) {
+  const where = phone ? '390 px' : 'a computer';
+  TESTS[`${where}: a playing video goes on at its second`] = async (browser, net) => {
+    const page = await open(browser, net, '/board/random/two', { phone });
+    await toSecond(page, 2.5);
+    await again(page, phone ? CLOSES.back : CLOSES['the x']);
+    const now = await state(page);
+    expect(now.src === 'two' && now.at >= 2.5 && now.at < 5.5, `opened at ${JSON.stringify(now)}`);
+    await until(async () => (await state(page)).at > now.at + 0.2 && !(await state(page)).paused, 'it goes on');
+    expect((await shown(page)).count === '2 / 2', 'another place');
+    await page.keyboard.press('ArrowLeft');
+    await plays(page, 'one');
+    expect((await state(page)).at < 2, 'the other video did not start at its beginning');
+    await page.keyboard.press('ArrowRight');
+    await until(async () => (await state(page)).src === 'two', 'the second video');
+    expect((await state(page)).at < 2, 'a step back to it kept the second');
+  };
+  TESTS[`${where}: a paused video stays paused at its second`] = async (browser, net) => {
+    const page = await open(browser, net, '/board/random/two', { phone });
+    await toSecond(page, 3);
+    const left = await pause(page);
+    for (const close of [CLOSES.escape, CLOSES['a press beside']]) {
+      await again(page, close);
+      await until(async () => (await page.locator(PLAYER).evaluate((el) => el.readyState)) > 1, 'its picture is there');
+      await wait(700);
+      const now = await state(page);
+      const look = await shown(page);
+      expect(now.src === 'two' && now.paused && Math.abs(now.at - left) < 0.1, `left at ${left}, opened at ${JSON.stringify(now)}`);
+      expect(look.label === '0:03' && !look.cover, `it shows ${JSON.stringify(look)}`);
+    }
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/paused-${browser.engine}-${phone ? 390 : 1280}.png` });
+    await page.evaluate(() => document.querySelector('#chat-picture-close').click());
+    await gone(page);
+    await wait(600);
+    await page.evaluate(async () => {
+      document.querySelector('#thread-pictures').click();
+      while (!document.querySelector('#chat-video-view')) await new Promise(requestAnimationFrame);
+      document.querySelector('#chat-picture-close').click();
+    });
+    await gone(page);
+    await wait(600);
+    await page.click('#thread-pictures');
+    await page.locator(PLAYER).waitFor();
+    await wait(300);
+    const late = await state(page);
+    expect(late.paused && Math.abs(late.at - left) < 0.1, `after a quick close it opened at ${JSON.stringify(late)}`);
+    await page.click('#chat-video-play');
+    await until(async () => (await state(page)).at > left + 0.2, 'play goes on from there');
+  };
+  TESTS[`${where}: a refused video goes on without sound`] = async (browser, net) => {
+    const page = await open(browser, net, '/board/random/two', { phone });
+    await toSecond(page, 2.5);
+    await page.evaluate(() => {
+      const play = HTMLVideoElement.prototype.play;
+      HTMLVideoElement.prototype.play = function () {
+        return this.muted ? play.call(this) : Promise.reject(new DOMException('no', 'NotAllowedError'));
+      };
+    });
+    await again(page, CLOSES.escape);
+    await until(async () => {
+      const now = await state(page);
+      return now.muted && !now.paused && now.at > 2.6;
+    }, 'it goes on without sound');
+  };
+  TESTS[`${where}: leaving the thread forgets the second`] = async (browser, net) => {
+    const page = await open(browser, net, '/board/random/two', { phone });
+    await toSecond(page, 3);
+    await page.keyboard.press('Escape');
+    await gone(page);
+    await leave(page);
+    await page.locator('#thread-pictures').waitFor({ state: 'detached' });
+    await page.goBack();
+    await page.click('#thread-pictures');
+    await plays(page, 'one');
+    await page.keyboard.press('ArrowRight');
+    await plays(page, 'two');
+    expect((await state(page)).at < 2, 'the second was kept');
+  };
+}
 for (const [how, close] of Object.entries(CLOSES))
   TESTS[`a thread: closed by ${how}`] = async (browser, net) => {
     const page = await open(browser, net, '/board/random/two', { phone: how === 'back' });
@@ -285,7 +392,7 @@ for (const [how, close] of Object.entries(CLOSES))
           const net = await site();
           const pages = [];
           try {
-            const told = await run({ newContext: async (options) => pages[pages.push(await browser.newContext(options)) - 1] }, net);
+            const told = await run({ engine, newContext: async (options) => pages[pages.push(await browser.newContext(options)) - 1] }, net);
             console.log(`PASS  ${engine}: ${name}${told ? `  (${told})` : ''}`);
           } catch (e) {
             failed += 1;
