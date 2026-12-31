@@ -7,6 +7,8 @@ use rand::Rng;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+use crate::monitor_checks::{OUTSIDE_FAILED, OUTSIDE_FRESH};
+
 const OWN_ASK_EVERY: Duration = Duration::from_secs(600);
 const FIRST_OWN_ASK_SECS: std::ops::Range<u64> = 15..60;
 const SECOND_OWN_ASK_SECS: std::ops::Range<u64> = 120..180;
@@ -32,13 +34,13 @@ pub(crate) struct Count {
 }
 
 impl Count {
-    fn add(&mut self, works: bool) {
+    fn add(&mut self, works: bool, at: DateTime<Utc>) {
         self.working = Some(works);
         if works {
             self.failed_in_a_row = 0;
         } else {
             self.failed_in_a_row = self.failed_in_a_row.saturating_add(1);
-            self.last_failed_at = Some(clock());
+            self.last_failed_at = Some(at);
         }
     }
 }
@@ -47,7 +49,9 @@ impl Count {
 struct Kept {
     count: Count,
     visitor_at: Option<Instant>,
-    visitors_failed: u32,
+    visitors: Count,
+    own_failed_at: Option<DateTime<Utc>>,
+    own_ends_visitors: bool,
 }
 
 #[derive(Default)]
@@ -60,22 +64,37 @@ impl Check {
 
     pub(crate) fn heard(&self, works: Option<bool>) {
         let Some(works) = works else { return };
-        let mut kept = self.kept();
+        let (mut kept, now) = (self.kept(), clock());
         kept.visitor_at = Some(Instant::now());
-        kept.visitors_failed = if works { 0 } else { kept.visitors_failed.saturating_add(1) };
-        kept.count.add(works);
+        kept.visitors.add(works, now);
+        kept.count.add(works, now);
+        if works {
+            kept.count.last_failed_at = kept.visitors.last_failed_at.max(kept.own_failed_at);
+        }
     }
 
     fn heard_own(&self, works: Option<bool>, asked: Instant) {
         let Some(works) = works else { return };
-        let mut kept = self.kept();
+        let (mut kept, now) = (self.kept(), clock());
         if kept.visitor_at.is_some_and(|at| at >= asked) {
             return;
         }
-        if works && kept.visitors_failed > 0 {
-            kept.count.failed_in_a_row = kept.visitors_failed;
-        } else {
-            kept.count.add(works);
+        if !works {
+            kept.own_failed_at = Some(now);
+        }
+        if works && kept.own_ends_visitors {
+            kept.visitors.add(true, now);
+        }
+        let visitors = kept.visitors.clone();
+        if works && visitors.failed_in_a_row > 0 {
+            kept.count = visitors;
+            return;
+        }
+        kept.count.add(works, now);
+        let own_failed = kept.count.failed_in_a_row.saturating_sub(visitors.failed_in_a_row);
+        let old = visitors.failed_in_a_row > 0 && visitors.last_failed_at.is_some_and(|at| now - at >= OUTSIDE_FRESH);
+        if old && own_failed < OUTSIDE_FAILED {
+            kept.count.last_failed_at = visitors.last_failed_at;
         }
     }
 
@@ -103,7 +122,8 @@ pub(crate) struct Checks {
 
 impl Default for Checks {
     fn default() -> Self {
-        Checks { since: clock(), picture: Check::default(), human: Check::default() }
+        let human = Check(Mutex::new(Kept { own_ends_visitors: true, ..Kept::default() }));
+        Checks { since: clock(), picture: Check::default(), human }
     }
 }
 
@@ -364,6 +384,223 @@ mod tests {
             };
             tokio::join!(own, visitor);
             assert_eq!(says(checks.told().human), (Some(works), u32::from(!works)));
+        }
+    }
+
+    fn down(picture: bool) -> &'static str {
+        if picture { "prod picture check DOWN: picture uploads fail" } else { "prod human check DOWN: log in and sign up fail" }
+    }
+
+    fn check(checks: &Checks, picture: bool) -> &Check {
+        if picture { &checks.picture } else { &checks.human }
+    }
+
+    impl Site {
+        async fn asking(picture: bool, ask: impl Fn(usize) -> bool + Clone + Send + Sync + 'static) -> Site {
+            let mut site = Site::new(|_| true).await;
+            for (i, (checks, task)) in site.copies.iter_mut().enumerate() {
+                let (own, ask) = (checks.clone(), ask.clone());
+                task.abort();
+                *task = tokio::spawn(async move {
+                    let asked = || async { Some(ask(i)) };
+                    let fine = || async { Some(true) };
+                    if picture { ask_ourselves(&own, asked, fine).await } else { ask_ourselves(&own, fine, asked).await }
+                });
+            }
+            site.minutes(60).await;
+            site
+        }
+
+        async fn minutes(&mut self, minutes: usize) {
+            for _ in 0..minutes * 4 {
+                self.round().await;
+            }
+        }
+
+        fn refuse(&self, copy: usize, picture: bool) {
+            check(&self.copies[copy].0, picture).heard(Some(false));
+        }
+
+        fn working(&self, picture: bool) -> Vec<Option<bool>> {
+            self.copies.iter().map(|(checks, _)| check(checks, picture).read().working).collect()
+        }
+    }
+
+    async fn an_outage_that_refused(copies: [usize; 3], picture: bool) -> Site {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let away = std::sync::Arc::new(AtomicBool::new(false));
+        let service = away.clone();
+        let mut site = Site::asking(picture, move |_| !service.load(SeqCst)).await;
+        assert!(site.said.is_empty(), "{:?}", site.said);
+        away.store(true, SeqCst);
+        site.minutes(5).await;
+        for copy in copies {
+            site.refuse(copy, picture);
+            site.minutes(1).await;
+        }
+        site.minutes(22).await;
+        assert_eq!(site.said, [down(picture)], "refused on {copies:?}");
+        away.store(false, SeqCst);
+        site.minutes(12 * 60).await;
+        site
+    }
+
+    fn told_once_and_ended_once(site: &Site, picture: bool) {
+        assert_eq!(site.said.len(), 2, "{:?}", site.said);
+        assert!(site.said[1].contains(" check UP after "), "{:?}", site.said);
+        assert_eq!(site.working(picture), [Some(true); 3]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_of_the_human_check_that_refused_visitors_on_one_copy_ends_with_nobody_there() {
+        told_once_and_ended_once(&an_outage_that_refused([0, 0, 0], false).await, false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_of_the_human_check_that_refused_visitors_on_every_copy_ends_with_nobody_there() {
+        told_once_and_ended_once(&an_outage_that_refused([0, 1, 2], false).await, false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_of_the_picture_check_that_refused_visitors_ends_when_a_picture_gets_through() {
+        for copies in [[0, 0, 0], [0, 1, 2]] {
+            let mut site = an_outage_that_refused(copies, true).await;
+            assert_eq!(site.said, [down(true)], "a word that passes says nothing about pictures, refused on {copies:?}");
+            assert!(copies.iter().all(|copy| site.working(true)[*copy] == Some(false)));
+            (0..3).for_each(|copy| site.copies[copy].0.picture.heard(Some(true)));
+            site.minutes(5).await;
+            told_once_and_ended_once(&site, true);
+        }
+    }
+
+    async fn two_refusals_and_then_slow_own_answers(minutes: usize, slow: &[usize], picture: bool) -> Vec<String> {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let next = std::sync::Arc::new(AtomicUsize::new(usize::MAX));
+        let late = next.clone();
+        let mut site = Site::asking(picture, move |copy| late.compare_exchange(copy, usize::MAX, SeqCst, SeqCst).is_err()).await;
+        site.refuse(0, picture);
+        site.refuse(0, picture);
+        site.minutes(minutes).await;
+        assert!(site.said.is_empty(), "{:?}", site.said);
+        for copy in slow {
+            next.store(*copy, SeqCst);
+            site.minutes(20).await;
+            assert_eq!(next.load(SeqCst), usize::MAX, "copy {copy} had its slow answer");
+        }
+        site.minutes(60).await;
+        site.said
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_own_answer_of_the_human_check_makes_no_alert_of_old_refusals() {
+        for minutes in [61, 5 * 60] {
+            assert!(two_refusals_and_then_slow_own_answers(minutes, &[0], false).await.is_empty(), "{minutes} minutes");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_own_answer_of_the_picture_check_makes_no_alert_of_old_refusals() {
+        for minutes in [61, 5 * 60] {
+            for slow in [&[0][..], &[0, 1, 0, 2, 0, 0]] {
+                assert!(two_refusals_and_then_slow_own_answers(minutes, slow, true).await.is_empty(), "{minutes} minutes, slow on {slow:?}");
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fresh_refusals_and_an_own_failure_add_up_to_an_alert() {
+        for picture in [true, false] {
+            assert_eq!(two_refusals_and_then_slow_own_answers(1, &[0], picture).await[0], down(picture));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_row_with_old_refusals_keeps_their_time_until_the_own_failures_alone_are_an_alert() {
+        let checks = Checks::default();
+        let own = |works| checks.picture.ask_if_quiet(async move { Some(works) });
+        let told = || checks.told().picture;
+        checks.picture.heard(Some(false));
+        checks.picture.heard(Some(false));
+        let refused = told();
+        tokio::time::sleep(59 * MINUTE).await;
+        own(false).await;
+        assert_eq!((says(told()), told().last_failed_at), ((Some(false), 3), Some(clock())), "the refusals are still fresh");
+        own(true).await;
+        assert_eq!(told(), refused);
+        tokio::time::sleep(MINUTE).await;
+        for (failed, at) in [(3, refused.last_failed_at), (4, refused.last_failed_at), (5, Some(clock())), (6, Some(clock()))] {
+            own(false).await;
+            assert_eq!((says(told()), told().last_failed_at), ((Some(false), failed), at), "the refusals are an hour old");
+        }
+        let latest = told().last_failed_at;
+        own(true).await;
+        assert_eq!(told(), refused);
+        own(false).await;
+        checks.picture.heard(Some(true));
+        assert_eq!(told(), Count { working: Some(true), failed_in_a_row: 0, last_failed_at: latest }, "over, and it last failed when the api itself did");
+        tokio::time::sleep(120 * MINUTE).await;
+        own(false).await;
+        assert_eq!((says(told()), told().last_failed_at), ((Some(false), 1), Some(clock())), "refusals that are over hold nothing back");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_picture_fault_stays_one_alert_through_slow_own_answers_and_releases_of_other_copies() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let slow: std::sync::Arc<[AtomicBool; 3]> = Default::default();
+        let next = slow.clone();
+        let mut site = Site::asking(true, move |copy| !next[copy].swap(false, SeqCst)).await;
+        for _ in 0..3 {
+            site.refuse(0, true);
+        }
+        site.minutes(90).await;
+        for _ in 0..12 {
+            slow[0].store(true, SeqCst);
+            slow[1].store(true, SeqCst);
+            site.minutes(25).await;
+        }
+        for _ in 0..12 {
+            slow[0].store(true, SeqCst);
+            while slow[0].load(SeqCst) {
+                site.round().await;
+            }
+            site.replace(2, true);
+            site.minutes(25).await;
+        }
+        assert_eq!(site.said, [down(true)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_outage_is_told_with_nobody_there_although_every_copy_holds_old_refusals() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        for picture in [true, false] {
+            let away = std::sync::Arc::new(AtomicBool::new(false));
+            let service = away.clone();
+            let mut site = Site::asking(picture, move |_| !service.load(SeqCst)).await;
+            for copy in 0..3 {
+                site.refuse(copy, picture);
+                site.minutes(61).await;
+            }
+            assert!(site.said.is_empty(), "{:?}", site.said);
+            away.store(true, SeqCst);
+            site.minutes(35).await;
+            assert_eq!(site.said, [down(picture)]);
+            site.minutes(300).await;
+            assert_eq!(site.said, [down(picture)]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pictures_that_fail_are_one_alert_when_an_own_answer_is_slow_now_and_then() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        for minutes in [15, 50, 67] {
+            let asks = std::sync::Arc::new(AtomicUsize::new(0));
+            let mut site = Site::asking(true, move |_| asks.fetch_add(1, SeqCst) % 19 != 18).await;
+            (0..3).for_each(|copy| site.refuse(copy, true));
+            for i in 0..24 * 60 / minutes {
+                site.refuse(i % 3, true);
+                site.minutes(minutes).await;
+            }
+            assert_eq!(site.said, [down(true)], "an upload every {minutes} minutes");
         }
     }
 }
