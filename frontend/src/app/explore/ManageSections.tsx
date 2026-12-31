@@ -2409,6 +2409,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   const ownerOpening = useRef(0);
   const owner = useKeptField({
     what: 'owner role',
+    takesOver: true,
     field: 'owner_role',
     room,
     read: ownerRoleOf,

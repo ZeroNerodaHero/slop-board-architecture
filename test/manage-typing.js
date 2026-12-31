@@ -2392,6 +2392,52 @@ for (const [what, read] of Object.entries(PICKED)) {
     await ends(it, old, old, 2);
   });
 }
+const typedBackRow = (name, { goes = AGAIN[CLOSED], ends = [], ...size }, run) =>
+  followRow(`opened again, the old name typed back, ${name}`, size, async (it, phone) => {
+    it.at.ends = [...ends];
+    const { into, put } = KEYS_SAVE['owner role'];
+    await into(it);
+    await put(it, 'one');
+    await pressSave(it.page);
+    await it.out(1);
+    await goes(it, { cancel: CANCELS.owner });
+    await into(it);
+    await put(it, 'owner');
+    await run(it, phone);
+  });
+const keptAndSent = (hand) => async (it) => {
+  await it.press('#role-title');
+  await it.answer();
+  await ownerEnds(it, READY, 'one', 1);
+  await ownerNamed(it, 'owner');
+  await OWNER_HANDS[hand](it);
+  await it.out(1);
+  await it.answer();
+  await ownerEnds(it, hand === 'the save keys' ? READY : 'closed', 'owner', 2);
+};
+for (const hand of Object.keys(OWNER_HANDS)) typedBackRow(`the field left, its save stored: the old name stays, and ${hand} sends it`, {}, keptAndSent(hand));
+for (const [how, goes] of Object.entries(AGAIN).filter(([how]) => how !== CLOSED)) typedBackRow(`${how}, the field left, its save stored: the old name stays, and the button sends it`, { goes }, keptAndSent('the button'));
+typedBackRow('another tab before that, saved and refused: the old name stays, and save sends it again', { goes: AGAIN['another tab is opened and this one again'], ends: [null, 'refused'] }, async (it, phone) => {
+  await pressSave(it.page);
+  await it.press('#role-title');
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+  await ownerEnds(it, READY, 'one', 2, NOT_STORED);
+  await ownerNamed(it, 'owner');
+  if (phone) await it.press('#group-manage-error-ok');
+  await OWNER_HANDS['the button'](it);
+  await it.out(1);
+  await it.answer();
+  await ownerEnds(it, 'closed', 'owner', 3);
+});
+typedBackRow('another tab before that, saved, no reply to the first save: the old name is sent too', { goes: AGAIN['another tab is opened and this one again'], waits: GIVEN_UP_MS }, async (it) => {
+  await pressSave(it.page);
+  await within(() => it.at.sent.length, 2, 'saves sent', 6000);
+  await it.answer();
+  await it.answer();
+  await ownerEnds(it, READY, 'owner', 2);
+});
 for (const hand of ['the button', 'enter'])
   followRow(`${hand} on the untouched form and no save is out: it closes at once and sends nothing`, {}, async (it) => {
     await KEYS_SAVE['owner role'].into(it);
