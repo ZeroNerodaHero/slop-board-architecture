@@ -872,7 +872,7 @@ const OWN: [string, string, string, RegExp | null, () => Promise<void>][] = [
   ['an emote is not added', 'not added', '', null, pickEmote],
   ['a timeout is not extended', 'not extended', 'timeouts-error-dialog: ', /^POST .*\/timeout$/, extend],
   ['a group banner is not saved', 'not saved', '', null, pickFor('manage-banner-pick')],
-  ['an emote is not renamed', 'not saved', 'emote-error-dialog: ', /^PATCH .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-rename'), type('emote-rename-e1', 'second'), await submit('emote-rename-e1'))],
+  ['an emote is not renamed', 'not saved', 'emote-error-dialog: rename emote first: ', /^PATCH .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-rename'), type('emote-rename-e1', 'second'), await submit('emote-rename-e1'))],
   ['an emote is not deleted', 'not deleted', 'emote-error', /^DELETE .*\/emotes\/e1$/, async () => (await viewEmote(), await press('emote-view-delete'), await yesTo('emote-delete-confirm'))],
   ['the keepers are not saved', 'not saved', 'group-shield-keepers: ', /^PUT .*\/keepers$/, keep],
   ['a group is not made private', 'not saved', 'group-shield-keepers: ', /^POST .*\/shield$/, encrypt]

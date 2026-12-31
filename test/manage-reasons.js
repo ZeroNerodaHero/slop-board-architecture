@@ -974,6 +974,54 @@ add('an emote that failed in a full group: a phone, there is no plus and a notic
   await it.page.locator('#emote-error-dialog').waitFor();
   same([(await it.page.locator('#emote-error-dialog').innerText()).includes('server trouble'), await it.page.locator('#emote-add, #emote-add-why').count()], [true, 0], 'the notice and no label');
 });
+const renamesOpen = async (it, name = 'leaf') => {
+  for (const step of [FAIL[0], '[data-emote=wave_0]', '#emote-view-rename']) await it.press(step);
+  await it.page.locator('#emote-rename-form input').fill(name);
+  await it.page.keyboard.press('Enter');
+};
+const deletes = async (it) => {
+  for (const step of FAIL) await it.press(step);
+};
+const renamesClosed = async (it) => {
+  let answer;
+  it.at.held = new Promise((done) => (answer = done));
+  await renamesOpen(it);
+  await it.press('#emote-view-close');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+  answer();
+};
+const headed = async (it, heading, reason, line, sent) => {
+  await it.until(async () => (await notices(it)).filter(([id]) => id !== 'emote-view'), [['emote-error-dialog', `${heading} ${reason} ok`]], 'the notice', 6000);
+  const heard = await it.page.locator('#emote-error-dialog').evaluate((one) => ['aria-labelledby', 'aria-describedby'].map((key) => document.getElementById(one.getAttribute(key))?.textContent));
+  same(heard, [heading, reason], 'the heading and the reason, as they are heard');
+  same(await it.page.locator('#emote-error').evaluate((one) => [one.textContent, one.getAttribute('aria-live')]), [line, null], 'the line for readers is not heard beside it');
+  same(it.at.sent.filter((one) => one.includes('/groups/garden/emotes/')).length, sent, 'what was sent');
+  await it.press('#emote-error-dialog button:has-text("ok")');
+  await it.until(async () => (await notices(it)).filter(([id]) => id !== 'emote-view'), [], 'the notice after ok');
+};
+const OTHERS = [['in a full group, a delete', 50, deletes, 'delete emote wave_0', 'not deleted'], ['in a full group, a rename', 50, renamesClosed, 'rename emote wave_0', 'not saved'], ['with its window open, a rename', 2, renamesOpen, 'rename emote wave_0', 'not saved']];
+for (const [what, emotes, tries, heading, verdict] of OTHERS) {
+  for (const [size, how] of [['a phone', {}], ['a computer', { touch: false }]])
+    add(`an emote that failed ${what}: ${size}, refused, the notice names it over the reason`, { ...how, emotes }, async (it) => {
+      it.at.drawn = true;
+      Object.assign(it.at, { status: 409, trouble: 'try again later' });
+      await tries(it);
+      await headed(it, heading, 'try again later', 'try again later', 1);
+    });
+  for (const [kind, silent] of Object.entries(KINDS))
+    add(`an emote that failed ${what}: a phone, ${kind}, the notice names it over the reason alone`, { emotes, gives: 2500 }, async (it) => {
+      it.at.drawn = true;
+      it.at.silent = (method, path) => it.at.sent.some((one) => one.includes('/groups/garden/emotes/')) && silent(method, path);
+      await tries(it);
+      await headed(it, heading, 'no answer', kind === 'no answer and nobody can know' ? `${heading}: no answer` : `${verdict}: no answer`, 1);
+    });
+}
+for (const [what, name, reason] of [['is taken', 'wave_1', 'that name is taken in this group'], ['is too short', 'a', 'a name is 2 to 32 of a-z 0-9 _']])
+  add(`an emote with its window open: a phone, a new name that ${what}, the notice names it over the reason and nothing is sent`, {}, async (it) => {
+    await renamesOpen(it, name);
+    await headed(it, 'rename emote wave_0', reason, reason, 0);
+    same(await it.page.locator('#emote-rename-form input').inputValue(), name, 'the name that was typed');
+  });
 
 const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 add('an upload that failed: a phone, the words follow those of the cross and stay, and a later failure is told too', {}, async (it) => {

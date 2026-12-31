@@ -1168,6 +1168,7 @@ const ASKS = {
       await it.press('#emote-rename-save');
     },
     says: 'not saved',
+    told: 'not saved no answer | rename emote wave no answer',
     stored: ({ lists }) => lists.emotes[0].name === 'hello',
     shows: '[data-emote=hello]'
   },
@@ -1231,7 +1232,8 @@ const ENDLESS = Object.entries(ASKS).flatMap(([what, one]) => {
         await wait(NEXT_TAP_MS);
         await (one.again ?? one.go)(it);
       }
-      await within(() => tells(it), `${one.says} no answer`, 'what is told');
+      await within(() => tells(it), one.told ?? `${one.says} no answer`, 'what is told');
+      if (one.told) same(await it.page.evaluate(() => [document.querySelectorAll('dialog[open][id$=error-dialog]').length, document.getElementById('emote-error').getAttribute('aria-live')]), [1, null], 'the notices, and the line for readers beside them');
       same([it.at.asked.length, one.stored(it.at)], [1, false], 'what was sent and what is stored');
       await quietNow(it);
     }],
