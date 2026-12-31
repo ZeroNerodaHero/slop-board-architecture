@@ -86,8 +86,9 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
     busy.current = false;
     const delay = was.current === null || was.current === q || q === '' ? 0 : SEARCH_DELAY_MS;
     const timer = setTimeout(() => {
-      loader.current({ q, limit: PAGE_SIZE, signal: ctl.signal }).then(
-        (page) => {
+      loader
+        .current({ q, limit: PAGE_SIZE, signal: ctl.signal })
+        .then((page) => {
           if (ctl.signal.aborted || !ticket.live(mine)) return;
           was.current = q;
           if (!q) whole.current = { items: page.items, last: page, next: page.next_cursor, total: page.total };
@@ -98,11 +99,10 @@ export function usePaged<T, P extends Page<T>>(load: (ask: PageAsk) => Promise<P
           if (!q) setCount(page.total);
           setNext(page.next_cursor);
           setFailed(false);
-        },
-        () => {
+        })
+        .catch(() => {
           if (!ctl.signal.aborted && ticket.live(mine)) setFailed(true);
-        }
-      );
+        });
     }, delay);
     return () => {
       clearTimeout(timer);

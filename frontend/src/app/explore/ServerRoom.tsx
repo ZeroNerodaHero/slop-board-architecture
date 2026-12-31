@@ -2378,14 +2378,14 @@ function GroupShareDialog({ server, room, onClose }: { server: string; room: Gro
   useEffect(() => {
     if (!invites) return;
     let live = true;
-    presses.shareInvite(server).then(
-      (made) => {
+    presses
+      .shareInvite(server)
+      .then((made) => {
         if (live) setInvite(new URL(made.url, window.location.origin).href);
-      },
-      (err: unknown) => {
+      })
+      .catch((err: unknown) => {
         if (live) setError(shareRefusal(err));
-      }
-    );
+      });
     return () => {
       live = false;
     };
