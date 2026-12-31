@@ -1350,7 +1350,7 @@
       "what": "Gives you a link that opens the thread at one comment.",
       "where": "any thread, rest the mouse on a comment or hold it on a phone, share",
       "date": "2026-12-30",
-      "pr": 99999,
+      "pr": 2831,
       "how": [
         "On a computer it copies the link and says \"link copied\". On a phone it opens the phone's own share window.",
         "On the first post it is the link of the thread.",
@@ -1372,7 +1372,7 @@
       "what": "A comment link pasted in another app shows a picture card of that comment.",
       "where": "paste the link of a comment in another app",
       "date": "2026-12-30",
-      "pr": 99999,
+      "pr": 2831,
       "how": [
         "The card has the comment's picture, words, name, number and time.",
         "A comment without a name stays anonymous on the card too.",
