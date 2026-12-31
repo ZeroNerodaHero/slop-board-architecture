@@ -847,6 +847,7 @@ const listTold = async (it, when, reason = 'no list') => {
   same(await it.page.locator('#emote-error-dialog').evaluate((one) => [one.querySelector('#emote-error-dialog-icon') === null, one.querySelectorAll('h2 svg').length]), [true, 1], 'no large sign and the small one beside the heading');
   same(await it.page.locator('#emote-error-dialog').evaluate((one) => one.contains(document.activeElement)), true, 'the notice has the focus');
   same(await readersLine(it), [reason, null], 'the line for readers is not heard beside it');
+  await wait(NEXT_TAP_MS);
   await okay(it);
   await it.until(() => told(it), [], 'the notice of the list after ok');
   await wait(300);
