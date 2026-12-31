@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { atOnce, settleLater, settleSome, settleSoon, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
+import { atOnce, settleInTurns, settleLater, settleSome, settleSoon, settleWords, type Steps } from '../src/shared-components/about/narrow-words.ts';
 
 function* block(name: string, rounds: number, log: string[]): Steps<string> {
   for (let i = 0; i < rounds; i++) {
@@ -86,5 +86,27 @@ test('after a change of width a page settles in turns, and a block waits only on
   assert.deepEqual(log, [...jobs.keys(), 0]);
   frames.shift()!();
   assert.equal(log.length, 31);
+  assert.equal(frames.length, 0);
+});
+
+test('long texts settle in turns from the start, and the others all at once', async (t) => {
+  const frames: (() => void)[] = [];
+  globalThis.requestAnimationFrame = (run) => frames.push(() => run(0));
+  t.after(() => Reflect.deleteProperty(globalThis, 'requestAnimationFrame'));
+  const log: string[] = [];
+  const slow = (i: number) =>
+    function* (): Steps {
+      log.push(`long ${i}`);
+      const until = performance.now() + 2;
+      while (performance.now() < until);
+      yield 'read';
+    };
+  for (let i = 0; i < 20; i++) settleInTurns(slow(i));
+  settleLater(job('a', 1, log));
+  await Promise.resolve();
+  assert.deepEqual(log.slice(0, 12), Array.from({ length: 12 }, (_, i) => `long ${i}`));
+  assert.deepEqual(log.slice(12), ['read a', 'write a']);
+  frames.shift()!();
+  assert.equal(log.length, 22);
   assert.equal(frames.length, 0);
 });

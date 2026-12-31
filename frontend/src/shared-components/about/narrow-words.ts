@@ -5,8 +5,9 @@ export type Steps<T = void> = Generator<Turn, T, undefined>;
 const watched = new Map<Element, () => void>();
 let watcher: ResizeObserver | null = null;
 let waiting: Steps[] = [];
-let resized = new Set<() => Steps>();
+let late = new Set<() => Steps>();
 let frame = 0;
+let soon = false;
 
 const AT_ONCE = 12;
 const FRAME_MS = 8;
@@ -33,25 +34,30 @@ function runTogether(jobs: Steps[]): void {
   }
 }
 
-export function settleWords(): void {
-  const jobs = [...waiting, ...[...resized].map((job) => job())];
+function settleFirst(): void {
+  const jobs = waiting;
   waiting = [];
-  resized = new Set();
   runTogether(jobs);
+}
+
+export function settleWords(): void {
+  waiting.push(...[...late].map((job) => job()));
+  late = new Set();
+  settleFirst();
 }
 
 export function settleSome(now = () => performance.now()): void {
   const from = now();
   let spent = 0;
   let last = 0;
-  while (resized.size > 0 && spent + last <= FRAME_MS) {
-    const jobs = [...resized].slice(0, AT_ONCE);
-    for (const job of jobs) resized.delete(job);
+  while (late.size > 0 && spent + last <= FRAME_MS) {
+    const jobs = [...late].slice(0, AT_ONCE);
+    for (const job of jobs) late.delete(job);
     runTogether(jobs.map((job) => job()));
     last = now() - from - spent;
     spent += last;
   }
-  if (resized.size === 0 || frame) return;
+  if (late.size === 0 || frame) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
     settleSome();
@@ -59,16 +65,26 @@ export function settleSome(now = () => performance.now()): void {
 }
 
 export function settleSoon(job: () => Steps): void {
-  resized.add(job);
+  late.add(job);
+}
+
+export function settleInTurns(job: () => Steps): void {
+  settleSoon(job);
+  if (soon) return;
+  soon = true;
+  queueMicrotask(() => {
+    soon = false;
+    if (!frame) settleSome();
+  });
 }
 
 export function forgetSoon(job: () => Steps): void {
-  resized.delete(job);
+  late.delete(job);
 }
 
 export function settleLater(steps: Steps): void {
   waiting.push(steps);
-  if (waiting.length === 1) queueMicrotask(settleWords);
+  if (waiting.length === 1) queueMicrotask(settleFirst);
 }
 
 export function onResize(el: Element, run: () => void): () => void {

@@ -45,7 +45,7 @@ import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
 import { InlineText } from './InlineText';
 import { markLines } from './link-lines';
-import { atOnce, forgetSoon, onResize, settleLater, settleSoon, type Steps } from './narrow-words.ts';
+import { atOnce, forgetSoon, onResize, settleInTurns, settleLater, settleSoon, type Steps } from './narrow-words.ts';
 import { RichText } from './RichText';
 import { useRoom } from './room';
 
@@ -1185,7 +1185,7 @@ const NARROW_REM = 3.7;
 const LONG = 400;
 const EACH_ALONE = /^[\t-~\u{a0}-\u{ac}\u{ae}-\u{2ff}\u{370}-\u{482}\u{48a}-\u{52f}\u{2010}-\u{2027}\u{2030}-\u{205e}\u{3000}-\u{3029}\u{3041}-\u{3096}\u{309b}-\u{30ff}\u{4e00}-\u{9fff}\u{ac00}-\u{d7a3}\u{ff01}-\u{ff60}]*$/u;
 
-const RESTING = ['content-visibility', 'contain-intrinsic-height'];
+const RESTING = ['display', 'content-visibility', 'contain-intrinsic-height'];
 const VIEW_STYLES = ['width', 'margin-left', 'font-size'];
 const APART = 'position:absolute;height:0;overflow:hidden;visibility:hidden;contain:strict;overflow-anchor:none';
 
@@ -1298,6 +1298,7 @@ function* fitWords(frame: HTMLElement, view: HTMLElement, facts: Facts): Steps {
 
 function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, words: string, side: number, on = true): string | undefined {
   const room = useRoom();
+  const drawn = useRef(false);
   const cheap = useMemo(() => (tooDear(weightOf(html), room) ? room : null), [html, room]);
   const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
   useLayoutEffect(() => {
@@ -1309,12 +1310,14 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     let seen = '';
     let small = false;
     let over = false;
-    let drawn = false;
     let facts = noFacts();
     const long = view.textContent.length > LONG;
     const rest = (tall: number) => {
       view.style.setProperty('content-visibility', 'hidden');
       view.style.setProperty('contain-intrinsic-height', `${tall}px`);
+    };
+    const wake = () => {
+      for (const name of RESTING) view.style.removeProperty(name);
     };
     const measure = function* (width: number): Steps {
       const was = small;
@@ -1328,30 +1331,26 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     const steps = function* (): Steps {
       if (over) return;
       try {
-        if (long && !drawn) {
-          yield 'write';
-          rest(0);
-          yield 'read';
-        }
         const { width } = getComputedStyle(cell);
         const rem = `${sizeOf(document.documentElement)}`;
         const now = `${width} ${rem}`;
         if (seen === now) return;
         if (!seen.endsWith(` ${rem}`)) facts = noFacts();
-        if (long && drawn) {
+        if (long && drawn.current) {
           const tall = view.offsetHeight;
           yield 'write';
           rest(tall);
           yield 'read';
         }
         seen = now;
-        drawn = true;
+        drawn.current = true;
         yield* measure(parseFloat(width));
       } finally {
-        if (long) for (const name of RESTING) view.style.removeProperty(name);
+        if (long) wake();
       }
     };
-    const fit = () => settleLater(steps());
+    const fit = () => (long ? settleInTurns(steps) : settleLater(steps()));
+    if (long && !drawn.current) view.style.display = 'none';
     fit();
     const stops = [cell, view].map((one) => onResize(one, () => settleSoon(steps)));
     const stop = onFontArrives(() => {
@@ -1364,6 +1363,7 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
       over = true;
       forgetSoon(steps);
       for (const end of [...stops, stop]) end();
+      if (long) wake();
       if (small) dropMarks(view);
     };
   }, [frame, words, side, near, cheap]);
