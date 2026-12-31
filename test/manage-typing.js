@@ -10,6 +10,7 @@ const [PART, PARTS] = (process.env.PART || '1/1').split('/').map(Number);
 const LANES = Number(process.env.LANES || 4);
 const NEXT_TAP_MS = 550;
 const NO_ANSWER_MS = 20500;
+const ROW_SAYS = 'when the row says';
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
@@ -45,10 +46,17 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     delete window.RTCPeerConnection;
   });
   if (waits)
-    await context.addInitScript((ms) => {
+    await context.addInitScript(([ms, rowSays]) => {
       const limit = AbortSignal.timeout.bind(AbortSignal);
-      AbortSignal.timeout = (asked) => limit(asked === 20000 ? (window.givenUpMs ?? ms) : asked);
-    }, waits);
+      const limits = [];
+      const hold = () => {
+        const one = new AbortController();
+        limits.push(one);
+        return one.signal;
+      };
+      window.giveUpNow = () => limits.splice(0).forEach((one) => one.abort(new DOMException('The operation timed out.', 'TimeoutError')));
+      AbortSignal.timeout = (asked) => (asked === 20000 && ms === rowSays ? hold() : limit(asked === 20000 ? (window.givenUpMs ?? ms) : asked));
+    }, [waits, ROW_SAYS]);
   if (text !== 100) await context.addInitScript((size) => localStorage.setItem('settings.textSize', String(size)), text);
   await context.routeWebSocket(/.*/, (socket) => {
     at.sockets.add(socket);
@@ -191,6 +199,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     gone: async (id) => until(() => page.evaluate((id) => !document.getElementById(id), id), true, `#${id} gone`),
     out: async (n) => until(async () => at.held.length, n, 'saves on their way'),
     room: () => page.locator('#group-room').waitFor(),
+    givesUp: () => page.evaluate(() => window.giveUpNow()),
     answer: async (first) => {
       if (first) at.before = first;
       at.held.shift()();
@@ -2161,9 +2170,10 @@ for (const [how, goes] of Object.entries(AGAIN).filter(([how]) => how !== CLOSED
       await ownerEnds(it, form, stored, 1, says);
     });
 for (const [heardOf, newsFirst, form, stored, says] of [['nobody knows of it', false, READY, 'owner', /no answer$/], ['the group shows it', true, 'closed', 'one', null]])
-  followRow(`the button on the untouched form, its save gets no reply, ${heardOf}: ${says ? 'it stays open and says so' : 'it closes'}`, { waits: GIVEN_UP_MS }, async (it) => {
+  followRow(`the button on the untouched form, its save gets no reply, ${heardOf}: ${says ? 'it stays open and says so' : 'it closes'}`, { waits: ROW_SAYS }, async (it) => {
     it.at.newsFirst = newsFirst;
     await pressedAgain(it, 'the button');
+    await it.givesUp();
     await ownerEnds(it, form, stored, 1, says);
   });
 followRow('a new name typed after the button on the untouched form: it is saved too', {}, async (it) => {
@@ -2239,7 +2249,8 @@ namedRow('the first save stored and the second refused: they keep the second nam
   await ownerEnds(it, READY, 'one', 2, NOT_STORED);
   await ownerNamed(it, 'three');
 });
-namedRow('its save gets no reply: they keep the new name', ['one'], { waits: GIVEN_UP_MS }, async (it) => {
+namedRow('its save gets no reply: they keep the new name', ['one'], { waits: ROW_SAYS }, async (it) => {
+  await it.givesUp();
   await heard(it, /no answer$/, 6000);
   await ownerEnds(it, READY, 'owner', 1, /no answer$/);
   await ownerNamed(it, 'one');
@@ -2379,7 +2390,8 @@ for (const [what, read] of Object.entries(PICKED)) {
     await it.answer();
     await ends(it, other, one, 2, NOT_STORED);
   });
-  takenRow('its save gets no reply: it keeps the new value', [one], { waits: GIVEN_UP_MS }, async (it) => {
+  takenRow('its save gets no reply: it keeps the new value', [one], { waits: ROW_SAYS }, async (it) => {
+    await it.givesUp();
     await heard(it, /no answer$/, 6000);
     same([now(it.at.room), it.at.sent.length], [old, 1], 'what is stored and how many saves');
     await shows(it, one);
@@ -2426,11 +2438,14 @@ for (const [what, read] of Object.entries(PICKED)) {
     await ends(it, old, old, 3);
   });
   for (const [when, late] of [['while the first save is out', false], ['after the first save got no reply', true]])
-    takenRow(`the old value put back and saved ${when}, no reply to the first: it is sent too`, [one], { waits: GIVEN_UP_MS }, async (it) => {
+    takenRow(`the old value put back and saved ${when}, no reply to the first: it is sent too`, [one], { waits: ROW_SAYS }, async (it) => {
+      if (late) await it.givesUp();
       if (late) await heard(it, /no answer$/, 6000);
       if (late) await noticed(it);
       await put(it, old);
+      same(it.at.sent.length, 1, 'saves sent before the old value');
       await (late ? pressSave(it.page) : button(it));
+      if (!late) await it.givesUp();
       await within(() => it.at.sent.length, 2, 'saves sent', 6000);
       await it.answer();
       await it.answer();
@@ -2509,8 +2524,10 @@ typedBackRow('another tab before that, saved and refused: the old name stays, an
   await it.answer();
   await ownerEnds(it, 'closed', 'owner', 3);
 });
-typedBackRow('another tab before that, saved, no reply to the first save: the old name is sent too', { goes: AGAIN['another tab is opened and this one again'], waits: GIVEN_UP_MS }, async (it) => {
+typedBackRow('another tab before that, saved, no reply to the first save: the old name is sent too', { goes: AGAIN['another tab is opened and this one again'], waits: ROW_SAYS }, async (it) => {
   await pressSave(it.page);
+  same(it.at.sent.length, 1, 'saves sent while the first is out');
+  await it.givesUp();
   await within(() => it.at.sent.length, 2, 'saves sent', 6000);
   await it.answer();
   await it.answer();
