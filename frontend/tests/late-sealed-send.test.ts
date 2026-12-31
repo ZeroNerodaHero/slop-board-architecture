@@ -34,12 +34,15 @@ const heard = new EventTarget()
 const kept = new Map<string, string>()
 const disk = new Map<string, Map<string, unknown>>()
 let writing: Gate | null = null
-const answer = <T>(result: T, tx?: { oncomplete: (() => void) | null }, wait: Gate | null = null) => {
+const answer = <T>(result: T, tx?: { open: number; oncomplete: (() => void) | null }, wait: Gate | null = null) => {
   const request = { result, onsuccess: null as (() => void) | null }
+  if (tx) tx.open += 1
   setImmediate(async () => {
     if (wait) await wait.pass()
     request.onsuccess?.()
-    setImmediate(() => tx?.oncomplete?.())
+    setImmediate(() => {
+      if (tx && (tx.open -= 1) === 0) tx.oncomplete?.()
+    })
   })
   return request
 }
@@ -52,6 +55,7 @@ const database = {
   close: () => undefined,
   transaction: () => {
     const tx = {
+      open: 0,
       oncomplete: null as (() => void) | null,
       objectStore: (name: string) => {
         const rows = disk.get(name)!

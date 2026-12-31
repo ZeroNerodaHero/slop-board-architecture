@@ -82,6 +82,7 @@ export interface SealHooks {
   newer: (channel: string, after: string) => Promise<ChatLine[]>;
   around: (channel: string, id: string) => Promise<SealedPage>;
   open: (lines: ChatLine[]) => void;
+  gone?: (channel: string, id: string) => void;
   react: (channel: string, line: ChatLine, emoji: string, on: boolean, as: string) => void;
   sealing: () => Sealing | null;
   renew: (channel: string) => void;
@@ -851,6 +852,9 @@ export class ChatRoom {
           throw err;
         }),
       look: () => this.lineNow(now(), id, seal).then((held) => kept(!held))
+    }).then((done) => {
+      if (isSealedId(id)) seal?.gone?.(now(), id);
+      return done;
     });
   }
 

@@ -1,5 +1,5 @@
 import { b64u, fromUtf8, random, utf8 } from './codec.ts';
-import { change, del, get, keysWithin, noWipeSince, put, putIf, within } from './db.ts';
+import { change, del, get, keysWithin, noWipeSince, put, putIf, putUnless, within } from './db.ts';
 import { newSeenBook, SEEN_KEEP, seenAdd, type SeenBook, seenCheck } from './dm-logic.ts';
 import { type Inner, parseInner } from './inner.ts';
 import type { PublicKey } from './keys.ts';
@@ -25,11 +25,20 @@ async function openCached(cache: CryptoKey, row: Sealed): Promise<Cached | null>
   }
 }
 
-export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still: () => boolean): Promise<void> {
+async function sealCached(cache: CryptoKey, place: string, entry: Cached): Promise<Sealed> {
   const k = keyOf(place, entry.id);
   const iv = random(12);
-  const ct = await gcmSeal(cache, iv, utf8(JSON.stringify(entry)), aad(k));
-  await put('cache', k, { k, iv, ct } satisfies Sealed, still);
+  return { k, iv, ct: await gcmSeal(cache, iv, utf8(JSON.stringify(entry)), aad(k)) };
+}
+
+export async function cachePut(cache: CryptoKey, place: string, entry: Cached, still: () => boolean): Promise<void> {
+  const row = await sealCached(cache, place, entry);
+  await put('cache', row.k, row, still);
+}
+
+export async function cachePutUnless(cache: CryptoKey, place: string, entry: Cached, mark: string, still: () => boolean): Promise<void> {
+  const row = await sealCached(cache, place, entry);
+  await putUnless('cache', row.k, row, mark, still);
 }
 
 export async function cacheGet(cache: CryptoKey, place: string, id: number): Promise<Cached | null> {

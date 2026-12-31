@@ -7,6 +7,7 @@ import { api, type Explore, type Group, type NewGroup, type Server, mayDiscover,
 import { mayRecover, meAtom, onAccountLeft, onViewerChange, sameAccount, untilViewerSure, viewerSure, viewerUnsureAtom } from '@/infra/atoms/auth-atoms';
 import { reconnectChat } from '@/infra/atoms/chat-atoms';
 import { presses } from '@/infra/atoms/group-presses';
+import { groupWent, ownGroupsTold } from '@/infra/atoms/group-tidy';
 import { showIpBan } from '@/infra/atoms/ip-ban-atoms';
 import { loadMyEmotes } from '@/infra/emotes';
 import { groupNow, hearOwedRoom, roomAtom } from '@/infra/atoms/room-atoms';
@@ -440,6 +441,7 @@ export function loadGroups(quiet = false, retry = false): Promise<void> {
 
 function showServers(found: Explore, at: number) {
   serversAt = at;
+  ownGroupsTold(found.yours.map((server) => server.name));
   hearOwedRoom([...found.yours, ...found.discover]);
   fetchedRank = new Map(found.yours.map((server, rank) => [server.name, rank]));
   store.set(myServersAtom, favoritesFirst(found.yours));
@@ -537,6 +539,7 @@ function leaveServer(name: string, told?: number) {
 }
 
 export function leftServer(name: string) {
+  groupWent(name);
   const found = queryClient.getQueryData<Explore>(EXPLORE);
   const inside = [store.get(myServersAtom), found?.yours, found?.discover].some((list) => list?.some((group) => group.name === name && group.mine));
   if (inside) leaveServer(name);
@@ -559,11 +562,13 @@ onEvents((event) => {
     exploreEdited();
     dropServer(event.group);
     hearGroup(event.group, 'deleted');
+    groupWent(event.group);
   } else if ((gone || event.what === 'joined') && event.who === me) {
     exploreEdited();
     if (event.what === 'left') leaveServer(event.group, event.members);
     else if (gone) dropServer(event.group);
     hearGroup(event.group, gone ? 'left' : 'joined');
+    if (gone) groupWent(event.group);
     void loadServers();
     void queryClient.invalidateQueries({ queryKey: EXPLORE });
   } else if (event.what === 'access') remark(event.group, { public: event.public });
