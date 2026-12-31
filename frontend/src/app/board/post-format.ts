@@ -21,6 +21,7 @@ export interface FormatParts {
   signs?: Signs
 }
 
+export const POSTER_FROM = 'a poster put this link here.'
 const LABEL_MAX = 120
 const DEST_MAX = 500
 const ACTING_PATHS = ['/api', '/chat/', '/rt', '/events', '/voice', '/_slot/', '/link', '/oauth']

@@ -2,7 +2,7 @@ import { RiUserLine } from '@remixicon/react'
 import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-import { lineClass, parsePost, plainPost, quoteIdsOf, renderInline } from '@/app/board/post-format'
+import { lineClass, parsePost, plainPost, POSTER_FROM, quoteIdsOf, renderInline } from '@/app/board/post-format'
 import type { Post } from '@/contracts/model'
 import { type Signs, signsIn } from '@/shared-components/about/sign-font'
 import { clock, stamp } from '@/shared-components/ChatLine'
@@ -14,7 +14,6 @@ import { drawnWhole, textBound } from '@/shared-components/text-bound'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-const POSTER_FROM = 'a poster put this link here.'
 export const POST_LINK =
   'rounded-control text-primaryBlue underline-offset-2 [overflow-wrap:anywhere] [unicode-bidi:isolate] hover:underline focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-primaryBlue'
 

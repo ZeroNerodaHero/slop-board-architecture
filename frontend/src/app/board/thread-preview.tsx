@@ -2,6 +2,7 @@ import { memo } from 'react'
 
 import { AttachRow, ChipTile, PreviewPicture, PreviewVideo } from '@/app/board/attach-row'
 import type { PreviewTile } from '@/app/board/new-thread'
+import { PostEmbeds } from '@/app/board/post-embeds'
 import { lineClass, parseLine, renderInline } from '@/app/board/post-format'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
@@ -69,6 +70,7 @@ export const ThreadPreview = memo(function ThreadPreview({
         )}
         <div className="flow-root break-words text-[13px] leading-[1.55] text-textPrimary/90">
           {text.trim() ? text.trim().split('\n').map((line, i) => <Line key={i} line={line} />) : <span className="text-textTertiary">post goes here</span>}
+          <PostEmbeds text={text} />
         </div>
       </div>
     </div>
