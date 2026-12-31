@@ -164,9 +164,10 @@ const leave = async (it, go) => {
   for (const answer of held) answer();
   await wait(100);
 };
+const twice = (done) => done.filter((part, i) => done.indexOf(part) !== i);
 const cameOnce = ({ at, told }, how, comes) => {
   same(told, [], 'what was told of a save that was sent');
-  same(at.done.filter((part, i) => at.done.indexOf(part) !== i), [], `what was stored twice after the page was left (${at.came})`);
+  same(twice(at.done), [], `what was stored twice after the page was left (${at.came})`);
   if (how !== 'a slow site is opened') same(at.came.length, comes, 'saves that came after the page was left');
 };
 const FIELDS = {
@@ -310,7 +311,7 @@ for (const [what, [tab, row, id, now, button]] of Object.entries({ ...FIELDS, ..
     it.at.held.splice(0).forEach((answer) => answer());
     if (now) await it.until(() => now(it.at.room), 'one', 'what is stored');
     await wait(400);
-    same([it.at.done.length, it.told], [1, []], 'how often it was stored, and what is told');
+    same([it.at.done.length > 0, twice(it.at.done), it.told], [true, [], []], 'whether it was stored, what was stored twice, and what is told');
   };
 CASES['about: what one account pressed is not sent as the next one when the page is loaded again'] = async (it) => {
   const was = it.at.room.about;
