@@ -325,9 +325,12 @@ mod tests {
         assert_eq!(codes, ["502", "timeout", "timeout"]);
         let kept = format!("{faults:?}");
         assert!(!kept.contains("private") && !kept.contains("198.51.100.7"), "{kept}");
+
+        its_own_ask_tells_a_working_check_from_a_wrong_secret_and_a_dead_line().await;
+        let row = line("check", name);
+        assert_eq!((row.n, row.err), (8, 4), "own asks are in the table too");
     }
 
-    #[tokio::test]
     async fn its_own_ask_tells_a_working_check_from_a_wrong_secret_and_a_dead_line() {
         let asked = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
         let heard = asked.clone();

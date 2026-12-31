@@ -9,8 +9,19 @@ use tokio::time::Instant;
 
 const OWN_ASK_EVERY: Duration = Duration::from_secs(600);
 const FIRST_OWN_ASK_SECS: std::ops::Range<u64> = 15..60;
-const SECOND_OWN_ASK_SECS: std::ops::Range<u64> = 300..600;
-const VISITOR_FAILURE_STANDS: Duration = Duration::from_secs(3600);
+const SECOND_OWN_ASK_SECS: std::ops::Range<u64> = 120..180;
+const LATER_OWN_ASKS_SECS: std::ops::Range<u64> = 300..600;
+
+#[cfg(not(test))]
+fn clock() -> DateTime<Utc> {
+    Utc::now()
+}
+
+#[cfg(test)]
+fn clock() -> DateTime<Utc> {
+    thread_local!(static BEGAN: (DateTime<Utc>, Instant) = (Utc::now(), Instant::now()));
+    BEGAN.with(|(at, began)| *at + began.elapsed())
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -27,7 +38,7 @@ impl Count {
             self.failed_in_a_row = 0;
         } else {
             self.failed_in_a_row = self.failed_in_a_row.saturating_add(1);
-            self.last_failed_at = Some(Utc::now());
+            self.last_failed_at = Some(clock());
         }
     }
 }
@@ -36,7 +47,7 @@ impl Count {
 struct Kept {
     count: Count,
     visitor_at: Option<Instant>,
-    visitor_failed_at: Option<Instant>,
+    visitors_failed: u32,
 }
 
 #[derive(Default)]
@@ -49,22 +60,23 @@ impl Check {
 
     pub(crate) fn heard(&self, works: Option<bool>) {
         let Some(works) = works else { return };
-        let now = Instant::now();
         let mut kept = self.kept();
-        kept.visitor_at = Some(now);
-        kept.visitor_failed_at = (!works).then_some(now);
+        kept.visitor_at = Some(Instant::now());
+        kept.visitors_failed = if works { 0 } else { kept.visitors_failed.saturating_add(1) };
         kept.count.add(works);
     }
 
     fn heard_own(&self, works: Option<bool>, asked: Instant) {
         let Some(works) = works else { return };
         let mut kept = self.kept();
-        let visitor_since = kept.visitor_at.is_some_and(|at| at >= asked);
-        let visitor_failed = kept.visitor_failed_at.is_some_and(|at| at.elapsed() < VISITOR_FAILURE_STANDS);
-        if visitor_since || (works && visitor_failed) {
+        if kept.visitor_at.is_some_and(|at| at >= asked) {
             return;
         }
-        kept.count.add(works);
+        if works && kept.visitors_failed > 0 {
+            kept.count.failed_in_a_row = kept.visitors_failed;
+        } else {
+            kept.count.add(works);
+        }
     }
 
     fn quiet(&self) -> bool {
@@ -91,7 +103,7 @@ pub(crate) struct Checks {
 
 impl Default for Checks {
     fn default() -> Self {
-        Checks { since: Utc::now(), picture: Check::default(), human: Check::default() }
+        Checks { since: clock(), picture: Check::default(), human: Check::default() }
     }
 }
 
@@ -122,12 +134,15 @@ where
     H: Future<Output = Option<bool>>,
 {
     let secs = |range: std::ops::Range<u64>| Duration::from_secs(rand::thread_rng().gen_range(range));
-    tokio::time::sleep(secs(FIRST_OWN_ASK_SECS)).await;
-    let mut rounds = tokio::time::interval_at(Instant::now() + secs(SECOND_OWN_ASK_SECS), OWN_ASK_EVERY);
+    for wait in [FIRST_OWN_ASK_SECS, SECOND_OWN_ASK_SECS] {
+        tokio::time::sleep(secs(wait)).await;
+        ask_both(checks, picture(), human()).await;
+    }
+    let mut rounds = tokio::time::interval_at(Instant::now() + secs(LATER_OWN_ASKS_SECS), OWN_ASK_EVERY);
     rounds.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        ask_both(checks, picture(), human()).await;
         rounds.tick().await;
+        ask_both(checks, picture(), human()).await;
     }
 }
 
@@ -196,9 +211,9 @@ mod tests {
         };
         tokio::select! { _ = own => unreachable!(), _ = looks => {} }
         let asks = asks.into_inner().unwrap();
-        assert!((143..=146).contains(&asks.len()), "{} asks in a day", asks.len());
-        assert!((15..60).contains(&asks[0]) && (300..600).contains(&(asks[1] - asks[0])), "{asks:?}");
-        assert!(asks[1..].windows(2).all(|two| two[1] - two[0] == 600), "{asks:?}");
+        assert!((144..=147).contains(&asks.len()), "{} asks in a day", asks.len());
+        assert!((15..60).contains(&asks[0]) && (120..180).contains(&(asks[1] - asks[0])) && (300..600).contains(&(asks[2] - asks[1])), "{asks:?}");
+        assert!(asks[2..].windows(2).all(|two| two[1] - two[0] == 600), "{asks:?}");
     }
 
     #[tokio::test(start_paused = true)]
@@ -223,11 +238,11 @@ mod tests {
         tokio::select! { _ = own => unreachable!(), _ = visitors => {} }
         let asks = asks.into_inner().unwrap();
         assert!(asks.len() > 50, "{}", asks.len());
-        assert!(asks[1..].iter().all(|at| (*at - asks[1]).as_secs() % 600 == 0), "{asks:?}");
+        assert!(asks[2..].iter().all(|at| (*at - asks[2]).as_secs() % 600 == 0), "{asks:?}");
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_own_good_answer_ends_an_own_failure_at_once_and_a_visitor_s_after_an_hour() {
+    async fn an_own_good_answer_ends_own_failures_and_leaves_the_visitors() {
         let checks = Checks::default();
         let own = |works| checks.picture.ask_if_quiet(async move { Some(works) });
         own(false).await;
@@ -237,25 +252,102 @@ mod tests {
         assert_eq!(says(checks.told().picture), (Some(true), 0), "the service is back");
 
         checks.picture.heard(Some(false));
-        for minutes in [10, 20, 30, 40, 50] {
-            tokio::time::sleep(10 * MINUTE).await;
-            own(true).await;
-            assert_eq!(says(checks.told().picture), (Some(false), 1), "{minutes} minutes after a visitor was refused");
-        }
-        checks.picture.heard(Some(false));
-        tokio::time::sleep(30 * MINUTE).await;
-        own(false).await;
-        assert_eq!(says(checks.told().picture), (Some(false), 3), "an own failure adds to the visitors'");
-        tokio::time::sleep(30 * MINUTE).await;
-        own(true).await;
-        assert_eq!(says(checks.told().picture), (Some(true), 0));
-
-        checks.picture.heard(Some(false));
-        checks.picture.heard(Some(true));
         tokio::time::sleep(10 * MINUTE).await;
         own(false).await;
-        own(true).await;
-        assert_eq!(says(checks.told().picture), (Some(true), 0), "a visitor's good answer ends it at once");
+        assert_eq!(says(checks.told().picture), (Some(false), 2), "an own failure adds to the visitor's");
+        for hours in 1..5 {
+            tokio::time::sleep(60 * MINUTE).await;
+            own(true).await;
+            assert_eq!(says(checks.told().picture), (Some(false), 1), "{hours} hours after a visitor was refused");
+        }
+        checks.picture.heard(Some(true));
+        assert_eq!(says(checks.told().picture), (Some(true), 0), "a visitor's good answer ends it");
+    }
+
+    struct Site {
+        copies: Vec<(std::sync::Arc<Checks>, tokio::task::JoinHandle<()>)>,
+        watches: std::collections::BTreeMap<String, crate::monitor_checks::OutsideWatch>,
+        said: Vec<String>,
+        rounds: usize,
+    }
+
+    impl Site {
+        async fn new(works: fn(usize) -> bool) -> Site {
+            let mut copies = vec![];
+            for i in 0..3 {
+                copies.push(Site::copy(works(i)));
+                tokio::time::sleep(Duration::from_secs(25)).await;
+            }
+            Site { copies, watches: Default::default(), said: vec![], rounds: 0 }
+        }
+
+        fn copy(works: bool) -> (std::sync::Arc<Checks>, tokio::task::JoinHandle<()>) {
+            let checks = std::sync::Arc::new(Checks::default());
+            let own = checks.clone();
+            let task = tokio::spawn(async move { ask_ourselves(&own, || async move { Some(works) }, || async move { Some(works) }).await });
+            (checks, task)
+        }
+
+        fn replace(&mut self, i: usize, works: bool) {
+            std::mem::replace(&mut self.copies[i], Site::copy(works)).1.abort();
+        }
+
+        async fn round(&mut self) {
+            tokio::time::sleep(Duration::from_secs(15)).await;
+            let told = self.copies[self.rounds % 3].0.told();
+            self.rounds += 1;
+            self.said.extend(crate::monitor_checks::outside(&mut self.watches, "prod", &[told], clock(), 3));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pictures_that_fail_while_words_pass_are_one_alert_however_rare_the_uploads() {
+        for minutes in [15, 25, 30, 50, 67] {
+            let mut site = Site::new(|_| true).await;
+            for i in 0..24 * 60 * 4 {
+                if i % (minutes * 4) == 0 {
+                    site.copies[i / (minutes * 4) % 3].0.picture.heard(Some(false));
+                }
+                site.round().await;
+            }
+            assert_eq!(site.said, ["prod picture check DOWN: picture uploads fail"], "an upload every {minutes} minutes");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_copy_that_is_cut_off_is_one_alert_through_any_row_of_releases() {
+        for minutes in [4, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20] {
+            let mut site = Site::new(|i| i != 0).await;
+            for i in 1..4 * 60 * 4 {
+                for copy in 0..3 {
+                    if i > minutes * 4 && i % (minutes * 4) == copy * 4 {
+                        site.replace(copy, copy != 0);
+                    }
+                }
+                site.round().await;
+            }
+            site.said.sort();
+            assert_eq!(site.said, ["prod human check DOWN: log in and sign up fail", "prod picture check DOWN: picture uploads fail"], "a release every {minutes} minutes");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_outage_with_nobody_there_is_told_once_and_ends_once() {
+        static AWAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let ask = || async { Some(!AWAY.load(std::sync::atomic::Ordering::SeqCst)) };
+        let mut site = Site::new(|_| true).await;
+        for (checks, task) in &mut site.copies {
+            let own = checks.clone();
+            task.abort();
+            *task = tokio::spawn(async move { ask_ourselves(&own, ask, || async { None }).await });
+        }
+        for (away, minutes, said) in [(false, 60, 0), (true, 12, 1), (true, 300, 1), (false, 12, 2), (false, 300, 2)] {
+            AWAY.store(away, std::sync::atomic::Ordering::SeqCst);
+            for _ in 0..minutes * 4 {
+                site.round().await;
+            }
+            assert_eq!(site.said.len(), said, "{:?}", site.said);
+        }
     }
 
     #[tokio::test(start_paused = true)]
