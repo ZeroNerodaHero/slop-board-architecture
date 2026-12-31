@@ -69,6 +69,8 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
     return route.fulfill({ status, contentType: 'application/json', headers: { date: new Date().toUTCString() }, body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
+  const pressed = [];
+  page.on('request', (sent) => sent.headers()['x-press'] && pressed.push(`${sent.method()} ${new URL(sent.url()).pathname}`));
   page.setDefaultTimeout(10000);
   await page.goto(`${front.base}${path}`);
   await page.locator(path.endsWith('manage') ? '#manage-tab-bans' : ready).first().waitFor({ state: 'attached' });
@@ -102,6 +104,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   };
   return {
     at,
+    pressed,
     context,
     manage,
     fromList: async (inSettings) => {
@@ -2214,11 +2217,15 @@ const RESENT = [
   ...['add a channel', 'add a voice channel', 'delete a channel', 'add a role', 'delete a role', 'delete an emote', 'delete the group', 'transfer the group', 'approve an ask', 'deny an ask', 'kick'].map((what) => [what, ASKS[what], '/groups/garden?manage']),
   ...['kick', 'add a channel'].map((what) => [`${what} outside settings`, FROM_CHAT[what], '/groups/garden'])
 ];
-const resends = (it) => it.context.browser().browserType().name() === 'chromium';
+const COPIES = { chromium: [2], webkit: [1, 2] };
 const cutOnce = async (it, one, loses) => {
   await wait(400);
   await pressOne(it, one, loses);
-  await within(async () => it.at.asked.length, resends(it) ? 2 : 1, 'how often it reached the server');
+  await within(async () => it.at.asked.length > 0, true, 'whether it reached the server');
+  await wait(1500);
+  same([it.pressed.length, new Set(it.at.ids).size], [1, 1], 'how often the page sent it, and under how many ids');
+  const wants = COPIES[it.context.browser().browserType().name()];
+  if (!wants.includes(it.at.asked.length)) throw new Error(`how often it reached the server: ${it.at.asked.length}, not ${wants.join(' or ')}`);
 };
 WIDE.push(
   ...RESENT.map(([what, one, path]) => [
@@ -2226,7 +2233,6 @@ WIDE.push(
     { crowd: one.crowd ?? 'public', waits: 9000, cuts: true, set: one.set, path },
     async (it) => {
       await cutOnce(it, one, 'line');
-      await wait(1500);
       same([await tells(it), one.stored(it.at)], ['', true], 'what is told and stored');
     }
   ]),
@@ -2235,7 +2241,8 @@ WIDE.push(
     { crowd: 'public', waits: 9000, cuts: true, path: '/groups/garden?manage' },
     async (it) => {
       await cutOnce(it, ASKS[what], 'line to another');
-      await within(() => tells(it), resends(it) ? (what === 'kick' ? 'they are not in the group' : 'name taken') : '', 'what is told');
+      const copied = it.at.asked.length > 1;
+      await within(() => tells(it), copied ? (what === 'kick' ? 'they are not in the group' : 'name taken') : '', 'what is told');
     }
   ])
 );

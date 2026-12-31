@@ -18,7 +18,7 @@ const MOSS = {
 
 function site(crowd) {
   const sockets = new Set();
-  const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null, loses: null, asked: [], reads: 0 };
+  const at = { held: [], sent: [], refuse: 0, ends: [], newsFirst: false, title: null, loses: null, asked: [], ids: [], reads: 0 };
   const group = { name: 'garden', slug: 'garden', title: 'garden', tag: 100, badge: 'GR', color: '#3fb950', text_color: null, about: 'a place to talk', icon: null, banner: null, members: 1, mine: true, made_by: 'ann', created_at: 1, score: 1, muted: [], public: true, renamed_at: YEARS_AGO, badge_changed_at: YEARS_AGO };
   group.channels = [
     { name: 'general', uid: 'u1', home: true, can_delete: false, can_edit: true, about: '', cooldown: 0, hidden: false },
@@ -213,6 +213,7 @@ function site(crowd) {
     const does = at.loses && DOES.find(([ask]) => ask.test(asks));
     if (does) {
       at.asked.push(asks);
+      at.ids.push(id);
       if (at.loses === 'broken') return [500, { error: 'server trouble' }];
       if (at.loses.startsWith('line')) {
         if (at.asked.length > 1) return id && id === at.pressed ? [200, /^POST channels$/.test(asks) ? room.channels.at(-1) : /^POST roles$/.test(asks) ? room.roles.at(-1) : null] : refusal(asks);
