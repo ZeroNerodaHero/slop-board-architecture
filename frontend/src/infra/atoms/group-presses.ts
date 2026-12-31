@@ -260,7 +260,7 @@ export const presses = {
     };
     const parts = turn && Object.fromEntries(fields.map((field) => [field, pressedOn(turn.pressed, field)]));
     const save = async () => {
-      const { left = [] } = await editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn && { ...turn, pressed: pressedOn(turn.pressed, 'name'), parts }, (send) =>
+      const done = await editChannel(server, now.name, { ...edit, uid: now.uid }, turn !== undefined, turn && { ...turn, pressed: pressedOn(turn.pressed, 'name'), parts }, (send) =>
         press<SavedChannel>({
           at: [server, 'edit channel', now.uid ?? now.name, ...fields, ...(turn ? [turn.pressed.n] : []), ...(turn?.leaving ? ['once more'] : [])],
           wants: edit,
@@ -269,7 +269,8 @@ export const presses = {
           look: inRoom(server, saved, savedOrNot)
         })
       );
-      if (left.length > 0) throw partsLeft(left);
+      if (done.left?.length) throw partsLeft(done.left);
+      return done;
     };
     return save().catch(async (err: unknown) => {
       throw (leftUnwritten(err) || !refusedForSure(err)) && (await isOvertaken?.(leftOf(err))) ? new Overtaken() : err;

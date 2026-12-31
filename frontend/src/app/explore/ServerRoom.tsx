@@ -73,6 +73,7 @@ import {
   messageOf,
   type GroupRoom,
   type PinnedLine,
+  type SavedChannel,
   TEXT_FULL,
   VOICE_CHANNEL_CAP
 } from '@/infra/api';
@@ -96,6 +97,7 @@ import {
   pinsTickAtom,
   reloadLines,
   reloadRoom,
+  roomAsks,
   roomReads,
   roomAtom,
   roomErrorAtom,
@@ -1432,6 +1434,8 @@ function ChannelList({
   );
 }
 
+const shownOf = (item?: Channel) => ({ name: item?.name ?? '', about: item?.about ?? '', seen: { name: seenOf(item, 'name'), about: seenOf(item, 'about') } });
+
 function ChannelDialog({
   server,
   channels,
@@ -1457,8 +1461,8 @@ function ChannelDialog({
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState('');
   const here = useWindowUp();
-  const [base, setBase] = useState({ name: editing?.name ?? '', about: editing?.about ?? '' });
-  const [refused, setRefused] = useState<{ name: string; about: string; reads: number } | null>(null);
+  const [base, setBase] = useState(() => shownOf(editing));
+  const [refused, setRefused] = useState<{ name: string; about: string; asked: number } | null>(null);
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
@@ -1482,15 +1486,17 @@ function ChannelDialog({
   const close = () => dialogRef.current?.close();
   useSheetBack(close, true, false, place);
 
-  if (refused && own && roomReads() > refused.reads) {
-    if (name === refused.name) setName(own.name);
-    if (about === refused.about) setAbout(own.about);
-    setBase({ name: own.name, about: own.about });
+  if (refused && own && roomReads() > refused.asked) {
+    const stored = shownOf(own);
+    const fills = (['name', 'about'] as const).filter((field) => (field === 'name' ? name : about) === refused[field]);
+    if (fills.includes('name')) setName(stored.name);
+    if (fills.includes('about')) setAbout(stored.about);
+    setBase({ ...stored, seen: fills.reduce((seen, field) => ({ ...seen, [field]: stored.seen[field] }), base.seen) });
     setRefused(null);
   }
 
   function showStored() {
-    setRefused({ name, about, reads: roomReads() });
+    setRefused({ name, about, asked: roomAsks() });
     void reloadRoom();
   }
 
@@ -1510,7 +1516,7 @@ function ChannelDialog({
     const now = { uid: editing.uid, name: own?.name ?? base.name };
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const same = sameAccount();
-    const end = { saved: false, errors: [] as unknown[] };
+    const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
     await inTurn(
       turnKey(server, `channel window ${crypto.randomUUID()}`),
       async (_, turn) => {
@@ -1518,22 +1524,22 @@ function ChannelDialog({
         turn.leaving?.cut();
         const sentAgain = new Promise<void>((done) => turn.cut.addEventListener('abort', () => done(), { once: true }));
         const ends = presses.editChannel(server, now, base, edit, turn).then(
-          () => !turn.cut.aborted && (end.saved = true),
+          (saved) => !turn.cut.aborted && (end.saved = saved),
           (err: unknown) => !turn.cut.aborted && end.errors.push(err)
         );
         await Promise.race([ends, sentAgain]);
       },
       true,
-      { seen: () => ({ name: seenOf(own, 'name'), about: seenOf(own, 'about') }) }
+      { seen: () => base.seen }
     );
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
-    if (end.saved) setBase({ name: clean, about: about.trim() });
+    if (end.saved) setBase({ name: clean, about: about.trim(), seen: { ...base.seen, ...(renamed && { name: seenOf(end.saved, 'name') }), ...(reworded && { about: seenOf(end.saved, 'about') }) } });
     else
       for (const err of end.errors)
         if (here.current) setStatus(messageOf(err));
         else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
     setSending(false);
-    return end.saved;
+    return end.saved !== null;
   }
 
   async function submit(e: FormEvent) {

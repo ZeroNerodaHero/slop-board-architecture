@@ -157,6 +157,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 const seers: string[][] = []
 const puts: string[] = []
+const { reloadRoom, roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const wholePuts: { body: Record<string, unknown>; keepalive?: boolean }[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
@@ -2943,6 +2944,70 @@ test('channel window: sent once more, each field says what the page had seen of 
   assert.deepEqual([edit, turn.parts], [{ name: 'news', about: 'words', uid: 'one' }, { about: { n: turn.n, seen: 9 }, name: { n: turn.n, seen: 7 } }])
 })
 
+test('channel window: a change heard while it is open is not said to be seen, for it still shows the words from before', async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  type('channel-edit-about', 'words')
+  heard({ what: 'channel_about', channel: 'one', about: 'theirs', uid: 'one', seq: 9 })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'other', uid: 'one', seq: 10 })
+  await settle()
+  slow = /^PUT /
+  await submit('channel-edit-about')
+  wholePuts.length = 0
+  await pageEnds()
+  const [{ body: { turn } }] = wholePuts as [{ body: { turn: { n: number; parts: object } } }]
+  assert.deepEqual(turn.parts, { about: { n: turn.n, seen: 7 }, name: { n: turn.n, seen: 7 } })
+})
+
+test('channel window: the group read asked before a refusal does not fill it, the one asked after it does', async () => {
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-about', 'words')
+  slow = /^GET .*\/slop$/
+  void reloadRoom()
+  await pass(100)
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  await submit('channel-edit-about')
+  await pass(500)
+  lost = null
+  slow = null
+  const [before, after] = waits.splice(0)
+  room = ofOne({ about: 'old' })
+  before!.go()
+  await pass(300)
+  assert.equal(propsAt('channel-edit-about').value, 'words')
+  room = ofOne({ about: 'theirs' })
+  after!.go()
+  await pass(300)
+  assert.equal(propsAt('channel-edit-about').value, 'theirs')
+  await shutOne(SHUT.edit)
+})
+
+for (const later of ['words more', 'old'])
+  test(`channel window: ${later === 'old' ? 'the old words typed back' : 'letters typed'} after a refused save can be saved, with the number of the words they were typed on`, async () => {
+    room = counted({ about: 'old' })
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-about', 'words')
+    slow = /^GET .*\/slop$/
+    lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    await submit('channel-edit-about')
+    await pass(500)
+    lost = null
+    type('channel-edit-about', later)
+    room = counted({ about: 'theirs', save_seq: 9 })
+    slow = /^PUT /
+    waits.splice(0).forEach((one) => one.go())
+    await pass(500)
+    await submit('channel-edit-about')
+    wholePuts.length = 0
+    await pageEnds()
+    const [{ body: { about, turn } }] = wholePuts as [{ body: { about: string; turn: { n: number; parts: object } } }]
+    assert.deepEqual([about, turn.parts], [later, { about: { n: turn.n, seen: 7 } }])
+  })
+
 for (const [what, answer] of [
   ['the api wrote nothing', () => says(409, { error: 'changed somewhere else', code: 'save_left' })],
   ['the api wrote the name only', () => says(200, channelOf('news', { uid: 'one', about: 'theirs', save_seq: 9, left: ['about'] }))]
@@ -4076,7 +4141,6 @@ test('channel: deleted while the group is left: the waiting save is told in plai
   assert.deepEqual(heardOf(), refusedAt('slop', 'channel cooldown', 'the channel is gone'))
 })
 
-const { roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
 const roomSeen = () => store.get(roomAtom) as unknown as Record<string, unknown> & typeof room
 const roleSeen = () => roomSeen().roles.find((one) => one.id === 'red')!
 let kept: RegExp | null = null
