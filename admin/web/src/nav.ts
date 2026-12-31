@@ -64,6 +64,29 @@ export function boardPath(slug: string, thread?: string): string {
   return `/boards/${encodeURIComponent(slug)}${thread ? `/${encodeURIComponent(thread)}` : ''}`;
 }
 
+export function openThread(slug: string, thread: string, stay: boolean): void {
+  const path = boardPath(slug, thread);
+  if (window.location.pathname === path) return;
+  if (routeOf(window.location.pathname).kind === 'thread') window.history.replaceState(window.history.state, '', path);
+  else window.history.pushState({ overBoard: true }, '', path);
+  window.dispatchEvent(new Event(EVENT));
+  if (!stay) window.scrollTo(0, 0);
+}
+
+let leaving = false;
+
+export function leaveThread(slug: string): void {
+  if (leaving) return;
+  if (window.history.state?.overBoard) {
+    leaving = true;
+    window.addEventListener('popstate', () => (leaving = false), { once: true });
+    window.history.back();
+    return;
+  }
+  window.history.replaceState(null, '', boardPath(slug));
+  window.dispatchEvent(new Event(EVENT));
+}
+
 export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.pathname));
   useEffect(() => {
@@ -78,10 +101,10 @@ export function useRoute(): Route {
   return route;
 }
 
-export function linkClick(path: string) {
+export function linkClick(path: string, open: () => void = () => go(path)) {
   return (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    go(path);
+    open();
   };
 }

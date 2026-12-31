@@ -42,7 +42,7 @@ export function Shell({
   onTab: (t: Tab) => void;
   onOut: () => void;
   onGitHubOut: () => void;
-  back?: { label: string; path: string };
+  back?: { label: string; path: string; narrow?: boolean };
   onAudit: () => void;
   auditOpen: boolean;
   onPassword?: () => void;

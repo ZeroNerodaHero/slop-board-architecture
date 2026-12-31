@@ -1,4 +1,4 @@
-import { RiPlayFill } from '@remixicon/react';
+import { type RemixiconComponentType, RiPlayFill } from '@remixicon/react';
 import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ApiError, boardImageUrl, type Page } from './api';
@@ -78,6 +78,42 @@ export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Pag
     refresh: () => load(0, Math.max(1, pages), []),
     notice: <Notice id={id} open={error !== null && rows !== null} text={error ?? ''} onClose={() => setError(null)} />
   };
+}
+
+export function IconAction({
+  id,
+  word,
+  Icon,
+  alone,
+  danger = false,
+  disabled,
+  className,
+  onClick
+}: {
+  id: string;
+  word: string;
+  Icon: RemixiconComponentType;
+  alone: boolean;
+  danger?: boolean;
+  disabled?: boolean;
+  className?: string;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip content={alone ? word : null}>
+      <Button
+        id={id}
+        variant={danger ? 'outline-danger' : 'secondary'}
+        aria-label={word}
+        disabled={disabled}
+        onClick={onClick}
+        className={cn(alone ? 'h-7 w-7 px-0' : 'h-11 gap-1 px-2 text-xs', className)}
+      >
+        <Icon aria-hidden size={alone ? 15 : 13} className="shrink-0" />
+        {!alone && word}
+      </Button>
+    </Tooltip>
+  );
 }
 
 export function useFail(onRefused: () => void, id: string) {

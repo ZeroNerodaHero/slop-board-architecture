@@ -6,7 +6,6 @@ import { Blog } from './Blog';
 import { sendBeforeSignOut, watchLeaving, writeAs } from './blog-saves';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
-import { BoardPosts } from './BoardPosts';
 import { Boards } from './Boards';
 import { BoardThreads } from './BoardThreads';
 import { ChangePassword } from './ChangePassword';
@@ -132,7 +131,7 @@ export function App() {
       : route.kind === 'group'
         ? { label: 'back to search', path: '/groups' }
         : route.kind === 'thread' && canEdit
-          ? { label: 'back to threads', path: boardPath(route.slug) }
+          ? { label: 'back to threads', path: boardPath(route.slug), narrow: true }
           : undefined;
   const shownKind: Kind = route.kind === 'search' ? route.list : kind;
   const pick = (t: Tab) => {
@@ -162,8 +161,9 @@ export function App() {
       {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
       {route.kind === 'blog' && canEdit && <Blog key={accountOf(state.me)} onRefused={refresh} />}
       {route.kind === 'boards' && canEdit && <Boards onRefused={refresh} />}
-      {route.kind === 'board' && canEdit && <BoardThreads key={route.slug} slug={route.slug} onRefused={refresh} />}
-      {route.kind === 'thread' && canEdit && <BoardPosts key={`${route.slug}/${route.thread}`} slug={route.slug} thread={route.thread} onRefused={refresh} />}
+      {(route.kind === 'board' || route.kind === 'thread') && canEdit && (
+        <BoardThreads key={route.slug} slug={route.slug} thread={route.kind === 'thread' ? route.thread : null} onRefused={refresh} />
+      )}
       <AuditPanel open={auditOpen} onClose={() => setAuditOpen(false)} onRefused={refresh} />
       <Notice id="github-denied" open={denied} text="that github account can't edit" onClose={() => setDenied(false)} />
       {account && <ChangePassword open={changing} user={account.username} onClose={() => setChanging(false)} onRefused={refresh} />}

@@ -5557,15 +5557,17 @@
       "how": [
         "Lock stops new replies, sticky keeps a thread on top.",
         "Delete asks first, and a deleted thread can be restored.",
-        "You can filter by title and open the thread on the site.",
-        "Open a thread here to see its posts and ban whoever wrote one."
+        "The buttons are icons, and pointing at one shows its word. A phone shows the words.",
+        "Press a thread to read its posts beside the list, where the settings were. The x brings the settings back."
       ],
       "also": [
         "lock thread",
         "sticky",
         "pin thread",
         "delete thread",
-        "restore thread"
+        "restore thread",
+        "thread posts",
+        "filter threads"
       ]
     },
     {

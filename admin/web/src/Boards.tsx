@@ -13,12 +13,12 @@ const VIEWS = ['boards', 'news', 'bans', 'uploads'] as const;
 
 type View = (typeof VIEWS)[number];
 
-export function openRow(path: string) {
+export function openRow(path: string, open: () => void = () => go(path)) {
   return (e: MouseEvent<HTMLElement>) => {
     if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element) || e.target.closest('a, button, input, label, [role="dialog"]')) return;
     if (window.getSelection()?.toString()) return;
     if (e.metaKey || e.ctrlKey || e.shiftKey) window.open(path, '_blank', 'noopener');
-    else go(path);
+    else open();
   };
 }
 
