@@ -295,7 +295,8 @@ test('a star pressed in a list is told with the name of the group', async () => 
   assert.deepEqual([told(), store.get(myServersAtom)?.[0]?.favorite], [['the garden · not favorited: no answer'], false])
 })
 
-test('told by name after the group was left', async () => {
+test('told by name after the group was left', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const down = groupPageUp('garden')
   nameGroup('garden', 'the garden')
   chat.deleteOwn(lines()[2]!)
@@ -307,7 +308,7 @@ test('told by name after the group was left', async () => {
   await asks[2]!.ends(json({ lines: LINES }))
   await asks[1]!.ends(late())
   await asks[3]!.ends(json(roomOf()))
-  assert.deepEqual(told(), ['the garden · message not deleted: no answer', 'the garden · not favorited: no answer'])
+  assert.deepEqual(told(), ['the garden · message not deleted and not favorited: no answer'])
 })
 
 test('a channel renamed while a press is out is looked at under its new name', async () => {

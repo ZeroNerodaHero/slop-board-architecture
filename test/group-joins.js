@@ -53,15 +53,15 @@ const PLACES = {
   }
 };
 
-async function open(browser, phone, place, { kind = place.kind ?? 'public', auto = true, loses = 'request', waits = GIVEN_UP_MS, answers: ends = [], mine = !!place.leaves, height } = {}) {
-  const at = { asked: [], reads: 0, loses, mine, pending: false, ends: [...ends], kind };
-  const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }];
+async function open(browser, phone, place, { kind = place.kind ?? 'public', auto = true, loses = 'request', waits = GIVEN_UP_MS, answers: ends = [], mine = !!place.leaves, height, music = false } = {}) {
+  const at = { asked: [], reads: 0, loses, mine, pending: false, ends: [...ends], kind, held: {}, me: 1 };
+  const channels = [{ name: 'general', uid: 'u1', home: true, about: '', cooldown: 0, hidden: false }, ...(music ? [{ name: 'music', uid: 'u2', home: false, about: '', cooldown: 0, hidden: false }] : [])];
   const group = () => ({ name: 'garden', slug: 'garden', title: 'garden', tag: 7, badge: 'GR', color: '#3fb950', text_color: null, about: 'soft and green', icon: null, banner: null, members: at.mine ? 4 : 3, mine: at.mine, owner: false, primary: false, favorite: false, adult: false, public: kind === 'public', made_by: 'pal1', created_at: 1, score: 1, channels, muted: [] });
   const person = (name, owner = false) => ({ name, owner, avatar: null, joined: 1, roles: [], timeout: null });
   const room = () => ({ ...group(), owner_role: 'owner', perms: NO_POWER, roles: [], tab_title: null, pins: {}, voice: {}, holders: {}, roster: [person('pal1', true), ...(at.mine ? [person('ann')] : [])], roster_next: null, shield: null, join: kind === 'public' || at.mine ? null : { pending: at.pending } });
   const kinds = (items) => ({ items, more: false });
   const READS = {
-    '/api/me': () => ({ id: '00000000-0000-0000-0000-000000000001', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true }),
+    '/api/me': () => ({ id: `00000000-0000-0000-0000-00000000000${at.me}`, name: at.me === 1 ? 'ann' : 'pal1', renamed_at: null, has_password: true, held: [], oauth_verified: true }),
     '/api/config/turnstile': () => ({ enabled: false, siteKey: null }),
     '/api/groups': () => (kind === 'public' || at.mine ? [group()] : []),
     '/api/groups/trending': () => ({ updated_at: 1, groups: [] }),
@@ -99,7 +99,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
       if (at.loses) return new Promise(() => undefined);
       return at.mine || path.endsWith('leave') ? [200, { joined: true }] : [202, { pending: true }];
     }
-    if (method !== 'GET' && /\/(mute|favorite)$/.test(path)) return new Promise(() => undefined);
+    if (method !== 'GET' && /\/(mute|favorite)$/.test(path)) return new Promise((done) => (at.held[/(\w+)\/mute$/.exec(path)?.[1] ?? 'star'] = done));
     if (path === '/api/groups/garden') {
       at.reads += 1;
       if (at.readsFail) return [500, { error: 'server trouble' }];
@@ -452,6 +452,108 @@ for (const [where, to, first, second] of [
     await wait(500);
     same(await it.tells(), '', 'what is told at the end');
   }]);
+
+const BROKE = [500, { error: 'server trouble' }];
+const until = async (came, what) => {
+  for (const end = Date.now() + PATIENT_MS; !(await came()); await wait(10)) if (Date.now() > end) throw new Error(`${what} never came`);
+};
+const mutes = async (it, name) => {
+  await it.page.locator(`#channel-mute-${name}`).hover();
+  await it.press(`#channel-mute-${name}`);
+  await until(() => it.at.held[name], `the mute of ${name}`);
+};
+const GATHER_MS = 300;
+const STRETCHED_MS = 1500;
+const stretches = (it) =>
+  it.page.evaluate(
+    ([usual, longer]) => {
+      const real = window.setTimeout.bind(window);
+      window.setTimeout = (run, ms, ...rest) => real(run, ms === usual ? longer : ms, ...rest);
+    },
+    [GATHER_MS, STRETCHED_MS]
+  );
+const watches = (it) =>
+  it.page.evaluate((id) => {
+    window.noticed = [];
+    new MutationObserver(() => {
+      const words = document.querySelector(id)?.innerText.replace(/\s+/g, ' ').replace(/ ok $|ok$/, '').trim() ?? '';
+      if (words !== (window.noticed.at(-1)?.words ?? '')) window.noticed.push({ words, at: Date.now() });
+    }).observe(document, { childList: true, subtree: true, characterData: true });
+  }, NOTICE);
+const noticed = (it) => it.page.evaluate(() => window.noticed);
+const breaks = async (it, name) => {
+  const { reads } = it.at;
+  it.at.held[name](BROKE);
+  await until(() => it.at.reads > reads, `the look after ${name}`);
+};
+for (const [where, to, both] of [
+  ['on the page of the group', '', 'not muted and not favorited'],
+  ['on another page', '/news', 'garden · #general not muted and not favorited']
+])
+  CASES.push([`a mute and a star that end less than 300 ms apart, ${where}: one notice for both, not before the 300 ms are over, and it keeps its words`, { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
+    if (phone) await it.press('#group-drawer-open');
+    await mutes(it, 'general');
+    await it.press('#group-favorite');
+    await until(() => it.at.held.star, 'the star');
+    if (to) await it.goes(to);
+    await wait(500);
+    await watches(it);
+    await stretches(it);
+    const since = Date.now();
+    await breaks(it, 'general');
+    await wait(60);
+    it.at.held.star(BROKE);
+    await it.told(`${both} server trouble`);
+    const open = [`${both} server trouble`, 1, `${both} / server trouble`];
+    const [first] = await noticed(it);
+    same([await HEARD(it), await it.notices(), first.at - since >= STRETCHED_MS], [open, 1, true], `the notice, how many, and whether it waited (${first.at - since} ms)`);
+    await wait(1500);
+    same([await HEARD(it), (await noticed(it)).length], [open, 1], 'the notice later and how often its words changed');
+    await closesIt(it);
+    await wait(STRETCHED_MS + 500);
+    same([await it.tells(), (await noticed(it)).map(({ words }) => words)], ['', [`${both} server trouble`, '']], 'what is told at the end and what was told in all');
+  }]);
+CASES.push(['the own error of the page, a newer one while it is up: the first keeps its words, the second comes after ok', { path: '/groups/garden' }, { mine: true, music: true, waits: 20000 }, async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  await mutes(it, 'general');
+  await mutes(it, 'music');
+  await watches(it);
+  it.at.held.general([403, { error: 'not allowed' }]);
+  await it.told('not allowed');
+  const first = await HEARD(it);
+  same(first[2].split(' / ')[0], 'not allowed', 'the name of the first notice');
+  it.at.held.music([404, { error: 'no such channel' }]);
+  await wait(1200);
+  same([await HEARD(it), await it.notices()], [first, 1], 'the open notice once the second one is refused');
+  await it.press(`${NOTICE}-ok`);
+  await it.told('no such channel');
+  same([(await HEARD(it))[2].split(' / ')[0], await it.notices()], ['no such channel', 1], 'the name of the second notice and how many');
+  await closesIt(it);
+  await wait(800);
+  same([await it.tells(), (await noticed(it)).map(({ words }) => words).filter(Boolean)], ['', ['not allowed', 'no such channel']], 'what is told at the end and what was told in all');
+}]);
+CASES.push(['a mute that was not done and another account within 300 ms: nothing is told, not even for a moment', { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  await mutes(it, 'general');
+  await it.goes('/news');
+  await wait(500);
+  await watches(it);
+  await stretches(it);
+  const since = Date.now();
+  await breaks(it, 'general');
+  it.at.me = 2;
+  const asked = it.page.waitForResponse((res) => new URL(res.url()).pathname === '/api/me');
+  await it.page.evaluate(() => {
+    const [came, gone] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
+    const mark = `${Date.now()}.other ${gone ?? came}`;
+    localStorage.setItem('login-mark', mark);
+    dispatchEvent(new StorageEvent('storage', { key: 'login-mark', newValue: mark }));
+  });
+  await asked;
+  same(Date.now() - since < STRETCHED_MS, true, `the account changed in time (${Date.now() - since} ms)`);
+  await wait(STRETCHED_MS + 500);
+  same([await noticed(it), await it.tells()], [[], ''], 'what was told');
+}]);
 
 const run = async () => {
   const playwright = require('./browser');

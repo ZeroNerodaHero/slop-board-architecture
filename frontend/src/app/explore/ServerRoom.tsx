@@ -116,6 +116,7 @@ import { groupPath, groupSlug } from '@/infra/group-slugs';
 import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
+  closeTold,
   errorText,
   frontAtom,
   groupPageUp,
@@ -694,7 +695,8 @@ export function ServerPage({ server }: { server: string }) {
   const [busy, setBusy] = useState(false);
   const here = useWindowUp();
   const front = useAtomValue(frontAtom);
-  const actionError = pageErrorOf(front, server);
+  const ownError = pageErrorOf(front, server);
+  const actionError = ownError?.error ?? '';
   const refusal = pageRefusalOf(front, server);
   const setActionError = (text: string) => {
     if (here.current) tellPageError(server, text);
@@ -1270,7 +1272,7 @@ export function ServerPage({ server }: { server: string }) {
           }}
         />
       )}
-      <TextNotice id="group-action-error" text={actionError} onClose={() => setActionError('')} />
+      <TextNotice id="group-action-error" text={actionError} key={ownError?.id} onClose={() => ownError && closeTold(ownError.id)} />
       {refusal && <RefusalNotice key={refusal.id} refusal={refusal} />}
       {!noChannel && <GroupModHost server={server} />}
       {sharing && canShare && <GroupShareDialog server={server} room={room} onClose={() => setSharing(false)} />}
