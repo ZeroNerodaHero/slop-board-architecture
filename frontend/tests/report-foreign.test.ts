@@ -118,3 +118,38 @@ test('what was readable before is sent as before', () => {
   assert.equal(rejected(undefined), 'undefined');
   assert.equal(rejected([]), '[]');
 });
+
+class WindowError extends Event {
+  error: unknown;
+  message: string;
+  filename = '';
+  lineno = 0;
+  colno = 0;
+  constructor(message: string, error: unknown = null) {
+    super('error');
+    this.message = message;
+    this.error = error;
+  }
+}
+
+function broke(message: string, error?: unknown): string[] {
+  now += 60_000;
+  const before = reports.length;
+  heard.get('error')!(new WindowError(message, error));
+  return reports.slice(before).map((r) => `${r.kind}: ${r.message}`);
+}
+
+test('a size watcher that goes on in the next frame is no error, every other one is sent', () => {
+  const own = globalThis.ErrorEvent;
+  Object.assign(globalThis, { ErrorEvent: WindowError });
+  try {
+    assert.deepEqual(broke('ResizeObserver loop completed with undelivered notifications.'), []);
+    assert.deepEqual(broke('ResizeObserver loop limit exceeded'), []);
+    assert.deepEqual(broke('Script error.'), ['error: Script error.']);
+    assert.deepEqual(broke('ResizeObserver is not defined'), ['error: ResizeObserver is not defined']);
+    assert.deepEqual(broke('Uncaught Error: boom', new Error('boom')), ['error: boom']);
+    assert.deepEqual(broke('Uncaught Error: ResizeObserver loop of ours', new Error('ResizeObserver loop of ours')), ['error: ResizeObserver loop of ours']);
+  } finally {
+    Object.assign(globalThis, { ErrorEvent: own });
+  }
+});
