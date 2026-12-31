@@ -1764,12 +1764,18 @@ ENDLESS.push(['cancel an ask to join: no answer and not done, the group was left
   same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
 }]);
 for (const [what, notice] of [['leave', 'room-leave-confirm-error-dialog'], ['ask to join a private group', 'group-action-error']])
-  ENDLESS.push([`${what}: no answer and the group cannot be read: what was tried is told over the page, without a verdict`, { crowd: MEMBERSHIP[what].crowd ?? 'public', waits: GIVEN_UP_MS, set: MEMBERSHIP[what].set, path: '/groups/garden', ready: '#group-room' }, async (it) => {
+  ENDLESS.push([`${what}: no answer and the group cannot be read: what was tried is told over the page, without a verdict${what === 'leave' ? ', and after ok the question is there again' : ''}`, { crowd: MEMBERSHIP[what].crowd ?? 'public', waits: GIVEN_UP_MS, set: MEMBERSHIP[what].set, path: '/groups/garden', ready: '#group-room' }, async (it) => {
     await chatPress(it, MEMBERSHIP[what], 'answer');
     it.at.readsFail = true;
     await within(() => tells(it), `${MEMBERSHIP[what].says} no answer`, 'what is told');
     await warns(it, notice);
     same([it.at.asked.length, await it.page.locator('#room-leave-confirm[open]').count()], [1, what === 'leave' ? 1 : 0], 'what was sent and whether the question is open');
+    if (what !== 'leave') return;
+    await it.press(`#${notice}-ok`);
+    await it.gone(notice);
+    await wait(500);
+    const answers = await it.page.locator('#room-leave-confirm[open] button:visible:enabled').allInnerTexts();
+    same([answers.map((one) => one.trim()), await it.notices(), it.at.asked.length], [['keep', 'leave'], 1, 1], 'the answers of the question, how many windows and what was sent');
   }]);
 const SHARE = { crowd: 'private', waits: GIVEN_UP_MS, path: '/groups/garden', ready: '#group-room' };
 const sharesAgain = async (it) => {

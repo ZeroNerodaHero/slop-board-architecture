@@ -169,7 +169,8 @@ export const presses = {
       at: [server, 'membership'],
       wants: 'join',
       doing: 'joined',
-      unheard: roomHere(server)?.join ? ASK_TO_JOIN : '',
+      tries: roomHere(server)?.join ? ASK_TO_JOIN : undefined,
+      drawnLate: true,
       send: () => api.joinGroup(server),
       look: inside(server)
     }),
@@ -180,7 +181,8 @@ export const presses = {
       at: [server, 'membership'],
       wants: ['join', code],
       doing: 'joined',
-      unheard: letsIn ? '' : ASK_TO_JOIN,
+      tries: letsIn ? undefined : ASK_TO_JOIN,
+      drawnLate: true,
       send: async () => {
         const same = sameAccount();
         try {
@@ -203,11 +205,11 @@ export const presses = {
       wants: 'cancel',
       doing: 'cancelled',
       tries: 'cancel ask',
-      unheard: 'cancel ask',
+      drawnLate: true,
       send: () => groupApi.cancel(server),
       look: outside(server, (room) => !room.join?.pending)
     }),
-  leave: (server: string) => press<object | null>({ at: [server, 'membership'], wants: 'leave', doing: 'left', unheard: '', send: () => api.leaveGroup(server), look: outside(server) }),
+  leave: (server: string) => press<object | null>({ at: [server, 'membership'], wants: 'leave', doing: 'left', drawnLate: true, send: () => api.leaveGroup(server), look: outside(server) }),
   shareInvite: (server: string) =>
     press<GroupInvite>({
       at: [server, 'share invite'],

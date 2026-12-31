@@ -10,6 +10,7 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 };
 const NO_POWER = { appearance: false, roles: false, channels: false, kick: false, ban: false, emotes: false, filter: false };
+const CUT = 'cut';
 const NOTICES = '#group-action-error, #groups-join-error, #search-join-error, #join-error-dialog, #group-status-dialog, #room-leave-confirm-error-dialog';
 
 const inSettings = async (it) => {
@@ -117,7 +118,9 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
   const host = new URL(BASE).host;
   await context.route((url) => url.host !== host, (route) => route.abort());
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
-    const [status, body] = await answerTo(route.request().method(), new URL(route.request().url()).pathname);
+    const answer = await answerTo(route.request().method(), new URL(route.request().url()).pathname);
+    if (answer === CUT) return route.abort('connectionreset');
+    const [status, body] = answer;
     return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
   });
   const page = await context.newPage();
@@ -375,6 +378,26 @@ CASES.push(['a join on the page of the group, no answer and the group cannot be 
   await it.told('join group no answer');
   same([await it.notices(), it.at.asked], [1, ['garden/join']], 'how many notices and what was sent');
 }]);
+const NOTICE = '#group-action-error';
+const HEARD = async (it) => [await it.tells(), await it.page.locator(`${NOTICE}-icon svg`).count(), await it.page.evaluate((id) => ['labelledby', 'describedby'].map((by) => document.getElementById(document.querySelector(id).getAttribute(`aria-${by}`))?.innerText.trim()).join(' / '), NOTICE)];
+for (const [what, end, why] of [
+  ['the connection is cut', CUT, 'could not reach the server'],
+  ['the server breaks', [500, { error: 'server trouble' }], 'server trouble']
+])
+  for (const [where, place, name, go] of [
+    ['on the page of the group', { path: '/groups/garden' }, 'ask to join', async (it, phone) => {
+      if (phone) await it.press('#group-drawer-open');
+      await it.press('#group-join');
+    }],
+    ['by an invite that asks', LINK, 'garden · ask to join', LINK.go]
+  ])
+    CASES.push([`an ask ${where}, ${what} and the group cannot be read: told by the name of the button over the reason`, place, { kind: 'private', auto: false, answers: [end] }, async (it, phone) => {
+      if (place !== LINK) await it.page.locator('#group-room').waitFor();
+      it.at.readsFail = true;
+      await go(it, phone);
+      await it.told(`${name} ${why}`);
+      same([await HEARD(it), await it.notices(), it.at.asked.length], [[`${name} ${why}`, 1, `${name} / ${why}`], 1, 1], 'the notice, its mark, its name, how many and what was sent');
+    }]);
 CASES.push(['a leave on the page of the group, no answer and the group cannot be read: told without a verdict on the page you are on', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 5000 }, async (it, phone) => {
   await leavesPage(it, phone);
   it.at.readsFail = true;
@@ -393,8 +416,6 @@ CASES.push(['a leave on the page of the group, left and opened again, no answer 
   same([await it.notices(), it.at.asked], [1, ['garden/leave']], 'how many notices and what was sent');
 }]);
 
-const NOTICE = '#group-action-error';
-const HEARD = async (it) => [await it.tells(), await it.page.locator(`${NOTICE}-icon svg`).count(), await it.page.evaluate((id) => ['labelledby', 'describedby'].map((by) => document.getElementById(document.querySelector(id).getAttribute(`aria-${by}`))?.innerText.trim()).join(' / '), NOTICE)];
 const mixedEnds = async (it, phone, also) => {
   await leavesPage(it, phone);
   await it.goes('/news');
