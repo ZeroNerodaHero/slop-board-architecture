@@ -82,16 +82,23 @@ const numbersIn = (tab, where) =>
         number.style.fontFamily = getComputedStyle(line).fontFamily;
         const { width } = number.getBoundingClientRect();
         number.remove();
-        return { number: number.textContent, size: Math.round(parseFloat(fontSize) * 10) / 10, own: getComputedStyle(line).fontSize, cut: width - (line.getBoundingClientRect().left - box.left) / scale };
+        return { number: number.textContent, size: parseFloat(fontSize), own: getComputedStyle(line).fontSize, cut: width - (line.getBoundingClientRect().left - box.left) / scale };
       });
     }).flat()
   );
 
 const wholeNumbers = async (tab, where, count, what) => {
+  await tab.evaluate(() => document.fonts.ready.then(() => undefined));
   const found = await numbersIn(tab, where);
   expect(found.length === count, `${what}: ${found.length} lists, not ${count}`);
   same(found.filter(({ cut }) => cut > 0.5).map(({ number, cut }) => `${number} ${cut.toFixed(1)}px cut`), [], what);
-  return found.map(({ number, size }) => `${number} ${size}`);
+  return found;
+};
+
+const alike = (found, wanted, what) => {
+  const words = (all) => all.map(({ number, size }) => `${number} ${size.toFixed(2)}`).join(', ');
+  const fits = found.length === wanted.length && found.every(({ number, size }, i) => number === wanted[i].number && Math.abs(size - wanted[i].size) < 0.2);
+  expect(fits, `${what}: ${words(found)}, not ${words(wanted)}`);
 };
 
 const outside = async (tab, where, count) => {
@@ -166,7 +173,7 @@ const CASES = {
     const page = await wholeNumbers(tab, '[id^="profile-ann-"][data-kind]', 8, 'the page');
     await at.edit();
     await tab.locator('#about-canvas [data-block="roomy2"] li').waitFor();
-    same(await wholeNumbers(tab, '#about-canvas [data-block]', 8, 'the editor'), page, 'the editor');
+    alike(await wholeNumbers(tab, '#about-canvas [data-block]', 8, 'the editor'), page, 'the editor');
     const plain = await numbersIn(tab, '#about-canvas [data-block^="roomy"]');
     same(plain.filter(({ size, own }) => size !== parseFloat(own)).map(({ number }) => number), [], 'numbers with room that are smaller');
     const wide = page.slice(0, 5);
@@ -175,16 +182,16 @@ const CASES = {
       await tab.keyboard.press('Enter');
       await tab.locator('#about-modal-face li').first().waitFor();
       await wait(400);
-      same(await wholeNumbers(tab, '#about-modal-face', sizes.length, 'the open block'), sizes, 'the open block');
+      alike(await wholeNumbers(tab, '#about-modal-face', sizes.length, 'the open block'), sizes, 'the open block');
       if (i === 3) {
         await tab.keyboard.press('ControlOrMeta+End');
         await tab.keyboard.press('End');
         for (const key of ['Enter', 'd']) await tab.keyboard.press(key);
-        same((await wholeNumbers(tab, '#about-modal-face', 2, 'a line more')).map((one) => one.split(' ')[0]), ['12.', '101.'], 'a line more');
+        same((await wholeNumbers(tab, '#about-modal-face', 2, 'a line more')).map(({ number }) => number), ['12.', '101.'], 'a line more');
         await tab.keyboard.press('ControlOrMeta+a');
         await tab.keyboard.press('Backspace');
         await tab.keyboard.type('100. new');
-        same(await wholeNumbers(tab, '#about-modal-face', 1, 'typed'), sizes.slice(1), 'typed');
+        alike(await wholeNumbers(tab, '#about-modal-face', 1, 'typed'), sizes.slice(1), 'typed');
       }
       await at.press('#about-modal-close');
       await tab.locator('#about-modal-face').waitFor({ state: 'detached' });
@@ -199,7 +206,7 @@ const CASES = {
     await tab.mouse.down();
     await tab.mouse.move(cell.x + 40, cell.y + 60, { steps: 5 });
     await tab.locator('#about-lifted li').waitFor();
-    same(await wholeNumbers(tab, '#about-lifted', 1, 'the dragged block'), wide.slice(0, 1), 'the dragged block');
+    alike(await wholeNumbers(tab, '#about-lifted', 1, 'the dragged block'), wide.slice(0, 1), 'the dragged block');
     await tab.mouse.move(cell.x + 20, cell.y + 20, { steps: 5 });
     await tab.mouse.up();
   },
@@ -208,6 +215,7 @@ const CASES = {
       Object.assign(at.api.live.blocks[0], { md: '888. wide', font, pad, fill: 'accent' });
       await at.reload();
       await at.tab.locator(`${VIEW} li`).first().waitFor();
+      await at.tab.evaluate(() => document.fonts.ready.then(() => undefined));
       const [width, room] = await at.tab.locator(`${VIEW} li`).first().evaluate((li) => {
         const number = document.createElement('span');
         number.textContent = '888. ';

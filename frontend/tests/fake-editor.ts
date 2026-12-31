@@ -548,6 +548,11 @@ Object.assign(globalThis, {
   NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
   CompositionEvent: class {},
   TextEvent: class {},
+  CSS: { escape: (name: string) => name },
+  MutationObserver: class {
+    observe() {}
+    disconnect() {}
+  },
   DOMParser: class {
     parseFromString = (html: string) => ({ body: pageOf(html) });
   },

@@ -632,7 +632,6 @@ export function RichText({
   kit?: Kit;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const numbers = useRef<HTMLStyleElement>(null);
   const last = useRef<string | null>(null);
   const room = useRoom();
   const face = useMemo(() => (editable ? 'as ever' : signsIn(md)), [editable, md]);
@@ -675,6 +674,7 @@ export function RichText({
   const tooLong = (next: string) => next.length > MD_MAX && next.length > htmlToMarkdown(good.current).length;
   const told = useRef<{ what: Full; size: number } | null>(null);
   const ended = useRef(new Map<number, Full>());
+  const numbers = useRef<HTMLStyleElement>(null);
   const tellFull = (what: Full, again = false) => {
     const now = told.current?.what;
     const same = !again && now !== undefined && (now === 'look') === (what === 'look');
@@ -1115,7 +1115,6 @@ export function RichText({
 
   return (
     <>
-      <style ref={numbers} />
       <div
         ref={ref}
         id={id}
@@ -1307,6 +1306,7 @@ export function RichText({
         }}
         className={cn(RICH, EMPTY_HINT, editable ? `${HINT_ON_LINE} pointer-events-auto cursor-text select-text` : signFace(face), className)}
       />
+      <style ref={numbers} />
       {editable && bar && (spot || link.linking) && (
         <FormatBar spot={spot ?? { x: 0, y: 0, min: 0, max: 0 }} state={state} link={link} onChange={() => emit()} kit={kit} />
       )}
