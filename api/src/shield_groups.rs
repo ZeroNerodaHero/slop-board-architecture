@@ -854,6 +854,11 @@ pub(crate) async fn tell_keepers(s: &AppState, group: &str, what: &str, data: Va
     crate::presence::publish_group_tell(&mut s.redis.clone(), group, what, &data, &to).await;
 }
 
+async fn tell_of_own_ask(s: &AppState, group: &str, me: &Account, what: &str, data: Value) {
+    let sealed = crate::db_pool::follow_up(|| shielded(&s.db, group)).await.is_ok_and(|shield| shield.is_some());
+    tell_keepers(s, group, what, data, sealed.then_some(me.name.as_str())).await;
+}
+
 pub(crate) async fn at_cap(db: &PgPool, user: Uuid) -> Result<bool, sqlx::Error> {
     let held: i64 = sqlx::query_scalar("SELECT count(*) FROM memberships WHERE user_id = $1").bind(user).fetch_one(db).await?;
     Ok(held >= groups::GROUPS_PER_MEMBER)
@@ -877,7 +882,7 @@ pub(crate) async fn request_join(s: &AppState, me: &Account, group: &str, invite
     .await?;
     tx.commit().await?;
     log::info!("{}: asked to join {group}", me.name);
-    tell_keepers(s, group, "join_request", json!({ "name": me.name }), None).await;
+    tell_of_own_ask(s, group, me, "join_request", json!({ "name": me.name })).await;
     Ok(true)
 }
 
@@ -1541,7 +1546,7 @@ async fn withdraw(State(s): State<AppState>, Path(group): Path<String>, Me(me): 
     let group = group_arg(&s, &group).await?;
     let done = sqlx::query("DELETE FROM group_join_requests WHERE group_name = $1 AND user_id = $2").bind(&group).bind(me.id).execute(&s.db).await?;
     if done.rows_affected() > 0 {
-        tell_keepers(&s, &group, "join_handled", json!({ "name": me.name, "approved": false }), None).await;
+        tell_of_own_ask(&s, &group, &me, "join_handled", json!({ "name": me.name, "approved": false })).await;
     }
     Ok(StatusCode::NO_CONTENT.into_response())
 }
@@ -2641,7 +2646,7 @@ mod tests {
 
         #[tokio::test]
         #[ignore]
-        async fn everybody_who_may_answer_an_ask_hears_of_it_and_nobody_else() {
+        async fn an_ask_is_told_to_those_who_may_answer_it_and_in_an_encrypted_group_to_who_asked() {
             let mut got = Vec::new();
             for open in [true, false] {
                 let a = sealed(if open { "ho" } else { "hs" }).await;
@@ -2696,7 +2701,7 @@ mod tests {
                 let taken_back = [format!("join_request null: {hears}"), format!("join_handled false: {hears}")];
                 [taken_back.clone(), taken_back, [format!("join_handled false: {asked}"), format!("join_handled true: {asked}")]].concat()
             };
-            assert_eq!(got, [want("ban k", "ban g k"), want("k", "g k")]);
+            assert_eq!(got, [want("ban k", "ban g k"), want("g k", "g k")]);
         }
 
         #[tokio::test]

@@ -1733,6 +1733,16 @@ for (const [what, one] of Object.entries(MEMBERSHIP)) {
       same(it.at.asked.length, 1, 'what was sent');
     }]);
 }
+const ASK = MEMBERSHIP['ask to join a private group'];
+ENDLESS.push(['ask to join a private group: no answer and told, then it lands late: the page shows it', { crowd: 'private', waits: GIVEN_UP_MS, set: ASK.set, path: '/groups/garden', ready: '#group-room' }, async (it) => {
+  await chatPress(it, ASK, 'request');
+  await within(() => tells(it), `${ASK.says} no answer`, 'what is told');
+  same(await it.page.locator(ASK.shows).count(), 0, 'whether the page shows the ask before it lands');
+  it.at.room.join = { pending: true };
+  it.at.news('join_request', { name: 'ann' });
+  await within(() => it.page.locator(ASK.shows).count(), 1, 'whether the page shows the ask');
+  same([await tells(it), it.at.asked.length], [`${ASK.says} no answer`, 1], 'what the notice says and what was sent');
+}]);
 ENDLESS.push(['leave: no answer and not done, the group was left for home: told once, with the name of the group', { ...FROM_LINE, waits: 14000, set: plainMember, ready: '#group-room' }, async (it) => {
   await it.fromList(false);
   await chatPress(it, MEMBERSHIP.leave, 'request');
