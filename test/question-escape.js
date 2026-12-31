@@ -74,9 +74,9 @@ const shield = (link) => {
 };
 const GUEST = { '/api/me': null, '/api/oauth/signup': { provider: 'github', suggested: 'newname' }, '/api/names/newname': { free: true }, '/api/config/turnstile': { enabled: true, siteKey: 'k' } };
 
-async function open(browser, path, { answers = {}, drafts = [] }) {
+async function open(browser, path, { answers = {}, drafts = [], viewport = { width: 1280, height: 800 } }) {
   const known = { ...ANSWERS, ...(typeof answers === 'function' ? answers() : answers) };
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const context = await browser.newContext({ viewport, serviceWorkers: 'block', reducedMotion: 'reduce' });
   await context.addInitScript((kept) => {
     delete window.SharedWorker;
     delete window.RTCPeerConnection;
@@ -152,6 +152,26 @@ const leaving = (press) => async (page) => {
   expect(await up(page, '#thread-keep'), 'the next escape does not ask again');
   expect(await up(page, FORM), 'the next escape closed the form');
 };
+
+const keeping = (press) => async (page) => {
+  await filled(page);
+  await press(page);
+  await seen(page, '#thread-keep');
+  const at = await page.evaluate(() => document.activeElement?.id);
+  await page.keyboard.press('Enter');
+  await page.locator(FORM).waitFor({ state: 'detached' });
+  const kept = await page.evaluate(() => JSON.parse(window.localStorage.getItem('board.drafts') ?? '[]').map((one) => `${one.subject}|${one.text}`).join());
+  expect(at === 'thread-keep-yes' && kept === `hello|${WORDS}`, `the question opens on ${at}, and after enter the drafts are "${kept}"`);
+  await form(page);
+  const listed = await page.locator('#thread-draft-list li').allInnerTexts();
+  expect(listed.length === 1 && listed[0].includes('hello') && listed[0].includes(WORDS), `the drafts list shows ${JSON.stringify(listed)}`);
+};
+const ASKED = {
+  'by escape': (page) => page.keyboard.press('Escape'),
+  'by the x': (page) => page.locator('#new-thread-close').click(),
+  'by cancel': (page) => page.locator('#thread-cancel').click()
+};
+const SIZES = { phone: { width: 390, height: 844 }, computer: { width: 1280, height: 800 } };
 
 const inARow = (times, asked) => async (page) => {
   await filled(page);
@@ -365,9 +385,12 @@ const CASES = {
     { answers: () => shield(false) }
   ],
   'the phone link while it gives keys': ['/', working('#shield-link-dialog', givingKeys), { answers: () => shield(true) }],
-  'keep as draft, asked by escape': ['/board/g', leaving((page) => page.keyboard.press('Escape'))],
-  'keep as draft, asked by the x': ['/board/g', leaving((page) => page.locator('#new-thread-close').click())],
-  'keep as draft, asked by cancel': ['/board/g', leaving((page) => page.locator('#thread-cancel').click())],
+  ...Object.fromEntries(Object.entries(ASKED).map(([how, press]) => [`keep as draft, asked ${how}`, ['/board/g', leaving(press)]])),
+  ...Object.fromEntries(
+    Object.entries(SIZES).flatMap(([size, viewport]) =>
+      Object.entries(ASKED).map(([how, press]) => [`enter keeps the draft, asked ${how}, ${size}`, ['/board/g', keeping(press), { viewport }]])
+    )
+  ),
   'delete draft': [
     '/board/g',
     async (page) => {

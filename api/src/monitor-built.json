@@ -828,7 +828,7 @@
       "how": [
         "It saves by itself as you type, or press \"save draft\".",
         "Press \"resume\" to go on with one, or delete it.",
-        "Closing an unfinished thread asks if you want to keep it as a draft.",
+        "Closing an unfinished thread asks if you want to keep it as a draft. Enter keeps it.",
         "Drafts are kept in this browser only, so they are not on your other devices."
       ],
       "also": [

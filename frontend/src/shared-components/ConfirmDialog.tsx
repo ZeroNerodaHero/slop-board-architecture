@@ -34,6 +34,7 @@ interface ConfirmDialogProps {
   no?: string | null;
   yesVariant?: 'danger' | 'primary' | 'secondary';
   onNoClick?: () => void;
+  opensOn?: 'no' | 'yes';
   stayOpen?: boolean;
   waits?: (wanted: () => boolean) => Promise<boolean>;
   alone?: boolean;
@@ -77,6 +78,7 @@ function ConfirmBox({
   no = 'no',
   yesVariant = 'danger',
   onNoClick,
+  opensOn = 'no',
   stayOpen = false,
   waits,
   alone = false,
@@ -115,7 +117,7 @@ function ConfirmBox({
   const { room, told, show, leave } = useBeside({
     move: onMove,
     focus: (dialog) => {
-      const first = dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : 'no'}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`);
+      const first = dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-${alone ? 'ok' : opensOn}`) ?? dialog.querySelector<HTMLElement>(`#${CSS.escape(id)}-yes`);
       first?.focus(opens && { preventScroll: true });
     },
     opens,
