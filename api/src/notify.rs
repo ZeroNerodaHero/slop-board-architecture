@@ -701,26 +701,24 @@ const SEALED_PLACE: &str = "(EXTRACT(EPOCH FROM l.sent_at) * 1000000)::bigint";
 
 pub(crate) enum Line {
     Said { channel: Uuid, id: String },
-    Sealed(i64),
+    Sealed { channel: Uuid, id: i64 },
 }
 
 impl Line {
     fn stored(&self) -> String {
         match self {
             Line::Said { id, .. } => id.clone(),
-            Line::Sealed(id) => format!("s{id}"),
+            Line::Sealed { id, .. } => format!("s{id}"),
         }
     }
 
     fn sealed(&self) -> bool {
-        matches!(self, Line::Sealed(_))
+        matches!(self, Line::Sealed { .. })
     }
 
     fn is_in(&self, uid: Uuid) -> bool {
-        match self {
-            Line::Said { channel, .. } => *channel == uid,
-            Line::Sealed(_) => true,
-        }
+        let (Line::Said { channel, .. } | Line::Sealed { channel, .. }) = self;
+        *channel == uid
     }
 
     async fn place(&self, tx: &mut PgConnection, redis: &Redis) -> Result<Option<i64>, ApiError> {
@@ -730,7 +728,7 @@ impl Line {
                 let gone = crate::chat::was_deleted(redis, *channel, id).await?;
                 Ok(crate::history::at_seq(id).filter(|_| !gone).map(|(at, seq)| at.timestamp_micros() + seq.min(999)))
             }
-            Line::Sealed(id) => Ok(sqlx::query_scalar(&format!("SELECT {SEALED_PLACE} FROM sealed_lines l WHERE l.id = $1 FOR KEY SHARE")).bind(id).fetch_optional(tx).await?),
+            Line::Sealed { id, .. } => Ok(sqlx::query_scalar(&format!("SELECT {SEALED_PLACE} FROM sealed_lines l WHERE l.id = $1 FOR KEY SHARE")).bind(id).fetch_optional(tx).await?),
         }
     }
 }
@@ -1066,7 +1064,7 @@ pub(crate) async fn drop_line(tx: &mut PgConnection, redis: &Redis, room: &str, 
 }
 
 pub(crate) async fn drop_sealed_line(tx: &mut PgConnection, redis: &Redis, room: &str, id: i64, admins: &[Uuid]) -> Result<Dropped, sqlx::Error> {
-    let line = Line::Sealed(id).stored();
+    let line = format!("s{id}");
     let held: Vec<(i64, Uuid)> = sqlx::query_as("SELECT id, user_id FROM notifications WHERE kind IN ('chat', 'mention') AND channel = $1 AND line_id = $2 ORDER BY id FOR UPDATE")
         .bind(room)
         .bind(&line)

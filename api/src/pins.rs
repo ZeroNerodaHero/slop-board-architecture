@@ -9,7 +9,8 @@ use uuid::Uuid;
 use crate::auth::Me;
 use crate::chat::{with_faces, Line, Reply};
 use crate::group_mod::{allows, CHANNELS};
-use crate::groups::{channel_room, may_see_text, tell_channel};
+use crate::groups::{channel_room, tell_channel, text_channel_seen};
+use crate::set_aside::{hold, Held};
 use crate::{history, ApiError, ApiResult, AppState};
 
 pub(crate) const MAX_PINS: i64 = 50;
@@ -32,13 +33,11 @@ fn is_admin(s: &AppState, user: Option<Uuid>) -> bool {
     user.is_some_and(|id| s.admins.iter().any(|a| a.id == id))
 }
 
-async fn seen(s: &AppState, group: &str, channel: &str, user: Option<Uuid>) -> Result<(String, String, String), ApiError> {
+async fn seen(s: &AppState, group: &str, channel: &str, user: Option<Uuid>) -> Result<(String, String, String, Uuid), ApiError> {
     let (server, room) = channel_room(&s.db, group, channel).await?;
     let channel = room[server.len() + 1..].to_owned();
-    if !may_see_text(&s.db, &server, &channel, user, is_admin(s, user)).await? {
-        return Err(no_such_channel());
-    }
-    Ok((server, channel, room))
+    let uid = text_channel_seen(&s.db, &server, &channel, user, is_admin(s, user)).await?.ok_or_else(no_such_channel)?;
+    Ok((server, channel, room, uid))
 }
 
 pub(crate) async fn pinned_ids<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, channels: &[String]) -> Result<Map<String, Value>, sqlx::Error> {
@@ -122,7 +121,7 @@ const PIN_COLUMNS: &str = "p.line, p.speaker_id, u.name, (EXTRACT(EPOCH FROM p.p
 
 async fn list(State(s): State<AppState>, Path((group, channel)): Path<(String, String)>, Me(me): Me) -> ApiResult {
     let user = me.as_ref().map(|a| a.id);
-    let (server, channel, room) = seen(&s, &group, &channel, user).await?;
+    let (server, channel, room, _) = seen(&s, &group, &channel, user).await?;
     let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 ORDER BY p.pinned_at DESC, p.message_id DESC");
     let rows: Vec<PinRow> = sqlx::query_as(&sql).bind(&server).bind(&channel).fetch_all(&s.db).await?;
     let sealed = sealed_of(&s.db, &room, &rows, user).await.unwrap_or_default();
@@ -131,7 +130,7 @@ async fn list(State(s): State<AppState>, Path((group, channel)): Path<(String, S
 
 async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(String, String, String)>, Me(me): Me) -> ApiResult {
     let who = me.ok_or_else(not_logged_in)?;
-    let (server, channel, room) = seen(&s, &group, &channel, Some(who.id)).await?;
+    let (server, _, _, uid) = seen(&s, &group, &channel, Some(who.id)).await?;
     if !allows(&s, who.id, &server, CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't pin here"));
     }
@@ -141,12 +140,13 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
         None => history::stream_id(&message)?,
     };
     let mut tx = s.db.begin().await?;
-    let uid: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR UPDATE")
+    let channel: Option<String> = sqlx::query_scalar("SELECT name FROM channels WHERE server = $1 AND uid = $2 AND kind = 'text' FOR UPDATE")
         .bind(&server)
-        .bind(&channel)
+        .bind(uid)
         .fetch_optional(&mut *tx)
         .await?;
-    let uid = uid.ok_or_else(no_such_channel)?;
+    let channel = channel.ok_or_else(no_such_channel)?;
+    let room = format!("{server}/{channel}");
     let line = match sealed {
         Some(n) => sqlx::query_scalar("SELECT from_id FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3")
             .bind(n)
@@ -191,8 +191,8 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
         log::info!("{}: pinned {id} in #{channel} of {server}", who.name);
         tell_channel(&s, &server, uid, "pin", json!({ "channel": channel, "id": id })).await;
     }
-    let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3");
-    let rows: Vec<PinRow> = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&server).bind(&channel).bind(&id).fetch_all(&s.db)).await?;
+    let sql = format!("SELECT {PIN_COLUMNS} WHERE p.server = $1 AND p.channel = (SELECT c.name FROM channels c WHERE c.uid = $2) AND p.message_id = $3");
+    let rows: Vec<PinRow> = crate::db_pool::follow_up(|| sqlx::query_as(&sql).bind(&server).bind(uid).bind(&id).fetch_all(&s.db)).await?;
     let sealed = crate::db_pool::follow_up(|| sealed_of(&s.db, &room, &rows, Some(who.id))).await?;
     let pin = pins_json(&s.db, &room, rows, sealed).await.into_iter().next().ok_or_else(no_such_channel)?;
     Ok(Json(pin))
@@ -200,7 +200,7 @@ async fn pin(State(s): State<AppState>, Path((group, channel, message)): Path<(S
 
 async fn unpin(State(s): State<AppState>, Path((group, channel, message)): Path<(String, String, String)>, Me(me): Me) -> Result<StatusCode, ApiError> {
     let who = me.ok_or_else(not_logged_in)?;
-    let (server, channel, _) = seen(&s, &group, &channel, Some(who.id)).await?;
+    let (server, channel, _, uid) = seen(&s, &group, &channel, Some(who.id)).await?;
     if !allows(&s, who.id, &server, CHANNELS).await? {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "you can't unpin here"));
     }
@@ -208,16 +208,17 @@ async fn unpin(State(s): State<AppState>, Path((group, channel, message)): Path<
         Some(n) => format!("s{n}"),
         None => history::stream_id(&message)?,
     };
-    let gone: Option<Uuid> = sqlx::query_scalar(
-        "DELETE FROM channel_pins p USING channels c
-         WHERE p.server = $1 AND p.channel = $2 AND p.message_id = $3 AND c.server = p.server AND c.name = p.channel RETURNING c.uid",
-    )
-    .bind(&server)
-    .bind(&channel)
-    .bind(&id)
-    .fetch_optional(&s.db)
-    .await?;
-    if let Some(uid) = gone {
+    let Held { mut tx, room, slot, .. } = hold(&s.db, uid).await?.ok_or_else(no_such_channel)?;
+    let channel = room.split_once('/').map_or(channel, |(_, name)| name.to_owned());
+    let gone = sqlx::query("DELETE FROM channel_pins WHERE server = $1 AND channel = $2 AND message_id = $3")
+        .bind(&server)
+        .bind(&channel)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    drop(slot);
+    if gone.rows_affected() > 0 {
         log::info!("{}: unpinned {id} in #{channel} of {server}", who.name);
         tell_channel(&s, &server, uid, "unpin", json!({ "channel": channel, "id": id })).await;
     }

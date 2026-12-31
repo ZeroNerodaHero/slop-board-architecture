@@ -5337,6 +5337,56 @@ mod tests {
         assert_eq!(told, named.map(|what| (what.to_owned(), Some(audience.clone()))));
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn a_pin_goes_with_its_channel() {
+        use crate::auth::tests::{test_db, Change, Gap};
+        let gap = Gap::default();
+        let k = keeps_on("pgc", gap.pool().await).await;
+        let db = test_db().await;
+        let mut wrong = Vec::new();
+        let sight = 4;
+        for (how, method) in [("renamed", "POST"), ("taken", "POST"), ("renamed", "DELETE"), ("taken", "DELETE")] {
+            for query in 1.. {
+                let (old, new) = (format!("o{query}"), format!("n{query}"));
+                let uid: uuid::Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, $2) RETURNING uid").bind(&k.group).bind(&old).fetch_one(&db).await.unwrap();
+                sqlx::query("INSERT INTO chat_lines (channel, id, at, seq, speaker, text, verified) VALUES ($1, '1-0', now(), 0, 'someone', 'words', false)").bind(format!("{}/{old}", k.group)).execute(&db).await.unwrap();
+                if method == "DELETE" {
+                    sqlx::query("INSERT INTO channel_pins (server, channel, message_id, line) VALUES ($1, $2, '1-0', '{}')").bind(&k.group).bind(&old).execute(&db).await.unwrap();
+                }
+                let change: Change = {
+                    let (db, group, old, new) = (db.clone(), k.group.clone(), old.clone(), new.clone());
+                    std::sync::Arc::new(move || {
+                        let (db, group, old, new) = (db.clone(), group.clone(), old.clone(), new.clone());
+                        Box::pin(async move {
+                            sqlx::query(&format!("UPDATE channels SET name = $3, {} WHERE server = $1 AND name = $2", crate::set_aside::RENAME_KEEPS_KEY)).bind(&group).bind(&old).bind(&new).execute(&db).await.unwrap();
+                            if how == "taken" {
+                                sqlx::query("INSERT INTO channels (server, name, lines_key) VALUES ($1, $2, $3)").bind(&group).bind(&old).bind(format!("{group}/{old}~")).execute(&db).await.unwrap();
+                            }
+                        })
+                    })
+                };
+                gap.before(query, change);
+                let status = k.send(method, "owner", &format!("/channels/{old}/pins/1-0"), json!({})).await.0;
+                let unreached = gap.unreached();
+                let pins: Vec<uuid::Uuid> = sqlx::query_scalar("SELECT c.uid FROM channel_pins p JOIN channels c ON c.server = p.server AND c.name = p.channel WHERE p.server = $1").bind(&k.group).fetch_all(&db).await.unwrap();
+                let done = query > sight || unreached;
+                let pinned = (method == "POST") == done;
+                if status.is_server_error() || (done && !status.is_success()) || pins != if pinned { vec![uid] } else { vec![] } {
+                    wrong.push(format!("{method}, {how}, before query {query}: {status}, {} pins, in its own channel {}", pins.len(), pins == [uid]));
+                }
+                sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3)").bind(&k.group).bind(&old).bind(&new).execute(&db).await.unwrap();
+                sqlx::query("DELETE FROM chat_lines WHERE channel = $1").bind(format!("{}/{old}", k.group)).execute(&db).await.unwrap();
+                if unreached {
+                    assert!(query > sight, "{query}");
+                    break;
+                }
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     async fn a_channel_loses_its_last_role(public: bool) {
         let mut k = keeps(if public { "rlo" } else { "rlp" }).await;
         let id = |k: &Keeps, who: &str| k.people.iter().find(|p| p.0 == who).unwrap().1;

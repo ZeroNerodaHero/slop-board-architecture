@@ -1702,7 +1702,7 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let me = login(me)?;
     let Json(body) = body?;
     crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
-    let at = sealed_channel(&s, &me, &group, &channel).await?;
+    let mut at = sealed_channel(&s, &me, &group, &channel).await?;
     let admin = s.admins.iter().any(|a| a.id == me.id);
     crate::chat::may_say(&s.db, &s.redis, &at.server, &at.channel, me.id, admin).await.map_err(say_refusal)?;
     crate::auth::limit(&s, &format!("rl:sealed:{}:{}", me.id, at.server), SEALED_WINDOW_SECS, SEALED_BURST, crate::chat::SLOW_DOWN).await?;
@@ -1719,12 +1719,13 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let (kid, ed) = my_key(&s.db, me.id).await?;
     let place = Place { sid: at.shield.shield_id, cid: at.uid, epoch: at.shield.epoch };
     let mid = check_group_env(&body.sealed, &place, &Author { id: me.id, kid: &kid, ed: &ed })?;
-    let id = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
+    let id;
+    (id, at.channel) = insert_sealed(&s.db, &at, me.id, &body.sealed, &mid, &blobs).await?;
     saved.keep(&json!(id)).await;
     let ids = [id];
     let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
-    let noted = crate::notify::Line::Sealed(id);
+    let noted = crate::notify::Line::Sealed { channel: at.uid, id };
     let told = crate::notify::mentioned(&s.db, &s.redis, (&at.server, &at.channel), &noted, me.id, "", &mentions, &admins).await;
     crate::notify::channel_line(&s.db, &s.redis, &at.server, &at.channel, &noted, me.id, "", &admins, &told).await;
     groups::tell_channel(&s, &at.server, at.uid, "sealed", json!({ "channel": at.channel, "line": line })).await;
@@ -1732,21 +1733,24 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     Ok(no_store(StatusCode::CREATED, line))
 }
 
-async fn insert_sealed(db: &PgPool, at: &ChannelAt, me: Uuid, env: &Value, mid: &[u8; 16], blobs: &[Uuid]) -> Result<i64, Fail> {
+async fn insert_sealed(db: &PgPool, at: &ChannelAt, me: Uuid, env: &Value, mid: &[u8; 16], blobs: &[Uuid]) -> Result<(i64, String), Fail> {
     let mut tx = db.begin().await?;
-    let made: Result<i64, sqlx::Error> = sqlx::query_scalar(
-        "INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, $2, $3, $4, 1, $5, $6) RETURNING id",
+    let made: Result<Option<(i64, String)>, sqlx::Error> = sqlx::query_as(
+        "INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid)
+         SELECT c.server, c.name, $3, $4, 1, $5, $6 FROM channels c WHERE c.server = $1 AND c.uid = $2 FOR KEY SHARE
+         RETURNING id, channel",
     )
     .bind(&at.server)
-    .bind(&at.channel)
+    .bind(at.uid)
     .bind(me)
     .bind(at.shield.epoch)
     .bind(env)
     .bind(&mid[..])
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await;
-    let id = match made {
-        Ok(id) => id,
+    let (id, channel) = match made {
+        Ok(Some(made)) => made,
+        Ok(None) => return Err(err(StatusCode::NOT_FOUND, crate::rt::NO_SUCH_CHANNEL)),
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Err(err(StatusCode::CONFLICT, "already sent")),
         Err(e) => return Err(e.into()),
     };
@@ -1767,7 +1771,7 @@ async fn insert_sealed(db: &PgPool, at: &ChannelAt, me: Uuid, env: &Value, mid: 
         }
     }
     tx.commit().await?;
-    Ok(id)
+    Ok((id, channel))
 }
 
 #[derive(Deserialize)]
@@ -1830,7 +1834,7 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     let me = login(me)?;
     let Json(body) = body?;
     crate::auth::same_writer(&s.db, &me, body.wrote_as.as_deref()).await?;
-    let at = sealed_channel(&s, &me, &group, &channel).await?;
+    let mut at = sealed_channel(&s, &me, &group, &channel).await?;
     if !standing(&s.db, me.id, &at.server).await?.member {
         return Err(err(StatusCode::FORBIDDEN, "join the group first"));
     }
@@ -1844,10 +1848,8 @@ async fn react_sealed(State(s): State<AppState>, Path((group, channel, id)): Pat
     if !crate::reactions::allowed(&emoji) {
         return Err(err(StatusCode::BAD_REQUEST, "bad emoji"));
     }
-    let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sealed_lines WHERE id = $1 AND server = $2 AND channel = $3)").bind(id).bind(&at.server).bind(&at.channel).fetch_one(&s.db).await?;
-    if !there {
-        return Err(err(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE));
-    }
+    let there: Option<String> = sqlx::query_scalar("SELECT c.name FROM sealed_lines l JOIN channels c ON c.server = l.server AND c.name = l.channel WHERE l.id = $1 AND c.uid = $2").bind(id).bind(at.uid).fetch_optional(&s.db).await?;
+    at.channel = there.ok_or_else(|| err(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE))?;
     let changed = if body.on {
         sqlx::query("INSERT INTO sealed_line_reactions (line_id, emoji, user_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING").bind(id).bind(&emoji).bind(me.id).execute(&s.db).await?
     } else {
@@ -1924,8 +1926,9 @@ pub(crate) async fn unsay(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
 }
 
 pub(crate) async fn hide_sealed_embed(s: &AppState, at: &SealedAt) -> Result<(), ApiError> {
-    sqlx::query("UPDATE sealed_lines SET embed_hidden = true WHERE id = $1 AND server = $2 AND channel = $3").bind(at.id).bind(&at.server).bind(&at.channel).execute(&s.db).await?;
-    groups::tell_channel(s, &at.server, at.uid, "sealed_embed", json!({ "channel": at.channel, "id": format!("s{}", at.id), "hidden": true })).await;
+    let channel: Option<String> = sqlx::query_scalar("UPDATE sealed_lines SET embed_hidden = true WHERE id = $1 RETURNING channel").bind(at.id).fetch_optional(&s.db).await?;
+    let channel = channel.ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, crate::chat::NO_SUCH_LINE))?;
+    groups::tell_channel(s, &at.server, at.uid, "sealed_embed", json!({ "channel": channel, "id": format!("s{}", at.id), "hidden": true })).await;
     Ok(())
 }
 
@@ -3132,6 +3135,182 @@ mod tests {
 
         #[tokio::test]
         #[ignore]
+        async fn a_sealed_line_is_stored_in_the_channel_it_was_written_for() {
+            use crate::auth::tests::{Change, Gap};
+            let r = room("w").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let gap = Gap::default();
+            let s = crate::test_state(gap.pool().await, shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut redis = s.redis.clone();
+            let mut wrong = Vec::new();
+            let sight = 3;
+            for (how, mentions) in [("renamed", vec![]), ("taken", vec![]), ("taken", vec![r.names[1].clone()]), ("deleted", vec![])] {
+                for query in 1.. {
+                    let (old, new) = (format!("o{query}"), format!("n{query}"));
+                    let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, $2) RETURNING uid").bind(&r.group).bind(&old).fetch_one(&r.pool).await.unwrap();
+                    let _: i64 = redis::cmd("DEL").arg(format!("rl:sealed:{}:{}", r.owner.id, r.group)).arg(format!("rl:mention:{}:{}", r.owner.id, r.bob.id)).query_async(&mut redis).await.unwrap();
+                    let since: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut redis, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+                    let since = since.ids.first().map_or_else(|| "0-0".to_owned(), |e| e.id.clone());
+                    let before = std::sync::Arc::new(std::sync::Mutex::new((false, 0)));
+                    let change: Change = {
+                        let (db, group, old, new, before, bob) = (r.pool.clone(), r.group.clone(), old.clone(), new.clone(), before.clone(), r.bob.id);
+                        std::sync::Arc::new(move || {
+                            let (db, group, old, new, before) = (db.clone(), group.clone(), old.clone(), new.clone(), before.clone());
+                            Box::pin(async move {
+                                let there: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM sealed_lines WHERE server = $1 AND channel = $2)").bind(&group).bind(&old).fetch_one(&db).await.unwrap();
+                                let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM notifications WHERE user_id = $1 AND channel = $2").bind(bob).bind(format!("{group}/{old}")).fetch_one(&db).await.unwrap();
+                                *before.lock().unwrap() = (there, rows);
+                                if how == "deleted" {
+                                    sqlx::query("DELETE FROM channels WHERE server = $1 AND name = $2").bind(&group).bind(&old).execute(&db).await.unwrap();
+                                    return;
+                                }
+                                sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&group).bind(&old).bind(&new).execute(&db).await.unwrap();
+                                if how == "taken" {
+                                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(&group).bind(&old).execute(&db).await.unwrap();
+                                }
+                            })
+                        })
+                    };
+                    gap.before(query, change);
+                    let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner), "mentions": mentions })).unwrap();
+                    let sent = post_sealed(s.clone(), r.group.clone(), old.clone(), Some(r.account(0, &r.owner)), Ok(Json(body)), Saved::default()).await;
+                    let unreached = gap.unreached();
+                    let (status, line) = match sent {
+                        Ok(answer) => (answer.status(), serde_json::from_slice::<Value>(&axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap()).unwrap()),
+                        Err(e) => (e.status(), Value::Null),
+                    };
+                    let (there, rows) = *before.lock().unwrap();
+                    let stored: Vec<Uuid> = sqlx::query_scalar("SELECT c.uid FROM sealed_lines l JOIN channels c ON c.server = l.server AND c.name = l.channel WHERE l.server = $1 AND l.channel IN ($2, $3)").bind(&r.group).bind(&old).bind(&new).fetch_all(&r.pool).await.unwrap();
+                    let told: Vec<String> = sqlx::query_scalar("SELECT channel FROM notifications WHERE user_id = $1 AND channel IN ($2, $3) ORDER BY id").bind(r.bob.id).bind(format!("{}/{old}", r.group)).bind(format!("{}/{new}", r.group)).fetch_all(&r.pool).await.unwrap();
+                    let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut redis, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+                    let news: Vec<Value> = news.ids.iter().filter(|e| e.get::<String>("name").as_ref() == Some(&r.group) && e.get::<String>("what").as_deref() == Some("sealed")).map(|e| serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap()["channel"].clone()).collect();
+                    let now = if there || unreached { &old } else { &new };
+                    let right = if query <= sight && !unreached {
+                        status.is_client_error() && stored.is_empty() && told.is_empty() && news.is_empty()
+                    } else if how == "deleted" && !unreached {
+                        status == StatusCode::NOT_FOUND && stored.is_empty() && told.len() as i64 == rows || there
+                    } else {
+                        let late = told.iter().filter(|room| **room == format!("{}/{old}", r.group)).count() as i64 > rows && !unreached;
+                        status == StatusCode::CREATED && stored == [cid] && news == [json!(now)] && !late && (there || (told.len() == 1 && line["channel"] == json!(now)))
+                    };
+                    if !status.is_success() && !status.is_client_error() || !right {
+                        wrong.push(format!("{how}, {} mentions, before query {query}: {status}, in its own channel {}, stored {}, there {there}, told {told:?} ({rows}), news {news:?}, answer {}", mentions.len(), stored == [cid], stored.len(), line["channel"]));
+                    }
+                    sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3)").bind(&r.group).bind(&old).bind(&new).execute(&r.pool).await.unwrap();
+                    sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(r.bob.id).execute(&r.pool).await.unwrap();
+                    if unreached {
+                        assert!(query > sight, "{query}");
+                        break;
+                    }
+                }
+            }
+            r.drop().await;
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_sealed_line_goes_with_its_channel_while_it_is_stored() {
+            let r = room("v").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let cids: Vec<Uuid> = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, 'talk'), ($1, 'else') RETURNING uid").bind(&r.group).fetch_all(&r.pool).await.unwrap();
+            let own = sqlx::postgres::PgPoolOptions::new().max_connections(4).connect(&std::env::var("TEST_DATABASE_URL").unwrap()).await.unwrap();
+            let s = crate::test_state(own.clone(), shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let sealed = envelope(sid, cids[0], &r.owner);
+            let mid = B64U.decode(sealed["mid"].as_str().unwrap()).unwrap();
+            let mut held = r.pool.begin().await.unwrap();
+            let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()").fetch_one(&mut *held).await.unwrap();
+            sqlx::query("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, 'else', $2, 1, 1, '{}', $3)").bind(&r.group).bind(r.owner.id).bind(&mid).execute(&mut *held).await.unwrap();
+            let body: SealedBody = serde_json::from_value(json!({ "sealed": sealed })).unwrap();
+            let post = send_sealed(State(s.clone()), Path((r.group.clone(), "talk".into())), Me(Some(r.account(0, &r.owner))), HeaderMap::new(), Ok(Json(body)));
+            let change = async {
+                crate::auth::tests::until_waiting_on(&own, pid).await;
+                let rename = async {
+                    sqlx::query("UPDATE channels SET name = 'moved' WHERE uid = $1").bind(cids[0]).execute(&own).await.unwrap();
+                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, 'talk')").bind(&r.group).execute(&own).await.unwrap();
+                };
+                let let_go = async {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    held.rollback().await.unwrap();
+                };
+                tokio::join!(rename, let_go);
+            };
+            let (sent, ()) = tokio::join!(post, change);
+            let stored: Vec<Uuid> = sqlx::query_scalar("SELECT c.uid FROM sealed_lines l JOIN channels c ON c.server = l.server AND c.name = l.channel WHERE l.server = $1").bind(&r.group).fetch_all(&r.pool).await.unwrap();
+            r.drop().await;
+            assert_eq!(sent.map(|r| r.status()).map_err(|e| e.status()), Ok(StatusCode::CREATED));
+            assert_eq!(stored, [cids[0]]);
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn a_reaction_and_a_hidden_preview_go_with_their_sealed_line() {
+            use crate::auth::tests::{Change, Gap};
+            let r = room("z").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            let gap = Gap::default();
+            let s = crate::test_state(gap.pool().await, shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut redis = s.redis.clone();
+            let mut wrong = Vec::new();
+            for (what, sight, how) in [("sealed_react", 3, "renamed"), ("sealed_react", 3, "taken"), ("sealed_embed", 2, "renamed"), ("sealed_embed", 2, "taken"), ("sealed_embed", 2, "line deleted")] {
+                for query in 1.. {
+                    let (old, new) = (format!("o{query}"), format!("n{query}"));
+                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(&r.group).bind(&old).execute(&r.pool).await.unwrap();
+                    let id: i64 = sqlx::query_scalar("INSERT INTO sealed_lines (server, channel, from_id, epoch, v, env, mid) VALUES ($1, $2, $3, 1, 1, '{}', uuid_send(gen_random_uuid())) RETURNING id").bind(&r.group).bind(&old).bind(r.owner.id).fetch_one(&r.pool).await.unwrap();
+                    let _: i64 = redis::cmd("DEL").arg(format!("rl:sealedreact:{}", r.owner.id)).query_async(&mut redis).await.unwrap();
+                    let change: Change = {
+                        let (db, group, old, new) = (r.pool.clone(), r.group.clone(), old.clone(), new.clone());
+                        std::sync::Arc::new(move || {
+                            let (db, group, old, new) = (db.clone(), group.clone(), old.clone(), new.clone());
+                            Box::pin(async move {
+                                if how == "line deleted" {
+                                    sqlx::query("DELETE FROM sealed_lines WHERE id = $1").bind(id).execute(&db).await.unwrap();
+                                    return;
+                                }
+                                sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&group).bind(&old).bind(&new).execute(&db).await.unwrap();
+                                if how == "taken" {
+                                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(&group).bind(&old).execute(&db).await.unwrap();
+                                }
+                            })
+                        })
+                    };
+                    gap.before(query, change);
+                    let me = r.account(0, &r.owner);
+                    let status = if what == "sealed_react" {
+                        let body: ReactBody = serde_json::from_value(json!({ "emoji": "🔥", "on": true })).unwrap();
+                        react_sealed(State(s.clone()), Path((r.group.clone(), old.clone(), format!("s{id}"))), Me(Some(me)), Ok(Json(body))).await.map_or_else(|e| e.status(), |a| a.status())
+                    } else {
+                        let hidden = async {
+                            let (at, _) = may_touch_sealed(&s, &me, &r.group, &old, id).await?;
+                            hide_sealed_embed(&s, &at).await
+                        };
+                        hidden.await.map_or_else(|e| e.status(), |()| StatusCode::NO_CONTENT)
+                    };
+                    let unreached = gap.unreached();
+                    let kept: Option<bool> = sqlx::query_scalar("SELECT embed_hidden OR EXISTS (SELECT 1 FROM sealed_line_reactions WHERE line_id = l.id) FROM sealed_lines l WHERE id = $1").bind(id).fetch_optional(&r.pool).await.unwrap();
+                    let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut redis, crate::presence::EVENTS_KEY, "+", "-", 1000).await.unwrap();
+                    let news = news.ids.iter().filter(|e| e.get::<String>("what").as_deref() == Some(what) && serde_json::from_str::<Value>(&e.get::<String>("data").unwrap()).unwrap()["id"] == json!(format!("s{id}"))).count();
+                    let done = status.is_success();
+                    let expected = if how == "line deleted" && !unreached { !done || kept.is_none() } else { done == (query > sight || unreached) && kept == Some(done) };
+                    if !expected || status.is_server_error() || news != usize::from(done) {
+                        wrong.push(format!("{what}, {how}, before query {query}: {status}, kept {kept:?}, told {news}"));
+                    }
+                    sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3)").bind(&r.group).bind(&old).bind(&new).execute(&r.pool).await.unwrap();
+                    if unreached {
+                        assert!(query > sight, "{query}");
+                        break;
+                    }
+                }
+            }
+            r.drop().await;
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        }
+
+        #[tokio::test]
+        #[ignore]
         async fn line_rows_go_with_a_sealed_line() {
             let r = room("n").await;
             let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
@@ -3206,7 +3385,7 @@ mod tests {
             for name in ["talk", "talk", "other", "talk", "talk", "talk"] {
                 sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(&r.group).bind(name).execute(&r.pool).await.unwrap();
                 let at = sealed_channel(&s, &r.account(0, &r.owner), &r.group, name).await.unwrap_or_else(|e| panic!("refused {}", e.status()));
-                let id = insert_sealed(&r.pool, &at, r.owner.id, &envelope(sid, at.uid, &r.owner), &rand::random(), &[]).await.unwrap_or_else(|e| panic!("not kept {}", e.status()));
+                let (id, _) = insert_sealed(&r.pool, &at, r.owner.id, &envelope(sid, at.uid, &r.owner), &rand::random(), &[]).await.unwrap_or_else(|e| panic!("not kept {}", e.status()));
                 if name == "talk" {
                     ids.push(format!("s{id}"));
                 }

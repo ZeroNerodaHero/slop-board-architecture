@@ -2345,12 +2345,12 @@ mod tests {
         use crate::auth::tests::{row, test_db};
         let pool = test_db().await;
         let run = std::process::id();
-        let group = format!("rch{run}");
+        let group = format!("ced{run}");
         sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'RCH', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
-        let gone = row(&pool, &format!("rch{run}-gone"), Some("h")).await;
-        let plain = row(&pool, &format!("rch{run}-plain"), Some("h")).await;
-        let owner = row(&pool, &format!("rch{run}-own"), Some("h")).await;
-        let admin = row(&pool, &format!("rch{run}-adm"), Some("h")).await;
+        let gone = row(&pool, &format!("ced{run}-gone"), Some("h")).await;
+        let plain = row(&pool, &format!("ced{run}-plain"), Some("h")).await;
+        let owner = row(&pool, &format!("ced{run}-own"), Some("h")).await;
+        let admin = row(&pool, &format!("ced{run}-adm"), Some("h")).await;
         sqlx::query("INSERT INTO channels (server, name, kind, created_by_id) VALUES ($1, 'lounge', 'voice', $2), ($1, 'staff', 'voice', $3)")
             .bind(&group)
             .bind(gone)
@@ -2592,7 +2592,8 @@ mod tests {
                 .fetch_one(&self.s.db)
                 .await
                 .unwrap();
-            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Sealed(id), who.id, "", &[], &[]).await;
+            let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
+            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Sealed { channel, id }, who.id, "", &[], &[]).await;
             id
         }
 
