@@ -600,6 +600,11 @@ const DOTS_CODED = [
   ['a\u30fb\u30a4.example', 'xn--a-jeuum.example'], ['\u30fb\u30a2.example', 'xn--cckyj.example'], ['\u30a2\u30fb.example', 'xn--cckzj.example']
 ];
 const LIKE_SLASH = [['\u30bd', 'si4a'], ['\u30be', 'vi4a'], ['\u30f3', 'fn4a'], ['\u4e40', 'd02c'], ['\u4e41', 'g02c']].map(([sign, code]) => [`a${sign}b.example`, `xn--ab-${code}.example`]);
+const LIKE_ANOTHER = [
+  ['1\u0437.example', 'xn--1-ntb.example'], ['\u00feing.example', 'xn--ing-ooa.example'], ['l\u0259ng.example', 'xn--lng-dtb.example'], ['a\u0e01b.example', 'xn--ab-mqi.example'], ['a\u30fc.example', 'xn--a-kju.example'], ['\u30ab\u3078\u30ab.example', 'xn--49j7eb.example'],
+  ['\u4e00b.example', 'xn--b-zn6a.example'], ['a\u30ab\u4e36b.example', 'xn--ab-8g4a482k.example'], ['b6\u4e3f\u30fc\u30c8.example', 'xn--b6-rj4axi600l.example'], ['\u0915\u0301.example', 'xn--lsa522a.example'], ['\u0130stanbul.example', 'xn--istanbul-o0e.example'], ['\u30a2\u3099b.example', 'xn--b-vdu0a.example']
+];
+const LIKE_NONE = [['\u00feing.is', 'xn--ing-ooa.is'], ['l\u0259ng.az', 'xn--lng-dtb.az'], ['\u0441\u0430\u0445\u043e.example', 'xn--80a2ahr.example'], ['a\u{1f4a7}.example', 'xn--a-tb3s.example'], ['\u00e9\u65e5\u672c.example', 'xn--9ca8182cb2a.example'], ['a\ud55c.example', 'xn--a-472g.example'], ['b6\u30ce\u30fc\u30c8.example', 'xn--b6-rj4axa4u.example']];
 const OLD_LINKS = ['panel', 'image', 'gallery', 'buttons'].map((kind, i) => {
   const href = webName(CODED_SIGNS[i][1]);
   const items = [{ label: '', href, file: 0 }, ...(kind === 'buttons' ? [{ label: 'moss', href: '', file: 0 }] : [])];
@@ -2141,6 +2146,8 @@ const tests = {
   'link: emoji, a quote and middle dots in their own spelling stay in their signs': readsAll(IN_SIGNS.flatMap(([name, code]) => [name, code, `https://${name}/`].map((text) => [text, `https://${code}/`, `https://${name}/`])), ''),
   'link: a middle dot away from its own spelling shows the coded name': readsAll(DOTS_CODED.flatMap(([name, code]) => [name, code, `https://${code}/`].map((text) => [text, `https://${code}/`])), ''),
   'link: a japanese sign like a slash between latin letters shows the coded name': readsAll(LIKE_SLASH.flatMap(([name, code]) => [name, code].map((text) => [text, `https://${code}/`])), ''),
+  'link: a name that looks like another one shows the coded name': readsAll([...LIKE_ANOTHER, ...LIKE_ANOTHER.slice(0, 2).map(([, code]) => [code, code])].map(([text, code]) => [text, `https://${code}/`]), ''),
+  'link: a name that does not look like another one stays in its letters': readsAll(LIKE_NONE.map(([name, code]) => [name, `https://${code}/`, `https://${name}/`]), ''),
   'link: a visitor and the preview read coded names on buttons, pictures and galleries': [[block(FIRST, 1, 'odd'), ...OLD_LINKS], async ({ page, phone }) => {
     const want = OLD_LINKS.map((_, i) => `${CODED_SIGNS[i][1]}.example`).sort();
     const reads = async (scope) => {
