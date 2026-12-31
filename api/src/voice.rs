@@ -388,11 +388,11 @@ async fn gate(s: &AppState, user: Uuid, server: &str, channel: &str) -> Result<(
     Ok((server, channel, Gate::Group(limit, room)))
 }
 
-async fn tell_room(s: &AppState, server: &str, what: &str, data: Value) {
+async fn tell_room(s: &AppState, server: &str, room: Option<Uuid>, what: &str, data: Value) {
     if crate::dm_calls::is_room(server) {
         crate::dm_calls::tell(s, server, what, data).await;
     } else {
-        tell_seers(s, server, what, data).await;
+        tell_seers(s, server, room, what, data).await;
     }
 }
 
@@ -410,25 +410,28 @@ pub(crate) fn kept_fact(server: &str, what: &str, data: &Value, only: &[Uuid]) -
     [("type", "group".into()), ("name", server.into()), ("what", what.into()), ("data", data.to_string()), ("only", json!(only).to_string())]
 }
 
-async fn kept_to(db: &sqlx::PgPool, server: &str, channel: &str) -> Result<(Option<bool>, Vec<Uuid>), sqlx::Error> {
-    let kept: Option<bool> = sqlx::query_scalar(&format!("SELECT {} FROM channels c WHERE c.server = $1 AND c.name = $2", crate::groups::KEPT))
-    .bind(server)
-    .bind(channel)
-    .fetch_optional(db)
-    .await?;
-    if kept != Some(true) {
-        return Ok((kept, Vec::new()));
-    }
-    let sql = format!(
-        "SELECT m.user_id FROM memberships m JOIN channels c ON c.server = m.group_name
-         WHERE m.group_name = $1 AND c.name = $2 AND {}",
-        member_sees_sql("m.user_id", "false")
-    );
-    let seers: Vec<Uuid> = sqlx::query_scalar(&sql).bind(server).bind(channel).fetch_all(db).await?;
-    Ok((kept, seers))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Which<'a> {
+    Uid(Uuid),
+    Name(&'a str),
 }
 
-pub(crate) async fn seers_of(s: &AppState, server: &str, channel: &str, subject: Option<Uuid>) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
+async fn kept_to(db: &sqlx::PgPool, server: &str, channel: Which<'_>) -> Result<(Option<bool>, Vec<Uuid>), sqlx::Error> {
+    let (uid, name) = match channel {
+        Which::Uid(uid) => (Some(uid), None),
+        Which::Name(name) => (None, Some(name)),
+    };
+    let sql = format!(
+        "SELECT c.kept, CASE WHEN c.kept THEN ARRAY(SELECT m.user_id FROM memberships m WHERE m.group_name = $1 AND {}) ELSE '{{}}' END
+         FROM (SELECT c.server, c.name, c.hidden, {} AS kept FROM channels c WHERE c.server = $1 AND (c.uid = $2 OR c.name = $3)) c",
+        member_sees_sql("m.user_id", "false"),
+        crate::groups::KEPT
+    );
+    let found: Option<(bool, Vec<Uuid>)> = sqlx::query_as(&sql).bind(server).bind(uid).bind(name).fetch_optional(db).await?;
+    Ok(found.map_or((None, Vec::new()), |(kept, seers)| (Some(kept), seers)))
+}
+
+pub(crate) async fn seers_of(s: &AppState, server: &str, channel: Which<'_>, subject: Option<Uuid>) -> Result<Option<Vec<Uuid>>, sqlx::Error> {
     let (kept, seers) = kept_to(&s.db, server, channel).await?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     Ok(only_for(kept, &seers, &admins, subject))
@@ -449,18 +452,19 @@ async fn seat_of(s: &AppState, server: &str, user: Uuid) -> Option<Seat> {
     }
 }
 
-async fn tell_seers(s: &AppState, server: &str, what: &str, data: Value) {
+async fn tell_seers(s: &AppState, server: &str, room: Option<Uuid>, what: &str, data: Value) {
     let subject = data["uid"].as_str().and_then(|u| Uuid::parse_str(u).ok());
-    let channel = match (data["channel"].as_str(), subject) {
-        (Some(channel), _) => Some(channel.to_owned()),
-        (None, Some(user)) => seat_of(s, server, user).await.map(|seat| seat.channel),
+    let seat = match (data["channel"].as_str(), subject) {
+        (Some(channel), _) => Some(Seat { channel: channel.to_owned(), room }),
+        (None, Some(user)) => seat_of(s, server, user).await,
         (None, None) => None,
     };
-    let Some(channel) = channel else {
+    let Some(seat) = seat else {
         tell(s, server, what, data).await;
         return;
     };
-    let only = match seers_of(s, server, &channel, subject).await {
+    let channel = seat.room.map_or(Which::Name(&seat.channel), Which::Uid);
+    let only = match seers_of(s, server, channel, subject).await {
         Ok(only) => only,
         Err(e) => {
             log::warn!("voice {what} in {server}: {e}");
@@ -1076,7 +1080,7 @@ async fn server_mute(State(s): State<AppState>, Path(group): Path<String>, Me(me
     if changed {
         log::info!("{}: {} {name} in {server}'s voice", who.name, if body.muted { "muted" } else { "unmuted" });
     }
-    tell_room(&s, &server, "voice_mute",json!({ "who": name, "uid": user, "muted": body.muted })).await;
+    tell_room(&s, &server, None, "voice_mute", json!({ "who": name, "uid": user, "muted": body.muted })).await;
     Ok(Json(json!({ "muted": body.muted })))
 }
 
@@ -1153,7 +1157,7 @@ async fn close_sessions(redis: &crate::timings::Redis, db: &sqlx::PgPool, server
 }
 
 async fn leave(s: &AppState, server: &str, user: Uuid, take: Take<'_>) -> Result<bool, ApiError> {
-    leave_seat(&mut s.redis.clone(), &s.db, server, user, take, |left| tell_room(s, server, "voice_left", left)).await
+    leave_seat(&mut s.redis.clone(), &s.db, server, user, take, |room, left| tell_room(s, server, room, "voice_left", left)).await
 }
 
 async fn leave_seat<F: std::future::Future<Output = ()>>(
@@ -1162,7 +1166,7 @@ async fn leave_seat<F: std::future::Future<Output = ()>>(
     server: &str,
     user: Uuid,
     take: Take<'_>,
-    tell: impl FnOnce(Value) -> F,
+    tell: impl FnOnce(Option<Uuid>, Value) -> F,
 ) -> Result<bool, ApiError> {
     let taken = take_field(redis, server, user, take).await?;
     if take.kept(taken.as_deref()) {
@@ -1182,10 +1186,11 @@ async fn after_take<F: std::future::Future<Output = ()>>(
     server: &str,
     user: Uuid,
     taken: &str,
-    tell: impl FnOnce(Value) -> F,
+    tell: impl FnOnce(Option<Uuid>, Value) -> F,
 ) {
     let seated = serde_json::from_str::<Value>(taken).unwrap_or_default();
-    let renamed = name_now(db, server, Seat::read(taken).and_then(|seat| seat.room)).await;
+    let room = Seat::read(taken).and_then(|seat| seat.room);
+    let renamed = name_now(db, server, room).await;
     let (name, channel) = (seated["name"].as_str().unwrap_or(""), renamed.as_deref().or(seated["channel"].as_str()).unwrap_or(""));
     let back: Result<bool, redis::RedisError> = redis::cmd("HEXISTS").arg(voice_key(server)).arg(user.to_string()).query_async(redis).await;
     if let Err(e) = &back {
@@ -1194,7 +1199,7 @@ async fn after_take<F: std::future::Future<Output = ()>>(
     if back.unwrap_or(false) {
         log::info!("voice left {server} {user}: seated again already, no voice_left");
     } else {
-        tell(json!({ "who": name, "uid": user, "channel": channel })).await;
+        tell(room, json!({ "who": name, "uid": user, "channel": channel })).await;
     }
     let closed = match seated["session"].as_i64() {
         Some(session) => close_session(redis, db, session).await,
@@ -1395,7 +1400,7 @@ async fn attached(State(s): State<AppState>, headers: HeaderMap, body: Result<Js
         }
     }
     let muted = !dm && is_muted(&s, &server, user).await.unwrap_or(false);
-    tell_room(&s, &server, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar, "has_page": has_page })).await;
+    tell_room(&s, &server, room, "voice", json!({ "who": name, "uid": user, "channel": channel, "muted": muted, "avatar": avatar, "has_page": has_page })).await;
     Ok(Json(json!({ "session": session })))
 }
 
@@ -1733,16 +1738,16 @@ pub(crate) mod tests {
             sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(user).bind(role).execute(&pool).await.unwrap();
         }
 
-        let (kept, mut seers) = kept_to(&pool, &group, "staff").await.unwrap();
+        let (kept, mut seers) = kept_to(&pool, &group, Which::Name("staff")).await.unwrap();
         seers.sort();
         let mut want = vec![holder, owner, shaper];
         want.sort();
         assert_eq!((kept, seers), (Some(true), want), "never the plain member, never someone outside");
-        assert_eq!(kept_to(&pool, &group, "lounge").await.unwrap(), (Some(false), vec![]), "an open channel names nobody");
-        assert_eq!(kept_to(&pool, &group, "gone").await.unwrap(), (None, vec![]), "a channel that is gone");
+        assert_eq!(kept_to(&pool, &group, Which::Name("lounge")).await.unwrap(), (Some(false), vec![]), "an open channel names nobody");
+        assert_eq!(kept_to(&pool, &group, Which::Name("gone")).await.unwrap(), (None, vec![]), "a channel that is gone");
         sqlx::query("UPDATE channels SET hidden = true WHERE server = $1 AND name = 'staff'").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM roles WHERE id = $1").bind(inner).execute(&pool).await.unwrap();
-        let (kept, mut seers) = kept_to(&pool, &group, "staff").await.unwrap();
+        let (kept, mut seers) = kept_to(&pool, &group, Which::Name("staff")).await.unwrap();
         seers.sort();
         let mut want = vec![owner, shaper];
         want.sort();
@@ -1750,6 +1755,92 @@ pub(crate) mod tests {
 
         sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind([holder, plain, owner, shaper, outside]).execute(&pool).await.unwrap();
+    }
+
+    struct Audience {
+        pool: sqlx::PgPool,
+        group: String,
+        staff: Uuid,
+        holder: Uuid,
+        people: Vec<Uuid>,
+    }
+
+    impl Audience {
+        async fn new(tag: &str) -> Audience {
+            use crate::auth::tests::{row, test_db};
+            let pool = test_db().await;
+            let group = format!("{tag}{}", std::process::id());
+            sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'AUD', '#5865f2')").bind(&group).execute(&pool).await.unwrap();
+            let staff: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name, kind) VALUES ($1, 'staff', 'voice') RETURNING uid").bind(&group).fetch_one(&pool).await.unwrap();
+            let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'inner', '#ffffff') RETURNING id").bind(&group).fetch_one(&pool).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&group).bind(role).execute(&pool).await.unwrap();
+            let mut people = Vec::new();
+            for who in ["holder", "plain"] {
+                let id = row(&pool, &format!("{group}-{who}"), Some("h")).await;
+                sqlx::query("INSERT INTO memberships (name, group_name, user_id) SELECT name, $1, id FROM users WHERE id = $2").bind(&group).bind(id).execute(&pool).await.unwrap();
+                people.push(id);
+            }
+            let holder = people[0];
+            sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(holder).bind(role).execute(&pool).await.unwrap();
+            Audience { pool, group, staff, holder, people }
+        }
+
+        async fn renamed(&self, to: &str) {
+            sqlx::query("UPDATE channels SET name = $2 WHERE uid = $1").bind(self.staff).bind(to).execute(&self.pool).await.unwrap();
+        }
+
+        async fn open(&self, name: &str) {
+            sqlx::query("INSERT INTO channels (server, name, kind) VALUES ($1, $2, 'voice')").bind(&self.group).bind(name).execute(&self.pool).await.unwrap();
+        }
+
+        async fn end(self) {
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.group).execute(&self.pool).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&self.people).execute(&self.pool).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn the_audience_of_a_channels_news_is_looked_up_by_its_uid() {
+        let a = Audience::new("vau").await;
+        let kept = || (Some(true), vec![a.holder]);
+        let mut got = Vec::new();
+        got.push(("as it was", kept_to(&a.pool, &a.group, Which::Uid(a.staff)).await.unwrap(), kept()));
+        a.renamed("crew").await;
+        got.push(("another name", kept_to(&a.pool, &a.group, Which::Uid(a.staff)).await.unwrap(), kept()));
+        a.open("staff").await;
+        got.push(("beside an open channel", kept_to(&a.pool, &a.group, Which::Uid(a.staff)).await.unwrap(), kept()));
+        got.push(("the open channel", kept_to(&a.pool, &a.group, Which::Name("staff")).await.unwrap(), (Some(false), vec![])));
+        got.push(("another group", kept_to(&a.pool, "no-such-group", Which::Uid(a.staff)).await.unwrap(), (None, vec![])));
+        sqlx::query("DELETE FROM channels WHERE uid = $1").bind(a.staff).execute(&a.pool).await.unwrap();
+        got.push(("gone", kept_to(&a.pool, &a.group, Which::Uid(a.staff)).await.unwrap(), (None, vec![])));
+        let admin = Uuid::from_u128(1);
+        let (kept, seers) = kept_to(&a.pool, &a.group, Which::Uid(a.staff)).await.unwrap();
+        let told = only_for(kept, &seers, &[admin], None);
+        a.end().await;
+        let wrong: Vec<_> = got.iter().filter(|(_, got, want)| got != want).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(told, Some(vec![admin]), "a channel that is gone is told to the site admins only");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_seats_news_is_told_to_the_audience_of_its_channels_uid() {
+        let a = Audience::new("vas").await;
+        let s = crate::test_state(a.pool.clone(), crate::shield::Config::default()).await;
+        let mut redis = s.redis.clone();
+        a.renamed("crew").await;
+        a.open("staff").await;
+        let field = json!(Seated { name: "a".into(), channel: "staff".into(), seat: 0, since: 10, beat: 2_000, session: 5, id: Some(42), room: Some(a.staff) }).to_string();
+        let _: i64 = redis::cmd("HSET").arg(voice_key(&a.group)).arg(a.holder.to_string()).arg(&field).query_async(&mut redis).await.unwrap();
+        tell_room(&s, &a.group, None, "voice_mute", json!({ "who": "a", "uid": a.holder, "muted": true })).await;
+        tell_room(&s, &a.group, Some(a.staff), "voice", json!({ "who": "a", "uid": a.holder, "channel": "staff" })).await;
+        leave_seat(&mut redis, &a.pool, &a.group, a.holder, Take::Any, |room, left| tell_room(&s, &a.group, room, "voice_left", left)).await.map_err(|e| e.0).unwrap();
+        let news: redis::streams::StreamRangeReply = redis::cmd("XRANGE").arg(crate::presence::EVENTS_KEY).arg("-").arg("+").query_async(&mut redis).await.unwrap();
+        let told: Vec<(String, Option<String>)> = news.ids.iter().filter(|e| e.get::<String>("name").as_deref() == Some(a.group.as_str())).map(|e| (e.get("what").unwrap(), e.get("only"))).collect();
+        let only = Some(json!([a.holder]).to_string());
+        a.end().await;
+        assert_eq!(told, ["voice_mute", "voice", "voice_left"].map(|what| (what.to_owned(), only.clone())));
     }
 
     #[test]
@@ -2010,7 +2101,7 @@ pub(crate) mod tests {
         let _: i64 = redis::cmd("HSET").arg(voice_key(&server)).arg(user.to_string()).arg(&field).query_async(&mut redis).await.unwrap();
         let _: () = redis::cmd("SET").arg(voiceof_key(user)).arg(format!("{server}/lounge")).query_async(&mut redis).await.unwrap();
         let told = std::sync::Mutex::new(Vec::new());
-        let tell = |left: Value| {
+        let tell = |_: Option<Uuid>, left: Value| {
             told.lock().unwrap().push(left);
             std::future::ready(())
         };
@@ -2106,7 +2197,7 @@ pub(crate) mod tests {
         };
         let field = |session: i64, id: u64| json!(Seated { name: "a".into(), channel: "lounge".into(), seat: 0, since: 10, beat: 2_000, session, id: Some(id), room: None }).to_string();
         let told = std::sync::Mutex::new(Vec::new());
-        let tell = |left: Value| {
+        let tell = |_: Option<Uuid>, left: Value| {
             told.lock().unwrap().push(left);
             std::future::ready(())
         };

@@ -570,12 +570,12 @@ pub(crate) async fn tell_also(s: &AppState, group: &str, what: &str, data: Value
     presence::publish_group_and_tell(&mut s.redis.clone(), group, what, &data, to).await;
 }
 
-pub(crate) async fn tell_channel(s: &AppState, server: &str, channel: &str, what: &str, data: Value) {
-    tell_channel_also(s, server, channel, what, data, &[]).await;
+pub(crate) async fn tell_channel(s: &AppState, server: &str, uid: Uuid, what: &str, data: Value) {
+    tell_channel_also(s, server, uid, what, data, &[]).await;
 }
 
-async fn tell_channel_also(s: &AppState, server: &str, channel: &str, what: &str, data: Value, to: &[String]) {
-    let only = crate::voice::seers_of(s, server, channel, None).await;
+async fn tell_channel_also(s: &AppState, server: &str, uid: Uuid, what: &str, data: Value, to: &[String]) {
+    let only = crate::voice::seers_of(s, server, crate::voice::Which::Uid(uid), None).await;
     tell_only(s, server, what, data, only, to).await;
 }
 
@@ -1609,7 +1609,7 @@ async fn set_channel_cooldown(
         return Err(save_turns::left());
     }
     log::info!("{}: the cooldown of #{channel} in {server} is {}s", who.name, body.seconds);
-    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds, "uid": held, "seq": book.seq() })).await;
+    tell_channel(&s, &server, held, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds, "uid": held, "seq": book.seq() })).await;
     Ok(Json(json!({ "cooldown": body.seconds, "seq": book.seq() })))
 }
 
@@ -1884,11 +1884,11 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
             }
         }
         log::info!("{}: renamed #{channel} in {server} to #{name}", who.name);
-        tell_channel_also(&s, &server, &name, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid, "seq": book.seq() }), &holders).await;
+        tell_channel_also(&s, &server, uid, "channel_renamed", json!({ "channel": channel, "name": name, "uid": uid, "seq": book.seq() }), &holders).await;
     }
     if let Some(about) = reworded.filter(|about| *about != was_about) {
         log::info!("{}: changed the about of #{name} in {server}", who.name);
-        tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about, "uid": uid, "seq": book.seq() })).await;
+        tell_channel(&s, &server, uid, "channel_about", json!({ "channel": name, "about": about, "uid": uid, "seq": book.seq() })).await;
     }
     Ok(naming(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9), (manages || renaming).then(|| book.seq())), &left))
 }
