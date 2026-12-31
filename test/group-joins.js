@@ -155,8 +155,7 @@ async function open(browser, phone, place, { kind = place.kind ?? 'public', auto
 const CASES = [];
 const row = (place, what, how, run) => CASES.push([`${place}: ${what}`, PLACES[place], how, run]);
 const lost = (place) => (PLACES[place].leaves ? 'not left' : 'not joined');
-const says = (place) => `garden · ${lost(place)} no answer`;
-const unknown = (place) => `garden · ${PLACES[place].leaves ? 'leave' : 'join'} no answer`;
+const says = (place, asks) => `garden · ${PLACES[place].leaves ? 'leave' : asks ? 'ask to join' : 'join'} no answer`;
 const sentOnce = async (it, place) => {
   await it.page.locator(place.busy).first().waitFor({ state: 'attached' });
   await it.page.locator(place.busy).first().evaluate((button) => button.click());
@@ -196,7 +195,7 @@ for (const name of PRESSED) {
   row(name, 'no answer and the group cannot be read: told without a verdict', { loses: 'answer' }, async (it) => {
     it.at.readsFail = true;
     await place.go(it);
-    await it.told(unknown(name));
+    await it.told(says(name));
     same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
   });
   row(name, 'left before the wait is over, no answer and not done: told once on the page you are on', {}, async (it) => {
@@ -254,7 +253,7 @@ for (const [kind, auto] of [['lets you in', true], ['asks', false]]) {
   row(INVITE, `one that ${kind}, no answer and not done: told once, sent once, and it can be pressed again`, { auto }, async (it) => {
     await LINK.go(it);
     await sentOnce(it, LINK);
-    await it.told(says(INVITE));
+    await it.told(says(INVITE, !auto));
     same([await it.notices(), it.at.asked.length, it.at.reads], [1, 1, 1], 'how many notices, requests and looks');
     await closesIt(it);
     it.at.loses = '';
@@ -271,7 +270,7 @@ for (const [kind, auto] of [['lets you in', true], ['asks', false]]) {
   });
   row(INVITE, `one that ${kind}, told, then it lands late and spends the invite: a second press shows it and tells no refusal`, { auto }, async (it) => {
     await LINK.go(it);
-    await it.told(says(INVITE));
+    await it.told(says(INVITE, !auto));
     await closesIt(it);
     it.at.lands();
     it.at.ends.push(LATER);
@@ -281,7 +280,7 @@ for (const [kind, auto] of [['lets you in', true], ['asks', false]]) {
     same([it.at.asked.length, await it.tells(), await it.notices(), it.path()], [2, '', 0, where], 'sent, told and where after the second press');
   });
 }
-row(INVITE, 'an ask is in already and one that lets you in gets no answer: told as not joined, the button stays', {}, async (it) => {
+row(INVITE, 'an ask is in already and one that lets you in gets no answer: told as a join, the button stays', {}, async (it) => {
   it.at.pending = true;
   await LINK.go(it);
   await it.told(says(INVITE));
@@ -296,12 +295,13 @@ row(INVITE, 'told, then a second press on a spent invite you are not in by: the 
   await it.told('that invite is used up');
   same([await it.notices(), it.at.asked.length], [1, 2], 'how many notices and requests');
 });
-row(INVITE, 'no answer and the group cannot be read: told without a verdict', { loses: 'answer' }, async (it) => {
-  it.at.readsFail = true;
-  await LINK.go(it);
-  await it.told(unknown(INVITE));
-  same([await it.notices(), it.at.asked.length, await it.page.locator(LINK.free).count()], [1, 1, 1], 'how many notices, requests and free buttons');
-});
+for (const [what, auto] of [['no answer', true], ['one that asks, no answer', false]])
+  row(INVITE, `${what} and the group cannot be read: told without a verdict`, { auto, loses: 'answer' }, async (it) => {
+    it.at.readsFail = true;
+    await LINK.go(it);
+    await it.told(says(INVITE, !auto));
+    same([await it.notices(), it.at.asked.length, await it.page.locator(LINK.free).count()], [1, 1, 1], 'how many notices, requests and free buttons');
+  });
 row(INVITE, 'refused: told at once in the words of the page', { answers: [LATER] }, async (it) => {
   await LINK.go(it);
   await it.told('that invite is used up', 1500);
@@ -335,7 +335,7 @@ row(INVITE, 'the page was left and opened, no answer and the group cannot be rea
   await it.page.locator('#join-go').waitFor({ state: 'detached' });
   await it.goes('/join/abc');
   await it.page.locator('#join-go').waitFor();
-  await it.told(unknown(INVITE));
+  await it.told(says(INVITE));
   same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
 });
 row(INVITE, 'no answer: nothing is told before 20 seconds are over', { waits: 20000 }, async (it) => {
@@ -357,7 +357,7 @@ CASES.push(['a leave on the page of the group, then a join in the list, both wit
   await wait(1500);
   same([it.at.asked, it.at.mine, it.path(), await it.tells(), await it.notices()], [['garden/leave', 'garden/join'], true, '/groups/garden', '', 0], 'sent, stored, where and told');
 }]);
-CASES.push(['a leave on the page of the group, then a join in the list, both without an answer and only the leave done: told once, not joined', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 7000 }, async (it, phone) => {
+CASES.push(['a leave on the page of the group, then a join in the list, both without an answer and only the leave done: told once, as a join', { path: '/groups/garden' }, { mine: true, loses: 'answer', waits: 7000 }, async (it, phone) => {
   await leavesPage(it, phone);
   await it.goes('/groups');
   it.at.loses = 'request';
@@ -513,6 +513,29 @@ for (const [where, to, both] of [
     await wait(STRETCHED_MS + 500);
     same([await it.tells(), (await noticed(it)).map(({ words }) => words)], ['', [`${both} server trouble`, '']], 'what is told at the end and what was told in all');
   }]);
+CASES.push(['a leave without an answer and a mute that was not done, less than 300 ms apart: two notices, one after the other', { path: '/groups/garden' }, { mine: true, waits: 20000 }, async (it, phone) => {
+  if (phone) await it.press('#group-drawer-open');
+  await mutes(it, 'general');
+  await it.page.evaluate((ms) => (window.givenUpMs = ms), GIVEN_UP_MS);
+  await it.press('#room-leave');
+  await it.press('#room-leave-confirm-yes');
+  await until(() => it.at.asked.length, 'the leave');
+  await it.goes('/news');
+  await stretches(it);
+  const { reads } = it.at;
+  await until(() => it.at.reads > reads, 'the look after the leave');
+  const since = Date.now();
+  await breaks(it, 'general');
+  same(Date.now() - since < STRETCHED_MS, true, `both ended in time (${Date.now() - since} ms)`);
+  for (const [name, why] of [['garden · leave', 'no answer'], ['garden · #general not muted', 'server trouble']]) {
+    await it.told(`${name} ${why}`);
+    same([await HEARD(it), await it.notices()], [[`${name} ${why}`, 1, `${name} / ${why}`], 1], 'the notice, its mark, its name and how many');
+    await it.press(`${NOTICE}-ok`);
+  }
+  await it.told('');
+  await wait(STRETCHED_MS + 500);
+  same([await it.tells(), it.at.asked], ['', ['garden/leave']], 'what is told at the end and what was sent');
+}]);
 CASES.push(['the own error of the page, a newer one while it is up: the first keeps its words, the second comes after ok', { path: '/groups/garden' }, { mine: true, music: true, waits: 20000 }, async (it, phone) => {
   if (phone) await it.press('#group-drawer-open');
   await mutes(it, 'general');

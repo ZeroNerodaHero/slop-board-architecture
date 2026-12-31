@@ -2522,7 +2522,7 @@
       "where": "a group, join; the door button (leave)",
       "date": "2026-10-24",
       "how": [
-        "You can be in up to 100 groups. A join, a cancelled ask or a leave that got no answer for 20 seconds and was not done is told, on the group's page, in the list, in the search, by an invite link and in settings. If the page cannot find out, the notice says only join or leave. What fails at almost the same moment shares one notice, what fails while a notice is open is told in one after it, and of several plain errors only the newest. If the server gives no reason, a notice still says it in plain words.",
+        "You can be in up to 100 groups. A join, an ask to join, a cancelled ask or a leave that got no answer for 20 seconds and does not show as done is told, on the group's page, in the list, in the search, by an invite link and in settings. The notice says only what you tried, like \"ask to join\", and the page shows how it ended. What fails at almost the same moment shares one notice, what fails while a notice is open is told in one after it, and of several plain errors only the newest. If the server gives no reason, a notice still says it in plain words.",
         "A public group can be read before you join.",
         "The only owner has to hand the group over before leaving.",
         "If the last member leaves, the group is deleted and you land on the groups page. A box asks first."

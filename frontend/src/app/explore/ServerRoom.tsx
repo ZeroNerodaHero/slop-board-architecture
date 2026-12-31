@@ -135,9 +135,9 @@ import {
   withError,
   withUnsaved
 } from '@/infra/refusal-told';
-import { namesOf, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { namesOf, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
-import { Overtaken, Unknown } from '@/infra/press';
+import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
 import { clickInput, useUpload } from '@/infra/upload';
 import { useTabTitle } from '@/infra/use-tab-title';
@@ -928,7 +928,7 @@ export function ServerPage({ server }: { server: string }) {
       setLeaving(false);
     } catch (err) {
       if (!same()) return;
-      if (leaveUp.current && !(err instanceof Overtaken)) setLeaveError(messageOf(err));
+      if (leaveUp.current && !(err instanceof Overtaken)) setLeaveError(surelyNotDone(err) ? messageOf(err) : refusalWords(undone('left', undefined, err, 'leave'), false).text);
       else tellEnd(server, 'left', undefined, err);
     } finally {
       setBusy(false);

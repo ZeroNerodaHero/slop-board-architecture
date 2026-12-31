@@ -30,7 +30,7 @@ test('a press nobody can know the end of has the warning mark, whatever its name
   const tries = [...sources.matchAll(/\btries: (.+?)(?:\.trim\(\))?,(?=\n| send)/g)].flatMap(([, words = '']) => [...words.matchAll(/['`]([a-z][^'`]*)/g)].map(([, one = '']) => one));
   assert.ok(tries.length > 40, String(tries.length));
   for (const one of tries) assert.equal(pick(`${/^(time out|\S+)/.exec(one)?.[0]} mic`, 'no answer'), 'RiErrorWarningLine', one);
-  for (const title of ['join group', 'leave group', 'leave group and not muted', 'leave group and kick pal1', '3 changes', 'lift time out pal1', 'kick fo3 and not banned', 'not kicked and ban pal1', 'delete role mods:\u00a0day', 'upload emote wave', 'upload emote mic']) assert.equal(pick(title, 'no answer'), 'RiErrorWarningLine', title);
+  for (const title of ['ask to join', 'ask to join and kick pal1', 'join group', 'leave group', 'leave group and not muted', 'leave group and kick pal1', '3 changes', 'lift time out pal1', 'kick fo3 and not banned', 'not kicked and ban pal1', 'delete role mods:\u00a0day', 'upload emote wave', 'upload emote mic']) assert.equal(pick(title, 'no answer'), 'RiErrorWarningLine', title);
 });
 
 test('a notice with no known words keeps the small title icon instead of a wrong hero', () => {

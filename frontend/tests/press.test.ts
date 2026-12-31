@@ -265,11 +265,12 @@ const TRIES: Record<string, string> = {
   'cancel an ask that was let in': 'cancel ask',
   'revoke invite': 'revoke invite'
 }
+const DRAWN_LATE = ['join', 'ask to join', 'cancel an ask', 'cancel an ask that was let in', 'leave', 'leave as the last one']
 const untried = (what: string) => (TRIES[what] ? `${TRIES[what]}: no answer` : 'no answer')
 
 for (const [what, go, reads, before, after, doing] of KINDS)
   for (const [how, held, status, told] of [
-    ['not done', before, 200, `not ${doing}: no answer`],
+    ['not done', before, 200, DRAWN_LATE.includes(what) ? untried(what) : `not ${doing}: no answer`],
     ['done', after, 200, null],
     ['not known', before, 500, untried(what)]
   ] as const)
@@ -289,7 +290,7 @@ for (const [what, go, reads, before, after, doing] of KINDS)
         await next()
         assert.equal(words, told)
         assert.deepEqual(asked.slice(1).filter((ask) => ask.includes('/garden')), [`GET /api/groups/garden${reads}`])
-        if (told && how === 'not done') assert.equal(refusalWords(undone(doing, undefined, new Error(told)), false).text, `not ${doing}: no answer`)
+        if (told && how === 'not done' && !DRAWN_LATE.includes(what)) assert.equal(refusalWords(undone(doing, undefined, new Error(told)), false).text, `not ${doing}: no answer`)
       } finally {
         globalThis.fetch = fetch
         store.set(roomAtom, null)
@@ -546,7 +547,7 @@ for (const [i, [what, letsIn, first, held, told, looks]] of (
       assert.equal((await answered(() => presses.joinByCode('garden', code, letsIn), (ask) => {
         if (ask.startsWith('POST')) throw first()
         return json(NOT_IN)
-      }))[0], 'not joined: no answer')
+      }))[0], letsIn ? 'no answer' : 'ask to join: no answer')
     const end = await answered(
       () => presses.joinByCode('garden', code, letsIn),
       (ask) => (ask.startsWith('POST') ? USED_UP() : held ? json(held) : json({ error: 'server trouble' }, 500))
@@ -588,6 +589,30 @@ for (const [what, first, second, read] of [
         globalThis.fetch = fetch
       }
     })
+
+for (const [what, followed, read, end, words, whole] of [
+  ['no answer and not done', AWAY, AWAY, late, 'ask to join: no answer', true],
+  ['no answer and not known', AWAY, null, late, 'ask to join: no answer', true],
+  ['no answer, the page follows a group that takes no asks', roomOf(OUT), AWAY, late, 'no answer', false],
+  ['a cut link and not done', AWAY, AWAY, cut, 'could not reach the server', false],
+  ['a cut link and not known', AWAY, null, cut, 'could not reach the server', false]
+] as const)
+  test(`ask to join: ${what}: told as "${words}"`, async () => {
+    store.set(roomAtom, followed as never)
+    let named: unknown
+    const [told] = await answered(
+      () =>
+        presses.join('garden').catch((err: unknown) => {
+          named = err instanceof Unknown
+          throw err
+        }),
+      (ask) => {
+        if (!ask.startsWith('GET')) throw end()
+        return read ? json(read) : json({ error: 'server trouble' }, 500)
+      }
+    )
+    assert.deepEqual([told, named], [words, whole])
+  })
 
 for (const [what, go, done, not] of [
   ['join', presses.join, MINE, AWAY],

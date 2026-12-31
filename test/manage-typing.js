@@ -1691,12 +1691,12 @@ const outsider = (more) => ({ room }) => {
 const ofPrivate = (pending) => ({ public: false, join: { pending } });
 const plainMember = ({ room }) => Object.assign(room, { owner: false });
 const MEMBERSHIP = {
-  join: { go: inHead('#group-join'), set: outsider(), says: 'not joined', stored: ({ room }) => room.mine, shows: '#room-leave' },
-  'ask to join a private group': { crowd: 'private', go: inHead('#group-join'), set: outsider(ofPrivate(false)), says: 'not joined', stored: ({ room }) => room.join.pending, shows: '#group-join-pending' },
-  'cancel an ask to join': { crowd: 'private', go: inHead('#group-join-cancel'), set: outsider(ofPrivate(true)), says: 'not cancelled', stored: ({ room }) => !room.join.pending, shows: '#group-join' },
-  leave: { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', holds: '#room-leave-confirm-no' },
-  'leave a private group': { crowd: 'private', go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'not left', stored: ({ room }) => !room.mine, shows: '#group-join', only: 'once' },
-  'leave as the last one': { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: ({ room }) => Object.assign(room, { members: 1 }), says: 'not left', stored: ({ room }) => !room.mine, shows: '#groups-search', to: '/groups', only: 'done' },
+  join: { go: inHead('#group-join'), set: outsider(), says: 'join group', stored: ({ room }) => room.mine, shows: '#room-leave' },
+  'ask to join a private group': { crowd: 'private', go: inHead('#group-join'), set: outsider(ofPrivate(false)), says: 'ask to join', stored: ({ room }) => room.join.pending, shows: '#group-join-pending' },
+  'cancel an ask to join': { crowd: 'private', go: inHead('#group-join-cancel'), set: outsider(ofPrivate(true)), says: 'cancel ask', stored: ({ room }) => !room.join.pending, shows: '#group-join' },
+  leave: { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'leave group', stored: ({ room }) => !room.mine, shows: '#group-join', holds: '#room-leave-confirm-no' },
+  'leave a private group': { crowd: 'private', go: inHead('#room-leave', '#room-leave-confirm-yes'), set: plainMember, says: 'leave group', stored: ({ room }) => !room.mine, shows: '#group-join', only: 'once' },
+  'leave as the last one': { go: inHead('#room-leave', '#room-leave-confirm-yes'), set: ({ room }) => Object.assign(room, { members: 1 }), says: 'leave group', stored: ({ room }) => !room.mine, shows: '#groups-search', to: '/groups', only: 'done' },
   'share a private group': { crowd: 'private', go: inHead('#group-share-open'), says: 'link not made', stored: ({ lists }) => lists.invites.length === 2, shows: '#group-share-dialog-preview', only: 'here' }
 };
 for (const [what, one] of Object.entries(MEMBERSHIP)) {
@@ -1752,9 +1752,25 @@ ENDLESS.push(['leave: no answer and not done, the group was left for home: told 
   await it.press('#room-leave-confirm-no');
   await it.leaves(true);
   await it.goes('home');
-  await within(() => tells(it), 'garden · not left no answer', 'what is told', 14000);
+  await within(() => tells(it), 'garden · leave no answer', 'what is told', 14000);
   same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
 }]);
+ENDLESS.push(['cancel an ask to join: no answer and not done, the group was left for home: told once, with the name of the group', { ...FROM_LINE, crowd: 'private', set: outsider(ofPrivate(true)), ready: '#group-room' }, async (it) => {
+  await it.fromList(false);
+  await chatPress(it, MEMBERSHIP['cancel an ask to join'], 'request');
+  await it.leaves(true);
+  await it.goes('home');
+  await within(() => tells(it), 'garden · cancel ask no answer', 'what is told', 14000);
+  same([await it.notices(), it.at.asked.length], [1, 1], 'how many notices and requests');
+}]);
+for (const [what, notice] of [['leave', 'room-leave-confirm-error-dialog'], ['ask to join a private group', 'group-action-error']])
+  ENDLESS.push([`${what}: no answer and the group cannot be read: what was tried is told over the page, without a verdict`, { crowd: MEMBERSHIP[what].crowd ?? 'public', waits: GIVEN_UP_MS, set: MEMBERSHIP[what].set, path: '/groups/garden', ready: '#group-room' }, async (it) => {
+    await chatPress(it, MEMBERSHIP[what], 'answer');
+    it.at.readsFail = true;
+    await within(() => tells(it), `${MEMBERSHIP[what].says} no answer`, 'what is told');
+    await warns(it, notice);
+    same([it.at.asked.length, await it.page.locator('#room-leave-confirm[open]').count()], [1, what === 'leave' ? 1 : 0], 'what was sent and whether the question is open');
+  }]);
 const SHARE = { crowd: 'private', waits: GIVEN_UP_MS, path: '/groups/garden', ready: '#group-room' };
 const sharesAgain = async (it) => {
   await it.context.route('**/api/groups/garden/invites/share', (route) => {

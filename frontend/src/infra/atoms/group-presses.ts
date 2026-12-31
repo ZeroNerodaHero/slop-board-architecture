@@ -21,6 +21,7 @@ const TIMEOUT_SLACK_SECS = 2;
 const CLOCKS_APART_SECS = 10;
 const INVITE_SLACK_MS = 60_000;
 const SHARE_KEEP_MS = 24 * 3600_000;
+const ASK_TO_JOIN = 'ask to join';
 
 const roomHere = (server: string): GroupRoom | null => {
   const room = store.get(roomAtom);
@@ -162,7 +163,14 @@ function overtakenIn(at: string[], fields: string[], n: number): () => boolean {
 
 export const presses = {
   join: (server: string) =>
-    press<{ pending?: boolean } | null>({ at: [server, 'membership'], wants: 'join', doing: 'joined', send: () => api.joinGroup(server), look: inside(server) }),
+    press<{ pending?: boolean } | null>({
+      at: [server, 'membership'],
+      wants: 'join',
+      doing: 'joined',
+      unheard: roomHere(server)?.join ? ASK_TO_JOIN : '',
+      send: () => api.joinGroup(server),
+      look: inside(server)
+    }),
   joinByCode: (server: string, code: string, letsIn: boolean) => {
     const invite = JSON.stringify([store.get(meAtom), code]);
     const look = inside(server, !letsIn);
@@ -170,6 +178,7 @@ export const presses = {
       at: [server, 'membership'],
       wants: ['join', code],
       doing: 'joined',
+      unheard: letsIn ? '' : ASK_TO_JOIN,
       send: async () => {
         const same = sameAccount();
         try {
@@ -192,10 +201,11 @@ export const presses = {
       wants: 'cancel',
       doing: 'cancelled',
       tries: 'cancel ask',
+      unheard: 'cancel ask',
       send: () => groupApi.cancel(server),
       look: outside(server, (room) => !room.join?.pending)
     }),
-  leave: (server: string) => press<object | null>({ at: [server, 'membership'], wants: 'leave', doing: 'left', send: () => api.leaveGroup(server), look: outside(server) }),
+  leave: (server: string) => press<object | null>({ at: [server, 'membership'], wants: 'leave', doing: 'left', unheard: '', send: () => api.leaveGroup(server), look: outside(server) }),
   shareInvite: (server: string) =>
     press<GroupInvite>({
       at: [server, 'share invite'],
