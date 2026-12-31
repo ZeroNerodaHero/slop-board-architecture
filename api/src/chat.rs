@@ -1760,7 +1760,7 @@ pub(crate) async fn accept(s: &ChatState, room: &str, server: &str, w: &Who, tex
         }
     }
     if let Some(id) = &id {
-        notify_line(s, server, room, crate::notify::Line::Said { channel: channel_uid, id: id.clone() }, w.user_id, text, named);
+        notify_line(s, room, crate::notify::Line::Said { channel: channel_uid, id: id.clone() }, w.user_id, text, named);
     }
     Ok(Said { id, censored: censored.then_some(settled), again: false })
 }
@@ -1954,20 +1954,17 @@ pub(crate) async fn react(s: &ChatState, room: &str, server: &str, w: &Who, id: 
 
 const NOTIFY_LIMIT: Duration = crate::notify::CHAT_ROWS_LIMIT.saturating_add(Duration::from_secs(2));
 
-fn notify_line(s: &ChatState, server: &str, room: &str, line: crate::notify::Line, actor: Uuid, text: &str, mentions: Vec<String>) {
-    let Some(channel) = room.strip_prefix(server).and_then(|rest| rest.strip_prefix('/')) else { return };
+fn notify_line(s: &ChatState, room: &str, line: crate::notify::Line, actor: Uuid, text: &str, mentions: Vec<String>) {
     let db = s.db.clone();
     let redis = s.redis.clone();
     let admins = s.admins.clone();
-    let server = server.to_owned();
-    let channel = channel.to_owned();
     let room = room.to_owned();
     let text = text.to_owned();
     tokio::spawn(async move {
         let told = if mentions.is_empty() {
             Vec::new()
         } else {
-            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, (&server, &channel), &line, actor, &text, &mentions, &admins)).await {
+            match tokio::time::timeout(NOTIFY_LIMIT, crate::notify::mentioned(&db, &redis, &line, actor, &text, &mentions, &admins)).await {
                 Ok(told) => told,
                 Err(_) => {
                     log::warn!("{room}: the mention rows for a line timed out");
@@ -1975,8 +1972,8 @@ fn notify_line(s: &ChatState, server: &str, room: &str, line: crate::notify::Lin
                 }
             }
         };
-        if tokio::time::timeout(NOTIFY_LIMIT, crate::notify::channel_line(&db, &redis, &server, &channel, &line, actor, &text, &admins, &told)).await.is_err() {
-            log::warn!("{server}/{channel}: the inbox rows for a line timed out");
+        if tokio::time::timeout(NOTIFY_LIMIT, crate::notify::channel_line(&db, &redis, &line, actor, &text, &admins, &told)).await.is_err() {
+            log::warn!("{room}: the inbox rows for a line timed out");
         }
     });
 }
@@ -4955,6 +4952,106 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn who_hears_of_a_line_is_looked_up_by_the_channel_it_is_in() {
+        use crate::auth::tests::{row, test_db, Change, Gap};
+        let gap = Gap::default();
+        let (s, _stop) = state_on(gap.pool().await).await;
+        let mut r = s.redis.clone();
+        let db = test_db().await;
+        let group = format!("lwh{}", std::process::id());
+        sqlx::query("INSERT INTO groups (name, badge, color) VALUES ($1, 'LWH', '#5865f2')").bind(&group).execute(&db).await.unwrap();
+        let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'crew', '#ffffff') RETURNING id").bind(&group).fetch_one(&db).await.unwrap();
+        let names = ["writer", "named", "member", "othernamed", "othermember"].map(|who| format!("{group}{who}"));
+        let mut ids = Vec::new();
+        for (n, name) in names.iter().enumerate() {
+            let id = row(&db, name, Some("h")).await;
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(name).bind(&group).bind(id).execute(&db).await.unwrap();
+            if n < 3 {
+                sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(id).bind(role).execute(&db).await.unwrap();
+            }
+            ids.push(id);
+        }
+        let w = account_who(&names[0], ids[0]);
+        let words = format!("hi @{} and @{}", names[1], names[3]);
+        let mut wrong = Vec::new();
+        for (how, kept, meant) in [("taken", "role", true), ("taken", "role", false), ("taken", "hidden", false), ("renamed", "role", false)] {
+            sqlx::query("UPDATE roles SET perms = $2 WHERE id = $1").bind(role).bind(if kept == "hidden" { crate::group_mod::CHANNELS } else { 0 }).execute(&db).await.unwrap();
+            for query in 1.. {
+                let case = format!("{how}-{kept}-{meant}");
+                let (old, new) = (format!("{group}/{case}-o{query}"), format!("{group}/{case}-n{query}"));
+                crate::set_aside::tests::open_room(&db, &old).await;
+                let uid: Uuid = sqlx::query_scalar("UPDATE channels SET hidden = $2 WHERE server || '/' || name = $1 RETURNING uid").bind(&old).bind(kept == "hidden").fetch_one(&db).await.unwrap();
+                if kept == "role" {
+                    sqlx::query("INSERT INTO channel_roles (server, channel, role_id) SELECT server, name, $2 FROM channels WHERE uid = $1").bind(uid).bind(role).execute(&db).await.unwrap();
+                }
+                let _: i64 = r.del(&[format!("rl:mention:{}:{}", ids[0], ids[1]), format!("rl:mention:{}:{}", ids[0], ids[3])]).await.unwrap();
+                let last: StreamRangeReply = r.xrevrange_count(crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+                let since = last.ids.first().map_or_else(|| "0-0".to_owned(), |e| e.id.clone());
+                let change: Change = {
+                    let (db, redis, old, new) = (db.clone(), s.redis.clone(), old.clone(), new.clone());
+                    Arc::new(move || {
+                        let (db, redis, old, new) = (db.clone(), redis.clone(), old.clone(), new.clone());
+                        Box::pin(async move {
+                            let mut tx = db.begin().await.unwrap();
+                            sqlx::query(&format!("UPDATE channels SET name = split_part($2, '/', 2), {} WHERE server || '/' || name = $1", crate::set_aside::RENAME_KEEPS_KEY)).bind(&old).bind(&new).execute(&mut *tx).await.unwrap();
+                            crate::notify::rename_room(&mut tx, &old, &new, &[]).await.unwrap();
+                            tx.commit().await.unwrap();
+                            crate::set_aside::move_stream(&redis, &old, &new).await.ok().unwrap();
+                            if how == "taken" {
+                                sqlx::query("INSERT INTO channels (server, name, lines_key) SELECT split_part($1, '/', 1), split_part($1, '/', 2), $1 || '~'").bind(&old).execute(&db).await.unwrap();
+                            }
+                        })
+                    })
+                };
+                gap.before(query, change);
+                let said = accept(&s, &old, &group, &w, &words, &[], (None, None), None, meant.then_some(uid), &Saved::default()).await;
+                let mut told: Vec<(String, String)> = Vec::new();
+                for _ in 0..if said.is_ok() { 150 } else { 0 } {
+                    let news: StreamRangeReply = r.xrange(crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+                    told = news
+                        .ids
+                        .iter()
+                        .filter(|e| e.get::<String>("type").as_deref() == Some("notify") && e.get::<String>("actor") == Some(ids[0].to_string()))
+                        .flat_map(|e| {
+                            let to: HashMap<String, i64> = serde_json::from_str(&e.get::<String>("to").unwrap()).unwrap();
+                            to.into_keys().map(move |name| (name, e.get::<String>("kind").unwrap()))
+                        })
+                        .collect();
+                    if told.iter().any(|(_, kind)| kind == "chat") {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                told.sort();
+                let unreached = gap.unreached();
+                let at_old: usize = r.xlen(room_key(&old)).await.unwrap();
+                let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT u.name, n.kind, n.channel FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.user_id = ANY($1) ORDER BY u.name, n.kind").bind(&ids).fetch_all(&db).await.unwrap();
+                let in_other = at_old == 1 && !unreached;
+                let now = if unreached || in_other { &old } else { &new };
+                let mut right: Vec<(String, String)> = if in_other { vec![(names[1].clone(), "mention".into()), (names[2].clone(), "chat".into()), (names[3].clone(), "mention".into()), (names[4].clone(), "chat".into())] } else { vec![(names[1].clone(), "mention".into()), (names[2].clone(), "chat".into())] };
+                right.sort();
+                if said.is_err() {
+                    right.clear();
+                }
+                let stored: Vec<(String, String)> = rows.iter().map(|(name, kind, _)| (name.clone(), kind.clone())).collect();
+                if stored != right || told != right || rows.iter().any(|(_, _, room)| room != now) || said.is_err() && query > 1 && !meant {
+                    wrong.push(format!("{case}, before query {query}: said {}, in the other channel {in_other}, rows {rows:?}, told {told:?}", said.is_ok()));
+                }
+                sqlx::query("DELETE FROM notifications WHERE user_id = ANY($1)").bind(&ids).execute(&db).await.unwrap();
+                let _: i64 = r.del(&[room_key(&old), room_key(&new)]).await.unwrap();
+                if unreached {
+                    assert!(query > 8, "{query}");
+                    break;
+                }
+            }
+        }
+        sqlx::query("DELETE FROM groups WHERE name = $1").bind(&group).execute(&db).await.unwrap();
+        sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&ids).execute(&db).await.unwrap();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn censor_mode_stars_the_word_and_sends_it_while_block_refuses_and_warns() {
         let (s, _stop) = test_state().await;
         let pool = s.db.clone();
@@ -6207,12 +6304,12 @@ mod tests {
         let desk = Desk::wide("bco").await;
         assert_eq!(desk.add("busy", "text").await, 201);
         let (reader, _) = talker(&desk.rig.pool, &desk.server, "bcq").await;
-        let (pool, redis, server, actor) = (desk.rig.pool.clone(), desk.rig.redis.clone(), desk.server.clone(), desk.user);
+        let (pool, redis, actor) = (desk.rig.pool.clone(), desk.rig.redis.clone(), desk.user);
         let uid = desk.uid("busy").await;
         let tell = |n: usize| {
-            let (pool, redis, server) = (pool.clone(), redis.clone(), server.clone());
+            let (pool, redis) = (pool.clone(), redis.clone());
             let line = crate::notify::Line::Said { channel: uid, id: format!("{n}-0") };
-            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &server, "busy", &line, actor, &format!("line {n}"), &[], &[]).await })
+            tokio::spawn(async move { crate::notify::channel_line(&pool, &redis, &line, actor, &format!("line {n}"), &[], &[]).await })
         };
         let mut free = false;
         for _ in 0..TRIES {

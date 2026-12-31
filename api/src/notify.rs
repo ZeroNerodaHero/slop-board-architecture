@@ -716,9 +716,9 @@ impl Line {
         matches!(self, Line::Sealed { .. })
     }
 
-    fn is_in(&self, uid: Uuid) -> bool {
+    fn channel(&self) -> Uuid {
         let (Line::Said { channel, .. } | Line::Sealed { channel, .. }) = self;
-        *channel == uid
+        *channel
     }
 
     async fn place(&self, tx: &mut PgConnection, redis: &Redis) -> Result<Option<i64>, ApiError> {
@@ -753,38 +753,34 @@ fn hears_chat_sql(server: &str, channel: &str, admins: &str) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn channel_line(db: &PgPool, redis: &Redis, server: &str, channel: &str, line: &Line, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) {
-    if let Err(e) = chat_rows(db, redis, server, channel, line, actor, text, admins, told).await {
-        log::warn!("notify: a line in {}: {}", room_of(server, channel), e.message());
+pub(crate) async fn channel_line(db: &PgPool, redis: &Redis, line: &Line, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) {
+    if let Err(e) = chat_rows(db, redis, line, actor, text, admins, told).await {
+        log::warn!("notify: a line in {}: {}", line.channel(), e.message());
     }
 }
 
-async fn chat_rows_turn(room: &str, until: Instant) -> Option<[SemaphorePermit<'static>; 2]> {
+async fn chat_rows_turn(channel: Uuid, until: Instant) -> Option<[SemaphorePermit<'static>; 2]> {
     let mut hash = DefaultHasher::new();
-    room.hash(&mut hash);
+    channel.hash(&mut hash);
     let turns = &ROOM_TURNS[hash.finish() as usize % ROOM_TURNS.len()];
     let turn = timeout_at(until, turns.acquire()).await.ok()?.ok()?;
     let slot = timeout_at(until, CHAT_ROWS.acquire()).await.ok()?.ok()?;
     Some([turn, slot])
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, line: &Line, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) -> Result<(), ApiError> {
-    let room = room_of(server, channel);
+async fn chat_rows(db: &PgPool, redis: &Redis, line: &Line, actor: Uuid, text: &str, admins: &[Uuid], told: &[Uuid]) -> Result<(), ApiError> {
     let until = Instant::now() + CHAT_ROWS_LIMIT;
-    let Some(_turn) = chat_rows_turn(&room, until).await else {
-        log::warn!("notify: a line in {room}: the inbox rows waited too long");
+    let Some(_turn) = chat_rows_turn(line.channel(), until).await else {
+        log::warn!("notify: a line in {}: the inbox rows waited too long", line.channel());
         return Ok(());
     };
     let Some(actor) = actor_by_id(db, actor).await? else { return Ok(()) };
     let words: String = text.chars().take(TEXT_CHARS).collect();
     let left = until.saturating_duration_since(Instant::now()).as_millis().max(1);
     let mut tx = db.begin_with(format!("BEGIN; SET LOCAL statement_timeout = {left}")).await?;
-    let held: Option<Uuid> = sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2 AND kind = 'text' FOR NO KEY UPDATE").bind(server).bind(channel).fetch_optional(&mut *tx).await?;
-    if !held.is_some_and(|uid| line.is_in(uid)) {
-        return Ok(());
-    }
+    let held: Option<(String, String)> = sqlx::query_as("SELECT server, name FROM channels WHERE uid = $1 AND kind = 'text' FOR NO KEY UPDATE").bind(line.channel()).fetch_optional(&mut *tx).await?;
+    let Some((server, channel)) = held else { return Ok(()) };
+    let room = room_of(&server, &channel);
     let Some(place) = line.place(&mut tx, redis).await? else { return Ok(()) };
     sqlx::query("SELECT count(*) FROM (SELECT 1 FROM notifications WHERE kind = 'chat' AND channel = $1 AND read_at IS NULL ORDER BY id FOR UPDATE) held").bind(&room).execute(&mut *tx).await?;
     let sql = format!(
@@ -820,8 +816,8 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, line
         hears = hears_chat_sql("$1", "$2", "$6")
     );
     let rows: Vec<MadeRow> = sqlx::query_as(&sql)
-        .bind(server)
-        .bind(channel)
+        .bind(&server)
+        .bind(&channel)
         .bind(actor.id)
         .bind(&room)
         .bind(&words)
@@ -852,36 +848,36 @@ async fn chat_rows(db: &PgPool, redis: &Redis, server: &str, channel: &str, line
 
 fn mention_targets_sql() -> String {
     format!(
-        "SELECT u.id FROM users u
-         WHERE u.name = ANY($1) AND u.id <> $2 AND u.password_hash IS NOT NULL
+        "SELECT u.id FROM channels c JOIN users u ON u.name = ANY($1)
+         WHERE c.uid = $3 AND c.kind = 'text' AND u.id <> $2 AND u.password_hash IS NOT NULL
            AND COALESCE((u.notify->>'mention')::boolean, true)
-           AND EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = $3 AND m.user_id = u.id)
-           AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.group_name = $3 AND b.user_id = u.id)
-           AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = u.id AND cm.server = $3 AND cm.channel = $4)
-           AND EXISTS (SELECT 1 FROM channels c WHERE c.server = $3 AND c.name = $4 AND c.kind = 'text' AND {sees})
+           AND EXISTS (SELECT 1 FROM memberships m WHERE m.group_name = c.server AND m.user_id = u.id)
+           AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.group_name = c.server AND b.user_id = u.id)
+           AND NOT EXISTS (SELECT 1 FROM channel_mutes cm WHERE cm.user_id = u.id AND cm.server = c.server AND cm.channel = c.name)
+           AND {sees}
          ORDER BY u.id",
-        sees = crate::groups::sees_sql("u.id", "u.id = ANY($5)")
+        sees = crate::groups::sees_sql("u.id", "u.id = ANY($4)")
     )
 }
 
-async fn mention_targets(db: &PgPool, (server, channel): (&str, &str), actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+async fn mention_targets(db: &PgPool, channel: Uuid, actor: Uuid, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
     let sql = mention_targets_sql();
-    sqlx::query_scalar(&sql).bind(names).bind(actor).bind(server).bind(channel).bind(admins).fetch_all(db).await
+    sqlx::query_scalar(&sql).bind(names).bind(actor).bind(channel).bind(admins).fetch_all(db).await
 }
 
 pub(crate) async fn channel_uid(db: &PgPool, (server, channel): (&str, &str)) -> Result<Option<Uuid>, sqlx::Error> {
     sqlx::query_scalar("SELECT uid FROM channels WHERE server = $1 AND name = $2").bind(server).bind(channel).fetch_optional(db).await
 }
 
-async fn mention_rows(db: &PgPool, redis: &Redis, channel: Uuid, line: &Line, actor: Uuid, words: &str, targets: &[Uuid]) -> Result<(String, Vec<MadeRow>), ApiError> {
-    if targets.is_empty() || !line.is_in(channel) {
+async fn mention_rows(db: &PgPool, redis: &Redis, line: &Line, actor: Uuid, words: &str, targets: &[Uuid]) -> Result<(String, Vec<MadeRow>), ApiError> {
+    if targets.is_empty() {
         return Ok(Default::default());
     }
     let mut tx = db.begin().await?;
-    let room: Option<String> = sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(channel).fetch_optional(&mut *tx).await?;
+    let room: Option<String> = sqlx::query_scalar("SELECT server || '/' || name FROM channels WHERE uid = $1 FOR KEY SHARE").bind(line.channel()).fetch_optional(&mut *tx).await?;
     let Some(room) = room else { return Ok(Default::default()) };
     if line.place(&mut tx, redis).await?.is_none() {
         return Ok(Default::default());
@@ -926,31 +922,28 @@ async fn unthrottled(redis: &Redis, actor: Uuid, targets: Vec<Uuid>) -> Vec<Uuid
     kept
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), line: &Line, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
-    match mention_notes(db, redis, (server, channel), line, actor, text, names, admins).await {
+pub(crate) async fn mentioned(db: &PgPool, redis: &Redis, line: &Line, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Vec<Uuid> {
+    match mention_notes(db, redis, line, actor, text, names, admins).await {
         Ok(told) => told,
         Err(e) => {
-            log::warn!("notify: a mention in {server}/{channel}: {}", e.message());
+            log::warn!("notify: a mention in {}: {}", line.channel(), e.message());
             Vec::new()
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn mention_notes(db: &PgPool, redis: &Redis, (server, channel): (&str, &str), line: &Line, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, ApiError> {
+async fn mention_notes(db: &PgPool, redis: &Redis, line: &Line, actor: Uuid, text: &str, names: &[String], admins: &[Uuid]) -> Result<Vec<Uuid>, ApiError> {
     if names.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(uid) = channel_uid(db, (server, channel)).await? else { return Ok(Vec::new()) };
-    let targets = mention_targets(db, (server, channel), actor, names, admins).await?;
+    let targets = mention_targets(db, line.channel(), actor, names, admins).await?;
     if targets.is_empty() {
         return Ok(Vec::new());
     }
     let Some(actor) = actor_by_id(db, actor).await? else { return Ok(Vec::new()) };
     let targets = unthrottled(redis, actor.id, targets).await;
     let words: String = text.chars().take(MENTION_CHARS).collect();
-    let (room, rows) = mention_rows(db, redis, uid, line, actor.id, &words, &targets).await?;
+    let (room, rows) = mention_rows(db, redis, line, actor.id, &words, &targets).await?;
     if rows.is_empty() {
         return Ok(Vec::new());
     }
@@ -1491,10 +1484,10 @@ mod tests {
     #[test]
     fn the_mention_queries_bind_what_they_use() {
         let channel = mention_targets_sql();
-        for n in 1..=5 {
+        for n in 1..=4 {
             assert!(channel.contains(&format!("${n}")), "${n} in {channel}");
         }
-        assert!(!channel.contains("$6"));
+        assert!(!channel.contains("$5"));
     }
 
     #[test]
@@ -1530,10 +1523,10 @@ mod tests {
     }
 
     async fn says(pool: &PgPool, place: (&str, &str), actor: Uuid, names: &[String], text: &str) -> Vec<Uuid> {
-        let targets = mention_targets(pool, place, actor, names, &[]).await.unwrap();
         let uid = channel_uid(pool, place).await.unwrap().unwrap();
+        let targets = mention_targets(pool, uid, actor, names, &[]).await.unwrap();
         let redis = crate::connect_redis(&std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379/15".into())).await;
-        mention_rows(pool, &redis, uid, &a_line(uid), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets).await.unwrap();
+        mention_rows(pool, &redis, &a_line(uid), actor, &text.chars().take(MENTION_CHARS).collect::<String>(), &targets).await.unwrap();
         targets
     }
 
@@ -1659,9 +1652,9 @@ mod tests {
             assert_eq!(mention_count(&pool, user, &room).await, (0, 0));
         }
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 1));
-        let admitted = mention_targets(&pool, place, sender, &[n("x")], &[blind]).await.unwrap();
+        let admitted = mention_targets(&pool, channel_uid(&pool, place).await.unwrap().unwrap(), sender, &[n("x")], &[blind]).await.unwrap();
         assert_eq!(admitted, vec![blind], "a site admin sees every channel");
-        assert!(mention_targets(&pool, (&group, "nowhere"), sender, &[n("s")], &[]).await.unwrap().is_empty());
+        assert!(mention_targets(&pool, Uuid::from_u128(rand::random()), sender, &[n("s")], &[]).await.unwrap().is_empty());
 
         assert!(channel_read(&pool, sees, false, &room, None, None).await.unwrap(), "reading the channel reads its mention");
         assert_eq!(mention_count(&pool, sees, &room).await, (1, 0));
@@ -1771,7 +1764,7 @@ mod tests {
                 writes.push(tokio::spawn(async move {
                     match way {
                         "dm" => dm_row(&s, &to, &me, None, "new", false).await.map(|_| ()),
-                        _ => mention_rows(&s.db, &s.redis, uid, &a_line(uid), me.id, "new", &[to.id]).await.map(|_| ()),
+                        _ => mention_rows(&s.db, &s.redis, &a_line(uid), me.id, "new", &[to.id]).await.map(|_| ()),
                     }
                 }));
             }
@@ -1813,7 +1806,7 @@ mod tests {
         let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM notifications WHERE user_id = $1 FOR UPDATE").bind(moderator).fetch_one(&mut *held_open).await.unwrap();
         let says = |actor: Uuid, targets: Vec<Uuid>| {
             let (db, redis) = (s.db.clone(), s.redis.clone());
-            tokio::spawn(async move { mention_rows(&db, &redis, uid, &a_line(uid), actor, "hi", &targets).await.map(|(_, rows)| rows.len()).map_err(|e| e.message().to_owned()) })
+            tokio::spawn(async move { mention_rows(&db, &redis, &a_line(uid), actor, "hi", &targets).await.map(|(_, rows)| rows.len()).map_err(|e| e.message().to_owned()) })
         };
         let pause = || tokio::time::sleep(std::time::Duration::from_millis(150));
         let first = says(talker, vec![moderator]);
@@ -1854,8 +1847,8 @@ mod tests {
         let held = hold_rows(&pool, &run, "DELETE ON notifications", &format!("OLD.kind = 'follow' AND OLD.user_id = '{}'", to.id)).await;
         let (dm, chat, mention, ()) = tokio::join!(
             dm_row(&s, to, from, None, "hi", false),
-            chat_rows(&s.db, &s.redis, &run, "general", &line, from.id, "hi", &[], &[]),
-            mention_notes(&s.db, &s.redis, (&run, "general"), &line, from.id, "hi", std::slice::from_ref(&to.name), &[]),
+            chat_rows(&s.db, &s.redis, &line, from.id, "hi", &[], &[]),
+            mention_notes(&s.db, &s.redis, &line, from.id, "hi", std::slice::from_ref(&to.name), &[]),
             let_go_after_a_cut(held),
         );
         let after: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut s.redis.clone(), presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();

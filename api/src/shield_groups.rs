@@ -1726,8 +1726,8 @@ async fn post_sealed(s: AppState, group: String, channel: String, me: Option<Acc
     let line = crate::db_pool::follow_up(|| sealed_lines_by_id(&s.db, Some(me.id), &at.server, &ids)).await?.into_iter().next().ok_or_else(|| err(StatusCode::NOT_FOUND, "no such line"))?;
     let admins: Vec<Uuid> = s.admins.iter().map(|a| a.id).collect();
     let noted = crate::notify::Line::Sealed { channel: at.uid, id };
-    let told = crate::notify::mentioned(&s.db, &s.redis, (&at.server, &at.channel), &noted, me.id, "", &mentions, &admins).await;
-    crate::notify::channel_line(&s.db, &s.redis, &at.server, &at.channel, &noted, me.id, "", &admins, &told).await;
+    let told = crate::notify::mentioned(&s.db, &s.redis, &noted, me.id, "", &mentions, &admins).await;
+    crate::notify::channel_line(&s.db, &s.redis, &noted, me.id, "", &admins, &told).await;
     groups::tell_channel(&s, &at.server, at.uid, "sealed", json!({ "channel": at.channel, "line": line })).await;
     log::info!("{}: sealed line in {}/{} ({} blobs)", me.name, at.server, at.channel, blobs.len());
     Ok(no_store(StatusCode::CREATED, line))
@@ -3199,6 +3199,72 @@ mod tests {
                     }
                     sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3)").bind(&r.group).bind(&old).bind(&new).execute(&r.pool).await.unwrap();
                     sqlx::query("DELETE FROM notifications WHERE user_id = $1").bind(r.bob.id).execute(&r.pool).await.unwrap();
+                    if unreached {
+                        assert!(query > sight, "{query}");
+                        break;
+                    }
+                }
+            }
+            r.drop().await;
+            assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        }
+
+        #[tokio::test]
+        #[ignore]
+        async fn who_hears_of_a_sealed_line_is_looked_up_by_the_channel_it_is_in() {
+            use crate::auth::tests::{Change, Gap};
+            let r = room("h").await;
+            let sid = Uuid::from_u128(rand::random::<u128>() & !(0xf << 76) & !(0x3 << 62) | (0x4 << 76) | (0x2 << 62));
+            flip_core(&r.pool, &r.group, r.owner.id, &r.flip_body(sid, &[&r.owner, &r.bob]), 500).await.unwrap();
+            sqlx::query("INSERT INTO memberships (name, group_name, user_id) VALUES ($1, $2, $3)").bind(&r.names[2]).bind(&r.group).bind(r.carol.id).execute(&r.pool).await.unwrap();
+            let role: Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color) VALUES ($1, 'crew', '#ffffff') RETURNING id").bind(&r.group).fetch_one(&r.pool).await.unwrap();
+            sqlx::query("INSERT INTO role_members (user_id, role_id) VALUES ($1, $2)").bind(r.bob.id).bind(role).execute(&r.pool).await.unwrap();
+            let gap = Gap::default();
+            let s = crate::test_state(gap.pool().await, shield::Config::from_vars(|k| k.starts_with("SHIELD_").then(|| "1".to_owned()))).await;
+            let mut redis = s.redis.clone();
+            let mut wrong = Vec::new();
+            let sight = 3;
+            for (how, mentions) in [("taken", vec![r.names[1].clone(), r.names[2].clone()]), ("taken", vec![]), ("renamed", vec![r.names[1].clone(), r.names[2].clone()]), ("renamed", vec![])] {
+                let kind = if mentions.is_empty() { "chat" } else { "mention" };
+                for query in 1.. {
+                    let (old, new) = (format!("o{query}"), format!("n{query}"));
+                    let cid: Uuid = sqlx::query_scalar("INSERT INTO channels (server, name) VALUES ($1, $2) RETURNING uid").bind(&r.group).bind(&old).fetch_one(&r.pool).await.unwrap();
+                    sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, $2, $3)").bind(&r.group).bind(&old).bind(role).execute(&r.pool).await.unwrap();
+                    let limits = [format!("rl:sealed:{}:{}", r.owner.id, r.group), format!("rl:mention:{}:{}", r.owner.id, r.bob.id), format!("rl:mention:{}:{}", r.owner.id, r.carol.id)];
+                    let _: i64 = redis::AsyncCommands::del(&mut redis, &limits).await.unwrap();
+                    let since: redis::streams::StreamRangeReply = redis::AsyncCommands::xrevrange_count(&mut redis, crate::presence::EVENTS_KEY, "+", "-", 1).await.unwrap();
+                    let since = since.ids.first().map_or_else(|| "0-0".to_owned(), |e| e.id.clone());
+                    let change: Change = {
+                        let (db, group, old, new) = (r.pool.clone(), r.group.clone(), old.clone(), new.clone());
+                        std::sync::Arc::new(move || {
+                            let (db, group, old, new) = (db.clone(), group.clone(), old.clone(), new.clone());
+                            Box::pin(async move {
+                                let mut tx = db.begin().await.unwrap();
+                                sqlx::query("UPDATE channels SET name = $3 WHERE server = $1 AND name = $2").bind(&group).bind(&old).bind(&new).execute(&mut *tx).await.unwrap();
+                                crate::notify::rename_room(&mut tx, &crate::notify::room_of(&group, &old), &crate::notify::room_of(&group, &new), &[]).await.unwrap();
+                                tx.commit().await.unwrap();
+                                if how == "taken" {
+                                    sqlx::query("INSERT INTO channels (server, name) VALUES ($1, $2)").bind(&group).bind(&old).execute(&db).await.unwrap();
+                                }
+                            })
+                        })
+                    };
+                    gap.before(query, change);
+                    let body: SealedBody = serde_json::from_value(json!({ "sealed": envelope(sid, cid, &r.owner), "mentions": mentions })).unwrap();
+                    let sent = post_sealed(s.clone(), r.group.clone(), old.clone(), Some(r.account(0, &r.owner)), Ok(Json(body)), Saved::default()).await;
+                    let unreached = gap.unreached();
+                    let status = sent.map_or_else(|e| e.status(), |answer| answer.status());
+                    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT u.name, n.kind, n.channel FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.user_id = ANY($1) ORDER BY n.id").bind(vec![r.bob.id, r.carol.id]).fetch_all(&r.pool).await.unwrap();
+                    let news: redis::streams::StreamRangeReply = redis::AsyncCommands::xrange(&mut redis, crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
+                    let told: Vec<String> = news.ids.iter().filter(|e| e.get::<String>("type").as_deref() == Some("notify") && e.get::<String>("actor") == Some(r.owner.id.to_string())).flat_map(|e| serde_json::from_str::<HashMap<String, i64>>(&e.get::<String>("to").unwrap()).unwrap().into_keys()).collect();
+                    let refused = query <= sight && !unreached;
+                    let now = crate::notify::room_of(&r.group, if unreached { &old } else { &new });
+                    let right = if refused { status.is_client_error() && rows.is_empty() && told.is_empty() } else { status == StatusCode::CREATED && rows == [(r.names[1].clone(), kind.to_owned(), now)] && told == [r.names[1].clone()] };
+                    if !right {
+                        wrong.push(format!("{how}, {} mentions, before query {query}: {status}, rows {rows:?}, told {told:?}", mentions.len()));
+                    }
+                    sqlx::query("DELETE FROM channels WHERE server = $1 AND name IN ($2, $3)").bind(&r.group).bind(&old).bind(&new).execute(&r.pool).await.unwrap();
+                    sqlx::query("DELETE FROM notifications WHERE user_id = ANY($1)").bind(vec![r.bob.id, r.carol.id]).execute(&r.pool).await.unwrap();
                     if unreached {
                         assert!(query > sight, "{query}");
                         break;

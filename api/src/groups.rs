@@ -2512,12 +2512,12 @@ mod tests {
         }
 
         async fn says(&self, channel: &str, text: &str) {
-            notify::channel_line(&self.s.db, &self.s.redis, &self.group, channel, &self.line(channel).await, self.owner.id, text, &[], &[]).await;
+            notify::channel_line(&self.s.db, &self.s.redis, &self.line(channel).await, self.owner.id, text, &[], &[]).await;
         }
 
         async fn names(&self, channel: &str, who: &Account) -> Vec<Uuid> {
             let _: i64 = redis::cmd("DEL").arg(format!("rl:mention:{}:{}", self.owner.id, who.id)).query_async(&mut self.s.redis.clone()).await.unwrap();
-            notify::mentioned(&self.s.db, &self.s.redis, (&self.group, channel), &self.line(channel).await, self.owner.id, "hey you", &[who.name.clone()], &[]).await
+            notify::mentioned(&self.s.db, &self.s.redis, &self.line(channel).await, self.owner.id, "hey you", &[who.name.clone()], &[]).await
         }
 
         async fn old_row(&self, channel: &str) -> i64 {
@@ -2563,7 +2563,7 @@ mod tests {
             let id = format!("{}-{}", presence::now_ms(), SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
             let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
             crate::history::store(&self.s.db, &self.key().await, &id, (&who.name, Some(who.id)), text, None, (None, None), true, &[], None, &[]).await.unwrap();
-            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Said { channel, id: id.clone() }, who.id, text, &[], told).await;
+            notify::channel_line(&self.s.db, &self.s.redis, &notify::Line::Said { channel, id: id.clone() }, who.id, text, &[], told).await;
             id
         }
 
@@ -2578,7 +2578,7 @@ mod tests {
 
         async fn rings(&self, who: &Account, id: &str, text: &str) {
             let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
-            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Said { channel, id: id.to_owned() }, who.id, text, &[], &[]).await;
+            notify::channel_line(&self.s.db, &self.s.redis, &notify::Line::Said { channel, id: id.to_owned() }, who.id, text, &[], &[]).await;
         }
 
         async fn key(&self) -> String {
@@ -2593,7 +2593,7 @@ mod tests {
                 .await
                 .unwrap();
             let notify::Line::Said { channel, .. } = self.line("memes").await else { unreachable!() };
-            notify::channel_line(&self.s.db, &self.s.redis, &self.group, "memes", &notify::Line::Sealed { channel, id }, who.id, "", &[], &[]).await;
+            notify::channel_line(&self.s.db, &self.s.redis, &notify::Line::Sealed { channel, id }, who.id, "", &[], &[]).await;
             id
         }
 
