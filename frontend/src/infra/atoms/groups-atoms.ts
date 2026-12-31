@@ -238,6 +238,8 @@ const exploreDoubted = () => {
   exploreDoubts += 1;
 };
 
+const exploreRead = () => signedIn() || stillRead(EXPLORE);
+
 const withPresses = (found: Explore, askedAt: number): Explore => ({ ...found, yours: found.yours.map((server) => withOwnMarks(server, askedAt)) });
 
 function freshExplore() {
@@ -262,7 +264,7 @@ function askExplore(slow = new Set<() => void>(), again = false): Promise<Explor
   const viewer = exploreViewers;
   const askedAt = marksNow();
   const ask = ++exploreAsks;
-  const stay = new Stay(() => signedIn() || stillRead(EXPLORE));
+  const stay = new Stay(exploreRead);
   exploreStays.set(ask, stay);
   keepStay(EXPLORE, stay);
   let late = false;
@@ -743,6 +745,7 @@ export function clearGroupsStatus() {
 }
 
 onAccountLeft(() => {
+  heldExplore = null;
   clearGroupsStatus();
   store.set(groupsBusyAtom, false);
   store.set(joinErrorAtom, '');

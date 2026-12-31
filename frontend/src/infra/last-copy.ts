@@ -184,6 +184,7 @@ export function lastCopy<T>({ name, most, now, slim, open, from }: CopyOptions<T
     save,
     drop() {
       held = null;
+      written = undefined;
       unsaved.delete(save);
       remove(key);
       for (const run of listeners) run();

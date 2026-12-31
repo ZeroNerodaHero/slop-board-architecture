@@ -136,3 +136,13 @@ test('a change to the copy itself is told and saved with its old time', () => {
   assert.equal(copy.read(), undefined)
   assert.equal(texts.has(KEY), false)
 })
+
+test('a dropped copy is written again when the same words are still there', () => {
+  const copy = make()
+  live = { data: ['a'], at: NOW }
+  copy.save()
+  copy.drop()
+  assert.equal(texts.has(KEY), false)
+  copy.save()
+  assert.deepEqual(make().read(), ['a'])
+})

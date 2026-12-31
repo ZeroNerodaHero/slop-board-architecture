@@ -783,9 +783,11 @@ board's name are one link, with a rule in the board's colour under the row.
 - It keeps its place by history entry (`place`), so back lands on the same thread, also after a reload, and a fresh visit starts at
   the top. A place (`ListSpot` in `phone-spot.ts`) is the scroll and the thread at the top. In the same display, width and hidden
   words the scroll is used; after a change of one of them the thread goes to the top, or the next one when it is hidden. A
-  new sort starts at the top. In rows a turned phone keeps the scroll, since rows have one height.
+  new sort starts at the top. In rows a turned phone keeps the scroll, since rows have one height. Display, width and hidden words
+  are one short text for this (`lookOf`).
 - A phone thread keeps its scroll the same way (`thread-tops`, `infra/kept-tops.ts`): a step back or a reload lands where
   it was left, and loads more posts first when it has to. A new visit starts at the top or at the post in the address.
+- The places of both lists start again when the account leaves, in this tab or another. The board or thread on screen stays where it is.
 - `PhoneBar` ends with `PhoneYou`, the picture of the home header. A long board name is cut before it reaches the buttons.
   The arrow, the name and the + sit on the picture's centre line, 25.5px from the top of the row.
 - `PhoneBoardBar` adds the only new-thread button on a phone, a + at the left of the buttons. The archive has none, and has the small word `archive` behind the name.

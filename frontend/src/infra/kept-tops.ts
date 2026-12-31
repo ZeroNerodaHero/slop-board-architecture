@@ -1,4 +1,5 @@
-import { readKept, writeKept } from './session-kept.ts';
+import { onAccountLeft } from '@/infra/atoms/auth-atoms';
+import { lastOut, readKept, writeKept } from '@/infra/session-kept';
 
 const KEEP = 50;
 
@@ -8,8 +9,17 @@ export interface Kept<T> {
 }
 
 export function keptPlaces<T>(name: string): Kept<T> {
-  const tops = new Map(readKept<[string, T]>(name).list);
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => writeKept(name, [...tops]));
+  const { list, left } = readKept<[string, T]>(name);
+  const tops = new Map(left ? [] : list);
+  let out = lastOut();
+  const save = () => writeKept(name, [...tops], out);
+  if (left) save();
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', save);
+  onAccountLeft(() => {
+    tops.clear();
+    out = lastOut();
+    save();
+  });
   return {
     get: (place) => tops.get(place),
     set: (place, top) => {

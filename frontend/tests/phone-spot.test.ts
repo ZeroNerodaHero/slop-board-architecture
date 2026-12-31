@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { firstBelow, placeOf, spotAt, spotTop } from '../src/app/board/phone-spot.ts'
+await import('./alias.ts')
+
+const { firstBelow, lookOf, placeOf, spotAt, spotTop } = await import('../src/app/board/phone-spot.ts')
 
 const page = (scrollTop: number, heights: number[], padding = 0) => {
   let top = 50 + padding - scrollTop
@@ -41,4 +43,14 @@ test('a hidden thread gives its place to the next one', () => {
   assert.equal(placeOf('b', ['a', 'd'], ['a', 'b', 'c', 'd']), 1)
   assert.equal(placeOf('d', ['a'], ['a', 'b', 'c', 'd']), -1)
   assert.equal(placeOf(null, ['a'], []), -1)
+})
+
+test('a look is another one after a change of display, width or words, and stays short', () => {
+  const looks = [lookOf('rows', 390, []), lookOf('cards', 390, []), lookOf('cards', 375, []), lookOf('rows', 390, ['spoiler']), lookOf('rows', 390, ['spoiler', 'ending']), lookOf('cards', 390, ['spoiler'])]
+  assert.equal(new Set(looks).size, looks.length)
+  assert.equal(lookOf('rows', 390, ['spoiler']), lookOf('rows', 667, ['spoiler']))
+  assert.deepEqual(
+    looks.map((look) => look.length),
+    [9, 14, 14, 9, 9, 14]
+  )
 })

@@ -1,6 +1,6 @@
 import { lastLogin } from './login-mark.ts';
 
-const lastOut = (): string => lastLogin().split(' ')[1] ?? '';
+export const lastOut = (): string => lastLogin().split(' ')[1] ?? '';
 
 export function readKept<T>(key: string): { list: T[]; left: boolean } {
   try {
@@ -12,9 +12,9 @@ export function readKept<T>(key: string): { list: T[]; left: boolean } {
   return { list: [], left: false };
 }
 
-export function writeKept(key: string, list: unknown[]): void {
+export function writeKept(key: string, list: unknown[], out = lastOut()): void {
   try {
-    sessionStorage.setItem(key, JSON.stringify({ out: lastOut(), list }));
+    sessionStorage.setItem(key, JSON.stringify({ out, list }));
   } catch {
     return;
   }
