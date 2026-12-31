@@ -109,7 +109,7 @@ export function report(kind: ReportKind, err: unknown, options: ReportOptions = 
 
 export function installReporting(): void {
   addEventListener('error', (e) => {
-    if (!(e instanceof ErrorEvent)) return;
+    if (!(e instanceof ErrorEvent) || e.message.startsWith('ResizeObserver loop')) return;
     report('error', e.error ?? e.message, { source: e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : undefined });
   });
   addEventListener('unhandledrejection', (e) => report('rejection', e.reason));
