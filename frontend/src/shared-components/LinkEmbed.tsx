@@ -39,6 +39,7 @@ export function LinkCard({ embed, from, className, onHide }: { embed: Embed; fro
   const picture = image ?? null;
   if (!title && !picture) return null;
   const domain = siteOf(url);
+  const besideHide = !!onHide && !picture;
   return (
     <span data-link-embed={domain} className={cn(CARD, className)}>
       <ExternalLink
@@ -59,11 +60,14 @@ export function LinkCard({ embed, from, className, onHide }: { embed: Embed; fro
             )}
           </span>
         ) : (
-          <span data-embed-title="" className="line-clamp-2 px-2.5 pt-2 text-[13px] font-semibold leading-snug text-textPrimary [overflow-wrap:anywhere]">
+          <span
+            data-embed-title=""
+            className={cn('line-clamp-2 px-2.5 pt-2 text-[13px] font-semibold leading-snug text-textPrimary [overflow-wrap:anywhere]', besideHide && 'pr-9 max-md:pr-12')}
+          >
             {signPieces(title ?? '')}
           </span>
         )}
-        <span className="flex items-center justify-between gap-2 px-2.5 py-2">
+        <span className={cn('flex items-center justify-between gap-2 px-2.5 py-2', besideHide && 'max-md:pr-12')}>
           <span data-embed-site="" className={CHIP}>
             <RiGlobalLine aria-hidden size={12} className="shrink-0" />
             <span className="truncate">{site || domain}</span>

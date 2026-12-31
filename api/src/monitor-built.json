@@ -1739,7 +1739,7 @@
         "Only the first link in a message gets a card.",
         "Hide the card on your own message with hide embed (x). In a group, if that did not work, the card comes back and a notice says so.",
         "Turn cards off for yourself in settings, chat, show in chat.",
-        "Wikipedia links show the start of the article."
+        "Wikipedia links show the start of the article. A Reddit post shows its title, from a short link too. Links from Reddit's share button get no card."
       ],
       "also": [
         "embeds",
