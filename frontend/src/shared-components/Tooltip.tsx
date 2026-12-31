@@ -103,6 +103,18 @@ function spotInside(wrapper: HTMLElement, tip: HTMLElement, row: Box): [number, 
   return [right - width, Math.max(row.top, Math.min(under, row.bottom - height))];
 }
 
+const LINES = { maxWidth: '', width: 'max-content', whiteSpace: 'normal', overflowWrap: 'anywhere' };
+
+function oneLine(tip: HTMLElement) {
+  for (const key of Object.keys(LINES) as (keyof typeof LINES)[]) tip.style[key] = '';
+}
+
+function keepInWindow(tip: HTMLElement, vw: number) {
+  oneLine(tip);
+  const { whiteSpace, width } = getComputedStyle(tip);
+  if (whiteSpace === 'nowrap' && EDGE + parseFloat(width) > vw) Object.assign(tip.style, LINES, { maxWidth: `${vw - 2 * EDGE}px` });
+}
+
 function hostOf(wrapper: HTMLElement): HTMLElement {
   return wrapper.closest<HTMLElement>(HOSTS) ?? document.body;
 }
@@ -280,10 +292,12 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
         el.style.top = `${y}px`;
         return;
       }
-      const h = el.offsetHeight;
       const vw = document.documentElement.clientWidth;
       const vh = document.documentElement.clientHeight;
-      if (beside && asked === undefined) {
+      const card = beside && asked === undefined;
+      if (!card) keepInWindow(el, vw);
+      const h = el.offsetHeight;
+      if (card) {
         const side = wrapper.current?.closest<HTMLElement>(`[${CARD_SIDE_ATTR}]`) ?? null;
         const line = side && wrapper.current?.closest<HTMLElement>('p');
         const spot = placeCard({
@@ -331,7 +345,7 @@ export function Tooltip({ content, at: asked, id, className, hideOnPress = false
       grew.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
-      el.style.maxWidth = '';
+      oneLine(el);
       el.style.paddingBlock = '';
     };
   }, [drawn, at, asked, host, beside, sides, inside]);
