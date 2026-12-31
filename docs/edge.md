@@ -55,6 +55,10 @@ without any purge (nginx has no purge, and the api on the node cannot reach it):
   `/api/config/turnstile`, `/api/oauth/providers`.
 - everything else under `/api` (chat pictures and thumbs, videos, avatars, emotes, about files, cards), 60 s, then
   revalidated with `If-None-Match` where the api sends an `ETag`.
+- a small picture (`?thumb=`) that is not made within 250 ms is answered with the full one, `private, no-store` and no
+  `ETag`, so nobody keeps it under the small one's address. The small one is made meanwhile, once per api copy however many ask
+  (`new_thumb` in `chat_images.rs`), and the next request gets it. A picture that never gets a small one (small already, moving,
+  broken) keeps the usual headers.
 - never: anything `private`/`no-store`, anything with `Set-Cookie`, any write, DMs, private groups,
   admin, stats. The api answers `private, no-store` to anything that sets no `Cache-Control` (`media::no_store_by_default`).
 
