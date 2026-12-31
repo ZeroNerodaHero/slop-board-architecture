@@ -1,4 +1,4 @@
-import { inTime, messageOf, refusedForSure } from '@/infra/api';
+import { inTime, messageOf, refusedForSure, statusOf } from '@/infra/api';
 import { NoAnswer } from '@/infra/ask-beside';
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { store } from '@/infra/store';
@@ -50,12 +50,13 @@ async function ending<T>({ doing = 'saved', tries, send, look }: Asked<T>, isLas
   try {
     return await inTime(send);
   } catch (err) {
-    if (refusedForSure(err) || !same()) throw err;
-    if (!isLast()) throw new Overtaken();
+    const slowed = statusOf(err) === 429;
+    if ((refusedForSure(err) && !slowed) || !same()) throw err;
+    if (!isLast()) throw slowed ? err : new Overtaken();
     const done = await look().catch(() => undefined);
     if (!same()) throw err;
-    if (!isLast()) throw new Overtaken();
-    if (done === undefined) throw tries ? new Unknown(tries.replaceAll(': ', ':\u00a0'), err) : err;
+    if (!isLast()) throw slowed ? err : new Overtaken();
+    if (done === undefined) throw tries && !slowed ? new Unknown(tries.replaceAll(': ', ':\u00a0'), err) : err;
     if (done !== null) return done;
     const end = err instanceof NoAnswer ? new Error(`not ${doing}: ${err.message}`) : err;
     if (end instanceof Error) notDone.add(end);

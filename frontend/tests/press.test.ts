@@ -124,6 +124,44 @@ test('a press is given up after 20 seconds, a look after 10, a call without a pr
   }
 })
 
+test('each press names itself, a look and a call without a press do not', async () => {
+  const { fetch } = globalThis
+  const named: [string, string | null][] = []
+  globalThis.fetch = (async (_: string, init: RequestInit) => {
+    named.push([init.method!, new Headers(init.headers).get('x-press')])
+    if (init.method === 'POST') throw late()
+    return new Response(JSON.stringify({ name: 'pal1' }), { status: 200 })
+  }) as typeof fetch
+  try {
+    for (let i = 0; i < 2; i += 1) await presses.kick('garden', 'pal1').catch(() => undefined)
+    await api.kickMember('garden', 'pal1').catch(() => undefined)
+  } finally {
+    globalThis.fetch = fetch
+  }
+  assert.deepEqual(named.map(([method, id]) => [method, id !== null]), [['POST', true], ['GET', false], ['POST', true], ['GET', false], ['POST', false]])
+  assert.match(named[0]![1]!, /^[0-9a-f-]{36}$/)
+  assert.notEqual(named[0]![1], named[2]![1])
+})
+
+for (const [how, look, told] of [
+  ['done', () => null, null],
+  ['not done', () => ({ name: 'pal1' }), 'slow down'],
+  ['not known', () => undefined, 'slow down']
+] as const)
+  test(`a press the browser sent twice, the second one too fast, ${how}`, async () => {
+    const { fetch } = globalThis
+    globalThis.fetch = (async (_: string, init: RequestInit) => {
+      if (init.method === 'POST') return new Response(JSON.stringify({ error: 'slow down' }), { status: 429 })
+      const member = look()
+      return new Response(JSON.stringify(member ?? { error: 'gone' }), { status: member === undefined ? 500 : member === null ? 404 : 200 })
+    }) as typeof fetch
+    try {
+      assert.equal(await presses.kick('garden', 'pal1').then(() => null, messageOf), told)
+    } finally {
+      globalThis.fetch = fetch
+    }
+  })
+
 const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true, emotes: true, filter: true }
 const ROLE = { name: 'new role', color: '#58a6ff', perms: PERMS, channels: [], cooldown: 0 }
 const roomOf = (more: object = {}) => ({ name: 'garden', owner: true, public: true, adult: false, adult_locked: true, member_order: 'name', channels: [{ name: 'general', uid: 'u1' }, { name: 'music', uid: 'u2' }], roles: [{ ...ROLE, id: 'r1', name: 'helpers' }], holders: { r1: ['pal1'] }, shield: { id: 's1', keepers: [] }, ...more })

@@ -1,4 +1,5 @@
 const playwright = process.env.LIST ? null : require('./browser');
+const http = require('http');
 const { availableParallelism } = require('os');
 const { becomes, ENDS, OUTSIDE, site } = require('./manage-mock');
 const { pressSave } = require('./save-key');
@@ -14,7 +15,26 @@ const same = (now, want, what) => {
   if (JSON.stringify(now) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(now)}, not ${JSON.stringify(want)}`);
 };
 
-async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set, path = '/groups/garden?manage', ready = '#chat-lines [data-line-actions]' } = {}) {
+const cutter = async (at) => {
+  const server = http.createServer({ keepAliveTimeout: 60000 }, async (req, res) => {
+    const { pathname } = new URL(req.url, BASE);
+    if (!/^\/(api|chat|rt)\//.test(pathname)) {
+      const from = await fetch(new URL(req.url, BASE));
+      res.writeHead(from.status, { 'content-type': from.headers.get('content-type') ?? 'text/plain' });
+      return res.end(Buffer.from(await from.arrayBuffer()));
+    }
+    let raw = '';
+    for await (const part of req) raw += part;
+    const answer = await at.respond(req.method, pathname, raw ? JSON.parse(raw) : null, req.headers['x-press']);
+    if (!answer) return req.socket.destroy();
+    res.writeHead(answer[0], { 'content-type': 'application/json' });
+    return res.end(JSON.stringify(answer[1]));
+  });
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  return { base: `http://127.0.0.1:${server.address().port}`, close: () => (server.closeAllConnections(), server.close()) };
+};
+
+async function open(browser, phone, { width = 1280, text = 100, height = 700, members = [], crowd = null, waits = null, set, cuts = false, path = '/groups/garden?manage', ready = '#chat-lines [data-line-actions]' } = {}) {
   const at = site(crowd);
   set?.(at);
   at.room.roster.push(...members);
@@ -38,9 +58,11 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
       if (type === 'sub') socket.send(JSON.stringify({ type: 'subbed', rev, topics }));
     });
   });
-  const host = new URL(BASE).host;
+  const front = cuts ? await cutter(at) : { base: BASE };
+  if (cuts) context.on('close', front.close);
+  const host = new URL(front.base).host;
   await context.route((url) => url.host !== host, (route) => route.fulfill({ status: 404, body: '' }));
-  await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
+  if (!cuts) await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const answer = await at.respond(route.request().method(), new URL(route.request().url()).pathname, route.request().postDataJSON?.());
     if (!answer) return route.abort('connectionreset').catch(() => undefined);
     const [status, body] = answer;
@@ -48,7 +70,7 @@ async function open(browser, phone, { width = 1280, text = 100, height = 700, me
   });
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
-  await page.goto(`${BASE}${path}`);
+  await page.goto(`${front.base}${path}`);
   await page.locator(path.endsWith('manage') ? '#manage-tab-bans' : ready).first().waitFor({ state: 'attached' });
   const press = async (selector) => {
     if (phone) await wait(NEXT_TAP_MS);
@@ -1117,11 +1139,16 @@ const within = async (read, want, what, ms = PATIENT_MS) => {
   }
   same(now, want, what);
 };
-const presses = async (it, { tab, go }, loses) => {
-  await it.page.locator('#group-manage').waitFor();
-  if (await it.page.locator(`#manage-tab-${tab}`).isVisible()) await it.press(`#manage-tab-${tab}`);
+const pressOne = async (it, { tab, go }, loses) => {
+  if (tab) {
+    await it.page.locator('#group-manage').waitFor();
+    if (await it.page.locator(`#manage-tab-${tab}`).isVisible()) await it.press(`#manage-tab-${tab}`);
+  }
   it.at.loses = loses;
   await go(it);
+};
+const presses = async (it, one, loses) => {
+  await pressOne(it, one, loses);
   await within(async () => it.at.asked.length, 1, 'what was sent');
   it.at.reads = 0;
 };
@@ -1932,6 +1959,36 @@ for (const [what, [tab, id, row, save, [path, body], place, read, theirs, cancel
       if (!cancel) await it.press('#group-name');
       same(await it.says(place, read), theirs, 'the window');
     };
+
+const RESENT = [
+  ...['add a channel', 'add a voice channel', 'delete a channel', 'add a role', 'delete a role', 'delete an emote', 'delete the group', 'transfer the group', 'approve an ask', 'deny an ask', 'kick'].map((what) => [what, ASKS[what], '/groups/garden?manage']),
+  ...['kick', 'add a channel'].map((what) => [`${what} outside settings`, FROM_CHAT[what], '/groups/garden'])
+];
+const resends = (it) => it.context.browser().browserType().name() === 'chromium';
+const cutOnce = async (it, one, loses) => {
+  await wait(400);
+  await pressOne(it, one, loses);
+  await within(async () => it.at.asked.length, resends(it) ? 2 : 1, 'how often it reached the server');
+};
+WIDE.push(
+  ...RESENT.map(([what, one, path]) => [
+    `${what}: no answer and the line is cut after it was done: nothing is told`,
+    { crowd: one.crowd ?? 'public', waits: 9000, cuts: true, set: one.set, path },
+    async (it) => {
+      await cutOnce(it, one, 'line');
+      await wait(1500);
+      same([await tells(it), one.stored(it.at)], ['', true], 'what is told and stored');
+    }
+  ]),
+  ...['kick', 'add a channel'].map((what) => [
+    `${what}: no answer and the line is cut before somebody else does it: ${what === 'kick' ? 'the reason is told' : 'the name is taken'}`,
+    { crowd: 'public', waits: 9000, cuts: true, path: '/groups/garden?manage' },
+    async (it) => {
+      await cutOnce(it, ASKS[what], 'line to another');
+      await within(() => tells(it), resends(it) ? (what === 'kick' ? 'they are not in the group' : 'name taken') : '', 'what is told');
+    }
+  ])
+);
 
 const JOBS = Object.entries(CASES)
   .flatMap(([name, run]) => [true, false].map((phone) => [name, phone, run]))
