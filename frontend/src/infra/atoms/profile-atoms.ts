@@ -75,9 +75,11 @@ const newAvatar = () => newestOf<number | null>(String, readAgain);
 let ownBio = newBio();
 let ownAvatar = newAvatar();
 
+export const BIO_MOST = 200;
 const BIO_WAIT_MS = 20_000;
 export const BIO_LATE_MS = 10_000;
 interface BioTurn {
+  words: string;
   left: boolean;
   again: boolean;
   done: Promise<void>;
@@ -307,6 +309,11 @@ export function openMyBio() {
   bioUntold = { why, words: bioWords(), timer: setTimeout(tellMyBio, BIO_LATE_MS) };
 }
 
+export function reopenMyBio() {
+  bioRefused = null;
+  if (!store.get(profileBioNoticeAtom)) bioTold = null;
+}
+
 export function closeMyBio() {
   if (!bioUntold) return;
   bioTellsAgain = true;
@@ -339,6 +346,19 @@ export function letGoOfMyBio() {
   bioOutdated = null;
 }
 
+export function undoMyBio() {
+  store.set(profileBioAtom, bioTurn ? bioTurn.words : store.get(loadedBioAtom).bio);
+  bioTyped = false;
+  bioOutdated = null;
+  bioRefused = null;
+  if (bioTurn) {
+    bioTurn.again = true;
+    return;
+  }
+  bioLost.clear();
+  bioIsSaved();
+}
+
 export const myBioWaits = (): boolean => bioTurn !== null || bioRefused === bioWords();
 
 export function keepMyBio(left: boolean) {
@@ -352,6 +372,7 @@ export function keepMyBio(left: boolean) {
 
 export function saveMyBio(left = false): Promise<void> {
   if (bioTurn) {
+    bioTurn.words = bioWords();
     bioTurn.again = true;
     bioTurn.left ||= left;
     return bioTurn.done;
@@ -361,7 +382,7 @@ export function saveMyBio(left = false): Promise<void> {
     bioIsRefused('pick a name first', bioWords(), left);
     return Promise.resolve();
   }
-  const turn: BioTurn = { left, again: false, done: Promise.resolve() };
+  const turn: BioTurn = { words: bioWords(), left, again: false, done: Promise.resolve() };
   bioTurn = turn;
   turn.done = sendMyBio(turn);
   return turn.done;

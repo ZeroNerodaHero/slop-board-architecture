@@ -3268,12 +3268,12 @@
       "group": "profile",
       "name": "status line",
       "what": "Shows a short line of your own words by your name.",
-      "where": "settings, profile, the speech bubble under your picture",
+      "where": "your own profile, press the line under your name, or settings, profile, the speech bubble",
       "date": "2026-12-15",
       "pr": 899,
       "how": [
         "It is one line of up to 200 characters on your profile header. Lines you paste are joined, and you type on right behind them.",
-        "It saves by itself shortly after you stop typing, and the x clears it.",
+        "On your profile you type right in the line: enter or a press elsewhere saves, escape puts the old words back. In settings it saves by itself shortly after you stop typing, and the x clears it.",
         "If you changed it on another device, the new words are there when you open your page again, open settings again or press into them. Words you have picked there stay picked until you type or let go.",
         "If it is not saved, one notice says so, also after you closed settings (\"status not saved\"), and again when you open them. It never takes your letters while you type."
       ],
@@ -4480,7 +4480,7 @@
         "On your own page the pencil edits your about page. On the home page's profile tab it is at the top, in place of the search button.",
         "On someone else's the icons beside their name add them, and message them once you are friends.",
         "The friend icon shows if you can add them, sent a request, have one to accept, or are friends.",
-        "A long bio is cut short, and a tap opens all of it."
+        "A long status is cut short. A tap opens all of it on other people's profiles, and edits it on your own."
       ],
       "also": [
         "mobile profile",

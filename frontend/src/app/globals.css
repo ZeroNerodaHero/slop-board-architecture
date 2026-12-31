@@ -93,7 +93,8 @@ html {
   scroll-padding-top: calc(var(--title-row, 4rem) + var(--banner-h, 0px));
 }
 
-html:has([data-desk-page]):has(#desk-search:focus) {
+html:has([data-desk-page]):has(#desk-search:focus),
+html:has([data-in-bar] :focus) {
   scroll-padding-top: 0;
 }
 
