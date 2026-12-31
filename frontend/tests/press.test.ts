@@ -590,12 +590,17 @@ for (const [what, first, second, read] of [
       }
     })
 
+const broke = () => new ApiError('server trouble', 500)
 for (const [what, followed, read, end, words, whole] of [
   ['no answer and not done', AWAY, AWAY, late, 'ask to join: no answer', true],
   ['no answer and not known', AWAY, null, late, 'ask to join: no answer', true],
   ['no answer, the page follows a group that takes no asks', roomOf(OUT), AWAY, late, 'no answer', false],
   ['a cut link and not done', AWAY, AWAY, cut, 'could not reach the server', false],
-  ['a cut link and not known', AWAY, null, cut, 'could not reach the server', false]
+  ['a cut link and not known', AWAY, null, cut, 'ask to join: could not reach the server', true],
+  ['a broken server and not done', AWAY, AWAY, broke, 'server trouble', false],
+  ['a broken server and not known', AWAY, null, broke, 'ask to join: server trouble', true],
+  ['a broken server, the page follows a group that takes no asks, and not known', roomOf(OUT), null, broke, 'server trouble', false],
+  ['too many requests and not known', AWAY, null, () => new ApiError('slow down', 429), 'slow down', false]
 ] as const)
   test(`ask to join: ${what}: told as "${words}"`, async () => {
     store.set(roomAtom, followed as never)

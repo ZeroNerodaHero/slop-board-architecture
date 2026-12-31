@@ -13,7 +13,7 @@ export interface Asked<T> {
   wants?: unknown;
   doing?: string;
   tries?: string;
-  unheard?: string;
+  drawnLate?: boolean;
   send: () => Promise<T>;
   look: () => Promise<T | null>;
 }
@@ -46,7 +46,7 @@ export const surelyNotDone = (err: unknown): boolean => refusedForSure(err) || (
 
 export const looked = <T>(ask: () => Promise<T>): Promise<T> => inTime(ask, LOOK_MS);
 
-async function ending<T>({ doing = 'saved', tries, unheard, send, look }: Asked<T>, isLast: () => boolean): Promise<T> {
+async function ending<T>({ doing = 'saved', tries, drawnLate, send, look }: Asked<T>, isLast: () => boolean): Promise<T> {
   const same = sameAccount();
   try {
     return await inTime(send);
@@ -57,9 +57,7 @@ async function ending<T>({ doing = 'saved', tries, unheard, send, look }: Asked<
     const done = await look().catch(() => undefined);
     if (!same()) throw err;
     if (!isLast()) throw slowed ? err : new Overtaken();
-    const unknowable = unheard !== undefined && err instanceof NoAnswer;
-    const name = unknowable ? unheard : tries;
-    if (done === undefined || (done === null && unknowable)) throw name && !slowed ? new Unknown(name.replaceAll(': ', ':\u00a0'), err) : err;
+    if (done === undefined || (done === null && drawnLate && err instanceof NoAnswer)) throw tries && !slowed ? new Unknown(tries.replaceAll(': ', ':\u00a0'), err) : err;
     if (done !== null) return done;
     const end = err instanceof NoAnswer ? new Error(`not ${doing}: ${err.message}`) : err;
     if (end instanceof Error) notDone.add(end);
