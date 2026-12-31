@@ -3680,6 +3680,12 @@ mod tests {
         (state, stop)
     }
 
+    async fn state_counted_by(gap: &crate::auth::tests::Gap) -> (ChatState, watch::Sender<bool>) {
+        let (mut state, stop) = test_state().await;
+        state.db = gap.pool().await;
+        (state, stop)
+    }
+
     async fn rig() -> Rig {
         rig_of(false).await
     }
@@ -4903,7 +4909,7 @@ mod tests {
     async fn a_line_is_stored_in_the_channel_it_was_written_for() {
         use crate::auth::tests::{row, test_db, Change, Gap};
         let gap = Gap::default();
-        let (s, _stop) = state_on(gap.pool().await).await;
+        let (s, _stop) = state_counted_by(&gap).await;
         let db = test_db().await;
         let group = format!("lsc{}", std::process::id());
         let user = row(&db, &group, Some("h")).await;
@@ -4955,7 +4961,7 @@ mod tests {
     async fn who_hears_of_a_line_is_looked_up_by_the_channel_it_is_in() {
         use crate::auth::tests::{row, test_db, Change, Gap};
         let gap = Gap::default();
-        let (s, _stop) = state_on(gap.pool().await).await;
+        let (s, _stop) = state_counted_by(&gap).await;
         let mut r = s.redis.clone();
         let db = test_db().await;
         let group = format!("lwh{}", std::process::id());
@@ -5006,7 +5012,8 @@ mod tests {
                 gap.before(query, change);
                 let said = accept(&s, &old, &group, &w, &words, &[], (None, None), None, meant.then_some(uid), &Saved::default()).await;
                 let mut told: Vec<(String, String)> = Vec::new();
-                for _ in 0..if said.is_ok() { 150 } else { 0 } {
+                let until = tokio::time::Instant::now() + NOTIFY_LIMIT * 2;
+                while said.is_ok() && tokio::time::Instant::now() < until {
                     let news: StreamRangeReply = r.xrange(crate::presence::EVENTS_KEY, format!("({since}"), "+").await.unwrap();
                     told = news
                         .ids
