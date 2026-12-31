@@ -48,6 +48,7 @@ pub(crate) enum UploadKind {
     ShieldPoster,
     ShieldPreview,
     BoardImage,
+    BoardCard,
     BoardVideo,
     BoardPdf,
     BoardText,
@@ -67,6 +68,7 @@ impl UploadKind {
             UploadKind::ShieldPoster => "shield_video",
             UploadKind::ShieldPreview => "shield_preview",
             UploadKind::BoardImage => "board_image",
+            UploadKind::BoardCard => "board_card",
             UploadKind::BoardVideo => "board_video",
             UploadKind::BoardPdf => "board_pdf",
             UploadKind::BoardText => "board_text",
@@ -95,6 +97,7 @@ pub(crate) const fn policy(kind: UploadKind) -> Policy {
         | UploadKind::GroupBanner
         | UploadKind::Emote
         | UploadKind::BoardImage
+        | UploadKind::BoardCard
         | UploadKind::BoardVideo
         | UploadKind::BoardPdf
         | UploadKind::BoardText => PUBLIC,
@@ -466,6 +469,9 @@ pub(crate) async fn check_frames(s: &AppState, up: Upload<'_>, bytes: &[u8], fra
 }
 
 async fn limit(s: &AppState, up: &Upload<'_>) -> Result<(), ApiError> {
+    if up.kind == UploadKind::BoardCard {
+        return Ok(());
+    }
     let subject = match (up.who, up.ip) {
         (Some(id), _) => format!("acct:{id}"),
         (None, Some(ip)) => format!("ip:{ip}"),
@@ -705,10 +711,24 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     pub(super) static STAND_IN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+    pub(crate) async fn pretend(what: &'static str) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}/", listener.local_addr().unwrap());
+        let app = axum::Router::new().fallback(move || async move {
+            match what {
+                "down" => (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
+                "clean" => (StatusCode::OK, answer(clean())),
+                flag => (StatusCode::OK, answer(with(flag))),
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        *STAND_IN.lock().unwrap() = Some(at);
+    }
 
     fn answer(categories: Value) -> String {
         json!({ "id": "modr-1", "model": MODEL, "results": [{ "flagged": true, "categories": categories, "category_scores": { "sexual": 0.5 } }] }).to_string()
@@ -796,7 +816,7 @@ mod tests {
     #[test]
     fn every_public_kind_blocks_both() {
         use UploadKind::*;
-        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardVideo, BoardPdf, BoardText] {
+        for kind in [Avatar, AboutFile, GroupIcon, GroupBanner, Emote, BoardImage, BoardCard, BoardVideo, BoardPdf, BoardText] {
             assert_eq!(policy(kind), Policy { block_sexual: true, block_graphic: true }, "{kind:?}");
         }
     }

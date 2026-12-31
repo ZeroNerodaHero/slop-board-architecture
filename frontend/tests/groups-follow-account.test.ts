@@ -324,7 +324,7 @@ test('the marks on your own posts follow the account', async () => {
   let ids: number[] = []
   store.set(meAtom, undefined)
   mount(() => {
-    ids = [...useMine('tech', 'a')]
+    ids = [...useMine('tech', 'a').mine]
     return null
   })
   await settle()

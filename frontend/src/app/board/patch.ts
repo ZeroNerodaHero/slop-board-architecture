@@ -68,6 +68,18 @@ export function dropPost(data: ThreadPages | undefined, postId: number): ThreadP
   return { ...data, pages: data.pages.map((page) => shift(without(page), { replies: -held.replies, images: -held.images })) }
 }
 
+export function putCard(data: ThreadPages | undefined, postId: number, put: (post: Post) => Post): ThreadPages | undefined {
+  if (!data || !findPost(data, postId)) return data
+  const patched = (page: GetThreadResponse) => ({ ...page, thread: { ...page.thread, posts: page.thread.posts.map((post) => (post.id === postId ? put(post) : post)) } })
+  return { ...data, pages: data.pages.map((page) => (page.thread.posts.some((post) => post.id === postId) ? patched(page) : page)) }
+}
+
+export function cardsChanged(was: readonly Post[], now: readonly Post[]): boolean {
+  if (was === now) return false
+  const before = new Map(was.map((post) => [post.id, !!post.card]))
+  return now.some((post) => before.has(post.id) && before.get(post.id) !== !!post.card)
+}
+
 export function withoutPosts(page: GetThreadResponse, gone: { has: (postId: number) => boolean }): GetThreadResponse {
   const left = page.thread.posts.filter((post) => !gone.has(post.id))
   return left.length === page.thread.posts.length ? page : withPosts(page, left)

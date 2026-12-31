@@ -44,7 +44,7 @@ stage.answer = (path) => {
 const Page = () => {
   const { filters, ready } = useFilters()
   const { threads, failed, retry } = useFavorites()
-  const mine = [...useMine('tech', 'a')].join()
+  const mine = [...useMine('tech', 'a').mine].join()
   useAsks()
   useLayoutEffect(() => {
     Object.assign(now, { words: filters.words.join(), ready, stars: threads.map(({ slug }) => slug).join(), failed, retry, mine })

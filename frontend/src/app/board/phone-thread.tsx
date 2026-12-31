@@ -120,6 +120,7 @@ export const PhonePost = memo(function PhonePost({
   onAsk,
   onJump,
   onQuote,
+  onHideCard,
   known
 }: {
   post: Post
@@ -130,6 +131,7 @@ export const PhonePost = memo(function PhonePost({
   onAsk: (id: number) => Promise<void>
   onJump: (id: number) => void
   onQuote: (id: number) => void
+  onHideCard?: (post: Post) => void
   known: ReadonlyMap<number, Post>
 }) {
   const { ref, handlers, open: pressed } = useLongPress<HTMLElement>()
@@ -212,7 +214,7 @@ export const PhonePost = memo(function PhonePost({
           <PostText text={post.text} known={known} onJump={onJump} />
         </div>
       )}
-      <PostEmbeds text={post.text} />
+      <PostEmbeds text={post.text} still={post.still} card={post.card} onHide={onHideCard && (() => onHideCard(post))} />
     </article>
   )
 })

@@ -10,6 +10,7 @@ import { TALK_FROM } from '@/shared-components/LinkedText';
 import { MediaBox } from '@/shared-components/MediaBox';
 import { Tooltip } from '@/shared-components/Tooltip';
 import { signPieces } from '@/shared-components/direction-marks';
+import { cn } from '@/utils/cn';
 
 const HIDE_BUTTON =
   'flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-primaryStroke bg-backgroundSecondary text-textTertiary transition-colors duration-100 hover:border-primaryBlue hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:outline-primaryBlue max-md:h-9 max-md:w-9';
@@ -30,15 +31,19 @@ export function LinkEmbed({ embed, text, onHide }: { embed: Embed | null | undef
   const on = useAtomValue(showEmbedsAtom);
   const outside = codeFree(text);
   if (!on || !embed || playsInline(outside) || (outside !== text && firstLink(outside) === null)) return null;
+  return <LinkCard embed={embed} from={TALK_FROM} onHide={onHide} />;
+}
+
+export function LinkCard({ embed, from, className, onHide }: { embed: Embed; from: string; className?: string; onHide?: () => void }) {
   const { url, site, title, image } = embed;
   const picture = image ?? null;
   if (!title && !picture) return null;
   const domain = siteOf(url);
   return (
-    <span data-link-embed={domain} className={CARD}>
+    <span data-link-embed={domain} className={cn(CARD, className)}>
       <ExternalLink
         href={url}
-        from={TALK_FROM}
+        from={from}
         data-embed-link=""
         className="block text-left focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue"
       >

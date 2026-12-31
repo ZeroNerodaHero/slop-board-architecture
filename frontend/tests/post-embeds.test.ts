@@ -38,6 +38,7 @@ const { MemoryRouter } = await import('react-router-dom')
 const { store } = await import('../src/infra/store.ts')
 const { setShowEmbeds: show } = await import('../src/infra/atoms/settings-atoms.ts')
 const { postLinks } = await import('../src/app/board/post-format.ts')
+const { embedOf } = await import('../src/shared-components/ChatEmbeds.tsx')
 const { PhonePost } = await import('../src/app/board/phone-thread.tsx')
 const { ThreadPreview } = await import('../src/app/board/thread-preview.tsx')
 
@@ -107,7 +108,60 @@ test('show embeds turned off takes the players away and leaves the words', () =>
   }
 })
 
-test('both thread pages draw the players right after the text', () => {
+const CARD = { url: PAGE, site: 'example news', title: 'a story', description: 'more words', image: { id: '0c8f1b0e-1111-4222-8333-444455556666', width: 864, height: 454 } }
+const STILL = { url: TUBE, image: { id: '0c8f1b0e-1111-4222-8333-444455557777', width: 480, height: 360 } }
+
+test('a post reads pictures, the text, the players, then the card', () => {
+  for (const op of [true, false]) {
+    const html = phone(post(`words first ${TUBE} ${PAGE}`, ['one'], { op, card: CARD, still: STILL }))
+    const order = ['chat-images/one', 'words first', 'data-embed="youtube"', 'data-link-embed="news.example.com"'].map((part) => html.indexOf(part))
+    assert.ok(order.every((at, i) => at > (order[i - 1] ?? 0)), `${order}`)
+    assert.match(html, /<span data-embed-image="[^"]+" class="[^"]*aspect-video/, 'the picture has its size before it loads')
+  }
+})
+
+test('a video tile shows its still, and only its own', () => {
+  const html = phone(post(`${TUBE} ${VIMEO}`, [], { still: STILL }))
+  assert.equal(html.split(`/api/chat-images/${STILL.image.id}`).length > 1, true)
+  assert.ok(html.indexOf(STILL.image.id) < html.indexOf('data-embed="vimeo"'), 'the still is in the youtube tile')
+  assert.doesNotMatch(phone(post(VIMEO, [], { still: STILL })), new RegExp(STILL.image.id))
+  assert.doesNotMatch(html, /<iframe|ytimg|youtube-nocookie/)
+})
+
+test('no card for a link that has a player, none before it is known, and it stays without a picture', () => {
+  const card = (over: object | null) => phone(post(`${TUBE} ${PAGE}`, [], { card: over && { ...CARD, ...over } }))
+  assert.doesNotMatch(card({ url: TUBE }), /data-link-embed/)
+  assert.doesNotMatch(card(null), /data-link-embed/)
+  const plain = card({ image: undefined })
+  assert.match(plain, /data-link-embed="news.example.com"/)
+  assert.doesNotMatch(plain, /data-embed-image/)
+})
+
+test('only who may delete a post can hide its card', () => {
+  const props = { post: post(PAGE, [], { card: CARD }), mine: false, asked: false, lit: false, onReply: nothing, onAsk: async () => undefined, onJump: nothing, onQuote: nothing, known: new Map() }
+  assert.doesNotMatch(draw(createElement(PhonePost, props as never)), /data-embed-hide/)
+  assert.match(draw(createElement(PhonePost, { ...props, onHideCard: nothing } as never)), /data-embed-hide/)
+})
+
+test('show embeds turned off takes the card away too', () => {
+  show(false)
+  try {
+    assert.doesNotMatch(phone(post(`${TUBE} ${PAGE}`, [], { card: CARD, still: STILL })), /data-link-embed|data-embeds/)
+  } finally {
+    show(true)
+  }
+})
+
+test('the page and the server agree on the links of a post and on the one with a card', () => {
+  const cases = JSON.parse(readFileSync(new URL('./post-link-cases.json', import.meta.url), 'utf8')) as { text: string; links: string[]; card: string | null }[]
+  assert.ok(cases.length > 40)
+  for (const { text, links: wanted, card } of cases) {
+    assert.deepEqual(links(text), wanted, text)
+    assert.equal(links(text).find((href) => !embedOf(href)) ?? null, card, text)
+  }
+})
+
+test('both thread pages draw the players and the card right after the text', () => {
   const read = (path: string) => readFileSync(new URL(`../src/app/board/${path}`, import.meta.url), 'utf8')
-  for (const path of ['ThreadPage.tsx', 'phone-thread.tsx']) assert.match(read(path), /<PostText text=\{post\.text\}[^\n]*\n\s*<\/div>\n\s*\)\}\n\s*<PostEmbeds text=\{post\.text\} \/>/, path)
+  for (const path of ['ThreadPage.tsx', 'phone-thread.tsx']) assert.match(read(path), /<PostText text=\{post\.text\}[^\n]*\n\s*<\/div>\n\s*\)\}\n\s*<PostEmbeds text=\{post\.text\} still=\{post\.still\} card=\{post\.card\} /, path)
 })

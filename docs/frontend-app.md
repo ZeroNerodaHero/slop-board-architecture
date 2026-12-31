@@ -354,6 +354,23 @@ links come from `postLinks` (`post-format.ts`): every address of the post that p
 order, plain or as `[words](address)`. `show embeds` turns them off here too. Quotes, search results,
 strips and the catalog have no players. Browser check: `test/thread-embeds.js`.
 
+`post.still` is our own copy of the picture of the first video, shown in its tile before the press, and
+`post.card` is the card of the first link without a player (`LinkCard` in `LinkEmbed.tsx`, chat's card),
+under the players (`link-previews.md` "cards in threads"). Neither is in the gallery, the quotes, the
+catalog, the strips or the new thread preview. `onHide` draws the `×` for a site admin (`hidesCards` of
+`useMine`): the card goes at once (`hideCard` in `data.ts`) and comes back with the api's words if it says no.
+
+Both arrive live as `board_post_card`. `data.ts` keeps what it was told (`cardsTold`), so a read of the
+thread that began before it does not lose it, and a post that is not loaded yet has it once it is.
+
+## `frontend/src/app/board/keep-cards.ts`
+
+`export class KeepOverCards`: a card that comes or goes makes its post taller or shorter. This looks at the
+page right before React changes it and puts it back right after, before a paint: the first post in view
+keeps its place, and a thread within 40px of its end stays as far from it (`keepRowOver` in `keep-place.ts`).
+A phone that holds the end or a post (`pin` in `ThreadPage.tsx`) keeps that instead. Browser check:
+`test/thread-cards.js`.
+
 ## `frontend/src/app/board/post-format.ts`
 
 The one formatter for board post text. It parses into a small tree and draws it as React

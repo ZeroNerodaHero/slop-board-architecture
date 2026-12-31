@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,15 +6,18 @@ use std::time::Duration;
 use axum::body::Bytes;
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader};
 use redis::AsyncCommands;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use tokio::sync::Semaphore;
 use url::Url;
 use uuid::Uuid;
 
+use crate::board_cards;
 use crate::chat::Line;
 use crate::media::{self, Kind, Place};
 use crate::moderate::UploadKind;
+use crate::oembed;
 use crate::og::{self, Page, Poster};
 use crate::ssrf::{self, Overflow, Want};
 use crate::set_aside::{key_sql, named_sql, Held};
@@ -24,7 +28,7 @@ const QUEUE: &str = "unfurl:jobs";
 const QUEUE_KEEP: isize = 1000;
 const QUEUE_TTL_SECS: i64 = 3600;
 const JOB_MAX_AGE_MS: i64 = 120_000;
-const JOB_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const JOB_TIMEOUT: Duration = Duration::from_secs(30);
 const AT_ONCE: usize = 4;
 const POP_SECS: f64 = 5.0;
 const PAGE_TTL_SECS: u64 = 24 * 3600;
@@ -106,10 +110,16 @@ pub(crate) fn spawn_worker(s: AppState, redis_url: String) {
         log::info!("unfurl: off (UNFURL)");
         return;
     }
-    tokio::spawn(work(s, redis_url));
+    tokio::spawn(work(s.clone(), redis_url.clone(), QUEUE, AT_ONCE, |s, job: Job| async move { run(&s, job).await }));
+    tokio::spawn(work(s, redis_url, board_cards::QUEUE, board_cards::AT_ONCE, |s, job: board_cards::Job| async move { board_cards::run(&s, job).await }));
 }
 
-async fn work(s: AppState, redis_url: String) {
+async fn work<J, F, R>(s: AppState, redis_url: String, list: &'static str, at_once: usize, run: F)
+where
+    J: DeserializeOwned + Send + 'static,
+    F: Fn(AppState, J) -> R,
+    R: Future<Output = ()> + Send + 'static,
+{
     let client = match redis::Client::open(redis_url.as_str()) {
         Ok(client) => client,
         Err(e) => {
@@ -118,7 +128,7 @@ async fn work(s: AppState, redis_url: String) {
         }
     };
     let config = crate::socket::blocking_config((POP_SECS * 1000.0) as usize);
-    let slots = Arc::new(Semaphore::new(AT_ONCE));
+    let slots = Arc::new(Semaphore::new(at_once));
     let mut con = None;
     loop {
         let Some(c) = con.as_mut() else {
@@ -132,7 +142,7 @@ async fn work(s: AppState, redis_url: String) {
             continue;
         };
         let Ok(slot) = slots.clone().acquire_owned().await else { return };
-        let queue = crate::slots::key(QUEUE);
+        let queue = crate::slots::key(list);
         let popped: Result<Option<(String, String)>, _> = c.brpop(queue.as_ref(), POP_SECS).await;
         let raw = match popped {
             Ok(Some((_, raw))) => raw,
@@ -144,18 +154,18 @@ async fn work(s: AppState, redis_url: String) {
                 continue;
             }
         };
-        let Ok(job) = serde_json::from_str::<Job>(&raw) else { continue };
-        let s = s.clone();
+        let Ok(job) = serde_json::from_str::<J>(&raw) else { continue };
+        let done = run(s.clone(), job);
         tokio::spawn(async move {
             let _slot = slot;
-            if tokio::time::timeout(JOB_TIMEOUT, run(&s, job)).await.is_err() {
+            if tokio::time::timeout(JOB_TIMEOUT, done).await.is_err() {
                 log::info!("unfurl: a job ran out of time");
             }
         });
     }
 }
 
-fn fresh(at: i64) -> bool {
+pub(crate) fn fresh(at: i64) -> bool {
     now_ms() - at < JOB_MAX_AGE_MS
 }
 
@@ -265,23 +275,43 @@ pub(crate) async fn page_for(s: &AppState, user: Uuid, url: &Url) -> Option<Page
     if !may_fetch(s, user).await {
         return None;
     }
-    let mut page = match crate::wiki::summary_url(url) {
-        Some(api) => wiki_page(api).await,
-        None => None,
+    read_page(&mut r, &key, url).await
+}
+
+pub(crate) async fn page_counted(s: &AppState, url: &Url) -> Option<Page> {
+    let mut r = s.redis.clone();
+    let key = page_key(url);
+    match cached::<Page>(&mut r, &key).await {
+        Some(hit) => hit,
+        None => read_page(&mut r, &key, url).await,
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn pretend_page(s: &AppState, url: &str, title: Option<&str>) {
+    let page = title.map(|title| Page { title: Some(title.to_owned()), ..Page::default() });
+    remember(&mut s.redis.clone(), &page_key(&Url::parse(url).unwrap()), page.as_ref()).await;
+}
+
+async fn read_page(r: &mut Redis, key: &str, url: &Url) -> Option<Page> {
+    let mut page = match (crate::wiki::summary_url(url), oembed::address(url)) {
+        (Some(api), _) => json_page(api, crate::wiki::parse_summary).await,
+        (None, Some(api)) => json_page(api, oembed::parse).await,
+        (None, None) => None,
     };
-    if page.is_none() {
+    if page.is_none() && !oembed::says_nothing(url) {
         page = html_page(url).await;
     }
-    remember(&mut r, &key, page.as_ref()).await;
+    remember(r, key, page.as_ref()).await;
     page
 }
 
-async fn wiki_page(api: Url) -> Option<Page> {
+async fn json_page(api: Url, parse: fn(&[u8], &Url) -> Option<Page>) -> Option<Page> {
     let want = Want { types: &JSON_TYPES, accept: "application/json", cap: PAGE_CAP, overflow: Overflow::Refuse };
     match ssrf::fetch(api, &want).await {
-        Ok(got) => crate::wiki::parse_summary(&got.body, &got.url),
+        Ok(got) => parse(&got.body, &got.url),
         Err(why) => {
-            log::info!("unfurl: wikipedia summary {why:?}");
+            log::info!("unfurl: page data {why:?}");
             None
         }
     }

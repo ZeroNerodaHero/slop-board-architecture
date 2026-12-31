@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { applyCounts, archivedMoved, keepNewest } from '@/app/board/counts'
 import { asking, fellBehind, framed, newestIs, newestKnown, newLink, takeGap } from '@/app/board/newest'
-import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
+import { appendPosts, bumpCards, countUnloaded, dropFeedPost, dropPost, feedPostOf, findPost, framedSince, keepHeld, lacksCard, leaveRemoved, markThread, newestCard, prependFeed, pruneCards, putCard, type Removal, stateCards, tailOpen, type ThreadPages, unpostCards, unpostThread, withoutPosts } from '@/app/board/patch'
 import { boardKeys } from '@/app/board/keys'
 import { boardsCopy, feedCopy, patchLastCards } from '@/app/board/last-lists'
 import { askEarly, dropEarly, everyThread, freshRound, sharedThreads } from '@/app/board/lists'
@@ -12,9 +12,9 @@ import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
-import { getMine, getThread, type GetThreadResponse, viewThread } from '@/contracts/get-thread'
+import { getMine, getThread, type GetThreadResponse, hidePostCard, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
-import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
+import type { Board, BoardCounts, BoardPostRemoved, CardPart, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError, type RequestOptions } from '@/infra/api'
 import { NoAnswer } from '@/infra/ask-beside'
 import { meAtom, viewerIs } from '@/infra/atoms/auth-atoms'
@@ -22,6 +22,7 @@ import { eventsPhaseAtom, holdTopic, onEvents } from '@/infra/events'
 import { loadOptions, askNow, comesBack, heldFailure, quietAgain, useFirstLoad, useHeldFailures } from '@/infra/first-load'
 import type { ServerFrame } from '@/infra/frames'
 import { forgetPicture } from '@/infra/kept-pictures'
+import { linkEmbedOf, type LinkEmbed } from '@/infra/link-embed'
 import { dropOnSignChange } from '@/infra/private-read'
 import { queryClient, TAB_LONG } from '@/infra/query-client'
 import { listenTopic, onRtFrame, rtFresh } from '@/infra/rt/client'
@@ -340,7 +341,37 @@ export function useArchive(board: string, on: boolean) {
 const ahead = new Map<string, Post[]>()
 const forgotten = new Map<string, number>()
 const arrivals = new Map<number, number>()
+const cardsTold = new Map<number, Partial<Record<CardPart, { card: LinkEmbed | null; at: number }>>>()
 let frames = 0
+
+function withTold(post: Post, since = 0): Post {
+  const told = cardsTold.get(post.id)
+  if (!told) return post
+  const next = { ...post }
+  for (const part of ['card', 'still'] as const) {
+    const now = told[part]
+    if (now && now.at >= since) next[part] = now.card
+  }
+  return next
+}
+
+function tellCard(board: string, slug: string, postId: number, part: CardPart, card: LinkEmbed | null): number {
+  const at = ++frames
+  cardsTold.set(postId, { ...cardsTold.get(postId), [part]: { card, at } })
+  queryClient.setQueryData<ThreadPages>(boardKeys.thread(board, slug), (data) => putCard(data, postId, withTold))
+  return at
+}
+
+export async function hideCard(board: string, slug: string, post: Post): Promise<void> {
+  if (!post.card) return
+  const at = tellCard(board, slug, post.id, 'card', null)
+  try {
+    await hidePostCard(board, slug, post.id)
+  } catch (err) {
+    if (cardsTold.get(post.id)?.card?.at === at) tellCard(board, slug, post.id, 'card', post.card)
+    throw err
+  }
+}
 
 function aheadKey(board: string, slug: string): string {
   return `${board}/${slug}`
@@ -354,7 +385,7 @@ function placeAhead(board: string, slug: string) {
   if (!held || !data) return
   if (tailOpen(data)) {
     ahead.delete(key)
-    queryClient.setQueryData<ThreadPages>(queryKey, appendPosts(data, held))
+    queryClient.setQueryData<ThreadPages>(queryKey, appendPosts(data, held.map((post) => withTold(post))))
     return
   }
   const oldestFirst = held.filter((post) => !removedIds.has(post.id)).sort((a, b) => a.at - b.at)
@@ -408,7 +439,8 @@ async function threadPage(board: string, slug: string, after: number): Promise<G
     if (newestForgotten(board, slug) > seen) return await threadPage(board, slug, after)
     answeredUpTo(page.thread.hasMoreAfter ? null : Math.max(seen, page.thread.posts.at(-1)?.id ?? 0))
     const cached = heldPosts(board, slug)
-    return keepHeld(page, framedSince(cached, arrivals, since), after)
+    const told = { ...page, thread: { ...page.thread, posts: page.thread.posts.map((post) => withTold(post, since)) } }
+    return keepHeld(told, framedSince(cached, arrivals, since), after)
   } finally {
     fillAfter(mark, boardKeys.thread(board, slug))
   }
@@ -461,11 +493,11 @@ export function useThreadPosts(board: string, slug: string) {
 
 dropOnSignChange({ predicate: ({ queryKey }) => queryKey[0] === 'board' && queryKey[2] === 'mine' })
 
-export function useMine(board: string, slug: string): Set<number> {
+export function useMine(board: string, slug: string): { mine: Set<number>; hidesCards: boolean } {
   const me = useAtomValue(meAtom)
   const queryKey = [...boardKeys.mine(board, slug), me ?? '']
   const query = useQuery({ queryKey, queryFn: () => getMine(board, slug, quietAgain(queryKey)), enabled: () => !!board && !!slug && viewerIs(me), meta: me ? comesBack() : undefined })
-  return new Set(query.data?.postIds ?? [])
+  return { mine: new Set(query.data?.postIds ?? []), hidesCards: !!query.data?.hidesCards }
 }
 
 export function useThreadView(board: string, slug: string) {
@@ -579,7 +611,7 @@ function stateFrame(frame: ServerFrame) {
 }
 
 function threadFrame(board: string, slug: string, frame: ServerFrame) {
-  if (frame.type !== 'board_post' && frame.type !== 'board_post_removed') return
+  if (frame.type !== 'board_post' && frame.type !== 'board_post_removed' && frame.type !== 'board_post_card') return
   if (frame.board !== board || frame.slug !== slug) return
   const key = boardKeys.thread(board, slug)
   if (frame.type === 'board_post') {
@@ -587,7 +619,9 @@ function threadFrame(board: string, slug: string, frame: ServerFrame) {
     takePost(board, slug, frame.post)
     queryClient.setQueryData<ThreadPages>(key, (data) => markThread(data, { closed: frame.closed }))
   }
+  if (frame.type === 'board_post_card') tellCard(board, slug, frame.postId, frame.part, linkEmbedOf(frame.card))
   if (frame.type === 'board_post_removed') {
+    cardsTold.delete(frame.postId)
     dropAhead(board, slug, frame.postId)
     queryClient.setQueryData<ThreadPages>(key, (data) => dropPost(data, frame.postId))
   }

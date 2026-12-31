@@ -8,6 +8,7 @@ A chat line (a group channel, a DM) whose text has an `http(s)` link gets a prev
 2. If the sayer is logged in and the line's first link passes the url guard (`unfurl::wanted`), a job goes on the redis list `unfurl:jobs` (`LPUSH`, kept to 1000, an hour's ttl). The chat service has no s3 and no moderation, so it only queues.
 3. The api runs the worker (`unfurl::spawn_worker`, started in `main`): `BRPOP` on its own redis connection, four jobs at once, 30 s each at most, a job older than two minutes is dropped.
 4. The page: redis cache `unfurl:page:<sha256 of the url>` (24 h; a miss or a failure is cached as `-` for 1 h). On a cache miss the sayer's `rl:unfurl:<id>` counts, 20 a minute; over it the line gets no card. Then `ssrf::fetch` and `og::parse`.
+   A post on reddit (`/r/<name>/comments/<id>`, `/user/` or `/u/` too) or on x (`/<name>/status/<id>`, twitter.com as well) is read from the site's public oembed address instead (`oembed.rs`: `www.reddit.com/oembed`, `publish.x.com/oembed`; no key, same guard and user agent), because reddit refuses the page itself with a 403 and x answers a page without words. It gives the title or the words, the author and the site, and no picture. If it fails, reddit's page is tried as for any link; x gets no card.
    A wikipedia article (`https://<lang>.wikipedia.org/wiki/<Title>`, or the `<lang>.m.` host; not `Special:`, `Talk:`, `File:` and the other namespaces, not `/w/index.php`) is read from the Wikimedia REST summary instead (`wiki::summary_url`: `https://<lang>.wikipedia.org/api/rest_v1/page/summary/<Title>`, through the same guard, caps and user agent): the title (`displaytitle` stripped of tags, else `title`), the lead `extract` as the description, `thumbnail.source` (else `originalimage.source`) as the picture, and `Wikipedia` as the site. If that fails the page itself is read as for any other link.
 5. The picture (`og:image`, else `og:image:url`/`og:image:secure_url`, else `twitter:image`): fetched through the same guard (png, jpeg, webp or gif, 4 MB at most, refused past that), decoded with size limits, shrunk to 864 px on its long side, re-encoded as a still jpeg (or a lossless webp when it is see-through) of 256 KB at most, and stored with `chat_images::store`: the chat picture path, so it is the same s3 key scheme, the same `chat_images` row and the same moderation (`moderate::check`, counted on the sayer). A picture flagged nsfw or graphic, or unchecked while checks are on, is discarded and the card goes without one. It is marked posted to the line's place, so it is seen by exactly who sees the line (`/api/chat-images/<id>`). It is cached per place, a group's channel each on its own, so a channel kept to roles never lends its copy to an open one: `unfurl:img:<place>:<sha256 of the picture url>`. A cached picture that was closed since (`posted_channel` is no longer the channel's key: its line was deleted or its card hidden, `chat.md`) goes on no new card: it is fetched again, counted on the sayer's 20 a minute, and kept as a new picture, while the old one stays closed. One a moderator took down is not fetched again.
 6. The card is stored and sent live:
@@ -22,6 +23,30 @@ A line whose first link the chat plays (`og::poster`) goes on the same queue, an
 A sealed line never gets one: the page does not ask `/api/shield/unfurl` about a video link, dailymotion's included, and the api answers 204 for one the chat plays.
 
 All text in a card is plain text: entities decoded, tags stripped, control and invisible characters out, white space collapsed, the title cut at 200 characters, the description at 500, the site at 80. `color` is the page's `theme-color` when it is `#rgb` or `#rrggbb`.
+
+## cards in threads
+
+A board post, the first of a thread or a comment, gets the same card from the same worker code (`board_cards.rs`). It is made in two parts, each with its own row in `board_post_cards (post_id, part, card, image_id, hidden)`:
+
+- `card`: the first link of the post that has no player. Links are found as the page draws them, plain or as `[words](address)`: `post_links.rs` is the rust side of `postLinks` in `post-format.ts`, and both are checked against `frontend/tests/post-link-cases.json`.
+- `still`: the picture of the first video link (`og::poster`, "a video's picture" above), and nothing else.
+
+1. The post is stored and told as before. Then a job `{ post, at }` goes on the redis list `unfurl:post-jobs`, 300 at most. It names the post and nobody. The api that takes it reads the links from the post itself.
+2. The worker does two board jobs at once, beside the chat's four, so a busy board takes no place from chat.
+3. The page cache, the guard, the shrinking and the moderation are the chat's. The picture is checked as `board_card`, which names nobody, and one that is sexual, graphic, known as bad, or not checked while checks are on is left out: a card then stays without it, a still is not kept.
+4. The card goes out on the thread's own topic as `{ type: "board_post_card", board, slug, postId, part, card }`, and a thread page answers it as `card` and `still` on the post.
+
+Limits, all a minute: 20 posts with a link per address (`rl:unfurl:board:ip:<address>`), 20 parts per poster (`rl:unfurl:board:who:<poster hash>`), 60 for all boards together (`rl:unfurl:boards`). Over the last two the post may be tried again a minute later.
+
+Older posts: when somebody opens a thread (the view the page sends, never the read itself), up to 3 posts with a link that were never tried are queued, once in 10 seconds per thread, the oldest first. `unfurl:post:<id>` remembers a try for a day, so a page that gives nothing is asked once a day at most. The posts are not changed.
+
+The picture is public as long as its post is there. Deleting a post takes its rows and pictures along in one step and marks them `media_removed`. The table has no foreign key, so a version of the api that does not know it can still delete a post, and every api takes off what such a delete left every 10 minutes (`board_cards::sweep`), without the lease of the chat pictures' sweep, which an older version may hold. An older version also skips the event and never reads the list `unfurl:post-jobs`. Closed threads stay in the archive with their pictures and cards. A moderator who takes a picture down leaves the card without it.
+
+`POST /api/boards/{board}/threads/{thread}/posts/{id}/card/hide`: who may delete a post, a site admin. The row stays as `hidden` without its card, so a late job brings nothing back. The still stays. `GET .../mine` says in `hidesCards` if the page shows the `×`.
+
+## sites without a card
+
+Reddit's subreddit and user pages and its short links (`redd.it`), x profiles, and the new york times refuse or say nothing to a plain fetch that names itself. They get no card, here and in chat.
 
 ## hiding a card
 
