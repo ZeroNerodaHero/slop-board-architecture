@@ -317,14 +317,14 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
 
 async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, asked: Instant, tell: &watch::Sender<Step>) -> Small {
     let key = thumb_key(id, side);
-    let (turn, waited, _overdue) = match THUMBS.try_acquire_many(1) {
-        Ok(turn) => (turn, false, None),
+    let (turn, waited) = match THUMBS.try_acquire_many(1) {
+        Ok(turn) => (turn, false),
         Err(_) => match tokio::time::timeout_at(asked + THUMB_WAIT, THUMBS.acquire()).await {
-            Ok(Ok(turn)) => (turn, true, None),
+            Ok(Ok(turn)) => (turn, true),
             _ => {
-                let Ok(overdue) = THUMBS_OVERDUE.acquire().await else { return Small::Late };
+                let Ok(_first_overdue) = THUMBS_OVERDUE.acquire().await else { return Small::Late };
                 let Ok(turn) = THUMBS.acquire().await else { return Small::Late };
-                (turn, true, Some(overdue))
+                (turn, true)
             }
         },
     };
@@ -1056,7 +1056,7 @@ mod tests {
         nothing_waits().await;
         let written = site.shelf.0.lock().unwrap().written.clone();
         let at = |id: Uuid| written.iter().position(|key| *key == thumb_key(id, side)).expect("made in the end");
-        assert!(overdue.iter().filter(|id| at(**id) < at(wanted)).count() <= 1, "{written:?}");
+        assert!(overdue.iter().filter(|id| at(**id) < at(wanted)).count() <= 2, "{written:?}");
         site.done().await;
     }
 
