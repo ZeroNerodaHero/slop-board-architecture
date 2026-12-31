@@ -231,10 +231,10 @@ for (const [what, title, says] of [['a long name in one word', LONG, 'the name b
         tall: Math.round((heading.getBoundingClientRect().height / tall) * 10) / 10,
         over: Math.max(...lines.map((line) => line.right)) > document.getElementById('ip-banned-late-error-close').getBoundingClientRect().left,
         aside: box.scrollWidth - box.clientWidth,
-        off: Math.abs(icon.top + icon.height / 2 - heading.getBoundingClientRect().top - tall / 2) > 0.6
+        off: Math.abs(icon.top + icon.height / 2 - heading.getBoundingClientRect().top - tall / 2) > 0.6 || icon.width !== 20
       };
     });
-    same([title === LONG ? now.lines > 1 : now.lines === (phone ? 2 : 1), now.tall === now.lines, now.over, now.aside, now.off], [true, true, false, 0, false], 'the lines, a heading as tall as its lines, under the close button, sideways, icon off the first line');
+    same([title === LONG ? now.lines > 1 : now.lines === (phone ? 2 : 1), now.tall === now.lines, now.over, now.aside, now.off], [true, true, false, 0, false], 'the lines, a heading as tall as its lines, under the close button, sideways, icon off the first line or squeezed');
   }];
 
 (async () => {
