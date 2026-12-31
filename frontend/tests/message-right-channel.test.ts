@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { after, afterEach, beforeEach, mock, test } from 'node:test'
+import { after, afterEach, beforeEach, test } from 'node:test'
+import { pass, startClock } from './clock.ts'
 
 await import('./alias.ts')
 
@@ -101,7 +102,7 @@ const { forgetNotifications, loadNotifications } = await import('../src/infra/at
 const { failedLinesAtom } = await import('../src/infra/failed-lines.ts')
 const { api } = await import('../src/infra/api.ts')
 
-const settle = (ms = 15) => new Promise((done) => setTimeout(done, ms))
+const settle = (ms = 15) => pass(ms)
 const link = (on: boolean) => {
   post({ kind: 'phase', phase: on ? 'open' : 'closed' })
   if (on) frame({ type: 'subbed', rev: ++rev, topics, refused: [], evicted: [] })
@@ -135,7 +136,7 @@ const pending = () => store.get(chat().pendingAtom).map((line) => [line.text, li
 const reads = () => rows.map((n) => [n.uid, n.id, n.read])
 const roomAsks = () => asked.filter((one) => one === 'GET /api/groups/club').length
 
-mock.timers.enable({ apis: ['setInterval'] })
+startClock()
 startEvents()
 after(rooms.leaveRoom)
 

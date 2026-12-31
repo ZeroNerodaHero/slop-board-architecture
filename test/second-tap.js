@@ -387,30 +387,39 @@ for (const size of SIZES) {
     const browser = await playwright[engine].launch();
     const jobs = Object.entries(CASES).filter(([name, { engines }]) => ONLY.test(name) && (!engines || engines.includes(engine)));
     if (!jobs.length) failed += 1;
+    const judge = async ([name, { run, ...how }]) => {
+      for (let tries = 1; ; tries += 1) {
+        let it;
+        try {
+          it = await open(browser, engine, how);
+          await run(it);
+          console.log(`PASS  ${engine}: ${name}`);
+          return null;
+        } catch (e) {
+          if (e.late && tries < TRIES) continue;
+          if (e.late) return e.message;
+          failed += 1;
+          console.log(`FAIL  ${engine}: ${name}: ${e.message.split('\n')[0]}`);
+          if (SHOTS) await it?.page.screenshot({ path: `${SHOTS}/${engine}-${name.replace(/\W+/g, '-').slice(0, 80)}.png` });
+          return null;
+        } finally {
+          await it?.context.close();
+        }
+      }
+    };
+    const alone = [];
     await Promise.all(
       Array.from({ length: LANES }, async () => {
-        for (let job = jobs.shift(); job; job = jobs.shift()) {
-          const [name, { run, ...how }] = job;
-          for (let left = TRIES; left > 0; left -= 1) {
-            let it;
-            try {
-              it = await open(browser, engine, how);
-              await run(it);
-              console.log(`PASS  ${engine}: ${name}`);
-              left = 0;
-            } catch (e) {
-              if (e.late && left > 1) continue;
-              failed += 1;
-              console.log(`FAIL  ${engine}: ${name}: ${e.late ? `too slow to judge in ${TRIES} tries: ` : ''}${e.message.split('\n')[0]}`);
-              if (SHOTS) await it?.page.screenshot({ path: `${SHOTS}/${engine}-${name.replace(/\W+/g, '-').slice(0, 80)}.png` });
-              left = 0;
-            } finally {
-              await it?.context.close();
-            }
-          }
-        }
+        for (let job = jobs.shift(); job; job = jobs.shift()) if (await judge(job)) alone.push(job);
       })
     );
+    for (const job of alone) {
+      console.log(`NOTE  ${engine}: ${job[0]}: too slow to judge in ${TRIES} tries beside the others, tried again alone`);
+      const why = await judge(job);
+      if (!why) continue;
+      failed += 1;
+      console.log(`FAIL  ${engine}: ${job[0]}: too slow to judge in ${TRIES} more tries alone: ${why}`);
+    }
     await browser.close();
   }
   console.log(failed ? `${failed} failed` : 'all passed');
