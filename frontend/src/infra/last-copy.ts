@@ -94,6 +94,18 @@ function remove(key: string) {
   } catch {}
 }
 
+const forgetting: (() => void)[] = [];
+
+export function dropCopies(): boolean {
+  let keys: string[] = [];
+  try {
+    keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '').filter((key) => key.startsWith(PREFIX));
+  } catch {}
+  keys.forEach(remove);
+  if (keys.length > 0) for (const forget of forgetting) forget();
+  return keys.length > 0;
+}
+
 const HEAD = /^(\d+) (\d+) /;
 
 function timeOf(text: string | null): number {
@@ -108,6 +120,7 @@ export function lastCopy<T>({ name, most, now, slim, open, from }: CopyOptions<T
   const listeners = new Set<() => void>();
   let held: Whole<T> | null | undefined;
   let written: T | undefined;
+  forgetting.push(() => void (written = undefined));
 
   function load(): Whole<T> | null {
     const text = stored(key);

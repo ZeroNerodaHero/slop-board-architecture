@@ -79,6 +79,7 @@
     { "script": "home-search", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 50, "webkit": 75 } },
     { "script": "home-groups", "on": "build", "engines": ["both"], "seconds": 10 },
     { "script": "phone-groups", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 35, "webkit": 45 } },
+    { "script": "drafts-full", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "kept-files", "on": "build", "engines": ["chromium"], "seconds": 15 },
     { "script": "leave-renamed", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 165, "webkit": 195 } },
     { "script": "leave-sheet", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 15, "webkit": 20 } },
