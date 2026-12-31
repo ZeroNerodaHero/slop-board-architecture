@@ -4,6 +4,7 @@ const BASE = (process.env.BASE_URL || 'http://localhost:5173').replace(/\/$/, ''
 const ENGINES = (process.env.ENGINE || 'chromium,webkit').split(',');
 const ONLY = new RegExp(process.env.ONLY || '');
 const NOW = Date.now();
+const GRAPHICS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'];
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const expect = (cond, what) => {
   if (!cond) throw new Error(what);
@@ -52,7 +53,7 @@ const watching = () => {
   window.__keptDrawn = 0;
   const draw = CanvasRenderingContext2D.prototype.drawImage;
   CanvasRenderingContext2D.prototype.drawImage = function (from, ...rest) {
-    if (from instanceof ImageBitmap) window.__keptDrawn += 1;
+    if (this.canvas.matches('[data-kept], [data-still]') && !(from instanceof HTMLImageElement)) window.__keptDrawn += 1;
     return draw.call(this, from, ...rest);
   };
   window.__firstFrame = (part) =>
@@ -71,7 +72,27 @@ const watching = () => {
     });
 };
 
-async function open(browser, refused = []) {
+async function jpegs(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const made = await page.evaluate((colours) => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 213, height: 160 });
+    const pen = canvas.getContext('2d');
+    return colours.map((colour) => {
+      pen.fillStyle = `rgb(${colour})`;
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < 1500; i++) {
+        pen.fillStyle = `hsl(${(i * 47) % 360} 70% 50%)`;
+        pen.fillRect((i * 89) % canvas.width, (i * 61) % canvas.height, 7, 5);
+      }
+      return canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
+    });
+  }, many(24, colourOf));
+  await context.close();
+  return made.map((one) => Buffer.from(one, 'base64'));
+}
+
+async function open(browser, refused = [], small = null) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   await context.addInitScript((kept) => {
     delete window.SharedWorker;
@@ -98,6 +119,7 @@ async function open(browser, refused = []) {
     const json = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }).catch(() => undefined);
     const drawn = /^\/api\/chat-images\/pic(\d+)$/.exec(p);
     if (drawn && refused.includes(Number(drawn[1]))) return json({ error: 'sensitive' }, 409);
+    if (drawn && small && search) return route.fulfill({ contentType: 'image/jpeg', body: small[Number(drawn[1])] }).catch(() => undefined);
     if (drawn) return route.fulfill({ contentType: 'image/png', body: search ? picture(213, 160, colourOf(Number(drawn[1]))) : picture(800, 600, colourOf(Number(drawn[1]))) }).catch(() => undefined);
     if (p === '/api/me' && !page.me) return json({ id: null, name: null, renamed_at: null, has_password: null, oauth_verified: null, held: [] });
     if (p === '/api/me') return json({ id: 'id-ann', name: 'ann', renamed_at: null, has_password: true, held: [], oauth_verified: true });
@@ -215,6 +237,30 @@ const TESTS = {
     expect(now.feed.length > 0 && drawn === 0, `${drawn} kept pictures of the last account are drawn`);
     expect(now.tiles.length === 0, `its threads: ${JSON.stringify(now.tiles)}`);
     go();
+  },
+  async memoryShort(_, engine) {
+    if (engine !== 'chromium') return;
+    const browser = await playwright.chromium.launch({ args: GRAPHICS });
+    try {
+      const page = await open(browser, [], await jpegs(browser));
+      const crashed = new Promise((_, fail) => page.on('crash', () => fail(new Error('the tab crashed'))));
+      crashed.catch(() => undefined);
+      const memory = await page.context().newCDPSession(page);
+      for (const n of [4, 5, 6]) {
+        await visit(page, n);
+        await memory.send('Memory.simulatePressureNotification', { level: 'critical' });
+        await wait(700);
+        const back = async () => {
+          const now = await comeBack(page, 'link');
+          expect(now.tiles.length === 10 && now.tiles.every(({ ink }) => ink), `the pictures: ${JSON.stringify(now.tiles)}`);
+          await wait(1000);
+          await page.evaluate(() => document.title);
+        };
+        await Promise.race([back(), crashed]);
+      }
+    } finally {
+      await browser.close();
+    }
   }
 };
 
