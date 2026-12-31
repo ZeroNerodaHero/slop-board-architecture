@@ -26,6 +26,7 @@ import {
   type GridPreset,
   type Rect,
   biggest,
+  blockPx,
   blockWord,
   cellAtPoint,
   cellPx,
@@ -39,6 +40,7 @@ import {
   fileSrc,
   gapFor,
   isVideo,
+  mostSide,
   gridded,
   hMax,
   type Occupancy,
@@ -51,6 +53,7 @@ import {
   startRows,
   unitPx,
   rowWithin,
+  sideOf,
   solidRows,
   wireBlock,
   without
@@ -1612,6 +1615,7 @@ export function AboutEditor({
     };
   });
 
+  const canvasPx = scaled ? DESIGN_WIDTH : gridWidth;
   const blockCells = blocks.map((b) => {
     const keyMove = moving?.id === b.id && moving.keys;
     const ghost = moving?.id === b.id && !moving.keys;
@@ -1638,6 +1642,7 @@ export function AboutEditor({
         busy={cellUpload(b.id)}
         pill={pill?.id === b.id ? pill.on : null}
         docked={scaled}
+        side={sideOf(b, blockPx(canvasPx, cols, b.w))}
         limits={limits}
         h={h}
       />
@@ -2160,7 +2165,7 @@ export function AboutEditor({
           popover="manual"
           aria-hidden
           id="about-lifted"
-          style={{ width: lifted.w, height: lifted.h }}
+          style={{ width: lifted.w, height: lifted.h, '--most-side': `${mostSide(lifted.w / scale)}px` } as CSSProperties}
           className="pointer-events-none fixed inset-auto left-0 top-0 m-0 overflow-hidden rounded-card border border-primaryBlue bg-background p-0 opacity-60 will-change-transform"
         >
           {scale === 1 ? (

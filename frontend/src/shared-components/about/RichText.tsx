@@ -71,8 +71,9 @@ import {
 import { nameSizes, pastedSizes, refillSizes } from './typed-size.ts';
 import { useUndoElsewhere } from './undo-elsewhere.ts';
 import { halfShot, knows, oneStep, type Pick, type Place, shotOf, stepTo } from './undo-steps.ts';
+import { numberRules } from './wide-numbers.ts';
 
-export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 ${SIZED}`;
+export const RICH = `about-md flex flex-col gap-1.5 text-sm leading-relaxed text-textSecondary outline-none [overflow-wrap:anywhere] [&_a]:text-primaryBlue [&_a:not([href])]:text-inherit [&_b]:font-bold [&_b]:text-textPrimary [&_blockquote]:border-l-2 [&_blockquote]:border-primaryStroke [&_blockquote]:pl-3 [&_em]:italic [&_h2]:text-base [&_h2]:font-bold [&_h2]:text-textPrimary [&_h3]:text-sm [&_h3]:font-bold [&_h3]:text-textPrimary [&_i]:italic [&_ol]:list-decimal [&_ol]:pl-5 [&_s]:line-through [&_strike]:line-through [&_strong]:font-bold [&_strong]:text-textPrimary [&_u]:underline [&_ul]:list-disc [&_ul]:pl-5 [.font-mono_&]:[--dot:1.3] [.font-serif_&]:[--dot:0.58] ${SIZED}`;
 
 export const EMPTY_HINT = 'data-[empty]:before:pointer-events-none data-[empty]:before:opacity-50 data-[empty]:before:content-[attr(data-placeholder)]';
 
@@ -631,6 +632,7 @@ export function RichText({
   kit?: Kit;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const numbers = useRef<HTMLStyleElement>(null);
   const last = useRef<string | null>(null);
   const room = useRoom();
   const face = useMemo(() => (editable ? 'as ever' : signsIn(md)), [editable, md]);
@@ -961,6 +963,20 @@ export function RichText({
     if (editable) keepSpaces(el, good.current, lost.current, times.current);
   }, [md, kit, editable, room, face]);
 
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const fit = () => {
+      const rules = numberRules(el);
+      if (numbers.current && numbers.current.textContent !== rules) numbers.current.textContent = rules;
+    };
+    fit();
+    if (!editable) return;
+    const changes = new MutationObserver(fit);
+    changes.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['start'] });
+    return () => changes.disconnect();
+  }, [md, kit, editable, room, face]);
+
   useEffect(() => {
     const el = ref.current;
     if (!el || !editable) return;
@@ -1099,6 +1115,7 @@ export function RichText({
 
   return (
     <>
+      <style ref={numbers} />
       <div
         ref={ref}
         id={id}
