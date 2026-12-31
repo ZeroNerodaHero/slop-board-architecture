@@ -146,6 +146,19 @@ test('an older ban still takes its member off the list, and an older lift leaves
   assert.deepEqual([room.roster, seenOf(room, banField('Pal1')), seenOf(room, banField('pal2'))], [[], 51, 40])
 })
 
+test('a ban from before the read of the group leaves the list, the roles and the member count of the read, and one from after it does not', () => {
+  const read = club({ members: 9, roster: [{ name: 'fern', roles: [] }, { name: 'pal1', roles: [] }], holders: { r1: ['pal1'] } })
+  const ban = (seq?: number) => ({ what: 'banned', who: 'pal1', reason: '', members: 4, seq })
+  const shown = ({ members, roster, holders }: GroupRoom) => [members, roster!.map(({ name }) => name), holders]
+  const there = [9, ['fern', 'pal1'], { r1: ['pal1'] }]
+  const gone = [4, ['fern'], {}]
+  assert.deepEqual(shown(hears(read, ban(39))), there)
+  assert.deepEqual(shown(replayChanges(read, [ban(39)] as GroupChange[], 'ann', []).room), there, 'heard while the group was read')
+  assert.deepEqual(shown(hears(read, { what: 'unbanned', who: 'pal1', seq: 41 }, ban(39))), there)
+  for (const news of [[ban(40)], [ban(41)], [ban(39), ban(41)], [ban()]]) assert.deepEqual(shown(hears(read, ...news)), gone)
+  assert.deepEqual(shown(hears({ ...read, save_seq: undefined }, ban(39))), gone, 'a read without a counter')
+})
+
 test('news heard while the room was read are laid over it only when they are newer', () => {
   const heard = [{ what: 'about', about: 'newest', seq: 52 }, { what: 'about', about: 'older', seq: 51 }, { what: 'color', color: '#222222', seq: 39 }] as GroupChange[]
   const { room } = replayChanges(club(), heard, 'ann', [])
