@@ -260,14 +260,15 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS))
     for (const slow of SLOW)
       for (const [hand, acts] of Object.entries(HANDS)) {
         const own = what === 'owner role';
-        if (!own && (hand !== 'the button' || slow !== 'stored' || how !== 'the page is loaded again')) continue;
+        const pressable = what === 'channel name' ? 'on its way' : 'stored';
+        if (!own && (hand !== 'the button' || slow !== pressable || how !== 'the page is loaded again')) continue;
         CASES[`${what}: opened again and ${hand} pressed on the untouched form, the only press is stored when ${how}, the first one ${slow}`] = async (it) => {
           it.at.slow = slow;
           await it.into(tab, row);
           await it.write(id, 'one');
           await it.until(() => it.at.held.length, 1, 'saves on their way');
           await it.press(row ? `#${what === 'owner role' ? 'owner-role' : tab.slice(0, -1)}-cancel` : '#manage-tab-members');
-          await it.into(tab, row && what === 'channel name' && slow === 'stored' ? `#channel-open-${now(it.at.room)}` : row);
+          await it.into(tab, row);
           await acts(it, id, BUTTONS[what] ?? `#${id} ~ * button, #${id} ~ button`);
           await wait(150);
           await leave(it, go);
