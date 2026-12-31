@@ -4,7 +4,8 @@ import { afterEach, test } from 'node:test'
 await import('./alias.ts')
 Object.assign(globalThis, { window: globalThis, location: new URL('http://localhost/'), localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined } })
 const { api, ApiError, leftUnwritten, LEFT_WORDS } = await import('../src/infra/api.ts')
-const { withGroupChange } = await import('../src/infra/room-changes.ts')
+const { banField, replayChanges, seenOf, withGroupChange } = await import('../src/infra/room-changes.ts')
+const { pressedNow, pressedOn } = await import('../src/infra/in-turn.ts')
 type GroupRoom = import('../src/infra/api.ts').GroupRoom
 type GroupChange = import('../src/infra/frames.ts').GroupChange
 
@@ -68,13 +69,69 @@ test('a save left unwritten is told apart from any other refusal', async () => {
   }
 })
 
-test('news of a change moves the sight of who has one, and never back', () => {
-  const room = { name: 'moss', roles: [], roster: [], channels: [{ name: 'music', uid: 'u2', save_seq: 10 }, { name: 'rocks', uid: 'u3' }], save_seq: 20 } as unknown as GroupRoom
-  const hears = (from: GroupRoom, change: object) => withGroupChange(from, change as GroupChange, 'ann')
-  assert.equal(hears(room, { what: 'about', about: 'a', seq: 30 }).save_seq, 30)
-  assert.equal(hears(room, { what: 'about', about: 'a', seq: 5 }).save_seq, 20)
-  assert.equal(hears(room, { what: 'about', about: 'a' }).save_seq, 20)
-  assert.equal(hears({ ...room, save_seq: undefined }, { what: 'about', about: 'a', seq: 30 }).save_seq, undefined)
-  const channel = hears(room, { what: 'channel_cooldown', channel: 'music', cooldown: 5, seq: 30 })
-  assert.deepEqual([channel.save_seq, channel.channels!.map((one) => one.save_seq)], [20, [30, undefined]])
+const PERMS = { appearance: true, roles: true, channels: true, kick: true, ban: true }
+const crew = (name: string) => ({ id: 'r1', name, color: '#ffffff', perms: PERMS })
+const club = (more: object = {}) =>
+  ({
+    name: 'moss', title: 'moss', about: 'first', tab_title: 'first', color: '#111111', badge: 'AA', owner_role: 'first', roster: [], save_seq: 40,
+    roles: [{ ...crew('first'), channels: [] }], channels: [{ name: 'music', uid: 'u2', cooldown: 1, save_seq: 10 }, { name: 'rocks', uid: 'u3', cooldown: 1 }], ...more
+  }) as unknown as GroupRoom
+const hears = (from: GroupRoom, ...news: object[]) => news.reduce((room: GroupRoom, change) => withGroupChange(room, change as GroupChange, 'ann'), from)
+const music = (room: GroupRoom) => room.channels!.find(({ uid }) => uid === 'u2')!
+const FIELDS: [field: Parameters<typeof seenOf>[1], news: (word: string) => object, shown: (room: GroupRoom) => unknown, of: (room: GroupRoom) => Parameters<typeof seenOf>[0]][] = [
+  ['about', (about) => ({ what: 'about', about }), (room) => room.about, (room) => room],
+  ['tab_title', (tab_title) => ({ what: 'tab_title', tab_title }), (room) => room.tab_title, (room) => room],
+  ['color', (color) => ({ what: 'color', color }), (room) => room.color, (room) => room],
+  ['title', (title) => ({ what: 'title', title, renamed_at: 1 }), (room) => room.title, (room) => room],
+  ['badge', (badge) => ({ what: 'badge', badge, badge_changed_at: 1 }), (room) => room.badge, (room) => room],
+  ['owner_role', (name) => ({ what: 'owner_role', name }), (room) => room.owner_role, (room) => room],
+  ['role:r1', (name) => ({ what: 'role', role: crew(name) }), (room) => room.roles[0]!.name, (room) => room],
+  ['cooldown', (word) => ({ what: 'channel_cooldown', channel: 'music', uid: 'u2', cooldown: word }), (room) => music(room).cooldown, music]
+]
+
+for (const [field, news, shown, of] of FIELDS)
+  test(`${field}: two news in the wrong order leave the newer value, and what was seen belongs to it`, () => {
+    const older = { ...news('older'), seq: 50 }
+    const newer = { ...news('newer'), seq: 51 }
+    for (const order of [[older, newer], [newer, older], [newer, older, newer], [newer, newer, older]]) {
+      const room = hears(club(), ...order)
+      assert.deepEqual([shown(room), seenOf(of(room), field)], ['newer', 51])
+    }
+    const one = hears(club(), older)
+    assert.deepEqual([shown(one), seenOf(of(one), field)], ['older', 50])
+    const old = hears(club(), { ...news('ancient'), seq: 9 })
+    assert.deepEqual([shown(old), seenOf(of(old), field)], [shown(club()), of(club())!.save_seq], 'the room was read after it')
+    const none = hears(club(), newer, news('plain'))
+    assert.equal(shown(none), 'plain', 'news of an api that does not count are taken as they come')
+  })
+
+test('news of one field say nothing about another', () => {
+  const room = hears(club(), { what: 'about', about: 'a', seq: 50 }, { what: 'channel_cooldown', channel: 'music', uid: 'u2', cooldown: 5, seq: 60 })
+  assert.deepEqual([seenOf(room, 'about'), seenOf(room, 'color'), seenOf(room, 'role:r1'), room.save_seq], [50, 40, 40, 40])
+  assert.deepEqual([seenOf(music(room), 'cooldown'), seenOf(music(room), 'name'), seenOf(music(room), 'seers'), seenOf(room.channels![1], 'cooldown')], [60, 10, 10, undefined])
+  assert.equal(seenOf(hears(club({ save_seq: undefined }), { what: 'about', about: 'a', seq: 30 }), 'about'), undefined, 'a room without a counter has seen nothing')
+})
+
+test('the news of a cooldown finds its channel under a newer name', () => {
+  const [renamed] = [club({ channels: [{ name: 'tunes', uid: 'u2', cooldown: 1, save_seq: 10 }, { name: 'music', uid: 'u4', cooldown: 1, save_seq: 1 }] })]
+  assert.deepEqual(hears(renamed, { what: 'channel_cooldown', channel: 'music', uid: 'u2', cooldown: 5, seq: 30 }).channels!.map(({ cooldown }) => cooldown), [5, 1])
+  assert.deepEqual(hears(renamed, { what: 'channel_cooldown', channel: 'music', cooldown: 5 }).channels!.map(({ cooldown }) => cooldown), [1, 5])
+})
+
+test('an older ban still takes its member off the list, and an older lift leaves the ban seen', () => {
+  const room = hears(club({ roster: [{ name: 'pal1', roles: [] }] }), { what: 'unbanned', who: 'pal1', seq: 51 }, { what: 'banned', who: 'pal1', reason: '', members: 1, seq: 50 })
+  assert.deepEqual([room.roster, seenOf(room, banField('Pal1')), seenOf(room, banField('pal2'))], [[], 51, 40])
+})
+
+test('news heard while the room was read are laid over it only when they are newer', () => {
+  const heard = [{ what: 'about', about: 'newest', seq: 52 }, { what: 'about', about: 'older', seq: 51 }, { what: 'color', color: '#222222', seq: 39 }] as GroupChange[]
+  const { room } = replayChanges(club(), heard, 'ann', [])
+  assert.deepEqual([room.about, seenOf(room, 'about'), room.color, seenOf(room, 'color')], ['newest', 52, '#111111', 40])
+})
+
+test('a press of a form names for each of its fields what was seen of that field', () => {
+  const pressed = pressedNow({ name: 3, cooldown: 7, seers: undefined })
+  assert.deepEqual(['name', 'cooldown', 'seers'].map((field) => pressedOn(pressed, field).seen), [3, 7, undefined])
+  assert.equal('sights' in pressedOn(pressed, 'name'), false)
+  assert.equal(pressedOn(pressedNow(9), 'name').seen, 9)
 })

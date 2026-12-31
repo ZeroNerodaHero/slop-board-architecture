@@ -24,7 +24,6 @@ import { useAtomValue } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { keptBy } from '@/app/explore/kept-by';
 import { AutomodSection } from '@/app/explore/AutomodSection';
 import { EmotesSection } from '@/app/explore/EmotesSection';
 import { clockShape, clockWords, dayWords, secondsLeft, withFirst } from '@/app/explore/mod-lists';
@@ -71,10 +70,11 @@ import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
 import { rowPressedTwice } from '@/infra/double-press';
 import type { GroupChange } from '@/infra/frames';
 import { cleanInk } from '@/infra/group-ink';
-import { inTurn, type Turn } from '@/infra/in-turn';
+import { inTurn, pressedOn, type Turn } from '@/infra/in-turn';
 import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
+import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import { type Part, type Press, saveInTurn, type Tell } from '@/infra/unsaved';
@@ -447,14 +447,15 @@ const colorsOf = (room: GroupRoom): GroupColors => ({ color: room.color || GROUP
 
 const alikeColors: Alike<GroupColors> = (a, b) => a.color.toLowerCase() === b.color.toLowerCase() && a.ink === b.ink;
 
-function saveOwn<T extends object>(server: string, what: 'about' | 'tab_title' | 'color', saving: Promise<T>): Promise<T> {
+function saveOwn<T extends object>(server: string, what: 'about' | 'tab_title' | 'color' | 'title' | 'badge', saving: Promise<T>): Promise<T> {
   const isOwn = (change: GroupChange, done: T) => change.what === what && Object.entries(done).every(([part, value]) => (change as Record<string, unknown>)[part] === value);
-  return savedInRoom(server, saving, isOwn, (room, done) => ({ ...room, ...done }));
+  return savedInRoom(server, saving, isOwn, (done) => ({ what, ...done }) as unknown as GroupChange);
 }
 
 function useColorDraft({ server, room, tell }: FieldProps): ColorDraft {
   const { value, changed, type, save } = useKeptField({
     what: 'color',
+    field: 'color',
     room,
     read: colorsOf,
     alike: alikeColors,
@@ -592,16 +593,9 @@ function ColorSection({ server, room, draft }: Omit<ManageProps, 'run'> & { draf
   );
 }
 
-function patchRoom(server: string, edit: (room: GroupRoom) => GroupRoom) {
-  const now = store.get(roomAtom);
-  if (now?.name === server) store.set(roomAtom, edit(now));
-}
-
 async function renameGroup(server: string, name: string, turn: SaveTurn): Promise<void> {
-  const done = await api.saveGroupName(server, name, turn);
-  const now = store.get(roomAtom);
-  learnSlugs([{ name: server, slug: done.slug }]);
-  if (now?.name === server) store.set(roomAtom, { ...now, title: done.title, renamed_at: done.renamed_at, slug: done.slug });
+  const done = await saveOwn(server, 'title', api.saveGroupName(server, name, turn));
+  if ((roomFollowed(server)?.slug ?? done.slug) === done.slug) learnSlugs([{ name: server, slug: done.slug }]);
 }
 
 const hasWords = (words: string): boolean => words.trim() !== '';
@@ -611,7 +605,7 @@ const titleOf = (room: GroupRoom): string => groupTitle({ name: room.name, title
 function NameSection({ server, room, tell }: FieldProps) {
   const saved = titleOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'name', named: 'group name', room, read: titleOf, alike: alikeWords, tell, fits: hasWords, send: (name, turn) => renameGroup(server, name.trim(), turn) });
+  const field = useKeptField({ what: 'name', field: 'title', named: 'group name', room, read: titleOf, alike: alikeWords, tell, fits: hasWords, send: (name, turn) => renameGroup(server, name.trim(), turn) });
   const wait = renameWait(room.renamed_at, Math.max(now, (room.renamed_at ?? 0) * 1000));
   const saveRef = useSaveShortcut({ dirty: field.changed, enabled: wait === 0, save: () => field.save() });
   return (
@@ -649,8 +643,7 @@ function NameSection({ server, room, tell }: FieldProps) {
 }
 
 async function rebadgeGroup(server: string, badge: string, turn: SaveTurn): Promise<void> {
-  const done = await api.setGroupBadge(server, badge, turn);
-  patchRoom(server, (room) => ({ ...room, badge: done.badge, badge_changed_at: done.badge_changed_at }));
+  await saveOwn(server, 'badge', api.setGroupBadge(server, badge, turn));
 }
 
 const badgeOf = (room: GroupRoom): string => room.badge;
@@ -658,7 +651,7 @@ const badgeOf = (room: GroupRoom): string => room.badge;
 function BadgeSection({ server, room, tell }: FieldProps) {
   const saved = badgeOf(room);
   const [now] = useState(() => Date.now());
-  const field = useKeptField({ what: 'badge', room, read: badgeOf, alike: alikeWords, tell, fits: hasWords, send: (badge, turn) => rebadgeGroup(server, badge, turn) });
+  const field = useKeptField({ what: 'badge', field: 'badge', room, read: badgeOf, alike: alikeWords, tell, fits: hasWords, send: (badge, turn) => rebadgeGroup(server, badge, turn) });
   const wait = renameWait(room.badge_changed_at, Math.max(now, (room.badge_changed_at ?? 0) * 1000));
   const dirty = field.value !== '' && field.changed;
   const shown = wait > 0 ? saved : field.value;
@@ -713,6 +706,7 @@ const aboutOf = (room: GroupRoom): string => room.about;
 function AboutSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'about',
+    field: 'about',
     room,
     read: aboutOf,
     alike: alikeWords,
@@ -754,6 +748,7 @@ const tabTitleOf = (room: GroupRoom): string => room.tab_title ?? '';
 function TabTitleSection({ server, room, tell }: FieldProps) {
   const field = useKeptField({
     what: 'tab title',
+    field: 'tab_title',
     room,
     read: tabTitleOf,
     alike: alikeWords,
@@ -1305,7 +1300,7 @@ function BansSection({ server, room, run, asks }: ManageProps & { asks: JoinAsks
         }
       },
       true,
-      { seen: () => roomNow(room).save_seq }
+      { seen: () => seenOf(roomNow(room), banField(who)) }
     );
   }
 
@@ -1575,7 +1570,7 @@ function seersPart({ roles, was, tried, opened }: ChannelDraft): SeersChange | u
   };
 }
 
-type ChannelField = 'name' | 'cooldown' | 'seers';
+const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
@@ -1785,7 +1780,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     wantedOf.current.set(open.opening, open);
     const ends = pressing(open);
     void saveInTurn(turnKey(server, `channel ${open.uid ?? open.from}`), tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => open, seen: () => channelOf(roomNow(room).channels, open)?.save_seq }
+      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => open, seen: () => sightsOf(channelOf(roomNow(room).channels, open)) }
     );
   }
 
@@ -1806,7 +1801,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   async function sendAtOnce(open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: SaveTurn) {
     const { owed, at } = channelOwed([...before, open], live, item);
-    const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressed[at[field] ?? pressed.length] ?? turn.pressed });
+    const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(pressed[at[field] ?? pressed.length] ?? turn.pressed, field) });
     const { name, cooldown, seers } = owed;
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: cooldown ?? open.cooldown };
@@ -1890,6 +1885,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         throw err;
       }
     };
+    const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(turn.pressed, field) });
     const left: ChannelField[] = [];
     let why: unknown = null;
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>) => {
@@ -1913,13 +1909,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           await orTried(
             savedInRoom(
               server,
-              setChannelRoles(server, open.from, open.roles, open.uid, seersPart(open), turn),
+              setChannelRoles(server, open.from, open.roles, open.uid, seersPart(open), turnOf('seers')),
               () => false,
-              (now, { roles, hidden }) => {
-                const name = channelOf(now.channels, open)?.name;
-                if (!name) return now;
-                return { ...now, channels: now.channels?.map((c) => (c.name === name ? { ...c, hidden: hidden === true } : c)), roles: keptBy(now.roles, name, roles) };
-              }
+              ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             ),
             (tried) => ({ ...tried, seers: [...tried.seers, seersWord(open.roles)] })
           );
@@ -1938,9 +1930,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           await orTried(
             savedInRoom(
               server,
-              api.setChannelCooldown(server, open.from, open.cooldown, open.uid, turn),
+              api.setChannelCooldown(server, open.from, open.cooldown, open.uid, turnOf('cooldown')),
               (change) => change.what === 'channel_cooldown' && change.channel === open.from && change.cooldown === open.cooldown,
-              (now) => ({ ...now, channels: now.channels?.map((c) => (c === channelOf(now.channels, open) ? { ...c, cooldown: open.cooldown } : c)) })
+              ({ seq }) => ({ what: 'channel_cooldown', channel: open.from, uid: open.uid, cooldown: open.cooldown, seq })
             ),
             (tried) => ({ ...tried, cooldown: [...tried.cooldown, open.cooldown] })
           );
@@ -1948,7 +1940,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (!same()) return;
         if (!left.includes('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         await orLeft('name', async () => {
-          if (clean !== open.from) await editChannel(server, open.from, { name: clean, uid: open.uid }, true, turn);
+          if (clean !== open.from) await editChannel(server, open.from, { name: clean, uid: open.uid }, true, turnOf('name'));
         });
         if (left.length > 0) {
           press.failed(why);
@@ -2348,6 +2340,12 @@ function roleWith(role: GroupRole, values: [RoleField, RoleValue][]): RoleShown 
   return { ...role, cooldown: role.cooldown ?? 0, ...part, perms: { ...role.perms, ...perms } };
 }
 
+function roleSaved(done: SavedRole, now: GroupRoom, fields: RoleField[]): GroupChange {
+  const { id, name, color, perms, cooldown, seq } = done;
+  const held = seq === undefined ? now.roles.find((role) => role.id === id) : undefined;
+  return { what: 'role', role: held ? roleWith(held, fields.map((field) => [field, roleValue(done, field)])) : { id, name, color, perms, cooldown }, seq };
+}
+
 function roleEdits(edits: RoleEdits): [RoleField, RoleEdit][] {
   return Object.entries(edits) as [RoleField, RoleEdit][];
 }
@@ -2389,6 +2387,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   const ownerOpening = useRef(0);
   const owner = useKeptField({
     what: 'owner role',
+    field: 'owner_role',
     room,
     read: ownerRoleOf,
     alike: alikeWords,
@@ -2399,7 +2398,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
         server,
         api.renameOwnerRole(server, name.trim(), turn),
         (change, saved) => change.what === 'owner_role' && change.name === saved.name,
-        (now, saved) => ({ ...now, owner_role: saved.name })
+        ({ name, seq }) => ({ what: 'owner_role', name, seq })
       )
   });
   const [adding, setAdding] = useState(false);
@@ -2496,7 +2495,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
           const role = roomNow(room).roles.find((one) => one.id === open.id);
           return role ? roleOwed((wantedOf.current.get(open.opening) ?? open).edits, role) : [];
         },
-        seen: () => roomNow(room).save_seq
+        seen: () => seenOf(roomNow(room), `role:${open.id}`)
       }
     );
   }
@@ -2553,7 +2552,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
             server,
             api.saveRole(server, open.id, rolePart(owed), { name, color, perms, cooldown, channels: channels.filter((one) => seen.has(one)) }, turn, older && Object.fromEntries(older)),
             (change, done) => change.what === 'role' && change.role.id === done.id && owed.every(([field]) => roleValue(change.role as GroupRole, field) === roleValue(done, field)),
-            (now, done) => ({ ...now, roles: now.roles.map((role) => (role.id === done.id ? roleWith(role, owed.map(([field]) => [field, roleValue(done, field)])) : role)) })
+            (done, now) => roleSaved(done, now, owed.map(([field]) => field))
           );
         } catch (err) {
           if (cut.aborted) return;

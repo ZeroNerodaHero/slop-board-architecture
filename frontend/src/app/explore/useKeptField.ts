@@ -4,6 +4,7 @@ import { type GroupRoom, leftUnwritten, refusedForSure, type SaveTurn } from '@/
 import { meAtom, sameAccount } from '@/infra/atoms/auth-atoms';
 import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import { lastHeld, type Turn } from '@/infra/in-turn';
+import { type RoomField, seenOf } from '@/infra/room-changes';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
 import { type Press, saveInTurn, savesOut, type Tell } from '@/infra/unsaved';
@@ -61,6 +62,7 @@ interface KeptField<T> {
 
 export function useKeptField<T>({
   what,
+  field,
   named = what,
   room,
   read,
@@ -70,6 +72,7 @@ export function useKeptField<T>({
   fits = () => true
 }: {
   what: string;
+  field: RoomField;
   named?: string;
   room: GroupRoom;
   read: (room: GroupRoom) => T;
@@ -166,7 +169,7 @@ export function useKeptField<T>({
       put((is) => landed(is, value, alike));
       done();
     };
-    void saveInTurn(turnKey(room.name, what), tell, [part], 0, (press, waited, turn: Turn<T>) => ends(go(press, waited, turn), turn), { holds: () => shownOf(asked, live()), seen: () => roomNow(room).save_seq });
+    void saveInTurn(turnKey(room.name, what), tell, [part], 0, (press, waited, turn: Turn<T>) => ends(go(press, waited, turn), turn), { holds: () => shownOf(asked, live()), seen: () => seenOf(roomNow(room), field) });
   }
 
   return {

@@ -1609,8 +1609,8 @@ async fn set_channel_cooldown(
         return Err(save_turns::left());
     }
     log::info!("{}: the cooldown of #{channel} in {server} is {}s", who.name, body.seconds);
-    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds, "seq": book.seq() })).await;
-    Ok(Json(json!({ "cooldown": body.seconds })))
+    tell_channel(&s, &server, &channel, "channel_cooldown", json!({ "channel": channel, "cooldown": body.seconds, "uid": held, "seq": book.seq() })).await;
+    Ok(Json(json!({ "cooldown": body.seconds, "seq": book.seq() })))
 }
 
 #[derive(Deserialize)]
@@ -1763,7 +1763,7 @@ async fn channel_row<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, channel: &
     .await
 }
 
-fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidden): ChannelRow) -> Json<Value> {
+fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidden): ChannelRow, seq: Option<i64>) -> Json<Value> {
     Json(json!(ChannelView {
         name,
         about,
@@ -1776,7 +1776,7 @@ fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidde
         user_limit,
         uid: Some(uid),
         hidden: Some(hidden),
-        save_seq: None,
+        save_seq: seq,
     }))
 }
 
@@ -1794,14 +1794,15 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     if meant.is_some_and(|meant| meant != uid) {
         return Err(no_such_channel());
     }
-    if made_by_id != Some(who.id) && !crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await? {
+    let manages = crate::group_mod::allows(&s, who.id, &server, crate::group_mod::CHANNELS).await?;
+    if made_by_id != Some(who.id) && !manages {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "not your channel"));
     }
     let reworded = body.about.as_deref().map(clean_about);
     let stored = |row: &ChannelRow| wanted.as_ref().is_none_or(|name| *name == row.0) && reworded.as_ref().is_none_or(|about| *about == row.1);
     let by = save_turns::by(who.id, &body.turn);
     if meant.is_none() && by.is_none() && stored(&row) {
-        return Ok(edited(row));
+        return Ok(edited(row, None));
     }
     let mut tx = s.db.begin().await?;
     take_turn(&mut tx, &server, uid, wanted.as_deref()).await?;
@@ -1811,7 +1812,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
     if way == Way::Left || stored(&row) {
         book.keep_in_channel(&mut tx, uid).await?;
         tx.commit().await?;
-        return if way == Way::Left { Err(save_turns::left()) } else { Ok(edited(row)) };
+        return if way == Way::Left { Err(save_turns::left()) } else { Ok(edited(row, manages.then(|| book.seq()))) };
     }
     let (channel, was_about, kind) = (row.0.clone(), row.1.clone(), row.5.clone());
     let name = wanted.unwrap_or_else(|| channel.clone());
@@ -1871,7 +1872,7 @@ async fn change_channel(s: &AppState, group: &str, channel: String, who: &Accoun
         log::info!("{}: changed the about of #{name} in {server}", who.name);
         tell_channel(&s, &server, &name, "channel_about", json!({ "channel": name, "about": about })).await;
     }
-    Ok(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9)))
+    Ok(edited((name, now_about, row.2, row.3, row.4, kind, row.6, row.7, uid, row.9), (manages || renaming).then(|| book.seq())))
 }
 
 pub(crate) const CHANNEL_CHANGED: &str = "that channel has changed";

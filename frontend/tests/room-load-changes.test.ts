@@ -153,7 +153,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch
 
 const { startEvents } = await import('../src/infra/events.ts')
-const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, setChannelMuted, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
+const { channelRenamesAtom, editChannel, enterRoom, leaveRoom, reloadRoom, roomAtom, roomErrorAtom, roomGoneAtom, savedInRoom, setChannelMuted, setPinned } = await import('../src/infra/atoms/room-atoms.ts')
 const { serverChat } = await import('../src/infra/atoms/chat-atoms.ts')
 const { groupsAtom, myServersAtom, setGroupFavorite } = await import('../src/infra/atoms/groups-atoms.ts')
 const { prefetchRoute } = await import('../src/infra/prefetch.ts')
@@ -162,7 +162,7 @@ const { groupPath } = await import('../src/infra/group-slugs.ts')
 const { store } = await import('../src/infra/store.ts')
 const { IDLE, voiceCallAtom } = await import('../src/infra/atoms/voice-state.ts')
 const { callRoomAtom } = await import('../src/infra/atoms/call-room-atoms.ts')
-const { channelAfter } = await import('../src/infra/room-changes.ts')
+const { channelAfter, seenOf } = await import('../src/infra/room-changes.ts')
 
 const shown = () => store.get(roomAtom) as unknown as Room | null
 const chat = () => serverChat(server)
@@ -2206,3 +2206,83 @@ for (const [edit, own] of [[{ name: 'calm' }, 'told'], [{ name: 'calm', about: '
     await edits[0]!(channel(name, { uid, about: 'about' in edit ? 'mine' : 'older' }))
     assert.equal(shown()?.channels.find((c) => c.name === name)?.about, own === 'told' ? 'theirs' : 'mine')
   })
+
+const counts = (more: Partial<Room> = {}) => Object.assign(truth, { save_seq: 40, channels: truth.channels.map((one) => ({ ...one, save_seq: 10 })), ...more })
+const seenOfSide = () => {
+  const side = shown()!.channels.find(({ uid }) => uid === 'u-side') as Parameters<typeof seenOf>[0] & { name: string }
+  return [side.name, seenOf(side, 'name')]
+}
+const about = () => [shown()!.about, seenOf(shown() as never, 'about')]
+
+test('two renames of a channel arrive in the wrong order: the newer name stays, and nothing newer than it was seen', async () => {
+  counts()
+  await arrive(false)
+  holds = true
+  truth = { ...truth, channels: truth.channels.map((one) => (one.uid === 'u-side' ? { ...one, save_seq: 12 } : one)) }
+  await tell({ what: 'channel_renamed', channel: 'tunes', name: 'side', uid: 'u-side', seq: 12 })
+  await tell({ what: 'channel_renamed', channel: 'side', name: 'tunes', uid: 'u-side', seq: 11 })
+  assert.deepEqual(seenOfSide(), ['side', 12])
+})
+
+test('a rename that cannot be shown yet is not said to be seen', async () => {
+  counts()
+  await arrive(false)
+  holds = true
+  await tell({ what: 'channel_renamed', channel: 'tunes', name: 'songs', uid: 'u-side', seq: 12 })
+  assert.deepEqual(seenOfSide(), ['side', 10])
+  await tell({ what: 'channel_renamed', channel: 'side', name: 'tunes', uid: 'u-side', seq: 11 })
+  assert.deepEqual(seenOfSide(), ['tunes', 11])
+})
+
+test('my rename is answered after a newer one was heard: the newer name stays', async () => {
+  counts()
+  await arrive(false)
+  holds = true
+  void editChannel(server, 'side', { name: 'mine', uid: 'u-side' }, true)
+  await settle()
+  await tell({ what: 'channel_renamed', channel: 'mine', name: 'side', uid: 'u-side', seq: 12 })
+  await edits[0]!({ ...channel('mine', { uid: 'u-side' }), save_seq: 11 })
+  assert.deepEqual(seenOfSide(), ['side', 12])
+})
+
+for (const [when, news] of Object.entries({ 'before a newer one was heard': [], 'after a newer one was heard': [{ what: 'about', about: 'theirs', seq: 51 }] }))
+  test(`a save is answered ${when}: the newest value shows with its own number, and its own late news changes nothing`, async () => {
+    counts()
+    await arrive(false)
+    let answer: (done: { about: string; seq?: number }) => void = () => undefined
+    const saving = savedInRoom(server, new Promise<{ about: string; seq?: number }>((done) => (answer = done)), () => false, (done) => ({ what: 'about', ...done }))
+    for (const one of news) await tell(one)
+    answer({ about: 'mine', seq: 50 })
+    await saving
+    const want = news.length ? ['theirs', 51] : ['mine', 50]
+    assert.deepEqual(about(), want)
+    await tell({ what: 'about', about: 'mine', seq: 50 })
+    assert.deepEqual(about(), want)
+  })
+
+test('a room read before my save was stored lands after its answer: my save still shows', async () => {
+  counts()
+  await openThenAsk()
+  await savedInRoom(server, Promise.resolve({ about: 'mine', seq: 50 }), () => false, (done) => ({ what: 'about', ...done }))
+  await asks[0]!.answer()
+  assert.deepEqual(about(), ['mine', 50])
+})
+
+test('a room read long ago is read again at the next counted news, and only by who may save', async () => {
+  for (const [save_seq, again] of [[40, 1], [undefined, 0]] as const) {
+    counts({ save_seq } as object)
+    await arrive(false)
+    asks = []
+    await tell({ what: 'about', about: 'soon', seq: 50 })
+    assert.equal(asks.length, 0)
+    truth = { ...truth, about: 'late', save_seq: save_seq && 60 } as Room
+    mock.timers.tick(31 * 60_000)
+    await settle()
+    asks = []
+    await tell({ what: 'color', color: '#222222', seq: 60 })
+    await tell({ what: 'color', color: '#222222', seq: 60 })
+    assert.equal(asks.length, again)
+    leaveRoom()
+    await settle()
+  }
+})

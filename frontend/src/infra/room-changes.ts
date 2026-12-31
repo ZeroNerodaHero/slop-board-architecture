@@ -1,5 +1,6 @@
 import type { Channel, GroupMember, GroupRole, GroupRoom } from '@/infra/api';
 import type { GroupChange } from '@/infra/frames';
+import { keptBy } from '@/infra/kept-by';
 import { orderOf, sortMembers } from '@/infra/member-list';
 import { replayVoice, withoutVoice, withVoiceChange } from '@/infra/voice-facts';
 
@@ -118,17 +119,69 @@ const isMe = (who: string, me: Me): boolean => me !== null && who === me;
 
 export const isOutside = (room: GroupRoom): boolean => !room.mine && !room.admin && !room.shield;
 
-const later = (was: number | undefined, seq: number): number | undefined => (was === undefined ? undefined : Math.max(was, seq));
+type Counter = Pick<GroupRoom, 'save_seq' | 'field_seqs'>;
+
+export type RoomField = 'about' | 'tab_title' | 'color' | 'title' | 'badge' | 'owner_role' | `role:${string}` | `ban:${string}`;
+export type ChannelField = 'name' | 'cooldown' | 'seers';
+
+const CHANNEL_FIELDS: Partial<Record<GroupChange['what'], ChannelField>> = { channel_renamed: 'name', channel_cooldown: 'cooldown', seers_saved: 'seers' };
+
+export const banField = (who: string): RoomField => `ban:${who.toLowerCase()}`;
+
+function roomField(change: GroupChange): RoomField | null {
+  switch (change.what) {
+    case 'about':
+    case 'tab_title':
+    case 'color':
+    case 'title':
+    case 'badge':
+    case 'owner_role':
+      return change.what;
+    case 'role':
+      return `role:${change.role.id}`;
+    case 'banned':
+    case 'unbanned':
+      return banField(change.who);
+    default:
+      return null;
+  }
+}
+
+const countOf = (held: Counter, field: string): number => Math.max(held.save_seq ?? -1, held.field_seqs?.[field] ?? -1);
+
+const counted = <T extends Counter>(held: T, field: string, seq: number): T => ({ ...held, field_seqs: { ...held.field_seqs, [field]: Math.max(countOf(held, field), seq) } });
+
+export const seenOf = (held: Counter | undefined, field: RoomField | ChannelField): number | undefined => (held?.save_seq === undefined ? undefined : countOf(held, field));
+
+const isIts = (channel: Channel, { uid, channel: name }: { uid?: string; channel: string }): boolean => (uid && channel.uid ? channel.uid === uid : channel.name === name);
+
+function toldOf(room: GroupRoom, change: GroupChange): Channel | undefined {
+  if (change.what === 'channel_renamed') return room.channels?.find((c) => isIts(c, { uid: change.uid, channel: change.name }));
+  return change.what === 'channel_cooldown' || change.what === 'seers_saved' ? room.channels?.find((c) => isIts(c, change)) : undefined;
+}
+
+export function isOlder(room: GroupRoom, change: GroupChange): boolean {
+  const ofChannel = CHANNEL_FIELDS[change.what];
+  const field = ofChannel ?? roomField(change);
+  const held = ofChannel ? toldOf(room, change) : room;
+  return change.seq !== undefined && field !== null && held !== undefined && change.seq < countOf(held, field);
+}
 
 export function withSeq(room: GroupRoom, change: GroupChange): GroupRoom {
   const { seq } = change;
   if (seq === undefined) return room;
-  if (change.what !== 'channel_cooldown' && change.what !== 'channel_renamed') return room.save_seq === undefined ? room : { ...room, save_seq: later(room.save_seq, seq) };
-  const name = change.what === 'channel_renamed' ? change.name : change.channel;
-  return { ...room, channels: room.channels?.map((c) => (c.name === name ? { ...c, save_seq: later(c.save_seq, seq) } : c)) };
+  const ofChannel = CHANNEL_FIELDS[change.what];
+  const channel = toldOf(room, change);
+  if (ofChannel) {
+    if (!channel || (change.what === 'channel_renamed' && channel.name !== change.name)) return room;
+    return { ...room, channels: room.channels?.map((c) => (c === channel ? counted(c, ofChannel, seq) : c)) };
+  }
+  const field = roomField(change);
+  return field === null ? room : counted(room, field, seq);
 }
 
-export const withGroupChange = (room: GroupRoom, change: GroupChange, me: Me): GroupRoom => withSeq(withFact(room, change, me), change);
+export const withGroupChange = (room: GroupRoom, change: GroupChange, me: Me): GroupRoom =>
+  change.what !== 'banned' && isOlder(room, change) ? room : withSeq(withFact(room, change, me), change);
 
 function withFact(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
   switch (change.what) {
@@ -170,7 +223,12 @@ function withFact(room: GroupRoom, change: GroupChange, me: Me): GroupRoom {
     case 'channel_about':
       return withAbout(room, change.channel, change.about);
     case 'channel_cooldown':
-      return { ...room, channels: (room.channels ?? []).map((c) => (c.name === change.channel ? { ...c, cooldown: change.cooldown } : c)) };
+      return { ...room, channels: (room.channels ?? []).map((c) => (isIts(c, change) ? { ...c, cooldown: change.cooldown } : c)) };
+    case 'seers_saved': {
+      const { name } = toldOf(room, change) ?? {};
+      if (name === undefined) return room;
+      return { ...room, channels: room.channels?.map((c) => (c.name === name ? { ...c, hidden: change.hidden } : c)), roles: keptBy(room.roles, name, change.roles) };
+    }
     case 'channel_order':
       if (leavesOut(room, change.order)) return room;
       return { ...room, channels: sortChannels(room.channels ?? [], change.order) };

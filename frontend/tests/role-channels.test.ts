@@ -36,7 +36,7 @@ globalThis.fetch = (async (path: string) => {
 
 const { startEvents } = await import('../src/infra/events.ts')
 const { enterRoom, leaveRoom, roomAtom } = await import('../src/infra/atoms/room-atoms.ts')
-const { keptBy } = await import('../src/app/explore/kept-by.ts')
+const { keptBy } = await import('../src/infra/kept-by.ts')
 const { store } = await import('../src/infra/store.ts')
 
 const settle = () => new Promise((done) => setTimeout(done, 10))

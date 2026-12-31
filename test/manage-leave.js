@@ -38,11 +38,12 @@ function inOrder(at) {
       if (!same) Object.assign(book, { at: (seq += 1), by: turn?.page, value: JSON.stringify(value) });
     }
     at.done.push(...Object.entries(body).map((part) => JSON.stringify(part)));
-    if (path.endsWith('/automod')) return [200, at.store(method, path, body)];
+    if (path.endsWith('/automod')) return [200, at.store(method, path, body)[2]];
     if (left) return [409, { error: 'changed somewhere else', code: 'save_left' }];
-    const answer = [200, Object.keys(body).length ? at.store(method, path, { uid, ...body }) : {}];
+    const [what, news, done] = Object.keys(body).length ? at.store(method, path, { uid, ...body }) : [null, null, {}];
     seen();
-    return answer;
+    if (what) at.unsaid.push([what, { ...news, seq }]);
+    return [200, done && { ...done, seq }];
   };
 }
 
@@ -55,6 +56,8 @@ async function standIn() {
   at.done = [];
   at.told = 0;
   at.onLogOut = () => undefined;
+  at.unsaid = [];
+  at.reads = null;
   at.room.tab_title = 'a title';
   inOrder(at);
   const server = http.createServer((req, res) => {
@@ -72,6 +75,7 @@ async function standIn() {
       if (path === '/api/logout') at.onLogOut();
       if (/^\/api\/(login|logout)$/.test(path)) return say(...(await at.respond(req.method, path, JSON.parse(Buffer.concat(parts).toString() || '{}'))));
       if (/^\/(api|chat|rt)\//.test(path)) {
+        if (path === '/api/groups/garden') await at.reads;
         if (req.method === 'GET' || !path.includes('/garden/')) return say(...at.read(path));
         at.came.push(`${req.method} ${path}`);
         if (at.breaks === 'every' || (at.breaks === 'the first' && !req.headers['cache-control'])) return req.socket.destroy();
@@ -139,6 +143,7 @@ async function open(browser, phone, from) {
     }).observe(document, { childList: true, subtree: true, characterData: true });
   });
   await context.routeWebSocket(/.*/, (socket) => {
+    at.sockets.add(socket);
     socket.onMessage((raw) => {
       const { type, rev, topics = [] } = JSON.parse(raw);
       if (type === 'hello') socket.send(JSON.stringify({ type: 'ready', v: 1, beat: 20000 }));
@@ -229,9 +234,14 @@ const THEIRS = {
   'role name': ['PATCH', 'roles/r1', 'name'],
   'channel name': ['PUT', 'channels/music', 'name']
 };
-const anotherSaves = ({ at }, what) => {
+const anotherSaves = ({ at }, what, words = 'theirs') => {
   const [method, path, part] = THEIRS[what];
-  at.saves(method, `/api/groups/garden/${path}`, { [part]: 'theirs', uid: 'u2' });
+  at.saves(method, `/api/groups/garden/${path}`, { [part]: words, uid: 'u2' });
+};
+const newsOf = ({ at }) => at.unsaid.splice(0);
+const says = async ({ at }, news) => {
+  for (const [what, more] of news) at.news(what, more);
+  await wait(150);
 };
 const PRESSES = {
   'a press that waits': () => ['one', 'two'],
@@ -389,6 +399,82 @@ for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
     same([now(it.at.room), it.at.came], ['theirs', []], 'what is stored, and the saves that came after the page was left');
   };
 }
+const showsIn = async (it, id, words) => {
+  await it.page.waitForFunction(([id, words]) => document.getElementById(id)?.value === words, [id, words], { timeout: 4000 }).catch(() => undefined);
+  same(await it.page.locator(`#${id}`).inputValue(), words, 'what the field shows');
+};
+for (const [what, [tab, row, id, now]] of Object.entries(FIELDS)) {
+  const name = what === 'channel name';
+  if (!name)
+    CASES[`${what}: news of two other managers in the wrong order, the newer words show, and save on them stores no older ones`] = async (it) => {
+      anotherSaves(it, what, 'older');
+      anotherSaves(it, what);
+      await says(it, newsOf(it).reverse());
+      await it.into(tab, row);
+      await showsIn(it, id, 'theirs');
+      await it.press(`#${id}`);
+      await it.page.keyboard.press('Enter');
+      await wait(200);
+      same(now(it.at.room), 'theirs', 'what is stored after save on the field nobody typed in');
+      if (row && !(await it.page.locator(`#${id}`).count())) await it.press(row);
+      await it.write(id, 'mine');
+      await it.until(() => now(it.at.room), 'mine', 'what is stored after a new value');
+    };
+  CASES[`${what}: news of another field do not count as seen, a waiting press leaves what somebody else saved`] = async (it) => {
+    it.at.slow = 'stored';
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'one'], 'what is stored first');
+    newsOf(it);
+    anotherSaves(it, what);
+    newsOf(it);
+    if (name) it.at.saves('PUT', '/api/groups/garden/channels/music/cooldown', { seconds: 30, uid: 'u2' });
+    else anotherSaves(it, what === 'about' ? 'tab title' : 'about', 'other');
+    await says(it, newsOf(it));
+    await it.write(id, 'two');
+    it.at.slow = null;
+    it.at.held.splice(0)[0]();
+    await it.until(() => it.at.came.length, 2, 'saves that came');
+    await wait(150);
+    same(now(it.at.room), 'theirs', 'what is stored');
+  };
+  CASES[`${what}: an answer that comes after somebody else's newer save shows that one`] = async (it) => {
+    it.at.slow = 'stored';
+    await it.into(tab, row);
+    await it.write(id, 'one');
+    await it.until(() => [it.at.held.length, now(it.at.room)], [1, 'one'], 'what is stored first');
+    const own = newsOf(it);
+    anotherSaves(it, what);
+    await says(it, newsOf(it));
+    it.at.slow = null;
+    it.at.held.splice(0)[0]();
+    await wait(300);
+    await says(it, own);
+    if (row) {
+      if (await it.page.locator(`#${id}`).count()) await it.press(`#${id.replace(/-name$/, '')}-cancel`);
+      await it.press(name ? '#channel-open-theirs' : row);
+    } else await it.page.evaluate(() => document.activeElement.blur());
+    await showsIn(it, id, 'theirs');
+    same(now(it.at.room), 'theirs', 'what is stored');
+  };
+}
+CASES['channel name: renamed and named back by others, the news in the wrong order while the group cannot be read, the name stays'] = async (it) => {
+  const [tab, , id, now] = FIELDS['channel name'];
+  await it.into(tab);
+  await it.page.locator('#channel-open-music').waitFor();
+  anotherSaves(it, 'channel name', 'older');
+  anotherSaves(it, 'channel name', 'music');
+  let read;
+  it.at.reads = new Promise((go) => (read = go));
+  await says(it, newsOf(it).reverse());
+  same(await it.page.locator('[id^=channel-open-]').evaluateAll((rows) => rows.map((row) => row.id)), ['channel-open-general', 'channel-open-music'], 'the channels that show');
+  await it.press('#channel-open-music');
+  await it.press(`#${id}`);
+  await it.page.keyboard.press('Enter');
+  await wait(200);
+  same(now(it.at.room), 'music', 'what is stored after save on the untouched form');
+  read();
+};
 const FORMS = {
   role: ['roles', 'role', '#role-row-r1', ({ roles: [{ name, cooldown }] }) => [name, cooldown], 1],
   channel: ['channels', 'channel', '#channel-open-music', ({ channels: [, { name, cooldown }] }) => [name, cooldown], 2]
