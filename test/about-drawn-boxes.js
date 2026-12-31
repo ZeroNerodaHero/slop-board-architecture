@@ -28,7 +28,9 @@ const SIDE = block('side', 11, 1, 6, SAVED_H, lines(8));
 const SMALL = block('small', 1, 14, 6, 2, 'small');
 const WIDE = block('tall', 1, 1, COLS, SAVED_H, lines(7));
 const PAGE = [TALL, SIDE, SMALL];
-const COLOURED = ['accent', 'image'].map((fill, i) => ({ ...[TALL, SIDE][i], fill }));
+const GROUND = 7;
+const GROUND_PICTURE = '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="80"><rect width="160" height="80" fill="#2c6e49"/><circle cx="50" cy="40" r="26" fill="#d68c45"/></svg>';
+const onGround = (ground) => [TALL, SIDE].map((b) => ({ ...b, ...ground }));
 const LONG = 'A rather long heading that needs two or three lines to fit in here and then some';
 const HEADINGS = Array.from({ length: 60 }, (_, i) => ({ ...block(`h${i}`, 1 + (i % 4) * 4, 1 + Math.floor(i / 4) * 9, 4, 2, ''), kind: 'heading', title: LONG.slice(0, 20 + i) }));
 const WORDS = 'I draw small comics about my cat and the garden, and most weeks I post a new one here.';
@@ -117,7 +119,7 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
       await route.continue().catch(() => undefined);
     });
   const live = { blocks, cols };
-  const api = { saves: [], draft: null, savedAt: 0 };
+  const api = { saves: [], draft: null, savedAt: 0, grounds: 0 };
   await context.route(/^https?:\/\/[^/]+\/(api|chat|rt)\//, async (route) => {
     const req = route.request();
     const p = new URL(req.url()).pathname;
@@ -135,6 +137,10 @@ async function open(browser, engine, { phone, width = 800, blocks = PAGE, guest 
     if (p === '/api/users/billy/about-blocks/draft') return json(whole(api.draft || live, Boolean(api.draft)));
     if (p === '/api/users/billy/about-blocks/presets') return json([null, null, null]);
     if (p === '/api/users/billy/about-blocks') return json(whole(live, false));
+    if (p === `/api/users/billy/about-file/${GROUND}`) {
+      api.grounds += 1;
+      return route.fulfill({ contentType: 'image/svg+xml', body: GROUND_PICTURE }).catch(() => undefined);
+    }
     if (p === '/api/notifications') return json({ settings: {}, items: [] });
     if (['/api/following', '/api/groups', '/api/dms', '/api/boards', '/api/news'].includes(p)) return json([]);
     return json(null, req.method() === 'GET' ? 404 : 403);
@@ -491,12 +497,23 @@ const CASES = {
       await at.unsaved('after a preview');
     }
   },
-  'words on a colour or a picture': {
-    blocks: COLOURED,
+  'words on a colour': {
+    blocks: onGround({ fill: 'accent' }),
     run: async (at) => {
       await at.taller('tall', 'side');
       await at.whole('on a coloured block');
       await at.unsaved('on a coloured block');
+    }
+  },
+  'words on a picture': {
+    blocks: onGround({ fill: 'image', bg: GROUND }),
+    run: async (at) => {
+      await at.taller('tall', 'side');
+      const grounds = await at.page.evaluate(() => [...document.querySelectorAll('#about-canvas [data-fit] *')].filter((el) => getComputedStyle(el).backgroundImage.includes('/about-file/')).length);
+      expect(grounds === 2, `${grounds} of 2 blocks stand on a picture`);
+      await until(() => at.api.grounds > 0, 'the picture is asked for');
+      await at.whole('on a picture');
+      await at.unsaved('on a picture');
     }
   },
   'words in a panel': {

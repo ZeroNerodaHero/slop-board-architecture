@@ -141,6 +141,8 @@ const TWINS = [{}, { ink: '#aa3300', tint: '#117755', paint: '#ffe9a8' }].flatMa
     [{ fill: name === 'image' ? 'none' : 'card' }, { fill: 'image' }].map((fill, k) => block(`${name}${i}${k}`, { ...one, ...own, ...fill, w: 2, h: 5, col: 1 + (j % 8) * 2, row: 1 + (i * 4 + Math.floor(j / 8) * 2 + k) * 6 }))
   )
 );
+const STORED = '#ffe9a8';
+const KEPT = TWINS.filter(({ fill, paint }) => fill === 'image' && paint === STORED);
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
 const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- ${WIDEST}`, `9. ${WIDEST}\n10. ${WIDEST}`, `> ${WIDEST}`, '> {lg|W} moss'].map((md, j) => block(`${font}list${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
@@ -762,6 +764,27 @@ const twinned = async (page, where, what) => {
     await wait(100);
   }
   same(wrong.slice(0, 6), [], what);
+};
+
+const groundsOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].map((cell) => {
+      const ground = [...cell.querySelectorAll('*')].find((el) => el.offsetWidth >= cell.offsetWidth - 2 && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)');
+      return ground ? getComputedStyle(ground).backgroundColor : 'none';
+    }), where);
+const fillChips = async (page) => {
+  const out = [];
+  for (const { id } of KEPT) {
+    await page.locator(`[data-block="${id}"] > [role=button]`).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#about-block-settings').waitFor();
+    const chip = page.locator('#about-set-color-paint-chip');
+    out.push((await chip.count()) ? await chip.getAttribute('aria-label') : 'none');
+    await page.locator('#about-modal-close').click();
+    await page.locator('#about-block-settings').waitFor({ state: 'detached' });
+    await wait(550);
+  }
+  return out;
 };
 
 const cutOf = (page, where) =>
@@ -1837,6 +1860,22 @@ const CASES = {
     how: { blocks: TWINS, edit: true },
     async run({ page }) {
       await twinned(page, `${GRID} [data-fit]`, 'grid');
+    }
+  },
+  'grid: a block set to a picture without one has the stored fill color of the page, and its window names it': {
+    views: ['computer'],
+    how: { blocks: KEPT, edit: true },
+    async run({ page, browser, name }) {
+      const named = (values) => values.map((value, i) => `${KEPT[i].kind}: ${value}`);
+      const only = (value, bare) => KEPT.map(({ kind }) => `${kind}: ${bare.includes(kind) ? 'none' : value}`);
+      const visitor = await open(browser, name, { blocks: KEPT });
+      try {
+        same(named(await groundsOf(visitor.page, PAGE)), only('rgb(255, 233, 168)', ['image', 'divider']), 'grounds on the page');
+      } finally {
+        await visitor.context.close();
+      }
+      same(named(await groundsOf(page, `${GRID} [data-fit]`)), only('rgb(255, 233, 168)', ['image', 'divider']), 'grounds in the grid');
+      same(named(await fillChips(page)), only(`fill color ${STORED}`, ['image']), 'fill in the window');
     }
   }
 };
