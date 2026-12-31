@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -10,7 +11,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{watch, Semaphore};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::arriving::Arriving;
@@ -35,7 +37,10 @@ pub(crate) const THUMB_SIDES: [u32; 3] = [160, SHARE_SIDE, 816];
 const SHARE_SIDE: u32 = 320;
 const THUMB_QUALITY: f32 = 75.0;
 const THUMB_WAIT: Duration = Duration::from_millis(250);
+const THUMBS_WAITING_KB: usize = 64 * 1024;
 static THUMBS: Semaphore = Semaphore::const_new(2);
+static THUMBS_WAITING: Semaphore = Semaphore::const_new(THUMBS_WAITING_KB);
+static MAKING: Mutex<BTreeMap<(Uuid, u32), Making>> = Mutex::new(BTreeMap::new());
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -185,6 +190,10 @@ pub(crate) fn thumb_key(id: Uuid, side: u32) -> String {
     format!("chat/{id}-t{side}.webp")
 }
 
+fn thumb_etag(id: Uuid, side: u32) -> HeaderValue {
+    media::etag_of(&format!("{} small", thumb_key(id, side)))
+}
+
 pub(crate) async fn delete_stored(store: &s3::Store, id: Uuid, mime: &str) -> Result<(), String> {
     s3::delete(store, &key_of(id, mime)).await?;
     for side in THUMB_SIDES {
@@ -244,30 +253,110 @@ pub(crate) async fn card_still(s: &AppState, id: Uuid) -> Option<Vec<u8>> {
     s3::get(&s.s3, &key_of(id, &mime)).await.ok().flatten()
 }
 
-async fn new_thumb(s: &AppState, id: Uuid, original: &[u8], side: u32) -> Option<Vec<u8>> {
-    thumb_plan(original, side)?;
+#[derive(Clone)]
+enum Small {
+    Drawn(Bytes),
+    Never,
+    Late,
+}
+
+#[derive(Clone)]
+enum Step {
+    Waiting,
+    Drawing,
+    Done(Small),
+}
+
+#[derive(Clone)]
+struct Making {
+    asked: Instant,
+    step: watch::Receiver<Step>,
+}
+
+struct Listed((Uuid, u32));
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        MAKING.lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+    }
+}
+
+async fn new_thumb(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Small {
+    if thumb_plan(original, side).is_none() {
+        return Small::Never;
+    }
+    let Some(Making { asked, mut step }) = making(s, id, original, side) else { return Small::Late };
+    let begun = tokio::time::timeout_at(asked + THUMB_WAIT, step.wait_for(|step| !matches!(step, Step::Waiting))).await.is_ok_and(|begun| begun.is_ok());
+    if !begun {
+        return Small::Late;
+    }
+    let done = step.wait_for(|step| matches!(step, Step::Done(_))).await.map(|step| step.clone());
+    if let Ok(Step::Done(small)) = done { small } else { Small::Late }
+}
+
+fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making> {
+    let mut all = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(making) = all.get(&(id, side)) {
+        return Some(making.clone());
+    }
+    let held = THUMBS_WAITING.try_acquire_many(u32::try_from(original.len().div_ceil(1024)).ok()?).ok()?;
+    let (tell, step) = watch::channel(Step::Waiting);
+    let making = Making { asked: Instant::now(), step };
+    all.insert((id, side), making.clone());
+    drop(all);
+    let (s, original, listed) = (s.clone(), original.clone(), Listed((id, side)));
+    tokio::spawn(async move {
+        let small = make_thumb(&s, id, original, side, &tell).await;
+        tell.send_replace(Step::Done(small));
+        drop((held, listed));
+    });
+    Some(making)
+}
+
+async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, tell: &watch::Sender<Step>) -> Small {
     let key = thumb_key(id, side);
-    let Ok(Ok(turn)) = tokio::time::timeout(THUMB_WAIT, THUMBS.acquire()).await else { return None };
-    let source = original.to_vec();
-    let drawn = crate::encoding::holding(turn, move || draw_thumb(&source, side)).await;
-    let drawn = match drawn {
-        Ok(Ok(drawn)) => drawn?,
+    let (turn, waited) = match THUMBS.try_acquire_many(1) {
+        Ok(turn) => (turn, false),
+        Err(_) => match THUMBS.acquire().await {
+            Ok(turn) => (turn, true),
+            Err(_) => return Small::Late,
+        },
+    };
+    tell.send_replace(Step::Drawing);
+    if waited {
+        if !everybody_may_see(&s.db, id).await {
+            return Small::Late;
+        }
+        if let Some(bytes) = stored_thumb(s, id, side).await {
+            return Small::Drawn(bytes.into());
+        }
+    }
+    let drawn: Bytes = match crate::encoding::holding(turn, move || draw_thumb(&original, side)).await {
+        Ok(Ok(Some(drawn))) => drawn.into(),
+        Ok(Ok(None)) => return Small::Never,
         Ok(Err(why)) => {
             log::warn!("chat picture thumbnail {key}: {why}");
-            return None;
+            return Small::Never;
         }
-        Err(_) => return None,
+        Err(e) => {
+            log::warn!("chat picture thumbnail {key}: {e}");
+            return Small::Never;
+        }
     };
     if let Err(e) = s3::put(&s.s3, &key, &drawn, pictures::mime_of(&drawn)).await {
         log::warn!("chat picture thumbnail {key}: {e}");
-        return Some(drawn);
+        return Small::Drawn(drawn);
     }
-    if !matches!(media::access(&s.db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) {
+    if !everybody_may_see(&s.db, id).await {
         if let Err(e) = s3::delete(&s.s3, &key).await {
             log::warn!("chat picture thumbnail {key}: {e}");
         }
     }
-    Some(drawn)
+    Small::Drawn(drawn)
+}
+
+async fn everybody_may_see(db: &sqlx::PgPool, id: Uuid) -> bool {
+    matches!(media::access(db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) && matches!(shown_facts(db, id).await, Ok(Some(_)))
 }
 
 const SENSITIVE: &str = "sensitive";
@@ -312,7 +401,6 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
     let (thumb, extra_query) = thumb_asked(raw.as_deref())?;
     let thumb = thumb.filter(|_| access == media::Access::Public);
     let key = key_of(id, &mime);
-    let answered = thumb.map_or_else(|| key.clone(), |side| thumb_key(id, side));
     let mut out = HeaderMap::new();
     media::headers(
         &mut out,
@@ -327,7 +415,7 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
             canonical_path: media::is_canonical_path(Kind::Image, id, uri.path()),
         },
     );
-    let etag = media::etag_of(&answered);
+    let etag = thumb.map_or_else(|| media::etag_of(&key), |side| thumb_etag(id, side));
     if media::already_has(&asked, &etag) && !no_size {
         return Ok(media::not_modified(etag, out[header::CACHE_CONTROL].clone()));
     }
@@ -335,14 +423,15 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         Some(side) => stored_thumb(&s, id, side).await,
         None => None,
     };
+    let mut late = false;
     let (bytes, mime) = match cut {
         Some(bytes) => {
             let mime = pictures::mime_of(&bytes).to_owned();
-            (bytes, mime)
+            (Bytes::from(bytes), mime)
         }
         None => {
             let bytes = match s3::get(&s.s3, &key).await {
-                Ok(Some(bytes)) => bytes,
+                Ok(Some(bytes)) => Bytes::from(bytes),
                 Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such picture")),
                 Err(e) => {
                     log::warn!("chat picture {id}: {e}");
@@ -352,20 +441,27 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
             if no_size {
                 backfill_size(&s.db, id, &bytes);
             }
-            match thumb {
-                Some(side) => match new_thumb(&s, id, &bytes, side).await {
-                    Some(drawn) => {
-                        let mime = pictures::mime_of(&drawn).to_owned();
-                        (drawn, mime)
-                    }
-                    None => (bytes, mime),
-                },
-                None => (bytes, mime),
+            let small = match thumb {
+                Some(side) => new_thumb(&s, id, &bytes, side).await,
+                None => Small::Never,
+            };
+            late = matches!(small, Small::Late);
+            match small {
+                Small::Drawn(drawn) => {
+                    let mime = pictures::mime_of(&drawn).to_owned();
+                    (drawn, mime)
+                }
+                Small::Never | Small::Late => (bytes, mime),
             }
         }
     };
     out.insert(header::CONTENT_TYPE, HeaderValue::from_str(&mime).unwrap_or(HeaderValue::from_static("application/octet-stream")));
-    out.insert(header::ETAG, etag);
+    if late {
+        let kept_at_the_edge = out[header::CACHE_CONTROL] == media::CHAT_MEDIA_CACHE;
+        out.insert(header::CACHE_CONTROL, HeaderValue::from_static(if kept_at_the_edge { media::ANON_EDGE_CACHE } else { media::PRIVATE_CACHE }));
+    } else {
+        out.insert(header::ETAG, etag);
+    }
     Ok((out, bytes).into_response())
 }
 
@@ -658,6 +754,297 @@ mod tests {
         assert_ne!(media::etag_of(&thumb_key(id, 160)), media::etag_of(&key_of(id, pictures::WEBP)));
         assert_ne!(media::etag_of(&thumb_key(id, 160)), media::etag_of(&thumb_key(id, 320)));
         assert_ne!(media::etag_of(&thumb_key(id, 816)), media::etag_of(&thumb_key(id, 320)));
+    }
+
+    #[derive(Clone, Default)]
+    struct Shelf(std::sync::Arc<std::sync::Mutex<ShelfFacts>>);
+
+    #[derive(Default)]
+    struct ShelfFacts {
+        kept: BTreeMap<String, Vec<u8>>,
+        written: Vec<String>,
+    }
+
+    impl Shelf {
+        async fn open() -> (Shelf, s3::Store) {
+            let shelf = Shelf::default();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let store = s3::tests::local_store(listener.local_addr().unwrap().port());
+            let seen = shelf.clone();
+            let app = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri, body: Bytes| std::future::ready(seen.answer(&method, uri.path(), &body)));
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            (shelf, store)
+        }
+
+        fn answer(&self, method: &axum::http::Method, path: &str, body: &[u8]) -> Result<Vec<u8>, StatusCode> {
+            let key = path.trim_start_matches("/nodentity/").to_owned();
+            let mut facts = self.0.lock().unwrap();
+            match method.as_str() {
+                "PUT" => {
+                    facts.written.push(key.clone());
+                    facts.kept.insert(key, body.to_vec());
+                    Ok(Vec::new())
+                }
+                "DELETE" => {
+                    facts.kept.remove(&key);
+                    Ok(Vec::new())
+                }
+                _ => facts.kept.get(&key).cloned().ok_or(StatusCode::NOT_FOUND),
+            }
+        }
+
+        fn put(&self, id: Uuid, bytes: &[u8]) {
+            self.0.lock().unwrap().kept.insert(key_of(id, pictures::WEBP), bytes.to_vec());
+        }
+
+        fn written(&self, id: Uuid, side: u32) -> usize {
+            self.0.lock().unwrap().written.iter().filter(|key| **key == thumb_key(id, side)).count()
+        }
+
+        fn holds_small(&self, id: Uuid, side: u32) -> bool {
+            self.0.lock().unwrap().kept.contains_key(&thumb_key(id, side))
+        }
+    }
+
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    const SOON: Duration = Duration::from_secs(20);
+
+    #[derive(Debug)]
+    struct Told {
+        status: u16,
+        cache: String,
+        etag: Option<String>,
+        bytes: Bytes,
+    }
+
+    struct Site {
+        db: sqlx::PgPool,
+        base: String,
+        shelf: Shelf,
+        people: Vec<Uuid>,
+        cookies: Vec<String>,
+        pictures: std::sync::Mutex<Vec<Uuid>>,
+        _one: tokio::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Site {
+        async fn open() -> Site {
+            let one = ONE_AT_A_TIME.lock().await;
+            let db = crate::auth::tests::test_db().await;
+            let mut s = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+            let (shelf, store) = Shelf::open().await;
+            s.s3 = store;
+            let (mut people, mut cookies) = (Vec::new(), Vec::new());
+            for who in ["poster", "friend"] {
+                let name = format!("small-{who}-{}", &Uuid::from_u128(rand::random()).simple().to_string()[..8]);
+                let id = crate::auth::tests::row(&db, &name, None).await;
+                cookies.push(format!("login={}", crate::auth::open_login(&db, &crate::auth::Account { id, name }).await.unwrap()));
+                people.push(id);
+            }
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, routes().with_state(s)).await });
+            Site { db, base, shelf, people, cookies, pictures: std::sync::Mutex::default(), _one: one }
+        }
+
+        async fn picture(&self, bytes: &[u8]) -> Uuid {
+            let id: Uuid = sqlx::query_scalar("INSERT INTO chat_images (id, mime, created_by, posted_kind, posted_at, width, height) VALUES (gen_random_uuid(), 'image/webp', $1, 'public', now(), 1, 1) RETURNING id")
+                .bind(self.people[0])
+                .fetch_one(&self.db)
+                .await
+                .unwrap();
+            self.shelf.put(id, bytes);
+            self.pictures.lock().unwrap().push(id);
+            id
+        }
+
+        async fn set(&self, id: Uuid, what: &str) {
+            sqlx::query(&format!("UPDATE chat_images SET {what} WHERE id = $1")).bind(id).execute(&self.db).await.unwrap();
+        }
+
+        async fn asked(&self, path: String, cookie: &str, has: Option<&str>) -> Told {
+            let mut ask = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("{}/api/chat-images/{path}", self.base)).header(header::COOKIE, cookie);
+            if let Some(has) = has {
+                ask = ask.header(header::IF_NONE_MATCH, has);
+            }
+            let res = tokio::time::timeout(SOON, ask.send()).await.expect("an answer").unwrap();
+            let read = |name| res.headers().get(name).map(|v: &HeaderValue| v.to_str().unwrap().to_owned());
+            let (status, cache, etag) = (res.status().as_u16(), read(header::CACHE_CONTROL).unwrap_or_default(), read(header::ETAG));
+            Told { status, cache, etag, bytes: res.bytes().await.unwrap() }
+        }
+
+        async fn small(&self, id: Uuid, side: u32) -> Told {
+            self.asked(format!("{id}?thumb={side}"), "", None).await
+        }
+
+        async fn stored(&self, id: Uuid, side: u32) {
+            let there = async {
+                while !self.shelf.holds_small(id, side) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(SOON, there).await.expect("the small picture is made though nobody asks again");
+        }
+
+        async fn done(self) {
+            let pictures = self.pictures.lock().unwrap().clone();
+            sqlx::query("DELETE FROM media_removed WHERE id = ANY($1)").bind(&pictures).execute(&self.db).await.unwrap();
+            sqlx::query("DELETE FROM chat_images WHERE id = ANY($1)").bind(&pictures).execute(&self.db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(&self.people).execute(&self.db).await.unwrap();
+        }
+    }
+
+    async fn no_turn_free() -> tokio::sync::SemaphorePermit<'static> {
+        THUMBS.acquire_many(2).await.unwrap()
+    }
+
+    async fn nothing_waits() {
+        let all_made = async {
+            while !MAKING.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(SOON, all_made).await.expect("every small picture asked for is made or given up");
+    }
+
+    fn photo() -> Vec<u8> {
+        let most = THUMB_SIDES.into_iter().max().unwrap();
+        let drawn = image::RgbImage::from_fn(most * 2, most * 3 / 2, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8]));
+        pictures::encode_still(&image::DynamicImage::ImageRgb8(drawn)).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_full_picture_sent_for_a_small_one_is_kept_by_no_browser_and_a_minute_at_the_edge() {
+        let site = Site::open().await;
+        let whole = photo();
+        for side in THUMB_SIDES {
+            let id = site.picture(&whole).await;
+            let busy = no_turn_free().await;
+            let late = site.small(id, side).await;
+            assert_eq!((late.status, late.bytes.len()), (200, whole.len()), "{side}: shown at once, whole");
+            assert_eq!(late.cache, "public, max-age=0, s-maxage=60", "{side}: a full picture is kept under the small one's address");
+            assert_eq!(late.etag, None, "{side}: a full picture carries the small one's mark");
+            drop(busy);
+            let small = site.small(id, side).await;
+            assert_eq!(pictures::dimensions(&small.bytes).map(|(w, h)| w.min(h)), Some(side), "the next one asked is small");
+            assert_eq!(small.cache, media::CHAT_MEDIA_CACHE, "{side}: the small one is kept");
+            let mark = small.etag.expect("a mark");
+            let again = site.asked(format!("{id}?thumb={side}"), "", Some(&mark)).await;
+            assert_eq!((again.status, again.cache.as_str()), (304, media::CHAT_MEDIA_CACHE), "{side}: and still right afterwards");
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_full_picture_kept_before_under_the_small_ones_mark_is_replaced() {
+        let site = Site::open().await;
+        for side in THUMB_SIDES {
+            let id = site.picture(&photo()).await;
+            let before = media::etag_of(&thumb_key(id, side));
+            let told = site.asked(format!("{id}?thumb={side}"), "", Some(before.to_str().unwrap())).await;
+            assert_eq!(told.status, 200, "{side}: told that its full picture is still right");
+            assert_eq!(pictures::dimensions(&told.bytes).map(|(w, h)| w.min(h)), Some(side));
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_picture_that_never_gets_a_small_one_is_kept_as_before() {
+        let site = Site::open().await;
+        let still = |w, h| pictures::encode_still(&image::DynamicImage::new_rgb8(w, h)).unwrap();
+        let moving = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 800, 800);
+        let mut broken = photo();
+        broken.truncate(broken.len() / 3);
+        assert!(thumb_plan(&broken, 160).is_some() && draw_thumb(&broken, 160).is_err(), "broken past its header");
+        for side in THUMB_SIDES {
+            for (what, bytes, turn_needed) in [("too small", still(side, side + 40), false), ("moving", moving.clone(), false), ("not a picture", b"nope".to_vec(), false), ("broken", broken.clone(), true)] {
+                let id = site.picture(&bytes).await;
+                let busy = if turn_needed { None } else { Some(no_turn_free().await) };
+                let told = site.small(id, side).await;
+                assert_eq!((told.status, told.bytes.as_ref()), (200, bytes.as_slice()), "{what} at {side}");
+                assert_eq!(told.cache, media::CHAT_MEDIA_CACHE, "{what} at {side} is fetched whole on every visit");
+                let mark = told.etag.unwrap_or_else(|| panic!("{what} at {side} has no mark"));
+                assert_eq!(site.asked(format!("{id}?thumb={side}"), "", Some(&mark)).await.status, 304, "{what} at {side}");
+                drop(busy);
+            }
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_covered_or_private_picture_is_kept_by_nobody_small_or_whole() {
+        let site = Site::open().await;
+        let whole = photo();
+        let [poster, friend] = [site.cookies[0].clone(), site.cookies[1].clone()];
+        let covered = site.picture(&whole).await;
+        site.set(covered, "graphic = true").await;
+        let private = site.picture(&whole).await;
+        site.set(private, &format!("posted_kind = 'dm', posted_dm_a = '{}', posted_dm_b = '{}'", site.people[0].min(site.people[1]), site.people[0].max(site.people[1]))).await;
+        for side in THUMB_SIDES {
+            let busy = no_turn_free().await;
+            for (id, who, status) in [(covered, "", 409), (covered, friend.as_str(), 409), (covered, poster.as_str(), 200), (private, "", 401), (private, friend.as_str(), 200), (private, poster.as_str(), 200)] {
+                let told = site.asked(format!("{id}?thumb={side}"), who, None).await;
+                assert_eq!(told.status, status, "{side}");
+                assert!(status != 200 || told.cache == media::PRIVATE_CACHE, "{side}: {}", told.cache);
+                assert!(!told.cache.contains("public"), "{side}: {}", told.cache);
+            }
+            drop(busy);
+            site.stored(covered, side).await;
+            let small = site.asked(format!("{covered}?thumb={side}"), &poster, None).await;
+            assert_eq!((small.status, small.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
+            assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: the small one is covered too");
+            assert!(!site.shelf.holds_small(private, side), "a private picture has no small one");
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_rush_for_a_new_picture_makes_its_small_one_once_and_nobody_waits_for_a_turn_twice() {
+        let site = Site::open().await;
+        let whole = photo();
+        let side = THUMB_SIDES[0];
+        let id = site.picture(&whole).await;
+        let busy = no_turn_free().await;
+        let told = futures_util::future::join_all((0..12).map(|_| site.small(id, side))).await;
+        assert!(told.iter().all(|t| t.status == 200 && t.bytes.len() == whole.len() && t.cache == media::ANON_EDGE_CACHE));
+        let from = std::time::Instant::now();
+        for _ in 0..4 {
+            assert_eq!(site.small(id, side).await.bytes.len(), whole.len());
+        }
+        assert!(from.elapsed() < THUMB_WAIT * 3, "the later ones waited again: {:?}", from.elapsed());
+        drop(busy);
+        site.stored(id, side).await;
+        let told = futures_util::future::join_all((0..12).map(|_| site.small(id, side))).await;
+        assert!(told.iter().all(|t| t.bytes.len() < whole.len() && t.cache == media::CHAT_MEDIA_CACHE));
+        assert_eq!(site.shelf.written(id, side), 1, "drawn once for everybody");
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_waiting_small_picture_is_not_drawn_again_after_another_copy_made_it_nor_after_a_take_down() {
+        let site = Site::open().await;
+        let whole = photo();
+        let side = THUMB_SIDES[0];
+        let (elsewhere, removed, after) = (site.picture(&whole).await, site.picture(&whole).await, site.picture(&whole).await);
+        let busy = no_turn_free().await;
+        for id in [elsewhere, removed, after] {
+            assert_eq!(site.small(id, side).await.bytes.len(), whole.len());
+        }
+        site.shelf.0.lock().unwrap().kept.insert(thumb_key(elsewhere, side), b"made by another copy".to_vec());
+        media::remember_removed(&site.db, Kind::Image, removed, None).await.unwrap();
+        drop(busy);
+        site.stored(after, side).await;
+        nothing_waits().await;
+        assert_eq!(site.shelf.written(elsewhere, side), 0, "made twice");
+        assert_eq!(site.shelf.written(removed, side), 0, "a small copy of a picture taken down");
+        assert_eq!(site.small(elsewhere, side).await.bytes.as_ref(), b"made by another copy");
+        site.done().await;
     }
 
     #[test]
