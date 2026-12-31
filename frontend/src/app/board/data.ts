@@ -12,7 +12,7 @@ import type { GetAsksResponse } from '@/contracts/ask'
 import { FILTERS_WAIT_MS, readSeenFilters } from '@/contracts/board-filters'
 import { getBoards, type GetBoardsResponse } from '@/contracts/get-boards'
 import { getFeed, type GetFeedResponse } from '@/contracts/get-feed'
-import { getMine, getThread, viewThread } from '@/contracts/get-thread'
+import { getMine, getThread, type GetThreadResponse, viewThread } from '@/contracts/get-thread'
 import { getArchive } from '@/contracts/get-threads'
 import type { Board, BoardCounts, BoardPostRemoved, FeedPost, Post, ThreadCard } from '@/contracts/model'
 import { ApiError, type RequestOptions } from '@/infra/api'
@@ -338,6 +338,7 @@ export function useArchive(board: string, on: boolean) {
 }
 
 const ahead = new Map<string, Post[]>()
+const forgotten = new Map<string, number>()
 const arrivals = new Map<number, number>()
 let frames = 0
 
@@ -368,6 +369,19 @@ export function takePost(board: string, slug: string, post: Post) {
   placeAhead(board, slug)
 }
 
+function forgetAhead(board: string, slug: string) {
+  const key = aheadKey(board, slug)
+  const held = ahead.get(key)
+  if (!held) return
+  ahead.delete(key)
+  forgotten.set(key, Math.max(forgotten.get(key) ?? 0, ...held.map((post) => post.id)))
+}
+
+function newestForgotten(board: string, slug: string): number {
+  const id = forgotten.get(aheadKey(board, slug)) ?? 0
+  return removedIds.has(id) ? 0 : id
+}
+
 function dropAhead(board: string, slug: string, postId: number) {
   const key = aheadKey(board, slug)
   const held = ahead.get(key)?.filter((post) => post.id !== postId)
@@ -384,13 +398,14 @@ function catchUp(board: string, slug: string) {
   if (queryClient.getQueryData(queryKey)) void queryClient.refetchQueries({ queryKey, exact: true, type: 'active' })
 }
 
-async function threadPage(board: string, slug: string, after: number) {
+async function threadPage(board: string, slug: string, after: number): Promise<GetThreadResponse> {
   const mark = threadMark(board, slug)
   const since = frames + 1
-  const seen = Math.max(after, heldPosts(board, slug).at(-1)?.id ?? 0, newestKnown(mark))
+  const seen = Math.max(after, heldPosts(board, slug).at(-1)?.id ?? 0, newestKnown(mark), newestForgotten(board, slug))
   const answeredUpTo = asking(mark)
   try {
     const page = await getThread(board, slug, after, seen, loadOptions(boardKeys.thread(board, slug)))
+    if (newestForgotten(board, slug) > seen) return await threadPage(board, slug, after)
     answeredUpTo(page.thread.hasMoreAfter ? null : Math.max(seen, page.thread.posts.at(-1)?.id ?? 0))
     const cached = heldPosts(board, slug)
     return keepHeld(page, framedSince(cached, arrivals, since), after)
@@ -492,6 +507,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
   const quiet = topics.map((topic) => listenTopic(topic, (frame) => newestFrame(board, slug, frame)))
   const askNewest = () => {
     newLink()
+    forgetAhead(board, slug)
     queueMicrotask(() => rtFresh(...topics))
   }
   const lost = onRtFrame((frame) => {
@@ -515,6 +531,7 @@ function onBoardFrames(take: (frame: ServerFrame) => void, board = '', slug = ''
     off()
     lost()
     for (const release of [...quiet, ...releases]) release()
+    forgetAhead(board, slug)
   }
 }
 
