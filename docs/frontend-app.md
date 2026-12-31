@@ -656,7 +656,7 @@ or below it (`firstInView`), else the first of the thread. A press on a picture 
   `keptSpot` takes the next one of the thread, else the last. Another thread, the board, another page or a reload forgets it, and a picture
   pressed in a post neither reads nor changes it.
 - When the account leaves (`onAccountLeft`) the open viewer closes and the place is forgotten. That close keeps no new place
-  (`sameAccount`). A picture opened from a post closes too.
+  (`sameAccount`). A picture opened from a post or from a row of the board's list closes too.
 - `MediaView` tells the second in `onClose` and takes it back as `left`. It counts for that one opening: a step away and back starts the video
   at its beginning. A sensitive one is covered again, and goes on at its second once shown.
 - A step is a place in the thread, not a picture id, so the same picture in two posts counts twice. It does not go round

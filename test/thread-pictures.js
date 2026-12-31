@@ -43,7 +43,7 @@ function answer(url, me, state) {
   if (p === '/api/boards') return { boards, totals: { threads: 8, posts: 50, images: 9, archived: 0 }, at: NOW };
   const [, slug, rest] = p.match(/^\/api\/boards\/([^/]+)\/(.+)$/) || [];
   const board = boards.find((one) => one.slug === slug);
-  if (board && rest === 'threads') return { board, threads: Object.keys(THREADS).map((name, i) => card(slug, name, i)), next: null };
+  if (board && rest === 'threads') return { board, threads: Object.keys(THREADS).map((name, i) => ({ ...card(slug, name, i), ...(name === state.row && { thumb: image(2).src, images: 1 }) })), next: null };
   const name = rest?.match(/^threads\/(\w+)$/)?.[1];
   const after = Number(url.searchParams.get('after') || 0);
   if (board && after) state.pages = (state.pages ?? 0) + 1;
@@ -230,7 +230,7 @@ const scrollTo = async (page, id) => {
   await wait(200);
 };
 
-const elsewhere = async (page, state, name) => {
+const elsewhere = async (page, state, name, out = name === null) => {
   const told = state.told ?? 0;
   const other = await page.context().newPage();
   await other.goto(`${BASE}/other-tab`);
@@ -239,12 +239,13 @@ const elsewhere = async (page, state, name) => {
     const [came, gone] = (localStorage.getItem('login-mark') ?? '0 0').split(' ');
     const now = `${Date.now()}.other`;
     localStorage.setItem('login-mark', left ? `${came} ${now}` : `${now} ${gone}`);
-  }, name === null);
+  }, out);
   await other.close();
   for (const end = Date.now() + 8000; Date.now() < end && (state.told ?? 0) === told; ) await wait(40);
   expect(state.told > told, 'the page never asked who is logged in');
   await wait(700);
 };
+const loggedIn = (page) => page.evaluate(() => !document.querySelector('#login-link') && document.querySelector('#user-drawer-open')?.textContent.trim() !== 'log in');
 const logIn = async (page, state, name) => {
   if (page.viewportSize().width < 768) await page.locator('#user-drawer-open').click();
   await page.locator('#login-link, #account-login').first().waitFor({ state: 'attached' });
@@ -263,6 +264,16 @@ const logIn = async (page, state, name) => {
 const uncover = async (page) => {
   await page.locator(`${VIEW} [data-media-slide="open"]`).getByRole('button', { name: 'show sensitive picture' }).click();
   await until(page, (now) => now.picture?.startsWith('pic2?'), 'not shown');
+};
+const ROW = '#board-list button[aria-label="open picture"]';
+const turnTo = async (page, width, height) => {
+  await page.setViewportSize({ width, height });
+  await wait(400);
+};
+const openRow = async (page, width) => {
+  if (width < 768) await turnTo(page, 844, 390);
+  await page.locator(ROW).click();
+  await page.locator(`${VIEW} [data-media-slide="open"] [data-sensitive]`).waitFor();
 };
 
 const CLOSES = {
@@ -857,6 +868,44 @@ const TESTS = {
         }
       ]
     ])
+  ),
+  ...Object.fromEntries(
+    [390, 1280].flatMap((width) =>
+      [
+        ['another account', 'ann', 'bob', false],
+        ['a log out', 'ann', null, false],
+        ['the same account again', 'ann', 'ann', true],
+        ['a visitor is logged in elsewhere', null, 'ann', true]
+      ].map(([who, me, next, stays]) => [
+        `${width} wide${width < 768 ? ', turned upright' : ''}: a shown sensitive picture of a board row is open, then ${who}: it ${stays ? 'stays' : 'closes and is covered again'}`,
+        async (open) => {
+          const state = { covered: 'pic2', row: 'many' };
+          const page = await open({ width, me, state });
+          await page.addInitScript(() => localStorage.setItem('boards:view', 'list'));
+          await page.goto(`${BASE}/board`);
+          await page.locator('a[href="/board/tech"]:visible').first().click();
+          await until(page, (now) => now.path === '/board/tech', 'not on the board');
+          await openRow(page, width);
+          await uncover(page);
+          if (width < 768) await turnTo(page, width, 760);
+          expect((await seen(page)).picture === 'pic2?show=1', 'not open before the account changes');
+          await elsewhere(page, state, next, me === null || next === null);
+          expect((await loggedIn(page)) === (next !== null), 'the page shows another login');
+          if (stays) {
+            expect((await seen(page)).picture === 'pic2?show=1', 'it went');
+            return;
+          }
+          await shut(page);
+          expect((await seen(page)).path === '/board/tech', 'the board closed too');
+          await openRow(page, width);
+          expect(!(await seen(page)).picture, 'the picture has no cover');
+          await page.keyboard.press('Escape');
+          await shut(page);
+          await page.evaluate(() => history.back());
+          await until(page, (now) => now.path === '/board', 'back did not leave the board');
+        }
+      ])
+    )
   ),
   'phone back closes only the viewer, then leaves the thread': async (open) => {
     const page = await open();
