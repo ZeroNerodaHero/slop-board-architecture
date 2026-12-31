@@ -332,8 +332,8 @@ export function BoardThreads({ slug, thread, onRefused }: { slug: string; thread
   const grid = useRef<HTMLDivElement>(null);
   const [version, setVersion] = useState(0);
   const { tight, section } = useTight();
-  const open = useOpenThread(slug, thread, threads.rows, threads.more);
   const beside = wide && thread !== null;
+  const open = useOpenThread(slug, beside ? thread : null, threads.rows, threads.more);
   const collapsed = sheet.collapsed && !beside;
   const { setCollapsed } = sheet;
   const { fail, notice } = useFail(onRefused, 'thread-fail');
