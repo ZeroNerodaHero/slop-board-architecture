@@ -27,10 +27,11 @@ export const toldAgain = (told: Told): Told => (typeof told === 'number' ? told 
 interface Beside {
   move: Move;
   focus: (dialog: HTMLDialogElement) => void;
+  opens?: (dialog: HTMLDialogElement) => void;
   close: () => void;
 }
 
-export function useBeside({ move, focus, close }: Beside) {
+export function useBeside({ move, focus, opens, close }: Beside) {
   const room = useRef<HTMLDivElement | null>(null);
   const stop = useRef<(() => void) | null>(null);
   const [told, setTold] = useState<Told>(null);
@@ -47,10 +48,12 @@ export function useBeside({ move, focus, close }: Beside) {
   };
   const show = (dialog: HTMLDialogElement) => {
     const at = room.current;
-    const front = () => {
+    const front = (turnedTo?: HTMLElement | null) => {
       if (at) takesFront(dialog);
       dialog.showModal();
       focus(dialog);
+      turnedTo?.focus(opens && { preventScroll: true });
+      opens?.(dialog);
     };
     if (!canStandBeside(at)) return front();
     dialog.setAttribute('open', '');
@@ -64,10 +67,10 @@ export function useBeside({ move, focus, close }: Beside) {
         const turnedTo = dialog.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
         dialog.removeAttribute('open');
         setTold(null);
-        front();
-        turnedTo?.focus();
+        front(turnedTo);
       }
     });
+    opens?.(dialog);
   };
   return { room, told, show, leave };
 }

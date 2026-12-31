@@ -47,6 +47,7 @@ function NoticeBox({ id, title, message, more, hero, keeps, onGone, onClose }: O
       heroIcon={hero}
       closable
       alone
+      noticeWords={[title, message, more].join('\n')}
       message={
         more ? (
           <>

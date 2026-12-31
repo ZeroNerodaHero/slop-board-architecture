@@ -863,9 +863,9 @@ const renamesHeld = async (it) => {
   await it.page.locator('#emote-view').waitFor({ state: 'detached' });
   return stored;
 };
-const deletesHeld = async (it) => {
+const deletesHeld = async (it, emote = FAIL[1]) => {
   const refused = holdsNext(it);
-  for (const step of FAIL.slice(1)) await it.press(step);
+  for (const step of [emote, ...FAIL.slice(2)]) await it.press(step);
   await it.until(() => it.at.sent.filter((one) => one.startsWith(`DELETE ${EMOTE_LIST}/`)).length, 1, 'the delete that was sent');
   return refused;
 };
@@ -1042,6 +1042,143 @@ for (const [size, how] of LOW_ENDS) {
       await stays('after it was scrolled away');
     });
 }
+const NOTICE = '#emote-error-dialog';
+const drawnNotice = (it) =>
+  it.page.locator(NOTICE).evaluate((box) => {
+    const part = (end) => document.getElementById(`${box.id}-${end}`);
+    const edge = box.getBoundingClientRect();
+    const inside = (one) => {
+      const { left, right, top, bottom } = one.getBoundingClientRect();
+      return left >= edge.left - 1 && right <= edge.right + 1 && top >= Math.max(edge.top, 0) - 1 && bottom <= Math.min(edge.bottom, innerHeight) + 1;
+    };
+    const [space, sign] = [part('icon'), part('icon').querySelector('svg')];
+    return {
+      place: box.scrollTop,
+      heading: [part('title'), part('close')].every(inside),
+      rest: [part('message'), part('ok'), sign].every(inside),
+      ok: inside(part('ok')),
+      focus: document.activeElement === part('ok'),
+      scrolls: box.scrollHeight - box.clientHeight > 1,
+      sign: Math.round(sign.getBoundingClientRect().height * 10) / 10,
+      line: parseFloat(getComputedStyle(part('title')).lineHeight),
+      space: parseFloat(getComputedStyle(space).paddingTop),
+      written: [space.parentElement, space, sign].some((one) => one.hasAttribute('style'))
+    };
+  });
+const stillNotice = async (it) => {
+  await it.page.locator(`${NOTICE}[open]`).waitFor();
+  let before = '';
+  for (let now = JSON.stringify(await drawnNotice(it)); now !== before; now = JSON.stringify(await drawnNotice(it))) {
+    before = now;
+    await wait(150);
+  }
+  return JSON.parse(before);
+};
+const resized = (it, width, height) => it.page.setViewportSize({ width, height });
+const failsAt = async (it, { width = 390, height }, words = 'try again later') => {
+  it.at.drawn = true;
+  await it.press(FAIL[0]);
+  const refused = await deletesHeld(it, '[data-emote-slot=emote]');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+  await resized(it, width, height);
+  it.at.trouble = words;
+  refused();
+  return stillNotice(it);
+};
+const opensWhole = ({ place, heading, rest, focus, scrolls, sign, line, space }, touch = true) =>
+  same([place, heading, rest, focus, scrolls, sign >= line - 0.1, !touch || space >= 8], [0, true, true, true, false, true, true], 'the notice is at its top, its heading, cross, sign, reason and ok are whole, ok has the focus, nothing is left to scroll, the sign is a line high or more, with its room');
+const LOW_NOTICES = [['390x420, text 125', { height: 420, text: 125 }], ['320x420, text 125', { width: 320, height: 420, text: 125 }], ['667x375', { width: 667, height: 375 }], ['667x375, text 125', { width: 667, height: 375, text: 125 }], ['a computer, 1280x240', { touch: false, width: 1280, height: 240 }]];
+for (const [size, { touch, text, ...low }] of LOW_NOTICES)
+  add(`a notice in a low window: ${size}, it opens at its heading and all of it fits`, { touch, text, width: low.width, emotes: 50 }, async (it) => opensWhole(await failsAt(it, low), touch));
+for (const [size, { touch, text, ...low }] of [LOW_NOTICES[1], LOW_NOTICES[4]])
+  add(`a notice with the longest name in a low window: ${size}, it opens at its heading and ok is reached by a scroll`, { touch, text, width: low.width, emotes: 50, longest: true }, async (it) => {
+    const { place, heading, focus, scrolls, sign, line } = await failsAt(it, low);
+    same([place, heading, focus, scrolls, Math.abs(sign - line) < 0.2], [0, true, true, true, true], 'the notice is at its top, its heading and cross are whole, ok has the focus, there is more to scroll, the sign is one line high');
+    await it.page.locator(NOTICE).evaluate((one) => one.scrollTo(0, one.scrollHeight));
+    same((await stillNotice(it)).ok, true, 'ok after the scroll');
+  });
+for (const [size, { touch, text, ...low }, high] of [['390x420', { height: 420 }, 96], ['320x568', { width: 320, height: 568 }, 96], ['320x568, text 125', { width: 320, height: 568, text: 125 }, 120], ['844x390', { width: 844, height: 390 }, 44], ['a computer, 1280x256', { touch: false, width: 1280, height: 256 }, 44]])
+  add(`a notice that fits its window: ${size}, its sign is as large as ever`, { touch, text, emotes: 50 }, async (it) => {
+    const now = await failsAt(it, low);
+    opensWhole(now, false);
+    same([now.sign, now.written], [high, false], 'the height of the sign, and whether a size was written');
+  });
+add('a notice in a low window whose words change: 390x420, text 125, it is measured again', { text: 125, emotes: 50 }, async (it) => {
+  it.at.drawn = true;
+  await it.press(FAIL[0]);
+  const renamed = await renamesHeld(it);
+  const long = await failsAt(it, { height: 420 }, LONG_WORDS);
+  opensWhole(long);
+  it.at.trouble = 'try again later';
+  renamed();
+  await it.until(() => told(it), [['emote-error-dialog', 'rename emote wave_1 try again later ok']], 'the notice of the rename');
+  const short = await stillNotice(it);
+  opensWhole(short);
+  same([long.sign < 120, short.sign], [true, 120], 'the sign is smaller under long words and large again under short ones');
+});
+add('a notice on a phone that is turned: 390x844 and 844x390, its sign is as large as ever', { emotes: 50 }, async (it) => {
+  const signs = [(await failsAt(it, { height: 844 })).sign];
+  for (const [width, height] of [[844, 390], [390, 844]]) {
+    await resized(it, width, height);
+    await wait(100);
+    const now = await stillNotice(it);
+    opensWhole(now, false);
+    signs.push(now.sign, now.written);
+  }
+  same(signs, [96, 44, false, 96, false], 'the height of the sign, and whether a size was written');
+});
+add('a notice on a phone that is turned: 375x667 and 667x375, text 125, its sign is smaller only while the window is low', { width: 375, text: 125, emotes: 50 }, async (it) => {
+  const signs = [(await failsAt(it, { width: 375, height: 667 })).sign];
+  for (const [width, height] of [[667, 375], [375, 667]]) {
+    await resized(it, width, height);
+    await wait(100);
+    const now = await stillNotice(it);
+    opensWhole(now);
+    signs.push(now.sign < 120);
+  }
+  same(signs, [120, true, false], 'the sign is smaller');
+});
+add('a notice that is scrolled as its window changes: 320 wide, text 125, it stays where it is', { width: 320, text: 125, emotes: 50, longest: true }, async (it) => {
+  await failsAt(it, { width: 320, height: 420 });
+  await it.page.locator(NOTICE).evaluate((one) => one.scrollTo(0, 10));
+  await resized(it, 320, 424);
+  await wait(100);
+  same((await stillNotice(it)).place, 10, 'the scroll place');
+});
+const keyboardUp = async (it, tall) => {
+  await it.page.evaluate((px) => {
+    Object.defineProperty(visualViewport, 'height', { get: () => innerHeight - px, configurable: true });
+    visualViewport.dispatchEvent(new Event('resize'));
+  }, tall);
+  await it.page.waitForFunction((px) => document.documentElement.style.getPropertyValue('--vvh') === `${innerHeight - px}px`, tall);
+};
+for (const [how, leaves, stays] of [['the field is left', (it) => it.page.evaluate(() => document.activeElement.blur()), false], ['escape gives it the focus before the keyboard is down', (it) => it.page.keyboard.press('Escape'), true]])
+  add(`a notice beside the typing on a phone: text 125, ${how}, it comes to the front at its heading`, { height: 700, text: 125, emotes: 2 }, async (it) => {
+    it.at.drawn = true;
+    await it.press(FAIL[0]);
+    const refused = await deletesHeld(it);
+    for (const step of ['[data-emote=wave_1]', '#emote-view-rename']) await it.press(step);
+    await it.page.locator('#emote-rename-form input').focus();
+    await keyboardUp(it, 300);
+    await it.page.keyboard.type('leaf');
+    it.at.trouble = 'try again later';
+    refused();
+    const beside = await stillNotice(it);
+    same([beside.place, beside.heading, beside.rest, beside.focus, beside.sign < 120 || beside.space < 40], [0, true, true, false, true], 'beside the typing it is whole, without the focus, and gives way');
+    await it.page.keyboard.type('s');
+    await leaves(it);
+    await it.page.locator(`${NOTICE}:modal`).waitFor();
+    const front = await stillNotice(it);
+    opensWhole(front);
+    await keyboardUp(it, 0);
+    await wait(200);
+    const after = await stillNotice(it);
+    same([after.sign, after.space, after.written], [front.sign, front.space, front.written], 'the sign as the keyboard goes down');
+    same(after.written, stays, 'the size stays written');
+    await resized(it, 390, 701);
+    await wait(100);
+    same((await stillNotice(it)).written, false, 'the size after the window changed');
+  });
 const room = (it) =>
   it.page.locator('#emote-add-why').evaluate((one) => {
     const box = one.getBoundingClientRect();
