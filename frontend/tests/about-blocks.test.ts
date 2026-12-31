@@ -398,7 +398,7 @@ test('a start alone is a link with no site, and a start behind a start is marked
 });
 
 test('every text the page writes into the link field reads back with the same mark and the same address', () => {
-  const parts = ['https', 'http', 'https:', 'https://', 'http://', 'shop', '.example', '.', '-', '_', '/', '//', '?', '#', ':', '8080', '@', '"', ')', ';', '%', ' ', '\u200b', '\uff48ttps', '\u3002', '\u00b7', '\u2215', '\u{1f43a}', '\\'];
+  const parts = ['https', 'http', 'https:', 'https://', 'http://', 'shop', '.example', '.', '-', '_', '/', '//', '?', '#', ':', '8080', '@', '"', ')', ';', '%', ' ', '\u200b', '\uff48ttps', '\u3002', '\u00b7', 'l', '.cat', '\u30fb', '\u30a2', '\u2215', '\u{1f43a}', '\\'];
   const wrong: string[] = [];
   const look = (raw: string, more: number) => {
     const [clean, shown] = [cleanLink(raw), shownLink(raw)];
@@ -431,10 +431,22 @@ test('a site name with a sign that reads as a part of an address stays coded', (
     strokeOver: '\u0335\u0336\u0337\u0338\u20d2'
   };
   for (const all of Object.values(signs)) for (const sign of all) coded(`ab${sign}cd`);
-  for (const name of ['ab\u30cecd', 'ab\u0903', 'ab\u06f0cd', 'ab\u13aecd', 'l\u00b7a', 'a\u00b7l', 'l\u00b7', '\u00b7l', 'l\u00b7l\u00b7a', '\u043c\u2215\u043e', '\u65e5\u2215\u672c', '\u05d0\u05c3\u05d1', '\u0628\u061f\u0628', '\u0628\u06d4\u0628', '\u0628\u066a\u0628', 'ab\u00bdcd']) coded(name);
+  for (const name of ['ab\u30cecd', 'ab\u0903', 'ab\u06f0cd', 'ab\u13aecd', 'l\u00b7a', 'a\u00b7l', 'l\u00b7', '\u00b7l', 'l\u00b7l\u00b7a', 'l\u00b7l', 'col\u00b7lecci\u00f3', '\u30a2\u30fbb', 'a\u30fb\u30a4', '\u30fb\u30a2', '\u30a2\u30fb', '\u30a2\u30fb\u30fb\u30a4', '\ud55c\u30fb\u30a2', '\u30a2\u30fb1', '\u043c\u2215\u043e', '\u65e5\u2215\u672c', '\u05d0\u05c3\u05d1', '\u0628\u061f\u0628', '\u0628\u06d4\u0628', '\u0628\u066a\u0628', 'ab\u00bdcd']) coded(name);
   assert.equal(shownLink('xn--ab-6bv.example'), 'https://xn--ab-6bv.example/');
-  const letters = ['col\u00b7lecci\u00f3', '\u30a2\u30fb\u30a4', '\u30a2\u30fbb', '\u65e5\u30fb\u672c', '\u30ce\u30fc\u30c8', 'b6\u30ce\u30fc\u30c8', '\u0926\u0941\u0903\u0916', '\u0628\u06f0\u06f1', '\u13ae\u13a0', '\u{1f43a}', 'sh\u201dop', 'ab\u2757cd'];
+  const letters = ['\u30a2\u30fb\u30a4', '\u30b3\u30fc\u30d2\u30fc\u30fb\u30df\u30eb\u30af', '\u4eba\u3005\u30fb\u6728', '\u65e5\u30fb\u672c', '\u30ce\u30fc\u30c8', 'b6\u30ce\u30fc\u30c8', '\u0926\u0941\u0903\u0916', '\u0628\u06f0\u06f1', '\u13ae\u13a0', '\u{1f43a}', 'sh\u201dop', 'ab\u2757cd'];
   for (const name of letters) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
+  for (const name of ['col\u00b7lecci\u00f3.cat', 'www.col\u00b7lecci\u00f3.cat', 'l\u00b7l.moss.cat']) {
+    const web = new URL(`https://${name}/`).href;
+    for (const raw of [name, web]) {
+      typedLink(raw);
+      assert.deepEqual([shownLink(raw), cleanLink(raw)], [`https://${name}/`, web], name);
+    }
+  }
+  for (const sign of '\u30ce\u30bd\u30be\u30f3\u4e36\u4e3f\u4e40\u4e41') {
+    for (const name of [`ab${sign}cd`, `ab${sign}`, `${sign}cd`, sign, `1${sign}-2`]) coded(name);
+    for (const name of [`ab\u30ab${sign}cd`, `ab${sign}\u30abcd`, `\u65e5${sign}`, `b6${sign}\u30fc\u30c8`]) assert.equal(shownLink(new URL(`https://${name}.example/`).href), `https://${name}.example/`, name);
+  }
+  for (const name of ['a\u00b7l.cat', '\u00b7l.cat', 'l\u00b7.cat', 'l\u00b7l.cat.example', 'l\u00b7l.mycat', 'l\u00b7l.cat.']) assert.equal(shownLink(name), new URL(`https://${name}/`).href, name);
   assert.equal(shownLink('m\u00fcnchen.a\u2215b.example'), `https://m\u00fcnchen.xn--ab-6bv.example/`);
 });
 
