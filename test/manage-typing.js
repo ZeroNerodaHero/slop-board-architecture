@@ -2225,6 +2225,155 @@ namedRow('its save lost to another manager: they show the name that is stored', 
   await ownerEnds(it, READY, 'owner', 1, /changed somewhere else$/);
   await ownerNamed(it, 'owner');
 });
+const PICKED = {
+  about: () => document.getElementById('group-about')?.value,
+  'tab title': () => document.getElementById('group-tab-title')?.value,
+  color: () => document.querySelector('[data-swatch][aria-pressed="true"]')?.dataset.swatch
+};
+for (const [what, read] of Object.entries(PICKED)) {
+  const { into, put, values: [old, one, other], now } = KEYS_SAVE[what];
+  const button = handsOf(HANDS[what])['the button'];
+  const shows = (it, want) => within(() => it.page.evaluate(read), want, 'the value in the form', 4000);
+  const ends = async (it, value, stored, sent, says = null) => {
+    await within(() => it.at.held.length, 0, 'saves without an answer');
+    await wait(300);
+    same([now(it.at.room), it.at.sent.length], [stored, sent], 'what is stored and how many saves');
+    await heard(it, says);
+    await shows(it, value);
+  };
+  const noticed = async (it) => {
+    const ok = '#group-manage-error-ok, #group-manage-notice-ok';
+    if (await it.page.locator(ok).isVisible()) await it.press(ok);
+  };
+  const takenRow = (name, typed, { ends: how = [], newsFirst = false, ...size }, run) =>
+    [false, true].forEach((phone) =>
+      AGAIN_ROWS.push([`${what}: opened again, ${name}`, size, async (it) => {
+        it.at.ends = [...how];
+        it.at.newsFirst = newsFirst;
+        await savedAndOpenedAgain(it, what, typed);
+        await shows(it, typed.at(-1));
+        await wait(300);
+        await shows(it, typed.at(-1));
+        await run(it);
+      }, phone])
+    );
+  takenRow('its save on its way: it shows the new value', [one], {}, async (it) => {
+    await it.answer();
+    await ends(it, one, one, 1);
+  });
+  takenRow('one save on its way and one waiting: it shows the last value', [one, other], {}, async (it) => {
+    await it.answer();
+    await it.out(1);
+    await shows(it, other);
+    await it.answer();
+    await ends(it, other, other, 2);
+  });
+  takenRow('its save refused: it keeps the new value, and save sends it again', [one], { ends: ['refused'] }, async (it) => {
+    await it.answer();
+    await ends(it, one, old, 1, NOT_STORED);
+    await noticed(it);
+    await button(it);
+    await it.out(1);
+    await it.answer();
+    await ends(it, one, one, 2);
+  });
+  takenRow('the first save stored and the second refused: it keeps the second value', [one, other], { ends: [null, 'refused'] }, async (it) => {
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await ends(it, other, one, 2, NOT_STORED);
+  });
+  takenRow('its save gets no reply: it keeps the new value', [one], { waits: GIVEN_UP_MS }, async (it) => {
+    await heard(it, /no answer$/, 6000);
+    same([now(it.at.room), it.at.sent.length], [old, 1], 'what is stored and how many saves');
+    await shows(it, one);
+  });
+  takenRow('its save lost to another manager: it shows the value that is stored', [one], { ends: ['left'] }, async (it) => {
+    await it.answer();
+    await ends(it, old, old, 1, /changed somewhere else$/);
+  });
+  for (const [how, goes, back] of [
+    ['another tab is opened', AGAIN['another tab is opened and this one again'], into],
+    ['settings is closed', AGAIN['settings is closed and opened again'], into],
+    ['the group is left', (it) => it.leaves(), null]
+  ])
+    takenRow(`its save refused, then ${how}: the kept value is not sent`, [one], { ends: ['refused'] }, async (it) => {
+      await it.answer();
+      await ends(it, one, old, 1, NOT_STORED);
+      await noticed(it);
+      await goes(it, {});
+      await back?.(it);
+      await wait(700);
+      same([now(it.at.room), it.at.sent.length, it.at.held.length], [old, 1, 0], 'what is stored, how many saves and how many without an answer');
+      if (back) await shows(it, old);
+    });
+  for (const [held, newsFirst] of Object.entries(FIRST_SAVE))
+    takenRow(`the old value put back and saved, the first save ${held}: the old value is stored`, [one], { newsFirst }, async (it) => {
+      await put(it, old);
+      await button(it);
+      await it.answer();
+      await it.out(1);
+      await it.answer();
+      await ends(it, old, old, 2);
+    });
+  takenRow('the old value put back and saved, that save refused: it keeps the old value, and save sends it again', [one], { ends: [null, 'refused'] }, async (it) => {
+    await put(it, old);
+    await button(it);
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, one, 2, NOT_STORED);
+    await noticed(it);
+    await button(it);
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, old, 3);
+  });
+  for (const [when, late] of [['while the first save is out', false], ['after the first save got no reply', true]])
+    takenRow(`the old value put back and saved ${when}, no reply to the first: it is sent too`, [one], { waits: GIVEN_UP_MS }, async (it) => {
+      if (late) await heard(it, /no answer$/, 6000);
+      if (late) await noticed(it);
+      await put(it, old);
+      await (late ? pressSave(it.page) : button(it));
+      await within(() => it.at.sent.length, 2, 'saves sent', 6000);
+      await it.answer();
+      await it.answer();
+      await ends(it, old, old, 2);
+    });
+  takenRow('one save on its way and the old value waiting, that one refused: it keeps the old value, and save sends it again', [one, old], { ends: [null, 'refused'] }, async (it) => {
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, one, 2, NOT_STORED);
+    await noticed(it);
+    await button(it);
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, old, 3);
+  });
+  takenRow('and once more, the old value put back and saved, that save refused: it keeps the old value', [one], { ends: [null, 'refused'] }, async (it) => {
+    await it.press('#manage-tab-members');
+    await into(it);
+    await shows(it, one);
+    await put(it, old);
+    await (HANDS[what][1] ? it.page.locator(HANDS[what][1]).press('Enter') : button(it));
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, one, 2, NOT_STORED);
+  });
+  takenRow('the old value put back, saved after the answer: the old value is stored', [one], {}, async (it) => {
+    await put(it, old);
+    await it.answer();
+    await within(() => now(it.at.room), one, 'what is stored');
+    await wait(300);
+    await shows(it, old);
+    await button(it);
+    await it.out(1);
+    await it.answer();
+    await ends(it, old, old, 2);
+  });
+}
 for (const hand of ['the button', 'enter'])
   followRow(`${hand} on the untouched form and no save is out: it closes at once and sends nothing`, {}, async (it) => {
     await KEYS_SAVE['owner role'].into(it);
