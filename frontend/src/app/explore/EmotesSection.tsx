@@ -44,7 +44,7 @@ function nameFault(name: string, taken: readonly GroupEmote[], self?: string): s
 const SLOT = 'flex aspect-square min-h-0 w-full items-center justify-center overflow-hidden rounded-card border';
 const PRESS = 'transition-[border-color,color,transform] duration-100 active:scale-[0.97] motion-reduce:active:scale-100 focus-visible:outline-none';
 const NAME_BAR =
-  'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100';
+  'absolute inset-x-0 bottom-0 flex h-6 items-center justify-center rounded-b-[inherit] border-t bg-backgroundTertiary px-1.5 text-[11px] font-semibold opacity-0 transition-opacity duration-150 motion-reduce:transition-none group-hover/tile:opacity-100 group-focus-visible/tile:opacity-100 [@media(hover:none)]:opacity-100 max-md:opacity-100 [clip-path:inset(-1px_-1px_-1px_max(-1px,(6rem_-_2.02px_-_100%)*99999))]';
 
 function AddWhy({ words, row, rows, column }: { words: string; row: number; rows: number; column: number }) {
   const under = row >= rows;

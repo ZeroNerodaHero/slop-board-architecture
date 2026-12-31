@@ -776,6 +776,110 @@ for (const [what, [target, picks]] of Object.entries(UNDER))
     if (!picks) same(await label.count(), 0, 'the words after the tap');
   });
 
+const LEAF = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#3fb950"/></svg>';
+const toTiles = async (it) => {
+  await it.context.route(/\/api\/.*0000-4000-8000-/, (route) => (route.request().method() === 'GET' ? route.fulfill({ contentType: 'image/svg+xml', body: LEAF }) : route.fallback()));
+  await it.press('#manage-tab-emotes');
+  await it.page.waitForFunction(() => {
+    const all = [...document.querySelectorAll('#emote-grid img')];
+    return all.length && all.every((one) => one.complete && one.naturalWidth && one.getBoundingClientRect().width > 5);
+  });
+  await it.page.evaluate(() => {
+    const hits = (tile) => {
+      const bar = tile.querySelector('[aria-hidden]');
+      const { left, top, width, height } = bar.getBoundingClientRect();
+      const count = [0.03, 0.5, 0.97].filter((x) => bar.contains(document.elementFromPoint(left + width * x, top + height / 2))).length;
+      return count === 3 ? true : count && `${count} of 3 places`;
+    };
+    window.barShown = (tile) => {
+      if (!tile.querySelector('[aria-hidden]').checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+      if (!document.querySelector('#emote-view')) return hits(tile) || false;
+      const top = document.createElement('dialog');
+      top.style.cssText = `padding: 0; border: 0; max-width: none; width: ${tile.getBoundingClientRect().width}px`;
+      top.append(tile.cloneNode(true));
+      document.body.append(top);
+      top.showModal();
+      const shown = hits(top.firstChild) || false;
+      top.remove();
+      return shown;
+    };
+  });
+  await it.page.mouse.move(2, 2);
+};
+const SPOTS = [[0.5, 0.05], [0.05, 0.5], [0.95, 0.5], [0.5, 0.95], [0.2, 0.8], [0.8, 0.8], [0.5, 0.5]];
+const tiles = (it) =>
+  it.page.evaluate((spots) =>
+    [...document.querySelectorAll('[data-emote-slot=emote]')].map((tile) => {
+      const [bar, picture] = [tile.querySelector('[aria-hidden]'), tile.querySelector('img')];
+      const { left, top, width, height } = picture.getBoundingClientRect();
+      const covered = spots.filter(([x, y]) => document.elementFromPoint(left + width * x, top + height * y) !== picture);
+      const shown = window.barShown(tile);
+      return { bar: shown, covered, says: tile.getAttribute('aria-label'), share: shown && Math.round((1000 * bar.getBoundingClientRect().height) / tile.getBoundingClientRect().height) / 1000 };
+    }), SPOTS);
+const allBare = async (it, what) => it.until(() => tiles(it), [0, 1].map((i) => ({ bar: false, covered: [], says: `:wave_${i}:`, share: false })), what);
+const allBarred = async (it, what) => {
+  await it.until(async () => (await tiles(it)).map(({ bar, says }) => [bar, says]), [0, 1].map((i) => [true, `:wave_${i}:`]), what);
+  for (const { share } of await tiles(it)) same(share > 0.1 && share <= 0.25, true, `the bar covers a quarter or less, ${share}, ${what}`);
+};
+const FIRST = '[data-emote=wave_0]';
+const first = (it) =>
+  it.page.locator(`button${FIRST}`).evaluate((tile) => {
+    const blue = document.createElement('i');
+    blue.className = 'border-primaryBlue';
+    tile.parentElement.append(blue);
+    const want = getComputedStyle(blue).borderTopColor;
+    blue.remove();
+    return [window.barShown(tile), getComputedStyle(tile).borderTopColor === want];
+  });
+const opens = async (it, bar) => {
+  await it.press(`button${FIRST}`);
+  await it.page.locator('#emote-view[open]').waitFor();
+  same((await it.page.locator('#emote-view-name').innerText()).trim(), ':wave_0:', 'the name in the window');
+  await it.until(() => first(it), [bar, true], 'the bar and the blue border of the open tile');
+  await it.press('#emote-view-close');
+  await it.page.locator('#emote-view').waitFor({ state: 'detached' });
+  await it.page.mouse.move(2, 2);
+};
+const TURNS = { 80: [490, 491], 90: [545, 546], 100: [599, 600], 110: [654, 655], 125: [736, 738] };
+for (const [text, [small, large]] of Object.entries(TURNS))
+  add(`the name bar of an emote: text ${text}, no bar up to ${small} wide where it is over a quarter of the tile, a bar from ${large}`, { width: 320, height: 700, text: Number(text) }, async (it) => {
+    await toTiles(it);
+    for (const width of [320, 390, small]) {
+      await it.page.setViewportSize({ width, height: 700 });
+      await allBare(it, `the tiles at ${width}`);
+      if (width !== small) await opens(it, false);
+    }
+    await it.page.setViewportSize({ width: large, height: 700 });
+    await allBarred(it, `at ${large}`);
+    if (text === '100') same((await tiles(it))[0].share, 0.25, 'the bar is a quarter exactly');
+    await opens(it, true);
+  });
+const walks = async (it, bar, rest) => {
+  await toTiles(it);
+  await it.until(() => first(it), [rest, false], 'at rest');
+  await it.page.locator(`button${FIRST}`).hover();
+  await it.until(() => first(it), [bar, true], 'under a mouse');
+  await it.page.mouse.move(2, 2);
+  await it.until(() => first(it), [rest, false], 'when the mouse has left');
+  const on = () => it.page.evaluate(() => document.activeElement?.dataset.emote);
+  for (let i = 0; i < 40 && (await on()) !== 'wave_0'; i += 1) await it.page.keyboard.press(it.context.browser().browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
+  same(await on(), 'wave_0', 'where tab came to');
+  await it.until(() => first(it), [bar, true], 'with the focus of the keyboard');
+  await opens(it, bar);
+};
+for (const [size, how, bar, rest] of [
+  ['a narrow window with a mouse', { width: 390 }, false, false],
+  ['a computer, text 125', { text: 125 }, false, false],
+  ['a computer', {}, true, false],
+  ['a window with a mouse where the bar is a quarter exactly', { width: 600 }, true, true]
+])
+  add(`the name bar of an emote: ${size}, ${bar ? 'the bar as ever' : 'no bar'} at rest, under a mouse, with focus and open`, { touch: false, ...how }, (it) => walks(it, bar, rest));
+add('the name bar of an emote: a touch tablet, the bar stands', { width: 1024, height: 768 }, async (it) => {
+  await toTiles(it);
+  await allBarred(it, 'at rest');
+  await opens(it, true);
+});
+
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
