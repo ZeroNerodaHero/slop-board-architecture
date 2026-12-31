@@ -4681,7 +4681,7 @@
         "A login lasts 30 days.",
         "\"log out all\" asks first and then ends every login you have.",
         "Other open tabs log out too.",
-        "If a log out can not reach the site it tries again."
+        "It first waits a moment for group settings and about page edits still being saved. If it can not reach the site it tries again."
       ],
       "also": [
         "sessions",

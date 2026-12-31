@@ -1,6 +1,6 @@
 import { messageOf, refusedForSure } from '@/infra/api';
-import { sameAccount } from '@/infra/atoms/auth-atoms';
-import { inTurn, type Turn } from '@/infra/in-turn';
+import { onAccountLeft, onLeaving, sameAccount } from '@/infra/atoms/auth-atoms';
+import { inTurn, leaveLines, linesEnded, type Turn } from '@/infra/in-turn';
 import { Unknown } from '@/infra/press';
 
 export interface Unsaved {
@@ -50,6 +50,9 @@ export interface Press {
 }
 
 const books = new Map<string, Book>();
+
+onAccountLeft(leaveLines);
+onLeaving(linesEnded);
 
 const isOwed = ({ owed = true }: Part): boolean => owed;
 
