@@ -569,7 +569,7 @@ test('a window that jumps there and back in one frame leaves no box at the other
 
 for (const fill of ['accent', 'image'] as const)
   test(`a heading on ${fill} grows here only, visitors keep the height it was given`, async () => {
-    const banner = blankBlock('heading', { id: 'tall', ...TALL, fill, title: 'many words' });
+    const banner = blankBlock('heading', { id: 'tall', ...TALL, fill, bg: 7, title: 'many words' });
     await opened([banner, small()]);
     startsTaller();
     await key('tall', 'ArrowLeft', { altKey: true, shiftKey: true });
@@ -853,7 +853,7 @@ for (const [what, look] of [
   ['a panel', { kind: 'panel' }],
   ['a days block', { kind: 'schedule' }],
   ['a colour', { fill: 'accent' }],
-  ['a picture', { fill: 'image' }]
+  ['a picture', { fill: 'image', bg: 7 }]
 ] as const)
   test(`the box grows for words on ${what}, which hides what does not fit`, async () => {
     await opened([{ ...tall(), ...look }, small()]);

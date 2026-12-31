@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type AboutBlock, biggest, fits, rescaled } from '../src/infra/about-blocks.ts';
-import { asSaved, drawnOf, NONE_TALLER, onlyMoves, regridded, sameTaller, split } from '../src/infra/about-fit.ts';
+import { type AboutBlock, biggest, BLOCK_KINDS, fits, rescaled } from '../src/infra/about-blocks.ts';
+import { asSaved, clips, drawnOf, growsHereOnly, NONE_TALLER, onlyMoves, regridded, sameTaller, split } from '../src/infra/about-fit.ts';
 
 const block = (id: string, col: number, row: number, w: number, h: number) => ({ id, kind: 'text', col, row, w, h }) as unknown as AboutBlock;
 const heights = (list: AboutBlock[]) => list.map((b) => b.h).join();
@@ -622,7 +622,6 @@ const PANEL_TITLES = ['commissions', 'illustrations', 'photography', 'market dat
 const LARGE_TITLED: [string, Partial<AboutBlock>][] = [
   ['with a picture', { file: 7 }],
   ['on an uploaded picture', { fill: 'image', bg: 7 }],
-  ['on a picture not set yet', { fill: 'image', bg: 0 }],
   ['in the accent colour', { fill: 'accent' }]
 ];
 const panels = (widths: number[], titles: string[], over: Partial<AboutBlock>) => rowOf(widths, 'panel').map((b, i) => ({ ...b, file: 0, title: titles[i % titles.length]!, ...over }));
@@ -639,6 +638,19 @@ for (const [what, over] of LARGE_TITLED)
 
 test('a plain panel draws a small title and keeps no width for it', () => {
   assert.deepEqual(smallPanels([3, 5, 3, 5], PANEL_TITLES, { file: 0, fill: 'card' }), smallPanels([3, 5, 3, 5], ['']));
+});
+
+test('a block set to picture without a picture is measured as its plain twin', () => {
+  const twins = (over: Partial<AboutBlock>) => [over, { ...over, fill: 'image' as const, bg: 0 }];
+  const [plain, bare] = twins({ fill: 'card' }).map((over) => smallPanels([3, 5, 3, 5], PANEL_TITLES, over));
+  assert.deepEqual(bare, plain);
+  assert.notDeepEqual(smallPanels([3, 5, 3, 5], PANEL_TITLES, { fill: 'image', bg: 7 }), plain);
+  for (const kind of BLOCK_KINDS) {
+    const [card, unset] = twins({ fill: 'card' }).map((over) => ({ kind, bg: 0, ...over }) as AboutBlock);
+    assert.equal(clips(unset!), clips(card!), kind);
+    assert.equal(growsHereOnly(unset!), false, kind);
+  }
+  assert.equal(growsHereOnly({ kind: 'heading', fill: 'image', bg: 7 }), true);
 });
 
 test('a row of panels is not split for a title that can wrap or that fits', () => {

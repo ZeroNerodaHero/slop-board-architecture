@@ -6,6 +6,7 @@ import path from 'node:path';
 
 import { AFTER_DRAG, STRAY_TAP, tapOpens } from '../src/shared-components/about/gesture.ts';
 import {
+  type AboutBlock,
   ADD_KINDS,
   PICK_COLS,
   PICK_GRID,
@@ -75,6 +76,9 @@ import {
   newId,
   WANTS,
   wireBlock,
+  asFilled,
+  fillOf,
+  painted,
   withSentLink,
   grown,
   reach
@@ -1012,7 +1016,7 @@ test('block style is flat colors only, old accent and image fills still render',
   assert.match(tools, /fill: 'card'/);
   const view = aboutSrc('BlockView.tsx');
   assert.match(view, /b\.fill === 'accent'/);
-  assert.match(view, /b\.fill === 'image' && b\.bg > 0/);
+  assert.match(view, /b\.fill === 'image'/);
   assert.match(view, /blendBg\(b\)/);
 });
 
@@ -1154,4 +1158,25 @@ test('a link that a drop made faulty is saved as it was before, until it is righ
   assert.equal(heldLink(`${site}a`, site), undefined);
   assert.equal(heldLink('', site), undefined);
   assert.equal(wireBlock({ ...b, href: `${site}a` }).href, `${site}a`);
+});
+
+test('a picture fill without a picture is drawn as the fill a new block of its kind has, and stays as it is stored', () => {
+  for (const kind of BLOCK_KINDS) {
+    const plain = blankBlock(kind, { id: 'moss', title: 'moss', ink: '#003300', tint: '#ff8800', paint: '#223344' });
+    const unset: AboutBlock = { ...plain, fill: 'image' };
+    const before = structuredClone(unset);
+    assert.deepEqual(asFilled(unset), plain, kind);
+    assert.deepEqual(unset, before, kind);
+    assert.equal(fillOf(unset), kind === 'image' ? 'none' : 'card', kind);
+    assert.equal(painted(unset), false, kind);
+    assert.equal(wireBlock(unset).fill, 'image', kind);
+    const set: AboutBlock = { ...unset, bg: 7 };
+    assert.equal(asFilled(set), set, kind);
+    assert.equal(painted(set), true, kind);
+  }
+  for (const fill of ['none', 'card', 'accent'] as const) {
+    const b = blankBlock('text', { fill });
+    assert.equal(asFilled(b), b, fill);
+    assert.equal(painted(b), fill === 'accent', fill);
+  }
 });

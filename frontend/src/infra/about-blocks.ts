@@ -575,7 +575,7 @@ type Across = Map<string, { col: number; w: number; apart?: boolean }>;
 const NARROWEST = 0.8;
 export type Rows = 'titled' | 'readable' | 'tight' | 'loose';
 const NEEDS_WIDTH: ReadonlySet<string | undefined> = new Set<BlockKind>(['heading', 'schedule']);
-type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'title' | 'file' | 'font'>>;
+type Worded = Rect & { id: string } & Partial<Pick<AboutBlock, 'kind' | 'fill' | 'bg' | 'title' | 'file' | 'font'>>;
 const TITLE_SIDES_PX = 25;
 const SURELY = 0.85;
 const TITLE_VIEWS = [
@@ -584,8 +584,8 @@ const TITLE_VIEWS = [
 ];
 const longest = new WeakMap<Worded, number>();
 const titleWide = (b: Worded, cells: number, to: number) => {
-  const { kind, fill, title, file, font = 'geist' } = b;
-  if (kind !== 'panel' || !title || !(file || fill === 'accent' || fill === 'image')) return 0;
+  const { kind, fill = 'card', bg = 0, title, file, font = 'geist' } = b;
+  if (kind !== 'panel' || !title || !(file || painted({ kind, fill, bg }))) return 0;
   const k = to / GRID_PRESETS.small;
   const word = longest.get(b) ?? longestTitleWord(title, font);
   longest.set(b, word);
@@ -738,6 +738,20 @@ export function cellPx(width: number, cols: number): number {
 export function defaultFill(kind: BlockKind): Fill {
   if (kind === 'image') return 'none';
   return 'card';
+}
+
+export function fillOf({ kind, fill, bg }: Pick<AboutBlock, 'kind' | 'fill' | 'bg'>): Fill {
+  return fill === 'image' && !(bg > 0) ? defaultFill(kind) : fill;
+}
+
+export function asFilled(b: AboutBlock): AboutBlock {
+  const fill = fillOf(b);
+  return fill === b.fill ? b : { ...b, fill };
+}
+
+export function painted(b: Pick<AboutBlock, 'kind' | 'fill' | 'bg'>): boolean {
+  const fill = fillOf(b);
+  return fill === 'accent' || fill === 'image';
 }
 
 export function newId(): string {

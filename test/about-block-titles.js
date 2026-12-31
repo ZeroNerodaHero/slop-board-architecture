@@ -120,6 +120,23 @@ const CONTROLS = {
   broken: { kind: 'sound', title: 'moss', file: 8 }
 };
 const WARES = Object.entries(PAINTS).flatMap(([name, more], i) => Object.entries(CONTROLS).map(([kind, one], j) => block(`${name}${kind}`, { ...one, ...more, w: 3, h: 5, col: 1 + j * 3, row: 1 + i * 6 })));
+const EVERY = {
+  heading: { kind: 'heading', title: 'moss', sub: 'elm' },
+  text: { kind: 'text', md: `moss [elm](${LINK})` },
+  panel: { kind: 'panel', title: 'moss', md: 'elm', href: LINK, label: 'fern', link: LINK },
+  image: { kind: 'image', title: 'moss', file: 7 },
+  gallery: { kind: 'gallery', items: tilesFor(2) },
+  ...CONTROLS,
+  schedule: { kind: 'schedule', days: DAYS },
+  clip: { kind: 'clip', title: 'moss', file: 9 },
+  quote: { kind: 'quote', md: 'moss', sub: 'elm' },
+  divider: { kind: 'divider', title: 'moss' }
+};
+const TWINS = [{}, { ink: '#aa3300', tint: '#117755', paint: '#ffe9a8' }].flatMap((own, i) =>
+  Object.entries(EVERY).flatMap(([name, one], j) =>
+    [{ fill: name === 'image' ? 'none' : 'card' }, { fill: 'image' }].map((fill, k) => block(`${name}${i}${k}`, { ...one, ...own, ...fill, w: 2, h: 5, col: 1 + (j % 8) * 2, row: 1 + (i * 4 + Math.floor(j / 8) * 2 + k) * 6 }))
+  )
+);
 const WIDEST = 'Wow @mW moss';
 const WORDY = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => laid({ [`${font}words`]: { kind: 'schedule', font, fill: ['card', 'accent', 'none', 'card'][i], h: 12, ...(i === 3 ? { md: WIDEST } : { days: Array(7).fill(WIDEST) }) } }, [1, 2, 3, 4]).map((b) => ({ ...b, row: 1 + i * 13 })));
 const INDENTED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => [`- ${WIDEST}`, `9. ${WIDEST}\n10. ${WIDEST}`, `> ${WIDEST}`, '> {lg|W} moss'].map((md, j) => block(`${font}list${j}`, { kind: 'schedule', md, font, fill: ['card', 'accent', 'none', 'card'][i], w: 1, h: 30, col: 1 + i * 4 + j })));
@@ -695,6 +712,34 @@ const settled = async (page, where, what) => {
     same(wares.length, WARE_NAMES.length * Object.keys(PAINTS).length, `${what}: controls`);
     wrong = unread(wares);
     if (!wrong.length) return wares;
+    await wait(100);
+  }
+  same(wrong.slice(0, 6), [], what);
+};
+
+const looksOf = (page, where) =>
+  page.evaluate((spots) =>
+    [...document.querySelectorAll(spots)].map((cell) =>
+      [...cell.querySelectorAll('*')].map((el) => {
+        const css = getComputedStyle(el);
+        const { width, height } = el.getBoundingClientRect();
+        const look = ['color', 'fill', 'backgroundColor', 'backgroundImage', 'borderTopColor', 'borderTopWidth', 'borderTopLeftRadius', 'paddingLeft', 'paddingTop', 'fontSize', 'fontWeight', 'textTransform', 'overflowX', 'opacity'].map((name) => `${name} ${css[name]}`);
+        return [el.localName, `${width.toFixed(1)} by ${height.toFixed(1)}`, ...look];
+      })
+    ), where);
+const twinned = async (page, where, what) => {
+  let wrong = [];
+  for (let tries = 0; tries < 20; tries += 1) {
+    const cells = await looksOf(page, where);
+    same(cells.length, TWINS.length, `${what}: blocks`);
+    wrong = cells.flatMap((plain, i) => {
+      if (i % 2) return [];
+      const unset = cells[i + 1];
+      const name = TWINS[i + 1].id.replace(/0+$/, '');
+      if (plain.length !== unset.length) return [`${name}: ${unset.length} parts, ${plain.length} in a plain block`];
+      return plain.flatMap((part, j) => part.flatMap((one, k) => (one === unset[j][k] ? [] : [`${name} ${part[0]}: ${unset[j][k]}, ${one} in a plain block`]))).slice(0, 1);
+    });
+    if (!wrong.length) return;
     await wait(100);
   }
   same(wrong.slice(0, 6), [], what);
@@ -1721,6 +1766,20 @@ const CASES = {
       });
       same(missed, [], 'places that are not the link');
       same(await page.getByRole('link', { name: SHORT }).count(), NARROW.reduce((sum, { items }) => sum + items.filter(({ label, href }) => href && label === SHORT).length, 0), 'links read by their whole label');
+    }
+  },
+  'page: a block set to a picture without one looks like a plain block': {
+    views: ['tablet', 'computer'],
+    how: { blocks: TWINS },
+    async run({ page }) {
+      await twinned(page, PAGE, 'page');
+    }
+  },
+  'grid: a block set to a picture without one looks like a plain block': {
+    views: ['tablet', 'computer'],
+    how: { blocks: TWINS, edit: true },
+    async run({ page }) {
+      await twinned(page, `${GRID} [data-fit]`, 'grid');
     }
   }
 };
