@@ -138,7 +138,7 @@ test('an error of a page that is not drawn holds nothing up, and does not take t
 })
 
 const closePageError = () => closeTold(pageErrorOf(store.get(frontAtom), 'garden')!.id)
-test('a newer error of the page comes after the one that is up, which keeps its words', () => {
+test('of the errors of the page that come while one is up only the newest comes after it, and the open one keeps its words', () => {
   const down = onGarden()
   tellPageError('garden', 'broke')
   const up = store.get(frontAtom)
@@ -149,11 +149,49 @@ test('a newer error of the page comes after the one that is up, which keeps its 
   closePageError()
   assert.deepEqual(drawn(), ['', '', 'moss'])
   closeFirst('moss')
-  assert.deepEqual(drawn(), ['broke again', '', ''])
-  closePageError()
   assert.deepEqual(drawn(), ['and again', '', ''])
   closePageError()
   assert.deepEqual(drawn(), ['', '', ''])
+  down()
+})
+
+for (const between of [false, true])
+  for (const [what, words, after] of [
+    ['a newer one', ['broke again'], 'broke again'],
+    ['two newer ones', ['broke again', 'and again'], 'and again'],
+    ['a newer one, then the words of the open one', ['broke again', 'broke'], 'broke again'],
+    ['a newer one twice', ['broke again', 'broke again'], 'broke again'],
+    ['the words of the open one', ['broke'], '']
+  ] as const)
+    test(`an error of the page is up and ${what} come${between ? ', a refusal of another group between them' : ''}: ${after ? 'one more notice' : 'none more'}`, () => {
+      const down = onGarden()
+      tellPageError('garden', 'broke')
+      const up = store.get(frontAtom)
+      if (between) tellsAlone('moss', refused('about'))
+      for (const error of words) tellPageError('garden', error)
+      assert.equal(store.get(frontAtom), up)
+      closePageError()
+      if (between) {
+        assert.deepEqual(drawn(), ['', '', 'moss'])
+        closeFirst('moss')
+      }
+      assert.deepEqual(drawn(), [after, '', ''])
+      if (after) closePageError()
+      assert.deepEqual(drawn(), ['', '', ''])
+      down()
+    })
+
+test('the newest error of the page stands where the waiting one stood', () => {
+  const down = onGarden()
+  tellPageError('garden', 'broke')
+  tellPageError('garden', 'broke again')
+  tellsAlone('moss', refused('about'))
+  tellPageError('garden', 'and again')
+  closePageError()
+  assert.deepEqual(drawn(), ['and again', '', ''])
+  closePageError()
+  assert.deepEqual(drawn(), ['', '', 'moss'])
+  closeFirst('moss')
   down()
 })
 

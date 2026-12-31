@@ -161,9 +161,9 @@ export function tellPageError(group: string, error: string): void {
     const others = now.filter((one) => isRefusal(one) || one.group !== group);
     if (!error) return others;
     const mine = now.filter((one): one is PageError => !others.includes(one));
-    if (mine.at(-1)?.error === error) return now;
+    if (mine.some((one) => one.error === error)) return now;
     const up = pageErrorOf(store.get(frontAtom), group);
-    return replaced(now, up ? undefined : mine.at(-1), { id: ++notices, group, error });
+    return replaced(now, mine.find((one) => one !== up), { id: ++notices, group, error });
   });
 }
 
