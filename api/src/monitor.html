@@ -623,6 +623,9 @@
   .scard .s-meta .s-line { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scard .s-foot { font-variant-numeric: tabular-nums; display: flex; justify-content: space-between; gap: 6px; margin-top: auto; padding-top: 2px; font-size: 11px; color: var(--t3); white-space: nowrap; }
   .scard .s-foot span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .scard .s-train { display: flex; flex-direction: column; font-size: 11px; line-height: 16px; color: var(--t2); font-variant-numeric: tabular-nums; }
+  .scard .s-train > span { display: flex; height: 16px; min-width: 0; white-space: pre; }
+  .scard .s-train > span > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .spick { position: fixed; inset: auto; margin: 0; padding: 0; width: 340px; max-width: calc(100vw - 16px); background: var(--bg2); color: var(--t1); border: 1px solid var(--blue); font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; flex-direction: column; }
   .spick:popover-open { display: flex; }
   .spick-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--stroke); background: var(--bg3); }
@@ -642,9 +645,12 @@
   .spick-subj { display: block; font-size: 11px; color: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spick-sub { display: block; font-size: 10px; color: var(--t3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .spick-btn { min-width: 64px; text-align: center; padding: 2px 7px; }
+  .spick-end { display: flex; flex-direction: column; align-items: stretch; gap: 2px; }
+  .spick-wait { font-size: 10px; line-height: 13px; text-align: center; color: var(--warn); white-space: nowrap; }
   .spick-row:hover:not(:disabled) .spick-btn.go, .spick-row:focus-visible .spick-btn.go { background: rgb(79 139 255 / .22); }
   .spick-row:disabled:not(.cur) .spick-btn:not(.busy) { opacity: .5; }
   .spick-empty { padding: 12px 10px; font-size: 12px; color: var(--t3); text-align: center; }
+  @media (max-width: 760px) { .scard .s-train > span { flex-direction: column; height: 32px; } .scard .s-train .s-dot { display: none; } }
   @media (max-width: 760px) { .slot-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .spick-head input { font-size: 16px; } }
   @media (max-width: 767px) { .spick { left: 0; right: 0; top: auto; bottom: 0; width: 100%; max-width: 100%; max-height: calc(100dvh - 16px); border-width: 1px 0 0; padding-bottom: env(safe-area-inset-bottom); } .spick-list { max-height: 220px; } }
   .dps tr.pick { cursor: pointer; }
@@ -5953,7 +5959,7 @@
   const buildMatches = (build, d) => !!build && (d.build === build || (!d.build && build.length >= 7 && d.commit.startsWith(build)));
   const keptOf = (d, machines) => machines.map((m) => (m.pages ? m.pages.releases.find((r) => buildMatches(r.build, d)) || null : undefined));
 
-  function deployTable(data, machines, counts, shown) {
+  function deployTable(data, machines, counts, shown, info) {
     const table = el('table', 'dps dense');
     const thead = el('thead');
     const htr = el('tr');
@@ -6004,7 +6010,7 @@
       const servedTd = el('td', 'mono');
       const anyKept = keptOn.some((r) => r && r.present > 0);
       const anyReport = keptOn.some((r) => r !== undefined);
-      if (toSlot) servedTd.append(el('span', 'dim', '—'));
+      if (toSlot) servedTd.append(trainWaits(d.release, data, info) ? el('span', 'pill warn', 'waits for train') : el('span', 'dim', '—'));
       else if (here) servedTd.append(el('span', 'pill ok', 'current'));
       else if (!d.build && !anyKept) servedTd.append(el('span', 'dim', '—'));
       else if (d.build && d.build === (data.deploys[0] || {}).build) servedTd.append(el('span', 'muted', 'same build'));
@@ -6211,7 +6217,7 @@
     return [...hours.values()].filter((r) => r.chunk_reload || r.chunk_stuck);
   };
 
-  function timelineView(data, reporting, shown) {
+  function timelineView(data, reporting, shown, info) {
     const blk = el('div', 'dpblk');
     blk.id = 'dp-timeline';
     const h = el('h2', null, 'timeline');
@@ -6267,6 +6273,7 @@
       card.setAttribute('aria-pressed', String(dp.open === d.key));
       card.append(el('span', 'rel mono', d.release), el('span', 'to', `→ ${d.to}`), el('span', 'sha mono dim', d.commit ? d.commit.slice(0, 7) : '—'), el('span', 'subj', d.subject || '—'), el('span', 'who', d.by || ''));
       if (here) card.append(el('span', 'pill ok', 'current'));
+      else if (d.to !== 'main' && trainWaits(d.release, data, info)) card.append(el('span', 'pill warn', 'waits for train'));
       body.append(card);
       if (on) {
         const m = el('div', 'mark');
@@ -6314,7 +6321,7 @@
 
   function slotInfo() {
     const raw = dp.slots;
-    if (!raw || typeof raw !== 'object') return { slots: [], services: [], events: [], follow: followOf(null), live: liveOf(null) };
+    if (!raw || typeof raw !== 'object') return { slots: [], services: [], events: [], follow: followOf(null), live: liveOf(null), train: null };
     return raw;
   }
 
@@ -6327,6 +6334,53 @@
     const f = obj(raw);
     const last = obj(f.last);
     return { on: f.on === true, failed: f.failed === true, error: str(f.error), held: str(f.held_version), why: str(f.held_reason), action: str(last.action), version: str(last.version) };
+  }
+
+  const TRAIN_KINDS = { train: 'train', hotfix: 'hotfix', rollback: 'rollback', hand: 'by hand' };
+
+  function trainOf(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const last = obj(raw.last);
+    return { on: raw.on === true, at: str(raw.next_at), changes: nz(raw.changes), waiting: str(raw.waiting), last: { at: str(last.at), version: str(last.version), kind: TRAIN_KINDS[last.kind] || 'train' } };
+  }
+
+  function trainTime(iso) {
+    const d = new Date(iso || '');
+    if (!iso || Number.isNaN(d.getTime())) return '—';
+    return d.toLocaleTimeString('en-US', { timeZone: CHICAGO, hour: 'numeric', minute: '2-digit' }).replace(/\u202f/g, ' ').toLowerCase();
+  }
+
+  function trainDay(iso) {
+    const at = Date.parse(iso);
+    if (Number.isNaN(at) || chicagoDay(at) === chicagoDay(srvNow())) return '';
+    return new Date(at).toLocaleDateString('en-US', { timeZone: CHICAGO, month: 'short', day: 'numeric' }).toLowerCase();
+  }
+
+  function trainLines(t) {
+    const box = el('span', 's-train');
+    const line = (cls, first, second, tip) => {
+      const row = el('span', cls);
+      row.append(el('span', null, first));
+      if (second) row.append(el('span', 's-dot', ' · '), el('span', null, second));
+      if (tip) {
+        row.classList.add('tipped');
+        row.dataset.k = '';
+        row.dataset.tip = tip;
+      }
+      box.append(row);
+    };
+    if (t.on) line('s-next', `next train ${trainTime(t.at)}`, t.changes ? `${count(t.changes)} change${t.changes === 1 ? '' : 's'}` : 'nothing new', shortTag(t.waiting));
+    else line('s-next', t.lost ? 'next train —' : 'next train off', '', '');
+    line('s-last', `last ${t.last.kind} ${trainTime(t.last.at)}`, [trainDay(t.last.at), t.last.version].filter(Boolean).join(' · '), '');
+    return box;
+  }
+
+  function trainWaits(release, data, info) {
+    if (!info.train || !info.train.on) return false;
+    const main = slotRows(data, info).find((r) => r.slot === 'main');
+    const live = main ? vNum(main.release) : null;
+    const n = vNum(release);
+    return live !== null && n !== null && n > live;
   }
 
   function shortTag(text) {
@@ -6681,11 +6735,12 @@
       } else {
         meta.append(el('span', 's-line', s.lostTrack ? (s.asked ? `stats restarted during ${s.asked}` : 'stats restarted mid-run') : s.timedOut ? (s.asked ? `${s.asked} may still finish` : 'may still finish') : s.unknown ? 'last deploy failed' : 'click to pick a version'));
       }
+      const train = s.slot === 'main' && info.train ? trainLines(info.train) : null;
       const foot = el('span', 's-foot mono');
       const age = el('span', 's-age', s.at ? roughAgo(s.at, now) : '—');
       if (s.at) age.dataset.at = s.at;
       foot.append(el('span', null, s.host || '—'), age);
-      box.append(head, rel, meta, foot);
+      box.append(head, rel, meta, ...(train ? [train] : []), foot);
       wrap.append(box);
       strip.append(wrap);
     }
@@ -6697,6 +6752,7 @@
     const now = srvNow();
     const work = workWord(s);
     const asked = askedOf(s);
+    const info = slotInfo();
     const rows = (data.offered.length ? data.offered : sendable(data)).filter((d) => !want || [d.release, d.commit, d.pr ? `#${d.pr}` : '', d.subject].join(' ').toLowerCase().includes(want)).slice(0, DEPLOYS_SHOWN);
     if (!rows.length) return [el('div', 'spick-empty', 'no versions match')];
     return rows.map((d) => {
@@ -6708,7 +6764,10 @@
       row.disabled = cur || !!work;
       const mid = el('span', 'spick-mid');
       mid.append(el('span', 'spick-subj', d.subject || '—'), el('span', 'spick-sub mono', [d.commit.slice(0, 7), d.pr ? `#${d.pr}` : '', d.at ? roughAgo(d.at, now) : ''].filter(Boolean).join(' · ')));
-      row.append(el('span', 'spick-rel mono', d.release), mid, el('span', `tint spick-btn ${going ? 'busy' : cur ? 'up' : 'go'}`, going ? work : cur ? 'current' : word));
+      const end = el('span', 'spick-end');
+      end.append(el('span', `tint spick-btn ${going ? 'busy' : cur ? 'up' : 'go'}`, going ? work : cur ? 'current' : word));
+      if (s.slot === 'main' && trainWaits(d.release, data, info)) end.append(el('span', 'spick-wait', 'waits for train'));
+      row.append(el('span', 'spick-rel mono', d.release), mid, end);
       return row;
     });
   }
@@ -6773,7 +6832,7 @@
     pop.append(head, listBox, foot);
     box.parentElement.append(pop);
     pickEl = pop;
-    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, versionsSig(data), slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '']);
+    pop.rowsSig = JSON.stringify([data.version, data.deploys.length, versionsSig(data), slotRows(data, slotInfo()).find((r) => r.slot === slot), dp.busy[slot] || '', !!(slotInfo().train && slotInfo().train.on)]);
     pop.showPopover();
     placePicker(box, pop);
     arm();
@@ -7201,7 +7260,7 @@
     const d0 = dp.data;
     const info = slotInfo();
     const sig = d0
-      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, info.slots, info.services, info.follow, info.live, info.events.length, SLOT_NAMES.map((n) => [slotHealth(n, info), failedMark(n, d0, info)]), dp.busy, st.edit])
+      ? JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), dp.all, d0.hasLog, d0.from, d0.tried, d0.events, d0.machines.map((m) => [m.name, m.reported, m.pages ? [m.pages.truncated, m.pages.releases] : m.agentBuild]), dp.error, info.slots, info.services, info.follow, info.live, info.train, info.events.length, SLOT_NAMES.map((n) => [slotHealth(n, info), failedMark(n, d0, info)]), dp.busy, st.edit])
       : `none|${dp.error || ''}`;
     if (dp.picker && !(pickEl && pickEl.isConnected)) {
       dp.picker = '';
@@ -7238,7 +7297,7 @@
           if (box) box.focus({ preventScroll: true });
         }
       }
-      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '']);
+      const rowsSig = JSON.stringify([d0.version, d0.deploys.length, versionsSig(d0), slotRows(d0, info).find((r) => r.slot === dp.picker), dp.busy[dp.picker] || '', !!(info.train && info.train.on)]);
       if (pickEl && pickEl.refresh && pickEl.rowsSig !== rowsSig) {
         pickEl.rowsSig = rowsSig;
         pickEl.refresh();
@@ -7322,7 +7381,7 @@
     dp.rows = rows;
     dp.shown = shown;
     dp.order = shown.map((d) => d.key);
-    dblk.append(h, deployTable(data, reporting, counts, shown));
+    dblk.append(h, deployTable(data, reporting, counts, shown, info));
     const view = (id, scroll, kid) => {
       const pane = el('div', 'pane dpview');
       pane.dataset.sub = id;
@@ -7336,7 +7395,7 @@
     wrap.append(
       view('deploys', 'deploys', dblk),
       view('builds', 'deploys-builds', guard('builds on disk', () => buildsTable(data, reporting, counts))),
-      view('timeline', 'deploys-timeline', guard('timeline', () => timelineView(data, reporting, shown))),
+      view('timeline', 'deploys-timeline', guard('timeline', () => timelineView(data, reporting, shown, info))),
       deployDrawerEl(),
     );
     const side = el('nav', 'dpside');
@@ -8477,12 +8536,14 @@
       const have = dp.data && dp.data.version ? `?have=${dp.data.version}` : '';
       dp.data = normDeploys(await getJson(`/api/monitor/deploys${have}`), dp.data);
       try {
-        const raw = obj(await getJson('/api/monitor/slots'));
+        const lost = slotInfo().train || (dp.slots ? null : { ...trainOf({}), lost: true });
+        const [raw, train] = await Promise.all([getJson('/api/monitor/slots').then(obj), getJson('/health').then((h) => trainOf(h.live_train), () => lost)]);
         dp.slots = {
           slots: list(raw.slots).filter((s) => s && s.slot).map((s) => ({ slot: str(s.slot), host: str(s.host), version: str(s.version), by: str(s.by), at: str(s.at), failed: s.failed === true, timedOut: s.timed_out === true, running: s.running === true, lostTrack: s.lost_track === true, asked: str(s.asked) })),
           services: list(raw.services).filter((s) => s && s.service).map((s) => ({ service: str(s.service), ai: s.ai === true, promote: s.promote === true })),
           follow: followOf(raw.follow),
           live: liveOf(raw.live),
+          train,
           events: list(raw.events).filter((e) => e && e.op).map((e) => ({
             id: nz(e.id), op: str(e.op), slot: str(e.slot), version: str(e.version),
             services: list(e.services).map(str), by: str(e.by), at: str(e.at), status: str(e.status),

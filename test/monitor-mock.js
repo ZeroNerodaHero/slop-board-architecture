@@ -963,6 +963,96 @@ async function mainSaysItFollowsBeta(browser) {
   return `main's tag reads ${seen.join(' / ')} and holds the head height`;
 }
 
+async function mainShowsItsTrain(browser) {
+  const seen = [];
+  const today = '2026-12-31T22:30:00Z';
+  const train = { on: true, every_hours: 2, min_beta_minutes: 20, next_at: '2027-01-01T00:00:00Z', next_version: 'v825', changes: 12, waiting: 'leaves at 6:00 pm with v825', last: { at: '2026-12-31T20:00:00Z', version: 'v700', kind: 'train', from: 'v690' } };
+  const none = { rows: [], picks: [], cards: [] };
+  const marked = { rows: ['v824 beta'], picks: ['v825', 'v824', 'v823', 'v806'], cards: ['v824 beta'] };
+  const cases = [
+    [train, 'next train 6:00 pm · 12 changes', 'last train 2:00 pm · v700', marked],
+    [{ ...train, changes: 1, last: { ...train.last, kind: 'hotfix' } }, 'next train 6:00 pm · 1 change', 'last hotfix 2:00 pm · v700', marked],
+    [{ ...train, changes: 0, last: { at: '2026-12-31T04:15:00Z', version: 'v700', kind: 'rollback' } }, 'next train 6:00 pm · nothing new', 'last rollback 10:15 pm · dec 30 · v700', marked],
+    [{ ...train, last: { ...train.last, kind: 'hand' } }, 'next train 6:00 pm · 12 changes', 'last by hand 2:00 pm · v700', marked],
+    [{ ...train, on: false }, 'next train off', 'last train 2:00 pm · v700', none],
+    [{ on: true }, 'next train — · nothing new', 'last train —', marked],
+    [null, null, null, none],
+  ];
+  FAKE.setSlots((s) => ({ ...s, events: [{ id: 9, op: 'slot', slot: 'beta', version: 'v824', services: [], by: 'auto', at: FAKE.at(600), status: 'ok', error: '', duration_ms: 1000 }, { id: 8, op: 'slot', slot: 'alpha', version: 'v699', services: [], by: 'pl-amy', at: FAKE.at(900), status: 'ok', error: '', duration_ms: 1000 }] }));
+  try {
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      for (const [live, next, last, marks] of cases) {
+        FAKE.setTrain(live);
+        const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width, height } });
+        try {
+          await page.route('**/api/monitor', async (route) => {
+            const res = await route.fetch();
+            await route.fulfill({ response: res, json: { ...(await res.json()), now: today } });
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await page.waitForSelector('table.dps tr.pick', { timeout: 20000 });
+          await frames(page);
+          const r = await page.evaluate(() => {
+            const main = document.querySelector('.scard[data-slot="main"]');
+            const text = (q) => { const e = main.querySelector(q); return e ? e.textContent : null; };
+            const cut = [...main.querySelectorAll('.s-train > span > span')].filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent);
+            const waits = (sel, name) => [...document.querySelectorAll(sel)].filter((x) => x.textContent.includes('waits for train')).map(name);
+            return {
+              next: text('.s-next'), last: text('.s-last'), cut, others: document.querySelectorAll('.scard:not([data-slot="main"]) .s-train').length,
+              rows: waits('table.dps.dense tr.pick', (x) => `${x.cells[0].textContent} ${x.cells[1].textContent}`),
+              cards: waits('.tcard', (x) => `${x.querySelector('.rel').textContent} ${x.querySelector('.to').textContent.slice(2)}`),
+              wide: document.documentElement.scrollWidth > window.innerWidth, high: main.scrollHeight > main.clientHeight,
+            };
+          });
+          await page.click('.scard[data-slot="main"]');
+          await page.waitForSelector('.spick:popover-open', { timeout: 5000 });
+          const picks = await page.evaluate(() => [...document.querySelectorAll('.spick-row')].filter((x) => x.querySelector('.spick-wait')).map((x) => x.querySelector('.spick-rel').textContent));
+          const at = `at ${width}`;
+          expect(r.next === next && r.last === last, `${at} main says "${r.next}" and "${r.last}", want "${next}" and "${last}"`);
+          expect(!r.cut.length, `${at} cut off: ${r.cut.join(' | ')}`);
+          expect(!r.others && !r.wide && !r.high, `${at} other boxes ${r.others}, page too wide ${r.wide}, box too full ${r.high}`);
+          expect(r.rows.join() === marks.rows.join(), `${at} rows marked ${r.rows.join()}, want ${marks.rows.join()}`);
+          expect(r.cards.join() === marks.cards.join(), `${at} timeline marked ${r.cards.join()}, want ${marks.cards.join()}`);
+          expect(picks.join() === marks.picks.join(), `${at} versions marked ${picks.join()}, want ${marks.picks.join()}`);
+          expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+    for (const [, next, last] of cases) seen.push(next ? `${next}, ${last}` : 'nothing');
+  } finally {
+    FAKE.setTrain(null);
+    FAKE.setSlots(null);
+  }
+  return `main reads ${seen.join(' / ')}, on a computer and a phone`;
+}
+
+async function trainNewsKeepsTheBox(browser) {
+  const train = { on: true, next_at: FAKE.at(-3600), changes: 2, waiting: 'nothing new', last: { at: FAKE.at(3600), version: 'v700', kind: 'train' } };
+  FAKE.setTrain(train);
+  const { context, page, errors } = await open(browser, '#tab=deploys', { viewport: { width: 390, height: 844 } });
+  try {
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll('.scard, .dpbody')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); }).join(' '));
+    await page.waitForSelector('.s-train', { timeout: 20000 });
+    await frames(page);
+    const before = await boxes();
+    FAKE.setTrain({ ...train, changes: 14, last: { ...train.last, kind: 'rollback' } });
+    await page.waitForFunction(() => document.querySelector('.s-train').textContent.includes('14 changes'), null, { timeout: 45000 });
+    await frames(page);
+    expect(await boxes() === before, 'the boxes moved when the train news changed');
+    await page.route('**/health', (route) => route.fulfill({ status: 502, body: '' }));
+    await polls(page, '/api/monitor/slots', 1);
+    expect(await boxes() === before, 'the boxes moved when the train could not be read');
+    expect(await page.evaluate(() => document.querySelector('.s-train').textContent.includes('14 changes')), 'an unread train wiped the last one');
+    expect(!errors.length, `page errors: ${errors.join(' | ')}`);
+    return 'new train news and a failed read move nothing';
+  } finally {
+    FAKE.setTrain(null);
+    await context.close();
+  }
+}
+
 async function emptyLogStillLists(browser) {
   const { context, page, errors } = await open(browser, '#tab=deploys');
   try {
@@ -4097,7 +4187,7 @@ async function deployPressGuards(browser) {
   }
 }
 
-const FROZEN = { slotInfo: '11ab16fb29b3093a', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '40d5af084d38ae2d', slotStrip: '8ef28dd071bf791c', pickRows: 'c8617ddeecc61d53', placePicker: '58a437348a8092c0', openPicker: 'dcc28c03727b0c2b', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: 'bd1466996b46a260', loadDeploys: 'd54a0574cb8c3e14', note: '988e143a855c4563', pressVersion: 'dfc25bd8aa77c6b4', deployTo: 'eb3f7b34532d0d03', openPromote: '8183030c1679e63c', sendJson: 'e74b0d95d2644c67' };
+const FROZEN = { slotInfo: '2654226d6e181d0e', runsAlready: 'b6c93e666ff5e89a', slotHealth: '014828837eb3de3f', slotRows: '8569459cd54b7a7b', slotStatus: '40d5af084d38ae2d', slotStrip: '4c1c392e1fff78b6', pickRows: 'c04376d9da14030f', placePicker: '58a437348a8092c0', openPicker: '6f789840d3a3b41f', closePicker: '6a11cc705e678cde', togglePicker: '4cbb06e3fdcf73a9', pickVersion: 'bd1466996b46a260', loadDeploys: 'fda303418bcb0bba', note: '988e143a855c4563', pressVersion: 'dfc25bd8aa77c6b4', deployTo: 'eb3f7b34532d0d03', openPromote: '8183030c1679e63c', sendJson: 'e74b0d95d2644c67' };
 
 async function oneWayToSend() {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'api', 'src', 'monitor.html'), 'utf8');
@@ -4551,6 +4641,8 @@ const NEW = [
   { name: 'buildsEdgeStates', fn: buildsEdgeStates },
   { name: 'betaSaysItFollowsMain', fn: betaSaysItFollowsMain },
   { name: 'mainSaysItFollowsBeta', fn: mainSaysItFollowsBeta },
+  { name: 'mainShowsItsTrain', fn: mainShowsItsTrain },
+  { name: 'trainNewsKeepsTheBox', fn: trainNewsKeepsTheBox },
   { name: 'pickerFollowsTheList', fn: pickerFollowsTheList },
   { name: 'deployRowsOpenAlone', fn: deployRowsOpenAlone, setup: { noLog: true } },
   { name: 'deployDrawerWalk', fn: deployDrawerWalk },
