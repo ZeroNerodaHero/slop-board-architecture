@@ -2386,6 +2386,7 @@ function freshRoleName(roles: GroupRole[]): string {
 function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProps & { head: HTMLElement | null }) {
   const [draft, , setDraft] = useBox<RoleDraft | null>(null);
   const [ownerOpen, setOwnerOpen] = useState(false);
+  const ownerOpening = useRef(0);
   const owner = useKeptField({
     what: 'owner role',
     room,
@@ -2421,7 +2422,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   if (sure && !asking) setSure(null);
   const roleDirty = !!open && !!openRole && roleOwed(open.edits, openRole).length > 0;
   const saveRef = useSaveShortcut({
-    dirty: ownerOpen ? owner.changed : roleDirty,
+    dirty: ownerOpen ? owner.changed || owner.untouched : roleDirty,
     enabled: editing,
     press: false,
     save: () => (ownerOpen ? persistOwner(true) : persistRole(true))
@@ -2437,6 +2438,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   }
 
   function openOwner(on: boolean) {
+    ownerOpening.current = opened();
     owner.reset();
     setOwnerOpen(on);
   }
@@ -2572,7 +2574,9 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
   }
 
   function persistOwner(stay: boolean) {
-    if (owner.value.trim()) owner.save(stay ? undefined : () => openOwner(false));
+    const opening = ownerOpening.current;
+    const close = () => ownerOpening.current === opening && openOwner(false);
+    if (owner.value.trim() && !owner.follow(close)) owner.save(stay ? undefined : close);
   }
 
   function save(e: FormEvent) {
@@ -2690,7 +2694,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
               ))}
             </div>
           </div>
-          {footer('owner-role-cancel', 'owner-role-save', !!owner.value.trim())}
+          {footer('owner-role-cancel', 'owner-role-save', !!owner.value.trim() && !owner.following)}
         </form>
         {keeper}
       </>

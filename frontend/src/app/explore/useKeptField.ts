@@ -6,7 +6,7 @@ import { reloadRoom, roomAtom } from '@/infra/atoms/room-atoms';
 import type { Turn } from '@/infra/in-turn';
 import { store } from '@/infra/store';
 import { type Alike, changedOf, held, landed, left, missed, outdated, sending, shownOf, typedOn, untouched } from '@/infra/typed-value';
-import { type Press, saveInTurn, type Tell } from '@/infra/unsaved';
+import { type Press, saveInTurn, savesOut, type Tell } from '@/infra/unsaved';
 
 type Edit<T> = T | ((now: T) => T);
 
@@ -54,6 +54,9 @@ interface KeptField<T> {
   leave: () => void;
   reset: () => void;
   save: (whenDone?: () => void) => void;
+  untouched: boolean;
+  following: boolean;
+  follow: (whenStored: () => void) => boolean;
 }
 
 export function useKeptField<T>({
@@ -80,6 +83,20 @@ export function useKeptField<T>({
   const last = useRef<{ value: T; saved: boolean } | null>(null);
   const [lastPress, pressing] = useLastPress<T>();
   const [touched, touchedNow, touch] = useBox(false);
+  const [followed, followedNow, setFollowed] = useBox<object | null>(null);
+
+  function follow(whenStored: () => void): boolean {
+    const out = touchedNow.current ? null : savesOut(turnKey(room.name, what));
+    if (!out) return false;
+    const mine = {};
+    setFollowed(mine);
+    void out.then((stored) => {
+      if (followedNow.current !== mine) return;
+      setFollowed(null);
+      if (stored) whenStored();
+    });
+    return true;
+  }
 
   function save(whenDone?: () => void) {
     const same = sameAccount();
@@ -141,6 +158,7 @@ export function useKeptField<T>({
     changed: changedOf(typed, stored, alike) || (touched && lastPress !== null && !alike(shownOf(typed, stored), lastPress)),
     type: (value) => {
       touch(true);
+      setFollowed(null);
       put((now) => typedOn(now, stored, value, alike));
     },
     hold: () => put(held),
@@ -148,7 +166,11 @@ export function useKeptField<T>({
     reset: () => {
       put(untouched(stored));
       touch(false);
+      setFollowed(null);
     },
-    save
+    save,
+    untouched: !touched,
+    following: followed !== null,
+    follow
   };
 }
