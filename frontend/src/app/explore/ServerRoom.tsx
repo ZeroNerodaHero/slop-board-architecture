@@ -1540,29 +1540,37 @@ function ChannelDialog({
     const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const same = sameAccount();
     const end = { saved: null as SavedChannel | null, errors: [] as unknown[] };
-    await inTurn(
+    const tries: Promise<unknown>[] = [];
+    let isStored = () => {};
+    const stored = new Promise<void>((done) => (isStored = done));
+    const sent = inTurn(
       turnKey(server, `channel window ${crypto.randomUUID()}`),
       async (_, turn) => {
         if (!same()) return;
         turn.leaving?.cut();
         const sentAgain = new Promise<void>((done) => turn.cut.addEventListener('abort', () => done(), { once: true }));
         const ends = presses.editChannel(server, now, base, edit, turn).then(
-          (saved) => !turn.cut.aborted && (end.saved = saved),
+          (saved) => {
+            end.saved ??= saved;
+            isStored();
+          },
           (err: unknown) => !turn.cut.aborted && end.errors.push(err)
         );
+        tries.push(ends);
         await Promise.race([ends, sentAgain]);
+        if (!end.saved && !turn.cut.aborted) await Promise.all(tries);
       },
       true,
       { seen: () => base.seen }
     );
+    await Promise.race([sent, stored]);
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
-      const stored = shownOf({ ...end.saved, name: clean, about: about.trim() });
-      const sent = [...(renamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
-      setBase((now) => sent.reduce((next, field) => withField(next, stored, field), now));
-      settle(sent, typed);
-    }
-    else
+      const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
+      const fields = [...(renamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
+      setBase((now) => fields.reduce((next, field) => withField(next, saved, field), now));
+      settle(fields, typed);
+    } else
       for (const err of end.errors)
         if (here.current) setStatus(messageOf(err));
         else if (same() && !(err instanceof Overtaken)) onUnsaved(undone('saved', 'channel', err));
