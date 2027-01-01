@@ -28,7 +28,7 @@ type Over = Cross & { open?: boolean };
 const isGone = (over: Over): boolean => !over.isConnected || over.open === false;
 
 const WINDOW = 'dialog, [data-notice-room], [data-modal-layer]';
-const OK = '[data-ok]';
+const SHUTS = '[data-ok], [data-notice-x]';
 const SHADE = 'dialog, [data-notice-room], [data-window-shade]';
 
 export class RowPress {
@@ -37,7 +37,7 @@ export class RowPress {
   private actedAt = -Infinity;
   private cross: Cross | null = null;
   private over: Over | null = null;
-  private onOk = false;
+  private onShut = false;
   private sheets = false;
   private broken = false;
   private swiped = false;
@@ -51,7 +51,7 @@ export class RowPress {
   }
 
   get noticeGone(): boolean {
-    return this.onOk && this.windowGone;
+    return this.onShut && this.windowGone;
   }
 
   get sheetMoved(): boolean {
@@ -99,10 +99,10 @@ export class RowPress {
     this.cross = cross;
   }
 
-  pressedIn(over: Over | null, onOk = false) {
+  pressedIn(over: Over | null, onShut = false) {
     if (this.windowGone) return;
     this.over = over;
-    this.onOk = onOk;
+    this.onShut = onShut;
   }
 
   moveSheet() {
@@ -116,7 +116,7 @@ export class RowPress {
   }
 }
 
-export class OkKey {
+export class ShutKey {
   private last: { key: string; notice: Over; at: number } | null = null;
 
   again(key: string, notice: Over | null, at: number, repeat: boolean): boolean {
@@ -130,7 +130,7 @@ export class OkKey {
   }
 }
 
-const okKey = new OkKey();
+const shutKey = new ShutKey();
 const rows = new RowPress();
 let held = false;
 let fingerAgain = false;
@@ -153,8 +153,8 @@ if (typeof window !== 'undefined') {
       const again = rows.down(e.clientX, e.clientY, pressTime(e));
       const at = e.target instanceof Element ? e.target : null;
       fingerAgain = again && e.pointerType !== 'mouse';
-      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(OK) !== null)));
-      rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(OK) ?? null) !== null);
+      held = rows.crossGone || (fingerAgain && rows.sheetMoved) || (again && at !== null && ((rows.windowGone && at.matches(SHADE)) || (rows.noticeGone && at.closest(SHUTS) !== null)));
+      rows.pressedIn(at?.closest<HTMLElement>(WINDOW) ?? null, (at?.closest(SHUTS) ?? null) !== null);
     },
     { capture: true }
   );
@@ -162,8 +162,8 @@ if (typeof window !== 'undefined') {
     'keydown',
     (e) => {
       if (shouldIgnore(e)) return;
-      const ok = (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element ? e.target.closest(OK) : null;
-      if (!okKey.again(e.key, ok?.closest<HTMLElement>(WINDOW) ?? null, pressTime(e), e.repeat)) return;
+      const shuts = (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element ? e.target.closest(SHUTS) : null;
+      if (!shutKey.again(e.key, shuts?.closest<HTMLElement>(WINDOW) ?? null, pressTime(e), e.repeat)) return;
       e.preventDefault();
       e.stopPropagation();
     },

@@ -180,7 +180,70 @@ const key = (target: Part, repeat = false, name = 'Enter') => {
   return !stopped
 }
 
-for (const [by, pushes] of [['a click', press], ['enter', (one: Part) => key(one)], ['space', (one: Part) => key(one, false, ' ')]] as const) {
+const crossOf = (notice: Part) => new Part(['svg'], new Part(['[data-notice-x]', 'button'], notice))
+const BY = [['a click', press], ['enter', (one: Part) => key(one)], ['space', (one: Part) => key(one, false, ' ')]] as const
+
+for (const [by, pushes] of BY)
+  for (const [way, first, then] of [['the × and then the ×', crossOf, crossOf], ['the × and then ok', crossOf, okOf], ['ok and then the ×', okOf, crossOf]] as const)
+    test(`${by} on ${way} of the notice under it, in one place: heard only half a second later`, () => {
+      for (const gap of [10, 125, 410, 490]) {
+        const above = new Dialog()
+        const under = new Dialog()
+        assert.equal(pushes(first(above)), true)
+        above.open = false
+        at += gap
+        assert.equal(pushes(then(under)), false, `${gap} ms`)
+        at += 500
+        assert.equal(pushes(then(under)), true, 'half a second after')
+        at += 2_000
+      }
+    })
+
+test('the × of a notice: a quick click in another place, on the × of a window, or after another key is heard', () => {
+  const shut = (push: (one: Part) => boolean) => {
+    const notice = new Dialog()
+    assert.equal(push(crossOf(notice)), true)
+    notice.open = false
+    at += 100
+  }
+  shut(press)
+  assert.equal(press(crossOf(new Dialog()), FAR), true)
+  at += 2_000
+  shut(press)
+  assert.equal(press(buttonIn(new Dialog())), true)
+  at += 2_000
+  shut(key)
+  assert.equal(key(buttonIn(new Dialog())), true)
+  at += 2_000
+  shut(key)
+  key(okOf(new Dialog()), false, 'Tab')
+  assert.equal(key(okOf(new Dialog())), true)
+})
+
+test('the × of a window, pressed twice by a click or enter, closes two windows', () => {
+  for (const pushes of [press, key]) {
+    const above = new Dialog()
+    assert.equal(pushes(buttonIn(above)), true)
+    above.open = false
+    at += 100
+    assert.equal(pushes(buttonIn(new Dialog())), true)
+    at += 2_000
+  }
+})
+
+test('enter held on the × closes one notice, however long it is held', () => {
+  const first = new Dialog()
+  assert.equal(key(crossOf(first)), true)
+  first.open = false
+  for (let n = 0; n < 40; n++) {
+    at += 40
+    assert.equal(key(okOf(new Dialog()), true), false)
+  }
+  at += 600
+  assert.equal(key(okOf(new Dialog())), true)
+})
+
+for (const [by, pushes] of BY) {
   test(`${by} on ok closes a notice: a second one within half a second does not reach the notice under it, a later one does`, () => {
     for (const gap of [10, 125, 410, 490]) {
       const first = new Dialog()
