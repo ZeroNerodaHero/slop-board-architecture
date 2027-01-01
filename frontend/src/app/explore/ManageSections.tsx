@@ -1537,6 +1537,7 @@ interface ChannelDraft {
   staysOn?: boolean;
   nameShown?: string;
   isRefused?: boolean;
+  closesAfter?: boolean;
   saved?: boolean;
   cooldownPick?: number;
   tappedWait?: boolean;
@@ -2661,7 +2662,9 @@ function asShown(now: ChannelDraft): ChannelDraft {
 
 function withEnds(now: ChannelDraft, endOf: (field: ChannelField) => SavesEnd, room: GroupRoom): ChannelDraft {
   const { onItsWay, ...rest } = now;
-  const next = rest.behindOwn && (!rest.picked?.seers || rest.roles.length > 0) ? { ...rest, behindOwn: false, closed: false } : rest;
+  const isLost = (['seers', 'cooldown'] as const).some((field) => onItsWay?.[field] && endOf(field) === 'not stored');
+  const so = isLost ? { ...rest, closesAfter: undefined } : rest;
+  const next = so.behindOwn && (!so.picked?.seers || so.roles.length > 0) ? { ...so, behindOwn: false, closed: false } : so;
   const item = channelOf(room.channels, now);
   if (!onItsWay || !item) return next;
   const keeps = (field: 'seers' | 'cooldown') => onItsWay[field] && !now.picked?.[field] && endOf(field) === 'not stored';
@@ -2914,7 +2917,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const name = isStored || keepsName || draft.onItsWay?.name ? draft.name : draftItem.name;
     if (name !== draft.name && inName.current === draft.opening && shownName === undefined) setHeldBox({ opening: draft.opening, name: draft.name });
     const nameShown = isStored || (name === draftItem.name && inName.current !== draft.opening) ? undefined : (draft.nameShown ?? (draft.typed && !keepsName ? draft.name : draft.from));
-    setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown });
+    const isSettled = untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && !isOut && inFields.current !== draft.opening;
+    const isWaiting = draft.onItsWay?.seers !== undefined || draft.onItsWay?.cooldown !== undefined;
+    setDraft(isStored ? { ...held, from: draftItem.name, nameShown } : isSettled && !isWaiting ? null : { ...held, from: draftItem.name, name, typed: keepsName, nameShown, closesAfter: isSettled });
+  } else if (draft?.closesAfter && !draft.onItsWay) {
+    const closes = untouchedChannel(draft) && !draft.staysOn && !draft.isRefused && !isMidQuestion(draft) && saving?.draft.opening !== draft.opening && inFields.current !== draft.opening;
+    setDraft(closes ? null : { ...draft, closesAfter: undefined });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
@@ -2969,7 +2977,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const item = now && channelOf(live.channels, now);
       if (!now?.onItsWay?.cooldown || !item || now.picked?.cooldown || sameOpening(now, press) || lineOf(now) !== lineOf(press)) return now;
       const { shown, tried } = carriedFor(lineOf(now), item, live, now.opening);
-      return { ...now, cooldown: shown.cooldown ?? item.cooldown ?? 0, tried: { ...now.tried, cooldown: tried.cooldown }, onItsWay: { ...now.onItsWay, cooldown: shown.cooldown === undefined ? undefined : true } };
+      return { ...now, cooldown: shown.cooldown ?? item.cooldown ?? 0, tried: { ...now.tried, cooldown: tried.cooldown }, onItsWay: { ...now.onItsWay, cooldown: shown.cooldown === undefined ? undefined : true }, isRefused: true };
     });
   }
 
@@ -3003,7 +3011,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const seers = shown.seers && { roles, opened };
       const words = (one: Tried) => one.seers.join();
       if (seers && seersPicked({ ...now, roles, opened }) === seersPicked(now) && words(tried) === words(now.tried)) return now;
-      return { ...now, roles, opened: seers && opened, cleared: undefined, behindOwn: undefined, closed: item.hidden, tried: { ...now.tried, seers: tried.seers }, onItsWay: { ...now.onItsWay, seers } };
+      return { ...now, roles, opened: seers && opened, cleared: undefined, behindOwn: undefined, closed: item.hidden, tried: { ...now.tried, seers: tried.seers }, onItsWay: { ...now.onItsWay, seers }, isRefused: true };
     });
   }
 
