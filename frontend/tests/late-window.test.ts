@@ -1573,12 +1573,24 @@ for (const by of ['the keys', 'the button']) {
       })
 
   test(`everyone pressed after a role ticked in an open channel and left for the role another owner gave keeps the form open with their role and says so, and everyone pressed again is sent, saved by ${by}`, async () => {
-    await presses(['blue', 'everyone', { roles: ['green'] }])
-    lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    openToThree()
+    numberedAt(7)
+    await openOne()
+    slow = /^PUT /
+    await press('channel-cooldown-30')
     await save()
+    if (!has('channel-name')) await press('channel-open-one')
+    await press('channel-role-blue')
+    await press('channel-seers-everyone')
+    await save()
+    numberedAt(8)
+    await elsewhere({ roles: ['green'], cooldown: 30 })
+    slow = null
+    lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    await answerAll()
     await pass(1000)
     lost = null
-    assert.deepEqual([puts, fourLit(), inWindow()], [['one/roles []'], [false, false, false, true], 'channel visibility not saved: changed somewhere else'])
+    assert.deepEqual([puts, (turns.at(-1) as { seen?: number }).seen, fourLit(), inWindow()], [['one/cooldown 30', 'one/roles []'], 7, [false, false, false, true], 'channel visibility not saved: changed somewhere else'])
     await press('channel-seers-everyone')
     puts.length = 0
     storing = true
