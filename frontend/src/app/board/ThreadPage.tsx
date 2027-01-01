@@ -634,6 +634,8 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
   const loaded = found?.posts.length
   useEffect(loadNear, [loaded, more, covered])
 
+  useLayoutEffect(() => (phone ? tops.stays(place, () => (landed.current === place ? scroller.current?.scrollTop : undefined)) : undefined), [phone, place])
+
   const sought = useRef('')
   const shownPosts = found?.posts.length ?? 0
   useLayoutEffect(() => {
