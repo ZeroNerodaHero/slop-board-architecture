@@ -132,13 +132,16 @@ import {
   frontAtom,
   groupPageUp,
   inPlace,
-  lineParts,
+  keysOf,
+  lineUnits,
   lineInSight,
   nameGroup,
   noticeClosed,
   noticeOf,
+  pressedAgain,
   NOTHING_TOLD,
   type OpenForm,
+  type PressError,
   pageErrorOf,
   pageRefusalOf,
   retitled,
@@ -151,6 +154,7 @@ import {
   withError,
   withErrorInForm,
   withFormChanged,
+  withoutGone,
   withoutOwn,
   withoutUnsaved,
   withUnsaved
@@ -2234,6 +2238,15 @@ function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: s
   return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
 }
 
+function saidOf(one: PressError | Unsaved, alone = false): { key: string; text: string } {
+  if ('why' in one) return { key: one.mayLand ? `delete ${one.channel}` : 'error', text: one.why };
+  const { text, what } = wordsOf(one, alone);
+  return { key: `part ${keysOf(one).join(' ')}`, text: what ? `${what} ${text}` : text };
+}
+
+const drawn = (said: readonly { key: string; text: string; parts: string }[]) =>
+  said.flatMap(({ key, text, parts }) => [...(parts ? [<span key={`before ${key}`}>{parts}</span>] : []), <span key={key}>{text}</span>]);
+
 const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
 
 function ManageDialog({
@@ -2257,6 +2270,8 @@ function ManageDialog({
   const pressedBackdrop = useRef(false);
   const here = useWindowUp();
   const [told, setTold] = useState(NOTHING_TOLD);
+  const left = withoutGone(told, (channel) => !room.channels || room.channels.some((item) => (item.uid ?? channelTitle(item.name, item)) === channel));
+  if (left !== told) setTold(left);
   const line = useRef<HTMLParagraphElement | null>(null);
   const formLine = useRef<HTMLParagraphElement | null>(null);
   const form = useRef<OpenForm | null>(null);
@@ -2324,7 +2339,7 @@ function ManageDialog({
   }
 
   const tell: Tell = (next) => {
-    if (next === null) return hush();
+    if (next === null) return setTold((now) => pressedAgain(now, form.current));
     if (next.over) return setTold((now) => (next.whats.length === 0 ? withoutOwn(now, next.of ?? {}, form.current) : withoutUnsaved(now, next, phone)));
     if (!here.current || next.page) return onUnsaved(namedByChannel(next));
     const open = form.current;
@@ -2341,15 +2356,14 @@ function ManageDialog({
   const titles = channelTitles(room);
   const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
-  const { error } = shown.line;
-  const inLine = lineParts(shown).map((part, _, all) => {
-    const { text, what } = wordsOf(part, !error && all.length === 1);
-    return what ? `${what} ${text}` : text;
-  });
-  const lineText = [error?.why, inLine.join('; ')].filter(Boolean).join(', ');
-  const inForm = wordsOf(shown.form?.unsaved ?? null, true);
-  const formText = [shown.errorInForm?.error.why, inForm.what ? `${inForm.what} ${inForm.text}` : inForm.text].filter(Boolean).join(', ');
-  const isInFormAlone = formText !== '' && lineText === '';
+  const units = lineUnits(shown);
+  const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
+  const lineSaid = units.flatMap(({ error, parts }, unit) =>
+    [...(error ? [saidOf(error)] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
+  );
+  const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
+  const hasFormText = formSaid.length > 0;
+  const isInFormAlone = hasFormText && lineSaid.length === 0;
   const keepForm = useCallback((next: OpenForm | null) => {
     const was = form.current;
     form.current = next;
@@ -2357,8 +2371,8 @@ function ManageDialog({
     setTold((now) => withFormChanged(now, was, next));
   }, []);
   const lineIn = (longest: string) => (
-    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : formText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
-      {formText}
+    <p ref={formLine} id={isInFormAlone ? 'group-manage-error' : hasFormText ? 'group-manage-form-error' : undefined} aria-live={(shown.form ?? shown.errorInForm)?.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+      {drawn(formSaid)}
     </p>
   );
   const waits = useAtomValue(frontAtom) !== null && phone;
@@ -2376,15 +2390,16 @@ function ManageDialog({
 
   const run: Run = async (work, doing = 'saved', what, afterClose) => {
     const same = sameAccount();
-    hush();
+    setTold((now) => pressedAgain(now, form.current));
     try {
       await work();
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) };
+        const [channel] = Object.keys(afterClose?.(err).of ?? {});
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, mayLand: !surelyNotDone(err) }) };
         const open = form.current;
-        const isOfForm = open !== null && Object.hasOwn(afterClose?.(err).of ?? {}, open.key);
+        const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
         setTold((now) => (isOfForm ? withErrorInForm(now, error, open, inSight) : withError(now, error, open, inSight)));
       } else onUnsaved(afterClose ? afterClose(err) : undone(doing, what, err));
@@ -2535,7 +2550,7 @@ function ManageDialog({
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
                   <p ref={line} id={isInFormAlone ? undefined : 'group-manage-error'} aria-live={shown.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {lineText}
+                    {drawn(lineSaid)}
                   </p>
                 </>
               )}
