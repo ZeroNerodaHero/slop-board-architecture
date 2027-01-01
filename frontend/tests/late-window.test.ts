@@ -4451,6 +4451,32 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([allLit(), inWindow()], [by === 'the keys' ? bare : false, ''])
     })
 
+  type Mark = { props?: { roles?: { id: string }[]; hidden?: boolean } }
+  const headSays = () => {
+    const [head] = propsAt('channel-form').children as { props: { children: Mark[] } }[]
+    const { roles, hidden } = head!.props.children.find((one) => one?.props?.roles)!.props!
+    return roles!.map((one) => one.id).join(' ') || (hidden ? 'hidden' : 'everyone')
+  }
+
+  for (const left of ['her', 'the page'] as const)
+    test(`the head of a form left dark by ${left} names the role the channel is kept to, and hidden only once it is, saved by ${by}`, async () => {
+      await leftDark(left)
+      assert.deepEqual([darkForm()[0], headSays()], [DARK[0], 'blue'])
+      await elsewhere({ roles: [], hidden: true })
+      assert.deepEqual([darkForm()[0], headSays()], [DARK[0], 'hidden'])
+      await press('channel-role-green')
+      assert.equal(headSays(), 'green')
+    })
+
+  test(`the head of a hidden channel says hidden while nothing is lit after a role was ticked and unticked, saved by ${by}`, async () => {
+    withThree({ roles: [], hidden: true })
+    await openOne()
+    await press('channel-role-red')
+    assert.equal(headSays(), 'red')
+    await press('channel-role-red')
+    assert.deepEqual([allLit(), headSays()], [[false, false, false, false], 'hidden'])
+  })
+
   for (const left of ['her', 'the page'] as const) {
     test(`everyone pressed in a form left dark by ${left} while a name is saved stays lit, and the form stays open, saved by ${by}`, async () => {
       await leftDark(left)
