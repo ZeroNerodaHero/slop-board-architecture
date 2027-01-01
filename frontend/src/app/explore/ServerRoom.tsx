@@ -2435,10 +2435,10 @@ function ManageDialog({
   const inNotice = wordsOf(unsavedUp && withNames(unsavedUp, names), false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what, afterClose) => {
+  const run: Run = async (work, doing = 'saved', what, afterClose, press = `${doing} ${what ?? ''}`) => {
     const same = sameAccount();
     const pressed = (pressCount.current += 1);
-    const [own = `${doing} ${what ?? ''}`] = Object.keys(afterClose?.(new Error()).of ?? {});
+    const [own = press] = Object.keys(afterClose?.(new Error()).of ?? {});
     setTold((now) => pressedBeside(now, form.current, own));
     try {
       await work();

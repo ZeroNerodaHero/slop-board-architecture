@@ -13,7 +13,7 @@ await setStage(
     [/shield\/group-crypto\.ts$/, "export const load = async () => null; export const flip = async (group) => { const answer = await fetch(`/api/groups/${group}/shield`, { method: 'POST' }); return answer.ok ? null : (await answer.json()).error }"],
     [/user-modal\/parts\.tsx$/, `export const Section = ${KIDS}; export const SECTION_TITLE = ''`],
     [/lazy-part\.tsx$/, 'import { lazy } from "react"; export const lazyPart = lazy'],
-    [/Reorderable\.tsx$/, 'export const useReorder = ({ keys }) => ({ order: keys, list: {}, item: () => ({}), handle: () => ({}) }); export const movedTo = () => []'],
+    [/Reorderable\.tsx$/, 'export const useReorder = ({ keys, name, onMove }) => { for (const key of keys) globalThis.moves[name(key)] = onMove; return { order: keys, list: {}, item: () => ({}), handle: () => ({}) } }; export const movedTo = () => []'],
     [/GroupColorPick\.tsx$/, "import { createElement } from 'react'; export const GROUP_SWATCHES = [{ hex: '#112233' }]; export const GroupColorPick = ({ id, value, onChange }) => createElement('input', { id, value, onChange: (e) => onChange(e.target.value) }); export const GroupTextPick = () => null"],
     [/VoiceRoom\.tsx$/, 'export const useVoiceView = () => ({ view: null, open: () => {} })'],
     [/VoicePanel\.tsx$/, "import { createElement } from 'react'; export const VoicePanel = ({ room, onEdit }) => room.channels.filter(({ kind }) => kind === 'voice').map((one) => createElement('button', { key: one.uid, id: `voice-edit-${one.name}`, onClick: () => onEdit(one) }))"],
@@ -26,7 +26,7 @@ await setStage(
     [/TypeToConfirm\.tsx$/, 'export const TypeToConfirm = ({ id, onYes }) => { globalThis.yes[id] = onYes; return null }']
   ],
   '/groups',
-  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
+  /\/(ExplorePage|MakeGroupDialog|JoinPage|ServerRoom|GroupMod|RefusalNotice|ManageSections|AutomodSection|EmotesSection|GroupShieldSection|InvitesSection|ModLists|group-disabled|Switch|Segmented|room-parts|Button|PrefixField|group-card)\.tsx$/
 )
 
 const { flushSync } = await import('react-dom')
@@ -70,6 +70,7 @@ const yes: Record<string, () => void> = {}
 const no: Record<string, () => void> = {}
 const menus: Record<string, { key: string; onPick: () => void }[]> = {}
 const picks: Record<string, (file: File) => void> = {}
+const moves: Record<string, (name: string, to: number) => void> = {}
 const keys: { save?: { dirty: boolean; save: () => Promise<unknown> } } = {}
 const uploads: Upload[] = []
 const whats: (string | undefined)[] = []
@@ -92,7 +93,7 @@ class Upload {
     this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 1 })
   }
 }
-Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, menus, keys, whats, history: { state: null } })
+Object.assign(globalThis, { XMLHttpRequest: Upload, yes, no, picks, moves, menus, keys, whats, history: { state: null } })
 const own = (node: Node, what: string) => node[Object.keys(node).find((key) => key.startsWith(what)) ?? '']
 const propsOf = (node: Node) => own(node, '__reactProps$') as Props | undefined
 const make = document.createElement.bind(document) as unknown as (name: string) => Node
@@ -288,6 +289,7 @@ const roomOf = (name: string) => ({ ...groupOf(name, true), channels: ['general'
 let room = roomOf('slop')
 let myName = 'ann'
 let timed = ['bob']
+let invited: string[] = []
 let timedUntil = 0
 let owned: ReturnType<typeof groupOf>[] = []
 let cap = 2
@@ -304,6 +306,7 @@ stage.answer = (path) => {
   if (/^\/api\/groups\/\w+\/emotes$/.test(path)) return says(200, { emotes: [{ id: 'e1', name: 'first', by: 'ann' }], max: 50, manage: true })
   if (path.endsWith('/timeouts')) return says(200, { items: timed.map((name) => ({ name, avatar: null, until: timedUntil, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: timed.length })
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
+  if (path.endsWith('/invites')) return says(200, invited.map((code) => ({ code, url: `/join/${code}`, uses: 0, max_uses: null, expires_at: null, auto_approve: true, made_by: 'ann', created_at: 1 })))
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
   if (/\/members\/\w+$/.test(path)) return says(200, (room.roster as { name: string }[]).find((one) => path.endsWith(`/${one.name}`)) ?? {})
@@ -339,6 +342,7 @@ beforeEach(() => {
   room = roomOf('slop')
   myName = 'ann'
   timed = ['bob']
+  invited = []
   timedUntil = Math.floor(Date.now() / 1000) + 3600
   store.set(auth.meAtom, 'ann')
 })
@@ -991,6 +995,80 @@ for (const [what, words, own, ask, work] of OWN) {
     }
   })
 }
+
+const withMembers = async () => {
+  room = { ...room, roster: [['ann', true, []], ['bob', true, [role('red')]], ['cat', true, []]].map(([name, owner, roles]) => ({ name, owner, roles, avatar: null })) as never }
+  await inTab('members')
+}
+const pickIn = async (label: string, key: string) => {
+  flushSync(() => propsWith('aria-label', label).onPointerEnter!({ pointerType: 'mouse' }))
+  await settle()
+  await pressWith('data-pick', key)
+}
+const moved = async (title: string, name: string) => {
+  flushSync(() => moves[title]!(name, 0))
+  await settle()
+}
+const withInvites = async () => {
+  invited = ['first', 'second']
+  room = { ...room, public: false, shield: { keeper: true, keepers: ['ann'] } as never }
+  await inTab('invites')
+}
+const withVoice = async () => {
+  room = { ...room, channels: [...room.channels, channelOf('talk', { kind: 'voice' }), channelOf('song', { kind: 'voice' })] }
+  await inChannels()
+}
+const deletesRole = async (id: string) => {
+  if (has('role-cancel')) await press('role-cancel')
+  await press(`role-row-${id}`)
+  await press('role-delete')
+  await yesTo('role-delete-confirm')
+}
+const PAIRS: [string, string, () => Promise<unknown>, () => Promise<unknown>, () => Promise<unknown>][] = [
+  ['adding a text channel', 'adding a voice channel', inChannels, () => press('manage-channel-add'), () => press('manage-voice-add')],
+  ['moving a text channel', 'moving a voice channel', withVoice, () => moved('#one', 'one'), () => moved('voice channel talk', 'talk')],
+  ['taking a role off a member', 'giving the member a role', withMembers, () => pressWith('aria-label', 'take red from bob'), () => pickIn('give bob a role', 'blue')],
+  ['removing an owner', 'removing another owner', withMembers, () => pressWith('aria-label', 'remove bob as owner'), () => pressWith('aria-label', 'remove cat as owner')],
+  ['revoking an invite', 'revoking another invite', withInvites, () => press('invite-revoke-first'), () => press('invite-revoke-second')],
+  ['deleting a role', 'deleting another role', inRoles, () => deletesRole('red'), () => deletesRole('blue')]
+]
+for (const [first, second, opens, one, two] of PAIRS)
+  for (const [what, other, [a, b]] of [[first, second, [one, two]], [second, first, [two, one]]] as const)
+    test(`settings: the error of ${what} stays beside the one of ${other}, and each ends at its own press`, async () => {
+      const fails = async (work: () => Promise<unknown>, error: string) => {
+        lost = [/^(POST|PUT|PATCH|DELETE) /, () => says(403, { error })]
+        await work()
+        await pass(600)
+        lost = null
+      }
+      await opens()
+      await fails(a, 'broke')
+      assert.equal(inManage(), 'broke')
+      await fails(b, 'not allowed')
+      assert.equal(inManage(), 'broke; not allowed')
+      await fails(a, 'server error')
+      assert.equal(inManage(), 'not allowed; server error')
+      slow = /^(POST|PUT|PATCH|DELETE) /
+      await b()
+      await settle()
+      assert.equal(inManage(), 'server error')
+    })
+
+const TIMES = { 'setting a timeout': () => pickIn('time bob out', '600'), 'lifting it': () => pressWith('aria-label', "lift bob's timeout") }
+for (const first of ['setting a timeout', 'lifting it'] as const)
+  test(`settings: the error of ${first} stays beside the other one of that member's timeout`, async () => {
+    const other = first === 'lifting it' ? 'setting a timeout' : 'lifting it'
+    await withMembers()
+    for (const [what, error] of [[first, 'broke'], [other, 'not allowed']] as const) {
+      heard({ what: 'timeout', who: 'bob', until: what === 'lifting it' ? timedUntil : null })
+      await settle()
+      lost = [/^(POST|DELETE) /, () => says(403, { error })]
+      await TIMES[what]()
+      await pass(600)
+      lost = null
+    }
+    assert.equal(inManage(), 'broke; not allowed')
+  })
 
 const UNANSWERED = OWN.filter(([, , , ask]) => ask && !/automod\$|words\$|keepers|shield/.test(ask.source))
 const givesUp = async (ask: RegExp) => {

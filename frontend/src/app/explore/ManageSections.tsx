@@ -988,7 +988,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-timed-out
                             aria-label={`lift ${member.name}'s timeout`}
                             className={cn(MEMBER_ACT, 'border-decrease/50 text-decrease hover:border-decrease hover:text-decrease')}
-                            onClick={() => void run(() => presses.liftTimeout(server, member.name), 'saved', `timeout of ${member.name}`)}
+                            onClick={() => void run(() => presses.liftTimeout(server, member.name), 'saved', `timeout of ${member.name}`, undefined, `lift timeout of ${member.name}`)}
                           >
                             <RiTimerLine aria-hidden size={16} />
                           </button>
@@ -998,7 +998,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           <HoverMenu
                             label={`time ${member.name} out`}
                             items={TIMEOUTS}
-                            onPick={(seconds) => void run(() => presses.timeout(server, member.name, Number(seconds)), 'saved', `timeout of ${member.name}`)}
+                            onPick={(seconds) => void run(() => presses.timeout(server, member.name, Number(seconds)), 'saved', `timeout of ${member.name}`, undefined, `set timeout of ${member.name}`)}
                             className={MEMBER_ACT}
                           >
                             <RiTimerLine aria-hidden size={16} />
@@ -1035,7 +1035,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                           type="button"
                           aria-label={`remove ${member.name} as owner`}
                           className={MEMBER_ACT}
-                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.revokeOwner(server, member.name), 'saved', 'owners')}
+                          onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.revokeOwner(server, member.name), 'saved', 'owners', undefined, `remove owner ${member.name}`)}
                         >
                           <RiUserUnfollowLine aria-hidden size={16} />
                         </button>
@@ -1074,7 +1074,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                             data-icon14
                             className="-mr-1 inline-flex h-4 w-4 slim:relative slim:after:absolute slim:after:-inset-x-1 slim:after:-inset-y-3 shrink-0 items-center justify-center rounded-control text-textTertiary transition-[color,transform] duration-100 hover:text-textPrimary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-primaryBlue active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100"
                             aria-label={`take ${role.name} from ${member.name}`}
-                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.holdRole(server, role.id, member.name, false), 'saved', `roles of ${member.name}`)}
+                            onClick={(e) => !rowPressedTwice(e.nativeEvent) && void run(() => presses.holdRole(server, role.id, member.name, false), 'saved', `roles of ${member.name}`, undefined, `take ${role.id} from ${member.name}`)}
                           >
                             <RiCloseLine aria-hidden size={12} />
                           </button>
@@ -1087,7 +1087,7 @@ function MembersSection({ server, room, me, run }: ManageProps & { me: string | 
                       <HoverMenu
                         label={`give ${member.name} a role`}
                         items={offer.map((role) => ({ key: role.id, label: role.name, color: role.color }))}
-                        onPick={(id) => void run(() => presses.holdRole(server, id, member.name, true), 'saved', `roles of ${member.name}`)}
+                        onPick={(id) => void run(() => presses.holdRole(server, id, member.name, true), 'saved', `roles of ${member.name}`, undefined, `give ${id} to ${member.name}`)}
                         className={cn(MEMBER_ACT, 'h-6 w-6 slim:after:-inset-y-[9px]')}
                       >
                         <RiAddLine aria-hidden size={14} />
@@ -2910,13 +2910,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const textReorder = useReorder({
     keys: textNames,
     name: (name) => `#${name}`,
-    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to))), 'saved', 'channel order'),
+    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, false, movedTo(textNames, name, to))), 'saved', 'channel order', undefined, 'order text channels'),
     lift: true
   });
   const voiceReorder = useReorder({
     keys: voiceNames,
     name: (name) => `voice channel ${name}`,
-    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to))), 'saved', 'channel order'),
+    onMove: (name, to) => void run(() => presses.setChannelOrder(server, withinKind(channels, true, movedTo(voiceNames, name, to))), 'saved', 'channel order', undefined, 'order voice channels'),
     lift: true
   });
 
@@ -3099,7 +3099,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (openNow.current !== draft) return;
         const was = { roles: [], cooldown: made.cooldown ?? 0 };
         setDraft({ opening: opened(), from: made.name, uid: made.uid, name: made.name, ...was, was, tried: UNTRIED, fresh: true });
-      }, 'added', 'channel');
+      }, 'added', 'channel', undefined, `add ${kind} channel`);
     } finally {
       setAdding(false);
     }
@@ -4920,7 +4920,7 @@ function RolesSection({ server, room, run, tell, head }: ManageProps & FieldProp
       await run(async () => {
         await presses.deleteRole(server, open.id);
         setDraft((now) => (now?.id === open.id ? null : now));
-      }, 'deleted', 'role');
+      }, 'deleted', 'role', undefined, `delete role ${open.id}`);
     } finally {
       setRemoving(false);
     }
