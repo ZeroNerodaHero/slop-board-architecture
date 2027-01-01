@@ -3028,6 +3028,57 @@ test('a role that waits still waits after another one was ticked on and off', as
   assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
 })
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const again of ['gives red again', 'changes nothing more'])
+    test(`a role ticked after a stored whole pick is all that is sent when another owner swapped a role and then ${again}, saved by ${by}`, async () => {
+      withThree({ roles: ['green'] })
+      room = { ...room, roles: [...room.roles, role('yellow')] }
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await saveKey()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      assert.equal(waits.length, 1)
+      for (const id of ['seers-everyone', 'role-green', 'role-red']) await press(`channel-${id}`)
+      await answerAll()
+      await pass(1000)
+      slow = null
+      const clean = [inWindow(), keys.save!.dirty]
+      await elsewhere({ roles: ['green', 'blue'] })
+      assert.deepEqual([clean, lit('role-green', 'role-red', 'role-blue', 'role-yellow')], [['', false], [true, false, true, false]])
+      await press('channel-role-yellow')
+      if (again === 'gives red again') await elsewhere({ roles: ['green', 'blue', 'red'] })
+      parts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual(parts, [{ add: ['yellow'], remove: [] }])
+    })
+  test(`a whole pick stored while a name was typed follows another owner afterwards, and the name is saved alone by ${by}`, async () => {
+    withThree({ roles: ['green'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await saveKey()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    for (const id of ['seers-everyone', 'role-green', 'role-red']) await press(`channel-${id}`)
+    type('channel-name', 'news')
+    await answerAll()
+    await pass(1000)
+    slow = null
+    await elsewhere({ roles: ['green', 'blue'] })
+    assert.deepEqual(lit('role-green', 'role-red', 'role-blue'), [true, false, true])
+    puts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, inWindow()], [['one "news"'], ''])
+  })
+}
+
 const renameLost = async () => {
   lost = [/^PUT /, noLink]
   await nameAndSave('solo')
