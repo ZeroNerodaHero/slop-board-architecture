@@ -6648,7 +6648,7 @@ test('settings: a name saved in an untouched form of a hidden channel closes it 
   assert.deepEqual([has('channel-name'), stage.shown], [false, []])
 })
 
-test('settings: a name saved before the channel is hidden closes the form when a role is pressed on and off meanwhile', async () => {
+test('settings: a name saved before the channel is hidden leaves the form open when a role is pressed on and off meanwhile, and the next save asks', async () => {
   await openOne()
   slow = /^PUT /
   await nameAndSave('news')
@@ -6656,7 +6656,10 @@ test('settings: a name saved before the channel is hidden closes the form when a
   await elsewhere({ roles: [], hidden: true })
   await press('channel-role-red')
   await answerAll()
-  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  assert.deepEqual([has('channel-name'), stage.shown], [true, []])
+  await nameAndSave('second')
+  await pass(500)
+  assert.match(inWindow(), /pick everyone or a role$/)
 })
 
 test('settings: a name that waits in a form of a hidden channel is stored without a question when another owner opens the channel meanwhile', async () => {
@@ -6874,6 +6877,113 @@ test('settings: everyone picked in the form opened again answers the pick asked 
   await answerAll()
   assert.deepEqual([stage.shown, inWindow().includes('pick'), has('channel-name')], [[], false, false])
 })
+
+for (const [what, hidden, change] of [
+  ['opens the channel', true, { roles: [], hidden: false }],
+  ['opens the channel and sets its cooldown', true, { roles: [], hidden: false, cooldown: 60 }],
+  ['hides the channel', false, { roles: [], hidden: true }]
+] as const)
+  test(`settings: a name sent at once in an untouched form closes it when another owner ${what} meanwhile`, async () => {
+    const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-15'), async () => {
+      if (hidden) await elsewhere({ roles: [], hidden })
+      await nameAndSave('news')
+    })
+    await elsewhere(change as unknown as ByOther)
+    await goAll(held)
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
+
+test('settings: a name sent at once before the channel is hidden leaves the form open when a role is pressed on and off meanwhile, and the next save asks', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-15'), async () => {
+    await nameAndSave('news')
+    await press('channel-role-red')
+  })
+  await elsewhere({ roles: [], hidden: true })
+  await press('channel-role-red')
+  await goAll(held)
+  assert.deepEqual([has('channel-name'), stage.shown], [true, []])
+  await nameAndSave('second')
+  await pass(500)
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
+test('settings: a name that waits while the channel is hidden leaves the form open when a role is pressed on and off meanwhile, and the next save asks', async () => {
+  await openedBehind({}, ['channel-cooldown-15'])
+  await nameAndSave('news')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await press('channel-role-red')
+  await answeredInOrder()
+  assert.deepEqual([has('channel-name'), stage.shown], [true, []])
+  await nameAndSave('second')
+  await pass(500)
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
+for (const at of ['in turn', 'at once'] as const)
+  test(`settings: a role picked after a name was saved ${at} keeps the form open when another owner hides the channel meanwhile`, async () => {
+    const pick = async () => {
+      await nameAndSave('news')
+      await press('channel-role-red')
+    }
+    if (at === 'at once') {
+      const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-15'), pick)
+      await elsewhere({ roles: [], hidden: true })
+      await goAll(held)
+    } else {
+      await openedBehind({}, ['channel-cooldown-15'])
+      await pick()
+      await elsewhere({ roles: [], hidden: true })
+      await answeredInOrder()
+    }
+    assert.deepEqual([has('channel-name'), has('channel-name') && lit('role-red')], [true, [true]])
+  })
+
+for (const [what, id] of [['the last role taken off', 'role-red'], ['everyone picked', 'seers-everyone']])
+  test(`settings: ${what} beside a name leaves the form open when the answer says the channel is hidden, and the next save asks`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await press(`channel-${id}`)
+    await nameAndSave('news')
+    const said = { channel: 'one', roles: [], hidden: true }
+    lost = [/\/roles$/, () => says(200, said)]
+    waits.splice(0)[0]!.go()
+    await pass(100)
+    await elsewhere({ roles: [], hidden: true })
+    lost = null
+    await answerAll()
+    assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, false]])
+    await nameAndSave('second')
+    await pass(500)
+    assert.match(inWindow(), /pick everyone or a role$/)
+  })
+
+test('settings: the last role taken off while a name is saved stays in the open form when the channel is hidden meanwhile', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await answerAll()
+  assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red')], [true, [false, false]])
+})
+
+for (const [what, hidden, changes] of [
+  ['opens the channel and sets its cooldown', true, [{ roles: [], hidden: false, cooldown: 60 }]],
+  ['opens the channel and then keeps it to a role', true, [{ roles: [], hidden: false }, { roles: ['blue'] }]],
+  ['hides the channel and sets its cooldown', false, [{ roles: [], hidden: true }, { cooldown: 60 }]]
+] as const)
+  test(`settings: a name saved in an untouched form closes it when another owner ${what} meanwhile`, async () => {
+    await openOne()
+    if (hidden) await elsewhere({ roles: [], hidden })
+    slow = /^PUT /
+    await nameAndSave('news')
+    for (const change of changes) await elsewhere(change as unknown as ByOther)
+    await answerAll()
+    assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+  })
 
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
