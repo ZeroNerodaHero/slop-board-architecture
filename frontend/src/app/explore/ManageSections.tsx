@@ -1628,8 +1628,11 @@ const asQuestion = (part: Part): Part => (part.field === 'seers' ? { ...part, ow
 
 const isAnswer = (open: ChannelDraft): boolean => open.asked === true && open.picked?.seers === true && open.opened === true && seersPicked(open) === 'everyone' && open.tried.seers.length > 0;
 
+const openedSince = (press: ChannelDraft, now: ChannelDraft): boolean =>
+  press.picked?.seers === true && seersPicked(press) === 'hidden' && now.unhides === true && seersPicked(now) === 'everyone';
+
 const answeredSince = (press: ChannelDraft, now: ChannelDraft): boolean =>
-  sameOpening(press, now) && (press.aside === true || !press.asked) && now.asked === true && now.picked?.seers === true && now.tried.seers.length > 0;
+  sameOpening(press, now) && now.picked?.seers === true && (openedSince(press, now) || ((press.aside === true || !press.asked) && now.asked === true && now.tried.seers.length > 0));
 
 const isResting = (open: ChannelDraft): boolean => open.rests !== undefined && seersWord(open.rests) === seersWord(open.roles);
 

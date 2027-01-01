@@ -16140,3 +16140,41 @@ for (const [how, goes] of GONE) {
       if (why !== null) assert.equal(whats.at(-1), '#one visibility')
     })
 }
+
+const shownOverHidden = async () => {
+  await askedOverHidden()
+  await submit('channel-name')
+  assert.match(inWindow(), /pick everyone or a role$/)
+  await pass(600)
+  puts.length = 0
+}
+
+for (const how of ['in turn', 'at once'])
+  for (const [from, asks] of [["everyone's", () => askedOverEveryone()], ['hidden', shownOverHidden]] as const)
+    for (const [whose, news] of [["another owner's role", { roles: ['blue'], hidden: false }], ['another owner opening it', { roles: [], hidden: false }]] as const)
+      for (const [what, saves] of ONE_PART)
+        test(`everyone pressed and not saved yet stays lit when ${whose} ends the question of a channel that was ${from} while a ${what} is out, ${how}`, async () => {
+          await asks()
+          slow = /^PUT /
+          await saves()
+          await press('channel-seers-everyone')
+          const hears = () => elsewhere({ roles: [...news.roles], hidden: news.hidden })
+          if (how === 'at once') await heldTwice(hears)
+          else await hears()
+          await answerAll()
+          assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), propsAt('channel-save').disabled, inWindow()], [[], true, [true, false, false], false, ''])
+          await submit('channel-name')
+          await answerAll()
+          assert.deepEqual([rolePuts().map((put) => put.replace(/^\w+/, '')), has('channel-name'), inWindow()], [['/roles []'], false, ''])
+        })
+
+for (const [from, asks] of [["everyone's", () => askedOverEveryone()], ['hidden', shownOverHidden]] as const)
+  for (const [whose, news] of [["another owner's role", { roles: ['blue'], hidden: false }], ['another owner opening it', { roles: [], hidden: false }]] as const)
+    test(`everyone pressed and not saved yet stays lit when ${whose} ends the question of a channel that was ${from} with no save out`, async () => {
+      await asks()
+      await press('channel-seers-everyone')
+      await elsewhere({ roles: [...news.roles], hidden: news.hidden })
+      assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), propsAt('channel-save').disabled], [[], true, [true, false, false], false])
+      await submit('channel-name')
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles []'], false, ''])
+    })
