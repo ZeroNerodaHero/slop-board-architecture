@@ -1495,6 +1495,7 @@ interface ChannelDraft {
   cleared?: boolean;
   fresh?: boolean;
   typed?: boolean;
+  nameTouched?: boolean;
   saved?: boolean;
 }
 
@@ -2085,6 +2086,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const [lastPress, pressing] = useLastPress<ChannelDraft>();
   const last = useRef<{ draft: ChannelDraft; saved: boolean; beside?: boolean } | null>(null);
   const wantedOf = useRef(new Map<number, ChannelDraft>());
+  const renamedIn = useRef(new Set<number>());
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
@@ -2143,13 +2145,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       off();
     }
   }
-  if (draft && draftItem && draftItem.name !== draft.from)
-    setDraft(
-      untouchedChannel(draft) && saving?.draft.opening !== draft.opening
-        ? null
-        : { ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name }
-    );
-  else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
+  if (draft && draftItem && draftItem.name !== draft.from) {
+    const isOut = saving?.draft.opening === draft.opening;
+    const keepsName = draft.typed && (!draft.nameTouched || isOut);
+    setDraft(untouchedChannel(draft) && !isOut ? null : { ...draft, from: draftItem.name, name: keepsName ? draft.name : draftItem.name, typed: keepsName });
+  } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     if (isOpenToAll(room, draftItem)) heardForAll(lineOf(draft));
     else openedHere.delete(lineOf(draft));
@@ -2236,6 +2236,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
+    if (cleanName(held.name) !== held.from) renamedIn.current.add(held.opening);
     const ends = pressing(held);
     const key = lineOf(held);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
@@ -2735,7 +2736,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     persist(false);
   }
 
-  const typedName = (open: ChannelDraft, name: string) => ({ name, typed: name !== open.from || saving?.draft.opening === open.opening || mayStillLand(nameAt(room, open), 'name', cleanName(name)) });
+  const typedName = (open: ChannelDraft, name: string) => {
+    const isMeant = name !== open.from || saving?.draft.opening === open.opening || renamedIn.current.has(open.opening);
+    return { name, typed: isMeant || mayStillLand(nameAt(room, open), 'name', cleanName(name)), nameTouched: !isMeant };
+  };
 
   const keyOf = (name: string) => byName.get(name)?.uid ?? name;
   const focusRows = (add: string, names: string[]) => [
