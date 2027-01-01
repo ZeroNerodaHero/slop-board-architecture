@@ -146,7 +146,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsText, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2185,9 +2185,7 @@ function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: s
   if (told === null) return { text: '' };
   const unsaved = inPartOrder(told);
   if (alone && unsaved.alone && unsaved.whys.length > 0) return { text: unsaved.whys.join(', ') };
-  const { of, each = [], whats, whys } = unsaved;
-  if (of && each.length > 2 && each.length === whats.length && whys.length > 1) return partsText(whats, each);
-  return { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
+  return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
 }
 
 function ManageDialog({

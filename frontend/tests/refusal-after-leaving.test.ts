@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 
 import './alias.ts'
+import type { Unsaved } from '../src/infra/unsaved.ts'
 import { startClock } from './clock.ts'
 
 const { awayOf, closeTold, frontAtom, groupPageUp, nameGroup, pageErrorOf, pageRefusalOf, tellAfterLeaving, tellPageError, waitingAtom } = await import('../src/infra/refusal-told.ts')
@@ -334,6 +335,31 @@ test('the reasons of the parts of one channel stand in the order of the parts, w
     assert.deepEqual([parts.what, parts.text], ['#music cooldown and name', 'not saved: not allowed, name taken'])
     const saves = refusalWords(withMore(save('name', 'name taken'), save('about', 'too long')), away)
     assert.deepEqual([saves.lead, saves.text], ['#music about and name not saved', 'not saved: too long, name taken'])
+  }
+})
+
+test('three parts of one channel refused for different reasons are all named, each with its own reason, also when they come in two notices', () => {
+  const save = (each: Record<string, string>, uid = 'u2', title = '#music') => {
+    const whats = Object.keys(each).map((what) => `channel ${what}`)
+    return namedByChannel({ whats, whys: [...new Set(Object.values(each))], each: Object.values(each), alone: false, of: { [uid]: title } })
+  }
+  const told = (away: boolean, ...saves: Unsaved[]) => {
+    const { what, text } = refusalWords(saves.reduce<Unsaved | null>(withMore, null)!, away)
+    return [what, text]
+  }
+  const ALL = ['#music visibility, cooldown and name', 'not saved: not allowed, too long, name taken']
+  for (const away of [false, true]) {
+    assert.deepEqual(told(away, save({ name: 'name taken', visibility: 'not allowed', cooldown: 'too long' })), ALL)
+    assert.deepEqual(told(away, save({ name: 'name taken' }), save({ cooldown: 'too long', visibility: 'not allowed' })), ALL)
+    assert.deepEqual(told(away, save({ name: 'name taken', cooldown: 'too long' }), save({ visibility: 'not allowed' }, 'u2', '#songs')), ['#songs visibility, cooldown and name', ALL[1]])
+    assert.deepEqual(told(away, save({ name: 'changed', cooldown: 'too long' }), save({ name: 'name taken', visibility: 'not allowed' })), ALL)
+    assert.deepEqual(told(away, save({ name: 'no', visibility: 'no', cooldown: 'no' })), ['#music changes', 'not saved: no'])
+    assert.deepEqual(told(away, save({ name: 'changed', visibility: 'no', cooldown: 'no' }), save({ name: 'no' })), ['#music changes', 'not saved: no, changed'])
+    assert.deepEqual(told(away, save({ name: 'a', cooldown: 'b' }), save({ name: 'c' })), ['#music cooldown and name', 'not saved: b, c, a'])
+    assert.deepEqual(told(away, save({ name: 'a', cooldown: 'b' }), save({ name: 'c' }, 'u3', '#songs')), ['changes', 'not saved: a, b, c'])
+    assert.deepEqual(told(away, save({ visibility: 'a', cooldown: 'b' }), save({ name: 'c' }, 'u3')), ['#music changes', 'not saved: a, b, c'])
+    const role = { whats: ['role color'], whys: ['c'], alone: false }
+    assert.deepEqual(told(away, save({ visibility: 'a', name: 'b' }, 'u2', 'role'), role), ['role changes', 'not saved: a, b, c'])
   }
 })
 
