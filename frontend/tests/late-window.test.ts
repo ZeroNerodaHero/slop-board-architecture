@@ -18728,10 +18728,10 @@ test('a channel deleted and made again under its name is not the one the open wi
   assert.deepEqual([sentTo(/^PUT /), has(SHUT.edit), stage.shown], [0, true, ['channel-edit-status: not saved: no such channel']])
 })
 
-const letsGo = async (answer: [RegExp, () => Response] | null) => {
+const letsGo = async (answer: [RegExp, () => Response] | null, ms = 500) => {
   lost = answer
   waits.splice(0).forEach(({ go }) => go())
-  await pass(500)
+  await pass(ms)
   lost = null
 }
 const COOLDOWN_REFUSED: [RegExp, () => Response] = [/\/cooldown$/, () => says(403, { error: 'not allowed' })]
@@ -19228,6 +19228,72 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         await elsewhere(theirs)
         await isRefused(how, refusal)
         assert.deepEqual([has('channel-name'), inWindow()], [true, line])
+      })
+
+  const BOTH_REFUSED: [RegExp, () => Response] = [/^PUT .*\/(roles|cooldown)$/, () => says(403, { error: 'not allowed' })]
+  const PART_LINE = { cooldown: 'channel cooldown not saved: not allowed', role: 'channel visibility not saved: not allowed' }
+  for (const how of ['in turn', 'at once'])
+    for (const first of ['cooldown', 'role'] as const)
+      test(`settings: of a refused role and a refused cooldown each ends once her older save of it can not land any more, the ${first} first, sent ${how}, saved by ${by}`, async () => {
+        const ends = {
+          cooldown: async () => {
+            await elsewhere({ cooldown: 30 })
+            await elsewhere({ cooldown: 15 })
+          },
+          role: async () => {
+            deletes('red')
+            await elsewhere({})
+          }
+        }
+        const last = first === 'cooldown' ? 'role' : 'cooldown'
+        await loses(async () => {
+          await picksRole()
+          await picksCooldown(30)()
+        })
+        await elsewhere({ roles: ['blue'] })
+        await elsewhere({ cooldown: 15 })
+        slow = null
+        await letsGo([/^PUT /, noLink], 3000)
+        slow = /^PUT /
+        if (!has('channel-name')) await press('channel-open-one')
+        if (how === 'at once') {
+          type('channel-name', 'second')
+          await save()
+        }
+        if (lit('role-red')[0]) await press('channel-role-red')
+        if (!lit('role-blue')[0]) await press('channel-role-blue')
+        await picksCooldown(15)()
+        await save()
+        if (how === 'at once') await letsGo(BREAKS)
+        await letsGo(BOTH_REFUSED)
+        await letsGo(BOTH_REFUSED)
+        await answerAll()
+        assert.deepEqual([has('channel-name'), inWindow()], [true, 'channel visibility and cooldown not saved: not allowed'])
+        await ends[first]()
+        assert.equal(inWindow(), PART_LINE[last])
+        await ends[last]()
+        assert.equal(inWindow(), '')
+      })
+
+  for (const how of ['in turn', 'at once'])
+    for (const [theirs, starts, news, told] of [
+      ['hides', {}, { roles: [], hidden: true }, false],
+      ['opens', { hidden: true }, { roles: [], hidden: false }, true]
+    ] as [string, ByOther, ByOther, boolean][])
+      test(`settings: a role taken back beside blue and refused is ${told ? 'told' : 'stored'} when another owner ${theirs} the channel meanwhile, sent ${how}, saved by ${by}`, async () => {
+        byOther(starts)
+        await loses(picksRole)
+        if (how === 'in turn') await noAnswer()
+        await elsewhere({ hidden: true })
+        if (!lit('role-red')[0]) await press('channel-role-red')
+        await press('channel-role-red')
+        await elsewhere({ roles: ['blue'], hidden: false })
+        await save()
+        if (how === 'at once') await letsGo(BREAKS)
+        await elsewhere(news)
+        await letsGo(SEERS_REFUSED)
+        await answerAll()
+        assert.deepEqual([has('channel-name'), inWindow()], [told || by === 'the keys', told ? SEERS_LINE : ''])
       })
 }
 

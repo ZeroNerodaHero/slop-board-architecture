@@ -2266,12 +2266,12 @@ function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: Group
 
 const pageOf = (room: GroupRoom, item: Channel) => ({ seers: seersWord(keptIds(room, item), item.hidden), cooldown: item.cooldown ?? 0 });
 
-function holdsSent(field: 'seers' | 'cooldown', { cooldown, seers }: ChannelOwed, room: GroupRoom, item: Channel): boolean {
+function holdsSent(press: ChannelDraft, field: 'seers' | 'cooldown', { cooldown, seers }: ChannelOwed, room: GroupRoom, item: Channel): boolean {
   const now = pageOf(room, item);
   if (field === 'cooldown') return now.cooldown === cooldown;
   const kept = keptIds(room, item);
   const { roles = [], change } = seers ?? {};
-  return change && kept.length > 0 ? change.add.every((id) => kept.includes(id)) && !change.remove.some((id) => kept.includes(id)) : now.seers === seersWord(roles);
+  return change && kept.length > 0 ? change.add.every((id) => kept.includes(id)) && !change.remove.some((id) => kept.includes(id)) : now.seers === (seersPicked(press) === 'hidden' ? 'hidden' : seersWord(roles));
 }
 
 function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: ChannelOwed, room: GroupRoom, item: Channel, mayChange: boolean): boolean {
@@ -2280,7 +2280,7 @@ function isOnPage(press: ChannelDraft, field: 'seers' | 'cooldown', sent: Channe
   const before = { seers: seersWord(was.roles, was.hidden), cooldown: was.cooldown };
   const isUnmoved = now[field] === (against ?? before)[field];
   if (isUnmoved && (now[field] === before[field] || mayChange)) return false;
-  return holdsSent(field, sent, room, item);
+  return holdsSent(press, field, sent, room, item);
 }
 
 interface SaveOut extends Pick<ChannelOwed, 'seers' | 'cooldown'> {
@@ -2791,7 +2791,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       }
     for (const [key, { press, field, sent, unsaved }] of doubtedRefusals.current) {
       const item = channelOf(room.channels, press);
-      if (!item || allHeld(key).length > 0 || mayChangeYet(press, field, room, item) || !holdsSent(field, sent, room, item)) continue;
+      if (!item || allHeld(lineOf(press)).length > 0 || mayChangeYet(press, field, room, item) || !holdsSent(press, field, sent, room, item)) continue;
       doubtedRefusals.current.delete(key);
       tell({ ...unsaved, over: true });
     }
@@ -2852,7 +2852,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (seersOwed(held, room, draftItem) === 'send') read.delete(held.opening);
     const ends = pressing(held);
     const key = lineOf(held);
-    doubtedRefusals.current.delete(key);
+    for (const field of ['seers', 'cooldown']) doubtedRefusals.current.delete(`${field} ${key}`);
     const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
     const called = followChannelName(server, draftItem.name, held.uid);
     const parts = channelParts(held, room, draftItem);
@@ -3119,7 +3119,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const live = roomNow(room);
     if (isOnPage(press, field, sent, live, now, mayChangeYet(press, field, live, now))) return true;
     const what = channelParts(press, live, now).find((part) => part.field === field)?.what;
-    if (what && holdsSent(field, sent, live, now)) doubtedRefusals.current.set(lineOf(press), { press, field, sent, unsaved: { whats: [what], whys: [messageOf(err)], alone: false, of: titled(press, now, channelTitle(now.name, now)) } });
+    if (what && holdsSent(press, field, sent, live, now)) doubtedRefusals.current.set(`${field} ${lineOf(press)}`, { press, field, sent, unsaved: { whats: [what], whys: [messageOf(err)], alone: false, of: titled(press, now, channelTitle(now.name, now)) } });
     return false;
   }
 
