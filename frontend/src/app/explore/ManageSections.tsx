@@ -3127,11 +3127,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     let answered: ChannelField = 'seers';
     let sentSeers: ChannelOwed['seers'];
-    const orLeft = async (field: ChannelField, sent: () => Promise<unknown>) => {
+    const orLeft = async (field: ChannelField, sent: () => Promise<unknown>, asksMore = false) => {
       answered = field;
       try {
         await sent();
-        if (!(isOwnLost && field === 'seers')) press.done(field);
+        if (!asksMore && !(isOwnLost && field === 'seers')) press.done(field);
       } catch (err) {
         const quiet = err instanceof Overtaken && !cut.aborted;
         if (!leftUnwritten(err) && !quiet && (field === 'seers' || field === 'cooldown') && refusedForSure(err) && !aboutTheChannel(err)) {
@@ -3173,7 +3173,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         const seers = orders ? seersOwed(open, live, item, turn.pressed.n) : null;
         if (orders && seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
         if (unticks.length > 0) {
-          await orTried(
+          await orLeft('seers', () => orTried(
             savedInRoom(
               server,
               setChannelRoles(server, open.from, keptIds(live, item), open.uid, { add: [], remove: unticks }, turnOf('seers')),
@@ -3181,8 +3181,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
               ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             ),
             (tried) => tried
-          );
+          ), true);
           if (!same()) return;
+        }
+        if (unticks.length > 0 && !turnedDown.includes('seers') && !left.includes('seers')) {
           const after = roomNow(room);
           const now = channelParts(open, after, channelOf(after.channels, open) ?? item, turn.pressed.n);
           inOpen((draft) => withTakenOff(draft, unticks, after));

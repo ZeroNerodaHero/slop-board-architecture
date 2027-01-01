@@ -13044,6 +13044,32 @@ for (const by of ['the keys', 'the button'] as const)
     })
   }
 
+for (const by of ['the keys', 'the button'] as const)
+  for (const at of ['in turn', 'at once'] as const)
+    for (const [why, answer] of [['not allowed', () => says(403, { error: 'not allowed' })], ['changed somewhere else', () => says(409, { error: 'changed somewhere else', code: 'save_left' })]] as const)
+      test(`settings: the last role taken off that is answered "${why}" is told alone, and the name and cooldown of that save still go out, ${at}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        storing = true
+        byOther({ roles: ['red', 'blue'] })
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-blue')
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-red')
+        await press('channel-cooldown-30')
+        type('channel-name', 'news')
+        await save()
+        if (at === 'at once') breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        await pass(300)
+        lost = [ROLES_PUT, answer]
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([puts.filter((put) => put.includes('"news"') || put.includes('cooldown')).sort(), inWindow()], [['one "news"', 'one/cooldown 30'], `channel visibility not saved: ${why}`])
+      })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
