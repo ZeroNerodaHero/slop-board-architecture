@@ -128,6 +128,11 @@ const visit = async (page, path, me, held = false) => {
   await page.locator(`#phone-you ${PART[me].replace('#phone-you ', '')}`).waitFor();
   await page.evaluate(() => document.fonts.ready);
 };
+const scrollBarsOfAnIphone = (page) =>
+  page.evaluate(() => {
+    for (const sheet of document.styleSheets) for (let n = sheet.cssRules.length - 1; n >= 0; n -= 1) if (sheet.cssRules[n].cssText.includes('::-webkit-scrollbar')) sheet.deleteRule(n);
+    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  });
 const read = (page) =>
   page.evaluate(() => {
     const box = (el) => {
@@ -201,6 +206,7 @@ const TESTS = {
             if (/one$/.test(path)) await page.locator('[data-post]').first().waitFor();
             if (path === '/news/hello') {
               await page.waitForURL(`${BASE}/news#hello`);
+              await scrollBarsOfAnIphone(page);
               expect(await page.evaluate(() => scrollY > 400), `${path}: the page did not jump to its news`);
             }
             const now = await read(page);
