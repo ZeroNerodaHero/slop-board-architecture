@@ -1523,6 +1523,7 @@ interface ChannelDraft {
   addsIn?: Record<string, string[]>;
   instead?: Instead;
   lostPick?: boolean;
+  unpowered?: boolean;
   asksWho?: boolean;
   behindOwn?: boolean;
   onItsWay?: { name?: true; seers?: Pick<ChannelDraft, 'roles' | 'opened'>; cooldown?: true; isPast?: true };
@@ -3105,7 +3106,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isBeside = (!isVoice(draftItem) && cooldownOwed(open, draftItem)) || seersOwed(open, room, draftItem) !== null;
     const savesName = open.nameTouched !== undefined && nameOwed(open, room, draftItem) && (!isBeside || stillWaits(nameAt(room, open), 'name', cleanName(open.name)));
     const left = withoutDeleted(open, room);
-    const isLess = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
+    const isShort = !isAside && open.rests !== undefined && left.roles.length < open.roles.length && left.roles.length > 0 && !isWaitOver(open, room, draftItem) && seersOwed(open, room, draftItem) === 'send';
+    const isLess = isShort && orders;
     const gone = isLess && losesHers(open, room) ? { word: seersPicked(open), rest: seersPicked(left), why: new Error(NO_ROLE), closes: true } : undefined;
     const shown: ChannelDraft = { ...(isLess ? { ...left, gone } : open), ...UNTAPPED, nameShown: undefined, isRefused: undefined, ...(savesName && { nameTouched: undefined }), ...(isPick && { rests: undefined, picked: { ...open.picked, seers: true } }) };
     const isGone = !isPick && open.rests !== undefined && !isResting(open) && seersOwed(open, room, draftItem) === 'send';
@@ -3115,6 +3117,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       : isAnswer(shown)
         ? { ...shown, forAll: true }
         : { ...shown };
+    held.unpowered = isShort && !orders && losesHers(open, room);
     held.against = pageOf(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     held.sight = seersSight(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     pressedIn.current.add(held);
@@ -3665,6 +3668,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (owed[field] !== undefined ? !isSent(field) : isRefused(field) || (field === 'seers' && (isHeldBack || (unsure && !orders)))));
     const landed = unsent.filter((field) => !(unsure && field === 'seers') && hasLanded(from(field), field, live, item));
     const keptBack = unsent.filter((field) => !landed.includes(field));
+    const isBarredPick = !orders && keptBack.includes('seers') && open.unpowered === true;
     const turnedDown = keptBack.filter(isRefused);
     const isLanded = (field: 'seers' | 'cooldown') => landed.includes(field) && !carried(field);
     const notSent = (next: ChannelDraft): ChannelDraft => (aside || keptBack.includes('seers') ? next : { ...next, forAll: next.forAll && next.roles !== open.roles });
@@ -3961,6 +3965,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (seers && isLater(next)) return withLater(next);
       return seers ? withSent(next, seers.roles) : isOwnLost ? putBackOver(open)(next) : notSent(next);
     };
+    if (isBarredPick) inOpen((now) => withoutSeers(now, roomNow(room), item));
     const isAllStored = keptBack.length === 0 && left.length === 0 && !unsure && !isBehind();
     inOpen((now) => {
       const next = carried('seers') || (open.opened && (nameStored || stoodForAll.has(open.roles))) ? withName(asStored(now)) : hiddenAfterAll(withName(asStored(now)), open, roomNow(room));
@@ -3972,7 +3977,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (orders) showTheirs(open);
     const late = followsPastDoubt(asked);
     if (late !== undefined) tellDoubt(press, open, late);
-    if (!stay && late === undefined && turnedDown.length === 0 && replacedOf.length === 0 && !staysForGone) closeOwn();
+    if (!stay && late === undefined && turnedDown.length === 0 && replacedOf.length === 0 && !staysForGone && !isBarredPick) closeOwn();
     if (orders) showTheirs(open);
     if (replacedOf.length === 0 && !staysForGone) closeStored();
     if (left.length > 0) showStored(open, left);
@@ -4093,6 +4098,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isHeldBack = waitsBarred && !isAllHeld(open, live, item);
     const unsent = (['seers', 'cooldown'] as const).filter((field) => (field === 'seers' && waitsBarred ? isHeldBack : !orders && isOwed[field] && !hasLanded(open, field, live, item)));
     const isUnsent = (field: ChannelField) => (unsent as ChannelField[]).includes(field);
+    const isBarredPick = !orders && isUnsent('seers') && open.unpowered === true;
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
     const unticks = orders && seersOwed(open, live, item, turn.pressed.n) === 'pick' ? ownUntick(open, live, item) : [];
     let beside = orders && isMore && seersOwed(open, live, item, turn.pressed.n) === 'pick' && unticks.length === 0;
@@ -4189,7 +4195,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           if (orders && !open.opened) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
           if (orders) showTheirs(open);
           late = followsPastDoubt(asked);
-          if (!stay && late === undefined && turnedDown.length === 0 && (!open.gone || open.gone.closes) && !(beside && asksNow(open))) close();
+          if (!stay && late === undefined && turnedDown.length === 0 && (!open.gone || open.gone.closes) && !(beside && asksNow(open)) && !isBarredPick) close();
           mayClose = !stay && late === undefined && turnedDown.length === 0;
         }
         if (left.length > 0 && same()) showStored(open, left);
@@ -4211,6 +4217,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (!cut.aborted) {
         for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
+        if (isBarredPick) inOpen((now) => withoutSeers(now, roomNow(room), item));
         if (open.gone && !whys.has('seers') && !listLost) tellGone(press, open, item, live);
       }
       await gone;
