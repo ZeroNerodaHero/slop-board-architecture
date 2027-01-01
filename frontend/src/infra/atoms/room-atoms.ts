@@ -470,6 +470,8 @@ export function channelNameHere(server: string, uid?: string): string | undefine
 interface NameHeard {
   name: string;
   seq?: number;
+  times: number;
+  isCounted: boolean;
   followers: number;
   stop: () => void;
 }
@@ -477,20 +479,27 @@ interface NameHeard {
 const namesHeard = new Map<string, NameHeard>();
 const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
 
-export function hearChannelName(server: string, channel: string, name: string, seq?: number, isRead = false): void {
+export const timesNameHeard = (server: string, channel: string): number => namesHeard.get(channelKey(server, channel))?.times ?? 0;
+
+const noteName = (heard: NameHeard, name: string, seq?: number) => Object.assign(heard, { name, seq: seq ?? heard.seq, isCounted: seq !== undefined, times: heard.times + 1 });
+
+export function hearChannelName(server: string, channel: string, name: string, seq?: number, timesBeforeRead?: number): void {
   const heard = namesHeard.get(channelKey(server, channel));
-  if (heard && ((isRead && seq === undefined) || (seq ?? 0) >= (heard.seq ?? 0))) Object.assign(heard, { name, seq: seq ?? heard.seq });
+  if (!heard) return;
+  const isLater = (seq ?? 0) >= (heard.seq ?? 0);
+  const isNewest = timesBeforeRead === undefined ? isLater : heard.times === timesBeforeRead || (seq !== undefined && heard.isCounted && isLater);
+  if (isNewest) noteName(heard, name, seq);
 }
 
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
   const key = channelKey(server, uid ?? from);
   const here = () => channelNameHere(server, uid);
-  const heard = namesHeard.get(key) ?? { name: from, followers: 0, stop: () => undefined };
+  const heard = namesHeard.get(key) ?? { name: from, times: 0, isCounted: false, followers: 0, stop: () => undefined };
   if (heard.followers === 0) {
     namesHeard.set(key, heard);
     const hear = () => {
       const name = here();
-      if (name) Object.assign(heard, { name, seq: seenOf(store.get(roomAtom)?.channels?.find((one) => one.uid === uid), 'name') ?? heard.seq });
+      if (name) noteName(heard, name, seenOf(store.get(roomAtom)?.channels?.find((one) => one.uid === uid), 'name'));
     };
     hear();
     heard.stop = store.sub(roomAtom, hear);
