@@ -66,8 +66,8 @@ function noted(key: string, one: Out): void {
       of.last.delete(one.n);
       if (end === 'not known' && !one.cut?.aborted) of.unknown.add(one.n);
     }
-    if (one.isLeft) for (const n of of.mayLand.keys()) if (n < one.n) of.mayLand.delete(n);
-    for (const doubts of [of.unknown, of.unanswered, of.mayLand]) for (const n of doubts.keys()) if (n <= of.stored) doubts.delete(n);
+    const spent = one.isLeft ? Math.max(of.stored, one.n - 1) : of.stored;
+    for (const doubts of [of.unknown, of.unanswered, of.mayLand]) for (const n of doubts.keys()) if (n <= spent) doubts.delete(n);
   });
 }
 
