@@ -574,6 +574,71 @@ for (const hidden of [false, true])
     await it.until(lit, 'false,true,false,only helpers', 'who sees it');
     same(it.at.sent, [], 'what was sent');
   };
+const litOf = (it) => () => it.page.evaluate(() => ['seers-everyone', 'role-r1', 'role-r2'].map((id) => document.getElementById(`channel-${id}`).ariaPressed).join());
+for (const end of ['stored', 'taken back'])
+  CASES[`channel: a role is on its way and the form is opened again: it is lit there, ${end}`] = async (it) => {
+    const { into, again, cancel, save, now } = FORMS.channel;
+    await into(it);
+    await it.press('#channel-role-r1');
+    await it.press(save);
+    await it.out(1);
+    await it.press(cancel);
+    await it.press(again);
+    await it.until(litOf(it), 'false,true,false', 'who sees it');
+    await it.press(end === 'stored' ? '#channel-role-r2' : '#channel-role-r1');
+    await it.press(save);
+    await it.answer();
+    await it.out(1);
+    await it.answer();
+    await heard(it, null);
+    same([now(it.at.room), it.at.held.length], [{ name: 'music', cooldown: 0, seers: end === 'stored' ? 'r1,r2' : '' }, 0], 'what is stored');
+  };
+CASES['channel: everyone is on its way and the form is opened again: it is lit there, and the role picked again keeps the others out'] = async (it) => {
+  const { again, cancel, save, now } = FORMS.channel;
+  it.at.room.roles[0] = { ...it.at.room.roles[0], channels: ['music'] };
+  await openedAs(it, '1 role');
+  await it.press('#channel-seers-everyone');
+  await it.press(save);
+  await it.out(1);
+  await it.press(cancel);
+  await it.press(again);
+  await it.until(litOf(it), 'true,false,false', 'who sees it');
+  await it.press('#channel-role-r1');
+  await it.press(save);
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+  await heard(it, null);
+  same([now(it.at.room), it.at.sent, it.at.held.length], [{ name: 'music', cooldown: 0, seers: 'r1' }, [[], ['r1']], 0], 'what is stored and sent');
+};
+CASES['channel: a role, a cooldown and a name are on their way and the form is opened again: it is lit there, refused they stay and are saved again'] = async (it, phone) => {
+  const { into, again, cancel, save, now } = FORMS.channel;
+  it.at.ends = ['refused', 'refused', 'refused'];
+  await into(it);
+  await it.press('#channel-role-r1');
+  await it.press('#channel-cooldown-30');
+  await it.write('channel-name', 'news');
+  await it.press(save);
+  await it.out(1);
+  await it.press(cancel);
+  await it.press(again);
+  const shown = async () => [await litOf(it)(), await it.page.evaluate(() => [document.getElementById('channel-cooldown-30').ariaPressed, document.getElementById('channel-name').value].join())];
+  await it.until(shown, ['false,true,false', 'true,news'], 'the form');
+  for (let i = 0; i < 3; i += 1) {
+    await it.out(1);
+    await it.answer();
+  }
+  await heard(it, / ?not allowed$/);
+  if (phone) await it.press('#group-manage-error-ok');
+  same(await shown(), ['false,true,false', 'true,news'], 'the form once they were refused');
+  await it.press(save);
+  for (let i = 0; i < 3; i += 1) {
+    await it.out(1);
+    await it.answer();
+  }
+  await heard(it, null);
+  same([now(it.at.room), it.at.held.length], [{ name: 'news', cooldown: 30, seers: 'r1' }, 0], 'what is stored');
+};
 for (const hidden of [false, true])
   CASES[`channel: a role is saved but another owner gave another one${hidden ? ' to the hidden channel' : ''} unheard: that one is lit and the next cooldown leaves it`] = async (it, phone) => {
     const { save, now } = FORMS.channel;

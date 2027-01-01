@@ -54,7 +54,7 @@ interface Book {
   presses: number;
   tell: Tell;
   same: () => boolean;
-  ends: ((end: SavesEnd) => void)[];
+  ends: ((end: SavesEnd, endOf: (field: string) => SavesEnd) => void)[];
 }
 
 export type SavesEnd = 'stored' | 'not stored' | 'given up';
@@ -76,7 +76,7 @@ onLeaving(linesEnded);
 
 const isOwed = ({ owed = true }: Part): boolean => owed;
 
-const ends = ({ answers, value }: Part, now: Owed | undefined): boolean => answers !== undefined && (!now || now.why === null || now.why === answers || now.value === value);
+const ends = ({ answers, value }: Part, now: Owed | undefined): boolean => !now || now.why === null || now.why === answers || now.value === value;
 
 const together = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])];
 
@@ -267,7 +267,7 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
         letGo(one);
         book.owed.delete(field);
       }
-      sending = all.filter((part) => isOwed(part) || ends(part, book.owed.get(part.field)));
+      sending = all.filter((part) => (part.answers === undefined ? isOwed(part) : ends(part, book.owed.get(part.field))));
       for (const part of sending) {
         const now = book.owed.get(part.field);
         if (now && !mine(now)) continue;
@@ -311,12 +311,14 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
   };
 }
 
-function settles(book: Book): SavesEnd {
-  if (!book.same()) return 'given up';
+const endOfAll = (end: SavesEnd) => ({ end, endOf: () => end });
+
+function settles(book: Book): { end: SavesEnd; endOf: (field: string) => SavesEnd } {
+  if (!book.same()) return endOfAll('given up');
   const owed = [...book.owed.values()];
   const missing = owed.filter((one) => (book.known.has(one.field) ? book.known.get(one.field) !== one.value : !one.stored()));
   const left = missing.length > 0 ? missing : owed.filter((one) => one.already && !book.known.has(one.field));
-  if (left.length === 0) return 'stored';
+  if (left.length === 0) return endOfAll('stored');
   const told: Unsaved = {
     whats: together(
       left.map((one) => one.what),
@@ -330,18 +332,24 @@ function settles(book: Book): SavesEnd {
     alone: book.presses === 1 && !left.some((one) => one.unsent)
   };
   book.tell(told, Object.fromEntries(left.map((one) => [one.field, one.by])));
-  return left.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored';
+  const endOf = (of: Owed[]): SavesEnd => (of.length === 0 ? 'stored' : of.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored');
+  return { end: endOf(left), endOf: (field) => endOf(left.filter((one) => one.field === field)) };
 }
 
 function close(key: string, book: Book) {
   books.delete(key);
-  const ended = settles(book);
-  for (const end of book.ends) end(ended);
+  const { end, endOf } = settles(book);
+  for (const hears of book.ends) hears(end, endOf);
 }
 
 export function savesOut(key: string): Promise<SavesEnd> | null {
   const book = books.get(key);
   return book ? new Promise((end) => book.ends.push(end)) : null;
+}
+
+export function fieldsOut(key: string): Promise<(field: string) => SavesEnd> | null {
+  const book = books.get(key);
+  return book ? new Promise((ended) => book.ends.push((_, endOf) => ended(endOf))) : null;
 }
 
 export async function saveInTurn<P>(
@@ -365,7 +373,7 @@ export async function saveInTurn<P>(
   const press = book.presses;
   for (const part of parts) {
     const now = book.owed.get(part.field);
-    if (!isOwed(part) && now?.by !== by) continue;
+    if (now?.by !== by && (!isOwed(part) || (part.answers !== undefined && now && (now.why === null ? now.value !== part.value : !ends(part, now))))) continue;
     letGo(now);
     book.owed.set(part.field, { ...part, press, by, why: null, already: false });
   }
