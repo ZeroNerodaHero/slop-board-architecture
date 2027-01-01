@@ -1690,7 +1690,7 @@ interface ChannelOwed {
 
 function bothSeers(before: ChannelOwed['seers'], { roles, change }: NonNullable<ChannelOwed['seers']>): ChannelOwed['seers'] {
   if (!before || !change) return { roles, change };
-  if (!before.change) return { roles: change.add };
+  if (!before.change) return { roles: change.add.length > 0 ? change.add : roles };
   const { add, remove } = before.change;
   return {
     roles,
@@ -1732,6 +1732,7 @@ function channelOwed(presses: ChannelDraft[], room: GroupRoom, item: Channel): {
     if (seers === 'send') {
       owed.seers = bothSeers(owed.seers, { roles: seersSent(open, room, item), change: seersPart(open) });
       at.seers = i;
+      older.set(press.opening, {});
     }
     if (seers === 'pick') {
       askedBy = press.opening;
