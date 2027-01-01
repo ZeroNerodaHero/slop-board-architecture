@@ -2245,10 +2245,18 @@ function bothSeers(before: ChannelOwed['seers'], { roles, change }: NonNullable<
 
 interface StoredPart {
   n: number;
+  last: number;
   press: ChannelDraft;
 }
 
 type StoredParts = Partial<Record<'seers' | 'cooldown', StoredPart>>;
+
+function afterStored(draft: ChannelDraft, n: number, stored: StoredPart | undefined): ChannelDraft {
+  if (!stored || n <= stored.n || n > stored.last || !sameOpening(stored.press, draft)) return draft;
+  const { roles, was } = stored.press;
+  const left = draft.was.roles.filter((id) => roles.includes(id) || !was.roles.includes(id));
+  return { ...draft, was: { ...draft.was, roles: [...new Set([...left, ...roles])], hidden: false, theirs: false }, tried: { ...draft.tried, seers: [] }, lent: undefined, given: undefined, touched: undefined };
+}
 
 function olderSeers(older: ChannelOwed['seers'], own: SeersChange, press: ChannelDraft, kept: string[]): ChannelOwed['seers'] {
   const { roles = kept, change } = older ?? {};
@@ -2285,7 +2293,7 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
   presses.forEach((press, i) => {
     const before = presses.slice(0, i).filter((one) => sameOpening(one, press));
     const tried = {
-      seers: [...press.tried.seers, ...before.filter((one) => mayLand(one, 'seers') && (one.stood ? seersPicked(press) !== 'everyone' : seersPicked(one) !== 'hidden' && seersOwed(one, room, item, numbers[presses.indexOf(one)]) === 'send')).map((one) => seersWord(one.roles))],
+      seers: [...press.tried.seers, ...before.filter((one) => mayLand(one, 'seers') && (numbers[presses.indexOf(one)] ?? 0) > (stored.seers?.n ?? -1) && (one.stood ? seersPicked(press) !== 'everyone' : seersPicked(one) !== 'hidden' && seersOwed(one, room, item, numbers[presses.indexOf(one)]) === 'send')).map((one) => seersWord(one.roles))],
       cooldown: [...press.tried.cooldown, ...before.filter((one) => mayLand(one, 'cooldown') && cooldownOwed(one, item)).map((one) => one.cooldown)]
     };
     const open = { ...press, tried };
@@ -2587,9 +2595,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const made: ChannelDraft = { opening: opened(), from: item.name, uid: item.uid, name: item.name, roles: was.roles, cooldown: was.cooldown, closed: item.hidden, was, tried: UNTRIED };
     const key = lineOf(made);
     const presses = allHeld<ChannelDraft>(key);
-    const held = presses.map(({ held: one, n }) => withAnswered(withGiven(withStood(one), room, item), n, item));
+    const stored = storedParts.current.get(key);
+    const held = presses.map(({ held: one, n }) => withAnswered(withGiven(withStood(afterStored(one, n, stored?.seers)), room, item), n, item));
     const numbers = presses.map(({ n }) => n);
-    const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, storedParts.current.get(key)));
+    const so = held.map((_, i) => channelOwed(held.slice(0, i + 1), numbers, room, item, stored));
     const { owed: shown = {}, at: { seers: from } = {} } = so.at(-1) ?? {};
     const lists = so.flatMap(({ owed: { seers } }) => (seers ? [withPart(was.roles, seers)] : []));
     const cooldowns = so.flatMap(({ owed: { cooldown } }) => cooldown ?? []);
@@ -2958,7 +2967,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function noteStored(field: 'seers' | 'cooldown', press: ChannelDraft, n: number) {
     if (field === 'seers') lostSights.current.delete(press.opening);
     const was = storedParts.current.get(lineOf(press));
-    if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press } });
+    if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press, last: Math.max(n, ...allHeld(lineOf(press)).map((one) => one.n)) } });
   }
 
   function tellReplaced(press: Press, item: Channel, refused: [ChannelField, ChannelDraft][]) {

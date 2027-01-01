@@ -14409,6 +14409,46 @@ for (const by of ['the keys', 'the button'] as const)
       assert.deepEqual([first.includes(other), inWindow(), inOpenForm(), puts.length - before], [true, other, '', 0])
     })
 
+for (const by of ['the keys', 'the button'] as const) {
+  const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  for (const mirror of [false, true])
+    for (const road of ['first', 'second'] as const)
+      test(`settings: a second save pressed before the first list was stored does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since when the form is opened again${road === 'second' ? ', after a green that got no answer' : ''}, saved by ${by}`, async () => {
+        storing = true
+        withThree(mirror ? { roles: ['red', 'blue'] } : {})
+        room = { ...room, roles: [...room.roles, role('yellow')] }
+        await openOne()
+        if (road === 'second') {
+          lost = [ROLES_PUT, noLink]
+          await press('channel-role-green')
+          await save()
+          await pass(1500)
+          lost = null
+          await press('channel-role-green')
+          if (!has('channel-name')) await press('channel-open-one')
+        }
+        slow = /^PUT /
+        await press(mirror ? 'channel-role-blue' : 'channel-role-red')
+        type('channel-name', 'news')
+        await save()
+        await press('channel-role-green')
+        await save()
+        const lists = waits.splice(0, 1)
+        await goAll(lists, 300)
+        await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
+        await press('channel-cancel')
+        await press('channel-open-one')
+        assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), mirror ? [true, true, true] : [false, true, true])
+        await press('channel-role-yellow')
+        await save()
+        const n = parts.length
+        await answeredInOrder()
+        await pass(1000)
+        const last = parts.slice(n)
+        assert.deepEqual([last.some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), inWindow()], [false, ''])
+      })
+}
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
