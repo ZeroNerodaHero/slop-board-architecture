@@ -44,7 +44,7 @@ const inRoom =
     return seen ?? shown(server, looked(() => api.group(server, 1)).then(read));
   };
 
-const titled = (name: string, channel?: Pick<Channel, 'kind'>) => `${channel && isVoice(channel) ? '' : '#'}${name}`;
+export const channelTitle = (name: string, channel?: Pick<Channel, 'kind'>) => `${channel && isVoice(channel) ? '' : '#'}${name}`;
 
 type Edited = Pick<Channel, 'uid' | 'name'>;
 
@@ -256,7 +256,7 @@ export const presses = {
       at: [server, 'new channel', name],
       wants: [kind, about],
       doing: 'added',
-      tries: `add ${titled(name, { kind })}`,
+      tries: `add ${channelTitle(name, { kind })}`,
       send: () => api.createChannel(server, name, about, kind),
       look: inRoom(server, (room) => room.channels?.find((channel) => channel.name === name && channel.made_by === store.get(meAtom)) ?? null)
     }),
@@ -267,7 +267,7 @@ export const presses = {
     const orOvertaken = turn && unlessOvertaken(at, fields, turn.pressed.n, true, () => missing);
     const own = (room: GroupRoom) => editedOf(room, now, edit);
     const room = roomHere(server);
-    const called = titled(now.name, room ? own(room) : undefined);
+    const called = channelTitle(now.name, room ? own(room) : undefined);
     const lastWords = () => {
       const last = fields.filter((field) => !turn || !storedSince(at, field, turn.pressed.n));
       return last.length > 0 ? last : fields;
@@ -302,7 +302,7 @@ export const presses = {
     ),
   deleteChannel: (server: string, name: string, uid?: string) => {
     const own = (room: GroupRoom | null) => room?.channels?.find((channel) => (uid ? channel.uid === uid : channel.name === name));
-    const called = titled(name, own(roomHere(server)));
+    const called = channelTitle(name, own(roomHere(server)));
     return press<object | void>({
       at: [server, 'delete channel', uid ?? name],
       doing: 'deleted',

@@ -2268,7 +2268,7 @@ function ManageDialog({
   const inNotice = wordsOf(notice.unsaved, false);
   const noticeId = phone ? 'group-manage-error' : 'group-manage-notice';
 
-  const run: Run = async (work, doing = 'saved', what) => {
+  const run: Run = async (work, doing = 'saved', what, named) => {
     const same = sameAccount();
     hush();
     try {
@@ -2278,7 +2278,7 @@ function ManageDialog({
       if (here.current) {
         const inSight = lineInSight(line.current);
         setTold((now) => withError(now, { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err) }, inSight));
-      } else onUnsaved(undone(doing, what, err));
+      } else onUnsaved(undone(doing, what, err, undefined, named));
     }
   };
 
