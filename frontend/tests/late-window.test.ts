@@ -7663,6 +7663,48 @@ for (const [what, answers, sent, words] of [
     assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[...sent], true, words])
   })
 
+for (const [part, pick, heardAs, later, put, after] of [
+  ['cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }, 'one/cooldown 30', ['cooldown-60']],
+  ['role', picksRole, { roles: ['red'] }, { roles: ['blue'] }, 'one/roles ["red"]', ['role-blue']]
+] as [string, () => Promise<void>, ByOther, ByOther, string, string[]][])
+  for (const [how, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    test(`settings: a ${part} refused by the save sent at once although the page holds it counts as stored, saved with ${how}, and does not go over another owner's newer one`, async () => {
+      await openOne()
+      await pick()
+      type('channel-name', 'news')
+      slow = /^PUT /
+      await save()
+      await elsewhere(heardAs)
+      lost = [/^PUT /, () => {
+        lost = [/\/(roles|cooldown)$|\/one$/, () => says(said.at(-1)!.endsWith('/one') ? 409 : 403, { error: said.at(-1)!.endsWith('/one') ? 'name taken' : 'not allowed' })]
+        throw new TypeError('Failed to fetch')
+      }]
+      await answerAll()
+      lost = null
+      assert.deepEqual(puts, [put, put, 'one "news"'])
+      assert.match(inWindow(), /^(channel name not saved: )?name taken$/)
+      await elsewhere(later)
+      assert.deepEqual(lit(...after), [true])
+      puts.length = 0
+      await nameAndSave('second')
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "second"'], false, ''])
+    })
+
+test('settings: a cooldown stored by the save sent at once follows another owner after who sees the channel was refused', async () => {
+  await openOne()
+  await picksRole()
+  await picksCooldown(30)()
+  lost = [/^PUT /, () => {
+    lost = SEERS_REFUSED
+    throw new TypeError('Failed to fetch')
+  }]
+  await saveKey()
+  await pass(1000)
+  lost = null
+  await elsewhere({ cooldown: 60 })
+  assert.deepEqual([lit('cooldown-30', 'cooldown-60', 'role-red'), keys.save!.dirty], [[false, true, true], true])
+})
+
 const ROLE_GONE: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(404, { error: 'no such role', code: 'role_gone' })]
 const deletes = (id: string) => (room = { ...room, roles: room.roles.filter((one) => one.id !== id) })
 for (const how of ['in turn', 'at once'])
