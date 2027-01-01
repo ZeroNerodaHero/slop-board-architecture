@@ -3142,7 +3142,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (lists && !lists.some((one) => mayLand(one, live, now))) return false;
     if (maySetRoles(open)) return true;
     const isHere = (id: string) => live.roles.some((role) => role.id === id);
-    const adds = lostAdds(open);
+    const adds = lostAdds(withLanding(open));
     if (adds.every(isHere) && adds.some((id) => !keptIds(live, now).includes(id))) return true;
     const over = overOf(open);
     const canLand = open.tried.seers.filter((word) => idsIn(word).every((id) => isHere(id) || over.includes(id)));
