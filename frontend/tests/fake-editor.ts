@@ -567,6 +567,9 @@ Object.assign(globalThis, {
     takeRecords = () => [];
     disconnect() {}
   },
+  XMLSerializer: class {
+    serializeToString = (el: FakeElement) => el.html;
+  },
   ResizeObserver: class {
     observe() {}
     disconnect() {}

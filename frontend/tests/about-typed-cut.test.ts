@@ -4,12 +4,12 @@ import { afterEach, test } from 'node:test';
 import { box, drawn, html, open } from './fake-editor.ts';
 
 const { placesIn, squeezed } = await import('../src/shared-components/about/tail-room.ts');
-const { cutRules, linesChanged } = await import('../src/shared-components/about/typed-cut-words.ts');
+const { cutRules, linesChanged, noMemory } = await import('../src/shared-components/about/typed-cut-words.ts');
 
 type Known = Parameters<typeof cutRules>[1];
 
 const APART = '{font-variant-ligatures:none}';
-const look = (known: Known = new Map()) => cutRules(Object.assign(box(), { id: 'box' }) as unknown as HTMLElement, known);
+const look = (known: Known = new Map(), memory = noMemory()) => cutRules(Object.assign(box(), { id: 'box' }) as unknown as HTMLElement, known, memory);
 let measured: string[] = [];
 const breaks = (...words: string[]) => {
   measured = [];
@@ -70,12 +70,25 @@ test('only a line that changed is measured again', () => {
   const known: Known = new Map();
   breaks('otterpuff', 'fluff');
   look(known);
-  assert.deepEqual(measured, ['otterpuff', 'an', 'otter', 'moss']);
+  assert.deepEqual(measured, ['otterpuff', 'otter']);
   breaks('otterpuff', 'fluff');
   look(known);
   assert.deepEqual(measured, []);
   box().children[2]!.replaceChildren(document.createTextNode('fluff') as never);
   assert.equal(look(known), `#box>:nth-child(1),#box>:nth-child(3)${APART}`);
+  assert.deepEqual(measured, ['fluff']);
+});
+
+test('lines that are alike are measured once, and written again they are not measured', () => {
+  open('otterpuff\n\nan otter\n\notterpuff\n\n**otterpuff** moss');
+  const memory = noMemory();
+  breaks('otterpuff');
+  const rules = look(new Map(), memory);
+  assert.equal(rules, `#box>:nth-child(1),#box>:nth-child(3),#box>:nth-child(4)>:nth-child(1)${APART}`);
+  assert.deepEqual(measured, ['otterpuff', 'otter', 'otterpuff']);
+  open('an otter\n\notterpuff\n\nfluff\n\n**otterpuff** moss');
+  breaks('otterpuff', 'fluff');
+  assert.equal(look(new Map(), memory), `#box>:nth-child(n+2):nth-child(-n+3),#box>:nth-child(4)>:nth-child(1)${APART}`);
   assert.deepEqual(measured, ['fluff']);
 });
 

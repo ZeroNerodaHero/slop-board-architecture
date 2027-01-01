@@ -3,11 +3,18 @@ import { type RefObject, useContext, useLayoutEffect, useRef } from 'react';
 import { onFontArrives } from '@/infra/font-arrivals';
 
 import { breaksInside, drawsJoined, forgetWithFonts, joins, lettersThatFit, longestStretch, MARKER, Refit, runsIn, unspaced } from './cut-words.ts';
-import { NARROWS_AFTER_CUT, placesIn, squeezesFor } from './tail-room.ts';
+import { NARROWS_AFTER_CUT, placesIn, squeezesFor, type Tails } from './tail-room.ts';
 
 export type Known = Map<Element, { words: string; around: (Element | null)[]; cut: Element[]; squeeze: string }>;
 
+type Seen = { cut: number[]; squeeze: string };
+
+export type Memory = { lines: Map<string, Seen>; tails: Map<string, Tails> };
+
+export const noMemory = (): Memory => ({ lines: new Map(), tails: new Map() });
+
 const LINES = 'p,li,h2,h3';
+const LOOKS_KEPT = 3;
 const CHANGES = { childList: true, subtree: true, characterData: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-size', 'data-flush', 'style'] };
 
 function textsFrom(first: Text): Text[] {
@@ -19,13 +26,15 @@ function textsFrom(first: Text): Text[] {
 function holdsCut(texts: Text[], whole: string, from: number, fits: number): boolean {
   const range = document.createRange();
   const place = placesIn(texts);
-  const broken = runsIn(texts.map(({ data }) => data).join('')).filter(({ index, 0: run }) => {
-    if (unspaced(whole, from + index, from + index + run.length, fits) <= fits) return false;
+  const long = runsIn(texts.map(({ data }) => data).join('')).filter(({ index, 0: run }) => unspaced(whole, from + index, from + index + run.length, fits) > fits);
+  if (long.length === 0) return false;
+  const joined = drawsJoined(texts[0]!.parentElement!, long.map(([run]) => run));
+  return long.some(({ index, 0: run }, i) => {
+    if (!joined[i]) return false;
     range.setStart(...place(index));
     range.setEnd(...place(index + run.length));
     return breaksInside(range);
   });
-  return broken.length > 0 && drawsJoined(texts[0]!.parentElement!, broken.map(([run]) => run)).includes(true);
 }
 
 function linesOf(box: HTMLElement): Map<Element, Text[]> {
@@ -90,7 +99,30 @@ function rulesFor(box: HTMLElement, known: Known): string {
   return `${whole.length ? `${whole.join(',')}{font-variant-ligatures:normal}` : ''}${found.length ? `${found.map(({ path }) => path).join(',')}{font-variant-ligatures:none}` : ''}${narrow.join('')}`;
 }
 
-function measure(box: HTMLElement, known: Known, long: readonly { line: HTMLElement; texts: Text[]; fits: number }[]): void {
+const writtenOut = (el: Node) => new XMLSerializer().serializeToString(el);
+
+const openingOf = (el: Element) => writtenOut(el.cloneNode());
+
+function insideOf(line: Element, box: Element): string {
+  let around = '';
+  for (let el = line.parentElement; el && el !== box; el = el.parentElement) around += `${openingOf(el)}>`;
+  return around;
+}
+
+function keep<T>(all: Map<string, T>, key: string, one: T): T {
+  all.delete(key);
+  all.set(key, one);
+  return one;
+}
+
+function forgetOldest(all: Map<string, unknown>, most: number): void {
+  for (const key of all.keys()) {
+    if (all.size <= most) return;
+    all.delete(key);
+  }
+}
+
+function measure(box: HTMLElement, known: Known, long: readonly { line: HTMLElement; texts: Text[]; fits: number; tails: Tails | null }[]): void {
   const before = new Map<HTMLElement, string | null>();
   const dress = (el: HTMLElement, style: Partial<CSSStyleDeclaration>) => {
     if (!before.has(el)) before.set(el, el.getAttribute('style'));
@@ -121,11 +153,13 @@ function measure(box: HTMLElement, known: Known, long: readonly { line: HTMLElem
   }
 }
 
-export function cutRules(box: HTMLElement, known: Known): string {
+export function cutRules(box: HTMLElement, known: Known, memory = noMemory()): string {
   const lines = joins(box.textContent ?? '') ? linesOf(box) : new Map<Element, Text[]>();
   const was = new Map(known);
   known.clear();
-  const long: { line: HTMLElement; texts: Text[]; fits: number }[] = [];
+  const long: { line: HTMLElement; texts: Text[]; fits: number; tails: Tails | null }[] = [];
+  const asked = new Map<string, HTMLElement>();
+  const alike: { line: HTMLElement; key: string }[] = [];
   for (const [one, texts] of lines) {
     const line = one as HTMLElement;
     const words = texts.map(({ data }) => data).join('\n');
@@ -134,11 +168,34 @@ export function cutRules(box: HTMLElement, known: Known): string {
     const same = seen?.words === words && around.every((el, i) => el === seen.around[i]);
     known.set(line, same ? seen : { words, around, cut: [], squeeze: '' });
     if (same || !joins(words.replaceAll('\n', ''))) continue;
+    const inside = line === box ? '' : insideOf(line, box);
+    const key = line === box ? '' : `${inside}${writtenOut(line)}`;
+    if (key) alike.push({ line, key });
+    if (key && (memory.lines.has(key) || asked.has(key))) continue;
+    if (key) asked.set(key, line);
     const fits = lettersThatFit(line);
     const longest = longestStretch(texts.map(({ data }) => data).join('')) - (line.tagName === 'LI' ? 0 : MARKER);
-    if (longest > fits) long.push({ line, texts, fits });
+    if (longest <= fits) continue;
+    const face = `${inside}${openingOf(line)}`;
+    const tails = line === box || line.firstElementChild ? null : keep(memory.tails, face, memory.tails.get(face) ?? new Map());
+    long.push({ line, texts, fits, tails });
   }
   if (long.length > 0) measure(box, known, long);
+  for (const [key, line] of asked) {
+    const { cut, squeeze } = known.get(line)!;
+    const parts = [line, ...line.querySelectorAll('*')];
+    memory.lines.set(key, { cut: cut.map((el) => parts.indexOf(el as HTMLElement)), squeeze });
+  }
+  for (const { line, key } of alike) {
+    const { cut, squeeze } = keep(memory.lines, key, memory.lines.get(key)!);
+    const now = known.get(line)!;
+    now.squeeze = squeeze;
+    if (asked.get(key) === line || cut.length === 0) continue;
+    const parts = [line, ...line.querySelectorAll('*')];
+    now.cut = cut.map((at) => parts[at]!);
+  }
+  forgetOldest(memory.lines, LOOKS_KEPT * (lines.size + 1));
+  forgetOldest(memory.tails, LOOKS_KEPT * (lines.size + 1));
   return rulesFor(box, known);
 }
 
@@ -152,6 +209,7 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
     if (!el || !rules) return;
     forgetWithFonts();
     const known: Known = new Map();
+    let memory = noMemory();
     let shape = '';
     const shapeOf = () => {
       const { width, fontFamily, fontSize } = getComputedStyle(el);
@@ -160,7 +218,7 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
     const changed = new MutationObserver((records) => look(records));
     const look = (records: readonly MutationRecord[] = []) => {
       for (const line of linesChanged([...records, ...changed.takeRecords()], el)) known.delete(line);
-      const now = cutRules(el, known);
+      const now = cutRules(el, known, memory);
       changed.takeRecords();
       if (rules.textContent === now) return;
       rules.textContent = now;
@@ -169,6 +227,7 @@ export function useTypedCutWords(root: RefObject<HTMLElement | null>) {
     const lookAll = () => {
       shape = shapeOf();
       known.clear();
+      memory = noMemory();
       look();
     };
     again.current = () => {

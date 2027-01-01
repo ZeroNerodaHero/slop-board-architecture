@@ -8,6 +8,15 @@ const SPACE_KEEPS = 0.75;
 const LETTER_GIVES = 0.05;
 const STEPS = 20;
 
+const PLAIN = /^[A-Za-z0-9]+$/;
+const TAILS_KEPT = 4000;
+const RESTS_KEPT = 40;
+
+type Tail = { words: string; over: number; space: number };
+type Kept = { broken: boolean; after: Map<string, Tail> };
+
+export type Tails = Map<string, Kept>;
+
 export function placesIn(texts: readonly Text[]): (at: number) => [Text, number] {
   let on = 0;
   let before = 0;
@@ -34,7 +43,19 @@ export function squeezed(words: string, over: number, size: number, space: numbe
   return `${spaces > 0 && left > 0 ? `word-spacing:-${left}px;` : ''}letter-spacing:-${up(each)}px`;
 }
 
-function endsOfBroken(texts: readonly Text[], words: string, fits: number): number[] {
+const alone = (words: string, from: number, at: number) => from > 0 && words[from - 1] === ' ' && (at === words.length || words[at] === ' ') && PLAIN.test(words.slice(from, at));
+
+function tailKept({ after }: Kept, ended: string, end: number): Tail | undefined {
+  for (const [rest, tail] of after) if (ended.startsWith(rest, end)) return tail;
+  return undefined;
+}
+
+function restOf(ended: string, end: number, to: number): string {
+  const space = ended.indexOf(' ', to + 1);
+  return ended.slice(end, space < 0 ? undefined : space + 1);
+}
+
+function brokenIn(texts: readonly Text[], words: string, fits: number, tails: Tails | null): { end: number; kept?: Kept }[] {
   const range = document.createRange();
   const place = placesIn(texts);
   const breaks = (from: number, to: number) => {
@@ -42,14 +63,22 @@ function endsOfBroken(texts: readonly Text[], words: string, fits: number): numb
     range.setEnd(...place(to));
     return breaksInside(range);
   };
-  const ends: number[] = [];
+  const found: { end: number; kept?: Kept }[] = [];
   let from = 0;
   for (let at = 0; at <= words.length; at += 1) {
     if (at < words.length && !SPACE.test(words[at]!)) continue;
-    if (at - from > fits && breaks(from, at)) ends.push(at);
+    if (at - from > fits) {
+      const word = words.slice(from, at);
+      let kept = tails && alone(words, from, at) ? tails.get(word) : undefined;
+      if (!kept) {
+        kept = { broken: breaks(from, at), after: new Map() };
+        if (tails && alone(words, from, at)) tails.set(word, kept);
+      }
+      if (kept.broken) found.push(tails?.get(word) === kept ? { end: at, kept } : { end: at });
+    }
     from = at + 1;
   }
-  return ends;
+  return found;
 }
 
 function rowAround(texts: readonly Text[], words: string, end: number): [number, number] | null {
@@ -100,24 +129,40 @@ function rowIn(texts: readonly Text[], from: number, to: number, probe: HTMLElem
   return { row, spaces };
 }
 
-export function squeezesFor(lines: readonly { line: HTMLElement; texts: readonly Text[]; fits: number }[]): Map<Element, string> {
+export function squeezesFor(lines: readonly { line: HTMLElement; texts: readonly Text[]; fits: number; tails: Tails | null }[]): Map<Element, string> {
   const found = new Map<Element, string>();
   const probe = document.createElement('div');
   probe.setAttribute('aria-hidden', 'true');
   probe.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;contain:strict;width:1px;height:1px;white-space:pre';
-  const rows = lines.flatMap(({ line, texts, fits }) => {
+  const rows = lines.flatMap(({ line, texts, fits, tails }) => {
     const words = texts.map(({ data }) => data).join('');
-    return endsOfBroken(texts, words, fits).flatMap((end) => {
+    const ended = `${words}\n`;
+    const asked = new Set<string>();
+    if (tails && tails.size > TAILS_KEPT) tails.clear();
+    return brokenIn(texts, words, fits, tails).flatMap(({ end, kept }): { line: HTMLElement; tail: () => Tail }[] => {
+      const known = kept && tailKept(kept, ended, end);
+      if (known) return [{ line, tail: () => known }];
+      if (kept && kept.after.size > RESTS_KEPT) kept.after.clear();
       const row = rowAround(texts, words, end);
-      return row ? [{ line, words: words.slice(...row), ...rowIn(texts, ...row, probe) }] : [];
+      if (!row) return [];
+      const rest = restOf(ended, end, row[1]);
+      const key = `${words.slice(words.lastIndexOf(' ', end - 1) + 1, end)} ${rest}`;
+      if (kept && asked.has(key)) return [];
+      asked.add(key);
+      const { row: wide, spaces } = rowIn(texts, ...row, probe);
+      const tail = () => {
+        const one = { words: words.slice(...row), over: wide.getBoundingClientRect().width - roomIn(line), space: spaces.length > 0 ? Math.min(...spaces.map((gap) => gap.getBoundingClientRect().width)) : 0 };
+        kept?.after.set(rest, one);
+        return one;
+      };
+      return [{ line, tail }];
     });
   });
-  if (rows.length === 0) return found;
-  document.body.append(probe);
-  const most = new Map<HTMLElement, { words: string; over: number; space: number }>();
-  for (const { line, words, row, spaces } of rows) {
-    const over = row.getBoundingClientRect().width - roomIn(line);
-    if (over > (most.get(line)?.over ?? 0)) most.set(line, { words, over, space: spaces.length > 0 ? Math.min(...spaces.map((one) => one.getBoundingClientRect().width)) : 0 });
+  if (probe.firstChild) document.body.append(probe);
+  const most = new Map<HTMLElement, Tail>();
+  for (const { line, tail } of rows) {
+    const one = tail();
+    if (one.over > (most.get(line)?.over ?? 0)) most.set(line, one);
   }
   probe.remove();
   for (const [line, { words, over, space }] of most) {
