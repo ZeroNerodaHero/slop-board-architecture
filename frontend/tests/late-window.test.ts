@@ -15936,12 +15936,16 @@ for (const by of ['the keys', 'the button'] as const)
 
 for (const by of ['the keys', 'the button'] as const) {
   const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const numbered = (save_seq: number) => {
+    room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+  }
   for (const mirror of [false, true])
     for (const road of ['first', 'second'] as const)
       test(`settings: a second save pressed before the first list was stored does not ${mirror ? 'take off the blue' : 'give back the red'} another owner changed since when the form is opened again${road === 'second' ? ', after a green that got no answer' : ''}, saved by ${by}`, async () => {
         storing = true
         withThree(mirror ? { roles: ['red', 'blue'] } : {})
         room = { ...room, roles: [...room.roles, role('yellow')] }
+        numbered(7)
         await openOne()
         if (road === 'second') {
           lost = [ROLES_PUT, noLink]
@@ -15960,6 +15964,7 @@ for (const by of ['the keys', 'the button'] as const) {
         await save()
         const lists = waits.splice(0, 1)
         await goAll(lists, 300)
+        numbered(9)
         await elsewhere({ roles: mirror ? ['red', 'blue'] : ['blue'] })
         await press('channel-cancel')
         await press('channel-open-one')
@@ -15967,12 +15972,15 @@ for (const by of ['the keys', 'the button'] as const) {
         await press('channel-role-yellow')
         await save()
         const n = parts.length
+        let seen: number | undefined
         lost = [ROLES_PUT, () => {
           lost = null
+          seen = (turns.at(-1) as { seen?: number }).seen
           return says(409, { error: 'changed somewhere else', code: 'save_left' })
         }]
         await answeredInOrder()
         assert.equal(lost, null)
+        assert.equal(seen, 7)
         await pass(1000)
         const last = parts.slice(n)
         assert.deepEqual([last.some((one) => one?.[mirror ? 'remove' : 'add'].includes(mirror ? 'blue' : 'red')), inWindow()], [false, ''])
