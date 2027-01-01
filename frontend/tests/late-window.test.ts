@@ -23671,3 +23671,41 @@ for (const how of ['in turn', 'at once'])
         }
         assert.deepEqual([puts, has('channel-name'), inWindow(), stage.shown], [[], !/by the button$|before$/.test(at), '', []])
       })
+
+for (const maker of [true, false])
+  for (const at of ['in the open form', 'after cancel'])
+    for (const how of ['in turn', 'at once'])
+      for (const by of ['the button', 'the keys'])
+        test(`a role taken off and saved with a name is told once as not allowed ${at} when ${maker ? 'the one who made the channel' : 'she'} loses the power to set it while the name is out, ${how}, saved by ${by}`, async () => {
+          const isOpen = at === 'in the open form'
+          byOther({ hidden: true })
+          await openOne()
+          await press('channel-role-red')
+          await saveKey()
+          await elsewhere({ roles: ['red'], hidden: false })
+          await press('channel-role-red')
+          puts.length = 0
+          slow = /^PUT /
+          type('channel-name', 'news')
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+          if (!isOpen) await press('channel-cancel')
+          if (maker) await mayOrder(false)
+          else {
+            EDIT_GONE[1]()
+            heard({ what: 'seers' })
+            await pass(300)
+          }
+          if (how === 'at once') breaksOnce()
+          await answerAll()
+          await pass(600)
+          const staysOpen = isOpen && maker
+          const told = `${staysOpen ? 'channel' : '#news'} visibility not saved: not allowed`
+          assert.deepEqual([rolePuts(), inWindow(), has('channel-name'), stage.shown], [[], told, staysOpen, []])
+          slow = null
+          if (!maker) return
+          if (!staysOpen) await press('channel-open-news')
+          type('channel-name', 'songs')
+          await saveKey()
+          await pass(600)
+          assert.deepEqual([rolePuts(), puts.at(-1), inWindow()], [[], 'news "songs"', ''])
+        })
