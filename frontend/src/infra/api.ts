@@ -915,7 +915,8 @@ function uploadWithProgress<T>(
         data = null;
       }
       if (status >= 200 && status < 300) {
-        resolve(data as T);
+        if (data === null) reject(new ApiError(failed, CUT_SHORT));
+        else resolve(data as T);
         return;
       }
       const said = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : '';
