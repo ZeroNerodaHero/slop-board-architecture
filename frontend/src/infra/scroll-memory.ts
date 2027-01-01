@@ -17,7 +17,7 @@ const STEADY = 10;
 const STOP = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 const LANDING = 'data-landing';
 const LANDED = 'room';
-const NAMED_NEWS = /^\/news\/[^/]/;
+const NEWS = /^\/news(?:\/|$)/;
 
 function load(): Map<string, number> {
   try {
@@ -33,7 +33,6 @@ const tops = load();
 let last: Location | null = null;
 let wanted: { key: string; to: Landing; first: boolean } | null = null;
 let chase = 0;
-let unread: string | null = null;
 let quit = () => {};
 
 function save(): void {
@@ -45,7 +44,7 @@ function save(): void {
 }
 
 export function pageOf(path: string): string {
-  return /^\/groups\/[^/]+/.exec(path)?.[0] ?? path;
+  return NEWS.test(path) ? '/' : (/^\/groups\/[^/]+/.exec(path)?.[0] ?? path);
 }
 
 export function freshTop(path: string): Landing {
@@ -55,7 +54,7 @@ export function freshTop(path: string): Landing {
 }
 
 export function topFor(prev: Location | null, next: Location, action: Action, saved: (key: string) => number | undefined): Landing | null {
-  if (next.hash || NAMED_NEWS.test(next.pathname) || (action === 'PUSH' && (next.state as { spot?: unknown } | null)?.spot)) return null;
+  if ((next.hash && !NEWS.test(next.pathname)) || (action === 'PUSH' && (next.state as { spot?: unknown } | null)?.spot)) return null;
   if (prev && (action === 'REPLACE' || pageOf(prev.pathname) === pageOf(next.pathname))) return null;
   if (!prev) return freshTop(next.pathname) === 'mark' ? 'mark' : (saved(next.key) ?? 0);
   if (action === 'POP') return saved(next.key) ?? freshTop(next.pathname);
@@ -72,14 +71,8 @@ export function markTop(): { y: number; final: boolean } | null {
   return { y, final: mark.getAttribute(LANDING) === LANDED };
 }
 
-export const keptTop = (key: string): number | undefined => (key === 'default' ? undefined : tops.get(key));
-
-export function keepsNoTop(key: string | null): void {
-  unread = key;
-}
-
 function keep(): void {
-  if (!last || last.key === unread) return;
+  if (!last) return;
   tops.delete(last.key);
   tops.set(last.key, pageTop());
   save();

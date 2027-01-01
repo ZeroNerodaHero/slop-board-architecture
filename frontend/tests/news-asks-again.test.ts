@@ -11,7 +11,7 @@ await setStage(
     [/\/news-words\.tsx$/, `export const NewsWords = ({ body }) => shows('row ' + body)`],
     [/\/ThreadPreviewCard\.tsx$/, 'export const ThreadPreviewCard = ({ children }) => children ?? null'],
     [/\/NewsPreviewCard\.tsx$/, 'export const useNewsPreviewAhead = () => undefined; export const NewsPreviewCard = ({ children }) => children ?? null'],
-    [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
+    [/\/PhoneTabs\.tsx$/, 'export const PhoneHead = () => null'],
     [/\/(Tooltip|ExternalLink|clock|lead-thumb)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as Ago, none as LastPost, none as LeadThumb }; export const useNow = () => Date.now(); export const Tooltip = ({ children }) => children ?? null']
   ],
   '/news'
@@ -21,7 +21,8 @@ const { startEvents } = await import('../src/infra/events.ts')
 const { queryClient } = await import('../src/infra/query-client.ts')
 const { meAtom } = await import('../src/infra/atoms/auth-atoms.ts')
 const { store } = await import('../src/infra/store.ts')
-const { NewsPage } = await import('../src/app/home/NewsPage.tsx')
+const { createElement } = await import('react')
+const { NewsWindow } = await import('../src/app/home/NewsWindow.tsx')
 const { SiteNews } = await import('../src/app/home/boards-feed.tsx')
 
 let failure: (() => Response) | null = null
@@ -35,8 +36,9 @@ stage.answer = (path) => {
 }
 const asks = () => stage.asks.filter((ask) => ask.path.startsWith('/api/news'))
 const gaps = () => asks().slice(1).map((ask, i) => ask.at - asks()[i]!.at)
+const News = () => createElement(NewsWindow, { open: true, onClose: () => undefined })
 const open = async (at: string) => {
-  await openPage(at, { '/news/:slug?': NewsPage, '/home': SiteNews })
+  await openPage(at, { '/news/:slug?': News, '/home': SiteNews })
   await pass(150)
 }
 const fail = async (at: string) => {
@@ -266,7 +268,7 @@ test('an ask nobody answers is given up and asked again', async () => {
   assert.deepEqual(stage.shown, ['row one 1'])
 })
 
-test('from home to the news page while it waits stays one row of asks', async () => {
+test('from home to the news while it waits stays one row of asks', async () => {
   await fail('/home')
   go('/news')
   await pass(150)

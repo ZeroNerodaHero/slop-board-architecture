@@ -103,6 +103,11 @@ function homeOrigin(origin: string): boolean {
   return origin === '/' || origin.startsWith('/?') || origin.startsWith('/#');
 }
 
+export function stepsToHome(key: string): number | null {
+  const trail = trails.get(key);
+  return trail && homeOrigin(trail.origin) ? trail.depth : null;
+}
+
 export function useBackTarget(): { to: string; label: string; onClick?: (e: MouseEvent<HTMLAnchorElement>) => void } {
   const location = useLocation();
   const navigate = useNavigate();

@@ -294,6 +294,56 @@ mod tests {
 
     #[tokio::test]
     #[ignore]
+    async fn the_news_come_in_pages_and_the_old_answer_stays() {
+        let d = Desk::open().await;
+        let mine: Vec<Uuid> = {
+            let mut made = Vec::new();
+            for _ in 0..12 {
+                made.insert(0, d.writes(true, &[]).await);
+            }
+            made
+        };
+        let read = async |query: &str| -> Value { d.http.get(format!("{}/api/news{query}", d.base)).send().await.unwrap().json().await.unwrap() };
+        let ids = |answer: &Value| -> Vec<Uuid> { answer["posts"].as_array().unwrap().iter().map(|p| serde_json::from_value(p["id"].clone()).unwrap()).collect() };
+        let of_mine = |all: Vec<Uuid>| -> Vec<Uuid> { all.into_iter().filter(|id| mine.contains(id)).collect() };
+
+        let old = read("").await;
+        assert_eq!(old.as_object().unwrap().keys().collect::<Vec<_>>(), ["posts"]);
+        assert_eq!(of_mine(ids(&old)), mine);
+
+        let mut seen = Vec::new();
+        let mut query = "?limit=5".to_owned();
+        loop {
+            let page = read(&query).await;
+            assert!(ids(&page).len() <= 5);
+            seen.extend(ids(&page));
+            if mine.iter().all(|id| seen.contains(id)) {
+                break;
+            }
+            query = format!("?limit=5&before={}", page["next"].as_str().unwrap());
+        }
+        assert_eq!(of_mine(seen), mine, "each once, newest first");
+
+        let far = mine[10];
+        let slug = old["posts"].as_array().unwrap().iter().find(|p| p["id"] == json!(far)).unwrap()["slug"].as_str().unwrap().to_owned();
+        for name in [far.to_string(), slug.clone()] {
+            let page = read(&format!("?limit=2&at={name}")).await;
+            assert_eq!((&page["at"], ids(&page).contains(&far), ids(&page).len() > 10), (&json!(far), true, true));
+        }
+        let gone = read("?limit=2&at=nobody-wrote-this").await;
+        assert_eq!((&gone["at"], ids(&gone).len()), (&Value::Null, 2));
+
+        let titles = read("?titles=true").await["titles"].as_array().unwrap().clone();
+        let row = titles.iter().find(|t| t["id"] == json!(far)).unwrap();
+        assert_eq!((&row["slug"], &row["title"], row["publishedAt"].is_i64(), row.get("body")), (&json!(slug), &json!("pictures"), true, None));
+        assert_eq!(d.http.get(format!("{}/api/news?before=nonsense", d.base)).send().await.unwrap().status(), 400);
+        for id in mine {
+            d.deletes(id).await;
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
     async fn pictures_keep_their_order_and_an_edit_without_them_leaves_them() {
         let d = Desk::open().await;
         let (a, b, c) = (d.adds(40, 30).await, d.adds(30, 40).await, d.adds(90, 10).await);

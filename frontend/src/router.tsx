@@ -24,7 +24,7 @@ import { useIsMobile } from '@/infra/mobile';
 import { onBackOnline, pageBusy, pageShown, pageWaits, retryPages, stepsBackTo, subscribePages, trackHeldPages } from '@/infra/lazy-load';
 import { cleanName } from '@/infra/names';
 import { openAtPost, threadAtPost } from '@/infra/post-link';
-import { loadHomePage, loadServerPage } from '@/infra/prefetch';
+import { loadHomePage, loadNewsWindow, loadServerPage } from '@/infra/prefetch';
 import { pressOnce } from '@/infra/press-once';
 import { leaveTrails, trackBackTrails } from '@/infra/back-trail';
 import { trackScroll, useScrollMemory } from '@/infra/scroll-memory';
@@ -284,7 +284,6 @@ function Shell() {
 const HomePage = lazyPage(() => loadHomePage().then((m) => ({ default: m.HomePage })));
 const BoardStage = lazyPage(() => import('@/app/board/stage').then((m) => ({ default: m.BoardStage })));
 const BoardIndex = lazyPage(() => import('@/app/board/index-page').then((m) => ({ default: m.BoardIndex })));
-const NewsPage = lazyPage(() => import('@/app/home/NewsPage').then((m) => ({ default: m.NewsPage })));
 const ExplorePage = lazyPage(() => import('@/app/explore/ExplorePage').then((m) => ({ default: m.ExplorePage })));
 const ServerPage = lazyPage(() => loadServerPage().then((m) => ({ default: m.ServerPage })));
 const AuthPage = lazyPage(() => import('@/app/auth/AuthPage').then((m) => ({ default: m.AuthPage })));
@@ -361,8 +360,14 @@ export const router = createBrowserRouter([
         element: <Shell />,
         errorElement: <CrashPage />,
         children: [
-          { path: '/', handle: HomePage.load, element: <HomePage /> },
-          { path: '/news/:slug?', handle: NewsPage.load, element: <NewsPage /> },
+          {
+            handle: HomePage.load,
+            element: <HomePage />,
+            children: [
+              { path: '/', element: null },
+              { path: '/news/:slug?', handle: loadNewsWindow, element: null }
+            ]
+          },
           { path: '/board', handle: BoardIndex.load, element: <BoardIndex /> },
           {
             path: '/board/:board',

@@ -1,6 +1,6 @@
 import { useAtomValue } from 'jotai'
 import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 
 import { HOME_VIEWS, homePath, type RailMark, railAt, rowAt, viewAt, wordShows } from '@/app/home/front-page'
 import { useKeptTop } from '@/app/home/kept-top'
@@ -64,7 +64,10 @@ function useTabsWidth(tabs: RefObject<HTMLDivElement | null>) {
 function usePager(pages: RefObject<HTMLDivElement | null>, tabs: RefObject<HTMLDivElement | null>, bar: RefObject<HTMLSpanElement | null>, fill: RefObject<HTMLSpanElement | null>) {
   const [params] = useSearchParams()
   const navigate = useNavigate()
-  const asked = viewAt(params.get('view'))
+  const { pathname } = useLocation()
+  const view = viewAt(params.get('view'))
+  const [asked, setAsked] = useState(view)
+  if (pathname === '/' && asked !== view) setAsked(view)
   const [at, setAt] = useState(asked)
   const here = useRef(asked)
   const settled = useRef(asked)

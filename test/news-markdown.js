@@ -75,7 +75,7 @@ async function run(engine, type) {
     check(`${at}: only the safe links are links`, list.links.join() === '/board/tech,https://docs.example/start', list.links.join());
     check(`${at}: numbered lists count on over an empty line`, list.numbers.join() === '1,2,3,99,100' && list.tight === 0, `${list.numbers.join()}, ${list.tight} over their words`);
     check(`${at}: html stays text and the link chip is gone`, list.images === 0 && list.text.includes('<img src=x') && !list.text.includes('nodentity.xyz'));
-    check(`${at}: nothing is wider than the page`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    check(`${at}: nothing is wider than the window`, await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#news-window, #news-pane')].every((el) => el.scrollWidth <= el.clientWidth)));
     await page.click('#news-list a[href="https://docs.example/start"]');
     check(`${at}: a link out asks first`, (await page.locator('#leave-site').count()) === 1);
     await page.keyboard.press('Escape');

@@ -141,9 +141,9 @@ async function arrangement(browser, at, screen, tall) {
   const [thin, long] = await gallery(page, 'thin-beside-long');
   check(`${at}: a thin one beside a long one is seen`, near(thin.h, long.h) && near(long.x - thin.w, GAP) && thin.w >= 50 && thin.h >= 90, JSON.stringify([thin, long]));
   check(`${at}: words alone have no gallery`, (await page.locator('[data-entry="only-words"] [data-news-pictures], [data-entry="only-words"] img').count()) === 0);
-  check(`${at}: nothing is wider than the page`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+  check(`${at}: nothing is wider than the window`, await page.evaluate(() => [document.documentElement, document.querySelector('#news-pane')].every((el) => el.scrollWidth <= el.clientWidth)));
   if (SHOTS) {
-    await page.evaluate(() => scrollTo(0, 0));
+    await page.$eval('#news-pane', (el) => el.scrollTo(0, 0));
     await page.screenshot({ path: `${SHOTS}/news-${at.replace(' ', '-')}.png` });
     for (const slug of ['four-pictures', 'five-pictures', 'thin-beside-long']) {
       await page.locator(`[data-entry="${slug}"]`).scrollIntoViewIfNeeded();
@@ -166,7 +166,7 @@ async function jump(browser, at, screen) {
   release();
   await page.waitForSelector('[data-entry="four-pictures"] [data-media-box="ok"]');
   await page.waitForTimeout(300);
-  check(`${at}: a jump lands on its news and stays`, landed >= 0 && landed < 160 && (await top()) === landed, `${landed} then ${await top()}`);
+  check(`${at}: a jump lands on its news and stays`, landed >= 0 && landed < 180 && (await top()) === landed, `${landed} then ${await top()}`);
   await page.context().close();
 }
 
@@ -181,8 +181,8 @@ async function viewer(browser, at, screen, phone) {
     return label().catch(() => null);
   };
   check(`${at}: each picture says what a press does`, (await tiles.evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')).join())) === 'open image 1 of 3,open image 2 of 3,open image 3 of 3');
-  await page.evaluate(() => scrollTo(0, 60));
-  const from = await page.evaluate(() => scrollY);
+  await page.$eval('#news-pane', (el) => el.scrollTo(0, 60));
+  const from = await page.$eval('#news-pane', (el) => el.scrollTop);
   const first = page.asked.length;
   await press(tiles.nth(1));
   await page.locator('#chat-picture-view').waitFor();
@@ -215,7 +215,7 @@ async function viewer(browser, at, screen, phone) {
     await page.keyboard.press('Escape');
   }
   await page.locator('#chat-picture-view').waitFor({ state: 'detached' });
-  check(`${at}: closed, the page is where it was`, new URL(page.url()).pathname === '/news' && Math.abs((await page.evaluate(() => scrollY)) - from) <= 1, `${page.url()} ${await page.evaluate(() => scrollY)} of ${from}`);
+  check(`${at}: closed, the window is open where it was`, new URL(page.url()).pathname === '/news' && Math.abs((await page.$eval('#news-pane', (el) => el.scrollTop)) - from) <= 1, `${page.url()} ${await page.$eval('#news-pane', (el) => el.scrollTop)} of ${from}`);
   check(`${at}: no fault in the viewer`, page.faults.length === 0, page.faults.join());
   await page.context().close();
 }

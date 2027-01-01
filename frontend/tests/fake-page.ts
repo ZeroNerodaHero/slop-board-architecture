@@ -58,6 +58,7 @@ const nodeOf = (name: string): FakeNode => ({
   querySelector: () => null,
   querySelectorAll: () => [],
   contains: () => false,
+  closest: () => null,
   getBoundingClientRect: () => ({ top: 0, left: 0, width: 0, height: 0 }),
   ...Object.fromEntries(['focus', 'scrollTo', 'showModal', 'close', 'addEventListener', 'removeEventListener', 'setAttribute', 'removeAttribute', 'append', 'prepend', 'remove', 'appendChild', 'insertBefore', 'removeChild'].map((what) => [what, nothing]))
 })

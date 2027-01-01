@@ -15,6 +15,7 @@ import { Gallery } from '@/app/home/gallery'
 import { useKeptTop } from '@/app/home/kept-top'
 import { NEWS_KEY, newsCopy } from '@/app/home/last-news'
 import { NewsPreviewCard, useNewsPreviewAhead } from '@/app/home/NewsPreviewCard'
+import { bringNewsWindow } from '@/app/home/news-open'
 import { newsSlot } from '@/app/home/news-slot'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsWords } from '@/app/home/news-words'
@@ -159,13 +160,15 @@ function NewPosts() {
   )
 }
 
+const NO_NEWS: SiteNewsPost[] = []
 
-export function useSiteNews() {
-  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnWindowFocus: olderThan(60_000), meta: comesBack(), ...TAB_LONG })
+export function useSiteNews(refetchOnMount: true | ReturnType<typeof olderThan> = true) {
+  const query = useQuery({ queryKey: NEWS_KEY, queryFn: () => getSiteNews(loadOptions(NEWS_KEY)), refetchOnMount, refetchOnWindowFocus: olderThan(60_000), meta: comesBack(), ...TAB_LONG })
   const { failure, retry } = useFirstLoad(NEWS_KEY, query.refetch)
   const failed = !!failure || (query.isError && !query.data)
   return {
-    posts: query.data?.posts ?? [],
+    posts: query.data?.posts ?? NO_NEWS,
+    next: query.data?.next ?? null,
     loading: query.isPending && !failed,
     failed,
     retrying: query.isFetching && !failure,
@@ -187,7 +190,7 @@ function HeadlineRow({ item }: { item: SiteNewsPost }) {
   const [onAge, setOnAge] = useState(false)
   return (
     <NewsPreviewCard post={item} off={onAge}>
-      <Link to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
+      <Link id={`home-news-${item.id}`} to={newsPath(item)} className={cn(ROW_LINK, NEWS_COLS)}>
         <span className={cn(CUT, 'font-semibold text-textPrimary')}>{item.title}</span>
         <span className={CUT}>
           <NewsWords body={item.body} />
@@ -217,7 +220,7 @@ export function SiteNews() {
         </h2>
         {tab === 'media' ? <Gallery place="feed-media" className="h-[13.25rem]" hovers /> : <NewPosts />}
       </section>
-      <section aria-labelledby="home-news-title" data-title="site news" className={PANE}>
+      <section aria-labelledby="home-news-title" data-title="site news" className={PANE} onPointerDown={bringNewsWindow}>
         <h2 className="flex min-h-9 items-center">
           <Link id="home-news-title" to="/news" className={cn(SECTION_TITLE, OFFLINE_LINE, 'text-sm', NEWS_LINK)}>
             site news

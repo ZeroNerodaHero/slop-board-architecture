@@ -16,10 +16,26 @@ export interface SiteNewsPost {
   images?: SiteNewsPicture[]
 }
 
+export type SiteNewsTitle = Pick<SiteNewsPost, 'id' | 'slug' | 'title' | 'publishedAt'>
+
 export interface GetSiteNewsResponse {
   posts: SiteNewsPost[]
+  next?: string | null
+  at?: string | null
 }
 
+export const NEWS_PAGE = 8
+export const NEWS_MOST = 200
+
 export function getSiteNews(options?: RequestOptions): Promise<GetSiteNewsResponse> {
-  return request<GetSiteNewsResponse>('GET', '/api/news', undefined, options)
+  return request<GetSiteNewsResponse>('GET', `/api/news?limit=${NEWS_PAGE}`, undefined, options)
+}
+
+export function getOlderNews(before: string, at?: string): Promise<GetSiteNewsResponse> {
+  const query = new URLSearchParams({ limit: String(NEWS_PAGE), before, ...(at ? { at } : {}) })
+  return request<GetSiteNewsResponse>('GET', `/api/news?${query}`)
+}
+
+export async function getNewsTitles(): Promise<SiteNewsTitle[]> {
+  return (await request<{ titles?: SiteNewsTitle[] }>('GET', '/api/news?titles=true')).titles ?? []
 }

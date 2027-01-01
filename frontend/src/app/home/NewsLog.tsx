@@ -1,28 +1,26 @@
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
-import { useNewsJump } from '@/app/home/news-jump'
 import { byMonth, newsAgo, newsDay, newsMoment } from '@/app/home/news-log'
 import { NewsPictures } from '@/app/home/news-pictures'
 import { newsPath } from '@/app/home/news-slug'
 import { NewsBody } from '@/app/home/news-text'
-import type { SiteNewsPost } from '@/contracts/get-site-news'
+import type { SiteNewsPost, SiteNewsTitle } from '@/contracts/get-site-news'
+import { Button } from '@/shared-components/Button'
 import { Bone } from '@/shared-components/Skeleton'
 import { Tooltip } from '@/shared-components/Tooltip'
 import { cn } from '@/utils/cn'
 
-export const NEWS_PAGE =
-  'grid grid-cols-[minmax(0,760px)_240px] items-start justify-center gap-x-20 pb-2 pt-2 max-xl:gap-x-10 max-lg:grid-cols-[minmax(0,760px)_200px] max-lg:gap-x-6 max-md:block max-md:p-0 max-md:pb-8'
 export const LOG =
-  'relative min-h-64 before:absolute before:bottom-0 before:left-[calc(6.25rem+3px)] before:top-1.5 before:w-px before:bg-primaryStroke max-md:before:hidden'
+  'relative min-h-64 before:absolute before:bottom-0 before:left-[calc(5.375rem+4px)] before:top-1.5 before:w-px before:bg-primaryStroke max-md:before:hidden'
 const ENTRY =
-  'relative grid scroll-mt-8 max-md:scroll-mt-0 grid-cols-[7.5rem_minmax(0,1fr)] pb-7 before:absolute before:left-[6.25rem] before:top-2.5 before:size-[9px] before:border max-md:block max-md:border-b max-md:border-primaryStroke max-md:px-4 max-md:pb-4 max-md:pt-3 max-md:last:border-b-0 max-md:before:hidden'
+  'relative grid scroll-mt-5 max-md:scroll-mt-0 grid-cols-[6.5rem_minmax(0,1fr)] pb-7 before:absolute before:left-[5.375rem] before:top-2.5 before:size-[9px] before:border max-md:block max-md:border-b max-md:border-primaryStroke max-md:px-4 max-md:pb-4 max-md:pt-3 max-md:last:border-b-0 max-md:before:hidden'
 const NODES = {
-  plain: 'before:border-secondaryStroke before:bg-background',
+  plain: 'before:border-secondaryStroke before:bg-backgroundSecondary',
   new: 'before:border-primaryBlue before:bg-primaryBlue',
   bad: 'before:border-decrease before:bg-decrease'
 }
-const GUTTER = 'flex w-[5.75rem] flex-col font-code max-md:w-auto max-md:flex-row'
+const GUTTER = 'flex w-[5.125rem] flex-col font-code max-md:w-auto max-md:flex-row'
 const DATE = 'whitespace-nowrap text-xs leading-7 text-textSecondary max-md:leading-5'
 const AGO =
   "whitespace-nowrap text-[0.6875rem] leading-4 text-textTertiary max-md:flex max-md:text-xs max-md:leading-5 max-md:before:mx-1.5 max-md:before:content-['·']"
@@ -41,6 +39,7 @@ export function NewsAgo({ at, now }: { at: number; now: number }) {
 }
 
 interface NewsEntryProps {
+  id?: string
   as?: 'li' | 'div'
   slug?: string
   node?: keyof typeof NODES
@@ -49,9 +48,9 @@ interface NewsEntryProps {
   children: ReactNode
 }
 
-export function NewsEntry({ as: Tag = 'li', slug, node = 'plain', date, ago, children }: NewsEntryProps) {
+export function NewsEntry({ as: Tag = 'li', id, slug, node = 'plain', date, ago, children }: NewsEntryProps) {
   return (
-    <Tag data-entry={slug} className={cn(ENTRY, NODES[node])}>
+    <Tag id={id} data-entry={slug} className={cn(ENTRY, NODES[node])}>
       <div data-gutter className={GUTTER}>
         <span className={DATE}>{date}</span>
         {ago && <span className={AGO}>{ago}</span>}
@@ -97,6 +96,28 @@ export function NewsBones({ title, last }: { title: string; last: string }) {
   )
 }
 
+export function NewsMissed({ missed, onRetry }: { missed: boolean; onRetry: () => void }) {
+  return (
+    <NewsEntry id="news-more" node={missed ? 'bad' : 'plain'} date={<BoneLine box={cn('h-7 max-md:h-5', missed && 'invisible')} bone="h-3 w-11" />}>
+      <div role="status" className="relative">
+        <div className={cn(missed && 'invisible')}>
+          <BoneLine box="h-7 max-md:h-[44px]" bone="h-3.5 w-[46%]" />
+          <BoneLine box="h-6" bone="h-3 w-full" />
+          <BoneLine box="h-6" bone="h-3 w-[92%] max-md:w-[70%]" />
+        </div>
+        {missed && (
+          <div className="absolute inset-x-0 top-0">
+            <p className={NOTE_STRONG}>news did not load</p>
+            <Button id="news-more-retry" size="sm" className={`mt-2 ${NEWS_BUTTON}`} onClick={onRetry}>
+              try again
+            </Button>
+          </div>
+        )}
+      </div>
+    </NewsEntry>
+  )
+}
+
 export function NewsToday({ now, node, ago, children }: { now: number; node?: keyof typeof NODES; ago?: string; children: ReactNode }) {
   return (
     <div className={LOG}>
@@ -108,13 +129,12 @@ export function NewsToday({ now, node, ago, children }: { now: number; node?: ke
 }
 
 const RAIL =
-  'sticky top-[calc(var(--banner-h,0px)+var(--title-row,3rem)+2rem)] flex max-h-[calc(100dvh-var(--banner-h,0px)-var(--title-row,3rem)-3rem)] flex-col overflow-y-auto overflow-x-hidden max-md:hidden'
-const RAIL_MONTH = 'mt-2 shrink-0 border-t border-primaryStroke pt-1 font-code text-[0.6875rem] font-medium leading-6 text-textTertiary'
+  'relative flex min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain border-r border-primaryStroke bg-background px-2 pb-3 pt-2 max-md:hidden'
+const RAIL_MONTH = 'mt-2 shrink-0 border-t border-primaryStroke px-1.5 pt-1 font-code text-[0.6875rem] font-medium leading-6 text-textTertiary'
 const RAIL_ROW =
-  'grid h-8 shrink-0 grid-cols-[3.5rem_minmax(0,1fr)] items-center rounded-card border-l px-2 text-[0.8125rem] hover:bg-backgroundSecondary hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
+  'grid min-h-8 shrink-0 grid-cols-[2.875rem_minmax(0,1fr)] items-baseline rounded-card border-l px-1.5 py-1.5 text-[0.8125rem] leading-5 hover:bg-backgroundSecondary hover:text-textPrimary focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primaryBlue'
 
-export function NewsJumpRail({ posts }: { posts: SiteNewsPost[] }) {
-  const current = useNewsJump(posts)
+export function NewsJumpRail({ posts, current }: { posts: SiteNewsTitle[]; current: string | undefined }) {
   const rail = useRef<HTMLElement | null>(null)
   const months = useMemo(() => byMonth(posts), [posts])
   useEffect(() => {
@@ -128,7 +148,7 @@ export function NewsJumpRail({ posts }: { posts: SiteNewsPost[] }) {
   }, [current, posts])
   return (
     <nav ref={rail} id="news-rail" aria-labelledby="news-rail-title" className={RAIL}>
-      <h2 id="news-rail-title" className="shrink-0 font-code text-[0.6875rem] font-medium leading-7 text-textTertiary">
+      <h2 id="news-rail-title" className="shrink-0 px-1.5 font-code text-[0.6875rem] font-medium leading-7 text-textTertiary">
         latest
       </h2>
       {months.map((group) => (
@@ -144,7 +164,7 @@ export function NewsJumpRail({ posts }: { posts: SiteNewsPost[] }) {
                 className={cn(RAIL_ROW, on ? 'border-primaryBlue bg-backgroundSecondary text-textPrimary' : 'border-transparent text-textSecondary')}
               >
                 <span className="font-code text-[0.6875rem] text-textTertiary">{newsDay(post.publishedAt)}</span>
-                <span className="truncate">{post.title}</span>
+                <span className="line-clamp-2 break-words">{post.title}</span>
               </Link>
             )
           })}

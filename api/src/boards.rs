@@ -2095,19 +2095,76 @@ fn news_slugs(rows: &[(Uuid, String)]) -> Vec<String> {
         .collect()
 }
 
-async fn news(State(s): State<AppState>) -> Result<Response, ApiError> {
-    let rows: Vec<NewsRow> =
-        sqlx::query_as("SELECT id, slug, title, body, href, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC LIMIT 200").fetch_all(&s.db).await?;
-    let keys: Vec<(Uuid, String)> = sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC").fetch_all(&s.db).await?;
-    let all = news_slugs(&keys);
-    let shown: HashMap<Uuid, String> = keys.iter().map(|k| k.0).zip(all).collect();
-    let mut images = news_pictures::of_news(&s.db, &rows.iter().map(|row| row.0).collect::<Vec<_>>()).await?;
-    let posts: Vec<Value> = rows.into_iter().map(|row| {
-        let slug = shown.get(&row.0).cloned().unwrap_or_else(|| row.0.to_string());
-        let images = images.remove(&row.0);
-        news_json(row, slug, images)
-    }).collect();
-    Ok(cached(json!({ "posts": posts }), 60))
+const NEWS_ALL: usize = 200;
+const NEWS_PAGE: i64 = 8;
+const NEWS_TITLES: usize = 1000;
+
+#[derive(Deserialize)]
+struct NewsQuery {
+    limit: Option<i64>,
+    before: Option<String>,
+    at: Option<String>,
+    titles: Option<bool>,
+}
+
+#[derive(sqlx::FromRow)]
+struct NewsKey {
+    id: Uuid,
+    slug: String,
+    title: String,
+    published_at: DateTime<Utc>,
+}
+
+fn news_page(keys: &[NewsKey], before: Option<(DateTime<Utc>, Uuid)>, at: Option<Uuid>, limit: usize) -> std::ops::Range<usize> {
+    let from = before.map_or(0, |cursor| keys.partition_point(|k| (k.published_at, k.id) >= cursor));
+    let wanted = at.and_then(|id| keys.iter().position(|k| k.id == id)).and_then(|i| i.checked_sub(from));
+    let most = wanted.map_or(limit, |i| (i + limit).min(NEWS_ALL));
+    from..keys.len().min(from + most)
+}
+
+async fn news(State(s): State<AppState>, Query(q): Query<NewsQuery>) -> Result<Response, ApiError> {
+    let keys: Vec<NewsKey> =
+        sqlx::query_as("SELECT id, slug, title, published_at FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC, id DESC").fetch_all(&s.db).await?;
+    let pairs: Vec<(Uuid, String)> = keys.iter().map(|k| (k.id, k.slug.clone())).collect();
+    let mut slugs: HashMap<Uuid, String> = keys.iter().map(|k| k.id).zip(news_slugs(&pairs)).collect();
+    if q.titles == Some(true) {
+        let titles: Vec<Value> =
+            keys.into_iter().take(NEWS_TITLES).map(|k| json!({ "slug": slugs.remove(&k.id), "id": k.id, "title": k.title, "publishedAt": ms(k.published_at) })).collect();
+        return Ok(cached(json!({ "titles": titles }), 60));
+    }
+    let paged = q.limit.is_some() || q.before.is_some() || q.at.is_some();
+    let at = q.at.as_deref().and_then(|name| news_pick(&pairs, name));
+    let page = if paged {
+        let before = q.before.as_deref().map(decode_archive).transpose()?;
+        news_page(&keys, before, at, clamp(q.limit, NEWS_PAGE, 50) as usize)
+    } else {
+        0..keys.len().min(NEWS_ALL)
+    };
+    let next = keys.get(page.clone()).and_then(<[NewsKey]>::last).filter(|_| page.end < keys.len()).map(|k| encode_pair(k.published_at, k.id));
+    let ids: Vec<Uuid> = keys[page].iter().map(|k| k.id).collect();
+    let rows: Vec<NewsRow> = sqlx::query_as(
+        "SELECT id, slug, title, body, href, published_at FROM site_news WHERE id = ANY($1) AND published_at IS NOT NULL ORDER BY published_at DESC, id DESC",
+    )
+    .bind(&ids)
+    .fetch_all(&s.db)
+    .await?;
+    let mut images = news_pictures::of_news(&s.db, &ids).await?;
+    let posts: Vec<Value> = rows
+        .into_iter()
+        .map(|row| {
+            let slug = slugs.remove(&row.0).unwrap_or_else(|| row.0.to_string());
+            let images = images.remove(&row.0);
+            news_json(row, slug, images)
+        })
+        .collect();
+    let mut answer = json!({ "posts": posts });
+    if paged {
+        answer["next"] = json!(next);
+    }
+    if q.at.is_some() {
+        answer["at"] = json!(at);
+    }
+    Ok(cached(answer, 60))
 }
 
 fn news_pick(rows: &[(Uuid, String)], wanted: &str) -> Option<Uuid> {
@@ -2120,7 +2177,7 @@ fn news_pick(rows: &[(Uuid, String)], wanted: &str) -> Option<Uuid> {
 
 async fn news_post(State(s): State<AppState>, Path(slug): Path<String>) -> Result<Response, ApiError> {
     let rows: Vec<(Uuid, String)> =
-        sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC").fetch_all(&s.db).await?;
+        sqlx::query_as("SELECT id, slug FROM site_news WHERE published_at IS NOT NULL ORDER BY published_at DESC, id DESC").fetch_all(&s.db).await?;
     let Some(id) = news_pick(&rows, &slug) else {
         return Err(coded(StatusCode::NOT_FOUND, "no such news", "not_found"));
     };
@@ -4369,6 +4426,28 @@ mod tests {
         assert_eq!(news_free_slug("testing-news", &taken), "testing-news-2");
         assert_eq!(news_free_slug("", &taken), "news-2");
         assert_eq!(news_free_slug("fresh", &taken), "fresh");
+    }
+
+    #[test]
+    fn news_pages_follow_time_and_id_and_reach_the_news_asked_for() {
+        let when = |n: i64| DateTime::from_timestamp(1_700_000_000 + n, 0).unwrap();
+        let key = |id: u128, at: i64| NewsKey { id: Uuid::from_u128(id), slug: format!("n{id}"), title: String::new(), published_at: when(at) };
+        let mut keys: Vec<NewsKey> = (0..300).map(|i| key(1000 - i, 300 - i as i64)).collect();
+        assert_eq!(news_page(&keys, None, None, 8), 0..8);
+        let cursor = (keys[7].published_at, keys[7].id);
+        assert_eq!(news_page(&keys, Some(cursor), None, 8), 8..16);
+        assert_eq!(news_page(&keys, None, Some(keys[20].id), 8), 0..28, "it reaches the news and the ones after it");
+        assert_eq!(news_page(&keys, Some(cursor), Some(keys[20].id), 8), 8..28);
+        assert_eq!(news_page(&keys, Some(cursor), Some(keys[2].id), 8), 8..16, "a newer one is there already");
+        assert_eq!(news_page(&keys, None, Some(keys[290].id), 8), 0..NEWS_ALL, "never more than the most");
+        assert_eq!(news_page(&keys, Some((keys[295].published_at, keys[295].id)), None, 8), 296..300);
+        assert_eq!(news_page(&keys, Some((keys[299].published_at, keys[299].id)), None, 8), 300..300);
+        keys.insert(0, key(2000, 400));
+        assert_eq!(news_page(&keys, Some(cursor), None, 8), 9..17, "a new one on top moves nothing");
+        let same: Vec<NewsKey> = (0..6).map(|i| key(6 - i, 1)).collect();
+        assert_eq!(news_page(&same, Some((same[2].published_at, same[2].id)), None, 2), 3..5, "one moment, parted by the id");
+        keys.remove(8);
+        assert_eq!(news_page(&keys, Some(cursor), None, 8), 8..16, "the one the cursor names may be gone");
     }
 
     #[test]

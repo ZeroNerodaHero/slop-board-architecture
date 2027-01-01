@@ -6,10 +6,10 @@ import { setStage } from './fake-page.ts'
 await setStage(
   [
     [/\/HtmlView\.tsx$/, 'export const HtmlView = ({ html }) => html'],
-    [/\/PageFrame\.tsx$/, 'export const PageFrame = ({ children }) => children'],
+    [/\/PhoneTabs\.tsx$/, 'export const PhoneHead = () => null'],
     [/\/Tooltip\.tsx$/, 'export const Tooltip = ({ children }) => children'],
     [/\/(ExternalLink|lead-thumb|news-words)\.tsx$/, 'const none = () => null; export { none as ExternalLink, none as LeadThumb, none as NewsWords }'],
-    [/\/boards-feed\.tsx$/, 'export const useSiteNews = () => ({ posts: [], loading: false, failed: false, retrying: false, retry() {}, ...globalThis.news })']
+    [/\/boards-feed\.tsx$/, 'export const useSiteNews = () => ({ posts: [], next: null, loading: false, failed: false, retrying: false, retry() {}, ...globalThis.news })']
   ],
   '/news'
 )
@@ -22,7 +22,9 @@ const { renderToStaticMarkup } = await import('react-dom/server')
 const { QueryClientProvider } = await import('@tanstack/react-query')
 const { MemoryRouter, Route, Routes } = await import('react-router-dom')
 const { queryClient } = await import('../src/infra/query-client.ts')
-const { NewsPage } = await import('../src/app/home/NewsPage.tsx')
+const { NewsWindow } = await import('../src/app/home/NewsWindow.tsx')
+
+queryClient.setDefaultOptions({ queries: { gcTime: Infinity } })
 
 const NOW = new Date(2026, 11, 24, 16, 12).getTime()
 const local = (month: number, day: number, hour: number, minute = 0, year = 2026) => new Date(year, month - 1, day, hour, minute).getTime()
@@ -75,7 +77,7 @@ const draw = (at: string) =>
     createElement(
       QueryClientProvider,
       { client: queryClient },
-      createElement(MemoryRouter, { initialEntries: [at] }, createElement(Routes, null, createElement(Route, { path: '/news', element: createElement(NewsPage) })))
+      createElement(MemoryRouter, { initialEntries: [at] }, createElement(Routes, null, createElement(Route, { path: '/news', element: createElement(NewsWindow, { open: true, onClose: () => undefined }) })))
     )
   )
 const count = (html: string, what: RegExp) => [...html.matchAll(what)].length
@@ -89,7 +91,8 @@ test('every state of the list is drawn in the gutter', () => {
   const loading = list({ loading: true })
   assert.match(loading, /id="news-loading"/)
   assert.equal(count(loading, /data-gutter/g), 4)
-  assert.doesNotMatch(loading, /news-rail/)
+  assert.match(loading, /id="news-rail"[\s\S]*latest/)
+  assert.doesNotMatch(loading, /href=|news-more/)
 
   const empty = list({})
   assert.match(empty, /id="news-empty"[\s\S]*data-gutter[\s\S]*src="\/icon-512\.png"[\s\S]*no news yet/)
@@ -101,6 +104,11 @@ test('every state of the list is drawn in the gutter', () => {
   assert.match(full, /data-gutter[^>]*><span[^>]*>dec 24<\/span><span[^>]*><time/)
   assert.match(full, /body one/)
   assert.match(full, /id="news-rail"[\s\S]*latest[\s\S]*dec 2026[\s\S]*nov 2026/)
+
+  assert.doesNotMatch(full, /news-more/)
+  const more = list({ posts: POSTS, next: 'older' })
+  assert.match(more, /id="news-more"/)
+  assert.doesNotMatch(more, /news-more-retry/)
 
   const failed = list({ failed: true })
   assert.match(failed, /id="news-failed"[\s\S]*before:bg-decrease[\s\S]*data-gutter[\s\S]*just now[\s\S]*news did not load[\s\S]*id="news-retry"/)
