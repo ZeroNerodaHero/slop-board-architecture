@@ -2412,7 +2412,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const own = (seersPicked(from('seers')) === 'hidden' ? owed.seers?.change?.remove : owed.seers?.roles) ?? [];
       const earlier = owed.seers && (end.status === 'fulfilled' || !refusedForSure(end.reason)) ? [seersWord(own)] : [];
       const all = [...new Set([...tried, ...doubts, ...earlier])];
-      if (open.picked?.seers || next.picked?.seers) return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: all } };
+      if (next.picked?.seers !== 'shown' && (open.picked?.seers || next.picked?.seers)) return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: all } };
       const now = channelOf(roomNow(room).channels, next);
       return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
     };
