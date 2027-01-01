@@ -3639,6 +3639,27 @@ for (const by of ['the keys', 'the button']) {
             if (by === 'the keys') assert.deepEqual([lit('role-blue', 'role-green', 'role-yellow'), keys.save!.dirty], [[true, kept.includes('green'), kept.includes('yellow')], false])
           })
 
+  for (const [what, steps, shown, kept] of [
+    ['gives green with it', [['green', 'yellow']], [false, false, true, true, true], ['blue', 'green', 'yellow']],
+    ['gives it first and then green too', [['yellow'], ['green', 'yellow']], [false, false, true, true, true], ['blue', 'green', 'yellow']],
+    ['gives green first and then it too', [['green'], ['green', 'yellow']], [false, false, true, true, true], ['blue', 'green', 'yellow']],
+    ['gives both and takes green off', [['green', 'yellow'], ['yellow']], [false, false, true, false, true], ['blue', 'yellow']],
+    ['gives both and takes it off', [['green', 'yellow'], ['green']], [false, false, true, true, false], ['blue', 'green']]
+  ] as [string, string[][], boolean[], string[]][])
+    test(`a role ticked in an open channel is added beside a role above her and green when another owner ${what}, saved by ${by}`, async () => {
+      aboveHer([])
+      await openOne()
+      await press('channel-role-blue')
+      for (const roles of steps) await elsewhere({ roles })
+      const ids = ['seers-everyone', 'role-red', 'role-blue', 'role-green', 'role-yellow']
+      assert.deepEqual([lit(...ids), propsAt('channel-role-yellow')['aria-disabled'], inWindow(), keys.save!.dirty], [shown, true, '', true])
+      storing = true
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts, room.roles.filter((one) => one.channels.length > 0).map((one) => one.id).sort(), inWindow(), has('channel-name')], [[{ add: ['blue'], remove: [] }], kept, '', by === 'the keys'])
+      if (by === 'the keys') assert.deepEqual([lit(...ids), keys.save!.dirty], [shown, false])
+    })
+
   for (const starts of [[], ['red'], ['green', 'yellow']])
   for (const [what, theirs, later] of [
     ['gives it', ['red', 'yellow'], null],
