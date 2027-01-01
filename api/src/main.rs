@@ -76,6 +76,7 @@ mod set_aside;
 mod site_search;
 mod oembed;
 mod og;
+mod open_answers;
 mod open_logins;
 mod outside;
 mod share;
@@ -488,6 +489,7 @@ fn router(state: AppState) -> Router {
         .fallback_service(routes)
         .layer(axum::middleware::from_fn_with_state(state, groups::alias_paths))
         .layer(axum::middleware::from_fn(finish::writes))
+        .layer(axum::middleware::from_fn(open_answers::count))
 }
 
 fn routes(state: AppState) -> Router {
@@ -877,7 +879,7 @@ async fn run_role() {
         s3::wait(&links.s3, Duration::from_secs(30)).await;
         unfurl::spawn_worker(links, redis_url);
     });
-    axum::serve(still::Moving(listener), router(state))
+    axum::serve(still::Moving::new(listener, open_answers::MOST), router(state).into_make_service_with_connect_info::<open_answers::OnLine>())
         .with_graceful_shutdown(drain_on_signal())
         .await
         .expect("server");
