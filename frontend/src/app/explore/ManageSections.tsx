@@ -2937,10 +2937,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const known = here.roles.map((role) => role.id);
     const after = open.roles.every((id) => known.includes(id)) ? await readAgain(room) : here;
     if (!same()) return;
-    inOpen((now) => {
+    const without = (word: (now: ChannelDraft) => string) => (now: ChannelDraft) => {
       const left = withoutGone(now, after);
-      return left === now ? now : { ...left, gone: { word: seersPicked(open), rest: seersPicked(left), why } };
-    });
+      return left === now ? now : { ...left, gone: { word: word(now), rest: seersPicked(left), why } };
+    };
+    inOpen(without(() => seersPicked(open)));
+    for (const { held } of allHeld<ChannelDraft>(lineOf(open))) if (!sameOpening(held, open)) inOpening(held)(without(seersPicked));
   }
 
   const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.current.get(press) ?? new Map<ChannelField, unknown>();
