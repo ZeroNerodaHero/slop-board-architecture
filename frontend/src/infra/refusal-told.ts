@@ -148,6 +148,9 @@ export function inPlace(told: Told, open: OpenForm | null): Told {
   return beside({ ...withParts(rest, parts), quiet: true, ...(isNews && unread && { unread }), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
 }
 
+export const withFormChanged = (now: Told, was: OpenForm | null, open: OpenForm | null): Told =>
+  partsOf(now).some(({ of = {} }) => [was, open].some((one) => one && Object.hasOwn(of, one.key))) ? { ...now, quiet: true } : now;
+
 export const lineParts = (shown: Told): readonly Unsaved[] => partsOf(shown);
 
 export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
