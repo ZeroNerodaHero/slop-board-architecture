@@ -486,7 +486,10 @@ const channelKey = (server: string, channel: string): string => `${server}/${cha
 
 export const timesNameHeard = (server: string, channel: string): number => namesHeard.get(channelKey(server, channel))?.times ?? 0;
 
-const noteName = (heard: NameHeard, name: string, seq?: number) => Object.assign(heard, { name, seq: seq ?? heard.seq, isCounted: seq !== undefined, times: name === heard.name && (seq === undefined || seq === heard.seq) ? heard.times : nextCount() });
+function noteName(heard: NameHeard, name: string, seq?: number): void {
+  const isHigher = seq !== undefined && seq > (heard.seq ?? -1);
+  Object.assign(heard, { name, seq: isHigher ? seq : heard.seq, isCounted: seq !== undefined, times: name === heard.name && !isHigher ? heard.times : nextCount() });
+}
 
 function nameHeard(server: string, channel: string): void {
   const heard = namesHeard.get(channelKey(server, channel));
