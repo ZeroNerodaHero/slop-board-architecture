@@ -2517,11 +2517,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
             const gone = held.length > 0 || isHidden ? next.roles.filter((id) => open.was.roles.includes(id) && ![...held, ...touched, ...(seers.change?.add ?? [])].includes(id)) : [];
             const lent = lentBeside(held).filter((id) => !touched.includes(id));
             const lit = [...next.roles.filter((id) => !gone.includes(id) && (again.includes(id) || !lent.includes(id))), ...theirs];
-            const roles = lit.length === 0 ? next.roles : lit;
+            const emptied = lit.length === 0 && held.length > 0;
+            const roles = lit.length === 0 && !emptied ? next.roles : lit;
             const was = [...new Set([...next.was.roles, ...theirs])].filter((id) => !again.includes(id) && (roles === next.roles || ![...lent, ...gone].includes(id)));
             const given = held.filter((id) => !again.includes(id) && !touched.includes(id) && roles.includes(id));
             const tried = isHidden && !seers.change?.add.length ? { ...next.tried, seers: own } : withPage(held);
-            return { ...next, roles, was: { ...next.was, roles: was }, sentOver: overOf(next), tried, lent, given, touched };
+            return { ...next, emptied, roles, was: { ...next.was, roles: was }, sentOver: overOf(next), tried, lent, given, touched };
           }
           const page = stored ? keptIds(roomNow(room), stored) : before;
           const lit = [...new Set([...page, ...again])];
@@ -2775,7 +2776,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const stays = isHome ? `${name} stays everyone's` : null;
       const sendsSeers = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'hidden';
       const own = open.closed && (sendsSeers || !open.was.hidden || open.tried.seers.length > 0 || keptTo(room, name).length > 0);
-      const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || own));
+      const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || own || (open.emptied && keptTo(room, name).length > 0)));
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li

@@ -3617,6 +3617,51 @@ for (const by of ['the keys', 'the button']) {
 }
 
 for (const by of ['the keys', 'the button'])
+  for (const lostAgain of [false, true])
+    test(`the last role of a channel, unticked while the repeat is out after another owner took the other one off, is taken off alone when that repeat gets no answer, and the next save asks${lostAgain ? ', also when its own save was lost first' : ''}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      const shown = () => lit('seers-everyone', 'role-red', 'role-blue')
+      withThree({ roles: ['blue', 'red'] })
+      await openOne()
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['blue'] })
+      slow = /^PUT /
+      await save()
+      await press('channel-role-blue')
+      await save()
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      assert.equal(waits.length, 1)
+      await press('channel-role-blue')
+      const loses = async () => {
+        lost = [/^PUT /, noLink]
+        await answerAll()
+        lost = null
+        assert.match(inWindow(), /could not reach the server$/)
+        assert.deepEqual([shown(), keys.save!.dirty], [[false, false, false], true])
+      }
+      await loses()
+      if (lostAgain) {
+        slow = /^PUT /
+        await save()
+        await loses()
+      }
+      slow = /^PUT /
+      parts.length = 0
+      await save()
+      byOther({ roles: [], hidden: true })
+      await answerAll()
+      assert.deepEqual([parts, inWindow()], [[{ add: [], remove: ['blue'] }], ''])
+      assert.deepEqual(has('channel-name') && shown(), [false, false, false])
+      parts.length = 0
+      await nameAndSave('second')
+      await pass(500)
+      assert.match(inWindow(), /pick everyone or a role$/)
+      assert.deepEqual(parts, [])
+    })
+
+for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])
     test(`a role taken off a hidden channel beside another owner's and ticked again leaves that owner's alone when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
       withThree({ hidden: true })
