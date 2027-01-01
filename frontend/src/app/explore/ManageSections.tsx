@@ -1793,7 +1793,7 @@ function channelOwed(presses: ChannelDraft[], room: GroupRoom, item: Channel): {
     if (seers === 'pick') {
       askedBy = press.opening;
       doubts = tried.seers;
-    } else if (seers === 'send' || seersPicked(open) !== 'hidden' || askedBy === press.opening) askedBy = null;
+    } else if (seers === 'send' || (press.picked?.seers === true && seersPicked(open) !== 'hidden') || askedBy === press.opening) askedBy = null;
   });
   return { owed, at, asks: askedBy !== null, doubts };
 }

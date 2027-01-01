@@ -6177,6 +6177,57 @@ test('settings: a name that waits in a form of a hidden channel is stored withou
   assert.deepEqual([puts.at(-1), has('channel-name'), stage.shown, inWindow()], ['one "news"', false, [], ''])
 })
 
+for (const [what, first, second] of [
+  ['a role taken back before cancel', ['role-red'], ['role-red']],
+  ['a role picked and taken back after everyone was saved before cancel', ['seers-everyone'], ['role-red', 'role-red']]
+])
+  test(`settings: ${what} still asks for a pick after the form opened again saves only a name`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave(...first!.map((id) => `channel-${id}`))
+    await pickAndSave(...second!.map((id) => `channel-${id}`))
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await nameAndSave('news')
+    await elsewhere({ roles: first![0] === 'role-red' ? ['red'] : [], hidden: false })
+    lost = [/^PUT /, () => {
+      lost = null
+      return noLink()
+    }]
+    puts.length = 0
+    await answerAll()
+    assert.deepEqual(puts.slice(1), ['one "news"'])
+    assert.deepEqual([stage.shown, inWindow()], [[], 'channel visibility not saved: pick everyone or a role'])
+    assert.deepEqual(lit(first![0]!), [true])
+    slow = null
+    puts.length = 0
+    await pickAndSave('channel-role-blue')
+    await pass(500)
+    assert.equal(puts.length, 1)
+    assert.match(puts[0]!, /roles/)
+  })
+
+test('settings: everyone picked in the form opened again answers the pick asked for before cancel, also when it is stored already', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  await pickAndSave('channel-role-red', 'channel-role-red')
+  await press('channel-cancel')
+  await elsewhere({ roles: [], hidden: false })
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await press('channel-seers-everyone')
+  await nameAndSave('news')
+  lost = [/^PUT /, () => {
+    lost = null
+    return noLink()
+  }]
+  await answerAll()
+  assert.deepEqual([stage.shown, inWindow().includes('pick'), has('channel-name')], [[], false, false])
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
