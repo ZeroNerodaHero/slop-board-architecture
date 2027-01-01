@@ -20123,11 +20123,24 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
 
   for (const how of ['in turn', 'at once'])
     test(`settings: a refused cooldown another owner had already set is stored when a later save of hers was left and the older one can not land, sent ${how}, saved by ${by}`, async () => {
+      const numbered = (save_seq: number) => (room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never)
+      numbered(7)
       await loses(picksCooldown(30))
       await noAnswer()
+      await press('channel-cancel')
+      await press('channel-open-one')
+      type('channel-name', 'second')
+      await saveKey()
       await picksCooldown(60)()
       await save()
-      await letsGo(SAVE_LEFT)
+      numbered(8)
+      byOther({ cooldown: 5 })
+      turns.length = 0
+      puts.length = 0
+      await letsGo(null)
+      await letsGo([/cooldown$/, SAVE_LEFT[1]])
+      assert.deepEqual([puts, (turns.at(-1) as { seen?: number }).seen], [['one "second"', 'second/cooldown 60'], 7])
+      await answerAll()
       if (!has('channel-name')) await press('channel-open-one')
       slow = /^PUT /
       await picksCooldown(15)()
