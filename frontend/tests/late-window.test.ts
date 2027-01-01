@@ -16697,6 +16697,32 @@ for (const [what, steps, title] of [
     await savesAbout('news')
     await away()
   }, 'one'],
+  ['the page shows one with 3 while a read with 4 is out', async () => {
+    const lands = readOf('songs', 4)
+    showsOne({ save_seq: 3 })
+    await away()
+    lands()
+  }, 'one'],
+  ['a read that is out ends with 4 and nothing else is heard', async () => {
+    const lands = readOf('songs', 4)
+    await away()
+    lands()
+  }, 'one'],
+  ['a read without a number names it, and a read that began after that ends with 4', async () => {
+    await away()
+    readOf('songs')()
+    readOf('tunes', 4)()
+  }, 'songs'],
+  ['a read that is out ends with 5', async () => {
+    const lands = readOf('songs', 5)
+    await away()
+    lands()
+  }, 'songs'],
+  ['the channel leaves her page and news of its rename has 9', async () => {
+    store.set(roomAtom, { ...store.get(roomAtom)!, channels: store.get(roomAtom)!.channels!.filter((one) => one.uid !== 'one') })
+    await newsOfName('one', 'tunes', 9)
+    await away()
+  }, 'one'],
   ['the page stays open and a new copy of the group says news with 3', async () => {
     room = oneIs('news', 3)
     await reloadRoom()
@@ -16709,6 +16735,28 @@ for (const [what, steps, title] of [
     await arrive('/groups/slop')
     const called = followChannelName('slop', 'one', 'one')
     await steps()
+    const last = called.last()
+    called.stop()
+    assert.equal(last, title)
+  })
+
+for (const [what, before, change, title] of [
+  ['has no id and already shows the new name', { name: 'tunes', uid: undefined }, {}, 'tunes'],
+  ['no longer has an id, and the news has one', { uid: undefined }, { uid: 'u1', seq: 9 }, 'tunes'],
+  ['has an id, and the news has none', {}, { seq: 9 }, 'tunes'],
+  ['has another id', { uid: 'u2' }, { uid: 'u1', seq: 9 }, 'one']
+] as [string, object, { uid?: string; seq?: number }, string][])
+  test(`news of a rename for a channel that ${what}: a follower ${change.uid ? 'by id' : 'by name'} calls it ${title}`, async () => {
+    room = oneIs('one', 5)
+    await arrive('/groups/slop')
+    const was = store.get(roomAtom)!
+    const shows = (words: object) => store.set(roomAtom, { ...was, channels: was.channels!.map((one) => (one.uid === 'one' ? { ...one, uid: 'u1', ...words } : one)) })
+    shows(change.uid ? {} : before)
+    const called = followChannelName('slop', 'one', change.uid)
+    shows(before)
+    heard({ what: 'channel_renamed', channel: 'one', name: 'tunes', ...change })
+    await pass(100)
+    await away()
     const last = called.last()
     called.stop()
     assert.equal(last, title)
