@@ -22624,42 +22624,47 @@ for (const how of ['in turn', 'at once'])
     })
   }
 
-const ANSWER_OVER: [string, () => Promise<void>, string, string, boolean[], boolean][] = [
-  ['as the answer', shownOverHidden, 'another owner opens the channel and keeps it to a role', 'role', [false, false, true], false],
-  ['before anything was asked', hiddenThenOnAndOff, 'another owner opens the channel and keeps it to a role', 'role', [false, false, true], false],
-  ['before anything was asked', hiddenThenOnAndOff, 'another owner opens the channel', 'open', [true, false, false], false],
-  ['as the answer', shownOverHidden, 'another owner opens the channel', 'open', [true, false, false], true]
+const PRESSED_HIDDEN: [string, () => Promise<void>][] = [
+  ['as the answer', shownOverHidden],
+  ['before anything was asked', hiddenThenOnAndOff]
 ]
-const opensIt = async (news: string) => {
-  await elsewhere({ roles: [], hidden: false })
-  if (news === 'role') await elsewhere({ roles: ['blue'], hidden: false })
-}
-for (const [when, starts, what, news, shows, stays] of ANSWER_OVER) {
-  for (const how of ['in turn', 'at once'])
-    for (const by of ['the keys', 'the button'])
-      test(`everyone pressed ${when} ${stays ? 'stays to be sent' : 'is over'} once ${what} while a name is out, ${how}, saved by ${by}`, async () => {
-        await starts()
-        slow = /^PUT /
-        type('channel-name', 'solo')
-        await (by === 'the keys' ? saveKey() : submit('channel-name'))
-        await press('channel-seers-everyone')
-        await (how === 'at once' ? heldTwice(() => opensIt(news)) : opensIt(news))
-        await answerAll()
-        await pass(300)
-        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], stays || by === 'the keys', ''])
-        if (has('channel-name')) assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shows)
-      })
-  if (news === 'role')
-    test(`everyone pressed ${when} and not saved yet does not take off the role another owner gave after opening the channel`, async () => {
+const OPENED_SINCE: [string, () => Promise<void>][] = [
+  ['opens the channel', () => elsewhere({ roles: [], hidden: false })],
+  ['opens the channel and keeps it to a role', async () => {
+    await elsewhere({ roles: [], hidden: false })
+    await elsewhere({ roles: ['blue'], hidden: false })
+  }]
+]
+for (const [when, starts] of PRESSED_HIDDEN)
+  for (const [what, opensIt] of OPENED_SINCE) {
+    const sendsEveryone = async () => {
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), rolePuts(), inWindow()], [[true, false, false], [], ''])
+      storing = true
+      await submit('channel-name')
+      await pass(1000)
+      assert.deepEqual([rolePuts().map((put) => put.slice(put.indexOf('/'))), room.roles.flatMap((one) => one.channels), has('channel-name'), inWindow()], [['/roles []'], [], false, ''])
+    }
+    for (const how of ['in turn', 'at once'])
+      for (const by of ['the keys', 'the button'])
+        test(`everyone pressed ${when} stays to be sent once another owner ${what} while a name is out, ${how}, saved by ${by}`, async () => {
+          await starts()
+          slow = /^PUT /
+          type('channel-name', 'solo')
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+          await press('channel-seers-everyone')
+          await (how === 'at once' ? heldTwice(opensIt) : opensIt())
+          await answerAll()
+          await pass(300)
+          slow = null
+          await sendsEveryone()
+        })
+    test(`everyone pressed ${when} and not saved yet stays lit and is sent when another owner ${what}`, async () => {
       await starts()
       await press('channel-seers-everyone')
-      await opensIt(news)
-      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shows)
-      await submit('channel-name')
-      await pass(300)
-      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+      await opensIt()
+      await sendsEveryone()
     })
-}
+  }
 
 for (const [over, starts] of QUESTIONS) {
   const KEEPS = 'channel visibility not saved: not allowed'
