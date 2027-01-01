@@ -2447,6 +2447,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const clickedAt = useRef(0);
   const here = useWindowUp();
   const lineAsks = useRef<{ opening: number; of: Titles } | null>(null);
+  const leftAsks = useRef(new Map<string, { form: ChannelDraft; word: string; of: Titles }>());
   const [read] = useState(() => new Set<number>());
   const [closed] = useState(() => new Set<number>());
   const listsOut = useRef(new Map<number, number>());
@@ -2632,6 +2633,15 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     tell({ ...QUESTION, of, over: true });
   });
 
+  useLayoutEffect(() => {
+    for (const [key, { form, word, of }] of leftAsks.current) {
+      const item = channelOf(room.channels, wantedOf.current.get(form.opening) ?? form);
+      if (item && seersWord(keptIds(room, item), item.hidden) === word) continue;
+      leftAsks.current.delete(key);
+      tell({ ...QUESTION, of, over: true });
+    }
+  });
+
   async function add(kind: ChannelKind) {
     setAdding(true);
     try {
@@ -2698,6 +2708,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (isOpen) read.add(asking);
       if (isOpen || !now || lineOf(now) === key) lineAsks.current = isOpen ? { opening: asking, of } : null;
       const told = next && { ...next, alone: false, of, ...(isGone && { page: true as const }) };
+      const left = asking !== undefined && !isOpen && here.current ? channelOf(roomNow(room).channels, wantedOf.current.get(asking) ?? held) : undefined;
+      if (left) leftAsks.current.set(key, { form: held, word: seersWord(keptIds(roomNow(room), left), left.hidden), of });
+      else leftAsks.current.delete(key);
       const isApart = asking !== undefined && !(now && lineOf(now) === key);
       if (told && asking !== undefined && !here.current) return tell({ ...told, page: true });
       tell(told && isApart ? namedByChannel(told) : told);
