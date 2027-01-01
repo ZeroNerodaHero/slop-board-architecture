@@ -164,6 +164,11 @@ const LARGE_FITS = laid({ large: { kind: 'schedule', md: '> {2xl|W} moss', h: 12
 const CITED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '> *Wm* elm', '> {2xl|W} moss', '> > Wm', '> elm\n> Wm', '- elm\n> Wm'].map((md, j) => block(`${font}cite${j}`, { kind: 'schedule', md, font, fill: ['card', 'none', 'accent', 'none'][i], w: 1, h: 30, col: 1 + i * 6 + j })));
 const CITED_FITS = ['card', 'none'].flatMap((fill, i) => laid({ [`cite${i}`]: { kind: 'schedule', md: '> Wm moss', fill, h: 12 }, [`big${i}`]: { kind: 'schedule', md: '> {2xl|W} moss', fill, h: 12 } }, [4, 6]).map((b) => ({ ...b, row: b.row + i * 28 })));
 const SHELLS = { text: { kind: 'text', fill: 'none' }, card: { kind: 'text' }, panel: { kind: 'panel', title: 'a', fill: 'none' }, filled: { kind: 'panel', title: 'a' } };
+const HEADS = { filled: {}, painted: { fill: 'accent', accent: '#ff8800' }, blue: { fill: 'accent' }, bare: { fill: 'none' } };
+const headsOf = (titles, widths, h) => Object.entries(HEADS).flatMap(([name, head], i) => ['geist', 'mono', 'serif', 'display'].flatMap((font, j) => titles.flatMap((title, k) => widths.map((w, l) => ({ name: `${name}${j}${k}${w}`, w, l, i, more: { kind: 'panel', md: 'il', title, font, ...head } })))))
+  .map(({ name, w, more }, n) => block(name, { ...more, w, h, col: 1 + (n % Math.floor(32 / widths[0])) * widths[0], row: 1 + Math.floor(n / Math.floor(32 / widths[0])) * h }));
+const HEADED = headsOf(['Wm @elm', 'fi office ff'], [1], 40);
+const HEADED_FITS = headsOf(['Wm @elm', 'fi office ff'], [8], 6);
 const SHELLED = ['geist', 'mono', 'serif', 'display'].flatMap((font, i) => ['> Wm moss', '- Wm\n- elm', '9. Wm\n10. elm', 'Wm *moss*', '{2xl|W} Wm', '> {2xl|W} moss', '- {2xl|W} elm'].flatMap((md, j) => Object.entries(SHELLS).map(([name, shell], k) => block(`${name}${i}${j}`, { ...shell, ...(k % 2 && i % 2 && { fill: 'accent', accent: '#ff8800' }), md, font, w: 1, h: 30, col: 1 + i * 7 + j, row: 1 + k * 30 }))));
 const shelledOf = (widths) => Object.entries(SHELLS).flatMap(([name, shell], i) => ['> Wm moss', '- elm\n- moss', '9. Wm\n10. elm', '{2xl|W} moss'].map((md, j) => widths.map((w, k) => block(`${name}${j}${w}`, { ...shell, md, w, h: 12, col: 1 + widths.slice(0, k).reduce((a, b) => a + b, 0), row: 1 + (i * 4 + j) * 12 })))).flat();
 const SHELLED_FITS = shelledOf([4, 6, 8, 11]);
@@ -992,6 +997,65 @@ const shelledFit = async (page, where, blocks, what) => {
   same(named(marks, ({ out }) => out > 0.5), [], `${what}: numbers cut`);
   same(named(marks, ({ over, share }) => share < 0.745 && over < -1), [], `${what}: numbers too small`);
 };
+const headsIn = (page, where) =>
+  page.evaluate((spots) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const inks = new Map();
+    const inkOf = (letter, css) => {
+      const font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const key = `${letter} ${font}`;
+      if (inks.has(key)) return inks.get(key);
+      const px = parseFloat(css.fontSize);
+      const [side, unit] = [300, 100];
+      const pen = Object.assign(document.createElement('canvas'), { width: side, height: 2 * unit }).getContext('2d', { willReadFrequently: true });
+      pen.font = font;
+      pen.scale(unit / px, unit / px);
+      pen.fillText(letter, px, 1.5 * px);
+      const { data } = pen.getImageData(0, 0, side, 2 * unit);
+      let right = 0;
+      for (let at = 3; at < data.length; at += 4) if (data[at] > 64) right = Math.max(right, (((at - 3) / 4) % side) + 1);
+      inks.set(key, ((right - unit) * px) / unit);
+      return inks.get(key);
+    };
+    return [...document.querySelectorAll(spots)].map((cell) => {
+      const title = cell.querySelector('h3');
+      const drawn = title.closest('.h-full');
+      const scale = drawn.getBoundingClientRect().width / drawn.offsetWidth;
+      const edge = parseFloat(getComputedStyle(drawn).borderLeftWidth) * scale;
+      const box = drawn.getBoundingClientRect();
+      const css = getComputedStyle(title);
+      const range = document.createRange();
+      const walk = document.createTreeWalker(title, NodeFilter.SHOW_TEXT);
+      let over = -Infinity;
+      let early = -Infinity;
+      for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+        let line = -Infinity;
+        [...text.data].forEach((letter, i) => {
+          if (!letter.trim()) return;
+          range.setStart(text, i);
+          range.setEnd(text, i + 1);
+          const { left, right, top } = range.getBoundingClientRect();
+          const ink = left + inkOf(css.textTransform === 'uppercase' ? letter.toUpperCase() : letter, css) * scale;
+          const first = top > line + 1;
+          line = top;
+          early = Math.max(early, (box.left + edge - left) / scale);
+          over = Math.max(over, ((first ? ink : Math.min(ink, right)) - box.right + edge) / scale);
+        });
+      }
+      const own = [title, title.parentElement].some((one) => /font|padding/.test(one.getAttribute('style') ?? ''));
+      return { over, early, own, size: Math.round((parseFloat(css.fontSize) * 160) / rem) / 10 };
+    });
+  }, where);
+const headsFit = async (page, where, blocks, what) => {
+  const most = await rounding(page);
+  const wrong = ({ over, early }) => over > most || early > 0.5;
+  const found = await rested(() => headsIn(page, where), wrong);
+  same(found.length, blocks.length, `${what}: titles`);
+  same(found.flatMap((one, i) => (wrong(one) ? [`${blocks[i].id}: ${one.over.toFixed(1)} px over, ${one.early.toFixed(1)} px before`] : [])).slice(0, 8), [], `${what}: letters outside the block`);
+  return found;
+};
+const writtenHeads = (blocks) => blocks.map(({ fill }) => ({ own: false, size: ['accent', 'image'].includes(fill) ? 18 : 14 }));
+const setHeads = async (page, where) => (await headsIn(page, where)).map(({ own, size }) => ({ own, size }));
 const setOf = (page, where) =>
   page.evaluate((spots) => {
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
@@ -1254,6 +1318,52 @@ const CASES = {
         await shelledFit(page, FACE, [one], `window of ${one.id}`);
         await closeWindow(page);
       }
+    }
+  },
+  'page: the title of a narrow panel is whole and inside it': {
+    views: ['small tablet', 'tablet', SMALLEST, 'small tablet at 80'],
+    how: { blocks: HEADED, cols: 32 },
+    run: ({ page }) => headsFit(page, PAGE, HEADED, 'page')
+  },
+  'grid: the title of a narrow panel is whole and inside it': {
+    views: ['small tablet', 'tablet', SMALLEST],
+    how: { blocks: HEADED, cols: 32, edit: true },
+    run: ({ page }) => headsFit(page, GRID, HEADED, 'grid')
+  },
+  'window: the title of a narrow panel is whole and inside it': {
+    views: ['tablet', SMALLEST],
+    how: { blocks: HEADED, cols: 32, edit: true },
+    async run({ page }) {
+      for (const one of HEADED.filter((_, i) => i % 4 === 0)) {
+        await openWindow(page, one.id);
+        await headsFit(page, FACE, [one], `window of ${one.id}`);
+        await closeWindow(page);
+      }
+    }
+  },
+  'page: a title of a panel that fits keeps its size and padding': {
+    views: ['small tablet', 'computer'],
+    how: { blocks: HEADED_FITS, cols: 32 },
+    async run({ page }) {
+      same(await setHeads(page, PAGE), writtenHeads(HEADED_FITS), 'looks');
+    }
+  },
+  'page: the title of a panel goes by the room at every width': {
+    views: [SMALLEST],
+    how: { blocks: HEADED.map((b) => ({ ...b, h: 8, row: 1 + Math.floor((b.row - 1) / 40) * 8 })), cols: 32 },
+    async run({ page, view }) {
+      const narrow = await headsFit(page, PAGE, HEADED, 'narrow');
+      for (const width of [1024, 1366, 1900]) {
+        await page.setViewportSize({ width, height: view.height });
+        await wait(300);
+        await headsFit(page, PAGE, HEADED, `${width} wide`);
+      }
+      await page.setViewportSize({ width: 390, height: view.height });
+      await wait(400);
+      same(await setHeads(page, PAGE), writtenHeads(HEADED), 'looks on a phone');
+      await page.setViewportSize({ width: view.width, height: view.height });
+      await wait(400);
+      same(await headsIn(page, PAGE), narrow, 'narrow again');
     }
   },
   'page: words that fit in a text block or a panel keep their indent, size and padding': {

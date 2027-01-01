@@ -41,7 +41,7 @@ import { cn } from '@/utils/cn';
 import { compactCount } from '@/utils/count';
 
 import { cheapPieces } from './cheap-drawing.ts';
-import { apart, joins, useCutWords } from './cut-words.ts';
+import { apart, drawsJoined, joins, pairsIn, useCutWords } from './cut-words.ts';
 import { plainWeight, tooDear, weightOf } from './drawing-cost.ts';
 import { FaceScale } from './face-scale';
 import { FROM, HtmlView } from './HtmlView';
@@ -157,8 +157,8 @@ function Missing({ icon, word }: { icon: ReactNode; word: string }) {
   );
 }
 
-function Title({ b, children, className }: { b: AboutBlock; children: ReactNode; className?: string }) {
-  return <h3 className={cn(TITLE, b.font === 'display' && 'font-extrabold uppercase tracking-wide', className)}>{children}</h3>;
+function Title({ b, children, className, words }: { b: AboutBlock; children: ReactNode; className?: string; words?: RefObject<HTMLHeadingElement | null> }) {
+  return <h3 ref={words} className={cn(TITLE, b.font === 'display' && 'font-extrabold uppercase tracking-wide', className)}>{children}</h3>;
 }
 
 const whiteInked = (b: AboutBlock) => (b.fill === 'accent' || b.fill === 'image') && !b.ink;
@@ -615,6 +615,8 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const html = htmlOf(b);
   const frame = useRef<HTMLDivElement>(null);
   const whole = useWholeWords(frame, html, `${b.font} ${b.fill} ${html}`, b.fill === 'none' ? 0 : PAD_DEFAULT);
+  const head = useRef<HTMLHeadingElement>(null);
+  useWholeTitle(frame, head, `${b.font} ${b.fill} ${header} ${b.title}`);
   return (
     <div
       ref={frame}
@@ -629,11 +631,11 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
     >
       {header ? (
         <div style={headStyle} className={cn(HEADER, b.file > 0 && 'min-h-28')}>
-          <h3 className={cn('mt-auto w-full shrink-0 text-lg font-extrabold uppercase leading-tight tracking-wide text-white', BREAKS, ALIGN[b.align])}>{signPieces(b.title)}</h3>
+          <h3 ref={head} className={cn('mt-auto w-full shrink-0 text-lg font-extrabold uppercase leading-tight tracking-wide text-white', BREAKS, ALIGN[b.align])}>{signPieces(b.title)}</h3>
         </div>
       ) : (
         b.title && (
-          <Title b={b} className={cn(b.fill !== 'none' && 'px-3 pt-3')}>
+          <Title b={b} words={head} className={cn(b.fill !== 'none' && 'px-3 pt-3')}>
             {signPieces(b.title)}
           </Title>
         )
@@ -961,8 +963,8 @@ function inkOf(texts: Text[], size: number): Ink {
   if (!pen) return () => 0;
   const guessed: { ink: number; scan: () => number }[] = [];
   for (const text of texts) {
-    const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(text.parentElement!);
-    for (const letter of new Set(text.data)) {
+    const { fontStyle, fontWeight, fontSize, fontFamily, textTransform } = getComputedStyle(text.parentElement!);
+    for (const letter of new Set(textTransform === 'uppercase' ? text.data.toUpperCase() : text.data)) {
       if (!letter.trim()) continue;
       const font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
       pen.font = font;
@@ -1302,11 +1304,16 @@ function* fitWords(frame: HTMLElement, view: HTMLElement, facts: Facts): Steps {
   view.style.marginLeft = `${at - left}px`;
 }
 
+function useNear(): boolean {
+  const { wide, share } = useRoom();
+  return wide < NEARLY_NARROW || (wide === UNTOLD && share === 1);
+}
+
 function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, words: string, side: number, on = true): string | undefined {
   const room = useRoom();
   const drawn = useRef(false);
   const cheap = useMemo(() => (tooDear(weightOf(html), room) ? room : null), [html, room]);
-  const near = on && (room.wide < NEARLY_NARROW || (room.wide === UNTOLD && room.share === 1));
+  const near = useNear() && on;
   useLayoutEffect(() => {
     const el = frame.current;
     const view = el?.querySelector<HTMLElement>('.about-md');
@@ -1378,6 +1385,69 @@ function useWholeWords(frame: RefObject<HTMLDivElement | null>, html: string, wo
     };
   }, [frame, words, side, near, cheap]);
   return near ? WHOLE_WORDS : undefined;
+}
+
+const SIDES = ['padding-left', 'padding-right'];
+
+function useWholeTitle(frame: RefObject<HTMLDivElement | null>, head: RefObject<HTMLHeadingElement | null>, title: string) {
+  const near = useNear();
+  useLayoutEffect(() => {
+    const el = frame.current;
+    const words = head.current;
+    if (!near || !el || !words || !words.textContent?.trim()) return;
+    const box = words.parentElement === el ? words : words.parentElement!;
+    let seen = '';
+    let over = false;
+    let known: { size: number; pad: number; ink: Ink; pair: number } | null = null;
+    const drop = () => {
+      for (const name of ['font-size', 'font-variant-ligatures']) words.style.removeProperty(name);
+      for (const name of SIDES) box.style.removeProperty(name);
+    };
+    const steps = function* (): Steps {
+      if (over) return;
+      const inner = roomOf(el);
+      const rem = sizeOf(document.documentElement);
+      const now = `${inner} ${rem}`;
+      if (seen === now || !(inner > 0)) return;
+      seen = now;
+      if (!known) {
+        yield 'write';
+        drop();
+        yield 'read';
+        const size = sizeOf(words);
+        known = { size: size / rem, pad: parseFloat(getComputedStyle(box).paddingLeft) / rem, ink: inkOf(textsIn(words), size), pair: widestJoined(words) / size };
+      }
+      const [size, pad] = [known.size * rem, known.pad * rem];
+      const wide = Math.min(known.ink(Infinity), known.ink((inner - pad) / size)) * size;
+      const whole = wide <= inner - pad + NEAR;
+      const joined = known.pair > 0 && known.pair * size > inner - 2 * pad;
+      yield 'write';
+      drop();
+      if (joined) words.style.setProperty('font-variant-ligatures', 'none');
+      if (whole) return;
+      const side = `${Math.max(0, (inner - wide) / 2)}px`;
+      for (const name of SIDES) box.style.setProperty(name, side);
+      if (wide > inner) words.style.setProperty('font-size', `${(size * inner) / wide}px`);
+    };
+    const fit = () => settleLater(steps());
+    fit();
+    const stops = [
+      onResize(el, () => settleSoon(steps)),
+      store.sub(textSizeAtom, fit),
+      onFontArrives(() => {
+        scanned.clear();
+        seen = '';
+        known = null;
+        fit();
+      })
+    ];
+    return () => {
+      over = true;
+      forgetSoon(steps);
+      for (const stop of stops) stop();
+      drop();
+    };
+  }, [frame, head, title, near]);
 }
 
 function Schedule({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
@@ -1618,6 +1688,17 @@ function QuoteName({ text, className }: { text: string; className: string }) {
       — {apart(signPieces(text, signs), cut)}
     </figcaption>
   );
+}
+
+function widestJoined(words: HTMLElement): number {
+  const pen = (inkPen ??= document.createElement('canvas').getContext('2d'));
+  if (!pen) return 0;
+  const { fontStyle, fontWeight, fontSize, fontFamily, textTransform } = getComputedStyle(words);
+  if (textTransform === 'uppercase') return 0;
+  pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
+  const pairs = pairsIn(words.textContent ?? '');
+  const joined = drawsJoined(words, pairs);
+  return Math.max(0, ...pairs.map((pair, i) => (joined[i] ? pen.measureText(pair).width : 0)));
 }
 
 const NEAR = 0.5;
