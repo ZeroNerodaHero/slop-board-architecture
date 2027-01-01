@@ -1640,6 +1640,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     rests: undefined,
     lent: undefined,
     spared: undefined,
+    cleared: undefined,
     was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
     tried: { ...now.tried, seers: [] }
   };
@@ -1981,6 +1982,18 @@ function NameWhy({ words, className }: { words: string; className: string }) {
 
 type ChannelReorder = ReturnType<typeof useReorder<string>>;
 
+const openedHere = new Set<string>();
+const openedUnheard = new Set<string>();
+
+function heardForAll(line: string) {
+  if (openedUnheard.delete(line)) openedHere.add(line);
+}
+
+onAccountLeft(() => {
+  openedHere.clear();
+  openedUnheard.clear();
+});
+
 function ChannelsSection({ server, channel, room, run, tell }: ManageProps & FieldProps & { channel: string }) {
   const navigate = useNavigate();
   const channels = room.channels ?? [];
@@ -1998,7 +2011,6 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
-  const [openedHere] = useState(() => new Set<string>());
   const asked = useRef<{ shown: ChannelDraft; at: number } | null>(null);
   const here = useWindowUp();
   const lineAsks = useRef<number | null>(null);
@@ -2017,10 +2029,17 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const lineOf = ({ uid, from }: ChannelDraft) => turnKey(server, `channel ${uid ?? from}`);
   const withOwnAll = (now: ChannelDraft, here: GroupRoom): ChannelDraft => {
     const item = channelOf(here.channels, now);
-    return item && openedHere.has(lineOf(now)) ? withRoleAfterAll(now, here, item) : now;
+    if (!item) return now;
+    if (isOpenToAll(here, item)) heardForAll(lineOf(now));
+    return openedHere.has(lineOf(now)) ? withRoleAfterAll(now, here, item) : now;
   };
   async function whileOut<T>(draft: ChannelDraft, sent: Promise<T>): Promise<T> {
-    if (seersPicked(draft) !== 'everyone') return sent;
+    const line = lineOf(draft);
+    if (seersPicked(draft) !== 'everyone') {
+      const end = await sent;
+      openedUnheard.delete(line);
+      return end;
+    }
     const stands = () => {
       const here = roomFollowed(server);
       const item = here && channelOf(here.channels, draft);
@@ -2037,8 +2056,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     });
     try {
       const end = await sent;
-      openedHere.add(lineOf(draft));
+      openedHere.add(line);
+      openedUnheard.delete(line);
       return end;
+    } catch (err) {
+      if (!refusedForSure(err)) openedUnheard.add(line);
+      throw err;
     } finally {
       off();
     }
@@ -2051,7 +2074,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     );
   else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
-    if (!isOpenToAll(room, draftItem)) openedHere.delete(lineOf(draft));
+    if (isOpenToAll(room, draftItem)) heardForAll(lineOf(draft));
+    else openedHere.delete(lineOf(draft));
     const stood = settledOf(draft);
     const next = saving?.draft.opening !== draft.opening ? followed(stood, room) : hiddenSince(stood, room, draftItem);
     if (next !== draft) setDraft(next);
@@ -2454,7 +2478,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     }
     const clean = cleanName(open.name);
     const inOpen = inOpening(open);
-    const close = () => setDraft((now) => (now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, open, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
+    const close = () => setDraft((now) => (now && withOwnAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, open, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
       if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll) {

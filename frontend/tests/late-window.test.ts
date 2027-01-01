@@ -8946,6 +8946,126 @@ test('settings: the last role taken off while a name is saved stays in the open 
   await asksNext()
 })
 
+const LEFT_BETWEEN: [string, () => Promise<void>][] = [
+  ['the roles tab was open in between', async () => {
+    await press('manage-tab-roles')
+    await press('manage-tab-channels')
+  }],
+  ['settings were closed in between', async () => {
+    await shut()
+    await pass(300)
+    await press('group-manage-open')
+    await press('manage-tab-channels')
+  }]
+]
+for (const [how, away] of LEFT_BETWEEN) {
+  test(`settings: everyone and then the role again, picked while a name is saved, stays lit once everyone from before is stored, and a save sends it: ${how}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await away()
+    await press('channel-open-one')
+    await nameAndSave('news')
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+    byOther({ roles: [] })
+    await answeredInOrder()
+    keptAs('news')
+    await pass(300)
+    assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], [true, [false, true], ''])
+    parts.length = 0
+    await submit('channel-name')
+    await pass(500)
+    assert.deepEqual([parts, has('channel-name'), inWindow()], [[{ add: ['red'], remove: [] }], false, ''])
+  })
+
+  test(`settings: everyone and then the role again, saved while everyone from before is still out, keeps the channel to that role: ${how}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    slow = /^PUT /
+    await pickAndSave('channel-seers-everyone')
+    await away()
+    await press('channel-open-one')
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+    await submit('channel-name')
+    byOther({ roles: [] })
+    await answeredInOrder()
+    await pass(500)
+    assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name'), inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, false, ''])
+  })
+}
+
+test('settings: everyone and then the role again stays lit once the page hears that everyone from before cancel was stored without an answer, and a save sends it', async () => {
+  await openedBehind({ roles: ['red'] }, ['channel-seers-everyone'])
+  await nameAndSave('news')
+  await press('channel-seers-everyone')
+  await press('channel-role-red')
+  lost = [ROLES_PUT, () => (lost = null, byOther({ roles: [] }), says(502, { error: 'no answer here' }))]
+  waits.splice(0, 1)[0]!.go()
+  await pass(300)
+  await elsewhere({ roles: [] })
+  await answeredInOrder()
+  keptAs('news')
+  await pass(300)
+  assert.deepEqual([has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red'), inWindow()], [true, [false, true], ''])
+  parts.length = 0
+  await submit('channel-name')
+  await pass(500)
+  assert.deepEqual([parts, has('channel-name')], [[{ add: ['red'], remove: [] }], false])
+})
+
+test('settings: a role stored after everyone follows another owner who opens the channel before its answer came, and a name goes alone', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await pass(300)
+  await elsewhere({ roles: [] })
+  await press('channel-role-red')
+  slow = ROLES_PUT
+  await saveKey()
+  lost = [ROLES_PUT, () => (lost = null, says(200, { channel: 'one', roles: ['red'], seq: 8 }))]
+  room = { ...counted({ save_seq: 9 }), save_seq: 9 } as typeof room
+  await elsewhere({ roles: [] })
+  await answeredInOrder()
+  await pass(300)
+  assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+  puts.length = 0
+  await nameAndSave('news')
+  await pass(500)
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], false, ''])
+})
+
+for (const own of [false, true])
+  test(`settings: everyone and then the role again, picked while a name is saved, is no change once another owner opens the channel${own ? ', also when her own everyone was stored before he kept it to the role' : ''}`, async () => {
+    byOther({ roles: ['red'] })
+    await openOne()
+    if (own) {
+      await press('channel-seers-everyone')
+      await saveKey()
+      await pass(300)
+      await elsewhere({ roles: [] })
+      await elsewhere({ roles: ['red'] })
+      assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+    }
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await saveKey()
+    await press('channel-seers-everyone')
+    await press('channel-role-red')
+    await elsewhere({ roles: [] })
+    await answeredInOrder()
+    keptAs('news')
+    await pass(300)
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+    puts.length = 0
+    await nameAndSave('second')
+    await pass(500)
+    assert.deepEqual([puts, inWindow()], [['news "second"'], ''])
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
