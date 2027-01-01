@@ -2131,6 +2131,11 @@ function withPart(stored: string[], { roles, change }: { roles: string[]; change
   return change ? [...new Set([...stored.filter((id) => !change.remove.includes(id)), ...change.add])] : roles;
 }
 
+const leavesOut =
+  (stored: ChannelDraft) =>
+  (word: string): boolean =>
+    seersPicked(stored) === 'everyone' || idsIn(word).some((id) => !stored.roles.includes(id));
+
 const sightsOf = (item: Channel | undefined) => ({ name: seenOf(item, 'name'), cooldown: seenOf(item, 'cooldown'), seers: seenOf(item, 'seers') });
 
 function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[], room: GroupRoom, first: boolean): ChannelDraft {
@@ -3006,7 +3011,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     ]);
     if (seers && ends[1].status === 'fulfilled' && !left.includes('seers')) {
       noteStored(from('seers'), turnOf('seers').pressed.n);
-      if (seersPicked(from('seers')) === 'everyone') press.overRefused('seers');
+      press.overRefused('seers', leavesOut(from('seers')));
     }
     const itemNow = channelOf(roomNow(room).channels, open);
     const isReplaced = !item.hidden && itemNow !== undefined && keptIds(roomNow(room), itemNow).length > 0 && seersWord(keptIds(roomNow(room), itemNow)) !== seersWord(keptIds(live, item));
@@ -3323,7 +3328,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
             (now) => withLost(now, open, part, keptIds(live, item))
           );
           noteStored(open, turn.pressed.n);
-          if (seersPicked(open) === 'everyone') press.overRefused('seers');
+          press.overRefused('seers', leavesOut(open));
           dropOlderDoubts(open);
         });
         if (!same()) return;
