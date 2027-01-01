@@ -12925,20 +12925,31 @@ const newsSecondNews = async (from: 'window' | 'settings') => {
   slow = null
   return { first: first!, second: second!, third: third! }
 }
-for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })], ['a lost link', noLink]] as const)
+const SAVE_LOST = [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })], ['a lost link', noLink]] as const
+const newsOf = async (what: 'channel_renamed' | 'channel_about', from: string, more: { name?: string; about?: string }, seq: number) => {
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, ...more, save_seq: seq } : one)) } as never
+  heard({ what, channel: from, uid: 'one', ...more, seq } as never)
+  await pass(300)
+}
+for (const [lostBy, answer] of SAVE_LOST)
   for (const from of ['window', 'settings'] as const)
-    test(`${from === 'window' ? 'channel window' : 'settings'}: a name she stored before and saves again under another owner's does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
+    test(`${from === 'window' ? 'channel window' : 'settings'}: a name she stored before and saves again under another owner's is told as not saved after ${lostBy} while a rename between the two is out, which the server then leaves`, async () => {
+      room = counted()
       await arrive('/groups/slop')
       await press('channel-edit-one')
       type('channel-edit-name', 'news')
+      lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 8 }))]
       await submit('channel-edit-name')
       await pass(500)
-      await heardRenamed('one', 'news')
-      await heardRenamed('news', 'garden')
+      lost = null
+      await newsOf('channel_renamed', 'one', { name: 'news' }, 8)
+      await newsOf('channel_renamed', 'news', { name: 'garden' }, 9)
       await press('channel-edit-garden')
       slow = /^PUT /
       type('channel-edit-name', 'second')
+      wholePuts.length = 0
       await submit('channel-edit-name')
+      assert.deepEqual([wholePuts.map(({ body }) => body.name), saidOfName().name!.seen], [['second'], 9])
       await shutOne(SHUT.edit)
       if (from === 'window') {
         await press('channel-edit-garden')
@@ -12953,20 +12964,62 @@ for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer he
       }
       const [second, third] = waits.splice(0)
       slow = null
-      await heardRenamed('garden', 'news')
+      await newsOf('channel_renamed', 'garden', { name: 'news' }, 10)
       lost = [/^PUT /, answer]
       third!.go()
       await pass(12_000)
-      lost = null
       const box = from === 'window' ? 'channel-edit-name' : 'channel-name'
-      assert.equal(propsAt(box).value, 'news')
+      assert.deepEqual([propsAt(box).value, from === 'window' ? stage.shown.length : inWindow().startsWith('channel name not saved: ')], ['news', from === 'window' ? 1 : true])
+      lost = [PUT_ONE, () => says(200, channelOf('news', { uid: 'one', save_seq: 11 }))]
       windowSent()
       await submit(box)
       await pass(1000)
       assert.deepEqual([windowSent().map(({ name }) => name), has(box)], [['news'], false])
+      const before = stage.shown.length
+      lost = leftBehind()
       second!.go()
       await pass(1000)
+      lost = null
+      assert.deepEqual([stage.shown.slice(before), from === 'settings' ? inWindow() : '', windowSent()], [[], '', []])
     })
+for (const [lostBy, answer] of SAVE_LOST)
+  test(`channel window: an about she stored before and saves again under another owner's does not count as saved after ${lostBy} while an about between the two is out, which can still be written`, async () => {
+    room = counted()
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-about', 'news')
+    lost = [PUT_ONE, () => says(200, channelOf('one', { about: 'news', save_seq: 8 }))]
+    await submit('channel-edit-about')
+    await pass(500)
+    lost = null
+    await newsOf('channel_about', 'one', { about: 'news' }, 8)
+    await newsOf('channel_about', 'one', { about: 'garden' }, 9)
+    await press('channel-edit-one')
+    slow = /^PUT /
+    type('channel-edit-about', 'second')
+    wholePuts.length = 0
+    await submit('channel-edit-about')
+    assert.deepEqual([wholePuts.map(({ body }) => body.about), saidOfName().about!.seen], [['second'], undefined])
+    await pressAgain('about', 'news')
+    const [second, third] = waits.splice(0)
+    slow = null
+    await newsOf('channel_about', 'one', { about: 'news' }, 10)
+    lost = [/^PUT /, answer]
+    third!.go()
+    await pass(12_000)
+    assert.deepEqual([propsAt('channel-edit-about').value, stage.shown.length], ['news', 1])
+    lost = [PUT_ONE, () => says(200, channelOf('one', { about: 'second', save_seq: 11 }))]
+    second!.go()
+    await pass(500)
+    await newsOf('channel_about', 'one', { about: 'second' }, 11)
+    lost = [PUT_ONE, () => says(200, channelOf('one', { about: 'news', save_seq: 12 }))]
+    assert.equal(propsAt('channel-edit-about').value, 'news')
+    windowSent()
+    await submit('channel-edit-about')
+    await pass(1000)
+    lost = null
+    assert.deepEqual([windowSent().map(({ about }) => about), has(SHUT.edit)], [['news'], false])
+  })
 for (const [whose, lands] of [['her own older save of it', true], ['another owner', false]] as const)
   for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })]] as const) {
     test(`channel window: a name shown because of ${whose} does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
