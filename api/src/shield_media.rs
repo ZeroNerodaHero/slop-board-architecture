@@ -675,7 +675,7 @@ async fn gone_or_missing(db: &PgPool, id: Uuid) -> ApiError {
     }
 }
 
-type BlobTuple = (Option<Uuid>, bool, String, Option<Uuid>, Option<Uuid>, bool);
+type BlobTuple = (Option<Uuid>, bool, String, Option<Uuid>, Option<Uuid>, bool, i32);
 
 async fn get_blob(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>) -> Result<Response, ApiError> {
     let viewer = me.as_ref().map(|m| m.id);
@@ -687,14 +687,15 @@ async fn get_blob(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>)
     };
     let row: Option<BlobTuple> = sqlx::query_as(
         "SELECT b.created_by, b.posted_at IS NOT NULL, b.place_kind, b.place_dm_a, b.place_dm_b,
-                (b.place_kind = 'group' AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $2 AND m.group_name = b.place_group))
+                (b.place_kind = 'group' AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = $2 AND m.group_name = b.place_group)),
+                b.bytes
          FROM shield_blobs b WHERE b.id = $1",
     )
     .bind(id)
     .bind(viewer)
     .fetch_optional(&s.db)
     .await?;
-    let Some((created_by, posted, place_kind, a, b, member)) = row else {
+    let Some((created_by, posted, place_kind, a, b, member, len)) = row else {
         return Err(gone_or_missing(&s.db, id).await);
     };
     let dm = match (place_kind.as_str(), a, b) {
@@ -706,15 +707,15 @@ async fn get_blob(State(s): State<AppState>, Me(me): Me, Path(id): Path<String>)
         BlobAccess::LogIn => return Err(ApiError::new(StatusCode::UNAUTHORIZED, "log in to see this")),
         BlobAccess::Refused => return Err(ApiError::new(StatusCode::FORBIDDEN, "not yours to see")),
     }
-    let bytes = match s3::get(&s.s3, &blob_key(id)).await {
-        Ok(Some(bytes)) => bytes,
+    let file = match s3::open(&s.s3, &blob_key(id), None, len.max(0) as u64).await {
+        Ok(Some(file)) => file,
         Ok(None) => return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file")),
         Err(e) => {
             log::warn!("shield blob {id}: {e}");
             return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the file"));
         }
     };
-    let mut r = bytes.into_response();
+    let mut r = file.into_response();
     blob_headers(r.headers_mut());
     Ok(r)
 }

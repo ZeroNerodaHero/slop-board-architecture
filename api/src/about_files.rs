@@ -55,17 +55,18 @@ pub(crate) fn routes() -> Router<AppState> {
 struct FileRow {
     row: uuid::Uuid,
     mime: String,
+    len: u64,
 }
 
 async fn file_row(db: &PgPool, name: &str, id: i64) -> Result<Option<FileRow>, sqlx::Error> {
-    let row: Option<(uuid::Uuid, String)> = sqlx::query_as(
-        "SELECT u.id, a.mime FROM about_files a JOIN users u ON u.name = a.name WHERE a.name = $1 AND a.id = $2",
+    let row: Option<(uuid::Uuid, String, i32)> = sqlx::query_as(
+        "SELECT u.id, a.mime, a.bytes FROM about_files a JOIN users u ON u.name = a.name WHERE a.name = $1 AND a.id = $2",
     )
     .bind(name)
     .bind(id)
     .fetch_optional(db)
     .await?;
-    Ok(row.map(|(row, mime)| FileRow { row, mime }))
+    Ok(row.map(|(row, mime, len)| FileRow { row, mime, len: len.max(0) as u64 }))
 }
 
 fn too_many() -> ApiError {
@@ -178,15 +179,15 @@ async fn get_file(State(s): State<AppState>, Path((raw, id)): Path<(String, i64)
         return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file"));
     };
     let ext = ext_of(&file.mime);
-    match s3::get(&s.s3, &about_key(file.row, id, ext)).await {
-        Ok(Some(bytes)) => {
+    match s3::open(&s.s3, &about_key(file.row, id, ext), None, file.len).await {
+        Ok(Some(stored)) => {
             Ok((
                 [
                     (header::CONTENT_TYPE, file.mime),
                     (header::CACHE_CONTROL, FILE_CACHE.to_owned()),
                     (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
                 ],
-                bytes,
+                stored,
             )
                 .into_response())
         }
