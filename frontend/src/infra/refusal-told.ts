@@ -23,6 +23,12 @@ export interface Told {
   where: Record<Kind, 'line' | 'notice' | 'closed'>;
   quiet: boolean;
   over?: Unsaved;
+  form?: number;
+}
+
+export interface OpenForm {
+  opening: number;
+  key: string;
 }
 
 interface Edges {
@@ -49,8 +55,8 @@ function covered(line: HTMLElement, x: number, y: number): boolean {
   return !!front && !front.contains(line);
 }
 
-export function lineInSight(line: HTMLElement | null): boolean {
-  const pane = line?.parentElement?.getBoundingClientRect();
+export function lineInSight(line: HTMLElement | null, scrolls = line?.parentElement): boolean {
+  const pane = scrolls?.getBoundingClientRect();
   if (!line || !pane) return false;
   const style = getComputedStyle(line);
   const [padding = 0, height = 0, letters = 0] = [style.paddingTop, style.lineHeight, style.fontSize].map((size) => parseFloat(size) || 0);

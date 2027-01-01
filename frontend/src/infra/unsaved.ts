@@ -126,7 +126,7 @@ export function namesOf(whats: string[]): string {
   return second ? `${first} and ${alike ? second.slice(group.length) : second}` : first;
 }
 
-function partsText(whats: string[], each: string[]): { text: string; what: string } {
+export function partsText(whats: string[], each: string[]): { text: string; what: string } {
   const [first = '', ...rest] = whats;
   const group = `${first.split(' ')[0]} `;
   const named = [first, ...rest.map((what) => (what.startsWith(group) ? what.slice(group.length) : what))];

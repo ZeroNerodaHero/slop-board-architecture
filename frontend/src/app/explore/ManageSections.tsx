@@ -81,10 +81,12 @@ import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/gro
 import { forgetDoubt, mayStillCome, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
+import { type OpenForm } from '@/infra/refusal-told';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { namedByChannel, type Part, type Press, saveInTurn, savesOut, type Tell, undone, type Unsaved, whyAlone } from '@/infra/unsaved';
+import { UNREACHED } from '@/infra/unreached';
+import { namedByChannel, type Part, partsText, type Press, saveInTurn, savesOut, type Tell, undone, type Unsaved, whyAlone } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -439,6 +441,11 @@ interface ManageProps {
 }
 
 type FieldProps = Omit<ManageProps, 'run'> & { tell: Tell };
+
+interface FormLineProps {
+  keepForm: (form: OpenForm | null) => void;
+  lineIn: ((longest: string) => ReactNode) | null;
+}
 
 interface GroupColors {
   color: string;
@@ -2097,7 +2104,14 @@ function NameWhy({ words, className }: { words: string; className: string }) {
 
 type ChannelReorder = ReturnType<typeof useReorder<string>>;
 
-function ChannelsSection({ server, channel, room, run, tell }: ManageProps & FieldProps & { channel: string }) {
+function longestLine(isSeen: boolean, isPaced: boolean): string {
+  const whats = [...(isSeen ? [SEERS_PART] : []), ...(isPaced ? ['channel cooldown'] : []), 'channel name'];
+  if (whats.length === 1) return `channel name not saved: ${UNREACHED}`;
+  const { what, text } = partsText(whats, [UNREACHED, ...(isSeen ? [PICK_WHO] : []), LEFT_WORDS].slice(0, whats.length));
+  return `${what} ${text}`;
+}
+
+function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }: ManageProps & FieldProps & FormLineProps & { channel: string }) {
   const navigate = useNavigate();
   const channels = room.channels ?? [];
   const textNames = channels.filter((item) => !isVoice(item)).map((item) => item.name);
@@ -2193,6 +2207,13 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (at) restoreCaret(at);
     typedAt.current = caretNow();
   }, [draft]);
+
+  const opening = open?.opening;
+  const lineKey = open && draftItem ? (open.uid ?? channelTitle(draftItem.name, draftItem)) : null;
+  useLayoutEffect(() => {
+    if (opening !== undefined && lineKey !== null) keepForm({ opening, key: lineKey });
+    return () => keepForm(null);
+  }, [opening, lineKey, keepForm]);
 
   const takenBack = !!open && !!lastPress && sameOpening(lastPress, open) && (!alikeChannel(lastPress, open) || answeredSince(lastPress, open));
   const channelDirty = !!open && !!draftItem && (takenBack || nameOwed(open, room, draftItem) || cooldownOwed(open, draftItem) || seersOwed(open, room, draftItem) !== null);
@@ -3012,6 +3033,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
                   </div>
                 </div>
               )}
+              {lineIn?.(longestLine(orders && !isHome, orders && !isVoice(item)))}
               <div className="flex items-center justify-end gap-1.5">
                 <Button id="channel-cancel" size="sm" onClick={() => setDraft(null)}>
                   cancel
@@ -3848,8 +3870,10 @@ export function ManageBody({
   run,
   tell,
   head,
+  keepForm,
+  lineIn,
   asks
-}: {
+}: FormLineProps & {
   tab: ManageTab;
   server: string;
   channel: string;
@@ -3863,7 +3887,7 @@ export function ManageBody({
   return (
     <div data-slim className="contents">
       {tab === 'about' && <AboutTab server={server} room={room} run={run} tell={tell} />}
-      {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} tell={tell} />}
+      {tab === 'channels' && <ChannelsSection server={server} channel={channel} room={room} run={run} tell={tell} keepForm={keepForm} lineIn={lineIn} />}
       {tab === 'roles' && <RolesSection server={server} room={room} run={run} tell={tell} head={head} />}
       {tab === 'emotes' && <EmotesSection server={server} run={run} />}
       {tab === 'members' && <MembersSection server={server} room={room} me={me} run={run} />}
