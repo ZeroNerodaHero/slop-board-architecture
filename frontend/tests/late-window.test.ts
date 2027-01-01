@@ -5597,6 +5597,34 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [`group-action-error: ${told}`])
     })
 
+  for (const ends of ['stored', 'answered with changed somewhere else'])
+    test(`a lost save is told no more once a later list of the same form, that waited behind a cooldown, is ${ends}, saved by ${by}`, async () => {
+      await addStillOut(false, 7)
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await saveKey()
+      await press('channel-role-blue')
+      await saveKey()
+      turns.length = 0
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      if (ends !== 'stored') lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+      slow = null
+      await answerAll()
+      lost = null
+      assert.equal((turns as { seen?: number }[]).at(-1)?.seen, 7)
+      numbered(8)
+      await elsewhere({ roles: [] })
+      if (allLit()[2]) await press('channel-role-blue')
+      assert.deepEqual(allLit(), only('everyone'))
+      puts.length = 0
+      await savesBeside('alone')
+      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+
   for (const save_seq of [undefined, 7])
     for (const ends of ['stored', 'answered with changed somewhere else'])
       test(`the line of a lost repeat goes, and is not told when settings are closed, once a list she saves after opening the channel again is ${ends}${save_seq ? '' : ', without a number'}, saved by ${by}`, async () => {
