@@ -10725,6 +10725,7 @@ const refusesOnce = (status: number): [RegExp, () => Response] => [/^PUT .*\/cha
   lost = null
   return says(status, { error: status === 502 ? 'no answer here' : 'name taken' })
 }]
+const numberedName = (name: string, save_seq: number) => ({ ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq } : one)) }) as never
 const heardRenamed = async (from: string, name: string) => {
   room = ofOne({ name, uid: 'one' })
   heard({ what: 'channel_renamed', channel: from, name, uid: 'one' })
@@ -11723,51 +11724,152 @@ test('channel window: the name the page shows is not sent once the older rename 
   await shutOne(SHUT.edit)
 })
 
-for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['the keys', saveKey]] as const) {
-  const nothingLeft = async () => {
-    await nameLate()
-    await pressAgain('name', 'second')
-    await shutOne(SHUT.edit)
-    const [first, second] = waits.splice(0)
-    slow = null
-    first!.go()
-    await pass(500)
-    await heardRenamed('one', 'news')
-    await press('channel-edit-news')
-    type('channel-edit-name', 'news')
-    room = ofOne({ name: 'garden', save_seq: 12 })
-    heard({ what: 'channel_renamed', channel: 'news', name: 'garden', uid: 'one', seq: 12 })
+const newsOverNews = async (theirs: boolean) => {
+  await nameLate()
+  await pressAgain('name', 'second')
+  await shutOne(SHUT.edit)
+  const [first, second] = waits.splice(0)
+  slow = null
+  first!.go()
+  await pass(500)
+  room = ofOne({ name: 'news', uid: 'one', save_seq: 12 })
+  heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one', seq: 12 })
+  await pass(300)
+  await press('channel-edit-news')
+  type('channel-edit-name', 'news')
+  assert.equal(keys.save!.dirty, true)
+  if (theirs) {
+    room = numberedName('garden', 14)
+    heard({ what: 'channel_renamed', channel: 'news', name: 'garden', uid: 'one', seq: 14 })
     await pass(300)
+  }
+  return async () => {
     lost = [/^PUT /, () => says(200, channelOf('second', { uid: 'one', save_seq: 11 }))]
     second!.go()
     await pass(500)
     lost = null
     windowSent()
-    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['news', false])
-    await save()
-    await pass(500)
-    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], true, ['channel-edit-status: channel name not saved: changed somewhere else']])
-    assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled, keys.save!.dirty], ['garden', false, true])
   }
+}
 
-  test(`channel window: a save by ${how} that has nothing left to send stays open and shows the name somebody else gave`, async () => {
-    await nothingLeft()
+for (const [how, save] of [['the button', () => submit('channel-edit-name')], ['the keys', saveKey]] as const) {
+  test(`channel window: the shown name typed over itself follows the name somebody else gave, and ${how} has nothing to send`, async () => {
+    const secondEnds = await newsOverNews(true)
+    const shows = () => [propsAt('channel-edit-title').children, propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled, keys.save!.dirty, stage.shown]
+    assert.deepEqual(shows(), ['edit #garden', 'garden', true, false, []])
+    await secondEnds()
     await save()
     await pass(500)
-    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], false, []])
+    assert.deepEqual([windowSent(), has(SHUT.edit), ...shows()], [[], true, 'edit #garden', 'garden', true, false, []])
+    await shutOne(SHUT.edit)
   })
 
-  test(`channel window: a name typed again after a save by ${how} had nothing left to send is sent`, async () => {
-    await nothingLeft()
-    type('channel-edit-name', 'gardens')
-    type('channel-edit-name', 'garden')
-    assert.equal(propsAt('channel-edit-submit').disabled, true)
+  test(`channel window: a name typed again after the box took the name somebody else gave is sent by ${how}`, async () => {
+    const secondEnds = await newsOverNews(true)
+    await secondEnds()
     type('channel-edit-name', 'news')
     await save()
     await pass(500)
     assert.deepEqual([windowSent().map(({ name }) => name), stage.shown], [['news'], []])
+    if (has(SHUT.edit)) await shutOne(SHUT.edit)
   })
+
+  test(`channel window: a save by ${how} whose reason ended before the press sends nothing${how === 'the button' ? ' and closes' : ''}`, async () => {
+    const secondEnds = await newsOverNews(false)
+    await secondEnds()
+    assert.equal(propsAt('channel-edit-submit').disabled, false)
+    await save()
+    await pass(500)
+    assert.deepEqual([windowSent(), has(SHUT.edit), stage.shown], [[], how === 'the keys', []])
+    if (how === 'the keys') await shutOne(SHUT.edit)
+  })
+
+  for (const doubt of [false, true])
+    test(`channel window: a name only touched is not sent by ${how} beside an about once somebody else renamed the channel${doubt ? ', an older rename without an answer' : ''}`, async () => {
+      if (doubt) {
+        await nameLate()
+        slow = null
+        lost = [ONE_UNREAD, noLink]
+        await land()
+        await pass(12_000)
+        lost = null
+        await shutOne(SHUT.edit)
+      } else await arrive('/groups/slop')
+      const before = stage.shown.length
+      await press('channel-edit-one')
+      type('channel-edit-name', 'onee')
+      type('channel-edit-name', 'one')
+      await heardRenamed('one', 'garden')
+      assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
+      type('channel-edit-about', 'words')
+      windowSent()
+      await save()
+      await pass(500)
+      assert.deepEqual([windowSent().map(({ name, about }) => [name, about]), stage.shown.slice(before), has(SHUT.edit)], [[[undefined, 'words']], [], how === 'the keys'])
+      if (has(SHUT.edit)) await shutOne(SHUT.edit)
+    })
+
+  for (const typedAt of ['before', 'after'] as const)
+    test(`channel window: the old name typed back ${typedAt} the page heard this window's own rename without an answer is sent by ${how}`, async () => {
+      await nameLate()
+      slow = null
+      lost = [ONE_UNREAD, noLink]
+      await land()
+      await pass(12_000)
+      lost = null
+      windowSent()
+      if (typedAt === 'before') type('channel-edit-name', 'one')
+      await heardRenamed('one', 'news')
+      if (typedAt === 'after') type('channel-edit-name', 'one')
+      assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['one', false])
+      await save()
+      await pass(500)
+      assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['one'], how === 'the keys'])
+      if (has(SHUT.edit)) await shutOne(SHUT.edit)
+    })
 }
+
+const leftWhileRead = async () => {
+  room = counted()
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  slow = /^GET .*\/slop$/
+  lost = leftBehind()
+  await submit('channel-edit-name')
+  await pass(500)
+  lost = null
+  type('channel-edit-name', 'one')
+  heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 12 })
+  await pass(300)
+  assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['garden', true])
+  return async () => {
+    room = numberedName('keepers', 14)
+    slow = null
+    waits.splice(0).forEach((one) => one.go())
+    await pass(500)
+    assert.equal(propsAt('channel-edit-title').children, 'edit #keepers')
+  }
+}
+
+test('channel window: a box that took a name while the read after a refused save is out takes the name that read brings', async () => {
+  const lands = await leftWhileRead()
+  await lands()
+  assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['keepers', true])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: a name typed while the read after a refused save is out stays when that read lands, and is sent', async () => {
+  const lands = await leftWhileRead()
+  type('channel-edit-name', 'pond')
+  await lands()
+  assert.deepEqual([propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], ['pond', false])
+  wholePuts.length = 0
+  await submit('channel-edit-name')
+  await pass(500)
+  const [{ body }] = wholePuts as [{ body: { name: string; turn: { parts: { name: { seen: number } } } } }]
+  assert.deepEqual([body.name, body.turn.parts.name.seen, has(SHUT.edit)], ['pond', 14, false])
+})
 
 test('channel window: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
   await nameLate()
