@@ -371,6 +371,7 @@ async fn store_video(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFil
         width: ready.size.and_then(|(w, _)| positive(w)),
         height: ready.size.and_then(|(_, h)| positive(h)),
         duration_ms: i32::try_from(ready.duration_ms).ok().filter(|ms| *ms > 0),
+        removed: false,
     };
     let video = claim.place.keeps(Bytes::from(ready.video));
     let poster_key = chat_images::key_of(poster_id, WEBP);
@@ -446,6 +447,7 @@ async fn store_pdf(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile,
         width: None,
         height: None,
         duration_ms: None,
+        removed: false,
     };
     let key = key_of(file.id, &file.kind);
     put_and_record(s, claim, &file, &sha, &key, &body).await?;
@@ -476,6 +478,7 @@ async fn store_text(s: &AppState, claim: &Claim, body: Bytes) -> Result<HeldFile
         width: None,
         height: None,
         duration_ms: None,
+        removed: false,
     };
     let key = key_of(file.id, &file.kind);
     put_and_record(s, claim, &file, &sha, &key, &body).await?;
@@ -627,6 +630,7 @@ pub(crate) mod tests {
             width: None,
             height: None,
             duration_ms: None,
+            removed: false,
         };
         insert_file(&db, &claim, &file, "sha", Some("board-files/x.pdf")).await.unwrap();
         let minutes: f64 = sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM claim_expires_at - created_at) / 60)::float8 FROM board_post_files WHERE id = $1")

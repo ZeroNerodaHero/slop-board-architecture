@@ -2,6 +2,7 @@ import type { QueryKey } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 
 import { queryClient } from '@/infra/query-client';
+import { learnRemoved } from '@/infra/removed-pictures';
 
 const PREFIX = 'last:';
 const VERSION = 1;
@@ -127,8 +128,12 @@ export function lastCopy<T>({ name, most, now, slim, open, from }: CopyOptions<T
     if (text === null) return null;
     const at = timeOf(text);
     try {
-      const data = at > 0 ? open(JSON.parse(text.replace(HEAD, ''))) : null;
-      if (data) return { data, at };
+      const raw: unknown = at > 0 ? JSON.parse(text.replace(HEAD, '')) : null;
+      const data = at > 0 ? open(raw) : null;
+      if (data) {
+        learnRemoved(text, raw);
+        return { data, at };
+      }
     } catch {}
     remove(key);
     return null;

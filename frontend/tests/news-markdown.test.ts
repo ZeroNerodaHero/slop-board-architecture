@@ -103,5 +103,5 @@ test('no news page draws or writes the separate link', () => {
 })
 
 test('the admin preview is the site component', () => {
-  for (const file of SHARED) assert.equal(readFileSync(there(file), 'utf8'), readFileSync(here(file), 'utf8'), `${file}: run node frontend/scripts/news-to-admin.mjs`)
+  for (const file of SHARED) assert.ok(readFileSync(there(file)).equals(readFileSync(here(file))), `${file}: run node frontend/scripts/news-to-admin.mjs`)
 })

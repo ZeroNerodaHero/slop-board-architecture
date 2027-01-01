@@ -7,9 +7,11 @@ import { PictureFrame } from '@/app/home/bulletin-parts';
 import { whyGone } from '@/infra/chat-video';
 import { accountAtom } from '@/infra/atoms/auth-atoms';
 import { keepSharp, sharpOf } from '@/infra/kept-pictures';
+import { useRemoved } from '@/infra/removed-pictures';
 import { store } from '@/infra/store';
 import { thumbSrc } from '@/infra/thumb';
 import { hasSharper } from '@/shared-components/preview-size';
+import { RemovedTile } from '@/shared-components/RemovedTile';
 
 const SHARP_AFTER_MS = 150;
 
@@ -19,7 +21,16 @@ interface Props extends PostPicture {
   onLost: (src: string) => void;
 }
 
-export function PreviewPicture({ src, video, small, mark, onLost }: Props) {
+export function PreviewPicture(props: Props) {
+  if (!useRemoved(props.src)) return <DrawnPicture {...props} />;
+  return (
+    <PictureFrame>
+      <RemovedTile />
+    </PictureFrame>
+  );
+}
+
+function DrawnPicture({ src, video, small, mark, onLost }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [first] = useState(small);
   const [drawn, setDrawn] = useState(() => !!first || !!sharpOf(src));

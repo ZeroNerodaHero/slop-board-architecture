@@ -1,5 +1,7 @@
-import { type RemixiconComponentType, RiPlayFill } from '@remixicon/react';
+import { type RemixiconComponentType, RiImageLine, RiPlayFill } from '@remixicon/react';
 import { type ComponentProps, createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+
+import { RemovedTile } from '@/shared-components/RemovedTile';
 
 import { ApiError, boardImageUrl, type Page } from './api';
 import { ago, exact } from './audit-words';
@@ -226,13 +228,19 @@ export function When({ at }: { at: number | null }) {
   );
 }
 
-export function Thumb({ id, size = 'sm', removed = false, video = false }: { id: string; size?: 'sm' | 'md'; removed?: boolean; video?: boolean }) {
+export function Thumb({ id, size = 'sm', removed, video = false }: { id: string; size?: 'sm' | 'md'; removed?: boolean; video?: boolean }) {
   const [broken, setBroken] = useState(false);
   const box = cn('relative inline-flex shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', size === 'sm' ? 'h-12 w-12' : 'h-24 w-24');
-  if (removed || broken)
+  if (removed || (broken && removed === undefined))
     return (
-      <span role="img" aria-label="removed" data-removed-tile="" className={cn(box, 'items-center justify-center text-[10px] text-textTertiary')}>
-        removed
+      <span className={box}>
+        <RemovedTile />
+      </span>
+    );
+  if (broken)
+    return (
+      <span role="img" aria-label="not loaded" data-broken-tile="" className={cn(box, 'items-center justify-center text-textTertiary')}>
+        <RiImageLine aria-hidden size={16} />
       </span>
     );
   return (

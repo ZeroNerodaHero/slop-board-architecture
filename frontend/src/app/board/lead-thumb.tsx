@@ -2,8 +2,10 @@ import { RiFilmLine, RiPlayFill } from '@remixicon/react'
 
 import { useLostPicture } from '@/app/board/lost-picture'
 import { StillImage } from '@/app/board/still-image'
+import { useRemoved } from '@/infra/removed-pictures'
 import { type ThumbSide, thumbSrc } from '@/infra/thumb'
 import { KeptImage } from '@/shared-components/KeptImage'
+import { RemovedTile } from '@/shared-components/RemovedTile'
 import { cn } from '@/utils/cn'
 
 const MARK = { xs: 'h-4 w-4', sm: 'h-6 w-6', md: 'h-9 w-9' } as const
@@ -24,8 +26,10 @@ export function PlayMark({ mark }: { mark: LeadMark }) {
 }
 
 export function RowThumb({ src, className }: { src: string; className?: string }) {
+  const removed = useRemoved(src)
   const small = thumbSrc(src, 160)
-  const { asks, lost, drawn } = useLostPicture(small, true)
+  const { asks, lost, drawn } = useLostPicture(removed ? null : small, true)
+  if (removed) return <RemovedTile />
   return <KeptImage key={asks} src={small} onLoad={drawn} onError={lost} className={className} />
 }
 
@@ -39,6 +43,7 @@ export function LeadThumb({
   onBroken,
   onDrawn,
   still = false,
+  edge = false,
   className
 }: {
   src: string | null
@@ -50,10 +55,13 @@ export function LeadThumb({
   onBroken?: (src: string) => void
   onDrawn?: (src: string) => void
   still?: boolean
+  edge?: boolean | 'top'
   className?: string
 }) {
-  const picture = useLostPicture(src && side ? thumbSrc(src, side) : src, !onBroken)
+  const removed = useRemoved(src)
+  const picture = useLostPicture(removed ? null : src && side ? thumbSrc(src, side) : src, !onBroken)
   const { shown: from, again } = picture
+  if (removed) return <RemovedTile edge={!!edge} className={edge === 'top' ? 'rounded-t-card' : undefined} />
   if (!from && !video) return null
   const lost = () => {
     picture.lost()

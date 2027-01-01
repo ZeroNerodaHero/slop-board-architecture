@@ -18,6 +18,7 @@ import type { Mascot } from '@/infra/mascot';
 import { fromPage, pageAccount, writerChanged } from '@/infra/page-account';
 import type { PictureSizes } from '@/infra/picture-size';
 import type { NotificationKind, Presence, PresenceChoice } from '@/infra/frames';
+import { learnRemoved } from '@/infra/removed-pictures';
 import { report } from '@/infra/report';
 import { SAVE_PAGE } from '@/infra/save-page';
 import { heardServerTime } from '@/infra/server-clock';
@@ -962,6 +963,7 @@ async function answerOf<T>(method: string, path: string, response: Promise<Respo
     noticeVpn(data);
     throw new ApiError(said || `http ${res.status}`, res.status, data);
   }
+  learnRemoved(text, data);
   return data as T;
 }
 

@@ -27,6 +27,7 @@ export interface PostImage {
   id: string
   src: string
   aspect?: number
+  removed?: boolean
 }
 
 export interface PostAudio {
@@ -47,6 +48,7 @@ export interface PostFile {
   w?: number
   h?: number
   durationMs?: number
+  removed?: boolean
 }
 
 export interface Author {
@@ -107,6 +109,7 @@ export interface ThreadCard {
   sunk: boolean
   excerpt: string
   thumb: string | null
+  thumbRemoved?: boolean
   video?: boolean
   closed?: boolean
   opText?: string
@@ -122,6 +125,7 @@ export interface LastReply {
   at: number
   text: string
   thumb: string | null
+  thumbRemoved?: boolean
   video?: boolean
 }
 

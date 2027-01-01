@@ -8,6 +8,7 @@ import { LeadThumb } from '@/app/board/lead-thumb';
 import { ShotFace } from '@/app/board/picked-shot';
 import type { Shot } from '@/app/board/picked-video';
 import type { Post, PostFile } from '@/contracts/model';
+import { isRemoved } from '@/infra/removed-pictures';
 import { pictureSrc } from '@/infra/chat-video';
 import { pictureKey, videoKey } from '@/infra/media-gallery';
 import { tabHeld } from '@/infra/tab-key';
@@ -187,7 +188,7 @@ export function PostAttachments({ post }: { post: Post }) {
               label={videoId ? `open video${place(i)}` : undefined}
               onOpen={videoId ? () => open?.(videoKey(videoId)) : undefined}
             >
-              <LeadThumb src={file.poster ?? null} video mark="md" />
+              <LeadThumb src={file.poster ?? (isRemoved(file.src) ? file.src : null)} video mark="md" />
             </Tile>
           );
         })}

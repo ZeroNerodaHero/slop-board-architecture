@@ -13,6 +13,7 @@ import { SharePost } from '@/app/board/share-post'
 import { closeThreadSearch, THREAD_SEARCH_OPENER, ThreadSearchBox, useThreadSearch } from '@/app/board/thread-search'
 import type { Author, Board, Post } from '@/contracts/model'
 import { usePhoneBack } from '@/infra/back-trail'
+import { isRemoved } from '@/infra/removed-pictures'
 import { pictureSrc } from '@/infra/chat-video'
 import { pictureKey, videoKey } from '@/infra/media-gallery'
 import { Badge } from '@/shared-components/Badge'
@@ -105,7 +106,7 @@ function Figure({ post }: { post: Post }) {
         }}
         className="relative block h-[92px] w-28 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none"
       >
-        {image ? <MediaBox src={pictureSrc(image.id)} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? null} video mark="md" />}
+        {image ? <MediaBox src={pictureSrc(image.id)} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? (file && isRemoved(file.src) ? file.src : null)} video mark="md" />}
       </button>
       {file && <span className="mt-[3px] block truncate font-code text-[9.5px] leading-3 text-textTertiary">{signPieces(file.name)}</span>}
     </span>

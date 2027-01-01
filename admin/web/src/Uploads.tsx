@@ -1,6 +1,8 @@
 import { type RemixiconComponentType, RiArrowRightLine, RiDeleteBinLine, RiFilePdf2Line, RiFileTextLine, RiImageLine, RiPlayFill, RiVideoLine, RiVolumeUpLine } from '@remixicon/react';
 import { type ReactNode, useState } from 'react';
 
+import { RemovedTile } from '@/shared-components/RemovedTile';
+
 import { boardImageUrl, boardThumbUrl, type BoardUpload, listUploads, takeDownUpload } from './api';
 import { size } from './audit-words';
 import { byId, IconAction, More, useAsk, usePaged, When } from './board-kit';
@@ -72,9 +74,7 @@ function Card({ u, removed, onTakeDown }: { u: BoardUpload; removed: boolean; on
   const place = placeOf(u);
   const picture = u.kind === 'image' ? u.id : u.kind === 'video' ? u.poster : null;
   const face = removed ? (
-    <span data-removed-tile="" className="absolute inset-0 flex items-center justify-center font-semibold text-decrease">
-      taken down
-    </span>
+    <RemovedTile word="taken down" red className="absolute inset-0" />
   ) : place && picture ? (
     <Picture u={u} id={picture} />
   ) : (

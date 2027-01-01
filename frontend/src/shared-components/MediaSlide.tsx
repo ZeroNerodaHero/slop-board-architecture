@@ -7,6 +7,7 @@ import { type MediaItem, mediaKey, type VideoLeft } from '@/infra/media-gallery'
 import { PITCH } from '@/infra/media-glide';
 import { Button } from '@/shared-components/Button';
 import { MediaGoneNote } from '@/shared-components/MediaGoneNote';
+import { RemovedTile } from '@/shared-components/RemovedTile';
 import { Slider } from '@/shared-components/Slider';
 import { CHIP, IconButton } from '@/shared-components/VideoControls';
 import { useLeftVideo } from '@/shared-components/useLeftVideo';
@@ -20,6 +21,12 @@ const HIGH = `${SPAN}cqh`;
 const HIGH_OVER_STRIP = `(${100 - EDGE}cqh - var(--strip))`;
 const PRESS = 'active:scale-[0.97] motion-reduce:active:scale-100';
 const WIDE = 16 / 9;
+const TILE = 4 / 3;
+
+function shapeOf(item: MediaItem): number | undefined {
+  if (item.kind === 'picture') return item.ratio;
+  return item.video.width && item.video.height ? item.video.width / item.video.height : undefined;
+}
 
 interface MediaSlideProps {
   item: MediaItem;
@@ -27,6 +34,7 @@ interface MediaSlideProps {
   by: number;
   moving: boolean;
   state: Status | undefined;
+  taken: boolean;
   ratio: number | undefined;
   shown: boolean;
   roomy: boolean;
@@ -40,10 +48,11 @@ interface MediaSlideProps {
   onShow: () => void;
 }
 
-export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy, touch, src, thumb, left, onLoad, onSize, onError, onShow }: MediaSlideProps) {
+export function MediaSlide({ item, open, by, moving, state, taken, ratio, shown, roomy, touch, src, thumb, left, onLoad, onSize, onError, onShow }: MediaSlideProps) {
   const key = mediaKey(item) + (shown ? ':shown' : '');
   const high = roomy ? HIGH_OVER_STRIP : HIGH;
   const word = item.kind;
+  const shape = ratio ?? shapeOf(item) ?? TILE;
   return (
     <div
       data-media-slide={open ? 'open' : 'near'}
@@ -53,7 +62,11 @@ export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy,
       className={touch ? cn('absolute inset-y-0 left-0 flex w-full flex-col', !open && 'pointer-events-none') : 'contents'}
     >
       <div data-window-shade="" className="flex-1" />
-      {state === 'sensitive' ? (
+      {taken ? (
+        <div data-media-removed="" style={{ width: `min(${SPAN}cqw, calc(${high} * ${shape}))`, aspectRatio: shape }} className="shrink-0 self-center">
+          <RemovedTile edge />
+        </div>
+      ) : state === 'sensitive' ? (
         <span
           data-sensitive={mediaKey(item)}
           className="flex shrink-0 flex-col items-center gap-2 self-center rounded-card bg-backgroundTertiary px-8 py-10 text-sm text-textPrimary"
@@ -77,7 +90,7 @@ export function MediaSlide({ item, open, by, moving, state, ratio, shown, roomy,
           src={videoSrc(item.video.id)}
           poster={item.video.poster ? src : null}
           probe={src ?? posterSrc(item.video.poster)}
-          ratio={ratio ?? (item.video.width && item.video.height ? item.video.width / item.video.height : undefined)}
+          ratio={ratio ?? shapeOf(item)}
           high={high}
           left={left}
           seconds={item.video.duration_ms ? item.video.duration_ms / 1000 : 0}

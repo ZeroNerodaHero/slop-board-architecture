@@ -4,6 +4,7 @@ import type { GetBoardsResponse } from '@/contracts/get-boards'
 import type { GetFeedResponse, GetGalleryResponse, MediaTotals } from '@/contracts/get-feed'
 import type { Board, FeedPost, PostFile, PostImage, ReplyPreview, ThreadCard } from '@/contracts/model'
 import { allNumbers, allText, answered, cutText, everyRow, type Fields, isFields, lastCopy, numberOrNull, textOrNull, type Whole } from '@/infra/last-copy'
+import { isRemoved } from '@/infra/removed-pictures'
 
 const CARDS = 72
 const PICTURES = 3
@@ -43,7 +44,7 @@ function faces(cards: readonly ThreadCard[]): ThreadCard[] {
 function slimCard(card: ThreadCard): ThreadCard {
   const { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, video, opText, opName } = card
   const text = opText === undefined ? undefined : cutText(opText, CARD_TEXT)
-  return { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, video, opText: text, opName, lastPostAt: lastPostAt(card) }
+  return { slug, board, subject, opNum, createdAt, bumpedAt, replies, images, views, sticky, sunk, excerpt, thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), video, opText: text, opName, lastPostAt: lastPostAt(card) }
 }
 
 export function pickCards(lists: ThreadLists, most: number): ThreadLists {
@@ -96,8 +97,8 @@ export function patchLastCards(board: string, change: (cards: ThreadCard[]) => T
   })
 }
 
-const slimFile = ({ kind, poster }: PostFile): PostFile => ({ kind, poster, name: '', size: 0, src: '' })
-const slimImage = ({ id, src }: PostImage): PostImage => ({ id, src })
+const slimFile = ({ kind, poster }: PostFile): PostFile => ({ kind, poster, name: '', size: 0, src: '', ...(isRemoved(poster) && { removed: true }) })
+const slimImage = ({ id, src }: PostImage): PostImage => ({ id, src, ...(isRemoved(src) && { removed: true }) })
 const slimReply = ({ id, text }: ReplyPreview): ReplyPreview => ({ id, text: cutText(text, QUOTE), images: 0, audio: false, file: false })
 
 function slimPost({ postId, board, slug, subject, kind, text, images, audio, file, fileAt, reply, at, closed, sunk }: FeedPost, pictures = 1): FeedPost {

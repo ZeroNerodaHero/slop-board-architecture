@@ -9,6 +9,7 @@ import { forgetPicture } from '@/infra/kept-pictures'
 import { lastWho } from '@/infra/last-who'
 import { lastLogin } from '@/infra/login-mark'
 import { dropOnSignChange } from '@/infra/private-read'
+import { isRemoved, learnRemoved } from '@/infra/removed-pictures'
 import { store } from '@/infra/store'
 
 export interface MyThread {
@@ -20,6 +21,7 @@ export interface MyThread {
   excerpt: string | null
   text?: string | null
   thumb?: string | null
+  thumbRemoved?: boolean
   video?: boolean
   no?: number | null
   replies?: number
@@ -89,6 +91,7 @@ function keptAt(key: string | null): Kept {
   try {
     const raw = JSON.parse(text ?? '{}') as Partial<Kept> | null
     kept = { opened: threadsIn(raw?.opened), posted: threadsIn(raw?.posted) }
+    learnRemoved(text ?? '', raw)
   } catch {}
   read = { key, text, kept }
   return kept
@@ -171,7 +174,7 @@ export function keepOpened(thread: Opened) {
   const excerpt = archived ? null : startOf(text ?? '', EXCERPT)
   write(key, {
     ...kept,
-    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', KEPT_TEXT), thumb, video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
+    opened: newestFirst([{ board, hue, slug, subject, archived, excerpt, text: startOf(text ?? '', KEPT_TEXT), thumb, ...(isRemoved(thumb) && { thumbRemoved: true }), video, no, replies, images, lastPostAt, at: Date.now() }, ...kept.opened]).slice(
       0,
       MOST
     )

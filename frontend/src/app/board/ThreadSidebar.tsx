@@ -189,7 +189,7 @@ const ThreadRow = memo(function ThreadRow({
       <>
         {(card.thumb || card.video) && (
           <span className={cn(SIDE_PICTURE.e, 'bg-background')}>
-            <LeadThumb src={card.thumb} video={card.video} side={320} />
+            <LeadThumb src={card.thumb} video={card.video} side={320} edge="top" />
             <CardStats card={card} now={now} />
           </span>
         )}
@@ -209,7 +209,7 @@ const ThreadRow = memo(function ThreadRow({
       <>
         {card.thumb || card.video ? (
           <span className={cn(SIDE_PICTURE.f, 'bg-background')}>
-            <LeadThumb src={card.thumb} video={card.video} side={320} />
+            <LeadThumb src={card.thumb} video={card.video} side={320} edge />
             <CardStats card={card} now={now} />
           </span>
         ) : (

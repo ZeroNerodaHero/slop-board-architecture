@@ -514,6 +514,7 @@ pub(crate) async fn remove(s: &AppState, me: &crate::auth::Account, id: Uuid, mi
     }
     if open == Some(true) {
         media::purge(Kind::Image, id);
+        crate::boards::tell_removed(s, &[id]).await;
     }
     Ok(())
 }
