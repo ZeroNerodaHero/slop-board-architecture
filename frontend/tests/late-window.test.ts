@@ -9338,6 +9338,35 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
   })
 }
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [what, start, picks, more, litAfter, sent] of [
+      ["in a channel that is everyone's", {}, ['red'], [], [true, false], []],
+      ['in a channel kept to another role', { roles: ['blue'] }, ['red'], [], [false, true], []],
+      ['beside another role', {}, ['red', 'blue'], [], [false, true], ['one/roles ["blue"]']],
+      ['with another role pressed in the form opened again', {}, ['red'], ['blue'], [false, true], ['one/roles ["blue"]']]
+    ] as [string, ByOther, string[], string[], boolean[], string[]][])
+      test(`settings: a deleted role of the save before cancel leaves the form opened again, ${what}, and a name saved then does not send it, ${how}, saved by ${by}`, async () => {
+        byOther(start)
+        await openOne()
+        for (const id of picks) await press(`channel-role-${id}`)
+        slow = /^PUT /
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        for (const id of more) await press(`channel-role-${id}`)
+        deletes('red')
+        if (how === 'at once') await letsGo(BREAKS)
+        await letsGo(ROLE_GONE)
+        await answerAll()
+        assert.deepEqual([lit('seers-everyone', 'role-blue'), inWindow()], [litAfter, NO_SUCH_ROLE])
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], inWindow(), has('channel-name')], [[...sent, 'one "news"'], '', by === 'the keys'])
+      })
+
 const SEERS_REFUSED: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(403, { error: SEERS_NO })]
 const withGreen = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] as never }] })
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
