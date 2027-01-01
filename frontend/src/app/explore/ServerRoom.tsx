@@ -146,7 +146,7 @@ import {
   hushed,
   lateParts,
   noticeOf,
-  pressedAgain,
+  pressedBeside,
   openFirst,
   NOTHING_TOLD,
   type OpenForm,
@@ -2282,7 +2282,7 @@ function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: s
 }
 
 function saidOf(one: PressError | Unsaved, alone = false): { key: string; text: string } {
-  if ('why' in one) return { key: one.mayLand ? `delete ${one.channel}` : `error ${one.channel ?? ''}`, text: one.why };
+  if ('why' in one) return { key: one.mayLand ? `delete ${one.channel}` : `error ${one.channel ?? one.press ?? ''}`, text: one.why };
   const { text, what } = wordsOf(one, alone);
   return { key: `part ${keysOf(one).join(' ')}`, text: what ? `${what} ${text}` : text };
 }
@@ -2438,14 +2438,15 @@ function ManageDialog({
   const run: Run = async (work, doing = 'saved', what, afterClose) => {
     const same = sameAccount();
     const pressed = (pressCount.current += 1);
-    setTold((now) => pressedAgain(now, form.current));
+    const [own = `${doing} ${what ?? ''}`] = Object.keys(afterClose?.(new Error()).of ?? {});
+    setTold((now) => pressedBeside(now, form.current, own));
     try {
       await work();
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
         const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, title, reason: whyAlone(err), mayLand: !surelyNotDone(err), pressed }) };
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), press: own, ...(channel && { channel, title, reason: whyAlone(err), mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
@@ -2456,7 +2457,7 @@ function ManageDialog({
 
   function pick(next: ManageTab) {
     setPicked(next);
-    setTold((now) => (next === tab ? pressedAgain(now, form.current) : leftPart(now)));
+    setTold((now) => (next === tab ? pressedBeside(now, form.current) : leftPart(now)));
     if (place === 'list') setPlace('tab');
   }
 

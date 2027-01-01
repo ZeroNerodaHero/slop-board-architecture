@@ -5439,6 +5439,106 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual([stage.shown, whats.at(-1)], [[NOTED], '#theirs visibility'])
   })
 
+  const deletes = async (channel: string) => {
+    if (!has('channel-delete')) await press(`channel-open-${channel}`)
+    await press('channel-delete')
+    say(`manage-channel-delete-${channel}`)
+    await settle()
+    room = { ...room, channels: room.channels.filter((one) => one.uid !== channel) }
+    heard({ what: 'unchannel', channel, uid: channel })
+    await pass(500)
+  }
+  const KEEPS: [string, () => Promise<void>][] = [
+    ['another channel is added', async () => {
+      await press('manage-channel-add')
+      await pass(500)
+    }],
+    ['another channel is deleted', async () => {
+      if (find('channel-cancel')) await press('channel-cancel')
+      await deletes('two')
+    }],
+    ['the tab it stands in is pressed', () => press('manage-tab-channels')]
+  ]
+  for (const [what, steps] of KEEPS) {
+    test(`a lost repeat stays in the line when ${what}, and is told when settings are closed, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      await savesNothing()
+      await steps()
+      assert.ok([inWindow(), inFormLine()].includes('#one visibility not saved: could not reach the server') || [inWindow(), inFormLine()].includes(lostBefore))
+      await shut()
+      await pass(1000)
+      assert.deepEqual([stage.shown, whats.at(-1)], [[NOTED], '#one visibility'])
+    })
+    test(`a lost repeat that arrives after ${what} leaves the line and is not told, saved by ${by}`, async () => {
+      await openedBefore(undefined, true)
+      await savesNothing()
+      await steps()
+      await elsewhere({ roles: ['blue'] })
+      assert.deepEqual([inWindow(), inFormLine()], ['', ''])
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
+  }
+
+  test(`a lost repeat ends when its own channel is deleted, saved by ${by}`, async () => {
+    await openedBefore(undefined, true)
+    await savesNothing()
+    await deletes('one')
+    assert.equal(inWindow(), '')
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
+  const IN_SETTINGS = 'group-manage-notice: not saved: could not reach the server'
+  test(`a lost repeat is told once in a notice when she goes to another tab of settings, saved by ${by}`, async () => {
+    await openedBefore(undefined, true)
+    await savesNothing()
+    await press('manage-tab-roles')
+    await pass(1000)
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [[IN_SETTINGS], '#one visibility', ''])
+    closeNotice()
+    await pass(300)
+    await press('manage-tab-channels')
+    await pass(300)
+    assert.deepEqual([stage.shown, inWindow()], [[], ''])
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`a lost repeat and a delete without an answer are two notices, one after the other, when she goes to another tab of settings, saved by ${by}`, async () => {
+    await openedBefore(undefined, true)
+    await savesNothing()
+    if (find('channel-cancel')) await press('channel-cancel')
+    await press('channel-open-two')
+    await press('channel-delete')
+    lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), () => says(500, { error: 'server error' })]
+    say('manage-channel-delete-two')
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([stage.shown, inWindow().includes('delete #two: server error'), inWindow().includes('#one visibility not saved')], [[], true, true])
+    await press('manage-tab-roles')
+    await pass(300)
+    assert.deepEqual(stage.shown, ['group-manage-notice: delete #two: server error'])
+    closeNotice()
+    await pass(300)
+    assert.deepEqual([stage.shown, whats.at(-1)], [[IN_SETTINGS], '#one visibility'])
+    closeNotice()
+    await pass(300)
+    assert.deepEqual(stage.shown, [])
+  })
+
+  test(`a lost repeat that arrived is not told when she goes to another tab of settings, saved by ${by}`, async () => {
+    await openedBefore(undefined, true)
+    await savesNothing()
+    await elsewhere({ roles: ['blue'] })
+    await press('manage-tab-roles')
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
   for (const end of ['stored', 'refused'])
     test(`the words of a lost repeat kept over a save of another channel leave the line when it arrives, the other save ${end}, saved by ${by}`, async () => {
       await openedBefore(undefined, true)
@@ -21013,14 +21113,14 @@ for (const [what, answer, says7] of [
     })
   }
 
-  test(`settings: the line of a delete that ${what} ${mayLand ? 'stays at' : 'goes with'} a channel added after it`, async () => {
+  test(`settings: the line of a delete that ${what} ${mayLand ? 'stays at a channel added' : 'stays when a channel is added'} after it`, async () => {
     await openOne()
     await deletesIt()
     await answers()
     await press('channel-cancel')
     await press('manage-channel-add')
     await pass(500)
-    assert.equal(inWindow(), mayLand ? says7 : '')
+    assert.equal(inWindow(), mayLand ? says7 : 'delete #one: not allowed')
   })
 
   const refusesTwo = async (save: () => Promise<void>) => {
