@@ -67,7 +67,7 @@ import { AltChip } from '@/shared-components/FlagChip';
 import { onAccountLeft, sameAccount } from '@/infra/atoms/auth-atoms';
 import { cropPicture } from '@/infra/atoms/crop-atoms';
 import { channelTitle, presses } from '@/infra/atoms/group-presses';
-import { loadMoreMembers, editChannel, followChannelName, hearChannelName, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom } from '@/infra/atoms/room-atoms';
+import { loadMoreMembers, editChannel, followChannelName, hearChannelName, roomAtom, rosterMoreAtom, savedInRoom, setChannelRoles, timeoutsTickAtom, timesNameHeard } from '@/infra/atoms/room-atoms';
 import { findMembers, type MemberOrder, orderOf } from '@/infra/member-list';
 import { cleanName, isValidName } from '@/infra/names';
 import { GROUP_BANNER, GROUP_ICON } from '@/infra/picture';
@@ -2553,6 +2553,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const { cut, leaving } = turn;
     const same = sameAccount();
     const here = roomFollowed(server);
+    const timesHeard = timesNameHeard(server, asked.uid ?? asked.from);
     const found = here ?? (leaving ? null : await api.groupInTime(server).catch(() => null));
     if (!same()) return;
     const live = found ?? room;
@@ -2565,7 +2566,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       press.owes(channelParts(wanted, room, known));
       return press.failed(new Error('the channel is gone'));
     }
-    if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq, true);
+    if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq, timesHeard);
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     if (leaving) {
       leaving.cut();

@@ -160,7 +160,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 const seers: string[][] = []
 const puts: string[] = []
-const { followChannelName, hearChannelName, reloadRoom, roomAtom, savedInRoom } = await import('../src/infra/atoms/room-atoms.ts')
+const { followChannelName, hearChannelName, reloadRoom, roomAtom, savedInRoom, timesNameHeard } = await import('../src/infra/atoms/room-atoms.ts')
 const wholePuts: { body: Record<string, unknown>; keepalive?: boolean }[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
@@ -11602,6 +11602,75 @@ for (const seq of [undefined, 9] as const)
     await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
     assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
   })
+
+const oneIs = (name: string, save_seq?: number) => ({ ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name, save_seq } : one)) })
+const waitingRead = async () => {
+  room = counted()
+  await openOne()
+  await savedLate(picksCooldown(15))
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await shut()
+  await move('/home')
+  slow = GROUP_READ
+  for (const { go: answer } of waits.splice(0)) answer()
+  await pass(500)
+  assert.deepEqual(waits.map(({ ask }) => ask.replace(/\?.*/, '')), ['GET /api/groups/slop'])
+  slow = null
+  return waits.splice(0)
+}
+const readAnswers = async (reads: typeof waits, name: string, seq?: number) => {
+  const now = room
+  room = oneIs(name, seq)
+  slow = COOLDOWN_PUT
+  for (const { go: answer } of reads) answer()
+  await pass(500)
+  slow = null
+  room = now
+}
+const comesBackAndLeaves = async (name: string) => {
+  room = oneIs('songs', 8)
+  await move('/groups/slop')
+  await pass(500)
+  room = oneIs(name, 9)
+  heard({ what: 'channel_renamed', channel: 'songs', name, uid: 'one', seq: 9 })
+  await pass(500)
+  await move('/home')
+}
+for (const when of ['after that read', 'while that read is out'] as const)
+  test(`settings closed, a rename lands as news ${when} without a number, and the page is left again: the waiting cooldown that is refused names the channel as it is called now`, async () => {
+    const reads = await waitingRead()
+    if (when === 'while that read is out') await comesBackAndLeaves('tunes')
+    await readAnswers(reads, 'songs')
+    if (when === 'after that read') await comesBackAndLeaves('tunes')
+    await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
+  })
+
+test('settings closed, the read before a waiting cooldown has an older number, and the page heard the newer name without one meanwhile: the refused cooldown names the channel as it is called now', async () => {
+  const reads = await waitingRead()
+  room = oneIs('tunes')
+  await move('/groups/slop')
+  await pass(500)
+  await move('/home')
+  await readAnswers(reads, 'songs', 7)
+  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#tunes cooldown'])
+})
+
+test('a name from a read without a number gives way to news with a number and to the next read, with a number or without', async () => {
+  await arrive('/groups/slop')
+  for (const [seq, isRead] of [[9, false], [9, true], [undefined, true]] as const) {
+    await move('/groups/slop')
+    const called = followChannelName('slop', 'one', 'one')
+    await move('/home')
+    hearChannelName('slop', 'one', 'news', 7)
+    hearChannelName('slop', 'one', 'songs', undefined, timesNameHeard('slop', 'one'))
+    hearChannelName('slop', 'one', 'tunes', seq, isRead ? timesNameHeard('slop', 'one') : undefined)
+    assert.equal(called.last(), 'tunes')
+    called.stop()
+  }
+})
 
 test('a name with a space is no name of a channel, so a title is always one word', () => {
   for (const name of ['my songs', ' ', '#songs']) assert.equal(isValidName(name), false)
