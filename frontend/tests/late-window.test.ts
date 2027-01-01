@@ -17468,3 +17468,39 @@ for (const how of ['in turn', 'at once'])
       await pass(600)
       assert.deepEqual(parts, [{ add: ['green'], remove: ['red'] }])
     })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    for (const arrives of [false, true])
+      test(`the question stays beside another owner's role while a role saved before cancel can still arrive${arrives ? ', and everyone then goes out as the answer' : ''}, ${how}, saved by ${by}`, async () => {
+        await openOne()
+        await press('channel-role-red')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await press('channel-role-blue')
+        await press('channel-role-blue')
+        await elsewhere({ roles: [], hidden: true })
+        puts.length = 0
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await elsewhere({ roles: ['blue'], hidden: false })
+        if (how === 'at once') breaksOnce()
+        await answerAll()
+        slow = null
+        assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue'), inWindow()], [[], true, [false, false, true], 'channel visibility not saved: pick everyone or a role'])
+        await pass(600)
+        if (!arrives) {
+          await submit('channel-name')
+          await pass(600)
+          assert.deepEqual([puts.length, has('channel-name'), inWindow()], [how === 'in turn' ? 1 : 2, false, ''])
+          return
+        }
+        await elsewhere({ roles: ['blue', 'red'], hidden: false })
+        await pass(600)
+        await press('channel-seers-everyone')
+        await submit('channel-name')
+        await pass(600)
+        assert.deepEqual([rolePuts().length, has('channel-name'), inWindow()], [1, false, ''])
+      })
