@@ -2785,7 +2785,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     const isAllStored = keptBack.length === 0 && left.length === 0 && !unsure && !isBehind();
     inOpen((now) => {
-      const next = hiddenAfterAll(withName(asStored(now)), from('seers'), roomNow(room));
+      const next = carried('seers') ? withName(asStored(now)) : hiddenAfterAll(withName(asStored(now)), open, roomNow(room));
       return isAllStored && alikeChannel(now, open) ? { ...next, saved: true } : next;
     });
     if (aside) askedAgain(open);
