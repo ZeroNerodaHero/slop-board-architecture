@@ -264,7 +264,7 @@ fn true_size(w: u32, h: u32, side: u32) -> Option<(u32, u32)> {
     Some(if w <= h { (s, l) } else { (l, s) })
 }
 
-fn thumb_plan(bytes: &[u8], side: u32) -> Option<(u32, u32)> {
+pub(crate) fn thumb_plan(bytes: &[u8], side: u32) -> Option<(u32, u32)> {
     if moderate::is_animated(bytes) {
         return None;
     }
@@ -435,11 +435,17 @@ pub(crate) async fn shown_facts(db: &sqlx::PgPool, id: Uuid) -> Result<Option<Sh
     .await
 }
 
-async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
-    let Ok(id) = Uuid::parse_str(id.trim()) else {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
-    };
-    let viewer = me.map(|m| m.id);
+struct Seen {
+    access: media::Access,
+    mime: String,
+    nsfw: bool,
+    graphic: bool,
+    in_group: bool,
+    adult_now: bool,
+    no_size: bool,
+}
+
+async fn seen(s: &AppState, id: Uuid, viewer: Option<Uuid>, shown: bool) -> Result<Seen, ApiError> {
     let site_admin = viewer.is_some_and(|v| s.admins.iter().any(|a| a.id == v));
     let Some(access) = media::access(&s.db, Kind::Image, id, viewer, site_admin).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
@@ -450,33 +456,48 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
     let Some((mime, nsfw, graphic, by, in_group, adult_now, no_size)) = shown_facts(&s.db, id).await? else {
         return Err(media::missing(&s.db, Kind::Image, id).await);
     };
+    let adult_now = adult_now.unwrap_or(false);
     let uploader = viewer.is_some() && by == viewer;
-    if moderate::hidden(nsfw, in_group, adult_now.unwrap_or(false), uploader || site_admin) {
+    if moderate::hidden(nsfw, in_group, adult_now, uploader || site_admin) {
         return Err(ApiError::new(StatusCode::FORBIDDEN, moderate::HIDDEN));
     }
-    let shown = q.ok().and_then(|Query(q)| q.show).is_some_and(|v| v == "1");
     if (nsfw || graphic) && !shown && !uploader {
         return Err(ApiError::new(StatusCode::CONFLICT, SENSITIVE));
     }
+    Ok(Seen { access, mime, nsfw, graphic, in_group, adult_now, no_size })
+}
+
+async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalUri(uri): OriginalUri, Path(id): Path<String>, RawQuery(raw): RawQuery, q: Result<Query<ShowQuery>, axum::extract::rejection::QueryRejection>) -> Result<Response, ApiError> {
+    let Ok(id) = Uuid::parse_str(id.trim()) else {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "bad picture"));
+    };
+    let viewer = me.map(|m| m.id);
+    let shown = q.ok().and_then(|Query(q)| q.show).is_some_and(|v| v == "1");
+    let first = seen(&s, id, viewer, shown).await?;
     let (thumb, extra_query) = thumb_asked(raw.as_deref())?;
     let whose = Whose::Chat(id);
-    let key = key_of(id, &mime);
-    let mut out = HeaderMap::new();
-    media::headers(
-        &mut out,
-        media::CacheFacts {
-            access_public: access == media::Access::Public,
-            nsfw,
-            graphic,
-            shown,
-            in_group,
-            adult_context: adult_now.unwrap_or(false),
-            extra_query,
-            canonical_path: media::is_canonical_path(Kind::Image, id, uri.path()),
-        },
-    );
+    let key = key_of(id, &first.mime);
+    let canonical_path = media::is_canonical_path(Kind::Image, id, uri.path());
+    let headers_of = |seen: &Seen| {
+        let mut out = HeaderMap::new();
+        media::headers(
+            &mut out,
+            media::CacheFacts {
+                access_public: seen.access == media::Access::Public,
+                nsfw: seen.nsfw,
+                graphic: seen.graphic,
+                shown,
+                in_group: seen.in_group,
+                adult_context: seen.adult_now,
+                extra_query,
+                canonical_path,
+            },
+        );
+        out
+    };
+    let mut out = headers_of(&first);
     let etag = thumb.map_or_else(|| media::etag_of(&key), |side| thumb_etag(id, side));
-    if media::already_has(&asked, &etag) && !no_size {
+    if media::already_has(&asked, &etag) && !first.no_size {
         return Ok(media::not_modified(etag, out[header::CACHE_CONTROL].clone()));
     }
     let cut = match thumb {
@@ -498,21 +519,24 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
                     return Err(ApiError::new(StatusCode::BAD_GATEWAY, "could not load the picture"));
                 }
             };
-            if no_size {
+            if first.no_size {
                 backfill_size(&s.db, id, &bytes);
             }
             let small = match thumb {
-                Some(side) if access == media::Access::Public || whose.still_there(&s.db).await => new_thumb(&s, whose, &bytes, side).await,
+                Some(side) if first.access == media::Access::Public || whose.still_there(&s.db).await => new_thumb(&s, whose, &bytes, side).await,
                 Some(_) => Small::Late,
                 None => Small::Never,
             };
+            if thumb.is_some_and(|side| thumb_plan(&bytes, side).is_some()) {
+                out = headers_of(&seen(&s, id, viewer, shown).await?);
+            }
             late = matches!(small, Small::Late);
             match small {
                 Small::Drawn(drawn) => {
                     let mime = pictures::mime_of(&drawn).to_owned();
                     (drawn, mime)
                 }
-                Small::Never | Small::Late => (bytes, mime),
+                Small::Never | Small::Late => (bytes, first.mime),
             }
         }
     };
@@ -895,12 +919,14 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Shelf(std::sync::Arc<std::sync::Mutex<ShelfFacts>>);
+    struct Shelf(std::sync::Arc<std::sync::Mutex<ShelfFacts>>, std::sync::Arc<tokio::sync::RwLock<()>>);
 
     #[derive(Default)]
     struct ShelfFacts {
         kept: BTreeMap<String, Vec<u8>>,
         written: Vec<String>,
+        held: Option<String>,
+        reached: bool,
     }
 
     impl Shelf {
@@ -909,9 +935,41 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let store = s3::tests::local_store(listener.local_addr().unwrap().port());
             let seen = shelf.clone();
-            let app = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri, body: Bytes| std::future::ready(seen.answer(&method, uri.path(), &body)));
+            let app = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri, body: Bytes| {
+                let seen = seen.clone();
+                async move {
+                    if seen.holds_back(&method, uri.path()) {
+                        drop(seen.1.read().await);
+                    }
+                    seen.answer(&method, uri.path(), &body)
+                }
+            });
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             (shelf, store)
+        }
+
+        fn holds_back(&self, method: &axum::http::Method, path: &str) -> bool {
+            let mut facts = self.0.lock().unwrap();
+            let held = facts.held.as_deref() == Some(format!("{method} {}", path.trim_start_matches("/nodentity/")).as_str());
+            facts.reached |= held;
+            held
+        }
+
+        async fn hold(&self, what: String) -> tokio::sync::OwnedRwLockWriteGuard<()> {
+            let shut = self.1.clone().write_owned().await;
+            let mut facts = self.0.lock().unwrap();
+            facts.held = Some(what);
+            facts.reached = false;
+            shut
+        }
+
+        async fn reached(&self) {
+            let there = async {
+                while !self.0.lock().unwrap().reached {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            };
+            tokio::time::timeout(SOON, there).await.expect("the store is asked");
         }
 
         fn answer(&self, method: &axum::http::Method, path: &str, body: &[u8]) -> Result<Vec<u8>, StatusCode> {
@@ -1031,6 +1089,16 @@ mod tests {
 
         async fn small(&self, id: Uuid, side: u32) -> Told {
             self.asked(format!("{id}?thumb={side}"), "", None).await
+        }
+
+        async fn meanwhile(&self, held: String, path: String, change: impl std::future::Future<Output = ()>) -> Told {
+            let shut = self.shelf.hold(held).await;
+            let (told, ()) = tokio::join!(self.asked_at(path, "", None), async {
+                self.shelf.reached().await;
+                change.await;
+                drop(shut);
+            });
+            told
         }
 
         async fn stored(&self, id: Uuid, side: u32) {
@@ -1231,6 +1299,81 @@ mod tests {
         assert!(!whose.still_there(&site.db).await);
         assert!(matches!(make_thumb(&site.state, whose, whole.clone(), 320, Instant::now(), &tell).await, Small::Drawn(_)));
         assert!(!site.shelf.keeps(&whose.small_key(320)), "{name}: nothing is left to delete it later");
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_small_picture_follows_the_rules_of_its_whole_one() {
+        let site = Site::open().await;
+        let whole = photo();
+        let side = THUMB_SIDES[1];
+        let path = |id: Uuid| format!("/api/chat-images/{id}?thumb={side}");
+        let news: Uuid = sqlx::query_scalar("INSERT INTO site_news (slug, title, published_at, actor) VALUES ($1, 'small', now(), 'small') RETURNING id").bind(format!("small-{}", Uuid::from_u128(rand::random()).simple())).fetch_one(&site.db).await.unwrap();
+        let mut wrong = Vec::new();
+        for turn_free in [true, false] {
+            let at = if turn_free { "a small one" } else { "a whole one in its place" };
+            let held = |id: Uuid| if turn_free { format!("PUT {}", thumb_key(id, side)) } else { format!("GET {}", key_of(id, pictures::WEBP)) };
+            for (what, status) in [("same", 200), ("marked", 410), ("no row", 404), ("covered", 409), ("news", 401)] {
+                let id = site.picture(&whole).await;
+                if what == "news" {
+                    site.set(id, "posted_kind = NULL").await;
+                    sqlx::query("UPDATE site_news SET published_at = now() WHERE id = $1").bind(news).execute(&site.db).await.unwrap();
+                    sqlx::query("INSERT INTO site_news_images (image_id, news_id) VALUES ($1, $2)").bind(id).bind(news).execute(&site.db).await.unwrap();
+                }
+                let busy = if turn_free { None } else { Some(no_turn_free().await) };
+                let change = async {
+                    match what {
+                        "marked" => media::remember_removed(&site.db, Kind::Image, id, None).await.unwrap(),
+                        "no row" => drop(sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(id).execute(&site.db).await.unwrap()),
+                        "covered" => site.set(id, "graphic = true").await,
+                        "news" => drop(sqlx::query("UPDATE site_news SET published_at = NULL WHERE id = $1").bind(news).execute(&site.db).await.unwrap()),
+                        _ => {}
+                    }
+                };
+                let told = site.meanwhile(held(id), path(id), change).await;
+                drop(busy);
+                nothing_waits().await;
+                if (told.status, told.cache.contains("public")) != (status, status == 200) {
+                    wrong.push(format!("{at}, {what}: {} {}", told.status, told.cache));
+                }
+                if what == "same" {
+                    let small = site.small(id, side).await;
+                    assert_eq!((small.status, small.cache.as_str()), (200, media::CHAT_MEDIA_CACHE), "{at}");
+                    assert!(small.bytes.len() < whole.len());
+                    let mark = small.etag.expect("a mark");
+                    assert_eq!(mark, thumb_etag(id, side).to_str().unwrap());
+                    let again = site.asked_at(path(id), "", Some(&mark)).await;
+                    assert_eq!((again.status, again.cache.as_str()), (304, media::CHAT_MEDIA_CACHE), "{at}");
+                }
+            }
+        }
+        sqlx::query("DELETE FROM site_news WHERE id = $1").bind(news).execute(&site.db).await.unwrap();
+        site.done().await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_small_about_picture_follows_the_rules_of_its_whole_one() {
+        let site = Site::open().await;
+        let (row, name) = site.account(0).await;
+        let (whole, side) = (photo(), THUMB_SIDES[1]);
+        for (file, stays) in [(1, true), (2, false)] {
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, 'image', 'image/webp', $3)").bind(&name).bind(file).bind(whole.len() as i32).execute(&site.db).await.unwrap();
+            site.shelf.keep(&crate::about_files::about_keys(row, file, "image/webp")[0], &whole);
+            let change = async {
+                if !stays {
+                    sqlx::query("DELETE FROM about_files WHERE name = $1 AND id = $2").bind(&name).bind(file).execute(&site.db).await.unwrap();
+                }
+            };
+            let held = format!("PUT {}", Whose::About { row, file }.small_key(side));
+            let told = site.meanwhile(held, format!("/api/users/{name}/about-file/{file}?thumb={side}"), change).await;
+            nothing_waits().await;
+            let want = if stays { (200, "public, max-age=31536000, immutable") } else { (404, "") };
+            assert_eq!((told.status, told.cache.as_str()), want, "{file}");
+        }
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&site.db).await.unwrap();
         site.done().await;
     }
 

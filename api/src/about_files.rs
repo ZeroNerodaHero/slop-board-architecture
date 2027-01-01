@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::about_blocks::locked;
 use crate::arriving::Arriving;
 use crate::auth::Me;
-use crate::chat_images::{new_thumb, stored_thumb, thumb_asked, Small, Whose, THUMB_SIDES};
+use crate::chat_images::{new_thumb, stored_thumb, thumb_asked, thumb_plan, Small, Whose, THUMB_SIDES};
 use crate::s3;
 use crate::{valid_name, ApiError, ApiResult, AppState, Name};
 
@@ -243,7 +243,11 @@ async fn small_file(s: &AppState, name: &str, id: i64, file: &FileRow, side: u32
                     return Err(ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "could not load the file"));
                 }
             };
-            match new_thumb(s, whose, &whole, side).await {
+            let small = new_thumb(s, whose, &whole, side).await;
+            if thumb_plan(&whole, side).is_some() && file_row(&s.db, name, id).await?.is_none() {
+                return Err(ApiError::new(StatusCode::NOT_FOUND, "no such file"));
+            }
+            match small {
                 Small::Drawn(small) => (small, false),
                 Small::Never => (whole, false),
                 Small::Late => (whole, true),
