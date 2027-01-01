@@ -79,8 +79,8 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
   }
 }
 
-export function ownPress(at: string[], field: string, { n }: Pressed, ended: Promise<unknown>): void {
-  noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), queued: true });
+export function ownPress(at: string[], field: string, value: string, { n }: Pressed, ended: Promise<unknown>): void {
+  noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), value, queued: true });
 }
 
 function overtakenIn(at: string[], fields: string[], n: number, queued: boolean): (left: boolean, which?: string[]) => Promise<boolean> {
@@ -107,6 +107,10 @@ function overtakenIn(at: string[], fields: string[], n: number, queued: boolean)
 
 export function mayStillLand(at: string[], field: string, over: string, before = Infinity): boolean {
   return [...(saves.get(keysOf(at)(field))?.mayLand.values() ?? [])].some(({ n, value }) => n < before && value !== over);
+}
+
+export function mayStillCome(at: string[], field: string, over: string): boolean {
+  return mayStillLand(at, field, over) || [...(saves.get(keysOf(at)(field))?.out ?? [])].some(({ queued, value }) => queued && value !== over);
 }
 
 export function shownAsStored(): void {
