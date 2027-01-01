@@ -992,8 +992,8 @@ const windowPress = async (it, what, slow, words = 'one', others = {}) => {
   for (const [other, more] of Object.entries(others)) await it.page.locator(`#${WINDOW[other][0]}`).fill(more);
   if (words !== null) await it.write(WINDOW[what][0], words);
 };
-const windowOut = async (it, what, slow) => {
-  await windowPress(it, what, slow);
+const windowOut = async (it, what, slow, words) => {
+  await windowPress(it, what, slow, words);
   await it.until(() => it.at.held.length, 1, 'saves on their way');
 };
 const windowButton = (it) => it.page.locator('#channel-edit-submit').innerText();
@@ -1392,6 +1392,81 @@ CASES['channel window, about: told over a refusal of settings on a wide screen t
   await shows([NAME_TOLD]);
   await ok(NAME_TOLD);
   await shows([]);
+};
+const answeredBadly = async (it, ...ends) => {
+  const sent = [];
+  const waiting = [];
+  await it.page.route('**/api/groups/garden/channels/*', async (route) => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const body = route.request().postDataJSON();
+    const end = ends[sent.push(body.name) - 1];
+    if (end?.startsWith('held')) await new Promise((go) => waiting.push(go));
+    const [status, done] = it.at.saves('PUT', new URL(route.request().url()).pathname, body);
+    if (end === 'held, cut') return route.abort('connectionreset');
+    return route.fulfill({ status: end ? 502 : status, contentType: 'application/json', body: JSON.stringify(end ? { error: 'no answer' } : done) });
+  });
+  await it.into('channels', '#channel-open-music');
+  return { sent, go: () => waiting.splice(0).forEach((next) => next()) };
+};
+CASES['channel name: the first name saved again is stored though the page shows it, the second sent at once and stored without an answer'] = async (it) => {
+  const { sent, go } = await answeredBadly(it, 'held, cut', 'held, no answer');
+  await it.write('channel-name', 'one');
+  await it.until(() => sent, ['one'], 'what was sent');
+  await it.write('channel-name', 'two');
+  go();
+  await it.until(() => sent, ['one', 'two'], 'what was sent');
+  await says(it, newsOf(it));
+  await it.write('channel-name', 'one');
+  go();
+  await it.until(() => sent, ['one', 'two', 'one'], 'what was sent');
+  await says(it, newsOf(it));
+  await wait(400);
+  same([it.at.room.channels[1].name, await it.page.locator('#channel-name').count(), it.told], ['one', 0, []], 'what is stored, whether the form is open, and what is told');
+};
+CASES['channel name: the old name put back is stored after a rename that was stored without an answer'] = async (it) => {
+  const { sent } = await answeredBadly(it, 'no answer');
+  await it.write('channel-name', 'one');
+  await it.until(() => it.at.room.channels[1].name, 'one', 'what is stored first');
+  await it.page.locator('#group-manage-error').filter({ hasText: 'no answer' }).waitFor();
+  if (it.phone) await it.press('#group-manage-error-ok');
+  await it.write('channel-name', 'music');
+  await it.until(() => sent, ['one', 'music'], 'what was sent');
+  await says(it, newsOf(it));
+  await wait(400);
+  same([it.at.room.channels[1].name, await it.page.locator('#channel-name').count()], ['music', 0], 'what is stored, and whether the form is open');
+};
+CASES['channel window, name: the first name saved again in settings is stored though the page shows it, while the newer one of the window is out'] = async (it) => {
+  const settings = async () => {
+    if (!(await it.page.locator('#group-manage-open').isVisible())) {
+      await it.press('#group-drawer-open');
+      await wait(400);
+    }
+    await it.press('#group-manage-open');
+    await it.page.locator('#manage-tab-channels').waitFor();
+    await it.into('channels', '#channel-open-music');
+  };
+  await settings();
+  it.at.slow = 'on its way';
+  await it.write('channel-name', 'one');
+  await it.until(() => it.at.held.length, 1, 'saves on their way');
+  const [first] = it.at.held.splice(0);
+  await it.press('#group-manage-close');
+  await it.page.locator('#group-manage-close').waitFor({ state: 'detached' });
+  await windowOut(it, 'name', 'on its way', 'two');
+  const [newer] = it.at.held.splice(0);
+  await it.press('#channel-edit button:has-text("cancel")');
+  await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+  await settings();
+  await it.write('channel-name', 'one');
+  first();
+  await it.until(() => it.at.held.length, 1, 'the first name sent again');
+  await says(it, newsOf(it));
+  it.at.held.splice(0).forEach((answer) => answer());
+  await wait(300);
+  newer();
+  await wait(1000);
+  await says(it, newsOf(it));
+  same([WINDOW.name[1](it.at.room), it.told], ['one', []], 'what is stored, and what is told');
 };
 (async () => {
   let failed = 0;
