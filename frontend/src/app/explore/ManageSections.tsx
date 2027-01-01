@@ -1493,6 +1493,7 @@ interface ChannelDraft {
   unhides?: boolean;
   openedFor?: boolean;
   forAll?: boolean;
+  heardAll?: boolean;
   asked?: boolean;
   landed?: boolean;
   askedAt?: number;
@@ -1670,7 +1671,9 @@ const asQuestion = (part: Part): Part => (part.field === 'seers' ? { ...part, ow
 
 const isAnswer = (open: ChannelDraft): boolean => open.asked === true && open.picked?.seers === true && open.opened === true && seersPicked(open) === 'everyone' && open.tried.seers.length > 0;
 
-const isAnswerLost = (open: ChannelDraft): boolean => open.gave !== undefined && isAnswer(open);
+const isWholeList = (open: ChannelDraft): boolean => open.opened === true && seersPicked(open) === 'everyone';
+
+const isAnswerLost = (open: ChannelDraft): boolean => open.gave !== undefined && open.picked?.seers === true && seersPicked(open) === 'everyone' && open.tried.seers.length > 0;
 
 const isBesideLost = (open: ChannelDraft, item: Channel): boolean => {
   const name = cleanName(open.name);
@@ -1765,9 +1768,9 @@ const QUESTION: Unsaved = { whats: [SEERS_PART], whys: [PICK_WHO], alone: false 
 
 const timeNow = () => Date.now();
 
-function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden = false, dark = false): ChannelDraft {
+function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden = false): ChannelDraft {
   if (isResting(now)) return now;
-  const same = now.roles === picked || (!hidden && !dark && picked.length === 0 && seersPicked(now) === 'everyone');
+  const same = now.roles === picked;
   return {
     ...now,
     askedAt: undefined,
@@ -1775,6 +1778,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     opened: now.opened && (now.closed || !same),
     unhides: now.unhides && !same,
     forAll: now.forAll && !same,
+    heardAll: !hidden && sent.length === 0 && now.heardAll,
     rests: undefined,
     lent: undefined,
     given: undefined,
@@ -1987,7 +1991,7 @@ function renewed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: opensTo(draft, item, roles) }),
     ...(seers && { stillAdds: draft.stillAdds?.filter((id) => !roles.includes(id)) }),
-    ...(seers && { forAll: false, cleared: undefined, sentOver: undefined, picked: { ...draft.picked, seers: undefined } }),
+    ...(seers && { forAll: false, heardAll: false, cleared: undefined, sentOver: undefined, picked: { ...draft.picked, seers: undefined } }),
     ...(seers && { lostPick: undefined, askedAt: seenOf(item, 'seers'), gave: undefined }),
     ...(seers && !draft.lent && { touched: undefined }),
     ...(seers && draft.lostPick && item.hidden && { hidSince: true, picked: { ...draft.picked, seers: true } }),
@@ -2020,10 +2024,13 @@ function withEveryone(draft: ChannelDraft): ChannelDraft {
     forAll: false,
     gave: undefined,
     was: { ...was, roles: [], hidden: false, theirs: false },
-    tried: { ...tried, seers: tried.seers.filter((word) => word !== 'everyone') },
+    heardAll: true,
+    tried: withoutEveryone(tried),
     ...(seersPicked(draft) === 'everyone' && { unhides: false, cleared: undefined, picked: { ...draft.picked, seers: undefined } })
   };
 }
+
+const withoutEveryone = (tried: Tried): Tried => ({ ...tried, seers: tried.seers.filter((word) => word !== 'everyone') });
 
 const isOpenToAll = (room: GroupRoom, item: Channel): boolean => !item.hidden && keptIds(room, item).length === 0;
 
@@ -2061,7 +2068,7 @@ function withAbove(draft: ChannelDraft, room: GroupRoom, item: Channel): Channel
 
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { was, tried } = draft;
-  if (draft.picked?.seers !== true || (draft.onItsWay?.isPast && draft.roles.length === 0) || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || (isAnswer(draft) && tried.seers.some((word) => word !== 'everyone')) || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
+  if (draft.picked?.seers !== true || (draft.onItsWay?.isPast && draft.roles.length === 0) || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || ((isAnswer(draft) || (seersPicked(draft) === 'everyone' && tried.seers.at(-1) === 'everyone')) && tried.seers.some((word) => word !== 'everyone')) || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
   const now = withEveryone(draft);
   if (seersPicked(draft) !== 'hidden') return now;
   const again = withOpenAgain(now, room);
@@ -2706,14 +2713,22 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const item = here && channelOf(here.channels, draft);
       return item ? isOpenToAll(here, item) : null;
     };
-    const isOnly = draft.tried.seers.every((word) => word === 'everyone');
+    const isOnly = () => [...draft.tried.seers, ...(wantedOf.current.get(draft.opening)?.tried.seers ?? [])].every((word) => word === 'everyone');
+    const isOther = (open: ChannelDraft) => open.roles !== draft.roles && seersPicked(open) === 'everyone';
+    let isHeard = false;
     let isNews = stands() === false;
     const off = store.sub(roomAtom, () => {
       const now = stands();
+      const ends = now === false && isHeard;
       if (now === false) isNews = true;
-      if (!now || !isNews || !isOnly) return;
-      stoodForAll.add(draft.roles);
-      inOpening(draft)((open) => (open.roles === draft.roles ? open : { ...open, was: { ...open.was, roles: [], hidden: false, theirs: false } }));
+      isHeard = now === true && isNews;
+      if (!ends && !isHeard) return;
+      const only = isOnly();
+      if (isHeard && only) stoodForAll.add(draft.roles);
+      inOpening(draft)((open) => {
+        if (isOther(open)) return only ? withEveryone(open) : open;
+        return ends || open.roles === draft.roles ? open : { ...open, heardAll: true, tried: withoutEveryone(open.tried), was: { ...open.was, roles: [], hidden: false, theirs: false } };
+      });
     });
     try {
       return await sent;
@@ -3279,7 +3294,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const all = [...before.map((one, i) => ({ ...(sameOpening(one, open) ? earlier[i]! : withGiven(earlier[i]!, live, item)), ...(open.given && sameOpening(one, open) && { given: open.given }), refused: [...refusedOf(one).keys()] })), { ...open, refused: [...refusedOf(asked).keys()] }];
     const { owed, at, owing, askedBy, doubts, doubtsWas } = channelOwed(all, [...pressed, turn.pressed].map(({ n }) => n), live, item, storedNow);
     const refused = refusedOf(asked);
-    if (orders && owed.seers === undefined && !isAnswerLost(open) && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
+    if (owed.seers === undefined && !isAnswerLost(open) && !refused.has('seers') && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
     const asking = all.find((one) => one.opening === askedBy) ?? open;
     const from = (field: ChannelField): ChannelDraft => all[at[field] ?? before.length] ?? open;
     const carried = (field: ChannelField): boolean => !sameOpening(from(field), open);
@@ -3340,7 +3355,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         return isAll ? { ...stored, cleared: undefined, picked: { ...stored.picked, seers: undefined } } : whole(stored);
       }
       const lit = litOf();
-      if (lit === open.roles || draft.roles !== open.roles) return withSeers(draft, formRoles(roles), open.roles, unlit, isDark(open));
+      if (lit === open.roles || draft.roles !== open.roles) return withSeers(draft, formRoles(roles), open.roles, unlit);
       const stays = at.seers === before.length;
       if (stays) return { ...withSeers(draft, formRoles(roles), open.roles), roles: lit };
       return resting(draft, lit);
@@ -3563,7 +3578,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           const lit = [...new Set([...page, ...again])];
           return { ...next, tried: withPage(page), sentOver: overOf(next), roles: lit, rests: lit, lent: [...lentBeside(page), ...again.filter((id) => !page.includes(id))], given: page.filter((id) => !again.includes(id)), touched: undefined, was: { ...next.was, roles: page.filter((id) => !again.includes(id)), hidden: false, theirs: false } };
         }
-        return { ...next, ...(isAnswer(from('seers')) && { gave: gaveBy(from('seers'), seersEnd.reason) }), tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
+        if (stoodForAll.has(from('seers').roles)) return { ...next, tried: withoutEveryone(next.tried) };
+        return { ...next, ...(isWholeList(from('seers')) && { gave: gaveBy(from('seers'), seersEnd.reason) }), tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(carried('seers') || at.seers !== before.length ? seers.roles : open.roles), seersEnd) } };
       }));
       inOpen(withName);
       if (asks && open.picked?.seers) showKept(open);
@@ -3657,7 +3673,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         return await sent;
       } catch (err) {
         noteEnd(out, err);
-        if (!refusedForSure(err)) inOpen((now) => withAddsIn(now, lost({ ...now, ...(answered === 'seers' && !cut.aborted && isAnswer(open) && { gave: gaveBy(open, err) }), tried: add(now.tried) }), list?.change?.add ?? []));
+        if (!refusedForSure(err)) inOpen((now) => withAddsIn(now, lost({ ...now, ...(answered === 'seers' && !cut.aborted && isWholeList(open) && { gave: gaveBy(open, err) }), tried: add(now.tried) }), list?.change?.add ?? []));
         if (leftUnwritten(err) && answered === 'seers') dropOlderDoubts(open);
         if (answered === 'seers') noteUnanswered(open, err);
         listLost ||= answered === 'seers' && !refusedForSure(err) && !(err instanceof Overtaken);
@@ -3724,7 +3740,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (keepsOlderWait(open, live, item) || (leavesOlder && (!isOwnLost || seersOwed(open, live, item, turn.pressed.n) === null))) keepsOlder(press, open);
     try {
         const seers = orders && !isHeldBack ? seersOwed(open, live, item, turn.pressed.n) : null;
-        if (orders && seers === null && !isAnswerLost(open) && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
+        if (!isHeldBack && seersOwed(open, live, item, turn.pressed.n) === null && !isAnswerLost(open) && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
         if (unticks.length > 0) {
           await orLeft('seers', () => orTried(
             savedInRoom(
@@ -3774,7 +3790,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         });
         if (!same()) return;
         if (!left.includes('seers') && seers !== 'pick' && !turnedDown.includes('seers') && !isUnsent('seers') && !aside)
-          inOpen((now) => isOwnLost && open.picked?.seers ? putBackOver(open)(now) : (seers === null && !open.picked?.seers && (now.picked?.seers || now.tried.seers.length > 0 || lostAdds(now).length > 0) ? now : { ...withSeers(seers === 'send' ? { ...now, rests: undefined } : now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden), isDark(open)), ...(seers === null && { cleared: now.cleared }) }));
+          inOpen((now) => isOwnLost && open.picked?.seers ? putBackOver(open)(now) : (seers === null && !open.picked?.seers && (now.picked?.seers || now.tried.seers.length > 0 || lostAdds(now).length > 0) ? now : { ...withSeers(seers === 'send' ? { ...now, rests: undefined, heardAll: now.heardAll || isWholeList(open) } : now, open.roles, open.roles, seersPicked(open) === 'hidden' || (seers === null && now.was.hidden)), ...(seers === null && { cleared: now.cleared }) }));
         const itemNow = store.get(roomAtom)?.channels?.find((c) => c.name === open.from && c.uid === open.uid) ?? item;
         if (!isUnsent('cooldown')) await orLeft('cooldown', async () => {
           if (!orders || isVoice(item) || !cooldownOwed(open, itemNow)) return;
@@ -3989,7 +4005,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                         aria-describedby={isHome ? 'channel-seers-everyone-why' : undefined}
                         className={cn('gap-1.5 font-semibold', everyone ? 'border-primaryBlue text-primaryBlue hover:border-primaryBlue' : 'text-textTertiary')}
                         onClick={() => {
-                          if (!isHome) setDraft(pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room), unhides: item.hidden || (open.was.hidden && keptTo(room, name).length > 0) }));
+                          if (isHome) return;
+                          const kept = keptTo(room, name).length > 0;
+                          const isOutOther = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'everyone';
+                          const isNewer = open.was.roles.length === 0 && (open.heardAll || open.tried.seers.length > 0 || saving?.draft.opening === open.opening) && kept;
+                          const pressed = pickedAfter({ ...open, picked: { ...open.picked, seers: true }, roles: [], opened: true, cleared: (open.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined, forAll: open.closed || item.hidden || open.hid || open.lent !== undefined || mayStillAdd(open, room) || isNewer, unhides: item.hidden || (open.was.hidden && kept) });
+                          setDraft(open.heardAll && !isOutOther && isOpenToAll(room, item) && open.tried.seers.length === 0 ? withEveryone(pressed) : pressed);
                         }}
                       >
                         <RiGlobalLine aria-hidden size={14} />
