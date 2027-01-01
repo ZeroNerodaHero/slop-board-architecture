@@ -270,6 +270,8 @@ In the manage window the answer of a save never writes over what was typed since
 
 A log out for this device waits for these saves (`linesEnded` in `in-turn.ts`, `onLeaving` in `auth-atoms.ts`), as it does for the about editor: the save on its way ends, the ones behind it go in their order, each as the ordinary save it would have been and with the number of its press, and then the log out goes. It waits 5 seconds at most (`LAST_SAVES_MS`) and not at all when nothing is out. A page that is hidden or closed meanwhile sends the last presses at once, the way it does at `pagehide`, and the log out right behind them without waiting for an answer: that the log out is sent comes first, so when it overtakes a save on the way, that save is refused. A line left behind by the account before (`leaveLines`) holds nobody's log out. Log out everywhere does not wait.
 
+For a channel the red line of open settings names the parts as well (`channel visibility and name not saved: not allowed, name taken`), each with its own reason. A reason they share stands once, and three parts with different reasons are all named (`partsText` in `unsaved.ts`).
+
 What a save sent as the page goes away, or before a log out, does not make sure:
 
 - Two saves of a channel's name or about take turns on the server from the moment each has been let in (`take_turn` in `groups.rs`), and the later one stays. Which one that is, is known only then: two that arrive within a few milliseconds of each other can still change places on the way there, and an older save that arrives after a newer one wins, unless both come from one page, which numbers its saves in settings and in the channel's own window (*the order of saves* below).

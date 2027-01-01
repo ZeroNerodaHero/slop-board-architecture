@@ -2166,7 +2166,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const tellOfIt: Tell = (next) => {
       lineAsks.current = next?.whys.includes(PICK_WHO) && openNow.current?.opening === held.opening ? held.opening : null;
       if (lineAsks.current !== null) read.add(held.opening);
-      tell(next && { ...next, of: { [held.uid ?? channelTitle(draftItem.name, draftItem)]: channelTitle(called.here() ?? called.last(), draftItem) } });
+      tell(next && { ...next, alone: false, of: { [held.uid ?? channelTitle(draftItem.name, draftItem)]: channelTitle(called.here() ?? called.last(), draftItem) } });
     };
     void saveInTurn(key, tellOfIt, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
       ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
@@ -2516,7 +2516,11 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const turnOf = (field: ChannelField): SaveTurn => ({ ...turn, pressed: pressedOn(turn.pressed, field) });
     const left: ChannelField[] = [];
     const turnedDown: ChannelField[] = [];
-    let why: unknown = null;
+    const whys = new Map<ChannelField, unknown>();
+    const tells = (field: ChannelField, err: unknown) => {
+      whys.set(field, err);
+      press.failed(err, field);
+    };
     let answered: ChannelField = 'seers';
     const orLeft = async (field: ChannelField, sent: () => Promise<unknown>) => {
       answered = field;
@@ -2530,14 +2534,14 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
           const now = channelOf(roomNow(room).channels, open);
           if (!now || !hasLanded(open, field, roomNow(room), now)) {
             turnedDown.push(field);
-            return press.failed(err, field);
+            return tells(field, err);
           }
           return press.done(field);
         }
         if (!leftUnwritten(err) && !quiet) throw err;
         left.push(field);
         if (quiet) press.overtaken(field);
-        else why = err;
+        else tells(field, err);
       }
     };
     const isOwed = { seers: seersOwed(open, live, item) !== null, cooldown: !isVoice(item) && cooldownOwed(open, item) };
@@ -2547,12 +2551,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
     const beside = orders && isMore && seersOwed(open, live, item) === 'pick';
     const aside = beside || (orders && open.aside === true && seersOwed(open, live, item) === null);
-    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !turnedDown.includes(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
+    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !whys.has(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);
     const leavesOlder = !aside && !isHeldBack && mayStillArrive(open, live, item);
-    press.owes(aside || isHeldBack ? parts.map(asQuestion) : leavesOlder ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
+    press.owes(aside || isHeldBack || (orders && seersOwed(open, live, item) === 'pick') ? parts.map(asQuestion) : leavesOlder ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
     if (leavesOlder && seersOwed(open, live, item) === null && isAnswered(open, live, item)) keepsOlder(press, open);
     try {
         const seers = orders ? seersOwed(open, live, item) : null;
@@ -2596,8 +2600,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         await orLeft('name', async () => {
           if (nameOwed(open, live, item, turn.pressed.n)) await rename(open.from, clean, open.uid, turnOf('name'));
         });
-        if (why !== null) failed(why);
-        else {
+        if (![...whys.values()].some(leftUnwritten)) {
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside, beside };
           if (orders) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
           if (!stay && turnedDown.length === 0 && !(beside && asksNow(open))) close();
@@ -2613,7 +2616,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     } finally {
       if (aside && !cut.aborted) tellQuestion(press, drawn);
       if (!cut.aborted) {
-        for (const field of turnedDown) press.failed(refusedOf(asked).get(field), field);
+        for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
       }
       settled(open);

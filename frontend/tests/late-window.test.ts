@@ -777,13 +777,15 @@ const WORKS: [string, RegExp, () => Promise<void>][] = [
   ['not saved: broke', /\/about$/, async () => (await manage('/groups/slop', 'about'), type('group-about', 'words'), await submit('group-about'))]
 ]
 
+const lineOf = (i: number) => (i === 1 ? 'channel cooldown not saved: broke' : 'broke')
+
 for (const [i, [words, ask, work]] of WORKS.entries()) {
   test(`manage ${i}, an error with the line out of sight comes as a notice, and the line stands`, async () => {
     slow = ask
     await work()
     scrolled = true
     await fails()
-    assert.deepEqual([inManage(), stage.shown], ['broke', [`group-manage-notice: ${words}`]])
+    assert.deepEqual([inWindow(), stage.shown], [lineOf(i), [`group-manage-notice: ${words}`]])
     scrolled = false
     await press('manage-tab-about')
     assert.deepEqual([inManage(), stage.shown], ['', []])
@@ -806,7 +808,7 @@ for (const [i, [words, ask, work]] of WORKS.entries()) {
     slow = ask
     await work()
     await fails()
-    assert.deepEqual([inManage(), stage.shown], ['broke', []])
+    assert.deepEqual([inWindow(), stage.shown], [lineOf(i), []])
     leave()
     slow = ask
     await work()
@@ -1477,7 +1479,7 @@ for (const early of [false, true])
     if (early) await elsewhere({ roles: ['red'], hidden: false })
     puts.length = 0
     await submit('channel-name')
-    assert.deepEqual([puts, has('channel-name'), inManage()], [[], true, 'pick everyone or a role'])
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [[], true, 'channel visibility not saved: pick everyone or a role'])
     assert.deepEqual(lit('seers-everyone', 'role-red'), [false, early])
     await press('channel-seers-everyone')
     await submit('channel-name')
@@ -3420,7 +3422,7 @@ for (const how of ['in turn', 'at once'])
       assert.equal(propsAt('channel-save').disabled, false)
       await submit('channel-name')
       await answerAll()
-      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], true, 'pick everyone or a role'])
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], true, 'channel visibility not saved: pick everyone or a role'])
       puts.length = 0
       await submit('channel-name')
       assert.deepEqual([rolePuts().length, puts.length, has('channel-name')], [1, 1, false])
@@ -3716,7 +3718,7 @@ test('a refused name beside the question about a hidden channel is told with its
   lost = REFUSES_NAME
   await nameAndSave('solo')
   lost = null
-  assert.deepEqual([inWindow(), has('channel-name')], ['pick everyone or a role, name taken', true])
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility and name not saved: pick everyone or a role, name taken', true])
 })
 
 test('a refused name beside the question about a role in doubt is told with its own reason', async () => {
@@ -3724,7 +3726,7 @@ test('a refused name beside the question about a role in doubt is told with its 
   lost = REFUSES_NAME
   await nameAndSave('solo')
   lost = null
-  assert.deepEqual([inWindow(), has('channel-name')], ['pick everyone or a role, name taken', true])
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility and name not saved: pick everyone or a role, name taken', true])
 })
 
 const heldTwice = async (between: () => Promise<void>) => {
@@ -3765,7 +3767,7 @@ for (const how of ['in turn', 'at once'])
       lost = REFUSES_NAME
       await answerAll()
       lost = null
-      assert.deepEqual([inWindow(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], ['name taken', true, [false, heard === 'red', heard === 'blue']])
+      assert.deepEqual([inWindow(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], ['channel name not saved: name taken', true, [false, heard === 'red', heard === 'blue']])
     })
 
 test('the keys leave the form open without a question when the role in doubt is heard while a name saved beside it is out', async () => {
@@ -3822,7 +3824,7 @@ for (const how of ['in turn', 'at once'])
     lost = REFUSES_NAME
     await answerAll()
     lost = null
-    assert.deepEqual([rolePuts(), inWindow(), has('channel-name'), lit('seers-everyone', 'role-red')], [[], 'name taken', true, [true, false]])
+    assert.deepEqual([rolePuts(), inWindow(), has('channel-name'), lit('seers-everyone', 'role-red')], [[], 'channel name not saved: name taken', true, [true, false]])
   })
 
 const THREE_SAVES = [
@@ -3956,7 +3958,7 @@ for (const [over, starts] of QUESTIONS) {
     lost = REFUSES_NAME
     await nameAndSave('solo')
     lost = null
-    assert.equal(inWindow(), 'pick everyone or a role, name taken')
+    assert.equal(inWindow(), 'channel visibility and name not saved: pick everyone or a role, name taken')
     await press('channel-cancel')
     assert.equal(inWindow(), 'channel name not saved: name taken')
   })
@@ -4088,7 +4090,7 @@ for (const answer of ['pressing save once more', 'everyone'])
     }]
     await answerAll()
     lost = null
-    assert.deepEqual([puts, parts.flatMap((part) => part ?? []), has('channel-name'), inWindow()], [['one/roles []', 'one/roles []'], [], true, 'changed somewhere else'])
+    assert.deepEqual([puts, parts.flatMap((part) => part ?? []), has('channel-name'), inWindow()], [['one/roles []', 'one/roles []'], [], true, 'channel visibility not saved: changed somewhere else'])
     assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
     puts.length = 0
     await nameAndSave('solo')
@@ -7042,15 +7044,15 @@ test('settings: a cooldown the server refused stays told when the next save was 
 
 const SEERS_NO = "you can't say who sees a channel"
 for (const [what, answers, sent, words] of [
-  ['who sees it is refused', [403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
-  ['the cooldown is refused', [200, 403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
-  ['both are refused, each for its own reason', [403, 400], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `${SEERS_NO}, reason 2`],
-  ['who sees it is refused and the cooldown breaks', [403, 500], ['one/roles ["red"]', 'one/cooldown 30'], `${SEERS_NO}, reason 2`],
-  ['who sees it is refused to a page that is logged out', [401], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
-  ['who sees it is refused after too many tries', [429], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], SEERS_NO],
-  ['who sees it breaks', [500], ['one/roles ["red"]'], SEERS_NO],
-  ['the channel is gone', [404], ['one/roles ["red"]'], SEERS_NO],
-  ['the channel has changed', [409], ['one/roles ["red"]'], SEERS_NO]
+  ['who sees it is refused', [403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `channel visibility not saved: ${SEERS_NO}`],
+  ['the cooldown is refused', [200, 403], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `channel cooldown not saved: ${SEERS_NO}`],
+  ['both are refused, each for its own reason', [403, 400], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `channel visibility and cooldown not saved: ${SEERS_NO}, reason 2`],
+  ['who sees it is refused and the cooldown breaks', [403, 500], ['one/roles ["red"]', 'one/cooldown 30'], `channel visibility, cooldown and name not saved: ${SEERS_NO}, reason 2, reason 2`],
+  ['who sees it is refused to a page that is logged out', [401], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `channel visibility not saved: ${SEERS_NO}`],
+  ['who sees it is refused after too many tries', [429], ['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], `channel visibility not saved: ${SEERS_NO}`],
+  ['who sees it breaks', [500], ['one/roles ["red"]'], `channel changes not saved: ${SEERS_NO}`],
+  ['the channel is gone', [404], ['one/roles ["red"]'], `channel changes not saved: ${SEERS_NO}`],
+  ['the channel has changed', [409], ['one/roles ["red"]'], `channel changes not saved: ${SEERS_NO}`]
 ] as const)
   test(`settings: of who sees a channel, its cooldown and its name what can still be saved goes out: ${what}`, async () => {
     await openOne()
@@ -7094,7 +7096,7 @@ test('settings: who sees a channel that was refused is not sent again when the c
   await roleRefused(() => nameAndSave('news'))
   await breaksNow()
   assert.deepEqual([puts.splice(0), has('channel-name'), propsAt('channel-name').value, lit('role-red', 'cooldown-30')], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30', 'one "news"'], true, 'news', [true, true]])
-  assert.match(inWindow(), /^(channel visibility not saved: )?you can't say who sees a channel$/)
+  assert.equal(inWindow(), `channel visibility not saved: ${SEERS_NO}`)
   await submit('channel-name')
   await pass(500)
   assert.deepEqual([puts, has('channel-name'), inWindow()], [['news/roles ["red"]'], false, ''])
@@ -7125,7 +7127,7 @@ test('settings: a role put back after a save without an answer and refused keeps
   await roleRefused(() => submit('channel-name'))
   await breaksNow()
   assert.deepEqual([puts, has('channel-name')], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30'], true])
-  assert.match(inWindow(), /^(channel visibility not saved: )?you can't say who sees a channel$/)
+  assert.equal(inWindow(), `channel visibility not saved: ${SEERS_NO}`)
 })
 
 test('settings: a cooldown that was refused is not sent again when the connection breaks at the name behind it', async () => {
@@ -7138,7 +7140,7 @@ test('settings: a cooldown that was refused is not sent again when the connectio
   await pass(500)
   await breaksNow()
   assert.deepEqual([puts.splice(0), has('channel-name'), lit('cooldown-30')], [['one/cooldown 30', 'one "news"', 'one "news"'], true, [true]])
-  assert.match(inWindow(), /^(channel cooldown not saved: )?not allowed$/)
+  assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
 })
 
 for (const [what, first, pick, back, refusal, sent] of [
@@ -7232,7 +7234,7 @@ test('settings: a role whose first save got no answer stays in doubt when the sa
   puts.length = 0
   parts.length = 0
   await nameKeyed('news')
-  assert.deepEqual([puts, inWindow(), lit('seers-everyone', 'role-red')], [['one "news"'], 'pick everyone or a role', [false, false]])
+  assert.deepEqual([puts, inWindow(), lit('seers-everyone', 'role-red')], [['one "news"'], 'channel visibility not saved: pick everyone or a role', [false, false]])
   await pass(600)
   await elsewhere({ roles: ['red', 'blue'], hidden: false })
   puts.length = 0
@@ -7254,6 +7256,38 @@ for (const [what, answers, words] of [
     await answerAll()
     lost = null
     assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles ["red"]', 'one/cooldown 30', 'one "news"'], true, words])
+  })
+
+test('settings: a refused part of a cancelled form keeps its reason when the form opened again saves a name and the connection breaks', async () => {
+  await openOne()
+  await roleRefused(() => submit('channel-name'))
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await nameAndSave('news')
+  await breaksNow()
+  assert.deepEqual([puts, inWindow()], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30', 'one "news"'], `channel visibility not saved: ${SEERS_NO}`])
+})
+
+for (const [what, answer, words] of [
+  ['refused', REFUSES_NAME, 'channel visibility and name not saved: changed somewhere else, name taken'],
+  ['stored', null, 'channel visibility not saved: changed somewhere else']
+] as const)
+  test(`settings: who sees a channel that was changed somewhere else keeps that reason beside a name that is ${what}`, async () => {
+    await openOne()
+    slow = /^PUT /
+    await picksCooldown(30)()
+    await saveKey()
+    await picksRole()
+    await nameKeyed('news')
+    lost = [ROLES_PUT, saveLeft]
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    waits.splice(0, 1)[0]!.go()
+    await pass(500)
+    lost = answer && [...answer]
+    await answerAll()
+    lost = null
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]', 'one "news"'], what === 'refused', words])
   })
 
 test('settings: who sees a channel that was changed somewhere else beside a refused name is told as not allowed when it is held back later in the same line', async () => {
@@ -9142,7 +9176,7 @@ for (const lostBefore of [false, true])
     if (lostBefore) lost = [ROLES_PUT, () => (lost = null, says(502, { error: 'no answer here' }))]
     await pickAndSave('channel-role-red')
     await pass(500)
-    assert.equal(inWindow(), lostBefore ? 'no answer here' : '')
+    assert.equal(inWindow(), lostBefore ? 'channel visibility not saved: no answer here' : '')
     if (has('channel-cancel')) await press('channel-cancel')
     await press('channel-open-one')
     await pickAndSave('channel-role-blue')
@@ -10221,7 +10255,7 @@ for (const [part, fill, why, answer] of PARTS_OF_ONE) {
     await savedLate(fill)
     scrolled = true
     await refusedNow(answer())
-    assert.deepEqual([...inNotice(), inWindow()], [[`group-manage-notice: not saved: ${why}`], undefined, `channel ${part}`, why])
+    assert.deepEqual([...inNotice(), inWindow()], [[`group-manage-notice: not saved: ${why}`], undefined, `channel ${part}`, `channel ${part} not saved: ${why}`])
   })
 }
 
@@ -10501,7 +10535,7 @@ test('channel: when the page comes back only the part that was refused is told, 
   await pageEnds()
   await pass(300)
   lost = null
-  assert.equal(inWindow(), 'name taken')
+  assert.equal(inWindow(), 'channel name not saved: name taken')
   puts.length = 0
   await press('channel-cooldown-0')
   await submit('channel-name')
@@ -11132,7 +11166,7 @@ for (const [what, open, id, path, , [first, second]] of PRESSED)
   }
 
 for (const [what, open, id, path, , [first]] of PRESSED)
-  test(`${what}: one press refused is named in the notice and not in the line`, async () => {
+  test(`${what}: one press refused is named in the notice ${what === 'channel' ? 'and in the line' : 'and not in the line'}`, async () => {
     const named = { color: 'color', channel: 'channel name', role: 'role name' }[what] ?? what
     await open()
     type(id, what === 'channel' ? 'one1' : /(\w+)"?\}?$/.exec(first!)![1]!)
@@ -11142,7 +11176,7 @@ for (const [what, open, id, path, , [first]] of PRESSED)
     lost = [path, () => says(403, { error: 'not allowed' })]
     whats.length = 0
     await ends()
-    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, 'not allowed'])
+    assert.deepEqual([stage.shown, whats.at(-1), inWindow()], [['group-manage-notice: not saved: not allowed'], named, what === 'channel' ? 'channel name not saved: not allowed' : 'not allowed'])
   })
 
 for (const [what, open, path, cooldown] of [
