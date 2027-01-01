@@ -23,7 +23,7 @@ registerHooks({
 });
 
 const { createElement, useEffect } = await import('react');
-const { api } = await import('../src/infra/api.ts');
+const { api, messageOf, request, statusOf } = await import('../src/infra/api.ts');
 const { usePaged } = await import('../src/app/explore/ModLists.tsx');
 const { GroupShareDialog } = (await import('../src/app/explore/ServerRoom.tsx')) as unknown as { GroupShareDialog: (props: object) => null };
 
@@ -31,6 +31,27 @@ const WEB_PAGE = () => new Response('<!doctype html><title>log in</title>', { st
 const LOADING = 'group-share-dialog-loading';
 
 afterEach(() => leave());
+
+for (const [what, answer, end] of [
+  ['a web page', WEB_PAGE, [502, 'could not reach the server']],
+  ['a web page as something new', () => new Response('<h1>hello</h1>', { status: 201 }), [502, 'could not reach the server']],
+  ['a cut off answer', () => new Response('{"name":"gar', { status: 200 }), [502, 'could not reach the server']],
+  ['an empty answer', () => new Response('', { status: 200 }), null],
+  ['an answer without a body', () => new Response(null, { status: 204 }), null],
+  ['null', () => says(200, null), null],
+  ['an answer', () => says(200, { name: 'garden' }), { name: 'garden' }],
+  ['a refusal as a web page', () => new Response('<h1>no</h1>', { status: 403 }), [403, 'the server said no']]
+] as const)
+  for (const method of ['GET', 'POST', 'DELETE'])
+    test(`${method} gets ${what}`, async () => {
+      let sent = 0;
+      stage.answer = () => {
+        sent += 1;
+        return answer();
+      };
+      const got = await request(method, '/api/groups/garden/anything').catch((err: unknown) => [statusOf(err), messageOf(err)]);
+      assert.deepEqual([got, sent], [end, 1]);
+    });
 
 const shareWindow = () => createElement(GroupShareDialog, { server: 'garden', room: { name: 'garden', color: '#3fb950', public: false, shield: { id: 's1', keepers: [], keeper: true } }, onClose: () => undefined });
 

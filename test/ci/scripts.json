@@ -172,6 +172,7 @@
     { "script": "thread-cards", "on": "build", "engines": ["chromium", "webkit"], "seconds": 30 },
     { "script": "thread-embeds", "on": "build", "engines": ["chromium", "webkit"], "seconds": 20 },
     { "script": "video-links", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 20, "webkit": 25 } },
+    { "script": "web-page-answer", "on": "build", "engines": ["chromium", "webkit"], "seconds": { "chromium": 30, "webkit": 40 } },
     { "script": "windows-keep-page", "on": "build", "engines": ["chromium", "webkit"], "mac": ["webkit"], "seconds": { "chromium": 95, "webkit": 245 } },
     { "script": "words-fit", "on": "dev", "engines": ["chromium"], "mac": ["chromium"], "seconds": 180 },
     { "script": "about-cut", "on": "stack", "engines": ["chromium", "webkit"], "seconds": { "chromium": 66, "webkit": 72 } },

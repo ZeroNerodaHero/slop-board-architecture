@@ -56,11 +56,13 @@ let held: (() => void)[] | null = null
 let asks = 0
 let dm = json({ error: 'not logged in' }, 401)
 let leaving: (() => Promise<Response>)[] = []
+let refuses: (() => Promise<Response>) | null = null
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const path = new URL(String(input instanceof Request ? input.url : input), 'http://localhost/').pathname
   if (path === '/rt/ticket') return Response.json({ ticket: 'a'.repeat(32), ttl: 30 })
   if (path === '/api/logout') return (leaving.shift() ?? (async () => new Response(null, { status: 204 })))()
   if (path === '/api/login') {
+    if (refuses) return refuses()
     answer = who('bob')
     return Response.json({ name: 'bob' })
   }
@@ -75,7 +77,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch
 
 const { store } = await import('../src/infra/store.ts')
-const { login, logout, meAtom, myIdAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts')
+const { authErrorAtom, login, logout, meAtom, myIdAtom, reloadMe } = await import('../src/infra/atoms/auth-atoms.ts')
 const { followLogin } = await import('../src/infra/atoms/profile-atoms.ts')
 const { sendDm } = await import('../src/infra/atoms/dm-atoms.ts')
 const { startEvents } = await import('../src/infra/events.ts')
@@ -244,6 +246,58 @@ test('a log out on its way still ends as a log out', async () => {
   assert.equal(await left, true)
   assert.deepEqual(names(), GONE)
 })
+
+const WEB_PAGE = async () => new Response('<!doctype html><title>log in</title>', { headers: { 'content-type': 'text/html' } })
+
+test('a log out that gets a web page is no log out yet: it is sent again, and ends with the answer', async () => {
+  let sent = 0
+  const counted = () => {
+    sent += 1
+    return WEB_PAGE()
+  }
+  leaving = [counted]
+  const left = logout()
+  await settle(100)
+  assert.deepEqual([names(), sent, leaving.length], [ANN, 1, 0])
+  answer = NOBODY
+  assert.equal(await left, true)
+  assert.deepEqual(names(), GONE)
+})
+
+test('a log in that gets a web page keeps nobody signed in and says why', async () => {
+  answer = NOBODY
+  assert.equal(await logout(), true)
+  refuses = WEB_PAGE
+  assert.equal(await login('bob', 'password'), false)
+  assert.deepEqual([names(), store.get(authErrorAtom)], [GONE, 'could not reach the server'])
+  refuses = null
+  assert.equal(await login('bob', 'password'), true)
+  await settle()
+  assert.deepEqual(names(), BOB)
+})
+
+for (const [what, change, then] of [
+  ['signing out', () => logout(), GONE],
+  ['signing in as somebody else', () => login('bob', 'password'), BOB]
+] as const)
+  test(`a web page in place of who is logged in changes nobody, and a late one is not heard after ${what}`, async () => {
+    answer = () => new Response('<html></html>')
+    nameless()
+    await settle(100)
+    assert.deepEqual(names(), ANN)
+    const line: (() => void)[] = []
+    held = line
+    nameless()
+    await settle()
+    held = null
+    if (then === GONE) answer = NOBODY
+    await change()
+    await settle()
+    assert.deepEqual(names(), then)
+    line.forEach((go) => go())
+    await settle()
+    assert.deepEqual(names(), then)
+  })
 
 test('a log out pressed while the tab is asking still ends as a log out', async () => {
   answer = NOBODY

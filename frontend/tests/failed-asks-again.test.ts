@@ -63,6 +63,7 @@ const FAILURES: [string, () => Response][] = [
   ['a cut connection', cut],
   ['a 500', () => says(500, { error: 'broke' })],
   ['a 502 page', () => new Response('<html></html>', { status: 502 })],
+  ['a web page', () => new Response('<html></html>')],
   ['a 429', () => says(429, { error: 'slow down', retry_after: 1 })]
 ]
 const friendOf = (name: string) => ({ name, verified: true, avatar: null, bio: '', presence: 'online', followed_at: '2026-11-02T00:00:00Z', mutual: true })

@@ -38,7 +38,8 @@ const cut = (): Response => {
 export const FAILURES: [string, () => Response][] = [
   ['a cut connection', cut],
   ['a 500', () => says(500, { error: 'broke' })],
-  ['a 502 page', () => new Response('<html></html>', { status: 502 })]
+  ['a 502 page', () => new Response('<html></html>', { status: 502 })],
+  ['a web page', () => new Response('<!doctype html><title>log in</title>', { headers: { 'content-type': 'text/html' } })]
 ]
 
 const heard = new EventTarget()

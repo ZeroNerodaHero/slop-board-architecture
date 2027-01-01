@@ -104,11 +104,11 @@ const open = async () => {
 const waits = () => asks.slice(1).map((at, i) => at - asks[i]!);
 
 const WAYS: [string, () => Response, string][] = [
-  ...FAILURES.map(([what, answer], i): [string, () => Response, string] => [what, answer, [UNREACHED, 'broke', UNREACHED][i]!]),
+  ...FAILURES.map(([what, answer], i): [string, () => Response, string] => [what, answer, [UNREACHED, 'broke', UNREACHED, UNREACHED][i]!]),
   ['a 503', () => says(503, { error: 'down' }), 'down'],
   ['a 429', () => says(429, { error: 'slow down' }), 'slow down'],
   ['a refusal', () => says(403, { error: 'not allowed' }), 'not allowed'],
-  ['a web page', WEB_PAGE, NOT_LOADED]
+  ['an answer without messages', () => says(200, null), NOT_LOADED]
 ];
 for (const [what, answer, words] of WAYS)
   test(`the next part of a person's messages answers with ${what}: it is asked for again after longer and longer waits`, async () => {
@@ -156,7 +156,7 @@ test('a web page in place of the first messages ends the wait with words', async
   failsAt = () => true;
   await open();
   await pass(5_000);
-  assert.deepEqual([lines().length, said()], [0, NOT_LOADED]);
+  assert.deepEqual([lines().length, said()], [0, UNREACHED]);
 });
 
 test('a closed window asks for nothing more', async () => {
