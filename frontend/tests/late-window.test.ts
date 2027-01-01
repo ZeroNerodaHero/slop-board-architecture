@@ -7302,7 +7302,7 @@ const refusesOnce = (status: number): [RegExp, () => Response] => [/^PUT .*\/cha
   lost = null
   return says(status, { error: status === 502 ? 'no answer here' : 'name taken' })
 }]
-const renamedTo = async (from: string, name: string) => {
+const heardRenamed = async (from: string, name: string) => {
   room = ofOne({ name, uid: 'one' })
   heard({ what: 'channel_renamed', channel: from, name, uid: 'one' })
   await pass(300)
@@ -7319,7 +7319,7 @@ for (const ends of ['is answered', 'is left for another page'] as const)
     slow = /^PUT /
     await nameAndSave('news')
     windowSent()
-    await renamedTo('one', 'news')
+    await heardRenamed('one', 'news')
     if (ends === 'is answered') older.go()
     else globalThis.dispatchEvent(new Event('pagehide'))
     await pass(500)
@@ -7344,7 +7344,7 @@ const secondAtOnce = async () => {
   await pass(500)
   lost = null
   slow = null
-  await renamedTo('one', 'news')
+  await heardRenamed('one', 'news')
   windowSent()
   return waits.splice(0)[0]!
 }
@@ -7398,8 +7398,8 @@ test('settings: a rename without an answer that the page showed since is no reas
   await saveLost('one', noLink)
   await pass(12_000)
   await press('channel-cancel')
-  await renamedTo('one', 'news')
-  await renamedTo('news', 'garden')
+  await heardRenamed('one', 'news')
+  await heardRenamed('news', 'garden')
   await press('channel-open-garden')
   type('channel-name', 'other')
   type('channel-name', 'garden')
