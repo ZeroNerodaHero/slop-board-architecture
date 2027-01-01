@@ -1355,6 +1355,63 @@ for (const by of ['the keys', 'the button'])
       assert.deepEqual([parts, keptInOne(), inWindow()], [sent === null ? [] : [sent], stored, ''])
     })
 
+for (const by of ['the keys', 'the button']) {
+  const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+  const presses = async (steps: (string | ByOther)[]) => {
+    openToThree()
+    await openOne()
+    for (const step of steps) await (typeof step === 'string' ? press(step === 'everyone' ? 'channel-seers-everyone' : `channel-role-${step}`) : elsewhere(step))
+  }
+  for (const [what, steps, shown, sent, stored] of [
+    ['once', ['everyone', { roles: ['green'] }], [false, false, false, true], [], ['green']],
+    ['twice', ['everyone', 'everyone', { roles: ['green'] }], [false, false, false, true], [], ['green']],
+    ['and a role ticked after theirs is added to it', ['everyone', { roles: ['green'] }, 'blue'], [false, false, true, true], [{ add: ['blue'], remove: [] }], ['blue', 'green']],
+    ['and pressed again over theirs it is sent', ['everyone', { roles: ['green'] }, 'everyone'], [true, false, false, false], [undefined], []]
+  ] as [string, (string | ByOther)[], boolean[], (object | undefined)[], string[]][])
+    test(`everyone pressed in a channel that is open already changes nothing and a role another owner gives after it lights: pressed ${what}, saved by ${by}`, async () => {
+      await presses(steps)
+      assert.deepEqual(fourLit(), shown)
+      storing = true
+      await save()
+      await pass(500)
+      assert.deepEqual([parts, keptInOne(), inWindow()], [sent, stored, ''])
+    })
+
+  for (const again of [false, true])
+    test(`everyone pressed${again ? ' twice' : ''} after a role ticked in an open channel is sent over a role another owner gives after it, saved by ${by}`, async () => {
+      await presses(['blue', 'everyone', ...(again ? ['everyone'] : []), { roles: ['green'] }])
+      assert.deepEqual(fourLit(), [true, false, false, false])
+      storing = true
+      await save()
+      await pass(500)
+      assert.deepEqual([puts, parts, keptInOne(), inWindow()], [['one/roles []'], [undefined], [], ''])
+    })
+
+  test(`everyone pressed after a role ticked in an open channel and left for the role another owner gave keeps the form open with their role and says so, and everyone pressed again is sent, saved by ${by}`, async () => {
+    await presses(['blue', 'everyone', { roles: ['green'] }])
+    lost = [/^PUT /, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+    await save()
+    await pass(1000)
+    lost = null
+    assert.deepEqual([puts, fourLit(), inWindow()], [['one/roles []'], [false, false, false, true], 'channel visibility not saved: changed somewhere else'])
+    await press('channel-seers-everyone')
+    puts.length = 0
+    storing = true
+    await save()
+    await pass(1000)
+    assert.deepEqual([puts, keptInOne(), inWindow(), has('channel-name')], [['one/roles []'], [], '', by === 'the keys'])
+  })
+
+  test(`a role ticked in an open channel another owner hides and then keeps to theirs stays beside their role and is added to it, saved by ${by}`, async () => {
+    await presses(['blue', { roles: [], hidden: true }, { roles: ['green'], hidden: false }])
+    assert.deepEqual(fourLit(), [false, false, true, true])
+    storing = true
+    await save()
+    await pass(500)
+    assert.deepEqual([parts, keptInOne(), inWindow()], [[{ add: ['blue'], remove: [] }], ['blue', 'green'], ''])
+  })
+}
+
 test('a channel that was changed only elsewhere has nothing to save', async () => {
   await openOne()
   await elsewhere({ roles: ['red'], cooldown: 60 })
