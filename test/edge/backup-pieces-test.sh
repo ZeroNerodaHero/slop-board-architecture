@@ -22,7 +22,7 @@ export REAL_GZIP REAL_SLEEP REAL_DU
 mkdir -p "$D/bin"
 cat > "$D/bin/ssh" <<'SH'
 #!/usr/bin/env bash
-files() { tar -C "$FAKE_DATA" -cf - .; }
+files() { (cd "$FAKE_DATA" && find . | LC_ALL=C sort | tar --no-recursion -cf - -T -); }
 case "${*: -1}" in
   *"datname = "*) echo 1 ;;
   *"pg_dump -U nodentity -Fc "*) printf 'PGDMP-%s' "${*: -1}" ;;
@@ -395,21 +395,24 @@ fresh nothing-to-share
 FAKE_FREE=15 night good
 is_eq "a first night on a full disk shares nothing and says nothing" "$CODE $(trouble) $(unpacks "$LAST" "$DATA")" "0 none same"
 
-echo "the files grew more than there is room for"
-fresh grown
-night good
-head -c 6000000 /dev/urandom > "$DATA/nodentity_4.dat"
-room=$(($(used) + 16000))
-rm -f "$C/state/free"
-FAKE_DAY=7 FAKE_ROOM="$room" night good
-is_eq "the night is whole" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
-is_eq "it had started fresh and went on sharing" "$(grep -c ' 0 of them shared' <<< "$OUT" || true) $([ -n "$(find "$LAST/s3" -name '*.gz' -links 1 -size +900k | sed -n 7p)" ] && echo yes)" "0 yes"
-is_eq "stats is told" "$(trouble)" no-room
-is_eq "the disk was tight only at the end" "$([ "$(sort -n "$C/state/free" | head -n 1)" -gt $((room / 20)) ] && echo yes)" yes
-FAKE_DAY=8 FAKE_ROOM="$room" night good
-is_eq "the next night shares and is whole" "$CODE $(unpacks "$LAST" "$DATA") $(trouble)" "0 same no-room"
-FAKE_DAY=9 night good
-has "with room again a fresh one follows" "$OUT" " 0 of them shared"
+for place in before after; do
+  echo "the files grew more than there is room for, the new one is read $place the old ones"
+  fresh "grown-$place"
+  case "$place" in before) new=blog_1.dat shared=0 ;; after) new=nodentity_4.dat shared=1 ;; esac
+  night good
+  head -c 6000000 /dev/urandom > "$DATA/$new"
+  room=$(($(used) + 16000))
+  rm -f "$C/state/free"
+  FAKE_DAY=7 FAKE_ROOM="$room" night good
+  is_eq "the night is whole" "$CODE $(unpacks "$LAST" "$DATA")" "0 same"
+  is_eq "$([ "$place" = before ] && echo "it had started fresh and went on sharing" || echo "it had written all old files fresh, so none were left to share")" "$(grep -c ' 0 of them shared' <<< "$OUT" || true) $([ -n "$(find "$LAST/s3" -name '*.gz' -links 1 -size +900k | sed -n 7p)" ] && echo yes)" "$shared yes"
+  is_eq "stats is told" "$(trouble)" no-room
+  is_eq "the disk was tight only at the end" "$([ "$(sort -n "$C/state/free" | head -n 1)" -gt $((room / 20)) ] && echo yes)" yes
+  FAKE_DAY=8 FAKE_ROOM="$room" night good
+  is_eq "the next night shares and is whole" "$CODE $(unpacks "$LAST" "$DATA") $(trouble)" "0 same no-room"
+  FAKE_DAY=9 night good
+  has "with room again a fresh one follows" "$OUT" " 0 of them shared"
+done
 
 echo "two different pieces with the same checksum and length"
 fresh twins
@@ -493,7 +496,7 @@ has "it says why" "$OUT" "the files end too early"
 echo "no perl on this machine"
 fresh no-perl
 mkdir "$C/tools"
-for tool in bash sh tar cat mkdir date rm head gzip mv ln find du cut env wc; do ln -s "$(command -v "$tool")" "$C/tools/$tool"; done
+for tool in bash sh tar cat mkdir date rm head gzip mv ln find du cut env wc sort; do ln -s "$(command -v "$tool")" "$C/tools/$tool"; done
 ln -s "$D/bin/ssh" "$C/tools/ssh"
 TOOLS="$C/tools" night good
 is_eq "it makes one full copy as before" "$CODE $(ls "$LAST/" | tr '\n' ' ')" "0 blog.dump debug.dump nodentity.dump s3.tar.gz "
