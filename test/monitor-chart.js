@@ -8,6 +8,7 @@ const ZONES = ['outer shell side', 'board 1', 'board 2', 'zone_a', 'wireless_1',
 const BLUE = [79, 139, 255];
 const HOLE = [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71];
 const AWAY = [120, 140];
+const SETTLE = 450;
 
 let FAKE = null;
 const expect = (cond, what) => { if (!cond) throw new Error(what); };
@@ -352,12 +353,14 @@ async function steps(page) {
 async function legend(page) {
   await ready(page);
   await press(page);
+  await page.waitForTimeout(SETTLE);
   const many = await sidePicture(page);
   expect(await inkAt(page, BLUE) > 300, 'package is not drawn');
   await page.click('#big-lines [data-line="package"]');
   await frames(page);
   expect(await inkAt(page, BLUE) === 0, 'a hidden line is still drawn');
   expect(await page.$eval('#big-lines [data-line="package"]', (b) => b.getAttribute('aria-pressed')) === 'false', 'the button does not say so');
+  await page.waitForTimeout(SETTLE);
   await page.click('#big-lines [data-line="package"]');
   for (const z of ['hottest core', ...ZONES]) await page.click(`#big-lines [data-line="${z}"]`);
   await frames(page);
@@ -374,6 +377,107 @@ async function legend(page) {
   await frames(page);
   expect(await inkAt(page, red) === 0, 'the red marks cannot be hidden');
   return 'a press hides and shows, the scale follows';
+}
+
+const lit = (page) => page.$$eval('#big-lines [data-line]', (xs) => xs.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.querySelector('span').textContent).join());
+const middle = (page, line) => page.$eval(`#big-lines [data-line="${line}"]`, (b) => { const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+
+async function onlyOne(page) {
+  await ready(page);
+  await press(page);
+  await page.waitForTimeout(SETTLE);
+  const every = await lit(page);
+  const count = every.split(',').length;
+  expect(count === ZONES.length + 3, `it starts with ${every}`);
+  const r = await plotBox(page);
+  await page.mouse.move(r.x + r.w * 0.4, r.y + 100);
+  for (let k = 0; k < 5; k += 1) await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(100);
+  await frames(page);
+  const part = (await read(page)).part;
+  expect(part !== 'last hour', 'it did not zoom');
+  await page.evaluate(() => {
+    window.__lit = [];
+    document.getElementById('big-lines').addEventListener('click', () => window.__lit.push(document.querySelectorAll('#big-lines [aria-pressed="true"]').length));
+  });
+  const [x, y] = await middle(page, 'package');
+  await page.mouse.move(x, y);
+  await frames(page);
+  const hint = () => page.$eval('#hint', (h) => ({ text: h.hidden ? '' : h.textContent, inside: !!h.closest('#big[open]') }));
+  const said = await hint();
+  expect(said.text === 'press to hide, double press for only this' && said.inside, `the hint: ${JSON.stringify(said)}`);
+  await page.mouse.dblclick(x, y);
+  await frames(page);
+  expect(await lit(page) === 'package', `a double press leaves ${await lit(page)}`);
+  expect((await page.evaluate(() => window.__lit)).join() === `${count - 1},1`, `after each press ${await page.evaluate(() => window.__lit)} are shown`);
+  expect((await hint()).text === '' && !(await page.evaluate(() => window.getSelection().toString())), 'a press leaves the hint or selected text');
+  expect(await inkAt(page, BLUE) > 100 && await inkAt(page, [188, 140, 255]) === 0 && await inkAt(page, [248, 81, 73]) === 0, 'the picture shows something else');
+  expect((await read(page)).part === part, 'it moved the time');
+  await page.click('#big-all');
+  await frames(page);
+  expect(await lit(page) === 'package' && (await read(page)).part === 'last hour', 'show all is about more than the time');
+  FAKE.setSeries((out) => { const o = warm(out); o.zones.late = o.t.map(() => 41); return o; });
+  await page.waitForSelector('#big-lines [data-line="late"]', { timeout: 40000 });
+  await frames(page);
+  expect(await lit(page) === 'package', `a line that turned up is shown: ${await lit(page)}`);
+  await page.mouse.dblclick(...await middle(page, 'package'));
+  await frames(page);
+  const all = await lit(page);
+  expect(all.split(',').length === count + 1, `the second double press leaves ${all}`);
+  await page.waitForTimeout(SETTLE);
+  await page.click('#big-lines [data-line="nvme"]');
+  await page.waitForTimeout(SETTLE);
+  expect(!(await lit(page)).includes('nvme') && (await lit(page)).split(',').length === count, 'a single press');
+  await page.click('#big-lines [data-line="nvme"]');
+  await frames(page);
+  expect(await lit(page) === all, 'a later single press does not show it again');
+  await page.click('#big-lines [data-line="zone_a"]', { modifiers: ['Shift'] });
+  await frames(page);
+  expect(await lit(page) === 'zone_a', `shift and a press leave ${await lit(page)}`);
+  await page.focus('#big-lines [data-line="board 1"]');
+  await page.keyboard.press('Shift+Enter');
+  await frames(page);
+  expect(await lit(page) === 'board 1', `shift and Enter leave ${await lit(page)}`);
+  await page.keyboard.press('Shift+Enter');
+  await frames(page);
+  expect(await lit(page) === all, 'shift and Enter do not bring all back');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await frames(page);
+  expect(await lit(page) === all, 'Enter twice is not hide and show');
+  await page.keyboard.press('Escape');
+  await frames(page);
+  expect(await page.$eval('#hint', (h) => h.hidden && h.parentElement === document.body), 'the hint stays in the closed window');
+  return `${count} lines, a double press, shift and a press, shift and Enter leave one and bring all back; the time stays`;
+}
+
+async function onlyOneByTap(page) {
+  await page.waitForSelector(tile('temp'), { timeout: 20000 });
+  await frames(page, 3);
+  await page.locator(tile('temp')).scrollIntoViewIfNeeded();
+  await page.tap(tile('temp'));
+  await page.waitForSelector('#big[open]');
+  await page.waitForTimeout(SETTLE);
+  const every = await lit(page);
+  const zoom = () => page.evaluate(() => [visualViewport.scale, visualViewport.offsetLeft, visualViewport.offsetTop, scrollX, scrollY].join());
+  const was = await zoom();
+  expect(await page.$eval('#big-lines', (e) => getComputedStyle(e).touchAction) === 'pan-y', 'a double tap on a name may zoom the page');
+  const twice = async () => {
+    const [x, y] = await middle(page, 'package');
+    await Promise.all([page.touchscreen.tap(x, y), page.touchscreen.tap(x, y)]);
+    await frames(page);
+  };
+  await twice();
+  expect(await lit(page) === 'package', `a double tap leaves ${await lit(page)}`);
+  await page.waitForTimeout(SETTLE);
+  await twice();
+  expect(await lit(page) === every, `the second double tap leaves ${await lit(page)}`);
+  await page.waitForTimeout(SETTLE);
+  await page.tap('#big-lines [data-line="package"]');
+  await frames(page);
+  expect(!(await lit(page)).includes('package'), 'one tap does not hide');
+  expect(await zoom() === was && await page.$eval('#hint', (h) => h.hidden), `the page moved from ${was} to ${await zoom()}, or the hint is open`);
+  return 'a double tap leaves one line and brings all back, the page does not zoom';
 }
 
 async function ranges(page) {
@@ -552,6 +656,8 @@ const CASES = [
   ['zooms', zooms],
   ['steps', steps],
   ['legend', legend],
+  ['onlyOne', onlyOne],
+  ['onlyOneByTap', onlyOneByTap, { opts: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } }],
   ['ranges', ranges],
   ['live', live],
   ['costsNothing', costsNothing],

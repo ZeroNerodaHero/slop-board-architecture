@@ -248,6 +248,7 @@
   #big #big-none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; color: var(--t2); pointer-events: none; }
   #big .bglines { flex: none; max-height: 34%; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; display: grid; grid-template-columns: repeat(auto-fill, calc(var(--name, 12ch) + 13ch + 46px)); gap: 4px; font-size: 12px; }
   #big .bgl { display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 26px; padding: 2px 8px; background: none; border: 1px solid var(--stroke); font-size: 12px; text-align: left; }
+  #big button.bgl { user-select: none; -webkit-user-select: none; }
   #big button.bgl:hover { border-color: var(--t3); }
   #big .bgl i { flex: none; width: 10px; height: 10px; border: 1px solid var(--c, transparent); background: var(--c, transparent); }
   #big .bgl span { flex: 1 1 auto; color: var(--t2); white-space: nowrap; }
@@ -2499,6 +2500,7 @@
   const BIG_TOP = 10;
   const BIG_SIDE = 8;
   const BIG_IDLE = 300000;
+  const BIG_TWICE = 400;
   const BIG_SPAN = { '1h': 'last hour', '24h': 'last 24 hours', '7d': 'last 7 days' };
   const MARKED = '\u0000marks';
   const TIME_STEPS = [15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
@@ -2638,25 +2640,50 @@
     $bigPlot.setAttribute('aria-label', c.label);
   }
 
+  const bigKeysOf = (B) => [...B.lines.map((l) => l.name), ...(B.marks ? [MARKED] : [])];
+  const bigAlone = (B, key) => !B.off.has(key) && bigKeysOf(B).every((k) => k === key || B.off.has(k));
+  function bigShowLines() {
+    const B = big;
+    B.used = performance.now();
+    for (const b of $bigLines.children) if (b.dataset.line !== undefined) b.setAttribute('aria-pressed', String(!B.off.has(b.dataset.line)));
+    bigAsk();
+  }
+  function bigOnly(key, back) {
+    const B = big;
+    B.only = back ? null : key;
+    B.off = new Set(back ? [] : bigKeysOf(B).filter((k) => k !== key));
+    bigShowLines();
+  }
+  function bigPick(e, key) {
+    const B = big;
+    const now = performance.now();
+    if (e.detail && now - B.opened < BIG_TWICE) return;
+    const last = B.picked;
+    B.picked = null;
+    if (e.shiftKey) { bigOnly(key, bigAlone(B, key)); return; }
+    if (e.detail && last && last.key === key && (e.detail === 2 || now - last.when < BIG_TWICE)) { bigOnly(key, last.alone); return; }
+    if (e.detail) B.picked = { key, when: now, alone: bigAlone(B, key) };
+    B.only = null;
+    if (B.off.has(key)) B.off.delete(key); else B.off.add(key);
+    bigShowLines();
+  }
+
   function bigLegend() {
     const B = big;
     const sig = JSON.stringify([B.lines.map((l) => [l.name, l.color]), !!B.marks, B.notes.map((n) => n.name)]);
     if (B.sig === sig) return;
     B.sig = sig;
+    if (B.only !== null && bigKeysOf(B).includes(B.only)) B.off = new Set(bigKeysOf(B).filter((k) => k !== B.only));
     const had = document.activeElement && $bigLines.contains(document.activeElement) ? document.activeElement.dataset.line : null;
     const entry = (name, color, key) => {
-      const b = key === null ? el('span', 'bgl') : button('bgl', null, () => {
-        if (B.off.has(key)) B.off.delete(key); else B.off.add(key);
-        B.used = performance.now();
-        b.setAttribute('aria-pressed', String(!B.off.has(key)));
-        bigAsk();
-      });
+      const b = key === null ? el('span', 'bgl') : button('bgl', null, (e) => bigPick(e, key));
       const i = el('i');
       if (color) i.style.setProperty('--c', color);
       const value = el('b', 'mono', ' ');
       b.append(i, el('span', null, name), value);
       if (key !== null) {
         b.dataset.line = key;
+        tipOn(b, 'press to hide, double press for only this');
         b.setAttribute('aria-pressed', String(!B.off.has(key)));
       }
       $bigLines.append(b);
@@ -2910,6 +2937,12 @@
     if (!B) return;
     e.stopPropagation();
     if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const line = e.key === 'Enter' && e.shiftKey && e.target.closest ? e.target.closest('#big-lines [data-line]') : null;
+    if (line) {
+      e.preventDefault();
+      if (!e.repeat) bigOnly(line.dataset.line, bigAlone(B, line.dataset.line));
+      return;
+    }
     const at = bigIndex(B), far = e.shiftKey ? 10 : 1;
     const to = { ArrowLeft: at - far, ArrowRight: at + far, Home: 0, End: B.t.length - 1 }[e.key];
     if (to === undefined) return;
@@ -2926,7 +2959,7 @@
     c.leave();
     hideHint();
     big = {
-      key: chartKey(c), place: bigPlace(), c: null, of: null, t: [], lines: [], notes: [], marks: null, events: [], off: new Set(), view: null, at: null, full: null, ext: null,
+      key: chartKey(c), place: bigPlace(), c: null, of: null, t: [], lines: [], notes: [], marks: null, events: [], off: new Set(), only: null, picked: null, view: null, at: null, full: null, ext: null,
       gap: 15, gutter: 0, frame: 0, why: '', sig: '', outs: null, used: performance.now(), opened: performance.now(), fingers: new Map(), pinch: null, press: null, drag: null, mouse: null, tap: null, wheel: null, turn: null,
     };
     $bigRanges.replaceChildren(...Object.keys(RANGES).map((r) => {
@@ -2937,6 +2970,7 @@
     bigTake(c);
     bigTitle(c);
     if (c.of !== sel.range) bigEmpty('loading');
+    $big.append($hint);
     $big.showModal();
     $bigPlot.focus({ preventScroll: true });
     document.addEventListener('keydown', bigKeys, true);
@@ -2949,6 +2983,8 @@
     if ($big.open) $big.close();
     if (!B) return;
     big = null;
+    if ($big.contains(hintAt)) hideHint();
+    document.body.append($hint);
     cancelAnimationFrame(B.frame);
     bigResize.disconnect();
     document.removeEventListener('keydown', bigKeys, true);
