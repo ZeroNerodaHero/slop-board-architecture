@@ -257,6 +257,7 @@ const roomOf = (name: string) => ({ ...groupOf(name, true), channels: ['general'
 let room = roomOf('slop')
 let myName = 'ann'
 let timed = ['bob']
+let timedUntil = 0
 let owned: ReturnType<typeof groupOf>[] = []
 let cap = 2
 
@@ -269,7 +270,7 @@ stage.answer = (path) => {
   if (/\/roles\/\w+$/.test(path)) return says(200, role(path.split('/').at(-1)!))
   if (path.endsWith('/roles')) return says(200, { ...role('fresh') })
   if (/^\/api\/groups\/\w+\/emotes$/.test(path)) return says(200, { emotes: [{ id: 'e1', name: 'first', by: 'ann' }], max: 50, manage: true })
-  if (path.endsWith('/timeouts')) return says(200, { items: timed.map((name) => ({ name, avatar: null, until: Math.floor(Date.now() / 1000) + 3600, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: timed.length })
+  if (path.endsWith('/timeouts')) return says(200, { items: timed.map((name) => ({ name, avatar: null, until: timedUntil, reason: '', by: 'ann', member: true, created_at: 1 })), next_cursor: null, total: timed.length })
   if (path.endsWith('/bans')) return says(200, { items: [{ name: 'cat', avatar: null, reason: '', banned_at: 1, by: 'ann' }], next_cursor: null, total: 1 })
   if (path.endsWith('/automod')) return says(200, { enabled: true, mode: 'censor', warns_before_timeout: 3, window_minutes: 10, timeout_seconds: 600, warns_before_ban: 0 })
   if (path.endsWith('/automod/words')) return says(200, { items: [{ word: 'bad', normalized: 'bad' }], next_cursor: null, total: 1 })
@@ -303,6 +304,7 @@ beforeEach(() => {
   room = roomOf('slop')
   myName = 'ann'
   timed = ['bob']
+  timedUntil = Math.floor(Date.now() / 1000) + 3600
   store.set(auth.meAtom, 'ann')
 })
 
