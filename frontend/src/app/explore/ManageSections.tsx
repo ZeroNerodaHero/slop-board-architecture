@@ -2581,7 +2581,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       press.owes(channelParts(wanted, room, known));
       return press.failed(new Error('the channel is gone'));
     }
-    if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq);
+    if (found && !here) hearChannelName(server, wanted.uid ?? wanted.from, item.name, item.save_seq, true);
     const open = { ...wanted, from: item.name, name: wanted.typed ? wanted.name : item.name };
     if (leaving) {
       leaving.cut();

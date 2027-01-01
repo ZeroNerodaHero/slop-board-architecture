@@ -477,9 +477,9 @@ interface NameHeard {
 const namesHeard = new Map<string, NameHeard>();
 const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
 
-export function hearChannelName(server: string, channel: string, name: string, seq?: number): void {
+export function hearChannelName(server: string, channel: string, name: string, seq?: number, isRead = false): void {
   const heard = namesHeard.get(channelKey(server, channel));
-  if (heard && (seq ?? 0) >= (heard.seq ?? 0)) Object.assign(heard, { name, seq: seq ?? heard.seq });
+  if (heard && ((isRead && seq === undefined) || (seq ?? 0) >= (heard.seq ?? 0))) Object.assign(heard, { name, seq: seq ?? heard.seq });
 }
 
 export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
