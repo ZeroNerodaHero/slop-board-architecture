@@ -2663,6 +2663,50 @@ for (const [role, shown] of [['red', [false, true, false]], ['blue', [false, fal
     assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
   })
 
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves, sent] of [
+    ['name', () => nameAndSave('solo'), 'one "solo"'],
+    ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15']
+  ] as const)
+    test(`a ${what} saved alone while the question is up, ${how}, sends only the ${what}`, async () => {
+      await askedOverEveryone()
+      if (how === 'at once') {
+        slow = /^PUT /
+        await saves()
+        breaksOnce()
+        await answerAll()
+      } else await saves()
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], false, ''])
+    })
+
+test('everyone saved as the answer to the question is sent again when the page hears the role in doubt and the connection breaks', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await submit('channel-name')
+  await elsewhere({ roles: ['red'], hidden: false })
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([puts, has('channel-name')], [['one/roles []', 'one/roles []'], false])
+})
+
+for (const [what, saves, sent] of [
+  ['name', () => nameAndSave('solo'), 'one "solo"'],
+  ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15']
+] as const)
+  test(`a ${what} saved alone while the question is up and left without an answer does not open the channel over the role in doubt the page then hears`, async () => {
+    await askedOverEveryone()
+    lost = [/^PUT /, NO_ANSWER[0]![1]]
+    await saves()
+    await pass(1000)
+    lost = null
+    await elsewhere({ roles: ['red'], hidden: false })
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+    puts.length = 0
+    await saveKey()
+    await pass(1000)
+    assert.deepEqual([...new Set(puts)], [sent])
+  })
+
 test('a role picked after the form followed the page takes the role in doubt away too', async () => {
   await askedOverEveryone()
   room = { ...room, roles: [...room.roles, role('green')] }

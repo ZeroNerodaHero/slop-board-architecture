@@ -1573,7 +1573,8 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
   if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0)) return 'send';
-  if (wanted !== 'hidden') return seersChanged(open) || (open.picked?.seers && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
+  const isAnswer = open.picked?.seers === true || (open.picked?.seers === 'shown' && cleanName(open.name) === item.name && (isVoice(item) || !cooldownOwed(open, item)));
+  if (wanted !== 'hidden') return seersChanged(open) || (isAnswer && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
   if (!open.picked?.seers) return null;
   if (item.hidden) return open.tried.seers.length > 0 ? 'pick' : null;
   if (roles.length === 0) return !open.was.hidden || open.tried.seers.length > 0 ? 'pick' : null;
@@ -1948,18 +1949,19 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     if (!open || !draftItem) return;
     const { shown, at = 0 } = asked.current ?? {};
     if (shown && timeNow() - at < DOUBLE_MS && sameOpening(shown, open) && alikeChannel(shown, open)) return;
-    if (open.picked?.seers === 'shown' && seersOwed(open, room, draftItem) === 'send') setDraft({ ...open, picked: { ...open.picked, seers: true } });
+    const held: ChannelDraft = open.picked?.seers === 'shown' && seersOwed(open, room, draftItem) === 'send' ? { ...open, picked: { ...open.picked, seers: true } } : open;
+    if (held !== open) setDraft(held);
     const same = sameAccount();
     typedAt.current = caretNow();
-    wantedOf.current.set(open.opening, open);
-    const ends = pressing(open);
-    const key = turnKey(server, `channel ${open.uid ?? open.from}`);
-    const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, open)));
-    void saveInTurn(key, tell, channelParts(open, room, draftItem), open.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      ends(same() ? send(open, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => open, pressed }
+    wantedOf.current.set(held.opening, held);
+    const ends = pressing(held);
+    const key = turnKey(server, `channel ${held.uid ?? held.from}`);
+    const pressed = pressedNow(sightsOf(channelOf(roomNow(room).channels, held)));
+    void saveInTurn(key, tell, channelParts(held, room, draftItem), held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
+      ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     );
     const out = savesOut(key);
-    if (out && cleanName(open.name) !== draftItem.name) ownPress([server, open.uid ?? open.from], 'name', pressed, out);
+    if (out && cleanName(held.name) !== draftItem.name) ownPress([server, held.uid ?? held.from], 'name', pressed, out);
   }
 
   function inOpening({ opening }: ChannelDraft) {
