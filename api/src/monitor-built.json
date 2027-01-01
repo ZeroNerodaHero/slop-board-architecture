@@ -6073,6 +6073,7 @@
       "what": "Press a chart and it opens in a big window where every point can be read.",
       "where": "stats.nodentity.xyz, press a chart",
       "date": "2027-01-01",
+      "pr": 3092,
       "how": [
         "The line goes from point to point, and each value is written in full under the chart.",
         "Scroll to zoom in and out, drag to move along, press twice to see it all.",
