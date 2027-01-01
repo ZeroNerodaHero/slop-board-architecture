@@ -1773,7 +1773,7 @@ test("another owner's role stays when the save that took one back away beside it
   await elsewhere({ roles: ['blue', 'green'], hidden: false })
   puts.length = 0
   await submit('channel-name')
-  assert.deepEqual([puts, has('channel-name')], [[], false])
+  assert.deepEqual([puts, parts.at(-1), has('channel-name')], [['one/roles ["blue","green"]'], { add: [], remove: ['red'] }, false])
 })
 
 test('a role taken back is asked about when the channel was opened again before the connection broke', async () => {
@@ -2152,7 +2152,78 @@ test('a role taken back after a save without an answer keeps the role another ow
   await elsewhere({ roles: ['blue'], hidden: false })
   puts.length = 0
   await submit('channel-name')
-  assert.deepEqual([puts, has('channel-name')], [[], false])
+  assert.deepEqual([puts, parts.at(-1), has('channel-name')], [['one/roles ["blue"]'], { add: [], remove: ['red'] }, false])
+})
+
+const breaksOnce = () => {
+  lost = [/^PUT /, () => {
+    lost = null
+    return noLink()
+  }]
+}
+
+const besideBlue = async (first: string, back: string[]) => {
+  byOther({ hidden: true })
+  await openOne()
+  await elsewhere({ roles: ['blue'], hidden: false })
+  slow = /^PUT /
+  await pickAndSave(first)
+  await pickAndSave(...back)
+  breaksOnce()
+  await answerAll()
+}
+
+test("a role taken back beside another owner's is taken away when both saves are sent at once", async () => {
+  await besideBlue('channel-role-red', ['channel-role-red'])
+  assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), stage.shown], ['one/roles ["blue"]', { add: [], remove: ['red'] }, false, []])
+})
+
+test("everyone taken back beside another owner's role closes the channel to that role when both saves are sent at once", async () => {
+  await besideBlue('channel-seers-everyone', ['channel-role-red', 'channel-role-red'])
+  assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name'), stage.shown], ['one/roles ["blue"]', { add: ['blue'], remove: [] }, false, []])
+})
+
+test("everyone taken back after a save without an answer closes the channel to another owner's role", async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'], hidden: false })
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts, parts.at(-1), has('channel-name')], [['one/roles ["blue"]'], { add: ['blue'], remove: [] }, false])
+})
+
+test("a role taken back beside another owner's, sent at once again with a name, still only takes that role away", async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await elsewhere({ roles: ['blue'], hidden: false })
+  slow = /^PUT /
+  await saveKey()
+  await nameAndSave('news')
+  puts.length = 0
+  parts.length = 0
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([puts.filter((put) => put.includes('roles')).at(-1), parts.at(-1)], ['one/roles ["blue"]', { add: [], remove: ['red'] }])
+})
+
+test('a role taken back in a channel another owner opened meanwhile is asked about when both saves are sent at once', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await elsewhere({ roles: [], hidden: false })
+  await pickAndSave('channel-role-red')
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([has('channel-name'), lit('seers-everyone', 'role-red')], [true, [true, false]])
+  assert.match(inWindow(), /pick everyone or a role$/)
 })
 
 test('a role taken back after a save without an answer keeps what changed elsewhere', async () => {
