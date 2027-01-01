@@ -9201,6 +9201,47 @@ test('settings: a cooldown stored by the save sent at once and heard is not sent
   assert.deepEqual([puts, inWindow()], [['one "second"'], ''])
 })
 
+const savedThenHidden = async (atOnce: boolean, first: string, heardFirst: boolean) => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  if (atOnce) {
+    await pickAndSave('channel-cooldown-15')
+    await press('channel-cancel')
+    await press('channel-open-one')
+  }
+  await press(first)
+  await submit('channel-name')
+  if (heardFirst) await elsewhere({ roles: [], hidden: true })
+  if (atOnce) {
+    breaksOnce()
+    waits.splice(0)[0]!.go()
+    await pass(500)
+  }
+  byOther({ roles: [], hidden: true })
+  lost = [/\/roles$/, () => says(200, { channel: 'one', roles: [], hidden: true })]
+  await answeredInOrder()
+  await pass(500)
+  lost = null
+}
+
+for (const [what, first] of [['the last role taken off', 'channel-role-red'], ['everyone', 'channel-seers-everyone']] as const)
+  for (const atOnce of [false, true])
+    for (const heardFirst of [false, true]) {
+      if (atOnce && heardFirst && first === 'channel-role-red') continue
+      test(`settings: ${what} stored${atOnce ? ' at once' : ''} in a channel another owner hid${heardFirst ? ' before the answer' : ''} leaves a form that shows the role they keep it to next, and a role picked then is added to it`, async () => {
+        room = { ...room, roles: [...room.roles, role('green')] }
+        await savedThenHidden(atOnce, first, heardFirst)
+        assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, false])
+        await elsewhere({ roles: ['blue'], hidden: false })
+        assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, true], false])
+        await press('channel-role-green')
+        await submit('channel-name')
+        await pass(500)
+        assert.deepEqual([rolePuts().at(-1), parts.at(-1), has('channel-name'), inWindow()], ['one/roles ["blue","green"]', { add: ['green'], remove: [] }, false, ''])
+      })
+    }
+
 test('settings: a role sent at once without an answer is asked about when it was taken back', async () => {
   byOther({ hidden: true })
   await openOne()
