@@ -13920,7 +13920,7 @@ for (const by of ['the keys', 'the button'])
     parts.length = 0
     await answeredInOrder()
     await pass(500)
-    assert.deepEqual([rolePuts(), parts[0]], [['one/roles ["red"]'], { add: [], remove: ['red'] }])
+    assert.deepEqual([rolePuts(), parts[0]], [['one/roles ["red"]'], { add: ['red'], remove: [] }])
   })
 
 test('settings: the second try of a role taken off opens the channel when everyone is what she lit last', async () => {
@@ -15921,6 +15921,32 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       assert.deepEqual([parts.slice(n), keptNow(), has('channel-name')], [then === 'adds blue' ? [{ add: ['blue'], remove: [] }] : [], then === 'adds blue' ? ['blue'] : [], by === 'the keys'])
       if (then === 'types a name') assert.match(inWindow(), /^(#news|channel) visibility not saved: not allowed$/)
     })
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const first of ['was stored', 'never landed'] as const)
+    for (const theirs of ['stays', 'was taken off again'] as const)
+      for (const beside of ['a name', 'nothing'] as const)
+        test(`settings: the last role taken off and lit again is added by the second try beside a role of another owner that ${theirs}, when the take-off ${first}, with ${beside}, saved by ${by}`, async () => {
+          storing = true
+          withThree({ roles: ['red'] })
+          await openOne()
+          await press('channel-role-red')
+          await elsewhere({ roles: ['red', 'green'] })
+          slow = /^PUT /
+          await save()
+          await press('channel-role-red')
+          if (beside === 'a name') type('channel-name', 'news')
+          await save()
+          if (theirs !== 'stays') byOther({ roles: ['red'] })
+          breaksOnce()
+          if (first === 'was stored') byOther({ roles: theirs === 'stays' ? ['green'] : [], hidden: theirs !== 'stays' })
+          waits.splice(0)[0]!.go()
+          await pass(300)
+          await answeredInOrder()
+          await pass(1000)
+          assert.deepEqual([parts, keptNow(), isHiddenNow(), inWindow()], [[{ add: ['red'], remove: [] }], theirs === 'stays' ? ['green', 'red'] : ['red'], false, ''])
+          assert.equal(has('channel-name') && keys.save!.dirty, false)
+        })
 
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {

@@ -2479,14 +2479,17 @@ function channelOwed(presses: ChannelDraft[], numbers: number[], room: GroupRoom
     const isOlder = at.seers !== undefined && !sameOpening(presses[at.seers] ?? null, press);
     const isShown = press.onItsWay !== undefined && !press.onItsWay.seers && !(press.onItsWay.isPast && press.tried.seers.length > 0) && !seersChanged(press) && isAnswered(press, room, item);
     const replaces = press.picked?.seers && owed.seers !== undefined && isOlder && seersPicked(open) !== 'hidden';
-    const seers = !mayLand(press, 'seers') || isShown || isStored('seers', press, numbers[i] ?? 0) ? (isTakenOff(press) && item.hidden ? 'pick' : null) : replaces ? 'send' : seersOwed(open, room, item, numbers[i]);
+    const isOver = !mayLand(press, 'seers') || isShown || isStored('seers', press, numbers[i] ?? 0);
+    const asks = isOver ? (isTakenOff(press) && item.hidden ? 'pick' : null) : replaces ? 'send' : seersOwed(open, room, item, numbers[i]);
+    const litAgain = asks === null && !isOver && press.picked?.seers && before.some((one) => one.picked?.seers && seersPicked(one) === 'everyone') ? (sentBy.get(press.opening)?.remove ?? []).filter((id) => press.roles.includes(id) && keptIds(room, item).includes(id)) : [];
+    const seers = litAgain.length > 0 ? 'send' : asks;
     if (!older.has(press.opening)) older.set(press.opening, { seers: owed.seers, at: at.seers });
     if (seersPicked(open) === 'hidden') {
       owed.seers = older.get(press.opening)?.seers;
       at.seers = older.get(press.opening)?.at;
     }
     if (seers === 'send') {
-      const sent = seersAsked(open, room, item);
+      const sent = litAgain.length > 0 ? { roles: press.roles, change: { add: litAgain, remove: [] } } : seersAsked(open, room, item);
       const { add = [], remove = [] } = sentBy.get(press.opening) ?? {};
       sentBy.set(press.opening, { add: [...add, ...(sent.change?.add ?? sent.roles)], remove: [...remove.filter((id) => !press.roles.includes(id)), ...(sent.change?.remove ?? [])], at: i });
       owed.seers = bothSeers(owed.seers, sent);
