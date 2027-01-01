@@ -1863,7 +1863,8 @@ test('a role another owner picked is not taken away with the one that was left f
   puts.length = 0
   type('channel-name', 'solo')
   await submit('channel-name')
-  assert.deepEqual([puts, has('channel-name'), lit('role-blue', 'role-green')], [[], true, [true, true]])
+  assert.deepEqual([puts, has('channel-name'), lit('role-blue', 'role-green')], [['one "solo"'], true, [true, true]])
+  assert.match(inWindow(), /pick everyone or a role$/)
   await pass(500)
   await submit('channel-name')
   assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
@@ -2276,7 +2277,7 @@ test('a save that waits behind the one that asks for a pick asks too, and does n
   type('channel-name', 'trio')
   await submit('channel-name')
   await ends()
-  assert.deepEqual([puts.filter((put) => put.includes('trio')), has('channel-name'), lit('seers-everyone', 'role-red')], [[], true, [false, true]])
+  assert.deepEqual([puts.filter((put) => put.includes('trio')), has('channel-name'), lit('seers-everyone', 'role-red')], [['solo "trio"'], true, [false, true]])
   assert.match(String(inManage()), /pick everyone or a role$/)
 })
 
@@ -4042,22 +4043,50 @@ for (const answer of ['pressing save once more', 'everyone'])
     assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
   })
 
-test('a name typed in the save that made settings ask is sent alone by the next press and the question stays', async () => {
-  byOther({ hidden: true })
-  await openOne()
-  await press('channel-seers-everyone')
-  await saveKey()
-  await press('channel-role-red')
-  await saveLost('roles', NO_ANSWER[0]![1])
-  await press('channel-role-red')
-  await nameAndSave('solo')
-  await pass(500)
-  const asked = inWindow()
-  puts.length = 0
-  await submit('channel-name')
-  assert.match(asked, /pick everyone or a role$/)
-  assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red'), inWindow()], [['one "solo"'], true, [true, false], asked])
-})
+for (const [what, saves, sent, after] of [
+  ['name', () => nameAndSave('solo'), 'one "solo"', 'solo/roles []'],
+  ['cooldown', () => pickAndSave('channel-cooldown-15'), 'one/cooldown 15', 'one/roles []']
+] as const)
+  for (const ends of ['stored', 'refused'] as const)
+    test(`a ${what} in the save that makes settings ask is sent alone by it and the question stays, the ${what} ${ends}`, async () => {
+      byOther({ hidden: true })
+      await openOne()
+      await press('channel-seers-everyone')
+      await saveKey()
+      await press('channel-role-red')
+      await saveLost('roles', NO_ANSWER[0]![1])
+      await press('channel-role-red')
+      puts.length = 0
+      if (ends === 'refused') lost = [/^PUT /, () => says(409, { error: 'not now' })]
+      await saves()
+      lost = null
+      assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red')], [[sent], true, [true, false]])
+      assert.match(inWindow(), ends === 'refused' ? /pick everyone or a role, not now$/ : /pick everyone or a role$/)
+      await submit('channel-name')
+      assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+      if (ends === 'refused') return
+      await pass(500)
+      puts.length = 0
+      await submit('channel-name')
+      assert.deepEqual([puts, has('channel-name')], [[after], false])
+    })
+
+for (const heard of ['red', 'blue'])
+  test(`the form closes when ${heard} is heard while a name in the save that makes settings ask is out`, async () => {
+    byOther({ hidden: true })
+    await openOne()
+    await press('channel-seers-everyone')
+    await saveKey()
+    await press('channel-role-red')
+    await saveLost('roles', NO_ANSWER[0]![1])
+    await press('channel-role-red')
+    puts.length = 0
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await elsewhere({ roles: [heard], hidden: false })
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], false, ''])
+  })
 
 for (const [what, saves, sent] of [
   ['name', () => nameAndSave('solo'), 'one "solo"'],
@@ -6780,7 +6809,7 @@ test('settings: a role taken back while the one sent at once is stored does not 
     await picksRed()
   }
   await breaksBetween(names('news'), nameAndRed, picksRed, [PUT_ONE, () => says(409, { error: 'name taken' })])
-  assert.deepEqual([puts.sort(), inWindow()], [['one "second"', 'one/roles ["red"]'], 'channel visibility and name not saved: pick everyone or a role'])
+  assert.deepEqual([puts.sort(), inWindow()], [['one "second"', 'one "second"', 'one/roles ["red"]'], 'channel visibility and name not saved: pick everyone or a role, name taken'])
 })
 
 for (const [what, picks, put] of [
