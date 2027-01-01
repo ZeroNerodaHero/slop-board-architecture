@@ -11,7 +11,7 @@ use crate::ApiError;
 pub(crate) const LEFT: &str = "changed somewhere else";
 pub(crate) const LEFT_CODE: &str = "save_left";
 const KEPT_SECS: i64 = 3600;
-const NEVER_FORGOTTEN: &str = "name";
+const NAME: &str = "name";
 const FIELDS_KEPT: usize = 256;
 const PRESSES_PER_ACCOUNT: usize = 64;
 const ACCOUNT_CHARS: usize = 16;
@@ -98,6 +98,8 @@ pub(crate) struct Book {
     seq: i64,
     #[serde(default)]
     gone: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_gone: Option<i64>,
     #[serde(default)]
     fields: BTreeMap<String, Field>,
     #[serde(skip)]
@@ -133,7 +135,7 @@ impl Book {
     fn asks_at(&mut self, field: &str, part: &str, by: By<'_>, now: Now, secs: i64) -> Way {
         let mine = by.map(|(who, turn)| (page_key(who, &turn.page), turn.press(part)));
         let kept = self.fields.get(field);
-        let changed_at = kept.map(|kept| kept.at).filter(|at| *at > 0).unwrap_or(if field == NEVER_FORGOTTEN { 0 } else { self.gone });
+        let changed_at = kept.map(|kept| kept.at).filter(|at| *at > 0).unwrap_or_else(|| self.gone_of(field));
         let lost = by.zip(mine.as_ref()).is_some_and(|((who, _), (page, press))| {
             let newest = |page: &str| kept.and_then(|kept| kept.pages.get(page)).map(|(n, _)| *n);
             let pressed_before = |by: &String| by == page || press.after.iter().take(PAGES_BEFORE).any(|(old, n)| page_key(who, old) == *by && newest(by).is_some_and(|newest| newest <= *n));
@@ -165,15 +167,28 @@ impl Book {
         }
     }
 
+    fn gone_of(&self, field: &str) -> i64 {
+        self.name_gone.filter(|_| field == NAME).unwrap_or(self.gone)
+    }
+
+    fn forgets(&mut self, field: &str, at: i64) {
+        let name_gone = self.gone_of(NAME);
+        if at > self.gone || field == NAME {
+            self.name_gone = Some(if field == NAME { name_gone.max(at) } else { name_gone });
+        }
+        self.gone = self.gone.max(at);
+    }
+
     fn prune(&mut self, secs: i64) {
         let old = |at: i64| at < secs - KEPT_SECS;
         for field in self.fields.values_mut() {
             field.pages.retain(|_, (_, at)| !old(*at));
         }
-        let forgotten = |name: &str, field: &Field| name != NEVER_FORGOTTEN && old(field.secs);
-        let gone = self.fields.iter().filter(|(name, field)| forgotten(name, field)).map(|(_, field)| field.at).max();
-        self.gone = self.gone.max(gone.unwrap_or_default());
-        self.fields.retain(|name, field| !forgotten(name, field));
+        let forgotten: Vec<(String, i64)> = self.fields.iter().filter(|(_, field)| old(field.secs)).map(|(name, field)| (name.clone(), field.at)).collect();
+        for (name, at) in forgotten {
+            self.forgets(&name, at);
+            self.fields.remove(&name);
+        }
         let mut presses: HashMap<String, Vec<(i64, String, String)>> = HashMap::new();
         for (name, field) in &self.fields {
             for (page, (_, at)) in &field.pages {
@@ -189,10 +204,10 @@ impl Book {
             }
         }
         if self.fields.len() > FIELDS_KEPT {
-            let mut ages: Vec<(i64, i64, String)> = self.fields.iter().filter(|(name, _)| *name != NEVER_FORGOTTEN).map(|(name, field)| (field.secs, field.at, name.clone())).collect();
+            let mut ages: Vec<(i64, i64, String)> = self.fields.iter().map(|(name, field)| (field.secs, field.at, name.clone())).collect();
             ages.sort_by(|a, b| b.cmp(a));
             for (_, at, name) in ages.drain(FIELDS_KEPT..) {
-                self.gone = self.gone.max(at);
+                self.forgets(&name, at);
                 self.fields.remove(&name);
             }
         }
@@ -321,24 +336,34 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         let sees = |page: &str, seen: i64| -> Turn { serde_json::from_value(json!({ "page": page, "n": 1, "seen": seen })).unwrap() };
         for crowded in [true, false] {
-            let crowd = |book: &mut Book| {
+            let forgets = |book: &mut Book, field: &str| {
+                let secs = if crowded { now - 9 } else { now - KEPT_SECS - 5 };
+                book.asks_at(field, "", Some((moss, &turn("q", 1))), Now::Other, secs);
+                let at = book.seq();
                 for i in 0..if crowded { FIELDS_KEPT + 1 } else { 1 } {
                     book.asks_at(&format!("ban:{i}"), "", None, Now::Other, now);
                 }
-                Book::of(book.changed().unwrap())
+                *book = Book::of(book.changed().unwrap());
+                at
             };
-            let long_ago = now - KEPT_SECS - 5;
+            for asked_before in [false, true] {
+                let mut book = Book::default();
+                if asked_before {
+                    book.asks_at("name", "", Some((moss, &turn("z", 1))), Now::Same, now);
+                }
+                forgets(&mut book, "about");
+                forgets(&mut book, "color");
+                assert_eq!(book.asks("about", Some((ann, &sees("p", 0))), Now::Other), Way::Left, "another field is judged by what was forgotten");
+                assert_eq!(book.asks("name", Some((ann, &sees("p", 0))), Now::Other), Way::Write, "nobody changed the name");
+            }
             let mut book = Book::default();
-            book.asks_at("about", "", Some((moss, &turn("q", 1))), Now::Other, long_ago);
-            let mut stored = crowd(&mut book);
-            assert_eq!(stored.asks("color", Some((ann, &sees("p", 0))), Now::Other), Way::Left, "another field is judged by what was forgotten");
-            assert_eq!(stored.asks("name", Some((ann, &sees("p", 0))), Now::Other), Way::Write, "nobody changed the name");
-            let mut book = Book::default();
-            book.asks_at("name", "", Some((moss, &turn("q", 1))), Now::Other, long_ago);
-            let at = book.seq();
-            let mut stored = crowd(&mut book);
-            assert_eq!(stored.asks("name", Some((ann, &sees("p", at - 1))), Now::Other), Way::Left, "who had not seen the last rename is still held back");
-            assert_eq!(stored.asks("name", Some((ann, &sees("r", at))), Now::Other), Way::Write);
+            let at = forgets(&mut book, "name");
+            assert_eq!(book.asks("name", Some((ann, &sees("p", at - 1))), Now::Other), Way::Left, "who had not seen the last rename is still held back");
+            assert_eq!(book.asks("name", Some((ann, &sees("r", at))), Now::Other), Way::Write);
+            let mut book = Book::of(json!({ "seq": 9, "gone": 9 }));
+            forgets(&mut book, "about");
+            assert_eq!(book.asks("name", Some((ann, &sees("p", 8))), Now::Other), Way::Left, "what was forgotten before may have been the name");
+            assert_eq!(book.asks("name", Some((ann, &sees("r", 9))), Now::Other), Way::Write, "what was forgotten since was not the name");
         }
     }
 
