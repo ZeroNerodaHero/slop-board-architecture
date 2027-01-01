@@ -163,7 +163,7 @@ const PAGES = { '/groups': spot(ExplorePage), '/join/:code': spot(JoinPage), '/g
 const said: string[] = []
 const seers: string[][] = []
 const puts: string[] = []
-const { followChannelName, hearChannelName, reloadRoom, roomAtom, savedInRoom, timesNameHeard } = await import('../src/infra/atoms/room-atoms.ts')
+const { editChannel, followChannelName, hearChannelName, reloadRoom, roomAtom, savedInRoom, timesNameHeard } = await import('../src/infra/atoms/room-atoms.ts')
 const wholePuts: { body: Record<string, unknown>; keepalive?: boolean }[] = []
 let meantFor: string | undefined
 let waits: { ask: string; go: () => void }[] = []
@@ -15755,7 +15755,7 @@ test('settings closed, a delete broken off reads the group, the page hears a new
 
 for (const [change, later, title] of [
   ['the same name with a new number', { save_seq: 9 }, 'one'],
-  ['the same name with a lower number', { save_seq: 3 }, 'songs'],
+  ['the same name with a lower number', { save_seq: 3 }, 'one'],
   ['a new about', { about: 'other words' }, 'songs']
 ] as const)
   test(`the page shows ${change} while a read is out that says songs without a number: the channel is called ${title}`, async () => {
@@ -15767,6 +15767,144 @@ for (const [change, later, title] of [
     store.set(roomAtom, { ...now, channels: now.channels!.map((one) => (one.uid === 'one' ? { ...one, ...later } : one)) })
     await move('/home')
     hearChannelName('slop', 'one', 'songs', undefined, timesHeard)
+    const last = called.last()
+    called.stop()
+    assert.equal(last, title)
+  })
+
+test('the page shows another name with a lower number: the channel keeps the name heard with the higher one, and a read without a number does not rename it', async () => {
+  room = oneIs('one', 5)
+  await arrive('/groups/slop')
+  const called = followChannelName('slop', 'one', 'one')
+  const timesHeard = timesNameHeard('slop', 'one')
+  const now = store.get(roomAtom)!
+  store.set(roomAtom, { ...now, channels: now.channels!.map((one) => (one.uid === 'one' ? { ...one, name: 'news', save_seq: 3 } : one)) })
+  const names = [called.last()]
+  await move('/home')
+  hearChannelName('slop', 'one', 'songs', undefined, timesHeard)
+  assert.deepEqual([...names, called.last()], ['one', 'one'])
+  called.stop()
+})
+
+const showsOne = (words: object) => {
+  const now = store.get(roomAtom)!
+  store.set(roomAtom, { ...now, channels: now.channels!.map((one) => (one.uid === 'one' ? { ...one, ...words } : one)) })
+}
+const newsOfName = async (channel: string, name: string, seq?: number) => {
+  heard({ what: 'channel_renamed', channel, name, uid: 'one', ...(seq && { seq }) })
+  await pass(100)
+}
+const backWith = async (name: string, seq: number) => {
+  room = oneIs(name, seq)
+  await move('/groups/slop')
+  await pass(500)
+}
+const readOf = (name: string, seq?: number) => {
+  const timesHeard = timesNameHeard('slop', 'one')
+  return () => hearChannelName('slop', 'one', name, seq, timesHeard)
+}
+const away = () => move('/home')
+const savesAbout = async (name: string) => {
+  lost = [/^PUT .*\/channels\/[\w-]+$/, () => says(200, { name, about: 'other words', uid: 'one' })]
+  await editChannel('slop', name, { about: 'other words' }, 'one')
+  await pass(100)
+  lost = null
+}
+const namedAs = (name: string) => () => hearChannelName('slop', 'one', name, 9)
+
+for (const name of ['one', 'news'])
+  for (const [then, steps] of [
+    ['a read that begins afterwards', async () => (await away(), readOf('songs')())],
+    ['a read that begins after the last name was heard again', async () => (hearChannelName('slop', 'one', 'one', 5), await away(), readOf('songs')())],
+    ['a read that is out while the about changes', async () => {
+      const lands = readOf('songs')
+      showsOne({ about: 'other words' })
+      await away()
+      lands()
+    }],
+    ['a rename without a number', async () => (await newsOfName(name, 'songs'), await away())]
+  ] as [string, () => Promise<void>][])
+    test(`the page shows ${name} with a lower number: ${then} still names the channel`, async () => {
+      room = oneIs('one', 5)
+      await arrive('/groups/slop')
+      const called = followChannelName('slop', 'one', 'one')
+      showsOne({ name, save_seq: 3 })
+      await steps()
+      const last = called.last()
+      called.stop()
+      assert.equal(last, 'songs')
+    })
+
+for (const [what, steps, title] of [
+  ['the page shows one with 3 and news of another name has 4', async () => (showsOne({ save_seq: 3 }), await newsOfName('one', 'tunes', 4), await away()), 'one'],
+  ['the page shows one with 3, is left, and comes back with another name and 3', async () => (showsOne({ save_seq: 3 }), await away(), await backWith('news', 3), await away()), 'one'],
+  ['an answer with 9 comes while the page is left, the page comes back with 5 and news has 7', async () => (await away(), namedAs('songs')(), await backWith('one', 5), await newsOfName('one', 'tunes', 7), await away()), 'songs'],
+  ['an answer with 9 comes while the page is left, and the page comes back with 5 while a read without a number is out', async () => {
+    await away()
+    namedAs('songs')()
+    const lands = readOf('tunes')
+    await backWith('one', 5)
+    await away()
+    lands()
+  }, 'songs'],
+  ['the page shows another name with 3, and a rename back without a number comes while a read without one is out', async () => {
+    showsOne({ name: 'news', save_seq: 3 })
+    const lands = readOf('songs')
+    await newsOfName('news', 'one')
+    await away()
+    lands()
+  }, 'one'],
+  ['a read without a number names it, and the page comes back with 3 while a read with 9 is out', async () => {
+    await away()
+    readOf('songs')()
+    const lands = readOf('tunes', 9)
+    await backWith('one', 3)
+    await away()
+    lands()
+  }, 'tunes'],
+  ['the page shows one with 3, and a rename without a number or an id comes', async () => {
+    showsOne({ save_seq: 3 })
+    heard({ what: 'channel_renamed', channel: 'one', name: 'tunes' })
+    await pass(100)
+    await away()
+  }, 'tunes'],
+  ['the page has no number, and a rename without one comes while a read with 7 is out', async () => {
+    showsOne({ save_seq: undefined })
+    const lands = readOf('songs', 7)
+    await newsOfName('one', 'tunes')
+    await away()
+    lands()
+  }, 'tunes'],
+  ['an answer with 9 comes while the page is left, the page comes back as tunes with 5 and the old rename is heard again without a number', async () => {
+    await away()
+    namedAs('songs')()
+    await backWith('tunes', 5)
+    await newsOfName('one', 'tunes')
+    await away()
+  }, 'songs'],
+  ['the about is saved and answered without a number while a read without one is out', async () => {
+    const lands = readOf('songs')
+    await savesAbout('one')
+    await away()
+    lands()
+  }, 'songs'],
+  ['the page shows news with 3, and the about is saved and answered without a number', async () => {
+    showsOne({ name: 'news', save_seq: 3 })
+    await savesAbout('news')
+    await away()
+  }, 'one'],
+  ['the page stays open and a new copy of the group says news with 3', async () => {
+    room = oneIs('news', 3)
+    await reloadRoom()
+    await pass(500)
+    await away()
+  }, 'one']
+] as [string, () => Promise<void>, string][])
+  test(`a channel heard as one with 5, ${what}: it is called ${title}`, async () => {
+    room = oneIs('one', 5)
+    await arrive('/groups/slop')
+    const called = followChannelName('slop', 'one', 'one')
+    await steps()
     const last = called.last()
     called.stop()
     assert.equal(last, title)
