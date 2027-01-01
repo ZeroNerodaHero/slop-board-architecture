@@ -9470,6 +9470,54 @@ for (const by of ['the save keys', 'the button'])
     assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name'), inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, false, ''])
   })
 
+for (const [how, answer, line] of [
+  ['stored', () => says(200, { channel: 'one', roles: ['red'] }), 'channel name not saved: name taken'],
+  ['refused', () => says(403, { error: 'not your channel' }), 'channel visibility and name not saved: not your channel, name taken'],
+  ['left without an answer', () => says(502, { error: 'no answer here' }), 'channel visibility and name not saved: no answer here, name taken']
+] as const)
+  test(`settings: a name refused at once beside everyone from before cancel keeps its own reason when the role sent after it is ${how}`, async () => {
+    byOther({ roles: ['red'] })
+    const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), async () => {
+      type('channel-name', 'news')
+      await pickAndSave('channel-seers-everyone', 'channel-role-red')
+    })
+    byOther({ roles: [] })
+    await goAll(held.slice(0, 1), 300)
+    lost = [/^PUT /, () => (puts.at(-1)!.startsWith('one/roles') ? answer() : says(403, { error: 'name taken' }))]
+    await goAll(held.slice(1), 1500)
+    assert.deepEqual([rolePuts().map((put) => put.split(' ')[1]), lit('seers-everyone', 'role-red'), stage.shown, inWindow()], [['[]', '["red"]'], [false, true], [], line])
+  })
+
+test('settings: everyone from before cancel sent at once carries the number of the save she cancelled, and the role sent after it the later one', async () => {
+  byOther({ roles: ['red'] })
+  turns.length = 0
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-seers-everyone', 'channel-role-red'))
+  byOther({ roles: [] })
+  await goAll(held)
+  await answeredInOrder()
+  await pass(500)
+  const sent = turns.map((turn) => (turn as { n: number }).n)
+  const [cancelled, later] = [...new Set(sent)]
+  assert.deepEqual([rolePuts().length, [...sent].sort((a, b) => a - b), new Set(sent).size, later! > cancelled!], [2, sent, 2, true])
+})
+
+for (const atOnce of [false, true])
+  for (const [how, id, lights] of [['the form is closed', 'channel-cancel', null], ['the role is taken off again', 'channel-role-red', [true, false]]] as const)
+    test(`settings: a role saved while everyone from before cancel is out is sent after it although ${how} meanwhile, ${atOnce ? 'both at once' : 'in turn'}`, async () => {
+      byOther({ roles: ['red'] })
+      const save = () => pickAndSave('channel-seers-everyone', 'channel-role-red')
+      if (atOnce) await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), save).then((held) => waits.push(...(held as typeof waits)))
+      else {
+        await openedBehind({ roles: ['red'] }, ['channel-seers-everyone'])
+        await save()
+      }
+      byOther({ roles: [] })
+      await press(id)
+      await answeredInOrder()
+      await pass(500)
+      assert.deepEqual([rolePuts(), parts.at(-1), has('channel-name') ? lit('seers-everyone', 'role-red') : null, stage.shown, inWindow()], [['one/roles []', 'one/roles ["red"]'], { add: ['red'], remove: [] }, lights, [], ''])
+    })
+
 for (const [how, roles, told] of [
   ['is there beside the blue another owner gave', ['red', 'blue'], false],
   ['was swapped for blue by another owner', ['blue'], true]
