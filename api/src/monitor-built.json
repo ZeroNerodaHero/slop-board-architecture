@@ -7284,7 +7284,7 @@
       "name": "counts of images and videos on home",
       "what": "The small pictures and the counts beside \"new posts\". The pictures are in the media tab now, the counts are gone.",
       "date": "2027-01-01",
-      "pr": 0,
+      "pr": 3459,
       "also": [
         "media totals",
         "storage used"
