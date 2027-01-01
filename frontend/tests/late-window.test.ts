@@ -3182,7 +3182,7 @@ for (const by of ['the keys', 'the button']) {
 
 for (const [what, starts, order, pressed, shown, part] of [
   ['the role she kept is unticked', { roles: ['blue', 'red'] }, 2, 'role-red', [false, true, true], { add: ['blue'], remove: ['red'] }],
-  ['the role she ticked again is unticked', { roles: ['blue', 'red'] }, 2, 'role-blue', [true, false, true], { add: ['red'], remove: ['blue'] }],
+  ['the role she ticked again is unticked', { roles: ['blue', 'red'] }, 2, 'role-blue', [false, false, true], { add: [], remove: ['blue'] }],
   ['a role is ticked in a channel that was hidden', { hidden: true }, 3, 'role-green', [true, true, true], { add: ['red', 'green'], remove: [] }],
   ['her only role is unticked in a channel that was hidden', { hidden: true }, 3, 'role-red', [false, true, false], { add: [], remove: ['red'] }]
 ] as const)
@@ -3195,6 +3195,75 @@ for (const [what, starts, order, pressed, shown, part] of [
       await pass(1000)
       assert.deepEqual([parts.at(-1), by === 'the keys' ? keys.save!.dirty : has('channel-name')], [part, false])
     })
+
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  const untickedAgain = async (breaks: boolean) => {
+    withThree({ roles: ['red', 'blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    await elsewhere({ roles: [], hidden: true })
+    await press('channel-role-red')
+    await save()
+    if (breaks) {
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+      await pass(300)
+      assert.equal(waits.length, 1)
+    }
+    await press('channel-role-red')
+    if (breaks) lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+  }
+
+  for (const [then, meanwhile] of [
+    ['', []],
+    [' and is opened and hidden again by them', [false, true]]
+  ] as const)
+    test(`a role left lit is not given a channel another owner hid when the other one is unticked while the repeat is out and that repeat gets no answer: the channel stays hidden${then}, saved by ${by}`, async () => {
+      await untickedAgain(true)
+      assert.match(inWindow(), /^channel visibility not saved: /)
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+      for (const hidden of meanwhile) await elsewhere({ roles: [], hidden })
+      parts.length = 0
+      puts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([puts, parts, by === 'the keys' ? keys.save!.dirty : has('channel-name')], [[], [], false])
+    })
+
+  test(`a role left lit is not given a channel another owner hid when the other one is unticked while its save waits and the connection holds, saved by ${by}`, async () => {
+    await untickedAgain(false)
+    assert.deepEqual([parts, inWindow()], [[{ add: [], remove: ['red'] }, { add: ['red'], remove: [] }], ''])
+  })
+
+  test(`a role ticked in a channel another owner hid is added alone when the repeat gets no answer, saved by ${by}`, async () => {
+    withThree({ roles: ['red', 'blue'] })
+    await openOne()
+    slow = /^PUT /
+    await press('channel-role-red')
+    await save()
+    await elsewhere({ roles: [], hidden: true })
+    await press('channel-role-red')
+    await save()
+    breaksOnce()
+    for (const { go } of waits.splice(0)) go()
+    await pass(300)
+    await press('channel-role-red')
+    await press('channel-role-green')
+    lost = [/^PUT /, noLink]
+    await answerAll()
+    lost = null
+    assert.deepEqual(lit('role-red', 'role-blue', 'role-green'), [false, false, true])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual(parts.at(-1)?.add, ['green'])
+  })
+}
 
 for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])
