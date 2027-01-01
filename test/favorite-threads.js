@@ -653,7 +653,7 @@ const TESTS = {
     const waits = await until(page, ({ star, counts }) => !star && counts, 'the counts of a thread that loads');
     open();
     const there = await until(page, ({ star, pictures }) => star && pictures, 'the thread');
-    expect(near(waits.counts.right, there.counts.right, 0.5) && there.counts.right < there.star.left && there.star.right < there.pictures.left, `the counts moved: ${JSON.stringify([waits.counts, there.counts, there.star, there.pictures])}`);
+    expect(near(waits.counts.left, there.counts.left, 0.5) && near(waits.counts.right, there.counts.right, 0.5) && there.counts.right < there.star.left && there.star.right < there.pictures.left, `the counts moved: ${JSON.stringify([waits.counts, there.counts, there.star, there.pictures])}`);
   },
   async firstPictureLate(browser) {
     let pictured = false;

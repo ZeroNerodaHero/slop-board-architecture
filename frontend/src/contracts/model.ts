@@ -92,6 +92,7 @@ export interface Thread {
   hasMoreAfter: boolean
   replies: number
   images: number
+  views?: number
   lastPostAt?: number
 }
 
