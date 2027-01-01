@@ -79,6 +79,7 @@ export interface Told {
 export interface OpenForm {
   opening: number;
   key: string;
+  besideRange?: boolean;
 }
 
 interface Edges {
@@ -272,7 +273,7 @@ export function openFirst(unsaved: Unsaved | null, open: OpenForm | null): Unsav
 
 function beside(now: Told, open: OpenForm | null): Told {
   const parts = lineParts(now);
-  const isOpen = (one: Unsaved) => open !== null && isOwn(one, open);
+  const isOpen = (one: Unsaved) => open !== null && !open.besideRange && isOwn(one, open);
   const shown = [...parts.filter(isOpen), ...parts.filter((one) => !isOpen(one))].map((one) => (isOpen(one) ? { ...one, named: undefined } : one.of ? named(one) : one));
   return shown.length > 0 ? withParts(now, shown) : now;
 }
@@ -391,12 +392,13 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
   return { ...more, ...(open && { toldOver: open }) };
 }
 
-function withNext(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
+function withNext(now: Told, { isRange, ...one }: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
+  const next = isRange ? named(one) : one;
   const at = closedInPlace(now, open);
   const left = withoutEnded(at);
-  const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
+  const isOpen = open !== null && !isRange && Object.hasOwn(next.of ?? {}, open.key);
   const parts = lineParts(left);
-  if (!isOpen || parts.some((one) => isAbout(one, next))) {
+  if (!isOpen || (!open.besideRange && parts.some((part) => isAbout(part, next)))) {
     const more = withParts(left, withPart(parts, next));
     const after = told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
     const isBesideKept = parts.some(({ kept }) => kept);

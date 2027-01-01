@@ -17237,6 +17237,34 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       })
 }
 
+
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
+  for (const [part, pick, path, line] of [
+    ['name', () => type('channel-name', 'news'), PUT_ONE, 'channel name not saved: name taken'],
+    ['list', () => press('channel-role-red'), ROLES_PUT, 'channel visibility not saved: name taken']
+  ] as const)
+    test(`settings: a refused ${part} stands in the form opened a third time, while the reason of a cooldown out of range stands at the top with the channel's name, saved by ${by}`, async () => {
+      storing = true
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-300')
+      await save()
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      await pick()
+      await save()
+      lost = [/cooldown$/, () => says(400, { error: OUT_OF_RANGE })]
+      await goAll(waits.splice(0, 1), 300)
+      if (has('channel-name')) await press('channel-cancel')
+      await press('channel-open-one')
+      assert.deepEqual([lit('cooldown-0', 'cooldown-300'), inOpenForm(), inWindow()], [[true, false], '', `#one cooldown not saved: ${OUT_OF_RANGE}`])
+      lost = [path, () => says(409, { error: 'name taken' })]
+      await answeredInOrder()
+      await pass(1500)
+      lost = null
+      assert.deepEqual([has('channel-name'), lit('cooldown-0', 'cooldown-300'), inOpenForm(), inWindow()], [true, [true, false], line, `#one cooldown not saved: ${OUT_OF_RANGE}`])
+    })
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')

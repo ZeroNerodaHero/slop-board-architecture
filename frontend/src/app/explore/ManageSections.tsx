@@ -2962,11 +2962,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }, [draft]);
 
   const opening = open?.opening;
-  const lineKey = open && draftItem ? (open.besideRange ? '' : (open.uid ?? channelTitle(draftItem.name, draftItem))) : null;
+  const besideRange = open?.besideRange;
+  const lineKey = open && draftItem ? (open.uid ?? channelTitle(draftItem.name, draftItem)) : null;
   useLayoutEffect(() => {
-    if (opening !== undefined && lineKey !== null) keepForm({ opening, key: lineKey });
+    if (opening !== undefined && lineKey !== null) keepForm({ opening, key: lineKey, besideRange });
     return () => keepForm(null);
-  }, [opening, lineKey, keepForm]);
+  }, [opening, lineKey, besideRange, keepForm]);
   useLayoutEffect(() => tellOutOfRange(openNow.current), [opening]);
 
   const takenBack = !!open && !!lastPress && sameOpening(lastPress, open) && (!alikeChannel(lastPress, open) || isAnswerOwed(lastPress, open, room));
@@ -3136,15 +3137,19 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       }
       const early = toldRange.get(key)?.told;
       toldRange.delete(key);
-      const isRange = told.whats.length === 1 && told.whats[0] === COOLDOWN_PART && told.whys[0] === rangeWhys.get(key);
+      const [why = ''] = told.each?.filter((_, i) => told.whats[i] === COOLDOWN_PART) ?? (told.whats.includes(COOLDOWN_PART) ? told.whys : []);
+      const isRange = why !== '' && why === rangeWhys.get(key);
       rangeWhys.delete(key);
       if (early?.whys[0] === told.whys[0] && told.whats.length === 1 && told.whats[0] === COOLDOWN_PART) return;
       if (early) tell({ ...early, over: true });
-      if (isRange && now && lineOf(now) === key && by?.cooldown !== now.opening && !now.onItsWay?.cooldown && !now.picked?.cooldown && here.current) {
+      const isBeside = isRange && here.current && !!now && lineOf(now) === key && (!!now.besideRange || (by?.cooldown !== now.opening && !now.onItsWay?.cooldown && !now.picked?.cooldown));
+      if (isBeside) {
         setDraft((one) => one && { ...one, besideRange: true });
-        keepForm({ opening: now.opening, key: '' });
+        keepForm({ opening: now.opening, key: now.uid ?? channelTitle(draftItem.name, draftItem), besideRange: true });
+        tell({ whats: [COOLDOWN_PART], whys: [why], each: [why], alone: false, of, isRange: true });
       }
-      tell(isApart ? namedByChannel(told) : told);
+      const rest = isBeside ? withoutPart(told, COOLDOWN_PART) : told;
+      if (rest) tell(isApart ? namedByChannel(rest) : rest);
     };
     const sends = (press: Press, waited: boolean, turn: Turn<ChannelDraft>) => {
       const sent = send(held, draftItem, stay, waited, press, turn);
