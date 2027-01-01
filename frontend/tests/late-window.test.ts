@@ -14680,10 +14680,10 @@ for (const [part, pick, refusal, heardAs, sent] of [
     assert.deepEqual([puts, has('channel-name'), inWindow()], [sent, false, ''])
   })
 
-for (const [part, older, newer, beside, refusal, line, litAfter] of [
-  ['role', picksRole, async () => { await press('channel-role-red'); await press('channel-role-blue') }, picksCooldown(30), SEERS_REFUSED, `visibility not saved: ${SEERS_NO}`, [false, true, true]],
-  ['cooldown', picksCooldown(15), picksCooldown(30), async () => type('channel-name', 'news'), COOLDOWN_REFUSED, 'cooldown not saved: not allowed', [false, false, true]]
-] as [string, () => Promise<void>, () => Promise<void>, () => Promise<void>, [RegExp, () => Response], string, boolean[]][])
+for (const [part, older, newer, beside, refusal, line, litAfter, lands, litStored] of [
+  ['role', picksRole, async () => { await press('channel-role-red'); await press('channel-role-blue') }, picksCooldown(30), SEERS_REFUSED, `visibility not saved: ${SEERS_NO}`, [false, true, true, false], { roles: ['red'] }, [true, false, true, false]],
+  ['cooldown', picksCooldown(15), picksCooldown(30), async () => type('channel-name', 'news'), COOLDOWN_REFUSED, 'cooldown not saved: not allowed', [false, false, true, false], { cooldown: 15 }, [false, false, false, true]]
+] as [string, () => Promise<void>, () => Promise<void>, () => Promise<void>, [RegExp, () => Response], string, boolean[], ByOther, boolean[]][]) {
   for (const carried of ['stored', 'refused too', 'without an answer'])
     for (const closes of [false, true])
       test(`settings: a ${part} of the form opened again that was refused is told ${closes ? 'by the notice once settings are closed' : 'in the line'} when the connection breaks and the ${part} saved before cancel goes out in its place, ${carried}`, async () => {
@@ -14702,11 +14702,41 @@ for (const [part, older, newer, beside, refusal, line, litAfter] of [
         await letsGo(refusal)
         await letsGo(BREAKS)
         if (carried === 'refused too') await letsGo(refusal)
+        if (carried === 'stored') byOther(lands)
         if (carried === 'without an answer') await letsGo([refusal[0], noLink])
         await answerAll()
         if (closes) assert.deepEqual(inNotice(), [[`group-action-error: ${line.slice(line.indexOf('not saved'))}`], undefined, `#${part === 'role' ? 'one' : 'news'} ${line.split(' ')[0]}`])
-        else assert.deepEqual([inWindow(), lit('role-red', 'role-blue', 'cooldown-30')], [`channel ${line}`, litAfter])
+        else assert.deepEqual([inWindow(), lit('role-red', 'role-blue', 'cooldown-30', 'cooldown-15')], [`channel ${line}`, carried === 'stored' ? litStored : litAfter])
       })
+
+  for (const [how, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    for (const when of ['before the refusal', 'after it, its second try without an answer'])
+      test(`settings: the form follows the ${part} saved before cancel when that one lands ${when}, and a later save does not send the refused one again, saved by ${how}`, async () => {
+        await openOne()
+        await older()
+        slow = /^PUT /
+        await submit('channel-name')
+        await letsGo(BREAKS)
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await newer()
+        await beside()
+        await save()
+        await letsGo(BREAKS)
+        if (when === 'before the refusal') await elsewhere(lands)
+        await letsGo(refusal)
+        await letsGo(BREAKS)
+        if (when !== 'before the refusal') await letsGo([refusal[0], noLink])
+        await answerAll()
+        if (when !== 'before the refusal') await elsewhere({ cooldown: 30, ...lands })
+        assert.deepEqual([inWindow(), lit('role-red', 'role-blue', 'cooldown-30', 'cooldown-15')], [`channel ${line}`, litStored])
+        puts.length = 0
+        type('channel-name', 'solo')
+        await save()
+        await answerAll()
+        assert.deepEqual([puts.length, puts[0]!.endsWith('"solo"')], [1, true])
+      })
+}
 
 test('settings: a refused role keeps its reason when the connection breaks behind it and a name saved beside the question by the form before cancel broke too', async () => {
   await askedOverEveryone()
@@ -14835,7 +14865,7 @@ test('settings: a role taken off without an answer is still taken off when a lat
   parts.length = 0
   await letsGo(BREAKS)
   await answerAll()
-  assert.deepEqual([puts, parts, lit('role-red', 'role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/roles ["red"]', 'one/cooldown 60'], [{ add: [], remove: ['blue'] }], [true, false, true], SEERS_LINE])
+  assert.deepEqual([puts, parts, lit('role-red', 'role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/roles ["red"]', 'one/cooldown 60'], [{ add: [], remove: ['blue'] }], [true, false, false], SEERS_LINE])
 })
 
 test('settings: a cooldown of the form opened again goes out, and not the one from before cancel, when a later one is refused and the connection breaks', async () => {
@@ -14856,7 +14886,7 @@ test('settings: a cooldown of the form opened again goes out, and not the one fr
   puts.length = 0
   await letsGo(BREAKS)
   await answerAll()
-  assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-60'), inWindow()], [['one/cooldown 30'], [true], 'channel cooldown not saved: not allowed'])
+  assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-30'), inWindow()], [['one/cooldown 30'], [true], 'channel cooldown not saved: not allowed'])
 })
 
 for (const landed of [true, false]) {
