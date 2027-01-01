@@ -1509,6 +1509,8 @@ interface ChannelDraft {
   emptied?: boolean | 'by the page';
   stillAdds?: string[];
   heardAdds?: string[];
+  beside?: string[];
+  isSent?: boolean;
   aside?: boolean;
   cleared?: number;
   savedAll?: number;
@@ -2168,6 +2170,20 @@ function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
   };
 }
 
+function besideTheirs(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const { roles, was, beside = [] } = draft;
+  const isBefore = draft.isSent || draft.cleared || draft.saved || draft.onItsWay || draft.instead || draft.lent || draft.touched || draft.stillAdds?.length || draft.tried.seers.length > 0;
+  const isShut = draft.emptied || draft.forAll || was.hidden || item.hidden;
+  const wasOpen = draft.beside !== undefined || was.roles.length === 0;
+  if (draft.picked?.seers !== true || isBefore || isShut || isResting(draft) || !wasOpen || roles.length === 0) return draft;
+  const kept = keptIds(room, item);
+  if (seersWord(kept) === seersWord(beside)) return draft;
+  const own = roles.filter((id) => !was.roles.includes(id));
+  const taken = beside.filter((id) => !roles.includes(id));
+  const theirs = kept.filter((id) => !own.includes(id));
+  return { ...draft, roles: [...own, ...theirs.filter((id) => !taken.includes(id))], opened: false, beside: kept, was: { ...was, roles: theirs } };
+}
+
 function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, made);
   const from = item ? withHeardAdds(withOlder(made, room, item), room, item) : made;
@@ -2685,8 +2701,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
-    const next = saving?.draft.opening !== draft.opening ? followed(withPickOverAll(stood, room), room) : hiddenSince(stood, room, draftItem);
-    if (next !== draft) setDraft(next);
+    const isOut = saving?.draft.opening === draft.opening;
+    const next = isOut ? hiddenSince(stood, room, draftItem) : followed(besideTheirs(withPickOverAll(stood, room), room, draftItem), room);
+    const isSent = next.picked?.seers !== undefined && (isOut || next.isSent === true);
+    if (next !== draft || isSent !== (draft.isSent === true)) setDraft({ ...next, isSent });
   }
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
   const textReorder = useReorder({
