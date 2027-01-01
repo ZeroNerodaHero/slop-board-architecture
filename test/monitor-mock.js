@@ -249,12 +249,17 @@ const previousTabbable = (page, sel) => page.evaluate((s) => {
 }, sel);
 
 async function dragSelect(page, sel) {
-  const box = await page.locator(sel).first().boundingBox();
-  const y = box.y + box.height / 2;
-  await page.mouse.move(box.x + 2, y);
+  const line = await page.locator(sel).first().evaluate((e) => {
+    const text = document.createRange();
+    text.selectNodeContents(e);
+    const r = [...text.getClientRects()].find((x) => x.width > 8);
+    return { x: r.x, y: r.y + r.height / 2, width: r.width };
+  });
+  await page.mouse.move(line.x + 2, line.y);
   await page.mouse.down();
-  await page.mouse.move(box.x + Math.min(box.width - 2, 60), y, { steps: 4 });
+  await page.mouse.move(line.x + Math.min(line.width - 2, 60), line.y, { steps: 4 });
   await page.mouse.up();
+  expect(await page.evaluate(() => window.getSelection().toString()), `the drag over ${sel} selected no text`);
 }
 
 async function errorRowsByKeyboard(browser) {
