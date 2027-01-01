@@ -1523,6 +1523,7 @@ interface ChannelDraft {
   fresh?: boolean;
   typed?: boolean;
   nameTouched?: 'at rest' | 'over a save';
+  staysOn?: boolean;
   saved?: boolean;
   cooldownPick?: number;
   tappedWait?: boolean;
@@ -2680,7 +2681,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isOver = !isOut && isUntickOver(draft, keptIds(room, draftItem));
     const held = isOver ? { ...settledOn(draft, draftItem), tried: { ...draft.tried, seers: [] } } : draft;
     const isStored = draft.typed && draft.nameTouched && cleanName(draft.name) === draftItem.name;
-    setDraft(isStored ? { ...held, from: draftItem.name } : untouchedChannel(draft) && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
+    setDraft(isStored ? { ...held, from: draftItem.name } : untouchedChannel(draft) && !draft.staysOn && !isMidQuestion(draft) && !isOut ? null : { ...held, from: draftItem.name, name: keepsName || draft.onItsWay?.name ? draft.name : draftItem.name, typed: keepsName });
   } else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
   else if (draft && draftItem && draftItem.uid === draft.uid) {
     const stood = settledOf(draft);
@@ -3425,7 +3426,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const nameStored = name !== undefined && nameEnd.status === 'fulfilled' && !left.includes('name');
     const withName = (now: ChannelDraft): ChannelDraft => {
       if (!nameStored || cleanName(now.name) !== name || mayStillCome(nameAt(live, now), 'name', name)) return now;
-      return isBehind() || now.from === name ? { ...now, name, from: name, typed: false } : { ...now, nameTouched: 'at rest' };
+      return isBehind() || now.from === name ? { ...now, name, from: name, typed: false, staysOn: left.includes('seers') } : { ...now, nameTouched: 'at rest' };
     };
     const isLater = (now: ChannelDraft) => {
       const stored = channelOf(roomNow(room).channels, now);
@@ -3754,7 +3755,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
-        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
+        inOpen((now) => renewed(withPickOverAll({ ...now, from: clean, saved: true, staysOn: left.includes('seers'), ...(now.name === open.name && { name: clean, ...(open.typed && !mayStillCome(nameAt(after, now), 'name', clean) && { typed: false }) }) }, after), after));
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {

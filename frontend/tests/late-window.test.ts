@@ -3343,6 +3343,37 @@ for (const by of ['the keys', 'the button']) {
     })
 }
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const how of ['in turn', 'at once'])
+    for (const theirs of ['one', 'garden'])
+      test(`the form stays on the channel when who sees it changed somewhere else, the name was stored ${how} and another owner named it #${theirs} ${theirs === 'one' ? 'again' : 'since'}, saved by ${by}`, async () => {
+        const named = (name: string) => (room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.channels?.map((kept: string) => (kept === 'one' ? name : kept)) })) as never })
+        withThree({ roles: ['blue'] })
+        await openOne()
+        if (how === 'at once') {
+          slow = /^PUT /
+          await press('channel-cooldown-15')
+          await saveKey()
+          slow = null
+        }
+        await press('channel-role-red')
+        lost = [/\/roles$/, () => {
+          named(theirs)
+          return says(409, { error: 'changed somewhere else', code: 'save_left' })
+        }]
+        type('channel-name', 'news')
+        await save()
+        for (const { go } of waits.splice(0)) go()
+        await pass(1000)
+        assert.equal(has('channel-name'), true)
+        assert.deepEqual([propsAt('channel-name').value, lit('role-red', 'role-blue'), inWindow()], [theirs, [false, true], 'channel visibility not saved: changed somewhere else'])
+        if (theirs !== 'one') return
+        await renamedTo('news')
+        assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', false])
+      })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
@@ -10996,7 +11027,7 @@ for (const [what, answer, words] of [
     lost = answer && [...answer]
     await answerAll()
     lost = null
-    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]', 'one "news"'], what === 'refused', here(words, 'one')])
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["red"]', 'one "news"'], true, here(words, 'one')])
   })
 
 test('settings: who sees a channel that was changed somewhere else beside a refused name is told as not allowed when it is held back later in the same line', async () => {
