@@ -17371,3 +17371,44 @@ for (const role of ['blue', 'red']) {
     assert.deepEqual([parts.map(({ add, remove }) => [[...(add ?? [])].sort(), remove]), has('channel-name')], [[[['blue', 'red'], []]], false])
   })
 }
+
+for (const how of ['in turn', 'at once'])
+  for (const ends of ['refused', 'stored'])
+    test(`a role picked beside another owner's that the question gave way to is sent alone, a name ${ends} ${how} before it`, async () => {
+      withThree({ hidden: true } as ByOther)
+      room = { ...room, roles: [...room.roles, { ...room.roles.find((one) => one.id === 'red')!, id: 'keepers', name: 'keepers', channels: [] }] as never }
+      await openOne()
+      await press('channel-seers-everyone')
+      await saveKey()
+      await press('channel-role-red')
+      await saveLost('roles', NO_ANSWER[0]![1])
+      await press('channel-role-red')
+      await submit('channel-name')
+      await pass(600)
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      await saveKey()
+      type('channel-name', 'solo')
+      await saveKey()
+      await elsewhere({ roles: [], hidden: true })
+      waits.splice(0, 1)[0]!.go()
+      await pass(300)
+      if (how === 'at once') {
+        breaksOnce()
+        waits.splice(0, 1)[0]!.go()
+        for (let i = 0; i < 20 && waits.length === 0; i += 1) await pass(10)
+      }
+      await elsewhere({ roles: ['blue'], hidden: false })
+      if (ends === 'refused') lost = REFUSES_NAME
+      await answerAll()
+      await pass(600)
+      lost = null
+      slow = null
+      assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), inWindow()], [[false, true, false], ends === 'refused' ? 'channel name not saved: name taken' : ''])
+      await press('channel-role-green')
+      await elsewhere({ roles: ['keepers'], hidden: false })
+      parts.length = 0
+      await saveKey()
+      await pass(600)
+      assert.deepEqual(parts, [{ add: ['green'], remove: ['red'] }])
+    })
