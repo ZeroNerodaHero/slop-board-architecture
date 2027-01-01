@@ -3345,6 +3345,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       const sendsSeers = saving?.draft.opening === open.opening && seersPicked(saving.draft) !== 'hidden';
       const own = open.closed && (sendsSeers || !open.was.hidden || open.tried.seers.length > 0 || keptTo(room, name).length > 0);
       const everyone = open.roles.length === 0 && (open.opened === true || !(item.hidden || own || (open.emptied && keptTo(room, name).length > 0)));
+      const isUnlit = shown.length === 0 && !everyone;
       const canDelete = item.can_delete && !isHome && !(isVoice(item) && voiceCount === 1);
       return (
         <li
@@ -3366,7 +3367,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
               >
                 <ChannelWord item={item} name={clean || name} />
               </span>
-              <SeersMark roles={shown} hidden={!everyone} />
+              <SeersMark roles={isUnlit ? keptTo(room, name) : shown} hidden={isUnlit && item.hidden} />
               {canDelete && (
                 <Button
                   id="channel-delete"
