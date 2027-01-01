@@ -2113,9 +2113,14 @@ function withOlder(draft: ChannelDraft, room: GroupRoom, item: Channel): Channel
   };
 }
 
+function withHeardAdds(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const kept = keptIds(room, item);
+  return draft.stillAdds?.some((id) => kept.includes(id)) ? { ...draft, stillAdds: draft.stillAdds.filter((id) => !kept.includes(id)) } : draft;
+}
+
 function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, made);
-  const from = item ? withOlder(made, room, item) : made;
+  const from = item ? withHeardAdds(withOlder(made, room, item), room, item) : made;
   const draft = item ? withGiven(rested(from, room, item), room, item) : from;
   return item ? hiddenSince(renewed(nothingLeft(everyoneHeard(draft, room, item), room, item), room), room, item) : draft;
 }
