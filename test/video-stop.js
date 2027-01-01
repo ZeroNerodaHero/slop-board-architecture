@@ -72,13 +72,13 @@ function answer(p, self) {
 }
 
 async function site() {
-  const net = { open: {}, asked: {}, url: '' };
+  const net = { open: {}, asked: {}, url: '', size: WHOLE };
   const slowly = (name, ask, reply) => {
     const range = /bytes=(\d+)-(\d*)/.exec(ask.headers.range || '');
     const from = Number(range?.[1] || 0);
-    const to = Math.min(Number(range?.[2] || WHOLE - 1), WHOLE - 1);
+    const to = Math.min(Number(range?.[2] || net.size - 1), net.size - 1);
     const start = Buffer.concat([CLIP, PADDING]).subarray(from, to + 1);
-    reply.writeHead(range ? 206 : 200, { 'content-type': 'video/webm', 'accept-ranges': 'bytes', 'content-length': to - from + 1, 'cache-control': 'no-store', ...(range && { 'content-range': `bytes ${from}-${to}/${WHOLE}` }) });
+    reply.writeHead(range ? 206 : 200, { 'content-type': 'video/webm', 'accept-ranges': 'bytes', 'content-length': to - from + 1, 'cache-control': 'no-store', ...(range && { 'content-range': `bytes ${from}-${to}/${net.size}` }) });
     net.asked[name] = (net.asked[name] || 0) + 1;
     net.open[name] = (net.open[name] || 0) + 1;
     reply.write(start);
@@ -284,6 +284,17 @@ const pause = async (page) => {
   await until(async () => (await state(page)).paused, 'paused');
   return (await state(page)).at;
 };
+const glimpsed = async (page) => {
+  await page.evaluate(async () => {
+    document.querySelector('#thread-pictures').click();
+    while (!document.querySelector('#chat-video-view')) await new Promise(requestAnimationFrame);
+    document.querySelector('#chat-picture-close').click();
+  });
+  await gone(page);
+  await wait(600);
+  await page.click('#thread-pictures');
+  await page.locator(PLAYER).waitFor();
+};
 const shown = (page) =>
   page.evaluate(() => {
     const cover = document.querySelector('[data-media-slide="open"] [data-media-cover]');
@@ -323,15 +334,7 @@ for (const phone of [true, false]) {
     await page.evaluate(() => document.querySelector('#chat-picture-close').click());
     await gone(page);
     await wait(600);
-    await page.evaluate(async () => {
-      document.querySelector('#thread-pictures').click();
-      while (!document.querySelector('#chat-video-view')) await new Promise(requestAnimationFrame);
-      document.querySelector('#chat-picture-close').click();
-    });
-    await gone(page);
-    await wait(600);
-    await page.click('#thread-pictures');
-    await page.locator(PLAYER).waitFor();
+    await glimpsed(page);
     await wait(300);
     const late = await state(page);
     expect(late.paused && Math.abs(late.at - left) < 0.1, `after a quick close it opened at ${JSON.stringify(late)}`);
@@ -368,6 +371,50 @@ for (const phone of [true, false]) {
     expect((await state(page)).at < 2, 'the second was kept');
   };
 }
+TESTS['390 px: a playing video closed as it opens goes on at its second'] = async (browser, net) => {
+  const page = await open(browser, net, '/board/random/two', { phone: true });
+  await toSecond(page, 2.5);
+  await CLOSES.escape(page);
+  await gone(page);
+  await wait(600);
+  await glimpsed(page);
+  await wait(300);
+  const now = await state(page);
+  expect(now.src === 'two' && !now.paused && now.at >= 2.5 && now.at < 5.5, `opened at ${JSON.stringify(now)}`);
+  await until(async () => (await state(page)).at > now.at + 0.2, 'it goes on');
+};
+for (const [what, second] of [['paused at its first second', 0], ['played to its end', 5.5]])
+  TESTS[`390 px: a video ${what} and closed as it opens stays there`] = async (browser, net) => {
+    if (second) net.size = CLIP.length;
+    const page = await open(browser, net, '/board/random/two', { phone: true });
+    await toSecond(page, second || 1);
+    if (!second) {
+      await pause(page);
+      await page.locator(PLAYER).evaluate((el) => {
+        el.currentTime = 0;
+      });
+    }
+    await until(async () => {
+      const now = await state(page);
+      return now.paused && (second ? now.at > second + 0.3 : now.at === 0);
+    }, what);
+    const left = (await state(page)).at;
+    await again(page, CLOSES.escape);
+    await CLOSES.escape(page);
+    await gone(page);
+    await wait(600);
+    await glimpsed(page);
+    await until(async () => (await page.locator(PLAYER).evaluate((el) => el.readyState)) > 0, 'its length is known');
+    await wait(300);
+    const now = await state(page);
+    expect(now.src === 'two' && now.paused && Math.abs(now.at - left) < 0.1, `left at ${left}, opened at ${JSON.stringify(now)}`);
+    if (second) return;
+    await page.click('#chat-video-play');
+    await until(async () => {
+      const { at, paused } = await state(page);
+      return !paused && at > 0.1 && at < 3;
+    }, 'play begins at its start');
+  };
 for (const [how, close] of Object.entries(CLOSES))
   TESTS[`a thread: closed by ${how}`] = async (browser, net) => {
     const page = await open(browser, net, '/board/random/two', { phone: how === 'back' });

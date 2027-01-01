@@ -1,5 +1,5 @@
 import { RiPauseFill, RiPlayFill, RiVolumeMuteFill, RiVolumeUpFill } from '@remixicon/react';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 
 import { clockOf } from '@/infra/chat-audio';
 import { type MediaGone, posterSrc, videoSrc } from '@/infra/chat-video';
@@ -201,7 +201,7 @@ function Video({ open, moving, ok, touch, src, poster, probe, ratio: known, high
   }
   const fit = ratio === undefined ? undefined : { width: `min(${SPAN}cqw, calc((${high} - 4.5rem) * ${ratio}))` };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = video.current;
     if (!el) return;
     if (left?.second) el.currentTime = left.second;
