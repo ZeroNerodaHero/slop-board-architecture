@@ -14262,6 +14262,24 @@ test('settings closed, a delete broken off reads the group, the page hears a new
   assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not deleted: no answer here'], 'slop', '#songs not deleted'])
 })
 
+for (const [change, later, title] of [
+  ['the same name with a new number', { save_seq: 9 }, 'one'],
+  ['a new about', { about: 'other words' }, 'songs']
+] as const)
+  test(`the page shows ${change} while a read is out that says songs without a number: the channel is called ${title}`, async () => {
+    room = oneIs('one', 5)
+    await arrive('/groups/slop')
+    const called = followChannelName('slop', 'one', 'one')
+    const timesHeard = timesNameHeard('slop', 'one')
+    const now = store.get(roomAtom)!
+    store.set(roomAtom, { ...now, channels: now.channels!.map((one) => (one.uid === 'one' ? { ...one, ...later } : one)) })
+    await move('/home')
+    hearChannelName('slop', 'one', 'songs', undefined, timesHeard)
+    const last = called.last()
+    called.stop()
+    assert.equal(last, title)
+  })
+
 test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
   await arrive('/groups/slop')
   const before = followChannelName('slop', 'one', 'one')
