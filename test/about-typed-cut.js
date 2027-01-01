@@ -310,6 +310,28 @@ const CASES = {
     }
     same(wrong, [], 'lines over the edge');
   },
+  'computer only: a key in a long text asks few places, with marks and accents too': async (at) => {
+    const { tab } = at;
+    place(at, [{ md: Array.from({ length: 60 }, (_, i) => `${JOINED}. moss${i}, ötter${FLYING} fine${i}`).join(' '), w: 1, h: 40 }]);
+    await sized(at, 100);
+    await at.edit();
+    await openBox(tab, 'cut0');
+    await caretAt(tab, (await text(tab)).length);
+    await tab.keyboard.type('a');
+    await wait(300);
+    await tab.evaluate(() => {
+      window.asked = 0;
+      const { getClientRects } = Range.prototype;
+      Range.prototype.getClientRects = function () {
+        window.asked += 1;
+        return getClientRects.call(this);
+      };
+    });
+    await tab.keyboard.type('b');
+    await wait(300);
+    const asked = await tab.evaluate(() => window.asked);
+    expect(asked < 150, `${asked} places asked for one letter`);
+  },
   'computer only: words that do not break keep their joined letters': async (at) => {
     const { tab } = at;
     place(at, [{ md: 'an otter off the cliff\n\nfive flat fish', w: 6 }, { md: `an otter\n\n${JOINED}`, w: 2, col: 9 }]);

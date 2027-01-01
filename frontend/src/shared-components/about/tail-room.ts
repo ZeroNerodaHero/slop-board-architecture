@@ -1,4 +1,4 @@
-import { breaksInside, roomIn, SPACE } from './cut-words.ts';
+import { breaksInside, LETTERS, roomIn, SPACE } from './cut-words.ts';
 
 export const NARROWS_AFTER_CUT = !!globalThis.CSS?.supports?.('-webkit-nbsp-mode', 'space');
 const LEAST = 0.05;
@@ -8,9 +8,9 @@ const SPACE_KEEPS = 0.75;
 const LETTER_GIVES = 0.05;
 const STEPS = 20;
 
-const PLAIN = /^[A-Za-z0-9]+$/;
+const WHOLE = new RegExp(`^[${LETTERS}0-9][${LETTERS}\\p{M}0-9]*[.,;:!?]*$`, 'u');
 const TAILS_KEPT = 4000;
-const RESTS_KEPT = 40;
+const RESTS_KEPT = 1000;
 
 type Tail = { words: string; over: number; space: number };
 type Kept = { broken: boolean; after: Map<string, Tail> };
@@ -43,7 +43,7 @@ export function squeezed(words: string, over: number, size: number, space: numbe
   return `${spaces > 0 && left > 0 ? `word-spacing:-${left}px;` : ''}letter-spacing:-${up(each)}px`;
 }
 
-const alone = (words: string, from: number, at: number) => from > 0 && words[from - 1] === ' ' && (at === words.length || words[at] === ' ') && PLAIN.test(words.slice(from, at));
+const alone = (words: string, from: number, at: number) => from > 0 && words[from - 1] === ' ' && (at === words.length || words[at] === ' ') && WHOLE.test(words.slice(from, at));
 
 function tailKept({ after }: Kept, ended: string, end: number): Tail | undefined {
   for (const [rest, tail] of after) if (ended.startsWith(rest, end)) return tail;
@@ -148,7 +148,7 @@ export function squeezesFor(lines: readonly { line: HTMLElement; texts: readonly
       const rest = restOf(ended, end, row[1]);
       const key = `${words.slice(words.lastIndexOf(' ', end - 1) + 1, end)} ${rest}`;
       if (kept && asked.has(key)) return [];
-      asked.add(key);
+      if (kept) asked.add(key);
       const { row: wide, spaces } = rowIn(texts, ...row, probe);
       const tail = () => {
         const one = { words: words.slice(...row), over: wide.getBoundingClientRect().width - roomIn(line), space: spaces.length > 0 ? Math.min(...spaces.map((gap) => gap.getBoundingClientRect().width)) : 0 };
