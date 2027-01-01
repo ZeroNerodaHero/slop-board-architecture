@@ -3,7 +3,9 @@ import { afterEach, test } from 'node:test'
 
 import './alias.ts'
 
-const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withoutUnsaved, withUnsaved } = await import('../src/infra/refusal-told.ts')
+const { errorText, lineInSight, NOTHING_TOLD, noticeClosed, noticeOf, readable, withError, withoutUnsaved, ...told } = await import('../src/infra/refusal-told.ts')
+
+const withUnsaved = (now: Parameters<typeof told.withUnsaved>[0], next: Parameters<typeof told.withUnsaved>[1], inSight: boolean) => told.withUnsaved(now, next, null, { line: inSight, form: false })
 
 const about = { whats: ['about'], whys: ['not allowed'], alone: true }
 const title = { whats: ['tab title'], whys: ['server trouble'], alone: true }
@@ -142,4 +144,16 @@ test('what is told after a question ended while its notice is up does not carry 
   const next = { ...ASKS, whys: ['not allowed'] }
   const up = withoutUnsaved(withUnsaved(NOTHING_TOLD, ASKS, true), ASKS, true)
   assert.deepEqual(noticeOf(withUnsaved(up, next, true), true).unsaved, next)
+})
+
+test('the line of a channel carries its name only while another channel is open', () => {
+  const garden = { opening: 1, key: 'garden' }
+  const cooldown = { whats: ['channel cooldown'], whys: ['not allowed'], alone: false, of: { garden: '#garden' } }
+  const sights = { line: true, form: true }
+  const namedIn = (now: ReturnType<typeof told.withUnsaved>, open: typeof garden | null) => told.inPlace(now, open).line.unsaved?.named
+  for (const now of [told.withUnsaved(NOTHING_TOLD, cooldown, garden, sights), told.withUnsaved(NOTHING_TOLD, cooldown, null, sights)]) {
+    assert.equal(namedIn(now, null), undefined)
+    assert.equal(namedIn(now, { ...garden, opening: 2 }), undefined)
+    assert.deepEqual(namedIn(now, { opening: 3, key: 'music' }), ['garden cooldown'])
+  }
 })

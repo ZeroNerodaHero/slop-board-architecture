@@ -12524,12 +12524,14 @@ for (const by of ['the keys', 'the button'] as const)
       assert.equal(inWindow(), line)
       await press('channel-cancel')
       await press('channel-open-one')
+      const named = '#two cooldown not saved: not allowed'
+      assert.deepEqual([inWindow(), inOpenForm()], [named, ''])
       await (by === 'the keys' ? saveKey() : submit('channel-name'))
-      assert.equal(inWindow(), line)
+      assert.equal(inWindow(), named)
       if (at === 'at once') breaksOnce()
       await answeredInOrder()
       await pass(1000)
-      assert.deepEqual([inWindow(), puts.at(-1)], [line, 'one/cooldown 15'])
+      assert.deepEqual([inWindow(), inOpenForm(), puts.at(-1)], [has('channel-name') ? named : line, '', 'one/cooldown 15'])
     })
   }
 
