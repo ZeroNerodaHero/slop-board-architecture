@@ -17090,6 +17090,76 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       if (by === 'the keys') assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[mirror, true, true], false])
     })
 
+for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const) {
+  const numbered = (save_seq: number) => {
+    room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
+  }
+  for (const leaves of ['the roles part was opened', 'settings was closed'] as const) {
+    const away = async () => {
+      if (leaves === 'settings was closed') await shut()
+      else await press('manage-tab-roles')
+      await pass(300)
+    }
+    const back = async () => {
+      if (leaves === 'settings was closed') {
+        await press('group-manage-open')
+        await pass(300)
+      }
+      await press('manage-tab-channels')
+      await press('channel-open-one')
+    }
+    for (const answer of ['before', 'after'] as const)
+      test(`settings: red stored ${answer} ${leaves} is not given back over another owner's blue by the next save of the form opened again, while her cooldown is out, saved by ${by}`, async () => {
+        storing = true
+        withThree({})
+        numbered(7)
+        await openOne()
+        slow = /^PUT /
+        await press('channel-role-red')
+        await press('channel-cooldown-15')
+        await save()
+        const changes = async () => {
+          numbered(9)
+          await elsewhere({ roles: ['blue'] })
+        }
+        if (answer === 'before') await goAll(waits.splice(0, 1), 300)
+        await away()
+        if (answer === 'before') await changes()
+        await back()
+        if (answer === 'before') assert.deepEqual(lit('role-red', 'role-blue', 'cooldown-15'), [false, true, true])
+        else {
+          await goAll(waits.splice(0, 1), 300)
+          await changes()
+        }
+        await press('channel-role-green')
+        const n = parts.length
+        await save()
+        await answeredInOrder()
+        await pass(1500)
+        assert.deepEqual([parts.slice(n), keptNow().slice().sort(), inWindow(), stage.shown], [[{ add: ['green'], remove: [] }], ['blue', 'green'], '', []])
+      })
+
+    test(`settings: a cooldown stored before ${leaves} gives way to another owner's in the form opened again, while her name is out, saved by ${by}`, async () => {
+      storing = true
+      numbered(7)
+      await openOne()
+      slow = /^PUT /
+      await press('channel-cooldown-15')
+      type('channel-name', 'news')
+      await save()
+      await goAll(waits.splice(0, 1), 300)
+      await away()
+      numbered(9)
+      await elsewhere({ cooldown: 60 })
+      await back()
+      assert.deepEqual([lit('cooldown-15', 'cooldown-60'), propsAt('channel-name').value, keys.save!.dirty], [[false, true], 'news', false])
+      await answeredInOrder()
+      await pass(1500)
+      assert.deepEqual([puts.filter((put) => put.includes('cooldown')), inWindow()], [['one/cooldown 15'], ''])
+    })
+  }
+}
+
 const LEFT_BETWEEN: [string, () => Promise<void>][] = [
   ['the roles tab was open in between', async () => {
     await press('manage-tab-roles')
