@@ -17,7 +17,7 @@ use crate::auth::{Account, Me};
 use crate::chat::{clean_text, pages_from, room_key, with_faces, Line};
 use crate::notify;
 use crate::presence;
-use crate::save_turns::{self, By, Turn, Way};
+use crate::save_turns::{self, By, Turn, Way, NAME_SEQ_SQL};
 use crate::send_once::{self, Saved};
 use crate::set_aside::{free_streams, move_stream, move_stream_back, RENAME_KEEPS_KEY};
 use crate::timings::Redis;
@@ -1241,14 +1241,16 @@ pub(crate) struct ChannelView {
     hidden: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     save_seq: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name_seq: Option<i64>,
 }
 
 type ChannelRow = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool);
-type ChannelRowInTurn = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool, i64);
+type ChannelRowInTurn = (String, String, Option<Uuid>, Option<String>, i32, String, i32, bool, Uuid, bool, i64, i64);
 
 pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str, user: Option<Uuid>, admin: bool, may_manage: bool) -> Result<Vec<ChannelView>, sqlx::Error> {
     let sql = format!(
-        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden, COALESCE((c.save_turns->>'seq')::bigint, 0) FROM channels c
+        "SELECT c.name, c.about, c.created_by_id, maker.name, c.cooldown, c.kind, c.user_limit, c.home, c.uid, c.hidden, COALESCE((c.save_turns->>'seq')::bigint, 0), {NAME_SEQ_SQL} FROM channels c
          LEFT JOIN users maker ON maker.id = c.created_by_id
          WHERE c.server = $1 AND {} ORDER BY c.position, c.created_at, c.name",
         sees_sql("$2", "$3")
@@ -1256,11 +1258,12 @@ pub(crate) async fn channels_of<'e>(db: impl sqlx::PgExecutor<'e>, server: &str,
     let rows: Vec<ChannelRowInTurn> = sqlx::query_as(&sql).bind(server).bind(user).bind(admin).fetch_all(db).await?;
     Ok(rows
         .into_iter()
-        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden, seq)| {
+        .map(|(name, about, made_by_id, made_by, cooldown, kind, user_limit, home, uid, hidden, seq, name_seq)| {
             let mine = user.is_some() && made_by_id == user;
-            let can_edit = mine || may_manage || admin;
+            let counts = may_manage || admin;
+            let can_edit = mine || counts;
             let can_delete = !home && can_edit;
-            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid), hidden: Some(hidden), save_seq: (may_manage || admin).then_some(seq) }
+            ChannelView { home, can_delete, can_edit, made_by: made_by.filter(|_| !home), name, about, cooldown, kind, user_limit, uid: Some(uid), hidden: Some(hidden), save_seq: counts.then_some(seq), name_seq: (mine && !counts).then_some(name_seq) }
         })
         .collect())
 }
@@ -1457,6 +1460,7 @@ async fn explore(State(s): State<AppState>, Me(me): Me) -> ApiResult {
                 uid: None,
                 hidden: None,
                 save_seq: None,
+                name_seq: None,
             });
         }
     }
@@ -1777,6 +1781,7 @@ fn edited((name, about, _, made_by, cooldown, kind, user_limit, home, uid, hidde
         uid: Some(uid),
         hidden: Some(hidden),
         save_seq: seq,
+        name_seq: None,
     }))
 }
 

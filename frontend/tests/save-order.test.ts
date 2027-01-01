@@ -4,7 +4,7 @@ import { afterEach, test } from 'node:test'
 await import('./alias.ts')
 Object.assign(globalThis, { window: globalThis, location: new URL('http://localhost/'), localStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined } })
 const { api, ApiError, leftUnwritten, LEFT_WORDS } = await import('../src/infra/api.ts')
-const { banField, replayChanges, seenOf, withGroupChange } = await import('../src/infra/room-changes.ts')
+const { isOlder, banField, replayChanges, seenOf, withGroupChange } = await import('../src/infra/room-changes.ts')
 const { pressedNow, pressedOn } = await import('../src/infra/in-turn.ts')
 type GroupRoom = import('../src/infra/api.ts').GroupRoom
 type GroupChange = import('../src/infra/frames.ts').GroupChange
@@ -110,6 +110,17 @@ test('news of one field say nothing about another', () => {
   assert.deepEqual([seenOf(room, 'about'), seenOf(room, 'color'), seenOf(room, 'role:r1'), room.save_seq], [50, 40, 40, 40])
   assert.deepEqual([seenOf(music(room), 'cooldown'), seenOf(music(room), 'name'), seenOf(music(room), 'seers'), seenOf(room.channels![1], 'cooldown')], [60, 10, 10, undefined])
   assert.equal(seenOf(hears(club({ save_seq: undefined }), { what: 'about', about: 'a', seq: 30 }), 'about'), undefined, 'a room without a counter has seen nothing')
+})
+
+test('who only made a channel has the number of its name, and of nothing else', () => {
+  const rooms = (name_seq?: number) => club({ save_seq: undefined, channels: [{ name: 'music', uid: 'u2', cooldown: 1, name_seq }] })
+  const fields = (room: GroupRoom) => (['name', 'about', 'cooldown', 'seers'] as const).map((field) => seenOf(music(room), field))
+  const renamed = (seq: number) => ({ what: 'channel_renamed', channel: 'songs', name: 'music', uid: 'u2', seq }) as GroupChange
+  assert.deepEqual(fields(rooms(10)), [10, undefined, undefined, undefined])
+  assert.deepEqual([9, 10, 11].map((seq) => isOlder(rooms(10), renamed(seq))), [true, false, false], 'news from before the read')
+  const heard = hears(rooms(10), renamed(12), { what: 'channel_cooldown', channel: 'music', uid: 'u2', cooldown: 5, seq: 20 })
+  assert.deepEqual([fields(heard), music(heard).cooldown], [[12, undefined, undefined, undefined], 5], 'a cooldown does not move it')
+  assert.deepEqual(fields(rooms()), [undefined, undefined, undefined, undefined], 'an older api gives none')
 })
 
 const made = { what: 'channel', channel: { name: 'fern', uid: 'u5', about: '', made_by: 'pal1', cooldown: 0, kind: 'text', user_limit: 0, home: false } }

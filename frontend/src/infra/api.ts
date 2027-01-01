@@ -313,6 +313,7 @@ export interface Channel {
   uid?: string;
   hidden?: boolean;
   save_seq?: number;
+  name_seq?: number;
   field_seqs?: Record<string, number>;
 }
 

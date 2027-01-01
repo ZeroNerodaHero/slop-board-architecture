@@ -8533,6 +8533,49 @@ test('channel window: sent once more, each field says what the page had seen of 
   assert.deepEqual([edit, turn.parts], [{ name: 'news', about: 'words', uid: 'one' }, { about: { n: turn.n, seen: 9 }, name: { n: turn.n, seen: 7 } }])
 })
 
+const ofMaker = (name_seq?: number, more: object = {}) => ({ ...room, perms: {}, channels: room.channels.map((one) => ({ ...one, made_by: 'me', save_seq: undefined, ...(one.name === 'one' && { name_seq, ...more }) })) }) as typeof room
+const saidOfName = (at = 0) => (wholePuts[at] as { body: { turn: { parts: Record<string, { seen?: number }> } } }).body.turn.parts
+
+for (const [when, number, happens, seen] of [
+  ['the group read', 3, async () => undefined, 3],
+  ['the news of a rename', 3, async () => heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 }), 9],
+  ['a rename from before the read, heard late,', 9, async () => heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 3 }), 9],
+  ['another read', 3, async () => {
+    room = ofMaker(11)
+    void reloadRoom()
+  }, 11],
+  ['an older api, which gives none,', undefined, async () => heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 }), undefined]
+] as const)
+  test(`channel window: who only made the channel sends the number of the name they know from ${when} with a rename, and none for the about`, async () => {
+    room = ofMaker(number)
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    await happens()
+    await pass(500)
+    type('channel-edit-name', 'news')
+    type('channel-edit-about', 'words')
+    await submit('channel-edit-name')
+    const { name, about } = saidOfName()
+    assert.deepEqual([name!.seen, 'seen' in name!, 'seen' in about!], [seen, seen !== undefined, false])
+  })
+
+test('channel window: a rename of who only made the channel that was out before another one is sent again with its old number, left, and told', async () => {
+  room = ofMaker(3)
+  await arrive('/groups/slop')
+  await press('channel-edit-one')
+  type('channel-edit-name', 'news')
+  slow = PUT_ONE
+  await submit('channel-edit-name')
+  heard({ what: 'channel_renamed', channel: 'one', name: 'garden', uid: 'one', seq: 9 })
+  await settle()
+  room = ofMaker(9, { name: 'garden' })
+  lost = [PUT_ONE, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+  slow = null
+  waits.splice(0).forEach((one) => one.go())
+  await pass(500)
+  assert.deepEqual([saidOfName(wholePuts.length - 1).name!.seen, propsAt('channel-edit-name').value, stage.shown], [3, 'garden', ['channel-edit-status: changed somewhere else']])
+})
+
 for (const [what, parts] of [['name', ['name']], ['about', ['about']], ['name and the about', ['name', 'about']]] as const)
   test(`channel window: the ${what} saved at once ${what === 'about' ? 'does not say' : 'says'} what the page had seen of the name`, async () => {
     room = counted()

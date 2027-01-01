@@ -4324,6 +4324,40 @@ mod tests {
         k.done().await;
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn who_made_a_channel_reads_the_number_of_its_name_alone() {
+        let k = keeps("svq").await;
+        let member = k.people.iter().find(|p| p.0 == "member").unwrap().1;
+        sqlx::query("UPDATE channels SET created_by_id = $2 WHERE server = $1 AND home").bind(&k.group).bind(member).execute(&k.db).await.unwrap();
+        let numbers = async |who: &str| k.send("GET", who, "", json!({})).await.1["channels"].as_array().unwrap().iter().map(|c| c["name_seq"].clone()).collect::<Vec<_>>();
+        let changes = async |who: &str, path: &str, body: Value| {
+            let (status, said) = k.send("PUT", who, path, body).await;
+            assert!(status.is_success(), "{path}: {said}");
+            said["save_seq"].clone()
+        };
+        assert_eq!(numbers("member").await, [json!(0)]);
+        changes("owner", "/channels/general/cooldown", json!({ "seconds": 30 })).await;
+        changes("owner", "/channels/general", json!({ "about": "words" })).await;
+        assert_eq!(numbers("member").await, [json!(0)], "the cooldown and the about do not move it");
+        let named = changes("owner", "/channels/general", json!({ "name": "garden" })).await;
+        assert!(named.as_i64() > Some(0));
+        changes("owner", "/channels/garden/cooldown", json!({ "seconds": 5 })).await;
+        assert_eq!(numbers("member").await, [named.clone()], "it is the number the rename was answered with");
+        for who in ["owner", "keeper", "admin", "holder", "stranger", "nobody"] {
+            assert!(numbers(who).await.iter().all(Value::is_null), "{who}");
+        }
+        let seen = named.as_i64().unwrap();
+        let late = k.send("PUT", "member", "/channels/garden", json!({ "name": "moss", "turn": { "page": "p", "n": 1, "seen": seen - 1 } })).await;
+        assert!(is_left(late), "a rename from before it is left");
+        changes("member", "/channels/garden", json!({ "name": "moss", "turn": { "page": "p", "n": 2, "seen": seen } })).await;
+        for (book, number) in [(json!({}), 0), (json!({ "gone": 7 }), 7), (json!({ "gone": 7, "name_gone": 3 }), 3), (json!({ "gone": 7, "name_gone": 3, "fields": { "name": { "at": 0 } } }), 3), (json!({ "gone": 7, "name_gone": 3, "fields": { "name": { "at": 5 } } }), 5)] {
+            sqlx::query("UPDATE channels SET save_turns = $2 WHERE server = $1").bind(&k.group).bind(&book).execute(&k.db).await.unwrap();
+            assert_eq!(numbers("member").await, [json!(number)], "{book}");
+        }
+        k.done().await;
+    }
+
     fn listed(v: &Value) -> Vec<&str> {
         v.as_array().into_iter().flatten().filter_map(Value::as_str).collect()
     }
