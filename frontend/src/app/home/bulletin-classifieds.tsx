@@ -6,7 +6,7 @@ import { greenLine } from '@/app/board/catalog'
 import { LeadThumb } from '@/app/board/lead-thumb'
 import { BulletinGrid, BulletinOutline, placeStyle } from '@/app/home/bulletin-frame'
 import { ReplyText } from '@/app/home/bulletin-replies'
-import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap } from '@/app/home/bulletin-service'
+import { bodyOf, type BulletinItem, type CardBody, gallery, isStill, type Placement, posterHeight, replyGap, shapeOf } from '@/app/home/bulletin-service'
 import { useBulletinLayout } from '@/app/home/bulletin-window'
 import { useIsMobile } from '@/infra/mobile'
 import { useBox } from '@/infra/small-copy'
@@ -67,13 +67,13 @@ function BodyText({ body, breaks, signs, lineH, className }: { body: CardBody; b
   return <ReplyText own={body.own.length ? <Words lines={body.own} lineH={lineH} signs={signs} breaks={breaks} /> : null} replies={body.replies} line={lineH} className={className} />
 }
 
-function Pic({ src, className, style, lead = false, video = false }: { src: string; className?: string; style?: CSSProperties; lead?: boolean; video?: boolean }) {
+function Pic({ src, item, className, style, lead = false }: { src: string; item: BulletinItem; className?: string; style?: CSSProperties; lead?: boolean }) {
   const phone = useIsMobile()
   const frame = useRef<HTMLSpanElement>(null)
   const box = useBox(frame)
   return (
     <span ref={frame} className={cn('relative block shrink-0 overflow-hidden border border-primaryStroke bg-backgroundTertiary', className)} style={style}>
-      <LeadThumb src={src} box={box} video={video} eager={lead || !phone} home />
+      <LeadThumb src={src} box={box} hint={shapeOf(item, src)} video={isStill(item, src)} eager={lead || !phone} home />
     </span>
   )
 }
@@ -103,7 +103,7 @@ function Strip({ item, pics, count, className, style }: { item: BulletinItem; pi
   return (
     <span className={cn('grid min-h-0 min-w-0 gap-1.5 overflow-hidden', className)} style={{ ...style, gridTemplateColumns: 'repeat(' + shown.length + ', minmax(0, 1fr))' }}>
       {shown.map((pic, i) => (
-        <Pic key={pic} src={pic} lead={i === 0} video={isStill(item, pic)} className="h-full w-full" />
+        <Pic key={pic} src={pic} lead={i === 0} item={item} className="h-full w-full" />
       ))}
     </span>
   )
@@ -128,7 +128,7 @@ const Display = memo(function Display({ item, place, w, h }: { item: BulletinIte
         {pics.length && !tall ? (
           <span className="grid h-full w-[40%] shrink-0 gap-1.5 overflow-hidden" style={{ gridTemplateRows: 'repeat(' + sideCount + ', minmax(0, 1fr))' }}>
             {pics.slice(0, sideCount).map((pic, i) => (
-              <Pic key={pic} src={pic} lead={i === 0} video={isStill(item, pic)} className="h-full w-full" />
+              <Pic key={pic} src={pic} lead={i === 0} item={item} className="h-full w-full" />
             ))}
           </span>
         ) : null}
@@ -194,7 +194,7 @@ const Ad = memo(function Ad({ item, place, w, h, phone }: { item: BulletinItem; 
           {text ? <span className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{text}</span> : mode === 'side' ? <span className="flex-1" /> : null}
           {mode === 'side' && lead ? (
             <span className="block h-full shrink-0" style={{ width: sideW }}>
-              <Pic src={lead} lead video={isStill(item, lead)} className="h-full w-full" />
+              <Pic src={lead} lead item={item} className="h-full w-full" />
             </span>
           ) : null}
           {mode === 'poster' ? <Strip item={item} pics={pics} count={posterCount} className="w-full shrink-0" style={{ height: posterH }} /> : null}

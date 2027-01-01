@@ -11,6 +11,7 @@ interface BulletinReply {
   text: string
   green: boolean
   image: string | null
+  aspect?: number
   video: boolean
 }
 
@@ -41,6 +42,7 @@ export interface BulletinItem {
   replies: number
   views: number
   image: string | null
+  aspect?: number
   video: boolean
   tail: BulletinReply[]
   rows: number
@@ -129,7 +131,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     .slice(0, 6)
     .map((post) => {
       const { thumb, video } = postLead(post)
-      return { id: post.postId, ...replyWords(opLines(post.text, 280)), image: thumb, video }
+      return { id: post.postId, ...replyWords(opLines(post.text, 280)), image: thumb, aspect: post.images.find((image) => image.src === thumb)?.aspect, video }
     })
   return {
     id: idOf(card),
@@ -146,6 +148,7 @@ function buildItem(card: ThreadCard, replies: FeedPost[], color: string): Bullet
     replies: card.replies,
     views: card.views,
     image,
+    aspect: card.thumbAspect,
     video: Boolean(card.video),
     tail,
     rows,
@@ -235,6 +238,10 @@ export function replyFit({ box, own, ownLine, line, count }: { box: number; own:
 
 export function isStill(item: BulletinItem, pic: string): boolean {
   return [item, ...item.tail].some((one) => one.video && one.image === pic)
+}
+
+export function shapeOf(item: BulletinItem, pic: string): number | null {
+  return [item, ...item.tail].find((one) => one.image === pic && one.aspect)?.aspect ?? null
 }
 
 export function gallery(item: BulletinItem): string[] {

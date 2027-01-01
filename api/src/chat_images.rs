@@ -1049,7 +1049,7 @@ mod tests {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let state = s.clone();
-            tokio::spawn(async move { axum::serve(listener, routes().merge(crate::about_files::routes()).with_state(s)).await });
+            tokio::spawn(async move { axum::serve(listener, routes().merge(crate::about_files::routes()).merge(crate::about_blocks::routes()).with_state(s)).await });
             Site { db, state, base, shelf, people, cookies, pictures: std::sync::Mutex::default(), _one: one }
         }
 
@@ -1285,6 +1285,45 @@ mod tests {
         for side in THUMB_SIDES {
             assert_eq!(ask(1, format!("?thumb={side}")).await.status, 404, "{side}: gone with the whole one");
         }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_about_page_tells_the_size_of_its_pictures() {
+        let site = Site::open().await;
+        let (row, name) = site.account(0).await;
+        let (still, turned) = (photo(), pictures::tests::noted_webp(6, 40, 30));
+        let whole = pictures::dimensions(&still).unwrap();
+        for (id, bytes) in [(1, Some(&still)), (2, Some(&turned)), (3, None), (4, Some(&still))] {
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, 'image', 'image/webp', 1)").bind(&name).bind(id).execute(&site.db).await.unwrap();
+            if let Some(bytes) = bytes {
+                site.shelf.keep(&crate::about_files::about_keys(row, id, "image/webp")[0], bytes);
+            }
+        }
+        let put = reqwest::Client::builder().no_proxy().build().unwrap().put(format!("{}/api/users/{name}/about-file?type=image", site.base)).header(header::COOKIE, &site.cookies[0]).body(still.clone()).send().await.unwrap();
+        let sent: serde_json::Value = serde_json::from_slice(&put.bytes().await.unwrap()).unwrap();
+        let sent = sent["id"].as_i64().unwrap_or_else(|| panic!("{sent}"));
+        let blocks: Vec<_> = [1, 2, 3, sent].iter().enumerate().map(|(at, file)| serde_json::json!({ "id": format!("b{at}"), "kind": "image", "file": file, "col": 1, "row": 1 + at * 3, "w": 4, "h": 3 })).collect();
+        sqlx::query("UPDATE users SET about_published = $2, password_hash = 'h' WHERE id = $1").bind(row).bind(serde_json::json!({ "cols": 16, "blocks": blocks })).execute(&site.db).await.unwrap();
+        let told = || async {
+            let page: serde_json::Value = serde_json::from_slice(&site.asked_at(format!("/api/users/{name}/about-blocks"), "", None).await.bytes).unwrap();
+            page["sizes"].clone()
+        };
+        let sizes = told().await;
+        assert_eq!(sizes, serde_json::json!({ "1": [whole.0, whole.1], sent.to_string(): [whole.0, whole.1] }), "a turned one keeps quiet, and so does one that is not there");
+        let known: Vec<(i64, Option<i32>, Option<i32>)> = sqlx::query_as("SELECT id, width, height FROM about_files WHERE name = $1 AND id < 5 ORDER BY id").bind(&name).fetch_all(&site.db).await.unwrap();
+        assert_eq!(known, [(1, Some(whole.0 as i32), Some(whole.1 as i32)), (2, Some(0), Some(0)), (3, None, None), (4, None, None)], "only what the page shows is measured, and only once");
+        sqlx::query("UPDATE about_files SET width = NULL, height = NULL WHERE name = $1 AND id = 1").bind(&name).execute(&site.db).await.unwrap();
+        let shut = site.shelf.hold(format!("GET {}", crate::about_files::about_keys(row, 1, "image/webp")[0])).await;
+        assert_eq!(told().await, serde_json::json!({ sent.to_string(): [whole.0, whole.1] }), "a slow store holds the page up only for a moment");
+        drop(shut);
+        let until = Instant::now() + SOON;
+        while told().await != sizes {
+            assert!(Instant::now() < until, "measured in the end");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&site.db).await.unwrap();
         site.done().await;
     }
 

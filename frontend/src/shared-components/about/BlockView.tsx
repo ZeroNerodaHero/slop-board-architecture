@@ -1,5 +1,5 @@
 import { RiExternalLinkLine, RiGroupLine, RiImageLine, RiMusic2Line, RiVideoLine } from '@remixicon/react';
-import { type CSSProperties, Fragment, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, Fragment, type ReactNode, type RefObject, createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import {
@@ -24,6 +24,7 @@ import {
 } from '@/infra/about-blocks';
 import { textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { onFontArrives } from '@/infra/font-arrivals';
+import type { PictureSize, PictureSizes } from '@/infra/picture-size';
 import { useBackdrop } from '@/infra/small-copy';
 import { hostOf } from '@/infra/socials';
 import { store } from '@/infra/store';
@@ -64,6 +65,9 @@ export interface Inline {
 }
 
 const LONG_TITLE = 28;
+
+const Sizes = createContext<PictureSizes | undefined>(undefined);
+const useSize = (file: number): PictureSize | null => useContext(Sizes)?.[file] ?? null;
 
 function layers(shade: string, src: string | null): string {
   return src ? `${shade}, url("${src}")` : shade;
@@ -222,7 +226,7 @@ function Shell({
   const room = sideRoom(b.fill === 'none' ? 4 : PAD_DEFAULT);
   const own = useRef<HTMLDivElement>(null);
   const ground = frame ?? own;
-  const backdrop = useBackdrop(b.fill === 'image' ? fileSrc(name, b.bg) : null, ground);
+  const backdrop = useBackdrop(b.fill === 'image' ? fileSrc(name, b.bg) : null, ground, useSize(b.bg));
   const back: CSSProperties =
     b.fill === 'accent'
       ? { backgroundImage: blendBg(b) }
@@ -387,6 +391,7 @@ function Heading({ b, name, meta, ink }: { b: AboutBlock; name: string; meta: Pa
 }
 
 function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: boolean; still: boolean }) {
+  const size = useSize(b.file);
   if (b.file === 0) return edit ? <Missing icon={<RiImageLine size={16} aria-hidden />} word="picture or video" /> : null;
   if (isVideo(b))
     return (
@@ -399,6 +404,7 @@ function Picture({ b, name, edit, still }: { b: AboutBlock; name: string; edit: 
       src={fileSrc(name, b.file)}
       keepsShape
       box="own"
+      hint={size}
       alt={b.title}
       loading={still ? 'lazy' : undefined}
       draggable={false}
@@ -617,7 +623,7 @@ function Panel({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }
   const header = b.fill === 'accent' || b.fill === 'image' || b.file > 0;
   const top = useRef<HTMLDivElement>(null);
   const picture = b.file > 0 ? b.file : b.fill === 'image' ? b.bg : 0;
-  const backdrop = useBackdrop(picture > 0 ? fileSrc(name, picture) : null, top);
+  const backdrop = useBackdrop(picture > 0 ? fileSrc(name, picture) : null, top, useSize(picture));
   const headStyle: CSSProperties =
     b.file > 0
       ? { backgroundImage: layers('linear-gradient(transparent 40%, rgb(0 0 0 / 0.6))', backdrop) }
@@ -696,9 +702,9 @@ function InnerRing() {
   );
 }
 
-function Tile({ src, shade, children }: { src: string | null; shade: string; children: ReactNode }) {
+function Tile({ src, size, shade, children }: { src: string | null; size: PictureSize | null; shade: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
-  const backdrop = useBackdrop(src, ref);
+  const backdrop = useBackdrop(src, ref, size);
   return (
     <div
       ref={ref}
@@ -712,6 +718,7 @@ function Tile({ src, shade, children }: { src: string | null; shade: string; chi
 
 function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean }) {
   const items = b.items ?? [];
+  const sizes = useContext(Sizes);
   if (items.length === 0) return null;
   return (
     <Shell b={b} name={name}>
@@ -720,6 +727,7 @@ function Gallery({ b, name, edit }: { b: AboutBlock; name: string; edit: boolean
           const tile = (
             <Tile
               src={item.file > 0 ? fileSrc(name, item.file) : null}
+              size={sizes?.[item.file] ?? null}
               shade={item.file > 0 ? 'linear-gradient(transparent 50%, rgb(0 0 0 / 0.65))' : accentBg(ACCENTS[(i % (ACCENTS.length - 1)) + 1] ?? '')}
             >
               {item.label && <span className="truncate text-xs font-semibold text-white">{signPieces(item.label)}</span>}
@@ -1897,21 +1905,31 @@ function Divider({ b }: { b: AboutBlock }) {
   );
 }
 
-export function BlockView({
-  b: stored,
-  name,
-  meta,
-  edit = false,
-  ink,
-  still = false
-}: {
+interface BlockViewProps {
   b: AboutBlock;
   name: string;
   meta: PageMeta;
   edit?: boolean;
   ink?: Inline;
   still?: boolean;
-}) {
+}
+
+export function BlockView(props: BlockViewProps) {
+  return (
+    <Sizes value={props.meta.sizes}>
+      <BlockOfKind {...props} />
+    </Sizes>
+  );
+}
+
+function BlockOfKind({
+  b: stored,
+  name,
+  meta,
+  edit = false,
+  ink,
+  still = false
+}: BlockViewProps) {
   const b = asFilled(stored);
   switch (b.kind) {
     case 'heading':

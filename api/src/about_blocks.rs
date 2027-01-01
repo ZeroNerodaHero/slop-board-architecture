@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 
-use crate::about_files::{about_key, about_keys, ext_of, file_srcs, http_url, BLOCKS_MAX};
+use crate::about_files::{about_key, about_keys, ext_of, file_srcs, http_url, measure, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::encoding::{holding, Together, TRY_AGAIN};
@@ -59,11 +60,14 @@ const ID_MAX: usize = 16;
 const MAX_DOC: usize = 2 * 1024 * 1024;
 const PRESETS: usize = 3;
 const DRAWN_AT_ONCE: usize = 2;
+const MEASURE_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 static DRAWING: Semaphore = Semaphore::const_new(DRAWN_AT_ONCE);
 static DRAWINGS: Together<Option<Arc<Drawn>>> = Together::new();
 
 type Files = HashMap<i64, (String, String)>;
+type Sizes = HashMap<i64, Option<(i32, i32)>>;
+type FileRow = (i64, String, String, Option<i32>, Option<i32>);
 type Slots = Vec<Option<Doc>>;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -780,6 +784,7 @@ struct Loaded {
     draft: Option<Doc>,
     published: Option<Doc>,
     have: Files,
+    sizes: Sizes,
     socials: Value,
     joined: Option<DateTime<Utc>>,
     avatar: Option<i64>,
@@ -826,9 +831,25 @@ pub(crate) use has_page_sql;
 const STAMP_LEN: std::ops::RangeInclusive<usize> = 8..=64;
 const OVER_MAX: usize = 64;
 
+async fn sized_files_for(conn: &mut PgConnection, name: &str) -> Result<(Files, Sizes), ApiError> {
+    let files: Vec<FileRow> = sqlx::query_as("SELECT id, kind, mime, width, height FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
+    let sizes = files.iter().filter(|file| file.1 == "image").map(|(id, _, _, w, h)| (*id, w.zip(*h))).collect();
+    Ok((files.into_iter().map(|(id, kind, mime, _, _)| (id, (kind, mime))).collect(), sizes))
+}
+
 async fn files_for(conn: &mut PgConnection, name: &str) -> Result<Files, ApiError> {
-    let files: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, kind, mime FROM about_files WHERE name = $1").bind(name).fetch_all(&mut *conn).await?;
-    Ok(files.into_iter().map(|(id, kind, mime)| (id, (kind, mime))).collect())
+    Ok(sized_files_for(conn, name).await?.0)
+}
+
+fn sizes_on(blocks: &[Block], sizes: &Sizes) -> HashMap<i64, [i32; 2]> {
+    files_of(blocks).filter_map(|id| Some((id, sizes.get(&id).copied().flatten()?))).filter(|(_, (w, h))| *w > 0 && *h > 0).map(|(id, (w, h))| (id, [w, h])).collect()
+}
+
+fn measure_shown(s: &AppState, name: &str, l: &Loaded) -> Option<JoinHandle<()>> {
+    let row = l.row?;
+    let (_, page) = pages(l);
+    let unknown: HashSet<i64> = files_of(&page.blocks).filter(|id| l.sizes.get(id).is_some_and(Option::is_none)).collect();
+    measure(s, row, name, unknown.into_iter().filter_map(|id| Some((id, l.have.get(&id)?.1.clone()))).collect())
 }
 
 async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Loaded, ApiError> {
@@ -846,9 +867,9 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
     .bind(versioned)
     .fetch_optional(&mut *conn)
     .await?;
-    let have = files_for(conn, name).await?;
+    let (have, sizes) = sized_files_for(conn, name).await?;
     let Some((row, draft, published, socials, joined, avatar, rev, stamp, age, now)) = row else {
-        return Ok(Loaded { row: None, draft: None, published: None, have, socials: Value::Null, joined: None, avatar: None, rev: None, version: None });
+        return Ok(Loaded { row: None, draft: None, published: None, have, sizes, socials: Value::Null, joined: None, avatar: None, rev: None, version: None });
     };
     let doc = |v: Option<Value>| v.and_then(|v| serde_json::from_value::<Doc>(v).ok());
     Ok(Loaded {
@@ -856,6 +877,7 @@ async fn load(conn: &mut PgConnection, name: &str, versioned: bool) -> Result<Lo
         draft: doc(draft),
         published: doc(published),
         have,
+        sizes,
         socials,
         joined,
         avatar,
@@ -940,7 +962,7 @@ async fn followers(s: &AppState, name: &str) -> Result<i64, sqlx::Error> {
 async fn answer(l: &Loaded, page: &Page, followers: i64) -> Result<(Value, bool), ApiError> {
     let socials = serde_json::from_value::<crate::profile::Socials>(l.socials.clone()).unwrap_or_default();
     let drawn = drawn(&page.blocks).await?;
-    Ok((json!({ "blocks": shown(&page.blocks, &drawn), "cols": page.cols, "pcols": page.pcols, "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials, "rev": l.rev }), drawn.cut))
+    Ok((json!({ "blocks": shown(&page.blocks, &drawn), "cols": page.cols, "pcols": page.pcols, "sizes": sizes_on(&page.blocks, &l.sizes), "followers": followers, "joined": l.joined, "avatar": l.avatar, "socials": socials, "rev": l.rev }), drawn.cut))
 }
 
 pub(crate) fn blank(b: &Block, socials: usize) -> bool {
@@ -1003,10 +1025,15 @@ pub(crate) fn routes() -> Router<AppState> {
 
 async fn get_published(State(s): State<AppState>, Name(name): Name) -> ApiResult {
     let mut conn = s.db.acquire().await?;
-    let l = load(&mut conn, &name, false).await?;
+    let mut l = load(&mut conn, &name, false).await?;
     drop(conn);
     if l.joined.is_none() {
         return Err(ApiError::no_such_user());
+    }
+    if let Some(measuring) = measure_shown(&s, &name, &l) {
+        if tokio::time::timeout(MEASURE_WAIT, measuring).await.is_ok() {
+            l.sizes = sized_files_for(&mut *s.db.acquire().await?, &name).await?.1;
+        }
     }
     let (_, published) = pages(&l);
     Ok(Json(answer(&l, &published, followers(&s, &name).await?).await?.0))
@@ -1467,7 +1494,7 @@ mod tests {
         let Json(page) = get_published(State(s.clone()), Name(real.clone())).await.expect("an account");
         let mut keys: Vec<&str> = page.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "rev", "socials"]);
+        assert_eq!(keys, ["avatar", "blocks", "cols", "followers", "joined", "pcols", "rev", "sizes", "socials"]);
         assert!(page["joined"].is_string());
         sqlx::query("DELETE FROM users WHERE id = ANY($1)").bind(vec![id, bare_id]).execute(&s.db).await.unwrap();
     }

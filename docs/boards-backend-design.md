@@ -498,11 +498,14 @@ Auth none. The catalogue. Live threads only, sticky first, then rising threads b
       "sunk": false,
       "sticky": false,
       "excerpt": "the fan sits at zero until 70c",
-      "thumb": "/api/chat-images/uuid"
+      "thumb": "/api/chat-images/uuid",
+      "thumbAspect": 1.333
     }
   ]
 }
 ```
+
+`thumbAspect` is the width of the picture divided by its height, as `aspect` in a post. It is left out when the size is not known.
 
 `opNum` is the opening post's `public_id`. `views` counts `POST /api/boards/:slug/threads/:thread/views` (204), once per viewer (poster hash, else ip digest), counted with a Redis HyperLogLog and never lowered (`thread-views.md`). `closed` is true when the thread is locked or archived. Archived threads are not in this list. 404 `no such board` when the slug is missing or the board is archived.
 

@@ -4,6 +4,7 @@ import { brokenName, inLetters } from './coded-name.ts';
 import { fitInsert } from './composer-state.ts';
 import { beforeClosers, insidePair, isBareSite, started, type Started, startFault, type StartFault } from './link-start.ts';
 import { addressFinder, escapeAll, httpUrl, inline, LINK_MAX, LIST_MOST, listStart, markdownToHtml, MD_MAX, textSize, type TextSize, urlFault, type UrlFault } from './markdown.ts';
+import type { PictureSizes } from './picture-size.ts';
 import { siteFault, type SiteFault } from './site-fault.ts';
 import type { Socials } from './socials.ts';
 import { fitPoints, noHalves } from './whole-signs.ts';
@@ -313,6 +314,7 @@ export interface AboutPage {
   blocks: AboutBlock[];
   cols: number;
   pcols?: number;
+  sizes?: PictureSizes;
   avatar: number | null;
   socials: Socials;
   rev?: number;

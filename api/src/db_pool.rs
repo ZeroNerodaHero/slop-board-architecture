@@ -138,7 +138,7 @@ mod tests {
         }
         let mut elsewhere = Vec::new();
         for path in files {
-            let fine = ["self.big.try_acquire()", "self.running.try_acquire()", "try_acquire_many", "try_acquire_owned", "begin_with(format!(\"BEGIN; SET LOCAL statement_timeout = {left}\"))"];
+            let fine = ["self.big.try_acquire()", "self.running.try_acquire()", "MEASURING.try_acquire()", "try_acquire_many", "try_acquire_owned", "begin_with(format!(\"BEGIN; SET LOCAL statement_timeout = {left}\"))"];
             let text = fine.iter().fold(std::fs::read_to_string(&path).unwrap(), |text, fine| text.replace(fine, ""));
             let (before, tests) = text.split_once("mod tests {").unwrap_or((&text, ""));
             let after = tests.split_once("\n}\n").map_or("", |(_, after)| after);

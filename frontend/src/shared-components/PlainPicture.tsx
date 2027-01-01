@@ -4,6 +4,7 @@ import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { usePictureBack } from '@/infra/lost-pictures';
 import type { PictureSize } from '@/infra/picture-size';
 import { useBox, useSmallCopy } from '@/infra/small-copy';
+import type { Shape } from '@/infra/thumb';
 
 interface Loss {
   src: string;
@@ -56,12 +57,13 @@ interface PlainPictureProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, 's
   forAnyone?: boolean;
   keepsShape?: boolean;
   box?: PictureSize | 'own';
+  hint?: Shape;
 }
 
-export function PlainPicture({ src, instead, forAnyone, keepsShape, box, loading, decoding, style, ...rest }: PlainPictureProps) {
+export function PlainPicture({ src, instead, forAnyone, keepsShape, box, hint, loading, decoding, style, ...rest }: PlainPictureProps) {
   const drawn = useRef<HTMLImageElement>(null);
   const measured = useBox(drawn, box === 'own');
-  const copy = useSmallCopy(src, box === 'own' ? measured : box);
+  const copy = useSmallCopy(src, box === 'own' ? measured : box, null, false, hint);
   const { round, lost, back, shape, onLost, waiting } = usePlainPicture(copy.src ?? src, { forAnyone, keepsShape });
   return (
     <>
@@ -76,7 +78,7 @@ export function PlainPicture({ src, instead, forAnyone, keepsShape, box, loading
           src={copy.src ?? copy.asking ?? undefined}
           loading={back ? 'eager' : loading}
           decoding={back ? 'sync' : decoding}
-          style={{ ...style, ...(shape && { aspectRatio: shape }), ...(!copy.src && OUT_OF_SIGHT) }}
+          style={{ ...style, ...(keepsShape && Array.isArray(hint) && { aspectRatio: `auto ${hint[0]} / ${hint[1]}` }), ...(shape && { aspectRatio: shape }), ...(!copy.src && OUT_OF_SIGHT) }}
           onError={(e) => {
             if (copy.src && !copy.lost()) onLost(e.currentTarget);
           }}

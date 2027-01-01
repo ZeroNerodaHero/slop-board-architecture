@@ -5,11 +5,14 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use futures_util::{stream, StreamExt};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
+use tokio::sync::Semaphore;
+use tokio::task::JoinHandle;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::about_blocks::locked;
@@ -28,7 +31,11 @@ pub(crate) const FILES_MAX: usize = 60;
 const FILES_STORED_MAX: i64 = 4 * FILES_MAX as i64;
 const MAX_IMAGE: usize = 2 * 1024 * 1024;
 const MAX_VIDEO: usize = 12 * 1024 * 1024;
+const NO_SIZE: (i32, i32) = (0, 0);
+const MEASURED_AT_ONCE: usize = 4;
 const FILE_CACHE: &str = "public, max-age=31536000, immutable";
+
+static MEASURING: Semaphore = Semaphore::const_new(1);
 
 #[derive(Deserialize)]
 struct FileQuery {
@@ -65,6 +72,40 @@ pub(crate) fn routes() -> Router<AppState> {
             put(put_file).layer(DefaultBodyLimit::max(MAX_VIDEO)),
         )
         .route("/api/users/{name}/about-file/{id}", get(get_file))
+}
+
+fn picture_size(bytes: &[u8]) -> (i32, i32) {
+    crate::pictures::upright_size(bytes).and_then(crate::chat_images::stored_size).unwrap_or(NO_SIZE)
+}
+
+async fn measure_one(s: &AppState, row: uuid::Uuid, name: &str, id: i64, mime: &str) -> Result<(), String> {
+    let Some(bytes) = s3::get(&s.s3, &about_key(row, id, ext_of(mime))).await? else { return Ok(()) };
+    let (w, h) = picture_size(&bytes);
+    sqlx::query("UPDATE about_files SET width = $3, height = $4 WHERE name = $1 AND id = $2 AND width IS NULL")
+        .bind(name)
+        .bind(id)
+        .bind(w)
+        .bind(h)
+        .execute(&s.db)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn measure(s: &AppState, row: uuid::Uuid, name: &str, pictures: Vec<(i64, String)>) -> Option<JoinHandle<()>> {
+    let turn = (!pictures.is_empty()).then(|| MEASURING.try_acquire().ok())??;
+    let (s, name) = (s.clone(), name.to_owned());
+    Some(tokio::spawn(async move {
+        let _turn = turn;
+        let (s, name) = (&s, &name);
+        stream::iter(pictures)
+            .for_each_concurrent(MEASURED_AT_ONCE, |(id, mime)| async move {
+                if let Err(e) = measure_one(s, row, name, id, &mime).await {
+                    log::warn!("about {name}: size of {id}: {e}");
+                }
+            })
+            .await;
+    }))
 }
 
 struct FileRow {
@@ -107,14 +148,16 @@ async fn room_for_one(conn: &mut PgConnection, name: &str) -> Result<(), ApiErro
     Ok(())
 }
 
-async fn add_row(conn: &mut PgConnection, name: &str, id: i64, kind: &str, mime: &str, bytes: usize) -> Result<bool, ApiError> {
+async fn add_row(conn: &mut PgConnection, name: &str, id: i64, kind: &str, mime: &str, bytes: usize, size: Option<(i32, i32)>) -> Result<bool, ApiError> {
     room_for_one(&mut *conn, name).await?;
-    let added = sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING")
+    let added = sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes, width, height) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING")
         .bind(name)
         .bind(id)
         .bind(kind)
         .bind(mime)
         .bind(bytes as i32)
+        .bind(size.map(|(w, _)| w))
+        .bind(size.map(|(_, h)| h))
         .execute(&mut *conn)
         .await?;
     Ok(added.rows_affected() == 1)
@@ -155,11 +198,12 @@ async fn put_file(
         }
         _ => crate::moderate::Passed::default(),
     };
+    let size = (kind.kind == "image").then(|| picture_size(&body));
     let body = place.keeps(body);
     for _ in 0..2 {
         let id = ((OsRng.next_u64() >> 11) as i64).max(1);
         let (who, mime, bytes) = (name.clone(), kind.mime, body.len());
-        let added = locked(&s.db, &name, move |conn| Box::pin(async move { add_row(conn, &who, id, kind.kind, mime, bytes).await })).await?;
+        let added = locked(&s.db, &name, move |conn| Box::pin(async move { add_row(conn, &who, id, kind.kind, mime, bytes, size).await })).await?;
         if !added {
             continue;
         }
@@ -1160,12 +1204,12 @@ mod tests {
         row(&pool, &name, Some("h")).await;
         assert!(room_for_one(&mut conn, &name).await.is_ok());
         for id in 1..=FILES_MAX as i64 {
-            assert!(add_row(&mut conn, &name, id, "image", "image/webp", 1).await.unwrap());
+            assert!(add_row(&mut conn, &name, id, "image", "image/webp", 1, None).await.unwrap());
         }
         let full = room_for_one(&mut conn, &name).await.unwrap_err();
         assert_eq!(full.0, StatusCode::CONFLICT);
         assert_eq!(full.1, format!("{FILES_MAX} files at most. remove one first"));
-        assert_eq!(add_row(&mut conn, &name, 99, "image", "image/webp", 1).await.unwrap_err().1, full.1);
+        assert_eq!(add_row(&mut conn, &name, 99, "image", "image/webp", 1, None).await.unwrap_err().1, full.1);
         sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
     }
@@ -1183,10 +1227,10 @@ mod tests {
         sqlx::query("UPDATE users SET about_published = $2 WHERE name = $1").bind(&name).bind(json!({ "cols": 16, "blocks": blocks })).execute(&pool).await.unwrap();
         let fill = "INSERT INTO about_files (name, id, kind, mime, bytes, created_at, last_used_at) SELECT $1, n, 'image', 'image/webp', 1, now() - interval '2 minutes', now() FROM generate_series($2::bigint, $3::bigint) n";
         sqlx::query(fill).bind(&name).bind(1i64).bind(FILES_STORED_MAX - 2).execute(&pool).await.unwrap();
-        assert!(add_row(&mut conn, &name, 1000, "image", "image/webp", 1).await.unwrap(), "59 in use and the rest unused leaves room for one");
-        assert_eq!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1).await.unwrap_err().1, too_many().1, "a new upload counts before its page is saved");
+        assert!(add_row(&mut conn, &name, 1000, "image", "image/webp", 1, None).await.unwrap(), "59 in use and the rest unused leaves room for one");
+        assert_eq!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1, None).await.unwrap_err().1, too_many().1, "a new upload counts before its page is saved");
         sqlx::query("UPDATE users SET about_published = NULL WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
-        assert!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1).await.unwrap());
+        assert!(add_row(&mut conn, &name, 1001, "image", "image/webp", 1, None).await.unwrap());
         assert_eq!(room_for_one(&mut conn, &name).await.unwrap_err().1, "too many new files today. try again tomorrow");
         sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
         sqlx::query("DELETE FROM users WHERE name = $1").bind(&name).execute(&pool).await.unwrap();
