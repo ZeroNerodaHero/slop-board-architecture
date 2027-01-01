@@ -109,7 +109,7 @@ export function SwipeDrawer({ side, open, stack, covered: sheetUp = false, strip
     const opening = (dx: number) => (side === 'left' ? dx : -dx);
 
     function begin(e: TouchEvent) {
-      start = null;
+      cancel();
       const touch = e.touches[0];
       if (!isOpen.current || e.touches.length !== 1 || !touch) return;
       start = { x: touch.clientX, y: touch.clientY, width: panel.current?.offsetWidth || window.innerWidth * 0.9 };

@@ -215,7 +215,7 @@ export function PinSheet({
     let speed = 0;
 
     function begin(e: TouchEvent) {
-      start = null;
+      cancel();
       const touch = e.touches[0];
       if (e.touches.length !== 1 || !touch) return;
       const list = lines.current;

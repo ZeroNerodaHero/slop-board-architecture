@@ -630,6 +630,34 @@ const TESTS = {
     await page.finger.up();
     await reaches(top, (now) => now === rest, 'back in its place');
   },
+  'the channels and members of a group go back to their place when a second finger comes down': async (open) => {
+    const page = await open();
+    await go(page, '/groups/club');
+    const left = () => leftOf(page, '#group-drawer');
+    await page.locator('#group-drawer-open').click();
+    await reaches(left, (x) => x === 0, 'open');
+    await page.finger.down(300, 700);
+    for (const to of [280, 260, 220]) await page.finger.move(to, 700);
+    await reaches(left, (x) => near(x, -80), 'under the finger');
+    await page.finger.second(220, 500);
+    await reaches(left, (x) => x === 0, 'back in its place');
+    expect((await seen(page)).sheet, 'two fingers closed it');
+  },
+  'the pinned messages go back to their place when a second finger comes down': async (open) => {
+    const page = await open({ pins: pinned });
+    await go(page, '/groups/club');
+    const top = () => topOf(page, '#pin-sheet');
+    await page.locator('#pin-sheet-open').click();
+    await page.locator('#pin-sheet-list li').nth(2).waitFor();
+    let rest = NaN;
+    await reaches(top, (now) => now === rest || ((rest = now), false), 'down');
+    const [x, y] = await middle(page, '#pin-sheet-handle');
+    await page.finger.down(x, y);
+    for (const by of [20, 30, 40]) await page.finger.move(x, y - by);
+    await reaches(top, (now) => near(now - rest, -40), 'under the finger');
+    await page.finger.second(x, y - 80);
+    await reaches(top, (now) => now === rest, 'back in its place');
+  },
   'two in a round show each other on both sides': async (open) => {
     const page = await open();
     await go(page, '/board/tech/two');
