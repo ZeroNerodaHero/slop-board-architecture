@@ -2772,7 +2772,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (!now || (!isOpen && closed.has(open.opening)) || (!(isOpen && here.current) && read.has(open.opening))) return false;
     const form = inRoom(now);
     const item = channelOf(roomNow(room).channels, form);
-    if (item && isLeftBare(form, roomNow(room), item)) return true;
+    if (item && (isLeftBare(form, roomNow(room), item) || (!isOpen && form.aside && isNotHeld(form.tried.seers, overOf(form), roomNow(room), item)))) return true;
     return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || ((form.picked?.seers === true || form.tried.seers.length > 0) && seersPicked(form) === 'hidden' && !givesWay(form))));
   }
 

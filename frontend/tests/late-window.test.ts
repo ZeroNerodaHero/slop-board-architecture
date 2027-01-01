@@ -18090,3 +18090,32 @@ for (const how of ['in turn', 'at once'])
           await pass(300)
           assert.deepEqual([rolePuts(), inWindow()], [[], says404 ? 'channel name not saved: no such channel' : ''])
         })
+
+const roleInDoubtOverOpen = async () => {
+  await redLeftInDoubt()
+  await elsewhere({ roles: [], hidden: false })
+  puts.length = 0
+}
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the keys', 'the button'])
+    for (const [what, second, sent] of [
+      ['name', () => type('channel-name', 'news'), 'news'],
+      ['cooldown', () => press('channel-cooldown-15'), 'solo']
+    ] as const)
+      test(`settings: a role that can still arrive is told after cancel when a ${what} was saved behind a name, ${how}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await roleInDoubtOverOpen()
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await save()
+        await second()
+        await save()
+        await press('channel-cancel')
+        if (how === 'at once') breaksOnce()
+        for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+          await answerAll()
+          await pass(50)
+        }
+        await pass(300)
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, `#${sent} visibility not saved: pick everyone or a role`])
+      })
