@@ -2421,7 +2421,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
             if (seersPicked(next) === 'everyone') return { ...next, tried: { ...next.tried, seers: triedSince(now.tried.seers, seersWord(from('seers').roles), seersEnd) } };
             const held = stored ? keptIds(roomNow(room), stored) : before;
             const theirs = held.filter((id) => ![...open.was.roles, ...open.roles, ...next.roles].includes(id));
-            return { ...next, roles: [...next.roles, ...theirs], was: { ...next.was, roles: [...new Set([...next.was.roles, ...theirs])].filter((id) => !again.includes(id)) }, tried: withPage(held), lent: lentBeside(held), spared: undefined };
+            const isHidden = held.length === 0 && stored?.hidden === true;
+            const gone = held.length > 0 || isHidden ? next.roles.filter((id) => open.was.roles.includes(id) && ![...held, ...(seers.change?.add ?? [])].includes(id)) : [];
+            const stays = [...next.roles.filter((id) => !gone.includes(id)), ...theirs];
+            const unheld = stays.length > 0 ? [...again, ...gone] : again;
+            const tried = isHidden && !seers.change?.add.length ? { ...next.tried, seers: own } : withPage(held);
+            return { ...next, roles: stays.length > 0 ? stays : next.roles, was: { ...next.was, roles: [...new Set([...next.was.roles, ...theirs])].filter((id) => !unheld.includes(id)) }, tried, lent: lentBeside(held), spared: undefined };
           }
           const page = stored ? keptIds(roomNow(room), stored) : before;
           const lit = [...new Set([...page, ...again])];
