@@ -1591,6 +1591,9 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel): 'send' |
   return others > 0 ? 'send' : 'pick';
 }
 
+const isAnswered = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
+  open.picked?.seers === true && seersPicked(open) !== 'hidden' && seersPicked(open) === seersWord(keptIds(room, item), item.hidden);
+
 const PICK_WHO = 'pick everyone or a role';
 
 const NO_POWER = 'not allowed';
@@ -1651,7 +1654,7 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel): Part[
     return now !== undefined && seersPicked(open) === seersWord(keptTo(roomNow(room), now.name).map((role) => role.id), now.hidden);
   };
   return [
-    { field: 'seers', what: 'channel visibility', value: seersPicked(open), owed: seersOwed(open, room, item) !== null, stored: seersStored },
+    { field: 'seers', what: 'channel visibility', value: seersPicked(open), owed: seersOwed(open, room, item) !== null || isAnswered(open, room, item), stored: seersStored },
     {
       field: 'cooldown',
       what: 'channel cooldown',
@@ -1713,7 +1716,7 @@ const isOpenToAll = (room: GroupRoom, item: Channel): boolean => !item.hidden &&
 
 function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { was, tried } = draft;
-  if (!draft.picked?.seers || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
+  if (draft.picked?.seers !== true || !isOpenToAll(room, item) || !tried.seers.includes('everyone') || (was.roles.length === 0 && !was.hidden && !draft.forAll)) return draft;
   return withEveryone(draft);
 }
 
@@ -2121,15 +2124,17 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     };
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
+    const answered = !unsure && owed.seers === undefined && isAnswered(open, live, item);
     last.current = null;
     press.owes(
       channelParts(unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent, live, item).map((part) => ({
         ...part,
         by: from(part.field as ChannelField).opening,
-        owed: owed[part.field as keyof ChannelOwed] !== undefined || (unsure && part.field === 'seers')
+        owed: owed[part.field as keyof ChannelOwed] !== undefined || ((unsure || answered) && part.field === 'seers')
       }))
     );
     for (const field of landed) press.done(field);
+    if (answered) press.done('seers');
     const done = (field: ChannelField) => () => press.done(field);
     const left: ChannelField[] = [];
     const orLeft = (field: ChannelField) => (err: unknown) => {
@@ -2166,7 +2171,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const inDoubt = (next: ChannelDraft, tried: string[], end: PromiseSettledResult<unknown>): ChannelDraft => {
       const own = (seersPicked(from('seers')) === 'hidden' ? owed.seers?.change?.remove : owed.seers?.roles) ?? [];
       const earlier = owed.seers && (end.status === 'fulfilled' || !refusedForSure(end.reason)) ? [seersWord(own)] : [];
-      return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: [...new Set([...tried, ...doubts, ...earlier])] } };
+      const all = [...new Set([...tried, ...doubts, ...earlier])];
+      if (open.picked?.seers || next.picked?.seers) return { ...next, picked: { ...next.picked, seers: true }, tried: { ...next.tried, seers: all } };
+      const now = channelOf(roomNow(room).channels, next);
+      return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
     };
     const [, seersEnd, cooldownEnd] = ends;
     const isLater = (now: ChannelDraft) => pickedLater(now, open) && !(now.opened && now.roles.length === 0);
