@@ -64,14 +64,15 @@ function site(crowd) {
       room.channels[i] = { ...room.channels[i], cooldown: seconds };
       return ['channel_cooldown', { channel: room.channels[i].name, uid: room.channels[i].uid, cooldown: seconds }, { cooldown: seconds }];
     }],
-    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ roles = [], add: added, add = roles, remove = room.roles.map(({ id }) => id).filter((id) => !add.includes(id)) }) => {
+    [/^PUT .*\/garden\/channels\/[\w-]+\/roles$/, ({ roles, add: added, add = roles, remove = room.roles.map(({ id }) => id).filter((id) => !add.includes(id)) }) => {
       const { name, hidden: wasHidden = false } = room.channels[1];
       const seen = () => room.roles.some(({ channels }) => channels.includes(name));
       const hadRoles = seen();
       room.roles = room.roles.map((role) => (add.includes(role.id) ? { ...role, channels: [name] } : remove.includes(role.id) ? { ...role, channels: [] } : role));
       const hidden = added !== undefined && !seen() && (wasHidden || (hadRoles && roles.length > 0));
       if (hidden !== wasHidden) room.channels[1] = { ...room.channels[1], hidden };
-      return ['seers', {}, { channel: name, roles, hidden }];
+      const kept = room.roles.filter(({ channels }) => channels.includes(name)).map(({ id }) => id);
+      return ['seers', {}, { channel: name, roles: kept, hidden }];
     }],
     [/^PATCH .*\/garden\/automod$/, (part) => [null, null, Object.assign(filter, part)]],
     [/^POST .*\/automod\/words$/, ({ word }) => [null, null, { word, normalized: word }]],
