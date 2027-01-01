@@ -10964,6 +10964,7 @@ test('channel window: closed, a voice channel that is not saved is named as its 
 })
 
 const NOT_ALLOWED = (): [RegExp, () => Response] => [/^PUT /, () => says(403, { error: 'not allowed' })]
+const NOT_ALLOWED_DELETE = () => says(403, { error: 'not allowed' })
 const savedLate = async (...fills: (() => unknown)[]) => {
   slow = /^PUT /
   for (const fill of fills) await fill()
@@ -11143,8 +11144,47 @@ test('settings closed, the channel renamed by somebody else between two saves re
   assert.equal(whats.at(-1), 'about')
   closeNotice()
   await settle()
-  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], undefined, '#songs cooldown and visibility'])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], undefined, '#songs visibility and cooldown'])
 })
+
+for (const closes of [false, true])
+  test(`settings ${closes ? 'closed' : 'open'}, a channel's name saved first and its cooldown after it, neither stored: the cooldown stands before the name`, async () => {
+    await openOne()
+    await savedLate(() => type('channel-name', 'news'))
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await picksCooldown(30)()
+    await submit('channel-name')
+    if (closes) await shut()
+    await refusedNow([new RegExp(`^PUT |${GROUP_READ.source}`), () => says(502, { error: 'no answer here' })])
+    await pass(40_000)
+    if (closes) assert.equal(inNotice().at(-1), '#one cooldown and name')
+    else assert.equal(inWindow(), 'channel cooldown and name not saved: no answer here')
+  })
+
+for (const away of [false, true])
+  for (const [how, answer, text, lead] of [
+    ['refused', NOT_ALLOWED_DELETE, 'not deleted: not allowed', '#songs not deleted'],
+    ['left without an answer', () => says(502, { error: 'no answer here' }), 'delete #songs: no answer here', away ? 'delete #songs' : undefined]
+  ] as const)
+    test(`settings closed, the channel renamed by somebody else before its delete is ${how}: the notice has the name it has now${away ? ', behind its group on another page' : ''}`, async () => {
+      await inChannels()
+      await press('channel-open-one')
+      await press('channel-delete')
+      slow = /^DELETE /
+      say('manage-channel-delete-one')
+      await settle()
+      await shut()
+      await theyRename()
+      if (away) await move('/home')
+      lost = [new RegExp(how === 'refused' ? '^DELETE ' : `^DELETE |${GROUP_READ.source}`), answer]
+      const [late] = waits.splice(0)
+      slow = null
+      late!.go()
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([stage.shown, notice.group, notice.lead], [[`group-action-error: ${text}`], away ? 'slop' : undefined, lead])
+    })
 
 for (const away of [false, true])
   test(`settings closed, a channel's cooldown and the group's about refused in one notice: the channel is named and the about stands apart${away ? ', behind the group on another page' : ''}`, async () => {

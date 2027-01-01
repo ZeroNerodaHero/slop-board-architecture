@@ -129,6 +129,34 @@ function withTitles(unsaved: Unsaved): Unsaved {
   };
 }
 
+const PARTS_IN_ORDER = ['visibility', 'cooldown', 'about', 'name'];
+
+const placeOf = (what: string): number => PARTS_IN_ORDER.indexOf(what.slice(channelIn(what).length + 1));
+
+const byPart = <T>(whats: string[], along: T[]): T[] =>
+  along.length !== whats.length
+    ? along
+    : along
+        .map((one, i) => [placeOf(whats[i] ?? ''), one] as const)
+        .sort(([a], [b]) => a - b)
+        .map(([, one]) => one);
+
+const areOfOne = (whats: string[]): boolean => whats.every((what) => channelIn(what) === channelIn(whats[0] ?? ''));
+
+export function inPartOrder(unsaved: Unsaved): Unsaved {
+  const { whats, named, whys, each, of = {}, undone: presses = [] } = unsaved;
+  if (presses.length > 0) {
+    const ofPresses = presses.map(({ what = '' }) => what);
+    if (!areOfOne(ofPresses) || presses.some((one) => !one.named || one.doing !== presses[0]?.doing)) return unsaved;
+    return { ...unsaved, whys: byPart(ofPresses, whys), undone: byPart(ofPresses, presses) };
+  }
+  const parts = named ?? whats;
+  if (!areOfOne(parts) || (!named && (channelIn(parts[0] ?? '') !== 'channel' || Object.keys(of).length > 1))) return unsaved;
+  const ofEach = each?.length === parts.length ? byPart(parts, each) : null;
+  const reasons = ofEach ? together(ofEach.filter(Boolean), []) : byPart(parts, whys);
+  return { ...unsaved, whats: byPart(parts, whats), whys: reasons, ...(named && { named: byPart(parts, named) }), ...(ofEach && { each: ofEach }) };
+}
+
 function fieldsOf({ whats, named }: Unsaved): string {
   if (!named) return namesOf(whats);
   const [first = '', second = ''] = named;
@@ -161,7 +189,7 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
 }
 
 export function refusalWords(told: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
-  const unsaved = withTitles(told);
+  const unsaved = inPartOrder(withTitles(told));
   const presses = unsaved.undone ?? [];
   const named = away || (presses.length > 0 && presses.every((one) => one.named));
   const words = (own: boolean) =>

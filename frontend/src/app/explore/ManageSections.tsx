@@ -79,12 +79,12 @@ import { groupShareUrl } from '@/infra/group-share';
 import { groupPath, groupSlug, learnSlugs } from '@/infra/group-slugs';
 import { GROUP_NAME_CAP, TICKER_CAP, cleanTicker, renameWait } from '@/infra/group-rename';
 import { forgetDoubt, mayStillLand, ownPress, unlessCut, unlessOvertaken } from '@/infra/own-saves';
-import { Overtaken } from '@/infra/press';
+import { Overtaken, Unknown } from '@/infra/press';
 import { DOUBLE_MS } from '@/infra/press-guard';
 import { banField, type ChannelField, seenOf } from '@/infra/room-changes';
 import { samePage } from '@/infra/same-page';
 import { store } from '@/infra/store';
-import { type Part, type Press, saveInTurn, savesOut, type Tell, type Unsaved, whyAlone } from '@/infra/unsaved';
+import { type Part, type Press, saveInTurn, savesOut, type Tell, undone, type Unsaved, whyAlone } from '@/infra/unsaved';
 import { TAB_TITLE_CAP } from '@/infra/tab-title';
 import { type Alike, alikeWords } from '@/infra/typed-value';
 import { clickInput, useUpload } from '@/infra/upload';
@@ -2748,10 +2748,16 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const { name, uid } = item;
     const here = samePage();
     const same = sameAccount();
+    const called = followChannelName(server, name, uid);
+    const key = uid ?? channelTitle(name, item);
+    const notDeleted = (err: unknown) => {
+      const told = err instanceof Unknown ? new Unknown(`delete ${key}`, new Error(err.why)) : err;
+      return undone('deleted', key, told, undefined, { [key]: channelTitle(called.here() ?? called.last(), item) });
+    };
     await run(async () => {
       await presses.deleteChannel(server, name, uid);
       if (name === channel && same() && here()) navigate(groupPath(server));
-    }, 'deleted', channelTitle(name, item), true);
+    }, 'deleted', undefined, notDeleted).finally(called.stop);
   }
 
   function row(name: string, reorder: ChannelReorder) {
