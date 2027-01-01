@@ -3511,6 +3511,37 @@ for (const by of ['the keys', 'the button']) {
         assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], given ? '' : 'channel visibility not saved: not allowed'])
       })
 
+  for (const how of ['in turn', 'at once'])
+    for (const back of [true, false])
+      test(`a role taken off beside a waiting one ${back ? 'is told as not allowed while the channel has both' : 'is not told once it left the channel and the waiting one is there'}, when a name is saved ${how} after the power is gone, saved by ${by}`, async () => {
+        withThree({ roles: ['red', 'blue'] })
+        await openOne()
+        slow = /^PUT /
+        for (const id of ['red', 'green']) await press(`channel-role-${id}`)
+        await save()
+        await elsewhere({ roles: [] })
+        for (const id of ['red', 'green']) await press(`channel-role-${id}`)
+        await save()
+        breaksOnce()
+        const held = waits.splice(0)
+        for (const { go } of held) go()
+        await pass(300)
+        await loses()
+        await elsewhere({ roles: back ? ['red', 'green'] : ['red'] })
+        assert.deepEqual(shown(), [true, false, false])
+        await mayOrder(false)
+        if (how === 'at once') slow = /^PUT /
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        if (how === 'at once') {
+          breaksOnce()
+          await answerAll()
+        }
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], inWindow()], [['one "news"'], back ? 'channel visibility not saved: not allowed' : ''])
+      })
+
   const ENDS: [string, () => Promise<void>][] = [
     ['another owner gives it', () => elsewhere({ roles: ['green', 'blue'] })],
     ['another owner gives it with a role beside it', () => elsewhere({ roles: ['green', 'blue', 'red'] })]
