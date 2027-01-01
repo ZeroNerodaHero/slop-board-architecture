@@ -1934,6 +1934,12 @@ function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
   return seersPicked(draft) === 'hidden' ? { ...now, hidSince: false, landed: true } : now;
 }
 
+function withAnswerHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft | null {
+  const roles = keptIds(room, item);
+  if (draft.picked?.seers !== true || draft.roles.length === 0 || isResting(draft) || seersPicked(draft) !== seersWord(roles, item.hidden)) return null;
+  return { ...draft, roles, closed: false, hidSince: false, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles, hidden: false, theirs: false }, tried: { ...draft.tried, seers: rebased(draft, roles) } };
+}
+
 function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   if (draft.lent && draft.emptied === 'by the page' && draft.hidSince && !item.hidden && draft.roles.length > 0 && draft.roles.every((id) => draft.given?.includes(id)))
     return { ...draft, closed: false, hidSince: false, hid: true, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: draft.roles, hidden: false } };
@@ -2528,7 +2534,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
 
   useLayoutEffect(() => {
     const isUnanswered = open !== null && (open.picked?.seers === 'shown' || (open.picked?.seers === true && seersPicked(open) === 'hidden'));
-    const asksHere = isUnanswered && (lineAsks.current?.opening === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden')));
+    const isLit = open !== null && open.picked?.seers === true && lineAsks.current?.opening === open.opening && draftItem !== undefined && !canEditChannel(draftItem);
+    const asksHere = isLit || (isUnanswered && (lineAsks.current?.opening === open.opening || (read.has(open.opening) && (stillAsks(open) || seersPicked(open) === 'hidden'))));
     if (asksHere && !orders) {
       const of = draftItem && titled(open, draftItem, channelTitle(draftItem.name, draftItem));
       setDraft(null);
@@ -2538,7 +2545,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     }
     if (lineAsks.current === null) return;
     const isStored = open?.picked?.seers === true && open.tried.seers.length === 0 && draftItem !== undefined && isOpenToAll(room, draftItem) && seersPicked(open) === 'everyone';
-    if (open?.opening === lineAsks.current.opening && open.picked?.seers && !isStored) return;
+    const isAsked = open?.opening === lineAsks.current.opening;
+    const heard = isAsked && draftItem ? withAnswerHeard(open, room, draftItem) : null;
+    if (isAsked && open.picked?.seers && !isStored && !heard) return;
+    if (heard) setDraft(heard);
     const { of } = lineAsks.current;
     lineAsks.current = null;
     tell({ ...QUESTION, of, over: true });

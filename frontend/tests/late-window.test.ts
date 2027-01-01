@@ -17114,3 +17114,37 @@ for (const [what, change, name] of [
     await press('channel-open-two')
     assert.equal(inWindow(), `#${name} visibility not saved: pick everyone or a role`)
   })
+
+
+const powerGone = async (maker: boolean) => {
+  room = { ...room, channels: room.channels.map((one) => ({ ...one, can_edit: maker || one.name === 'two', can_delete: maker || one.name === 'two' })) }
+  await mayOrder(false)
+}
+for (const [over, asks] of [["everyone's", () => askedOverEveryone()], ['hidden', shownOverHidden]] as const)
+  for (const role of over === 'hidden' ? ['blue'] : ['red', 'blue']) {
+    test(`the line of the question goes when ${role} lit as the answer over a channel that was ${over} becomes what is stored, and a save then closes the form with nothing sent`, async () => {
+      await asks()
+      await press(`channel-role-${role}`)
+      assert.match(inWindow(), /pick everyone or a role$/)
+      await elsewhere({ roles: [role], hidden: false })
+      assert.deepEqual([inWindow(), has('channel-name'), propsAt(`channel-role-${role}`)['aria-pressed']], ['', true, true])
+      await submit('channel-name')
+      await pass(300)
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, ''])
+    })
+    test(`the line of the question stays when another role than ${role} lit as the answer is stored over a channel that was ${over}`, async () => {
+      await asks()
+      await press(`channel-role-${role}`)
+      await elsewhere({ roles: [role === 'red' ? 'blue' : 'red'], hidden: false })
+      assert.match(inWindow(), /pick everyone or a role$/)
+      assert.equal(propsAt(`channel-role-${role}`)['aria-pressed'], true)
+    })
+  }
+for (const [over, asks] of [["everyone's", () => askedOverEveryone()], ['hidden', shownOverHidden]] as const)
+  for (const answer of ['seers-everyone', 'role-blue'])
+    test(`a form with ${answer} lit as the answer over a channel that was ${over} closes at once when the power to save it is gone, and says so`, async () => {
+      await asks()
+      await press(`channel-${answer}`)
+      await powerGone(false)
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, 'channel visibility not saved: not allowed'])
+    })
