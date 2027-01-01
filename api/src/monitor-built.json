@@ -6333,6 +6333,7 @@
       "how": [
         "The newest 100 show first, and \"show all\" shows the rest.",
         "Press one for a side panel with its pull request, what ran before it and what it touched.",
+        "The panel lies over the list, which stays still; scroll sideways to see what is under it.",
         "Times are in Chicago time."
       ],
       "also": [

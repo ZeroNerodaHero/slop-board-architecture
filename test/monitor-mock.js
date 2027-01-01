@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { fullChromium: chromium } = require('./browser');
+const { fullChromium: chromium, webkit } = require('./browser');
 const { startFake } = require('./monitor-fake');
 
 const old = require('./monitor-page');
@@ -1299,6 +1299,141 @@ async function deployDrawerHoldsStill(browser) {
   } finally {
     await context.close();
   }
+}
+
+const deployTable = (page) => page.evaluate(() => {
+  const view = document.querySelector('.dpview:not([hidden])');
+  const dr = document.querySelector('.dpdr').getBoundingClientRect();
+  const q = (x) => Math.round(x * 100) / 100;
+  const box = (e) => { const r = e.getBoundingClientRect(); return [q(r.x), q(r.y), q(r.width), q(r.height)].join(','); };
+  const last = [...view.querySelectorAll('thead th')].filter((t) => t.offsetWidth).pop();
+  return {
+    at: [...view.querySelectorAll('thead th, tbody tr, tbody tr:first-child td, .tcard, h2')].map(box).join('|'),
+    left: view.scrollLeft,
+    top: view.scrollTop,
+    wide: view.clientWidth,
+    panel: dr.left,
+    last: last ? last.getBoundingClientRect().right : 0,
+    room: !!view.querySelector('.dproom'),
+  };
+});
+
+async function panelOverTable(browser, viewport) {
+  const { context, page, errors } = await open(browser, '#tab=deploys', { viewport });
+  const at = `${browser.browserType().name()} ${viewport.width}x${viewport.height}`;
+  const held = async (was, what) => {
+    await page.waitForTimeout(300);
+    const now = await deployTable(page);
+    expect(now.at === was.at && now.wide === was.wide && now.left === was.left && now.top === was.top, `${at}: ${what} moved the table: ${JSON.stringify(was)} → ${JSON.stringify(now)}`);
+    return now;
+  };
+  const reach = async (what) => {
+    await page.evaluate(() => { document.querySelector('.dpview:not([hidden])').scrollLeft = 99999; });
+    const r = await deployTable(page);
+    expect(r.last <= r.panel - 6 && r.left > 0, `${at}: the last column of ${what} ends at ${r.last}, the panel begins at ${r.panel}`);
+  };
+  const drag = async (by) => {
+    const g = await page.evaluate(() => { const r = document.querySelector('.dpdr .grip').getBoundingClientRect(); return [r.x + r.width / 2, r.y + 40]; });
+    await page.mouse.move(g[0], g[1]);
+    await page.mouse.down();
+    await page.mouse.move(g[0] + by, g[1], { steps: 6 });
+    await page.mouse.up();
+  };
+  const row = (key) => `table.dps tr.pick[data-key="${key}"] td:first-child`;
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('table.dps tbody tr.pick').length === 12, null, { timeout: 20000 });
+    await page.waitForTimeout(500);
+    const closed = await deployTable(page);
+    await page.click(row('m699'));
+    await held(closed, 'opening');
+    await page.keyboard.press('ArrowDown');
+    await held(closed, 'a step');
+    const before = (await deployTable(page)).panel;
+    await drag(-90);
+    const wider = await held(closed, 'a drag of the grip');
+    expect(Math.abs(before - 90 - wider.panel) < 2, `${at}: the grip went from ${before} to ${wider.panel}`);
+    await reach('deploys');
+    const far = (await deployTable(page)).left;
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(100);
+    expect((await deployTable(page)).left === far, `${at}: a step scrolled sideways`);
+    FAKE.setDeploys((o) => ({ ...o, log: { ...o.log, deploys: o.log.deploys.map((d) => (d.release === 'v698' ? { ...d, subject: 'changed while open' } : d)) } }));
+    await page.evaluate(() => { window.__sec = document.querySelector('.dpsec'); });
+    await page.waitForFunction(() => window.__sec !== document.querySelector('.dpsec'), null, { timeout: 70000 });
+    expect((await deployTable(page)).left === far, `${at}: a table drawn again lost its place at the side`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    const back = await deployTable(page);
+    expect(!back.room && back.left <= closed.last - closed.wide + 400 && (await page.evaluate(() => { const v = document.querySelector('.dpview:not([hidden])'); return v.scrollLeft <= v.firstElementChild.scrollWidth - v.clientWidth; })), `${at}: closing left ${JSON.stringify(back)}`);
+    await page.evaluate(() => { const v = document.querySelector('.dpview:not([hidden])'); v.scrollLeft = 0; v.scrollTop = 99999; });
+    const low = await deployTable(page);
+    const key = await page.evaluate(() => [...document.querySelectorAll('table.dps tr.pick')].slice(-2)[0].dataset.key);
+    await page.click(row(key));
+    await held(low, 'opening at the end');
+    await page.evaluate(() => { document.querySelector('.dpview:not([hidden])').scrollTop = 99999; });
+    await held(low, 'the end of the list with the panel open');
+    await page.keyboard.press('Escape');
+    await held(low, 'closing at the end');
+
+    await page.click('.dpside button[data-sub="timeline"]');
+    await page.waitForTimeout(200);
+    const line = await deployTable(page);
+    await page.click('#dp-timeline .tcard[data-key="m699"]', { position: { x: 8, y: 8 } });
+    await held(line, 'opening on the timeline');
+    await page.keyboard.press('Escape');
+    await held(line, 'closing on the timeline');
+
+    await page.click('.dpside button[data-sub="builds"]');
+    await page.waitForSelector('#dp-builds .bdep:not([disabled])', { timeout: 20000 });
+    await page.waitForTimeout(300);
+    const builds = await deployTable(page);
+    await page.evaluate(() => { location.hash = '#tab=deploys&sub=builds&row=m699'; });
+    await page.waitForSelector('.dpdr.on', { timeout: 5000 });
+    await held(builds, 'the panel over builds');
+    const spot = () => page.evaluate(() => {
+      const b = document.querySelector('#dp-builds tr[data-build="bbbbbbb"] .bdep');
+      const r = b.getBoundingClientRect();
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      return { x, y, own: b.contains(hit), panel: !!hit && !!hit.closest('.dpdr') };
+    });
+    const under = await spot();
+    expect(under.panel && !under.own, `${at}: a deploy button is drawn over the panel: ${JSON.stringify(under)}`);
+    const pane = await page.evaluate(() => { const r = document.querySelector('.dpview:not([hidden])').getBoundingClientRect(); return [r.x + 30, r.y + 60]; });
+    await page.mouse.move(pane[0], pane[1]);
+    for (let i = 0; i < 12 && !(await spot()).own; i += 1) { await page.mouse.wheel(400, 0); await page.waitForTimeout(120); }
+    const out = await spot();
+    expect(out.own, `${at}: the wheel does not bring a deploy button out: ${JSON.stringify(out)}`);
+    await page.waitForTimeout(600);
+    await page.mouse.click(out.x, out.y);
+    await page.waitForSelector('.bchoice:popover-open', { timeout: 5000 });
+    expect((await deployPanel(page)).on, `${at}: the deploy choice closed the panel`);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.bchoice'), null, { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await held(builds, 'closing over builds');
+    expect(!errors.length, `${at}: page errors: ${errors.join(' | ')}`);
+  } finally {
+    await context.close();
+  }
+}
+
+async function deployPanelOverTable(browser) {
+  const sizes = [{ width: 1440, height: 560 }, { width: 1000, height: 560 }];
+  const safari = guardBrowser(await webkit.launch());
+  try {
+    for (const b of [browser, safari]) {
+      for (const size of sizes) {
+        FAKE.reset({ me: 'github' });
+        FAKE.setDeploys(tagged());
+        await panelOverTable(b, size);
+      }
+    }
+  } finally {
+    await safari.close();
+  }
+  return 'in chromium and webkit, wide and narrow: opening, steps, a drag and closing leave every column and row in place, the last column comes out from under the panel, a deploy button of builds is pressed beside it';
 }
 
 async function deployDrawerWithTheRest(browser) {
@@ -4652,6 +4787,7 @@ const NEW = [
   { name: 'deployRowsOpenAlone', fn: deployRowsOpenAlone, setup: { noLog: true } },
   { name: 'deployDrawerWalk', fn: deployDrawerWalk },
   { name: 'deployDrawerHoldsStill', fn: deployDrawerHoldsStill },
+  { name: 'deployPanelOverTable', fn: deployPanelOverTable },
   { name: 'deployDrawerWithTheRest', fn: deployDrawerWithTheRest },
   { name: 'deployDrawerPhone', fn: deployDrawerPhone },
   { name: 'deployChoiceDeploysAtOnce', fn: deployChoiceDeploysAtOnce, writes: ['/api/monitor/slots/deploy'] },
