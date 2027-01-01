@@ -180,7 +180,7 @@ async function open(browser, phone, from, inWindow) {
   if (from) await page.goto(`${at.url.replace('127.0.0.1', 'localhost')}/${from}`);
   const entries = await page.evaluate(() => history.length);
   await page.goto(`${at.url}/groups/garden${inWindow ? '' : '?manage'}`);
-  await page.locator(inWindow ? '#group-drawer-open:visible, #group-channels:visible' : '#manage-tab-bans').first().waitFor();
+  await page.locator(inWindow ? '#group-drawer-open:not([disabled]):visible, #group-channels:visible' : '#manage-tab-bans').first().waitFor();
   const until = async (read, want, what) => {
     const end = Date.now() + 4000;
     while (JSON.stringify(read()) !== JSON.stringify(want) && Date.now() < end) await wait(20);
@@ -1421,6 +1421,7 @@ CASES['channel window, about: told while settings are open, a refusal of setting
 };
 CASES['channel window, about: told over a refusal of settings on a wide screen that turns narrow, the refusal comes after its ok'] = async (it) => {
   await it.page.setViewportSize({ width: 1280, height: 800 });
+  await it.page.locator('#group-drawer-open').waitFor({ state: 'detached' });
   const { refused, left, ok, shows } = await windowThenSettings(it, 'about', 'words');
   await it.page.evaluate(() => document.activeElement.blur());
   await left();
