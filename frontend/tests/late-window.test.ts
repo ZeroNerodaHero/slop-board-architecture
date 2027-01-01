@@ -10596,6 +10596,28 @@ const breaksNow = async () => {
   lost = null
 }
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [what, end, why] of [
+      ['a broken database', () => says(503, { error: 'database error' }), 'database error'],
+      ['no answer', () => { throw new DOMException('The operation timed out.', 'TimeoutError') }, 'no answer']
+    ] as [string, () => Response, string][])
+      test(`settings: the other roles of a pick with a deleted one are told with the reason of their own save, ${what}, ${how}, saved by ${by}`, async () => {
+        await openOne()
+        for (const id of ['role-red', 'role-blue', 'cooldown-30']) await press(`channel-${id}`)
+        slow = /^PUT /
+        await save()
+        deletes('red')
+        await elsewhere({})
+        await letsGo(ROLE_GONE)
+        type('channel-name', 'news')
+        await save()
+        await letsGo(how === 'at once' ? BREAKS : null)
+        await letsGo([ROLES_PUT, end])
+        await answerAll()
+        assert.deepEqual([has('channel-name'), lit('role-blue'), inWindow()], [true, [true], `channel visibility ${how === 'in turn' ? 'and name ' : ''}not saved: ${why}`])
+      })
+
 test('settings: who sees a channel that was refused is not sent again when the connection breaks at the cooldown behind it, and the cooldown and the name are stored', async () => {
   await openOne()
   await roleRefused(() => nameAndSave('news'))
