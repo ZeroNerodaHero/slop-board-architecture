@@ -11431,6 +11431,55 @@ test('settings: a rename that is out stays a reason when the older save of the s
   await pass(1000)
 })
 
+for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })], ['a lost link', noLink]] as const)
+  test(`channel window: left open after two saves without an answer, the name of the first, shown meanwhile and saved again, does not count as saved after ${lostBy}`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    for (const name of ['news', 'second']) {
+      type('channel-edit-name', name)
+      lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+      await submit('channel-edit-name')
+      await pass(12_000)
+      lost = null
+    }
+    await heardRenamed('one', 'news')
+    type('channel-edit-name', 'news')
+    lost = [/^PUT /, answer]
+    await submit('channel-edit-name')
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown.length, propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], [true, 1, 'news', false])
+    windowSent()
+    await submit('channel-edit-name')
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['news'], false])
+  })
+
+for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })], ['a lost link', noLink]] as const)
+  test(`channel window: another owner's name typed while her own rename is out that gets no answer, and saved then, does not count as saved after ${lostBy}`, async () => {
+    await arrive('/groups/slop')
+    await press('channel-edit-one')
+    type('channel-edit-name', 'second')
+    slow = PUT_ONE
+    await submit('channel-edit-name')
+    await heardRenamed('one', 'garden')
+    type('channel-edit-name', 'garden')
+    slow = null
+    lost = [PUT_ONE, () => says(502, { error: 'no answer here' })]
+    waits.splice(0).forEach((one) => one.go())
+    await pass(12_000)
+    assert.equal(has(SHUT.edit), true)
+    lost = [/^PUT /, answer]
+    await submit('channel-edit-name')
+    await pass(12_000)
+    lost = null
+    assert.deepEqual([has(SHUT.edit), stage.shown.length, propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], [true, 1, 'garden', false])
+    windowSent()
+    await submit('channel-edit-name')
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['garden'], false])
+  })
+
 const newsSecondNews = async (from: 'window' | 'settings') => {
   await nameLate()
   await pressAgain('name', 'second')
