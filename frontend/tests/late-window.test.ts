@@ -5149,7 +5149,7 @@ for (const by of ['the keys', 'the button']) {
       if (after) await elsewhere(after)
       const none = [false, false, false, false]
       assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, lostBefore, true])
-      for (let n = 0; n < 2; n += 1) {
+      for (let n = 0; n < 3; n += 1) {
         await savesNothing()
         assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [none, 'channel visibility not saved: pick everyone or a role', true])
       }
@@ -5265,7 +5265,7 @@ for (const by of ['the keys', 'the button']) {
   }
   const bare = [false, false, false, false]
   const asksTwice = async () => {
-    for (let n = 0; n < 2; n += 1) {
+    for (let n = 0; n < 3; n += 1) {
       await savesNothing()
       assert.deepEqual([allLit(), inWindow(), keys.save!.dirty], [bare, 'channel visibility not saved: pick everyone or a role', true])
     }
@@ -6780,7 +6780,7 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual([allLit(), inWindow()], [only('red', ...theirs), line])
       numbered(10)
       await kept('news', ...theirs, 'red', 'blue')
-      assert.deepEqual([allLit(), inWindow()], [only('red', 'blue', ...theirs), ''])
+      assert.deepEqual([has('channel-name') && allLit(), inWindow()], [by === 'the keys' && only('red', 'blue', ...theirs), ''])
     })
 
   test(`everyone is sent again over a lost list of roles picked after it while the channel is kept to a role, saved by ${by}`, async () => {
@@ -23712,6 +23712,8 @@ for (const how of ['in turn', 'at once'])
         room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'solo' } : one)), roles: room.roles.map((one) => ({ ...one, channels: ['solo'] })) as never }
         heard({ what: 'seers' })
         await pass(600)
+        assert.equal(has('channel-name'), by === 'the keys')
+        if (by === 'the button') await press('channel-open-solo')
         assert.deepEqual(shows(), [[], true, [false, true, true], ''])
         await press('channel-seers-everyone')
         await submit('channel-name')
@@ -24271,10 +24273,11 @@ for (const how of ['in turn', 'at once'])
         room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'solo' } : one)), roles: room.roles.map((one) => ({ ...one, channels: ['solo'] })) as never }
         heard({ what: 'seers' })
         await pass(300)
+        if (by === 'the button') return assert.deepEqual(shows(), [[], false, false, ''])
         assert.deepEqual(shows(), [[], true, [false, true, true], ''])
         await save()
         await pass(600)
-        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], by === 'the keys', ''])
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], true, ''])
       })
 
 for (const how of ['in turn', 'at once'])
@@ -24921,3 +24924,50 @@ for (const [answer, why, names, parts] of COOLDOWN_ENDS)
           await pass(600)
           assert.deepEqual([stage.shown, inWindow()], [[], ''])
         })
+
+for (const ends of ['her lost role is back on the channel', 'another owner has overtaken her lost save'])
+  for (const how of ['in turn', 'at once'])
+    for (const by of ['the button', 'the keys'])
+      test(`the form that only the line about a lost role held open ${by === 'the button' ? 'closes' : 'stays open'} when ${ends}, ${how}, saved by ${by}`, async () => {
+        const isBack = ends.startsWith('her')
+        const keptTo = async (save_seq: number, ...roles: string[]) => {
+          const name = room.channels.find(({ uid }) => uid === 'one')!.name
+          room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })), roles: room.roles.map((one) => ({ ...one, channels: roles.includes(one.id) ? [name] : [] })) } as never
+          heard({ what: 'seers' })
+          await pass(300)
+        }
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, uid: 'one' } : one)) } as never
+        await keptTo(7)
+        await openOne()
+        slow = /^PUT /
+        await press('channel-cooldown-15')
+        await saveKey()
+        await press('channel-role-red')
+        await saveKey()
+        lost = [/roles$/, () => says(503, { error: 'database error' })]
+        for (let n = 0; n < 3; n += 1) {
+          await answerAll()
+          await pass(1000)
+        }
+        lost = null
+        await press('channel-cancel')
+        await press('channel-open-one')
+        puts.length = 0
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await save()
+        const hears = async () => {
+          room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] }] } as never
+          await keptTo(8, 'green')
+        }
+        if (how === 'at once') await heldTwice(hears)
+        else await hears()
+        await answerAll()
+        await pass(600)
+        slow = null
+        const line = 'channel visibility not saved: database error'
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], true, line])
+        await keptTo(9, ...(isBack ? ['red', 'green'] : ['blue']))
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow(), stage.shown], [[], by === 'the keys', '', []])
+      })
