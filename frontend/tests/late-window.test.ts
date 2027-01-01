@@ -9545,6 +9545,35 @@ test('settings: the old name put back in the form whose rename got no answer sta
   assert.deepEqual([puts, has('channel-name')], [['garden "one"'], false])
 })
 
+for (const leaves of [false, true])
+  for (const byKey of [false, true])
+    test(`settings: the old name saved over her own waiting rename is the one sent at once when ${leaves ? 'the page is left' : 'the connection breaks'}${byKey ? ', by key' : ''}`, async () => {
+      const first = async () => {
+        type('channel-name', 'news')
+        await pickAndSave('channel-cooldown-30')
+      }
+      const again = async () => {
+        type('channel-name', 'on')
+        type('channel-name', 'one')
+        await (byKey ? saveKey() : submit('channel-name'))
+      }
+      if (leaves) {
+        await openOne()
+        slow = /^PUT /
+        await first()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        await again()
+        windowSent()
+        await pageEnds()
+      } else {
+        const held = await carriedAtOnce(first, again)
+        await goAll(held)
+      }
+      assert.deepEqual(windowSent().map(({ name }) => name), ['one'])
+      assert.ok(puts.some((put) => put.endsWith('/cooldown 30')))
+    })
+
 const ONE_UNREAD = /^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/
 const windowAgain = async (name: string, byKey: boolean) => {
   type('channel-edit-name', name)
