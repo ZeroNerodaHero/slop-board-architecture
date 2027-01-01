@@ -1903,11 +1903,46 @@ test("a role taken back beside another owner's, sent at once behind an everyone 
   assert.deepEqual([has('channel-name'), stage.shown], [false, []])
 })
 
+test("an everyone from before cancel that a role replaced is not sent again with a name, once the role is taken back beside another owner's", async () => {
+  byOther({ hidden: true })
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-role-red'))
+  await elsewhere({ roles: ['blue'], hidden: false })
+  await press('channel-role-red')
+  await nameAndSave('news')
+  let breaks = 2
+  lost = [/^PUT /, () => {
+    breaks -= 1
+    if (breaks === 0) lost = null
+    return noLink()
+  }]
+  await goAll(held)
+  assert.equal(breaks, 0)
+  assert.deepEqual([puts.filter((put) => put.endsWith('roles []')), puts.at(-1)], [[], 'one "news"'])
+})
+
+test('everyone picked before cancel, and again by taking the last role away in the form opened again, is stored beside what another owner picks meanwhile', async () => {
+  byOther({ roles: ['red'] })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await pickAndSave('channel-role-red')
+  await elsewhere({ roles: ['red', 'blue'] })
+  lost = [/^PUT /, () => {
+    lost = null
+    return noLink()
+  }]
+  await answerAll()
+  await pass(1000)
+  assert.deepEqual([puts.at(-1), parts.at(-1), has('channel-name')], ['one/roles []', undefined, false])
+})
+
 test('a role taken away in the form opened again, sent at once behind an everyone from before cancel, keeps the other role', async () => {
   byOther({ roles: ['red', 'blue'] })
   const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-role-red'))
   await goAll(held)
-  assert.deepEqual([puts, has('channel-name'), stage.shown], [['one/roles ["blue"]'], false, []])
+  assert.deepEqual([puts, parts.at(-1), has('channel-name'), stage.shown], [['one/roles ["blue"]'], undefined, false, []])
 })
 
 test('the last role taken away before cancel and deleted meanwhile does not light everyone in the form opened again', async () => {
