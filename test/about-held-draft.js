@@ -44,6 +44,7 @@ const go = (tab, path) =>
     history.pushState(null, '', to);
     dispatchEvent(new PopStateEvent('popstate'));
   }, path);
+const sheetIsGone = (tab) => until(() => tab.evaluate(() => !history.state?.mobileSheet), 'the step back of the closed sheet');
 const gaveWay = ({ other, pressed, reload }) => async (at) => {
   const { api, tab } = at;
   Object.assign(api, { save: 'down', publish: 'down' });
@@ -55,6 +56,7 @@ const gaveWay = ({ other, pressed, reload }) => async (at) => {
     await at.press('#about-retry-save');
     await wait(500);
   }
+  await sheetIsGone(tab);
   await go(tab, '/no-such-page');
   await tab.locator('#profile-page').waitFor({ state: 'detached' });
   await wait(400);
