@@ -1981,6 +1981,14 @@ function settledOn(draft: ChannelDraft, item: Channel): ChannelDraft {
   return { ...draft, rests: undefined, lent: undefined, given: undefined, touched: undefined, emptied: undefined, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles: draft.roles, hidden: item.hidden, theirs: false } };
 }
 
+function nothingLeft(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  const { was, tried, picked, landed } = draft;
+  const isOwnStored = landed === true || (!was.hidden && !draft.hidSince);
+  if (picked?.seers !== true || tried.seers.length > 0 || was.roles.length > 0 || seersPicked(draft) !== 'hidden' || !isOwnStored || isOpenToAll(room, item) || (!landed && !item.hidden)) return draft;
+  const roles = keptIds(room, item);
+  return { ...draft, roles, landed: undefined, asked: undefined, opened: false, closed: item.hidden, picked: { ...picked, seers: undefined }, was: { ...was, roles, hidden: item.hidden, theirs: false } };
+}
+
 function rested(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   return !isResting(draft) || isWaiting(draft, room) ? draft : settledOn(draft, item);
 }
@@ -2052,7 +2060,7 @@ function followed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, made);
   const from = item ? withOlder(made, room, item) : made;
   const draft = item ? withGiven(rested(from, room, item), room, item) : from;
-  return item ? hiddenSince(renewed(everyoneHeard(draft, room, item), room), room, item) : draft;
+  return item ? hiddenSince(renewed(nothingLeft(everyoneHeard(draft, room, item), room, item), room), room, item) : draft;
 }
 
 function isSettled(now: ChannelDraft, press: ChannelDraft, room: GroupRoom): boolean {
@@ -2740,10 +2748,23 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const form = inRoom(now);
     const item = channelOf(roomNow(room).channels, form);
     if (item && isLeftBare(form, roomNow(room), item)) return true;
-    return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || (seersPicked(form) === 'hidden' && !givesWay(form))));
+    return stillAsks(form) || (!open.aside && (form.picked?.seers === 'shown' || ((form.picked?.seers === true || form.tried.seers.length > 0) && seersPicked(form) === 'hidden' && !givesWay(form))));
   }
 
   const showTheirs = (open: ChannelDraft) => inOpening(open)((now) => (inRoom(now).landed || (isKeptByOthers(now, roomNow(room)) && !givesWay(now)) ? withKept(inRoom(now), roomNow(room)) : withPage(withTheirs(now, roomNow(room)), roomNow(room))));
+
+  function closeAsStored(open: ChannelDraft) {
+    if (!orders || !isAsking(open)) return;
+    closeForm(open, (now) => (now && sameOpening(now, open) && isAsStored(inRoom(now), open, roomNow(room)) ? null : now));
+  }
+
+  function keepsAsking(press: ChannelDraft) {
+    const form = openNow.current;
+    if (!form || !sameOpening(form, press) || press.tried.seers.length === 0 || press.aside || press.picked?.seers !== true || seersPicked(press) !== 'hidden') return;
+    const seen = inRoom(form);
+    if (seen.asked !== true || seen.picked?.seers || seersPicked(seen) !== 'hidden' || !channelOf(roomNow(room).channels, seen)?.hidden) return;
+    inOpening(press)((now) => ({ ...inRoom(now), hidSince: true, picked: { ...now.picked, seers: true } }));
+  }
 
   function askedAgain(open: ChannelDraft) {
     const shown = openNow.current;
@@ -3012,10 +3033,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       return { ...next, picked: { ...next.picked, seers: 'shown' }, tried: { ...next.tried, seers: now && !now.hidden ? unheard(all, keptIds(roomNow(room), now)) : all } };
     };
     const [, seersEnd, cooldownEnd, nameEnd] = ends;
-    const closeStored = () => {
-      if (!orders || stay || turnedDown.length > 0 || !isAsking(open) || asksNow(open)) return;
-      closeForm(open, (now) => (now && sameOpening(now, open) && isAsStored(inRoom(now), open, roomNow(room)) ? null : now));
-    };
+    const closeStored = () => !stay && turnedDown.length === 0 && closeAsStored(open);
     const isGone = seersEnd.status === 'rejected' && roleGone(seersEnd.reason);
     const takenOffNow = seers && sameOpening(asking, open) && !left.includes('seers') ? ownUntick(asking, live, item) : [];
     const nameStored = name !== undefined && isBehind() && nameEnd.status === 'fulfilled' && !left.includes('name');
@@ -3145,6 +3163,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (!same()) return;
     const live = found ?? room;
     if (waited) inOpening(asked)((now) => ({ ...followed({ ...withPickOverAll(settledOf(now), live), saved: false }, live), saved: now.saved }));
+    if (leaving && orders) keepsAsking(wantedOf.current.get(asked.opening) ?? asked);
     const wanted = settledOf(wantedOf.current.get(asked.opening) ?? asked);
     const known = { ...pressed, name: wanted.from };
     const item = found ? channelOf(found.channels, wanted) : known;
@@ -3163,6 +3182,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const clean = cleanName(open.name);
     const inOpen = inOpening(open);
     let drawn = open;
+    let mayClose = false;
     const close = () => closeForm(open, (now) => (now && (isAnswerStored(open, now, roomNow(room)) || (withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)))) ? null : now));
     if (waited) {
       const before = last.current;
@@ -3316,6 +3336,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside && !open.gone, beside };
           if (orders) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
           if (!stay && turnedDown.length === 0 && !open.gone && !(beside && asksNow(open))) close();
+          mayClose = !stay && turnedDown.length === 0;
         }
         if (left.length > 0 && same()) showStored(open, left);
         if (isResting(open)) last.current = null;
@@ -3328,9 +3349,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (orders && !cut.aborted && same()) inOpen((now) => hiddenAfterAll(now, open, roomNow(room)));
     } finally {
       if (aside && !cut.aborted) {
+        keepsAsking(open);
         tellQuestion(press, drawn);
       }
       if (orders && !cut.aborted) showTheirs(open);
+      if (mayClose && !cut.aborted) closeAsStored(open);
       if (!cut.aborted) {
         for (const [field, err] of whys) press.failed(err, field);
         tellUnsent(press, open, unsent);
