@@ -2792,8 +2792,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (shown && asksNow(open)) asked.current = { shown, isOther: !alikeChannel(shown, open) };
   }
 
+  const isDeleted = (open: ChannelDraft): boolean => {
+    const here = roomFollowed(server);
+    return !!here && !channelOf(here.channels, open);
+  };
+
   function tellQuestion(press: Press, open: ChannelDraft) {
-    if (asksNow(open)) press.failed(new Error(PICK_WHO), 'seers');
+    if (!isDeleted(open) && asksNow(open)) press.failed(new Error(PICK_WHO), 'seers');
     else press.overtaken('seers');
     askedAgain(open);
   }
@@ -2804,8 +2809,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isOver = fields.includes('seers') && item !== undefined && isWaitOver(waiting, now, item);
     for (const field of fields) press.unsent(field, isOver && field === 'seers' ? NO_ROLE : NO_POWER);
     if (fields.includes('seers')) inOpening(waiting)((one) => withoutWait(one, now));
-    const here = roomFollowed(server);
-    if (fields.length > 0 && here && !channelOf(here.channels, open)) endsGone(press, open);
+    if (fields.length > 0 && isDeleted(open)) endsGone(press, open);
   }
 
   function tellGone(press: Press, open: ChannelDraft, item: Channel, live: GroupRoom) {
@@ -3016,8 +3020,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const itemNow = channelOf(roomNow(room).channels, open);
     const isReplaced = !item.hidden && itemNow !== undefined && keptIds(roomNow(room), itemNow).length > 0 && seersWord(keptIds(roomNow(room), itemNow)) !== seersWord(keptIds(live, item));
     const isOver = asks && owed.seers === undefined && (isReplaced || (item.hidden === true && (doubts.length === 0 || read.has(open.opening)))) && !asksNow(asking);
+    const isUnasked = asks && isDeleted(open);
     if (isOver) press.overtaken('seers');
-    else if (asks) ends[0] = { status: 'rejected', reason: pick };
+    else if (asks && !isUnasked) ends[0] = { status: 'rejected', reason: pick };
     (['seers', 'seers', 'cooldown', 'name'] as const).forEach((field, i) => {
       const end = ends[i];
       if (end?.status !== 'rejected') return;
@@ -3025,6 +3030,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (i === 1 && end.reason !== pick) noteUnanswered(open, end.reason);
       if (i > 0) for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, end.reason);
     });
+    if (isUnasked) press.gone();
     if (leavesOlder) keepsOlder(press, open);
     if (aside) tellQuestion(press, open);
     if (asideBefore) press.overtaken('seers');

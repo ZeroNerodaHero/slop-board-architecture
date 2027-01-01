@@ -17906,3 +17906,37 @@ for (const how of ['in turn', 'at once'])
         await pass(300)
         assert.deepEqual([puts, has('channel-name'), inWindow()], [[`${sent}/roles ["red"]`], false, ''])
       })
+
+const channelDeleted = async () => {
+  room = { ...room, channels: room.channels.filter((one) => one.uid !== 'one') }
+  heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+  await pass(300)
+}
+const redLeftInDoubt = async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  puts.length = 0
+}
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the keys', 'the button'])
+    for (const [from, starts] of [['a role that got no answer', redLeftInDoubt], ['a role ticked on and off', redOnAndOff]] as const)
+      for (const [answer, says404] of [['is stored', false], ['is refused', true]] as const)
+        test(`settings: a channel deleted after cancel while its name was out is not asked about, the name ${answer}, ${how}, after ${from}, saved by ${by}`, async () => {
+          await starts()
+          slow = /^PUT /
+          type('channel-name', 'solo')
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+          await press('channel-cancel')
+          await (how === 'at once' ? heldTwice(channelDeleted) : channelDeleted())
+          assert.equal(waits.length, 1)
+          if (says404) lost = [/^PUT .*one/, () => says(404, { error: 'no such channel' })]
+          for (let n = 0; n < 3 && waits.length > 0; n += 1) {
+            await answerAll()
+            await pass(100)
+          }
+          await pass(300)
+          assert.deepEqual([rolePuts(), inWindow()], [[], says404 ? 'channel name not saved: no such channel' : ''])
+        })
