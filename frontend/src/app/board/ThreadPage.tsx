@@ -472,7 +472,7 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
         audio: !!item.audio
       })
     },
-    [pinPost]
+    [pinPost, setReply]
   )
   const onQuote = useCallback(
     (id: number) => {
@@ -803,7 +803,6 @@ export function ThreadPage({ spec, phone = false }: { spec: Board; phone?: boole
             items={shots}
             at={at}
             thumbs
-            shown={shots.map((shot) => (shot.kind === 'picture' ? shot.id : shot.video.poster))}
             onStep={shots.length > 1 ? (by) => setView((cur) => (cur ? { ...cur, key: stepIn(shots, cur.key, by) ?? cur.key } : cur)) : undefined}
             onClose={() => setView(null)}
           />

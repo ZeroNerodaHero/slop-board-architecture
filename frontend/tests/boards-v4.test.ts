@@ -244,7 +244,7 @@ test('board errors say the api text or the offline line, in one shared dialog', 
 test('thread images keep a fixed ratio and open in the group viewer', () => {
   assert.match(thread, /<PostAttachments/)
   assert.match(thread, /<MediaView/)
-  assert.match(thread, /shown=\{shots\.map\(\(shot\) => \(shot\.kind === 'picture' \? shot\.id : shot\.video\.poster\)\)\}/)
+  assert.doesNotMatch(thread.slice(thread.indexOf('<MediaView')).split('/>')[0]!, /shown=/)
   assert.match(attachRow, /ratio=\{ratioOf\(entry\.image\.aspect\)\}/)
   assert.match(thread, /OpenMediaContext/)
   assert.doesNotMatch(thread, /expand image|collapse image|function Shot/)
