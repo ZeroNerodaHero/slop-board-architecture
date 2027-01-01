@@ -4645,6 +4645,24 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [NOTED])
     })
 
+  for (const back of ['news', 'one'])
+    for (const how of ['in turn', 'at once'])
+      test(`the line of a lost repeat stays when the name ${back === 'news' ? 'that is still being saved' : 'from before'} is typed back and saved ${how}, saved by ${by}`, async () => {
+        await openedBefore(undefined, true)
+        puts.length = 0
+        slow = /^PUT /
+        for (const name of back === 'news' ? ['news', 'more', 'news'] : ['news', 'one']) {
+          type('channel-name', name)
+          await save()
+        }
+        if (how === 'at once') await heldTwice(async () => {})
+        await answerAll()
+        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [NOTED])
+      })
+
   for (const how of ['alone', 'in turn', 'at once']) {
     const saved = how === 'alone' ? 'of nothing' : `of a name sent ${how}`
     for (const [what, start, ends] of LINE_GOES)

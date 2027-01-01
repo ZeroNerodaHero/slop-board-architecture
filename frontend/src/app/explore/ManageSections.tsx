@@ -2631,6 +2631,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return isFollowing(open) && isNotHeld(canLand, over.filter((id) => !open.given?.includes(id)), live, now, isHere);
   }
 
+  const isStillOut = (open: ChannelDraft, live: GroupRoom, item: Channel, n: number): boolean => orders && !open.picked?.seers && seersOwed(open, live, item, n) === null && mayLandLate(open);
+
   const asLate = (part: Part, open: ChannelDraft): Part => ({ ...part, owed: true, isLate: true, answers: undefined, stored: () => !mayLandLate(open) });
 
   function dropOlderDoubts(stored: ChannelDraft) {
@@ -3101,7 +3103,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll && !owesName) {
         const asks = orders && (open.aside || before.beside);
         if (!before.saved && !asks) return;
-        press.owes(asks ? channelParts(open, live, item).filter((part) => part.field === 'seers').map(asQuestion) : [], !before.saved);
+        const isOwnLost = !asks && isStillOut(open, live, item, turn.pressed.n);
+        const seersOnly = asks || isOwnLost ? channelParts(open, live, item).filter((part) => part.field === 'seers') : [];
+        press.owes(asks ? seersOnly.map(asQuestion) : seersOnly.map((part) => asLate(part, open)), !before.saved);
+        if (isOwnLost) keepsOlder(press, open);
         if (asks) tellQuestion(press, open);
         if (!before.saved) return;
         return stay ? undefined : close();
@@ -3166,7 +3171,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);
-    const isOwnLost = orders && !open.picked?.seers && seersOwed(open, live, item, turn.pressed.n) === null && mayLandLate(open);
+    const isOwnLost = isStillOut(open, live, item, turn.pressed.n);
     const leavesOlder = !aside && !isHeldBack && (isOwnLost || (mayStillArrive(open, live, item) && parts.some((part) => part.answers !== undefined)));
     const asOlder = (part: Part): Part => (isOwnLost && part.field === 'seers' ? asLate(part, open) : part.answers ? { ...part, owed: false, answers: undefined } : part);
     press.owes(isHeldBack ? parts.map(heldBack(open)) : aside || (orders && unticks.length === 0 && seersOwed(open, live, item, turn.pressed.n) === 'pick') ? parts.map(asQuestion) : leavesOlder ? parts.map(asOlder) : parts);
