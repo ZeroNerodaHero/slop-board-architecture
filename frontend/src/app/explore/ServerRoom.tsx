@@ -147,7 +147,7 @@ import {
   withoutUnsaved,
   withUnsaved
 } from '@/infra/refusal-told';
-import { inPartOrder, namedByChannel, namesOf, partsTold, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
+import { inPartOrder, lateOf, namedByChannel, namesOf, partsTold, refusalWords, type Tell, undone, type Unsaved, unsavedText } from '@/infra/unsaved';
 import { inTurn } from '@/infra/in-turn';
 import { Overtaken, surelyNotDone, Unknown } from '@/infra/press';
 import { groupTabTitle } from '@/infra/tab-title';
@@ -2368,6 +2368,8 @@ function ManageDialog({
       }}
       onClose={(event) => {
         if (event.target !== event.currentTarget) return;
+        const late = told.line.unsaved && lateOf(told.line.unsaved);
+        if (late) onUnsaved(late);
         onClose();
       }}
       className={cn(

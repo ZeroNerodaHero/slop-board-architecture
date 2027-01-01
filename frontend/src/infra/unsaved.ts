@@ -13,6 +13,12 @@ export interface Unsaved {
   of?: Titles;
   named?: string[];
   over?: true;
+  late?: Late;
+}
+
+interface Late {
+  unsaved: Unsaved;
+  isOut: () => boolean;
 }
 
 export type Titles = Record<string, string>;
@@ -33,6 +39,7 @@ export interface Part {
   value: string;
   by?: number;
   owed?: boolean;
+  isLate?: true;
   answers?: string;
   stored: () => boolean;
   untold?: (n: number) => void;
@@ -115,12 +122,16 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
   const merged = named && of && eachTogether(now, next, of);
-  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each, kept: merged.kept }) };
+  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each, kept: merged.kept }), ...((next.late ?? now.late) && { late: next.late ?? now.late }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
   const [channel] = Object.keys(unsaved.of ?? {});
   return channel ? { ...unsaved, named: unsaved.whats.map((what) => channel + what.slice(what.indexOf(' '))) } : unsaved;
+}
+
+export function lateOf({ late, of }: Unsaved): Unsaved | null {
+  return late?.isOut() ? namedByChannel({ ...late.unsaved, ...(of && { of }) }) : null;
 }
 
 export function namesOf(whats: string[]): string {
@@ -331,6 +342,8 @@ function settles(book: Book): { end: SavesEnd; endOf: (field: string) => SavesEn
     each: left.map((one) => one.why ?? ''),
     alone: book.presses === 1 && !left.some((one) => one.unsent)
   };
+  const late = left.filter((one) => one.isLate && one.why !== null);
+  if (late.length > 0) told.late = { unsaved: { whats: late.map((one) => one.what), whys: together(late.flatMap((one) => one.why ?? []), []), alone: false }, isOut: () => late.some((one) => !one.stored()) };
   book.tell(told, Object.fromEntries(left.map((one) => [one.field, one.by])));
   const endOf = (of: Owed[]): SavesEnd => (of.length === 0 ? 'stored' : of.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored');
   return { end: endOf(left), endOf: (field) => endOf(left.filter((one) => one.field === field)) };

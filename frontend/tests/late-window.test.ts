@@ -3943,6 +3943,50 @@ for (const by of ['the keys', 'the button']) {
     await savesNothing()
     assert.deepEqual([allLit(), inWindow()], [[false, false, false, true], PICK_ONE])
   })
+  const NOTED = 'group-action-error: not saved: could not reach the server'
+  const savesBeside = async (how: string) => {
+    if (how === 'alone') return savesNothing()
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await save()
+    if (how === 'at once') {
+      await press('channel-cooldown-15')
+      await save()
+      await heldTwice(async () => {})
+    }
+    await answerAll()
+  }
+
+  for (const how of ['alone', 'in turn', 'at once'])
+    for (const after of [undefined, { roles: ['green'] }] as (ByOther | undefined)[]) {
+      const where = after ? 'kept to another role since' : 'opened before the break'
+      test(`the line of a lost repeat stays after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`} in a channel ${where}, saved by ${by}`, async () => {
+        await openedBefore()
+        if (after) await elsewhere(after)
+        await savesBeside(how)
+        assert.equal(inWindow(), lostBefore)
+      })
+
+      test(`a lost repeat that can still arrive is told in a notice when settings are closed after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`} in a channel ${where}, saved by ${by}`, async () => {
+        await openedBefore()
+        if (after) await elsewhere(after)
+        await savesBeside(how)
+        assert.deepEqual(stage.shown, [])
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [NOTED])
+      })
+    }
+
+  for (const how of ['alone', 'at once'])
+    test(`a lost repeat that arrived after a save ${how === 'alone' ? 'of nothing' : 'of a name sent at once'} is not told when settings are closed, saved by ${by}`, async () => {
+      await openedBefore()
+      await savesBeside(how)
+      await elsewhere({ roles: ['blue'] })
+      await shut()
+      await pass(1000)
+      assert.deepEqual(stage.shown, [])
+    })
 
   for (const beside of [false, true])
     test(`everyone does not light by itself when the waiting role is unticked after the repeat was lost and another owner takes the last other one off, and her save asks${beside ? ' and stores the name beside it' : ''}, saved by ${by}`, async () => {
