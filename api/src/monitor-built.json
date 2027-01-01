@@ -5320,7 +5320,7 @@
       "date": "2026-12-07",
       "pr": 620,
       "how": [
-        "Tabs are overview, users, groups, blog, boards and accounts.",
+        "The side bar has overview, users, groups, blog, boards, news, bans, uploads and accounts.",
         "It has its own sign-in, and people can be allowed to only look, or to edit too."
       ],
       "also": [
@@ -5580,7 +5580,7 @@
       "group": "admin",
       "name": "ban from boards",
       "what": "Ban a person from posting on the boards.",
-      "where": "admin.nodentity.xyz, boards, bans, or ban on a thread or post",
+      "where": "admin.nodentity.xyz, bans, or ban on a thread or post",
       "date": "2026-12-17",
       "pr": 921,
       "how": [
@@ -5601,7 +5601,7 @@
       "group": "admin",
       "name": "uploads and take down",
       "what": "See the newest board uploads as a grid of pictures and take a bad one down.",
-      "where": "admin.nodentity.xyz, boards, uploads",
+      "where": "admin.nodentity.xyz, uploads",
       "link": "https://admin.nodentity.xyz/",
       "date": "2026-12-18",
       "pr": 1071,
@@ -5623,7 +5623,7 @@
       "group": "admin",
       "name": "news editor",
       "what": "Write the site news with a live preview.",
-      "where": "admin.nodentity.xyz, boards, news",
+      "where": "admin.nodentity.xyz, news",
       "link": "https://admin.nodentity.xyz/",
       "date": "2026-12-24",
       "pr": 1803,

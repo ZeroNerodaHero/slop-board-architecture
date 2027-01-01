@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import { boardImageUrl, boardThumbUrl, type BoardUpload, listUploads, takeDownUpload } from './api';
 import { size } from './audit-words';
-import { Bar, byId, IconAction, More, useAsk, usePaged, When } from './board-kit';
+import { byId, IconAction, More, useAsk, usePaged, When } from './board-kit';
 import { linkClick, postPath } from './nav';
 import { Chip, Cut, LoadFailed } from './ui';
 
@@ -135,8 +135,8 @@ function Waiting() {
   );
 }
 
-export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const uploads = usePaged('uploads-note', listUploads, byId, onRefused);
+export function UploadsView({ onRefused }: { onRefused: () => void }) {
+  const uploads = usePaged('uploads-note', listUploads, byId, onRefused, true);
   const [taken, setTaken] = useState<ReadonlySet<string>>(new Set());
   const { ask, dialog } = useAsk(onRefused, 'upload-ask', () => undefined);
   const takeDown = (u: BoardUpload) =>
@@ -149,7 +149,6 @@ export function UploadsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: (
   const { rows } = uploads;
   return (
     <>
-      <Bar tabs={tabs} />
       {uploads.error && !rows ? (
         <LoadFailed id="uploads-error" error={uploads.error} busy={uploads.busy} onRetry={uploads.refresh} />
       ) : !rows ? (

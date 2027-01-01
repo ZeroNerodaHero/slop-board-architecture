@@ -4,6 +4,9 @@ export type Route =
   | { kind: 'overview' }
   | { kind: 'accounts' }
   | { kind: 'blog' }
+  | { kind: 'news' }
+  | { kind: 'bans' }
+  | { kind: 'uploads' }
   | { kind: 'search'; list: 'users' | 'groups' }
   | { kind: 'user'; id: string }
   | { kind: 'group'; name: string }
@@ -20,6 +23,8 @@ export function routeOf(path: string): Route {
   if (/^\/groups\/?$/.test(path)) return { kind: 'search', list: 'groups' };
   if (/^\/accounts\/?$/.test(path)) return { kind: 'accounts' };
   if (/^\/blog\/?$/.test(path)) return { kind: 'blog' };
+  const page = /^\/(news|bans|uploads)\/?$/.exec(path);
+  if (page) return { kind: page[1] as 'news' | 'bans' | 'uploads' };
   if (/^\/boards\/?$/.test(path)) return { kind: 'boards' };
   const b = /^\/boards\/([^/]+)(?:\/([^/]+))?\/?$/.exec(path);
   if (b) {
@@ -95,10 +100,17 @@ export function leaveThread(slug: string): void {
   window.dispatchEvent(new Event(EVENT));
 }
 
+let stepped = false;
+
+export const steppedHere = () => stepped;
+
 export function useRoute(): Route {
   const [route, setRoute] = useState<Route>(() => routeOf(window.location.pathname));
   useEffect(() => {
-    const sync = () => setRoute(routeOf(window.location.pathname));
+    const sync = (e: Event) => {
+      stepped = e.type === 'popstate';
+      setRoute(routeOf(window.location.pathname));
+    };
     window.addEventListener('popstate', sync);
     window.addEventListener(EVENT, sync);
     return () => {

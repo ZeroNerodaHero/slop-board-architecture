@@ -80,8 +80,7 @@ async function open(browser, site, { width = 1440, state = {}, theme = 'dark' } 
   page.setDefaultTimeout(15000);
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
-  await page.goto(`${site.url}/boards`);
-  await page.locator('#boards-view [data-value="uploads"]').click();
+  await page.goto(`${site.url}/uploads`);
   if (!state.hold) await page.locator('#uploads li, #uploads-error, p:text-is("no uploads")').first().waitFor();
   return page;
 }

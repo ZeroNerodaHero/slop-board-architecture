@@ -178,10 +178,15 @@ The stats mod tab's writes append `mod.allow.add`, `mod.allow.remove` and `mod.i
 
 ## boards
 
-The `boards` page (edit level only) has four tabs: `boards` (`new board`, edit, order, archive,
-threads and posts), `news` (write, publish, edit, delete; below), `bans` (ban, lift) and `uploads` (every
-file posted to the boards, newest first, with a link to its post, and `take down` behind a confirm
-that names the post).
+Four entries of the side bar, drawn at the edit level only (`TABS` in `Shell.tsx`), each with its own
+address: `boards` (`/boards`: `new board`, edit, order, archive, threads and posts), `news` (`/news`: write,
+publish, edit, delete; below), `bans` (`/bans`: ban, lift) and `uploads` (`/uploads`: every file posted to the
+boards, newest first, with a link to its post, and `take down` behind a confirm that names the post).
+Without the edit level these addresses show the overview. A board and its threads keep `boards` marked.
+
+The browser's back and forward to one of the four show the rows it had loaded at once (`KeptLists` in
+`board-kit.tsx`), so the browser finds its scroll place, and load them again behind. The side bar starts
+at the first page.
 
 `uploads` is a grid (`Uploads.tsx`): a square preview from the picture's small copy (`?thumb=320`, the
 picture itself when there is none), under it the age and the size. Two icons lie on the preview: go to, and take
@@ -227,8 +232,8 @@ The browser calls `/api/boards-admin/<tail>` on admin-api, which forwards to
 
 Wiring, in the `.env` that `./scripts/deploy.sh admin` reads:
 
-- `OPS_TOKEN`: the same value as the main api's `OPS_TOKEN`, 16+ characters. Empty or short, every
-  tab says `boards are not wired`.
+- `OPS_TOKEN`: the same value as the main api's `OPS_TOKEN`, 16+ characters. Empty or short, all four
+  say `boards are not wired`.
 - `API_URL`: default `http://api:4000`, the `api` container on `nodentity_default`. Point it at the
   api admin-api can reach if that container is not on the node.
 

@@ -132,3 +132,12 @@ test('a link with a modifier key is left to the browser', () => {
   press({});
   assert.equal(opened, 1);
 });
+
+test('news, bans and uploads have addresses of their own', () => {
+  for (const kind of ['news', 'bans', 'uploads']) {
+    assert.deepEqual(routeOf(`/${kind}`), { kind });
+    assert.deepEqual(routeOf(`/${kind}/`), { kind });
+    assert.deepEqual(routeOf(`/${kind}/more`), { kind: 'overview' });
+    assert.deepEqual(routeOf(`/boards/${kind}`), { kind: 'board', slug: kind });
+  }
+});

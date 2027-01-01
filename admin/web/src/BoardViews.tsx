@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 
 import { type BoardBan, deleteNews, liftBan, listBans, listNews, type NewsItem } from './api';
 import { exact } from './audit-words';
@@ -8,13 +8,13 @@ import { Button, Chip, Tooltip } from './ui';
 
 const banned = (b: BoardBan) => b.user ?? (b.netHashPrefix ? `network ${b.netHashPrefix}` : `poster ${b.posterHashPrefix}`);
 
-export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const bans = usePaged('bans-note', listBans, byId, onRefused);
+export function BansView({ onRefused }: { onRefused: () => void }) {
+  const bans = usePaged('bans-note', listBans, byId, onRefused, true);
   const [adding, setAdding] = useState(false);
   const { ask, dialog } = useAsk(onRefused, 'ban-ask', bans.refresh);
   return (
     <>
-      <Bar tabs={tabs}>
+      <Bar>
         <Button id="ban-new" variant="outline" onClick={() => setAdding(true)}>
           add ban
         </Button>
@@ -57,13 +57,13 @@ export function BansView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () =
   );
 }
 
-export function NewsView({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const news = usePaged('news-note', listNews, byId, onRefused);
+export function NewsView({ onRefused }: { onRefused: () => void }) {
+  const news = usePaged('news-note', listNews, byId, onRefused, true);
   const [editing, setEditing] = useState<NewsItem | 'new' | null>(null);
   const { ask, dialog } = useAsk(onRefused, 'news-ask', news.refresh);
   return (
     <>
-      <Bar tabs={tabs}>
+      <Bar>
         <Button id="news-new" variant="outline" onClick={() => setEditing('new')}>
           add news
         </Button>
