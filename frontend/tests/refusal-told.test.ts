@@ -157,3 +157,23 @@ test('the line of a channel carries its name only while another channel is open'
     assert.deepEqual(namedIn(now, { opening: 3, key: 'music' }), ['garden cooldown'])
   }
 })
+
+const MUSIC = { opening: 1, key: 'music' }
+const inForm = { whats: ['channel name'], whys: ['name taken'], alone: false, of: { music: '#music' } }
+const ofNews = { whats: ['channel cooldown'], whys: ['not allowed'], alone: false, of: { news: '#news' } }
+const WHERE = [
+  ['the form is out of sight', { line: true, form: false }, ['channel name'], [false, true]],
+  ['the top line is out of sight', { line: false, form: true }, ['channel cooldown'], [true, false]],
+  ['both are in sight', { line: true, form: true }, undefined, [false, false]]
+] as const
+for (const [what, sights, noticed, quiet] of WHERE)
+  for (const [first, second] of [[inForm, ofNews], [ofNews, inForm]])
+    test(`each of two refusals is spoken by its own line when that is in sight, and else by the notice: ${what}, ${first === inForm ? 'the open channel' : 'the other channel'} first`, () => {
+      const now = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, first!, MUSIC, sights), second!, MUSIC, sights)
+      assert.deepEqual([noticeOf(now, false).unsaved?.whats, now.quiet, now.form?.quiet], [noticed, ...quiet])
+    })
+
+test('words that move from the form into the line are not spoken again', () => {
+  const now = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: true })
+  assert.deepEqual([told.inPlace(now, null).line.unsaved?.whats, told.inPlace(now, null).quiet], [['channel name'], true])
+})

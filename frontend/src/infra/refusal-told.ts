@@ -23,6 +23,7 @@ interface InForm {
   opening: number;
   unsaved: Unsaved;
   where: Place;
+  quiet: boolean;
 }
 
 export interface Told {
@@ -79,11 +80,9 @@ function without(unsaved: Unsaved | null, { whats, whys }: Unsaved): Unsaved | n
   return left.whats.length > 0 && left.whys.length > 0 ? left : null;
 }
 
-const isNoticed = ({ where, form }: Told): boolean => [...Object.values(where), form?.where].includes('notice');
-
 function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
-  const noticed = !inSight || isNoticed(now);
-  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: noticed, ...(now.form && { form: now.form }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.over && { over: now.over }) };
+  const noticed = !inSight || Object.values(now.where).includes('notice');
+  return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
 export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
@@ -117,7 +116,7 @@ export function inPlace(now: Told, open: OpenForm | null): Told {
   if (!form || form.opening === open?.opening) return beside(now, open);
   const wheres = now.line.unsaved ? [now.where.unsaved, form.where] : [form.where];
   const parts = withPart(partsOf(now), form.unsaved);
-  return beside({ ...withParts(rest, parts), where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
+  return beside({ ...withParts(rest, parts), quiet: true, where: { ...now.where, unsaved: (['notice', 'line', 'closed'] as const).find((where) => wheres.includes(where)) ?? 'line' } }, open);
 }
 
 export const lineParts = (shown: Told): readonly Unsaved[] => partsOf(shown);
@@ -131,8 +130,8 @@ export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sig
     const more = withParts(left, withPart(parts, next));
     return told(more, { ...at.line, unsaved: more.line.unsaved }, 'unsaved', sights.line);
   }
-  const noticed = !sights.form || isNoticed(at);
-  return { ...withParts(left, parts), where: at.where, quiet: noticed, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line' } };
+  const noticed = !sights.form || at.form?.where === 'notice';
+  return { ...withParts(left, parts), where: at.where, quiet: at.quiet, form: { opening: open.opening, unsaved: withMore(left.form?.unsaved ?? null, next), where: noticed ? 'notice' : 'line', quiet: !sights.form } };
 }
 
 const isOver = (one: Unsaved, over: Unsaved): boolean => !over.of || !one.of || isAbout(one, over);
