@@ -18614,7 +18614,8 @@ for (const how of ['in turn', 'at once'])
       })
     test(`settings: the line of a question that was cancelled stays when another owner changes only the cooldown, a name saved ${how} by ${by}`, async () => {
       await cancelledQuestion('hidden', how, by, () => type('channel-name', 'solo'))
-      await elsewhere({ cooldown: 30 })
+      room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'solo', cooldown: 30 } : one)) }
+      heard({ what: 'seers' })
       await pass(300)
       assert.equal(inWindow(), '#solo visibility not saved: pick everyone or a role')
     })
@@ -18702,4 +18703,36 @@ for (const opened of [false, true])
     await submit('channel-name')
     await pass(300)
     assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+  })
+
+const namedNow = () => [stage.shown.length > 0, whats.at(-1)]
+for (const [where, told] of [
+  ['in the line over another channel', async () => { await press('channel-cancel'); await press('channel-open-two') }],
+  ['as a notice over the page', async () => shut()]
+] as const)
+  for (const [what, fill] of [['cooldown', picksCooldown(30)], ['visibility', picksRole]] as const)
+    test(`a refused ${what} told ${where} takes the channel's new name when another owner renames it`, async () => {
+      await openOne()
+      await savedLate(fill)
+      await told()
+      await refusedNow()
+      const isLine = where.startsWith('in the line')
+      const names = () => (isLine ? inWindow() : namedNow())
+      assert.deepEqual(names(), isLine ? `#one ${what} not saved: not allowed` : [true, `#one ${what}`])
+      await renamedTo('theirs')
+      assert.deepEqual(names(), isLine ? `#theirs ${what} not saved: not allowed` : [true, `#theirs ${what}`])
+    })
+for (const on of ['settings', 'the page'])
+  test(`a question told as a notice over ${on} takes the channel's new name when another owner renames it`, async () => {
+    await askedOverHidden()
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await (on === 'settings' ? press('manage-tab-roles') : shut())
+    await answerAll()
+    await pass(600)
+    const first = whats.at(-1)
+    room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name: 'theirs' } : one)) } as never
+    heard({ what: 'channel_renamed', channel: 'solo', name: 'theirs', uid: 'one' })
+    await pass(300)
+    assert.deepEqual([first, whats.at(-1)], ['#solo visibility', '#theirs visibility'])
   })

@@ -4,7 +4,7 @@ import { messageOf, refusedForSure } from '@/infra/api';
 import { onAccountLeft } from '@/infra/atoms/auth-atoms';
 import { Overtaken, surelyNotDone } from '@/infra/press';
 import { store } from '@/infra/store';
-import { NAMES_THE_PRESS, namedByChannel, undone, type Unsaved, withMore } from '@/infra/unsaved';
+import { NAMES_THE_PRESS, namedByChannel, type Titles, undone, type Unsaved, withMore } from '@/infra/unsaved';
 
 export interface PressError {
   what: string | null;
@@ -155,6 +155,22 @@ const withoutOver = (now: Told, over: Unsaved): Told => {
 export function withoutUnsaved(now: Told, over: Unsaved, phone: boolean): Told {
   if (phone || now.where.unsaved === 'notice' || now.form?.where === 'notice') return { ...now, over };
   return withoutOver(now, over);
+}
+
+export function retitled(unsaved: Unsaved, titles: Titles): Unsaved {
+  const { of } = unsaved;
+  const isNew = ([channel, title]: [string, string]) => Object.hasOwn(titles, channel) && titles[channel] !== title;
+  return of && Object.entries(of).some(isNew) ? { ...unsaved, of: Object.fromEntries(Object.entries(of).map(([channel, title]) => [channel, titles[channel] ?? title])) } : unsaved;
+}
+
+export function toldNow(now: Told, titles: Titles): Told {
+  const { line, form, parts } = now;
+  return {
+    ...now,
+    line: { ...line, unsaved: line.unsaved && retitled(line.unsaved, titles) },
+    ...(form && { form: { ...form, unsaved: retitled(form.unsaved, titles) } }),
+    ...(parts && { parts: parts.map((one) => retitled(one, titles)) })
+  };
 }
 
 export const noticeClosed = (now: Told, kind: Kind, phone: boolean): Told => {
