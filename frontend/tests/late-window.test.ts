@@ -14709,8 +14709,167 @@ for (const own of ['the first save of the form opened again', 'a later save of t
     await letsGo(SEERS_REFUSED)
     await letsGo(BREAKS)
     await answerAll()
-    assert.ok(puts.slice(1).includes('one/roles ["red"]'))
+    assert.deepEqual(puts.slice(1).filter((put) => put.includes('/roles')), ['one/roles ["red"]'])
   })
+
+test('settings: a role saved by the form before cancel goes out when the form opened again took it off and that list is refused', async () => {
+  await openOne()
+  await picksRole()
+  slow = /^PUT /
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  await letsGo(SEERS_REFUSED)
+  puts.length = 0
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.deepEqual([puts.filter((put) => put.includes('/roles')), inWindow()], [['one/roles ["red"]'], `channel visibility not saved: ${SEERS_NO}`])
+})
+
+const withGreenOne = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] as never }] })
+const SEERS_LINE = `channel visibility not saved: ${SEERS_NO}`
+test('settings: everyone of the form before cancel is not sent when a later list of the form opened again is refused, and the channel stays kept', async () => {
+  withGreenOne()
+  byOther({ roles: ['red'] })
+  await openOne()
+  await press('channel-seers-everyone')
+  slow = /^PUT /
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-blue')
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  await press('channel-role-green')
+  await press('channel-cooldown-60')
+  await submit('channel-name')
+  await letsGo([/^PUT /, noLink])
+  await letsGo(SEERS_REFUSED)
+  puts.length = 0
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.deepEqual([puts, lit('role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/cooldown 60'], [true, true], SEERS_LINE])
+})
+
+test('settings: a list of the form opened again goes out as that form shows it when everyone of the form before cancel breaks', async () => {
+  withGreenOne()
+  byOther({ roles: ['green'] })
+  await openOne()
+  await press('channel-seers-everyone')
+  slow = /^PUT /
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-role-red')
+  await press('channel-role-blue')
+  await submit('channel-name')
+  puts.length = 0
+  await letsGo(BREAKS)
+  const shown = ['red', 'blue'].filter((id) => lit(`role-${id}`)[0])
+  await answerAll()
+  assert.deepEqual([shown, puts.at(-1)], [['red', 'blue'], 'one/roles ["red","blue"]'])
+})
+
+test('settings: a role taken off without an answer is still taken off when a later list of the same form is refused and the connection breaks', async () => {
+  withGreenOne()
+  byOther({ roles: ['red', 'blue'] })
+  await openOne()
+  await press('channel-role-blue')
+  slow = /^PUT /
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  await press('channel-role-green')
+  await press('channel-cooldown-60')
+  await submit('channel-name')
+  await letsGo([/^PUT /, noLink])
+  await letsGo(SEERS_REFUSED)
+  puts.length = 0
+  parts.length = 0
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.deepEqual([puts, parts, lit('role-red', 'role-blue', 'role-green'), inWindow()], [['one/cooldown 60', 'one/roles ["red"]', 'one/cooldown 60'], [{ add: [], remove: ['blue'] }], [true, false, true], SEERS_LINE])
+})
+
+test('settings: a cooldown of the form opened again goes out, and not the one from before cancel, when a later one is refused and the connection breaks', async () => {
+  await openOne()
+  await picksCooldown(15)()
+  slow = /^PUT /
+  await submit('channel-name')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await press('channel-cooldown-30')
+  await submit('channel-name')
+  await letsGo(BREAKS)
+  await press('channel-cooldown-60')
+  type('channel-name', 'news')
+  await submit('channel-name')
+  await letsGo([/^PUT /, noLink])
+  await letsGo(COOLDOWN_REFUSED)
+  puts.length = 0
+  await letsGo(BREAKS)
+  await answerAll()
+  assert.deepEqual([puts.filter((put) => put.includes('cooldown')), lit('cooldown-60'), inWindow()], [['one/cooldown 30'], [true], 'channel cooldown not saved: not allowed'])
+})
+
+for (const landed of [true, false]) {
+  const how = landed ? 'stored without an answer' : 'lost'
+  test(`settings: a role of the form before cancel that was ${how} does not come back when a list of the form opened again was stored and a later one is refused`, async () => {
+    withGreenOne()
+    await openOne()
+    await press('channel-role-red')
+    slow = /^PUT /
+    await submit('channel-name')
+    await letsGo(BREAKS)
+    if (landed) await elsewhere({ roles: ['red'] })
+    await press('channel-cancel')
+    await press('channel-open-one')
+    if (lit('role-red')[0]) await press('channel-role-red')
+    await press('channel-role-blue')
+    await submit('channel-name')
+    await letsGo([/^PUT /, noLink])
+    await press('channel-role-green')
+    await press('channel-cooldown-30')
+    await submit('channel-name')
+    await letsGo(null)
+    await elsewhere({ roles: ['blue'] })
+    await letsGo(SEERS_REFUSED)
+    puts.length = 0
+    await letsGo(BREAKS)
+    await letsGo([/roles$/, NOTHING_WRITTEN])
+    await answerAll()
+    assert.deepEqual([puts.filter((put) => put.includes('/roles')), lit('role-red', 'role-blue', 'role-green'), inWindow()], [[], [false, true, true], SEERS_LINE])
+  })
+
+  test(`settings: a list that was stored is not sent again when two later connections break, the role before it ${how}`, async () => {
+    await openOne()
+    await press('channel-role-red')
+    slow = /^PUT /
+    await submit('channel-name')
+    await letsGo(BREAKS)
+    if (landed) await elsewhere({ roles: ['red'] })
+    await press('channel-role-red')
+    await press('channel-role-blue')
+    await press('channel-cooldown-30')
+    await submit('channel-name')
+    await letsGo([/^PUT /, noLink])
+    type('channel-name', 'news')
+    await submit('channel-name')
+    await letsGo(null)
+    await elsewhere({ roles: ['blue'] })
+    puts.length = 0
+    await letsGo(BREAKS)
+    await letsGo([/^PUT /, noLink])
+    await answerAll()
+    assert.deepEqual([puts.filter((put) => put.includes('/roles')), lit('role-red', 'role-blue'), inWindow()], [[], [false, true], 'channel cooldown and name not saved: could not reach the server'])
+  })
+}
 
 for (const how of ['in turn', 'at once'])
   for (const leaves of ['cancel', 'closing settings'])
