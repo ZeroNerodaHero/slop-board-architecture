@@ -1,10 +1,10 @@
 import { type RemixiconComponentType, RiPlayFill } from '@remixicon/react';
-import { type ComponentProps, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ComponentProps, createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { ApiError, boardImageUrl, type Page } from './api';
 import { ago, exact } from './audit-words';
 import { cn } from './cn';
-import { linkClick } from './nav';
+import { linkClick, steppedHere } from './nav';
 import { Button, buttonClass, ConfirmDialog, ExternalLink, LoadFailed, Notice, Segmented, Tooltip } from './ui';
 
 function failWith(err: unknown, onRefused: () => void, show: (text: string) => void) {
@@ -24,10 +24,25 @@ export const byId = (row: { id: string | number }) => row.id;
 
 export const bySlug = (row: { slug: string }) => row.slug;
 
-export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Page<T>>, keyOf: (row: T) => string | number, onRefused: () => void) {
-  const [rows, setRows] = useState<T[] | null>(null);
-  const [pages, setPages] = useState(0);
-  const [more, setMore] = useState(false);
+interface Kept {
+  rows: unknown[];
+  pages: number;
+  more: boolean;
+}
+
+const Lists = createContext<Map<string, Kept> | null>(null);
+
+export function KeptLists({ children }: { children: ReactNode }) {
+  const [lists] = useState(() => new Map<string, Kept>());
+  return <Lists.Provider value={lists}>{children}</Lists.Provider>;
+}
+
+export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Page<T>>, keyOf: (row: T) => string | number, onRefused: () => void, keep = false) {
+  const lists = useContext(Lists);
+  const [start] = useState(() => (keep && steppedHere() ? lists?.get(id) : undefined));
+  const [rows, setRows] = useState<T[] | null>((start?.rows as T[] | undefined) ?? null);
+  const [pages, setPages] = useState(start?.pages ?? 0);
+  const [more, setMore] = useState(start?.more ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -63,7 +78,11 @@ export function usePaged<T>(id: string, fetchPage: (page: number) => Promise<Pag
     [fetchPage, keyOf, onRefused]
   );
 
-  useEffect(() => load(0, 1, []), [load]);
+  useEffect(() => load(0, Math.max(1, start?.pages ?? 0), []), [load, start]);
+
+  useEffect(() => {
+    if (keep && rows) lists?.set(id, { rows, pages, more });
+  }, [keep, lists, id, rows, pages, more]);
 
   return {
     rows,
@@ -269,13 +288,8 @@ export function More({ id, more, busy, onMore }: { id: string; more: boolean; bu
   );
 }
 
-export function Bar({ tabs, children }: { tabs: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      {tabs}
-      {children}
-    </div>
-  );
+export function Bar({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-2">{children}</div>;
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

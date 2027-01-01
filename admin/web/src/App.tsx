@@ -6,8 +6,10 @@ import { Blog } from './Blog';
 import { sendBeforeSignOut, watchLeaving, writeAs } from './blog-saves';
 import { ApiError, type Editing, getMe, GITHUB_START, gitHubLogOut, logIn, logOut, type Me } from './api';
 import { AuditPanel } from './Audit';
+import { KeptLists } from './board-kit';
 import { Boards } from './Boards';
 import { BoardThreads } from './BoardThreads';
+import { BansView, NewsView } from './BoardViews';
 import { ChangePassword } from './ChangePassword';
 import { GroupPage } from './GroupPage';
 import { boardPath, go, isAuditPath, leaveThread, useRoute } from './nav';
@@ -16,6 +18,7 @@ import { type Kind, Search } from './Search';
 import { Shell, type Tab } from './Shell';
 import { ThemeToggle } from './theme';
 import { Button, Notice, Tooltip } from './ui';
+import { UploadsView } from './Uploads';
 import { UserPage } from './UserPage';
 
 type State = { kind: 'loading' } | { kind: 'failed' } | { kind: 'out'; me: Me } | { kind: 'in'; user: string | null; me: Me };
@@ -114,8 +117,13 @@ export function App() {
   const canEdit = state.me.editing === 'on';
   const manager = Boolean(state.me.manager);
   const account = state.me.account ?? null;
-  const editOnly = route.kind === 'blog' || route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread';
-  const fallback = (route.kind === 'accounts' && !manager) || (editOnly && !canEdit);
+  const editTab: Tab | null =
+    route.kind === 'board' || route.kind === 'thread'
+      ? 'boards'
+      : route.kind === 'blog' || route.kind === 'boards' || route.kind === 'news' || route.kind === 'bans' || route.kind === 'uploads'
+        ? route.kind
+        : null;
+  const fallback = (route.kind === 'accounts' && !manager) || (editTab !== null && !canEdit);
   const tab: Tab =
     route.kind === 'group'
       ? 'groups'
@@ -123,13 +131,11 @@ export function App() {
         ? 'users'
         : route.kind === 'search'
           ? route.list
-          : route.kind === 'blog' && canEdit
-            ? 'blog'
-            : (route.kind === 'boards' || route.kind === 'board' || route.kind === 'thread') && canEdit
-              ? 'boards'
-              : route.kind === 'accounts' && manager
-                ? 'accounts'
-                : 'overview';
+          : editTab && canEdit
+            ? editTab
+            : route.kind === 'accounts' && manager
+              ? 'accounts'
+              : 'overview';
   const back =
     route.kind === 'user'
       ? { label: 'back to search', onBack: () => go('/users') }
@@ -165,7 +171,12 @@ export function App() {
       {route.kind === 'group' && <GroupPage key={route.name} slug={route.name} onRefused={refresh} />}
       {route.kind === 'accounts' && manager && <Accounts onRefused={refresh} />}
       {route.kind === 'blog' && canEdit && <Blog key={accountOf(state.me)} onRefused={refresh} />}
-      {route.kind === 'boards' && canEdit && <Boards onRefused={refresh} />}
+      <KeptLists key={`lists-${accountOf(state.me)}`}>
+        {route.kind === 'boards' && canEdit && <Boards onRefused={refresh} />}
+        {route.kind === 'news' && canEdit && <NewsView onRefused={refresh} />}
+        {route.kind === 'bans' && canEdit && <BansView onRefused={refresh} />}
+        {route.kind === 'uploads' && canEdit && <UploadsView onRefused={refresh} />}
+      </KeptLists>
       {(route.kind === 'board' || route.kind === 'thread') && canEdit && (
         <BoardThreads key={route.slug} slug={route.slug} thread={route.kind === 'thread' ? route.thread : null} onRefused={refresh} />
       )}

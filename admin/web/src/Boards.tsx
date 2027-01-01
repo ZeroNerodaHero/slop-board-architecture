@@ -1,18 +1,12 @@
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react';
+import { type MouseEvent, useRef, useState } from 'react';
 
 import { archiveBoard, type Board, listBoards, restoreBoard, setBoardOrder } from './api';
 import { Bar, bySlug, FOCUS, List, plural, ROW, useAsk, useFail, usePaged } from './board-kit';
 import { BoardForm } from './BoardForms';
-import { BansView, NewsView } from './BoardViews';
 import { cn } from './cn';
 import { boardPath, go, linkClick } from './nav';
 import { DragHandle, movedTo, useReorder } from './Reorderable';
-import { Button, Chip, Segmented } from './ui';
-import { UploadsView } from './Uploads';
-
-const VIEWS = ['boards', 'news', 'bans', 'uploads'] as const;
-
-type View = (typeof VIEWS)[number];
+import { Button, Chip } from './ui';
 
 export function openRow(path: string, open: () => void = () => go(path)) {
   return (e: MouseEvent<HTMLElement>) => {
@@ -30,20 +24,7 @@ export function categoriesOf(boards: readonly Board[]): string[] {
 const allBoards = () => listBoards().then((r) => ({ rows: r.boards, page: 0, more: false }));
 
 export function Boards({ onRefused }: { onRefused: () => void }) {
-  const [view, setView] = useState<View>('boards');
-  const tabs = <Segmented id="boards-view" label="view" value={view} options={VIEWS} onPick={setView} />;
-  return (
-    <div id="boards-page" className="flex min-w-0 flex-col gap-4">
-      {view === 'boards' && <BoardList tabs={tabs} onRefused={onRefused} />}
-      {view === 'news' && <NewsView tabs={tabs} onRefused={onRefused} />}
-      {view === 'bans' && <BansView tabs={tabs} onRefused={onRefused} />}
-      {view === 'uploads' && <UploadsView tabs={tabs} onRefused={onRefused} />}
-    </div>
-  );
-}
-
-function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void }) {
-  const boards = usePaged('boards-note', allBoards, bySlug, onRefused);
+  const boards = usePaged('boards-note', allBoards, bySlug, onRefused, true);
   const [adding, setAdding] = useState(false);
   const { fail, notice } = useFail(onRefused, 'boards-fail');
   const { ask, dialog } = useAsk(onRefused, 'board-ask', boards.refresh);
@@ -85,7 +66,7 @@ function BoardList({ tabs, onRefused }: { tabs: ReactNode; onRefused: () => void
 
   return (
     <>
-      <Bar tabs={tabs}>
+      <Bar>
         <Button id="board-new" variant="outline" onClick={() => setAdding(true)}>
           new board
         </Button>

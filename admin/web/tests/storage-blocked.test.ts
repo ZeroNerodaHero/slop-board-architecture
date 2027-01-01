@@ -156,9 +156,11 @@ const line = Array.from({ length: N }, () => 1);
 const board = { slug: 'random', title: 'random', description: '', belong: '', dont: '', note: '', hue: 20, slots: 150, bumpLimit: 300, postMax: 4000, strictSfw: false, autoArchive: true, siteModsOnly: false, category: 'other', threads: 0, position: 0, archivedAt: null };
 const totals = { users: 1, groups: 1, joins: 1, follows: 1, dms: 1, messages: 1, active_24h: 1, active_7d: 1, channels: 1, emotes: 1 };
 let user: string | null = 'ann';
+let editing = 'on';
+let manager = false;
 
 function answer(path: string, range: string | null): unknown {
-  if (path === '/api/me') return { user, github: null, editing: 'on' };
+  if (path === '/api/me') return { user, github: null, editing, manager };
   if (path === '/api/login') return { user: (user = 'ann') };
   if (path === '/api/site') return { online: 1, voice: 0 };
   if (path === '/api/overview') {
@@ -215,6 +217,8 @@ afterEach(() => {
   kept = {};
   storage = 'working';
   user = 'ann';
+  editing = 'on';
+  manager = false;
   wide = true;
   threadPage = () => null;
 });
@@ -434,4 +438,90 @@ test('computer: a loaded thread, or a list with no further page, asks for nothin
   threadPage = (page) => pageOf(page, false);
   await open('/boards/random/far-1');
   assert.deepEqual(looked, []);
+});
+
+const entries = () =>
+  all()
+    .filter((node) => node.attrs.role === 'tab' && node.attrs.id?.startsWith('tab-'))
+    .map((node) => node.attrs.id.slice(4));
+const marked = () =>
+  all()
+    .filter((node) => node.attrs.id?.startsWith('tab-') && node.attrs['aria-selected'] === 'true')
+    .map((node) => node.attrs.id.slice(4));
+
+for (const [who, edits, manages, seen] of [
+  ['the owner', 'on', true, 'overview users groups blog boards news bans uploads accounts'],
+  ['an editor', 'on', false, 'overview users groups blog boards news bans uploads'],
+  ['a viewer', 'off', false, 'overview users groups']
+] as const) {
+  test(`${who} sees these side bar entries: ${seen}`, async () => {
+    editing = edits;
+    manager = manages;
+    await open('/');
+    assert.deepEqual(entries(), seen.split(' '));
+  });
+}
+
+for (const [path, tab, asks] of [
+  ['/boards', 'boards', 'boards'],
+  ['/boards/random', 'boards', 'boards/random/threads'],
+  ['/boards/random/a-1', 'boards', 'boards/random/threads/a-1/posts'],
+  ['/news', 'news', 'news'],
+  ['/bans', 'bans', 'board-bans'],
+  ['/uploads', 'uploads', 'board-uploads']
+]) {
+  test(`${path} marks ${tab} and loads its own page`, async () => {
+    await open(path);
+    assert.deepEqual(marked(), [tab]);
+    assert.ok(asked.includes(`/api/boards-admin/${asks}`), asked.join(' '));
+    assert.ok(!shown('boards-view'));
+  });
+
+  test(`${path} shows a viewer the overview`, async () => {
+    editing = 'off';
+    await open(path);
+    assert.deepEqual(marked(), ['overview']);
+    assert.ok(!asked.some((a) => a.startsWith('/api/boards-admin/')));
+  });
+}
+
+test('back to the uploads shows the pages loaded before, and the side bar starts at the first page', async () => {
+  const upload = (id: string) => ({ id, kind: 'pdf', board: 'random', thread: 'a-1', post: 1, poster: null, removed: false, createdAt: 1 });
+  const plain = globalThis.fetch;
+  const pages: number[] = [];
+  let hold: Promise<void> | null = null;
+  globalThis.fetch = (async (input: string) => {
+    const url = new URL(input, 'http://localhost');
+    if (url.pathname !== '/api/boards-admin/board-uploads') return plain(input);
+    const page = Number(url.searchParams.get('page') ?? 0);
+    pages.push(page);
+    await hold;
+    return new Response(JSON.stringify({ rows: [upload(`u${page}`)], page, more: page < 2 }), { headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    await open('/uploads');
+    trail();
+    await press('id', 'uploads-more');
+    assert.ok(shown('upload-take-down-u0') && shown('upload-take-down-u1'));
+    await visit('/boards/random/a-1');
+    assert.ok(!shown('uploads'));
+    let release = nothing as () => void;
+    hold = new Promise((done) => (release = done));
+    pages.length = 0;
+    history.back();
+    await settle();
+    assert.equal(location.pathname, '/uploads');
+    assert.ok(shown('upload-take-down-u0') && shown('upload-take-down-u1'));
+    assert.deepEqual([...new Set(pages)], [0, 1]);
+    release();
+    await settle();
+    assert.ok(shown('upload-take-down-u1'));
+    await press('id', 'tab-bans');
+    pages.length = 0;
+    await press('id', 'tab-uploads');
+    assert.deepEqual([...new Set(pages)], [0]);
+    assert.ok(!shown('upload-take-down-u1'));
+  } finally {
+    globalThis.fetch = plain;
+  }
 });
