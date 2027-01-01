@@ -4850,14 +4850,32 @@ for (const by of ['the keys', 'the button']) {
           assert.deepEqual([inWindow(), has('channel-name')], [ends === 'left' ? '' : '#news visibility not saved: could not reach the server', false])
           if (ends === 'left') return
           await pageNamed('news', room.roles.map((one) => one.id))
+          if (left) {
+            seenAt(7)
+            heard({ what: 'seers' })
+            await pass(300)
+          }
           await press('channel-open-news')
+          if (left) {
+            slow = /^PUT /
+            await press('channel-cooldown-15')
+            await saveKey()
+          }
           await press('channel-role-green')
-          if (left) lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
           await submit('channel-name')
+          if (left) {
+            turns.length = 0
+            puts.length = 0
+            room = { ...room, roles: room.roles.map((one) => ({ ...one, channels: one.id === 'blue' ? ['news'] : [] })) as never }
+            seenAt(9)
+            lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+            await answerAll()
+            assert.deepEqual([rolePuts().length, (turns.at(-1) as { seen?: number }).seen], [1, 7])
+          }
           await pass(1000)
           lost = null
           if (left) {
-            assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: changed somewhere else', true])
+            assert.deepEqual([inWindow(), has('channel-name'), lit('role-blue', 'role-green')], ['channel visibility not saved: changed somewhere else', true, [true, false]])
             await press('channel-cooldown-30')
             await submit('channel-name')
             await pass(1000)
