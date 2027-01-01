@@ -22518,7 +22518,7 @@ for (const [how, goes] of GONE) {
     assert.deepEqual([puts, inWindow(), stage.shown.length], [['one "news"'], '', 1])
   })
 
-  test(`a list told when ${how} is not told again with the cooldown beside it`, async () => {
+  test(`a list and the cooldown refused beside it are told in one notice when ${how}`, async () => {
     await openOne()
     await press('channel-role-red')
     await saveLost('roles', noLink)
@@ -22528,13 +22528,15 @@ for (const [how, goes] of GONE) {
     await submit('channel-name')
     await pass(50)
     await isGone()
-    const first = whats.at(-1)
+    assert.deepEqual(stage.shown, [])
     lost = [/cooldown/, () => says(403, { error: 'not allowed' })]
     await answerAll()
     lost = null
+    await pass(600)
+    assert.deepEqual([stage.shown, whats.at(-1)], [['group-action-error: not saved: not allowed'], '#one visibility and cooldown'])
     notice.close?.()
     await settle()
-    assert.deepEqual([first, whats.at(-1)], ['#one visibility', '#one cooldown'])
+    assert.deepEqual(stage.shown, [])
   })
 
   for (const [ends, answer, why] of [
@@ -24114,7 +24116,7 @@ for (const how of ['in turn', 'at once'])
             await pass(300)
           }
           assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', power ? ['group-action-error: not saved: not allowed'] : []])
-          if (power) assert.match(String(whats.at(-1)), /^#(one|news) visibility$/)
+          if (power) assert.match(String(whats.at(-1)), second ? /^#(one|news) visibility and cooldown$/ : /^#(one|news) visibility$/)
         })
 
 const POWER_GONE = 'channel visibility not saved: not allowed'
@@ -24254,4 +24256,42 @@ for (const maker of [true, false])
           await saveKey()
           await pass(600)
           assert.deepEqual([rolePuts(), puts.at(-1), inWindow()], [[], 'news "songs"', ''])
+        })
+
+const COOLDOWN_ENDS: [string, string | null, string, RegExp][] = [
+  ['is refused', 'not allowed', 'that names the cooldown too', /^#(one|news) visibility and cooldown$/],
+  ['is refused for another reason', OUT_OF_RANGE, 'that names the cooldown with its own reason', /^#(one|news) visibility and cooldown$/],
+  ['is stored', null, 'of its own', /^#(one|news) visibility$/]
+]
+for (const [answer, why, names, parts] of COOLDOWN_ENDS)
+  for (const what of ['a cooldown', 'a name and a cooldown'])
+    for (const cancels of [false, true])
+      for (const by of ['the button', 'the keys'])
+        test(`a role taken off a hidden channel and saved with ${what} is told in one notice ${names} when the channel leaves her page with the power and the cooldown ${answer}${cancels ? ', after cancel' : ', the form still open'}, saved by ${by}`, async () => {
+          byOther({ hidden: true })
+          await openOne()
+          await press('channel-role-red')
+          await saveKey()
+          await elsewhere({ roles: ['red'], hidden: false })
+          await press('channel-role-red')
+          slow = /^PUT /
+          if (what !== 'a cooldown') type('channel-name', 'news')
+          await press('channel-cooldown-15')
+          await (by === 'the keys' ? saveKey() : submit('channel-name'))
+          if (cancels) await press('channel-cancel')
+          GONE[1]![1]()
+          heard({ what: 'seers' })
+          await pass(600)
+          assert.deepEqual(stage.shown, [])
+          if (why) lost = [/cooldown$/, () => says(why === OUT_OF_RANGE ? 400 : 403, { error: why })]
+          for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+            await answerAll()
+            await pass(600)
+          }
+          lost = null
+          assert.deepEqual(stage.shown, [`group-action-error: not saved: not allowed${why && why !== 'not allowed' ? `, ${why}` : ''}`])
+          assert.match(String(whats.at(-1)), parts)
+          closeNotice()
+          await pass(600)
+          assert.deepEqual([stage.shown, inWindow()], [[], ''])
         })

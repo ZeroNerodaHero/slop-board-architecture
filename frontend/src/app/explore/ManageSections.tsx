@@ -2741,6 +2741,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const [read] = useState(() => new Set<number>());
   const [closed] = useState(() => new Set<number>());
   const listsOut = useRef(new Map<number, number>());
+  const cooldownsOut = useRef(new Map<number, number>());
+  const tellsAfter = useRef(new Map<number, () => void>());
   const [lastSeen] = useState(() => new Map<number, { item: Channel; word: string }>());
   const [toldGone] = useState(() => new Set<number>());
   const [sure, setSure] = useState<Channel | null>(null);
@@ -2776,7 +2778,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const waits = isResting(now) && !(item && isAllHeld(now, live, item));
     const inDoubt = now.picked?.seers === true && now.tried.seers.length > 0 && seersPicked(now) !== word;
     if (!asks && !waits && !inDoubt) return;
-    tellBarred(now, seen.item);
+    if ((cooldownsOut.current.get(now.opening) ?? 0) > 0) tellsAfter.current.set(now.opening, () => !toldGone.has(now.opening) && tellBarred(now, seen.item));
+    else tellBarred(now, seen.item);
   }
   function tellBarred(now: ChannelDraft, item: Channel) {
     toldGone.add(now.opening);
@@ -2798,6 +2801,20 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     } finally {
       out(-1);
     }
+  }
+  function whileCooldownOut({ opening }: ChannelDraft, sent: Promise<void>): Promise<void> {
+    const same = sameAccount();
+    const out = (more: number) => cooldownsOut.current.set(opening, (cooldownsOut.current.get(opening) ?? 0) + more);
+    const ended = () => {
+      out(-1);
+      const tells = tellsAfter.current.get(opening);
+      if (!tells || cooldownsOut.current.get(opening) !== 0) return;
+      tellsAfter.current.delete(opening);
+      if (same()) tells();
+    };
+    out(1);
+    void sent.then(ended, ended);
+    return sent;
   }
   async function untilHeard<T>(draft: ChannelDraft, sent: Promise<T>): Promise<T> {
     if (seersPicked(draft) !== 'everyone') return sent;
@@ -3121,8 +3138,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       }
       tell(isApart ? namedByChannel(told) : told);
     };
+    const sends = (press: Press, waited: boolean, turn: Turn<ChannelDraft>) => {
+      const sent = send(held, draftItem, stay, waited, press, turn);
+      return !isVoice(draftItem) && cooldownOwed(held, draftItem) ? whileCooldownOut(held, sent) : sent;
+    };
     void saveInTurn(key, tellOfIt, parts, held.opening, (press, waited, turn: Turn<ChannelDraft>) =>
-      ends(same() ? send(held, draftItem, stay, waited, press, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
+      ends(same() ? sends(press, waited, turn) : Promise.resolve(), turn), { holds: () => held, pressed }
     ).finally(called.stop);
     const ended = savesOut(key);
     if (ended && nameOwed(held, room, draftItem))
@@ -3909,7 +3930,12 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const known = { ...pressed, name: wanted.from };
     const item = found ? channelOf(found.channels, wanted) : known;
     if (!item) {
-      if (here) return endsGone(press, wanted);
+      if (here) {
+        endsGone(press, wanted);
+        if (!isBarred(wanted) || isVoice(known) || !cooldownOwed(wanted, known)) return;
+        press.owes(partsOf(wanted, room, known).filter((part) => part.field === 'cooldown'));
+        return press.failed(new Error(NO_POWER), 'cooldown');
+      }
       press.owes(partsOf(wanted, room, known));
       return press.failed(new Error('the channel is gone'));
     }
