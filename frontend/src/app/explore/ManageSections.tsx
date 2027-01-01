@@ -2754,7 +2754,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (seers && isLater(next)) return withLater(next);
       return seers ? withSent(next, seers.roles) : notSent(next);
     };
-    inOpen((now) => hiddenAfterAll(withName(asStored(now)), from('seers'), roomNow(room)));
+    const isAllStored = keptBack.length === 0 && left.length === 0 && !unsure && !isBehind();
+    inOpen((now) => {
+      const next = hiddenAfterAll(withName(asStored(now)), from('seers'), roomNow(room));
+      return isAllStored && alikeChannel(now, open) ? { ...next, saved: true } : next;
+    });
     if (aside) askedAgain(open);
     last.current = isBehind() ? null : { draft: sent, saved: keptBack.length === 0 };
     if (!stay && turnedDown.length === 0) closeForm(open, (now) => (now && sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)) ? null : now));

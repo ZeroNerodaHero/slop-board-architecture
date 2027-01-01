@@ -14257,6 +14257,24 @@ for (const how of ['in turn', 'at once'])
       assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow(), lit('seers-everyone')], [['one/roles ["red"]'], true, 'channel visibility not saved: no such role', [false]])
     })
 
+for (const [what, refusal] of [['refused while the page held it', SEERS_REFUSED], ['stored', null]] as [string, [RegExp, () => Response] | null][])
+  test(`settings: a role saved by the keys and ${what} follows the other owner who takes it off, when the connection breaks at the cooldown behind it`, async () => {
+    await openOne()
+    await picksRole()
+    await picksCooldown(30)()
+    slow = /^PUT /
+    await saveKey()
+    await elsewhere({ roles: ['red'] })
+    await letsGo(refusal)
+    await letsGo(BREAKS)
+    await elsewhere({ roles: [] })
+    byOther({ cooldown: 30 })
+    await answerAll()
+    assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red', 'cooldown-30'), keys.save!.dirty, inWindow()], [['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30'], true, [true, false, true], false, ''])
+    await elsewhere({ roles: ['blue'], cooldown: 60 })
+    assert.deepEqual([lit('role-blue', 'cooldown-60'), keys.save!.dirty], [[true, true], false])
+  })
+
 for (const how of ['at once', 'in turn'])
   for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
     test(`settings: a role taken off and refused is told, although the page holds the other role she picked with it: ${how}, saved by ${by}`, async () => {
