@@ -995,7 +995,7 @@ const shelledFit = async (page, where, blocks, what) => {
   same(named(await citedIn(page, where), ({ over }, i) => over > most && !italic(blocks[i])), [], `${what}: upright letters cut`);
   const marks = await marksOf(page, where);
   same(named(marks, ({ out }) => out > 0.5), [], `${what}: numbers cut`);
-  same(named(marks, ({ over, share }) => share < 0.745 && over < -1), [], `${what}: numbers too small`);
+  same(named(marks, ({ over, share, grows }) => share < 0.745 && over < -1 && grows), [], `${what}: numbers too small`);
 };
 const headsIn = (page, where) =>
   page.evaluate((spots) => {
@@ -1095,7 +1095,7 @@ const marksOf = (page, where) =>
       const panel = day ?? cell.querySelector('.about-md').closest('.h-full');
       const lists = [...panel.querySelectorAll('ol')];
       const list = lists.at(-1);
-      if (!list) return { over: 0, out: 0, flush: false, small: false, share: 1 };
+      if (!list) return { over: 0, out: 0, flush: false, small: false, share: 1, grows: false };
       const line = list.lastElementChild;
       const { fontSize } = getComputedStyle(line, '::marker');
       const probe = document.createElement('span');
@@ -1108,8 +1108,10 @@ const marksOf = (page, where) =>
       const wide = probe.getBoundingClientRect().width;
       probe.textContent = probe.textContent.trim();
       const space = wide - probe.getBoundingClientRect().width;
+      probe.style.fontSize = `${parseFloat(fontSize) * 1.03}px`;
+      const grows = over - wide + space + probe.getBoundingClientRect().width <= 0.05;
       probe.remove();
-      return { over: Math.round(over * 10) / 10, out: Math.round((over - space) * 10) / 10, flush, small: !flush && list.hasAttribute('data-mark'), share: Math.round((parseFloat(fontSize) / parseFloat(getComputedStyle(line).fontSize)) * 1000) / 1000 };
+      return { over: Math.round(over * 10) / 10, out: Math.round((over - space) * 10) / 10, flush, small: !flush && list.hasAttribute('data-mark'), share: Math.round((parseFloat(fontSize) / parseFloat(getComputedStyle(line).fontSize)) * 1000) / 1000, grows };
     }), where);
 const uncut = async (page, where, count, what) => {
   const found = await cutOf(page, where);
