@@ -6,6 +6,7 @@ import { Unknown } from '@/infra/press';
 export interface Unsaved {
   whats: string[];
   whys: string[];
+  each?: string[];
   alone: boolean;
   undone?: Undone[];
   of?: Titles;
@@ -97,6 +98,13 @@ export function namesOf(whats: string[]): string {
   const alike = whats.every((what) => what.startsWith(group));
   if (whats.length > 2) return alike ? `${group}changes` : 'changes';
   return second ? `${first} and ${alike ? second.slice(group.length) : second}` : first;
+}
+
+export function partsText(whats: string[], each: string[]): { text: string; what: string } {
+  const [first = '', ...rest] = whats;
+  const group = `${first.split(' ')[0]} `;
+  const named = [first, ...rest.map((what) => (what.startsWith(group) ? what.slice(group.length) : what))];
+  return { text: `not saved: ${each.join(', ')}`, what: `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` };
 }
 
 const channelIn = (what: string): string => what.split(' ')[0] ?? '';
@@ -248,6 +256,7 @@ function settles(book: Book): SavesEnd {
       left.flatMap((one) => one.why ?? []),
       []
     ),
+    each: left.map((one) => one.why ?? ''),
     alone: book.presses === 1 && !left.some((one) => one.unsent)
   });
   return left.some((one) => one.why === LEFT_WORDS) ? 'given up' : 'not stored';

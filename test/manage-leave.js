@@ -1372,7 +1372,7 @@ CASES['channel window, name: left unwritten from the window while settings are o
 };
 CASES['channel window, about: told while settings are open, a refusal of settings waits for its ok on a phone'] = async (it) => {
   const { refused, left, ok, shows } = await windowThenSettings(it, 'about', 'words');
-  const line = it.phone ? '' : 'name taken';
+  const line = it.phone ? '' : 'channel name not saved: name taken';
   await left();
   await shows([leftTold('about')]);
   await refused(1);
@@ -1389,7 +1389,7 @@ CASES['channel window, about: told over a refusal of settings on a wide screen t
   await left();
   await shows([leftTold('about')]);
   await refused(1);
-  await shows([leftTold('about'), NAME_TOLD], 'name taken');
+  await shows([leftTold('about'), NAME_TOLD], 'channel name not saved: name taken');
   await it.page.setViewportSize({ width: 390, height: 844 });
   await shows([leftTold('about')]);
   await ok(leftTold('about'));

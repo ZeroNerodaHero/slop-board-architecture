@@ -416,7 +416,7 @@ for (const [what, [tab, id, before, row]] of Object.entries(REFUSED))
     await it.out(1);
     await it.type(id, then);
     await it.answer();
-    await it.told(phone ? `${what === 'name' ? 'group name' : what} not saved not allowed` : 'not allowed');
+    await it.told(phone ? `${what === 'name' ? 'group name' : what} not saved not allowed` : what === 'channel name' ? 'channel name not saved: not allowed' : 'not allowed');
     same([(await it.field(id)).replace(' left', ''), it.at.sent], [`${before}${first}${then}[]`, [`${before}${first}`]], 'the field and what was sent');
     if (phone) return;
     await it.keys('Enter');
