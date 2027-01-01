@@ -2581,7 +2581,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const isMore = nameOwed(open, live, item, turn.pressed.n) || (!isVoice(item) && cooldownOwed(open, item));
     const beside = orders && isMore && seersOwed(open, live, item) === 'pick';
     const aside = beside || (orders && open.aside === true && seersOwed(open, live, item) === null);
-    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !whys.has(field) && !(aside && field === 'seers')).forEach((field) => press.failed(err, field));
+    const failed = (err: unknown) => [...new Set<ChannelField>([answered, 'seers', 'cooldown', 'name'])].filter((field) => !isUnsent(field) && !whys.has(field) && !(aside && field === 'seers')).forEach((field) => press.failed((field !== answered && refusedOf(asked).get(field)) || err, field));
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item, turn.pressed.n);
