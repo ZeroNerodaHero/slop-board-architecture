@@ -3,7 +3,7 @@ import { afterEach, beforeEach, mock, test } from 'node:test'
 
 import { down, event, leave, link, openPage, pass, says, setStage, stage } from './fake-page.ts'
 
-await setStage([[/ThreadPreviewCard\.tsx$/, `export const ThreadPreviewCard = ({ title }) => shows(title)`]], '/', /(nothing|prefs|boards-feed)\.tsx$/)
+await setStage([[/ThreadPreviewCard\.tsx$/, `export const ThreadPreviewCard = ({ title }) => shows(title)`]], '/', /(nothing|prefs|boards-feed|feed-tabs)\.tsx$/)
 
 let slides = 0
 const make = document.createElement.bind(document)
