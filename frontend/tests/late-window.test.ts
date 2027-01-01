@@ -20807,6 +20807,30 @@ for (const by of ['the keys', 'the button'])
       })
 
 
+for (const by of ['the keys', 'the button'])
+  for (const how of ['in turn', 'at once after a break'])
+    test(`a second name behind a deleted waiting role ${by === 'the button' ? 'closes the form' : 'leaves the form open and clean'} when it is sent ${how}, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      await roleWaits()
+      await mayOrder(false)
+      await roleDeleted('blue')
+      slow = /^PUT /
+      type('channel-name', 'news')
+      await save()
+      type('channel-name', 'second')
+      await save()
+      for (const { go } of waits.splice(0)) go()
+      await pass(1000)
+      if (how !== 'in turn') breaksOnce()
+      await answerAll()
+      await answerAll()
+      assert.deepEqual(puts, ['one "news"', 'news "second"', ...(how === 'in turn' ? [] : ['news "second"'])])
+      const isClosed = by === 'the button'
+      assert.deepEqual([has('channel-name'), inWindow()], [!isClosed, `${isClosed ? '#second' : 'channel'} visibility not saved: no such role`])
+      if (!isClosed) assert.equal(keys.save!.dirty, false)
+    })
+
+
 const UNSAVED_PICKS: [string, () => Promise<unknown>, boolean][] = [
   ['settings ask who sees it', () => askedOverEveryone(), true],
   ['a role waits', () => roleWaits(), true],

@@ -3477,6 +3477,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     });
     tellReplaced(press, item, replacedOf);
     const tellsGone = !!open.gone && ends[1].status === 'fulfilled' && (!turnedDown.includes('seers') || roleGone(refused.get('seers')));
+    const staysForGone = tellsGone && !open.gone?.closes;
     if (tellsGone) tellGone(press, open, item, live);
     if (!same()) return;
     if (replaced.length > 0)
@@ -3619,9 +3620,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (orders) showTheirs(open);
     const late = followsPastDoubt(asked);
     if (late !== undefined) tellDoubt(press, open, late);
-    if (!stay && late === undefined && turnedDown.length === 0 && replacedOf.length === 0 && !tellsGone) closeForm(open, (now) => (now && ((isAnswerStored(open, now, roomNow(room)) && !isOlderOut(now)) || (sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerLost(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)))) ? null : now));
+    if (!stay && late === undefined && turnedDown.length === 0 && replacedOf.length === 0 && !staysForGone) closeForm(open, (now) => (now && ((isAnswerStored(open, now, roomNow(room)) && !isOlderOut(now)) || (sameOpening(now, open) && withPickOverAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || isAnswerLost(inRoom(now)) || isAnswerOwed(open, inRoom(now), roomNow(room), read.has(open.opening)))) && !(seers && seersPicked(now) !== seersWord(now.was.roles, now.was.hidden)) && isSettled(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : at.seers === before.length && !carried('seers') ? { ...sent, roles: litOf() } : sent, roomNow(room)))) ? null : now));
     if (orders) showTheirs(open);
-    if (replacedOf.length === 0 && !tellsGone) closeStored();
+    if (replacedOf.length === 0 && !staysForGone) closeStored();
     if (left.length > 0) showStored(open, left);
   }
 
