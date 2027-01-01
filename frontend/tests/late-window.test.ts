@@ -1886,6 +1886,30 @@ test('a form opened again that was asked about a role taken back before cancel a
   assert.match(inWindow(), /pick everyone or a role$/)
 })
 
+test("a role taken back beside another owner's, sent at once behind an everyone from before cancel, does not open a hidden channel", async () => {
+  byOther({ hidden: true })
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-role-red'))
+  await elsewhere({ roles: ['red', 'blue'], hidden: false })
+  await pickAndSave('channel-role-red')
+  let breaks = 2
+  lost = [ROLES_PUT, () => {
+    breaks -= 1
+    if (breaks === 0) lost = null
+    return noLink()
+  }]
+  await goAll(held)
+  assert.equal(breaks, 0)
+  assert.deepEqual([puts.at(-1), parts.at(-1)], ['one/roles ["blue"]', { add: [], remove: ['red'] }])
+  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+})
+
+test('a role taken away in the form opened again, sent at once behind an everyone from before cancel, keeps the other role', async () => {
+  byOther({ roles: ['red', 'blue'] })
+  const held = await carriedAtOnce(() => pickAndSave('channel-seers-everyone'), () => pickAndSave('channel-role-red'))
+  await goAll(held)
+  assert.deepEqual([puts, has('channel-name'), stage.shown], [['one/roles ["blue"]'], false, []])
+})
+
 test('the last role taken away before cancel and deleted meanwhile does not light everyone in the form opened again', async () => {
   byOther({ roles: ['red'] })
   await openOne()

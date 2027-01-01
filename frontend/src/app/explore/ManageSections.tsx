@@ -1685,7 +1685,7 @@ interface ChannelOwed {
 
 function bothSeers(before: ChannelOwed['seers'], { roles, change }: NonNullable<ChannelOwed['seers']>): ChannelOwed['seers'] {
   if (!before || !change) return { roles, change };
-  if (!before.change) return { roles: change.add };
+  if (!before.change) return change.add.length > 0 ? { roles: change.add } : { roles, change };
   const { add, remove } = before.change;
   return {
     roles,
