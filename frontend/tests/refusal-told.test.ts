@@ -177,3 +177,29 @@ test('words that move from the form into the line are not spoken again', () => {
   const now = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: true })
   assert.deepEqual([told.inPlace(now, null).line.unsaved?.whats, told.inPlace(now, null).quiet], [['channel name'], true])
 })
+
+const ofGarden = { whats: ['channel cooldown'], whys: ['server trouble'], alone: false, of: { garden: '#garden' } }
+for (const [what, sights, news] of [
+  ['the form', { line: false, form: true }, ['channel cooldown']],
+  ['the top line', { line: true, form: false }, ['channel name']]
+] as const)
+  test(`words read in ${what} do not come back in the notice of the other place when the form closes and a third refusal comes`, () => {
+    const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, sights), ofNews, MUSIC, sights)
+    assert.deepEqual(noticeOf(told.inPlace(both, null), false).unsaved?.whats, news)
+    const third = told.withUnsaved(both, { ...ofGarden, whats: ['channel about'] }, null, { line: false, form: false })
+    assert.deepEqual([noticeOf(third, false).unsaved?.whats, third.line.unsaved?.whats], [[...news, 'channel about'], ['channel cooldown', 'channel name', 'channel about']])
+    assert.deepEqual(noticeOf(noticeClosed(third, 'unsaved', false), false), NONE)
+    assert.deepEqual(noticeOf(third, true).unsaved?.whats, ['channel cooldown', 'channel name', 'channel about'])
+  })
+
+test('words read in the form do not come back in the notice of a refusal that comes after the form closed', () => {
+  const read = told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: true, form: true })
+  const next = told.withUnsaved(read, ofNews, null, { line: false, form: false })
+  assert.deepEqual([noticeOf(next, false).unsaved?.whats, next.line.unsaved?.whats], [['channel cooldown'], ['channel name', 'channel cooldown']])
+})
+
+test('an error beside it leaves only the unread words in the notice', () => {
+  const both = told.withUnsaved(told.withUnsaved(NOTHING_TOLD, inForm, MUSIC, { line: false, form: true }), ofNews, MUSIC, { line: false, form: true })
+  const moved = withError(told.inPlace(both, null), BROKE, false)
+  assert.deepEqual(noticeOf(moved, false), { error: BROKE, unsaved: both.line.unsaved })
+})
