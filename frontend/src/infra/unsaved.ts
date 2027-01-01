@@ -53,7 +53,7 @@ export interface Press {
   owes: (parts: Part[]) => void;
   done: (field: string) => void;
   overtaken: (field: string) => void;
-  failed: (err: unknown) => void;
+  failed: (err: unknown, only?: string) => void;
   gone: () => void;
 }
 
@@ -145,8 +145,9 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
     overtaken: (field) => {
       if (settled(field)) book.known.delete(field);
     },
-    failed: (err) => {
+    failed: (err, only) => {
       for (const { field } of sending) {
+        if (only !== undefined && field !== only) continue;
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
         if (one && one.whyOf !== n) letGo(one);

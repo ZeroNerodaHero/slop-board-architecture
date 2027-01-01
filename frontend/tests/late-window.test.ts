@@ -4335,6 +4335,264 @@ test('settings: a cooldown put back is sent when the one sent at once got no ans
   assert.deepEqual([puts.sort(), stage.shown, inWindow()], [['news/cooldown 0', 'one "news"', 'one/cooldown 30'], [], ''])
 })
 
+const mayOrder = async (channels: boolean) => {
+  room = { ...room, perms: { ...room.perms, channels } }
+  heard({ what: 'seers' })
+  await pass(300)
+}
+const picksRole = () => press('channel-role-red')
+const REFUSES_NAME: [RegExp, () => Response] = [/^PUT .*\/channels\/one$/, () => says(409, { error: 'name taken' })]
+
+test('settings: a cooldown that was not sent at once, because the power to set it was gone, is told and sent with the next save', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await mayOrder(false)
+  type('channel-name', 'news')
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    lost = REFUSES_NAME
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await pass(1000)
+  lost = null
+  assert.equal(inWindow(), 'channel cooldown and name not saved: name taken')
+  await mayOrder(true)
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual(puts.sort(), ['one "second"', 'one/cooldown 30'])
+})
+
+test('settings: a role that was not sent at once, because the power to set it was gone, is told and sent with the next save', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksRole()
+  await submit('channel-name')
+  await mayOrder(false)
+  type('channel-name', 'news')
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    lost = REFUSES_NAME
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  for (const { go } of waits.splice(0)) go()
+  await pass(1000)
+  lost = null
+  assert.equal(inWindow(), 'channel visibility and name not saved: name taken')
+  await mayOrder(true)
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual(puts.sort(), ['one "second"', 'one/roles ["red"]'])
+})
+
+test('settings: a role taken back while the power to set it was gone is asked about once it is back and the role is heard', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await pickAndSave('channel-role-blue', 'channel-role-blue')
+  await mayOrder(false)
+  await nameAndSave('second')
+  lost = [/^PUT /, () => {
+    lost = null
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  await mayOrder(true)
+  await elsewhere({ roles: ['red'], hidden: false })
+  await pass(600)
+  puts.length = 0
+  await submit('channel-name')
+  assert.deepEqual([puts.filter((put) => put.includes('roles')), has('channel-name') && lit('role-red')], [[], [true]])
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
+for (const ends of ['it is sent with the next save', 'it is told though the same is saved again meanwhile'])
+  test(`settings: a cooldown put back or picked while the power to set it was gone, the name beside it stored: ${ends}`, async () => {
+    const isBack = ends.startsWith('it is sent')
+    await openOne()
+    slow = /^PUT /
+    await picksCooldown(30)()
+    await saveKey()
+    if (isBack) await picksCooldown(0)()
+    await mayOrder(false)
+    type('channel-name', 'news')
+    await saveKey()
+    lost = [/^PUT /, () => {
+      throw new TypeError('Failed to fetch')
+    }]
+    waits.splice(0)[0]!.go()
+    await pass(500)
+    const held = waits.splice(0)
+    slow = null
+    lost = null
+    if (!isBack) await saveKey()
+    else byOther({ cooldown: 30 })
+    await goAll(held)
+    assert.equal(inWindow(), 'channel cooldown not saved')
+    if (!isBack) return
+    await mayOrder(true)
+    puts.length = 0
+    type('channel-name', 'third')
+    await saveKey()
+    await pass(1000)
+    assert.deepEqual(puts.filter((put) => put.includes('cooldown')).map((put) => put.split('/')[1]), ['cooldown 0'])
+  })
+
+test('settings: a cooldown and a name refused beside each other, both sent at once, are told with a reason each', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  type('channel-name', 'news')
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  const held = waits.splice(0)
+  slow = null
+  for (const { ask, go } of held) {
+    lost = ask.endsWith('/cooldown') ? [COOLDOWN_PUT, () => says(403, { error: 'not allowed' })] : REFUSES_NAME
+    go()
+    await pass(50)
+  }
+  await pass(1000)
+  lost = null
+  assert.equal(inWindow(), 'channel cooldown and name not saved: not allowed, name taken')
+})
+
+test('settings: the pick a role taken back asks for and a name refused beside it are told with a reason each', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  const offAndName = async () => {
+    await picksRole()
+    type('channel-name', 'second')
+  }
+  slow = /^PUT /
+  await picksRole()
+  await submit('channel-name')
+  await offAndName()
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  slow = null
+  await elsewhere({ roles: ['red'], hidden: false })
+  lost = REFUSES_NAME
+  for (const { go } of waits.splice(0)) go()
+  await pass(1000)
+  lost = null
+  assert.equal(inWindow(), 'channel visibility and name not saved: pick everyone or a role, name taken')
+})
+
+test('settings: a cooldown stored by the save sent at once beside a pick that is asked for is not sent again', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await picksRole()
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await picksRole()
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    lost = null
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  puts.length = 0
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  assert.match(inWindow(), /pick everyone or a role$/)
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  assert.deepEqual([puts.filter((one) => one.startsWith('one/cooldown')), puts.at(-1), has('channel-name')], [['one/cooldown 30'], 'one/roles []', false])
+})
+
+test('settings: a cooldown stored by the save sent at once stays in the open form before its news comes', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await saveKey()
+  lost = [/^PUT /, () => {
+    lost = null
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  assert.deepEqual([propsAt('channel-cooldown-30')['aria-pressed'], store.get(roomAtom)?.channels?.find(({ name }) => name === 'one')?.cooldown], [true, 30])
+})
+
+test('settings: a cooldown stored by the save sent at once and heard is not sent again with the next name', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  type('channel-name', 'news')
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    lost = REFUSES_NAME
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  lost = null
+  await elsewhere({ cooldown: 30 })
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual([puts, inWindow()], [['one "second"'], ''])
+})
+
+test('settings: a role sent at once without an answer is asked about when it was taken back', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await breaksBetween(names('news'), picksRole, picksRole, [ROLES_PUT, () => says(502, { error: 'no answer here' })])
+  assert.deepEqual([puts.filter((one) => one.includes('/roles')), has('channel-name')], [['one/roles ["red"]'], true])
+  assert.match(inWindow(), /pick everyone or a role$/)
+})
+
+test('settings: everyone stored by the save sent at once is not sent again when the name beside it is refused', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await breaksBetween(() => press('channel-seers-everyone'), names('second'), names('one'), REFUSES_NAME)
+  assert.deepEqual([puts.sort(), stage.shown, inWindow(), has('channel-name')], [['one "second"', 'one/roles []'], [], '', false])
+})
+
+test("settings: another owner's newer cooldown stays after yours was stored by the save sent at once beside a refused name", async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksCooldown(30)()
+  await submit('channel-name')
+  type('channel-name', 'news')
+  await submit('channel-name')
+  lost = [/^PUT /, () => {
+    lost = REFUSES_NAME
+    throw new TypeError('Failed to fetch')
+  }]
+  slow = null
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  lost = null
+  assert.match(inWindow(), /name taken$/)
+  await elsewhere({ cooldown: 60 })
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual(puts, ['one "second"'])
+})
+
 test('settings: a press like the one sent at once is not sent again once that one is stored', async () => {
   await openOne()
   await breaksBetween(picksCooldown(30), picksCooldown(15), async () => undefined, [/^GET nothing$/, () => says(500, {})])
