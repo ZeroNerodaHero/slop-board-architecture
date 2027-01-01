@@ -1838,7 +1838,8 @@ function cooldownOwed(open: ChannelDraft, item: Channel): boolean {
   return cooldownChanged(open) || (open.picked?.cooldown === true && mayHaveArrived(open.tried.cooldown, item.cooldown ?? 0, open.cooldown));
 }
 
-type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean; isFirstOut?: boolean; sent?: (SeersChange | undefined)[] };
+type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean };
+type LostList = { n: number; line: string; late: boolean; change?: SeersChange; sight?: SeersSight };
 
 const seersSight = (room: GroupRoom, item: Channel): SeersSight => ({ seen: seenOf(item, 'seers'), kept: keptIds(room, item), hidden: item.hidden === true, known: room.roles.map((role) => role.id) });
 
@@ -2469,7 +2470,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
   const storedParts = useRef(new Map<string, StoredParts>());
-  const lostSights = useRef(new Map<number, SeersSight>());
+  const lostLists = useRef(new Map<number, LostList[]>());
   const answeredAt = useRef(new Map<string, Partial<Record<'cooldown' | 'name', number>>>());
   const asked = useRef<{ shown: ChannelDraft; isOther?: boolean } | null>(null);
   const clickedAt = useRef(0);
@@ -2760,29 +2761,27 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   const mayStillArrive = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean =>
     [...wantedOf.current.values()].some((one) => !sameOpening(one, open) && lineOf(one) === lineOf(open) && isNotHeld(one.tried.seers, overOf(one), room, item));
 
-  function noteLost(press: ChannelDraft, err: unknown, late: boolean, sent: SeersChange | undefined, ...openings: number[]) {
-    if (!press.sight || (refusedForSure(err) && !leftUnwritten(err))) return;
-    for (const opening of [press.opening, ...openings]) {
-      const before = lostSights.current.get(opening);
-      if (!leftUnwritten(err)) lostSights.current.set(opening, { ...press.sight, isFirstOut: before?.isFirstOut === true || (!late && !(err instanceof TypeError)), sent: [...(before?.sent ?? []), sent] });
-      else if (before) Object.assign(before, { isFirstOut: false, sent: [] });
-    }
+  function endLost(line: string, n: number) {
+    for (const [opening, all] of lostLists.current) lostLists.current.set(opening, all.filter((one) => one.line !== line || one.n > n));
   }
 
-  function isOutrunSince(open: ChannelDraft): boolean {
-    const live = roomNow(room);
-    const now = channelOf(live.channels, open);
-    const sight = lostSights.current.get(open.opening);
-    if (sight && now && isPastSight(sight, live, now)) sight.isPast = true;
-    return sight?.isPast === true && !sight.isFirstOut;
+  function noteLost(press: ChannelDraft, err: unknown, { late, pressed: { n } }: SaveTurn, change: SeersChange | undefined, ...openings: number[]) {
+    if (leftUnwritten(err)) return endLost(lineOf(press), n);
+    if (refusedForSure(err)) return;
+    for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, change, sight: press.sight && { ...press.sight } }]);
+  }
+
+  function mayLand({ late, change, sight }: LostList, live: GroupRoom, now: Channel): boolean {
+    if (sight && isPastSight(sight, live, now)) sight.isPast = true;
+    return !(late && sight?.isPast) && landingChanges(change, live, now);
   }
 
   function mayLandLate(open: ChannelDraft): boolean {
     const live = roomNow(room);
     const now = channelOf(live.channels, open);
-    if (!now || isOutrunSince(open)) return false;
-    const sent = lostSights.current.get(open.opening)?.sent;
-    if (sent && !sent.some((one) => landingChanges(one, live, now))) return false;
+    if (!now) return false;
+    const lists = lostLists.current.get(open.opening);
+    if (lists && !lists.some((one) => mayLand(one, live, now))) return false;
     const isHere = (id: string) => live.roles.some((role) => role.id === id);
     const adds = open.stillAdds ?? [];
     if (adds.every(isHere) && adds.some((id) => !keptIds(live, now).includes(id))) return true;
@@ -2956,7 +2955,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function noteStored(field: 'seers' | 'cooldown', press: ChannelDraft, n: number) {
-    if (field === 'seers') lostSights.current.delete(press.opening);
+    if (field === 'seers') endLost(lineOf(press), n);
     const was = storedParts.current.get(lineOf(press));
     if ((was?.[field]?.n ?? -1) < n) storedParts.current.set(lineOf(press), { ...was, [field]: { n, press } });
   }
@@ -3076,7 +3075,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     };
     const orLeft = (field: ChannelField) => (err: unknown) => {
       if (isThere(field, err)) return done(field)();
-      if (field === 'seers') noteLost(from('seers'), err, true, seers?.change, open.opening);
+      if (field === 'seers') noteLost(from('seers'), err, turnOf('seers'), seers?.change, open.opening);
       if (leftUnwritten(err) || err instanceof Overtaken) left.push(field);
       if (!(err instanceof Overtaken)) throw field === 'seers' && isHiddenSince(from('seers'), err) ? pick : err;
       press.overtaken(field);
@@ -3330,7 +3329,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       } catch (err) {
         if (!refusedForSure(err)) inOpen((now) => lost({ ...now, tried: add(now.tried) }));
         if (answered === 'seers') noteUnanswered(open, err);
-        if (answered === 'seers') noteLost(open, err, turn.late, change);
+        if (answered === 'seers') noteLost(open, err, turn, change);
         throw err;
       }
     };
