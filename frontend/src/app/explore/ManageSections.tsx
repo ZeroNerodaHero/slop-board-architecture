@@ -2948,6 +2948,8 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     for (const [opening, all] of lostLists.current) lostLists.current.set(opening, all.filter((one) => one.line !== line || one.n > n));
   }
 
+  const keepsOlderWait = (open: ChannelDraft, live: GroupRoom, item: Channel): boolean => !orders && isWaiting(open, live) && !isAllHeld(open, live, item) && !isWaitOver(open, live, item) && mayStillArrive(open, live, item);
+
   function noteLost(press: ChannelDraft, err: unknown, { late, pressed: { n } }: SaveTurn, list: SentList, ...openings: number[]) {
     if (leftUnwritten(err)) return endLost(lineOf(press), n);
     if (refusedForSure(err)) return;
@@ -3415,7 +3417,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       if (i === 1 && end.reason !== pick) noteUnanswered(open, end.reason);
     });
     if (isUnasked) press.gone();
-    if (leavesOlder) keepsOlder(press, open);
+    if (leavesOlder || (waiting && keepsOlderWait(waiting, live, item))) keepsOlder(press, open);
     if (aside) tellQuestion(press, open);
     if (asideBefore) press.overtaken('seers');
     for (const field of turnedDown) press.failed(refused.get(field), field);
@@ -3696,7 +3698,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const leavesOlder = !aside && !isHeldBack && (isOwnLost || (mayStillArrive(open, live, item) && parts.some((part) => part.answers !== undefined)));
     const asOlder = (part: Part): Part => (isOwnLost && part.field === 'seers' ? asLate(part, open) : part.answers ? { ...part, owed: false, answers: undefined } : part);
     press.owes(isHeldBack ? parts.map(heldBack(open)) : aside || (orders && unticks.length === 0 && seersOwed(open, live, item, turn.pressed.n) === 'pick') ? parts.map(asQuestion) : leavesOlder ? parts.map(asOlder) : parts);
-    if (leavesOlder && (!isOwnLost || seersOwed(open, live, item, turn.pressed.n) === null)) keepsOlder(press, open);
+    if (keepsOlderWait(open, live, item) || (leavesOlder && (!isOwnLost || seersOwed(open, live, item, turn.pressed.n) === null))) keepsOlder(press, open);
     try {
         const seers = orders && !isHeldBack ? seersOwed(open, live, item, turn.pressed.n) : null;
         if (orders && seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
