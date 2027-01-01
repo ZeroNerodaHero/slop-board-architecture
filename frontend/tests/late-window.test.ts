@@ -2936,14 +2936,193 @@ for (const how of ['in turn', 'at once'])
   ] as const)
     test(`a ${what} saved alone while the question is up, ${how}, sends only the ${what}`, async () => {
       await askedOverEveryone()
+      const asked = inWindow()
+      assert.match(asked, /pick everyone or a role$/)
       if (how === 'at once') {
         slow = /^PUT /
         await saves()
         breaksOnce()
         await answerAll()
       } else await saves()
-      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], false, ''])
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), inWindow()], [[sent], true, asked])
+      assert.deepEqual([lit('seers-everyone', 'role-red'), propsAt('channel-name').value], [[true, false], what === 'name' ? 'solo' : 'one'])
     })
+
+for (const [answer, gives, sent] of [
+  ['pressing save once more', async () => {}, 'solo/roles []'],
+  ['everyone', () => press('channel-seers-everyone'), 'solo/roles []'],
+  ['a role', () => press('channel-role-blue'), 'solo/roles ["blue"]']
+] as const)
+  for (const how of ['in turn', 'at once'])
+    test(`after a name saved alone ${how} the question is still answered by ${answer}`, async () => {
+      await askedOverEveryone()
+      if (how === 'at once') {
+        slow = /^PUT /
+        await nameAndSave('solo')
+        breaksOnce()
+        await answerAll()
+        slow = null
+      } else await nameAndSave('solo')
+      await pass(1000)
+      puts.length = 0
+      parts.length = 0
+      await gives()
+      await submit('channel-name')
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [[sent], false, ''])
+      if (answer === 'a role') assert.deepEqual(parts, [{ add: ['blue'], remove: ['red'] }])
+    })
+
+test('a second save alike to a name saved alone keeps the question in the window', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await nameAndSave('solo')
+  await pass(1000)
+  await submit('channel-name')
+  await answerAll()
+  assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "solo"'], true, 'channel visibility not saved: pick everyone or a role'])
+})
+
+test('a name saved alone and heard is not read as the answer when a second save waits and the connection breaks', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await nameAndSave('solo')
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'solo', hidden: false } : one)) }
+  await elsewhere({})
+  await pickAndSave('channel-cooldown-15')
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+})
+
+test('a name saved alone, heard, cancelled and opened again is not read as the answer when a second save waits and the connection breaks', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  type('channel-name', 'solo')
+  await saveKey()
+  room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'solo', hidden: false } : one)) }
+  await elsewhere({})
+  await press('channel-cancel')
+  await press('channel-open-solo')
+  await pickAndSave('channel-cooldown-15')
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([rolePuts(), puts.at(-1)], [[], 'solo/cooldown 15'])
+})
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, saves] of [['name', () => type('channel-name', 'solo')], ['cooldown', () => press('channel-cooldown-15')]] as const)
+    test(`after the question a ${what} saved ${how} in a form that followed the page keeps the role in doubt`, async () => {
+      await askedOverEveryone()
+      room = { ...room, roles: [...room.roles, role('green')] }
+      await elsewhere({ roles: ['blue'], hidden: false })
+      if (how === 'at once') slow = /^PUT /
+      await saves()
+      await saveKey()
+      if (how === 'at once') {
+        breaksOnce()
+        await answerAll()
+      }
+      await pass(1000)
+      assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+      await press('channel-role-green')
+      await saveKey()
+      await pass(1000)
+      assert.deepEqual(parts, [{ add: ['green'], remove: ['red'] }])
+    })
+
+const askedOverHidden = async () => {
+  await openOne()
+  await press('channel-role-red')
+  await saveKey()
+  await elsewhere({ roles: ['red'] })
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  puts.length = 0
+}
+for (const how of ['in turn', 'at once', 'in the save that asks'])
+  for (const [what, change, sent] of [
+    ['name', () => type('channel-name', 'solo'), 'one "solo"'],
+    ['cooldown', () => press('channel-cooldown-15'), 'one/cooldown 15']
+  ] as const)
+    test(`a ${what} saved ${how} over the question about a hidden channel is sent, and the question stays`, async () => {
+      await askedOverHidden()
+      if (how !== 'in the save that asks') {
+        await submit('channel-name')
+        await pass(600)
+      }
+      if (how === 'at once') slow = /^PUT /
+      await change()
+      await submit('channel-name')
+      if (how === 'at once') {
+        breaksOnce()
+        await answerAll()
+      }
+      await pass(1000)
+      assert.deepEqual([[...new Set(puts)], has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [[sent], true, [false, false, false]])
+      assert.match(inWindow(), /^(channel visibility not saved: )?pick everyone or a role$/)
+      slow = null
+      puts.length = 0
+      await press('channel-seers-everyone')
+      await submit('channel-name')
+      assert.deepEqual([rolePuts().length, has('channel-name')], [1, false])
+    })
+
+test('a refused name beside the question about a hidden channel is told with its own reason', async () => {
+  await askedOverHidden()
+  await submit('channel-name')
+  await pass(600)
+  lost = REFUSES_NAME
+  await nameAndSave('solo')
+  lost = null
+  assert.deepEqual([inWindow(), has('channel-name')], ['pick everyone or a role, name taken', true])
+})
+
+test('a refused name beside the question about a role in doubt is told with its own reason', async () => {
+  await askedOverEveryone()
+  lost = REFUSES_NAME
+  await nameAndSave('solo')
+  lost = null
+  assert.deepEqual([inWindow(), has('channel-name')], ['pick everyone or a role, name taken', true])
+})
+
+test('the answer pressed while a name saved alone is out is sent after it', async () => {
+  await askedOverEveryone()
+  slow = /^PUT /
+  await nameAndSave('solo')
+  await press('channel-seers-everyone')
+  await submit('channel-name')
+  await answerAll()
+  assert.deepEqual([puts, has('channel-name')], [['one "solo"', 'solo/roles []'], false])
+})
+
+for (const typed of [false, true])
+  test(`a question cancelled while a name saved alone is out is not told by a save of the form opened again${typed ? ' with another name' : ''}`, async () => {
+    await askedOverEveryone()
+    slow = /^PUT /
+    await nameAndSave('solo')
+    await press('channel-cancel')
+    await press('channel-open-one')
+    if (typed) type('channel-name', 'news')
+    await submit('channel-name')
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([puts.at(-1), has('channel-name'), inWindow()], [typed ? 'one "news"' : 'one "solo"', false, ''])
+  })
+
+test('cancel after a name saved alone says nothing more than the question did', async () => {
+  await askedOverEveryone()
+  const asked = inWindow()
+  await nameAndSave('solo')
+  await press('channel-cancel')
+  assert.deepEqual([has('channel-name'), inWindow()], [false, asked])
+})
+
+test('a role in doubt the page hears after a cooldown saved alone ends the question', async () => {
+  await askedOverEveryone()
+  await pickAndSave('channel-cooldown-15')
+  await elsewhere({ roles: ['red'], cooldown: 15 })
+  assert.deepEqual([lit('seers-everyone', 'role-red'), keys.save!.dirty], [[false, true], false])
+})
 
 test('everyone saved as the answer to the question is sent again when the page hears the role in doubt and the connection breaks', async () => {
   await askedOverEveryone()
@@ -2953,6 +3132,43 @@ test('everyone saved as the answer to the question is sent again when the page h
   breaksOnce()
   await answerAll()
   assert.deepEqual([puts, has('channel-name')], [['one/roles []', 'one/roles []'], false])
+})
+
+for (const answer of ['pressing save once more', 'everyone'])
+  test(`the question answered by ${answer} sends the whole empty list again when the page heard another owner's role, and is told`, async () => {
+    await askedOverEveryone()
+    if (answer === 'everyone') await press('channel-seers-everyone')
+    slow = /^PUT /
+    await submit('channel-name')
+    await elsewhere({ roles: ['blue'], hidden: false })
+    lost = [/^PUT /, () => {
+      lost = [/\/roles$/, () => says(409, { error: 'changed somewhere else', code: 'save_left' })]
+      return noLink()
+    }]
+    await answerAll()
+    lost = null
+    assert.deepEqual([puts, parts.flatMap((part) => part ?? []), has('channel-name'), inWindow()], [['one/roles []', 'one/roles []'], [], true, 'changed somewhere else'])
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    puts.length = 0
+    await nameAndSave('solo')
+    assert.deepEqual([puts, has('channel-name')], [['one "solo"'], false])
+  })
+
+test('a name typed in the save that made settings ask is sent alone by the next press and the question stays', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  await press('channel-seers-everyone')
+  await saveKey()
+  await press('channel-role-red')
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await press('channel-role-red')
+  await nameAndSave('solo')
+  await pass(500)
+  const asked = inWindow()
+  puts.length = 0
+  await submit('channel-name')
+  assert.match(asked, /pick everyone or a role$/)
+  assert.deepEqual([puts, has('channel-name'), lit('seers-everyone', 'role-red'), inWindow()], [['one "solo"'], true, [true, false], asked])
 })
 
 for (const [what, saves, sent] of [
