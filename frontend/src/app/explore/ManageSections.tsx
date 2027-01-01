@@ -1726,8 +1726,12 @@ function withStored(now: ChannelDraft, sent: ChannelDraft, left: ChannelField[],
 
 function hasLanded(press: ChannelDraft, field: 'seers' | 'cooldown', room: GroupRoom, item: Channel): boolean {
   if (field === 'cooldown') return (item.cooldown ?? 0) === press.cooldown && press.was.cooldown !== press.cooldown;
-  const now = seersWord(keptIds(room, item), item.hidden);
-  return now === seersPicked(press) && now !== seersWord(press.was.roles, press.was.hidden);
+  const kept = keptIds(room, item);
+  const now = seersWord(kept, item.hidden);
+  if (now === seersWord(press.was.roles, press.was.hidden)) return false;
+  const { add, remove } = seersPart(press) ?? { add: [], remove: [] };
+  const wantsAll = seersPicked(press) === 'everyone' && seersChanged(press);
+  return !wantsAll && add.length + remove.length > 0 && kept.length > 0 ? add.every((id) => kept.includes(id)) && !remove.some((id) => kept.includes(id)) : now === seersPicked(press);
 }
 
 interface ChannelOwed {
@@ -1976,6 +1980,12 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     asked.current = shown && before && sameOpening(before, press) && alikeChannel(before, press) ? { shown, at: timeNow() } : null;
   }
 
+  function tellUnsent(press: Press, open: ChannelDraft, fields: readonly ChannelField[]) {
+    for (const field of fields) press.unsent(field, NO_POWER);
+    const here = roomFollowed(server);
+    if (fields.length > 0 && here && !channelOf(here.channels, open)) press.gone();
+  }
+
   async function sendAtOnce(open: ChannelDraft, item: Channel, live: GroupRoom, stay: boolean, { before, pressed }: NonNullable<Turn<ChannelDraft>['leaving']>, press: Press, turn: SaveTurn) {
     const all = [...before, open];
     const { owed, at, asks: unpicked, doubts } = channelOwed(all, live, item);
@@ -2046,7 +2056,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const end = ends[i];
       if (end?.status === 'rejected') press.failed(end.reason, field);
     });
-    for (const field of keptBack) press.unsent(field, NO_POWER);
+    tellUnsent(press, open, keptBack);
     if (!same()) return;
     const inDoubt = (next: ChannelDraft, tried: string[], end: PromiseSettledResult<unknown>): ChannelDraft => {
       const own = (seersPicked(from('seers')) === 'hidden' ? owed.seers?.change?.remove : owed.seers?.roles) ?? [];
@@ -2087,7 +2097,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     };
     inOpen(asStored);
     last.current = { draft: sent, saved: keptBack.length === 0 };
-    if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(withEarlier(now), sent) ? null : now));
+    if (!stay) setDraft((now) => (now && sameOpening(now, open) && alikeChannel(withEarlier(now), unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent) ? null : now));
     if (left.length > 0) showStored(open, left);
   }
 
@@ -2213,7 +2223,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {
-      if (!cut.aborted) for (const field of unsent) press.unsent(field, NO_POWER);
+      if (!cut.aborted) tellUnsent(press, open, unsent);
       settled(open);
     }
   }

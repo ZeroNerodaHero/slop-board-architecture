@@ -5040,7 +5040,18 @@ for (const [part, what, picks, put] of WITHOUT_POWER) {
 for (const [part, picks, heardAs, later] of [
   ['a cooldown', picksCooldown(30), { cooldown: 30 }, { cooldown: 60 }],
   ['a role', picksRole, { roles: ['red'] }, { roles: ['blue'] }]
-] as const)
+] as const) {
+  test(`settings: ${part} saved without an answer and heard is not told by the next save beside a stored name`, async () => {
+    await openOne()
+    await picks()
+    await saveLost(part === 'a role' ? 'roles' : 'cooldown', NO_ANSWER[0]![1])
+    await elsewhere(heardAs as ByOther)
+    await mayOrder(false)
+    await nameAndSave('news')
+    await pass(500)
+    assert.deepEqual([puts.at(-1), inWindow(), stage.shown], ['one "news"', '', []])
+  })
+
   test(`settings: ${part} saved without an answer and heard is not told as not allowed by the next save, and not sent over another owner's newer one`, async () => {
     await openOne()
     await picks()
@@ -5059,6 +5070,7 @@ for (const [part, picks, heardAs, later] of [
     await nameAndSave('second')
     assert.deepEqual(puts, ['one "second"'])
   })
+}
 
 test('settings: a cooldown that was not sent at once without the power to set it is still told after one more save, and sent once the power is back', async () => {
   await openOne()
@@ -5089,10 +5101,130 @@ test('settings: a cooldown the server refused stays told when the next save was 
   await submit('channel-name')
   await mayOrder(false)
   await nameAndSave('news')
-  lost = [/\/cooldown$/, () => says(403, { error: 'not allowed' })]
+  lost = [/\/cooldown$/, () => says(403, { error: "you can't set a channel's cooldown" })]
   await answerAll()
   lost = null
+  assert.equal(inWindow(), "channel cooldown not saved: you can't set a channel's cooldown")
+})
+
+test('settings: who sees a channel refused by the server keeps its reason when the next save was pressed without the power, and a cooldown that was never sent does not get it', async () => {
+  await openOne()
+  slow = /^PUT /
+  await picksRole()
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await mayOrder(false)
+  await nameAndSave('news')
+  lost = [/\/roles$/, () => says(403, { error: "you can't say who sees a channel" })]
+  await answerAll()
+  lost = null
+  assert.equal(inWindow(), "channel visibility and cooldown not saved: you can't say who sees a channel, not allowed")
+})
+
+test("settings: a role that was stored beside another owner's without an answer is not told as not allowed, and not given back once that owner took it away", async () => {
+  await openOne()
+  await picksRole()
+  await saveLost('roles', NO_ANSWER[0]![1])
+  await elsewhere({ roles: ['red', 'blue'] })
+  await mayOrder(false)
+  lost = REFUSES_NAME
+  type('channel-name', 'news')
+  await saveKey()
+  await pass(500)
+  lost = null
+  assert.match(inWindow(), /^(channel name not saved: )?name taken$/)
+  await mayOrder(true)
+  await elsewhere({ roles: ['blue'] })
+  puts.length = 0
+  await nameAndSave('second')
+  assert.deepEqual(puts, ['one "second"'])
+})
+
+for (const [part, picks] of [['cooldown', picksCooldown(30)], ['visibility', picksRole]] as const)
+  for (const ends of ['stored', 'refused'])
+    test(`settings: channel ${part} held back without the power to set it is not told when its channel is deleted while the last save is out, the name ${ends}`, async () => {
+      await openOne()
+      await picks()
+      await mayOrder(false)
+      slow = /^PUT /
+      await nameAndSave('news')
+      room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+      heard({ what: 'unchannel', channel: 'one', uid: 'one' })
+      if (ends === 'refused') lost = [/^PUT /, () => says(404, { error: 'no such channel' })]
+      await answerAll()
+      lost = null
+      assert.doesNotMatch(inWindow(), /cooldown|visibility|allowed/)
+    })
+
+for (const [what, starts, picks, later] of [
+  ['its last role taken off', { roles: ['red'] }, [picksRole], { roles: ['blue'] }],
+  ['one role taken off for another', { roles: ['red', 'blue'] }, [picksRole, () => press('channel-role-green')], { roles: ['red', 'blue', 'green'] }]
+] as const)
+  test(`settings: a channel with ${what}, held back without the power, is told though another owner's change looks like a part of it`, async () => {
+    room = { ...room, roles: [...room.roles, role('green')] }
+    byOther(starts as unknown as ByOther)
+    await openOne()
+    for (const pick of picks) await pick()
+    await elsewhere(later as unknown as ByOther)
+    await mayOrder(false)
+    await nameAndSave('news')
+    await pass(500)
+    assert.deepEqual([puts, inWindow()], [['one "news"'], 'channel visibility not saved: not allowed'])
+  })
+
+test('settings: a cooldown that was stored after a refusal and is held back later is not told with the reason of that refusal', async () => {
+  await openOne()
+  await picksCooldown(30)()
+  lost = [/\/cooldown$/, () => {
+    lost = null
+    return says(429, { error: 'slow down' })
+  }]
+  slow = /^PUT /
+  await submit('channel-name')
+  await nameAndSave('news')
+  await nameAndSave('second')
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  waits.splice(0, 1)[0]!.go()
+  await pass(500)
+  await press('channel-cancel')
+  await elsewhere({ cooldown: 0 })
+  await press('channel-open-one')
+  await picksCooldown(30)()
+  await mayOrder(false)
+  await submit('channel-name')
+  await answerAll()
+  assert.doesNotMatch(inWindow(), /slow down/)
+})
+
+test('settings: a cooldown picked again without the power to set it is told, though the same one was stored by the form before cancel', async () => {
+  await openOne()
+  slow = /^PUT .*\/channels\/one$/
+  await picksCooldown(30)()
+  await nameAndSave('news')
+  await press('channel-cancel')
+  await elsewhere({ cooldown: 0 })
+  await press('channel-open-one')
+  await picksCooldown(30)()
+  await mayOrder(false)
+  await submit('channel-name')
+  await answerAll()
   assert.equal(inWindow(), 'channel cooldown not saved: not allowed')
+})
+
+test('settings: a form without the power to answer does not stay open for a role from before cancel', async () => {
+  byOther({ hidden: true })
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-role-red')
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await pickAndSave('channel-role-blue', 'channel-role-blue')
+  await mayOrder(false)
+  await nameAndSave('second')
+  breaksOnce()
+  await answerAll()
+  assert.deepEqual([inWindow(), has('channel-name')], ['channel visibility not saved: not allowed', false])
 })
 
 test('settings: a role that was not sent at once, because the power to set it was gone, is told and sent with the next save', async () => {
@@ -5181,6 +5313,7 @@ test('settings: a role taken back without the power to set it is told as not all
   await openOne()
   slow = /^PUT /
   await pickAndSave('channel-role-red')
+  await elsewhere({ roles: ['red'], hidden: false })
   await press('channel-role-red')
   await mayOrder(false)
   await nameAndSave('second')

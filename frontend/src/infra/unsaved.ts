@@ -42,6 +42,7 @@ interface Owed extends Part {
 interface Book {
   owed: Map<string, Owed>;
   known: Map<string, string>;
+  refused: Map<string, { value: string; err: unknown }>;
   presses: number;
   tell: Tell;
   same: () => boolean;
@@ -142,14 +143,17 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
     },
     done: (field) => {
       const sent = settled(field);
-      if (sent) book.known.set(field, sent.value);
+      if (!sent) return;
+      book.known.set(field, sent.value);
+      book.refused.delete(field);
     },
     overtaken: (field) => {
       if (settled(field)) book.known.delete(field);
     },
     failed: (err, only) => {
-      for (const { field } of sending) {
+      for (const { field, value } of sending) {
         if (only !== undefined && field !== only) continue;
+        if (refusedForSure(err) && ![...book.refused.values()].some((one) => one.err === err)) book.refused.set(field, { value, err });
         if (!refusedForSure(err)) book.known.delete(field);
         const one = book.owed.get(field);
         if (one && one.whyOf !== n) letGo(one);
@@ -158,7 +162,10 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
     },
     unsent: (field, why) => {
       const one = book.owed.get(field);
-      if (one?.why === null && one.value === sending.find((part) => part.field === field)?.value) Object.assign(one, { why, unsent: true });
+      if (one?.why !== null || one.value !== sending.find((part) => part.field === field)?.value) return;
+      const refused = book.refused.get(field);
+      Object.assign(one, { why: refused?.value === one.value ? messageOf(refused.err) : why, unsent: true });
+      book.known.delete(field);
     },
     gone: () => {
       for (const [field, one] of book.owed) if (mine(one) && (one.why === null || one.unsent)) book.owed.delete(field);
@@ -205,11 +212,12 @@ export async function saveInTurn<P>(
   go: (press: Press, waited: boolean, turn: Turn<P>) => Promise<void>,
   { holds, seen, pressed }: { holds?: () => P; seen?: () => Seen | Record<string, Seen>; pressed?: Pressed } = {}
 ): Promise<void> {
-  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), presses: 0, tell, same: sameAccount(), ends: [] };
+  const book = books.get(key) ?? { owed: new Map<string, Owed>(), known: new Map<string, string>(), refused: new Map<string, { value: string; err: unknown }>(), presses: 0, tell, same: sameAccount(), ends: [] };
   books.set(key, book);
   if (!book.same()) {
     book.owed.clear();
     book.known.clear();
+    book.refused.clear();
     book.same = sameAccount();
   }
   book.presses += 1;
