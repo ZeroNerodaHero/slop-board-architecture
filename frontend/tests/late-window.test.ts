@@ -4627,7 +4627,7 @@ for (const by of ['the keys', 'the button']) {
   const numbered = (save_seq: number) => {
     room = { ...room, channels: room.channels.map((one) => ({ ...one, save_seq })) } as never
   }
-  const addStillOut = async (hidden = true, save_seq?: number) => {
+  const addStillOut = async (hidden = true, save_seq?: number, isGivenUp = false) => {
     withThree({ roles: ['red', 'blue'] })
     if (save_seq !== undefined) numbered(save_seq)
     await openOne()
@@ -4639,10 +4639,13 @@ for (const by of ['the keys', 'the button']) {
     await press('channel-role-red')
     await press('channel-role-green')
     await save()
-    breaksOnce()
-    for (const { go } of waits.splice(0)) go()
+    if (isGivenUp) globalThis.dispatchEvent(new Event('pagehide'))
+    else {
+      breaksOnce()
+      for (const { go } of waits.splice(0)) go()
+    }
     await pass(300)
-    assert.equal(waits.length, 1)
+    assert.equal(waits.length, isGivenUp ? 2 : 1)
     await press('channel-role-red')
     lost = [/^PUT /, noLink]
     await answerAll()
@@ -5018,6 +5021,23 @@ for (const by of ['the keys', 'the button']) {
       assert.deepEqual(stage.shown, [NOTED])
     })
   }
+
+  for (const [what, change] of [
+    ['keeps the opened channel to one role', { roles: ['red'] }],
+    ['hides the opened channel', { roles: [], hidden: true }]
+  ] as [string, ByOther][])
+    for (const how of ['alone', 'in turn', 'at once'])
+      test(`the line of a lost repeat stays when another owner ${what} while the first request can still arrive because she left the page before its answer and came back, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, and is told when settings are closed, saved by ${by}`, async () => {
+        await addStillOut(false, 7, true)
+        numbered(8)
+        await elsewhere(change)
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], lostBefore])
+        await shut()
+        await pass(1000)
+        assert.deepEqual(stage.shown, [NOTED])
+      })
 
   test(`the line of a lost repeat stays when another owner makes a role with the channel, saved by ${by}`, async () => {
     await addStillOut(false, 7)
