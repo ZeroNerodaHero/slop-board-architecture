@@ -18306,3 +18306,40 @@ for (const how of ['in turn', 'at once'])
       assert.equal(inWindow(), '#one name not saved: name taken')
     })
   }
+
+const ANSWER_OVER: [string, () => Promise<void>, string, string, boolean[], boolean][] = [
+  ['as the answer', shownOverHidden, 'another owner opens the channel and keeps it to a role', 'role', [false, false, true], false],
+  ['before anything was asked', hiddenThenOnAndOff, 'another owner opens the channel and keeps it to a role', 'role', [false, false, true], false],
+  ['before anything was asked', hiddenThenOnAndOff, 'another owner opens the channel', 'open', [true, false, false], false],
+  ['as the answer', shownOverHidden, 'another owner opens the channel', 'open', [true, false, false], true]
+]
+const opensIt = async (news: string) => {
+  await elsewhere({ roles: [], hidden: false })
+  if (news === 'role') await elsewhere({ roles: ['blue'], hidden: false })
+}
+for (const [when, starts, what, news, shows, stays] of ANSWER_OVER) {
+  for (const how of ['in turn', 'at once'])
+    for (const by of ['the keys', 'the button'])
+      test(`everyone pressed ${when} ${stays ? 'stays to be sent' : 'is over'} once ${what} while a name is out, ${how}, saved by ${by}`, async () => {
+        await starts()
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await press('channel-seers-everyone')
+        await (how === 'at once' ? heldTwice(() => opensIt(news)) : opensIt(news))
+        await answerAll()
+        await pass(300)
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], stays || by === 'the keys', ''])
+        if (has('channel-name')) assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shows)
+      })
+  if (news === 'role')
+    test(`everyone pressed ${when} and not saved yet does not take off the role another owner gave after opening the channel`, async () => {
+      await starts()
+      await press('channel-seers-everyone')
+      await opensIt(news)
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), shows)
+      await submit('channel-name')
+      await pass(300)
+      assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+    })
+}
