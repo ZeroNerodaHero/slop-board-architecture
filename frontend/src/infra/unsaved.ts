@@ -24,6 +24,7 @@ export interface Part {
   field: string;
   what: string;
   value: string;
+  by?: number;
   owed?: boolean;
   stored: () => boolean;
   untold?: (n: number) => void;
@@ -134,7 +135,7 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
         const now = book.owed.get(part.field);
         if (now && !mine(now)) continue;
         letGo(now);
-        book.owed.set(part.field, { ...part, press, by, why: null, already: part.stored() });
+        book.owed.set(part.field, { ...part, press, by: part.by ?? by, why: null, already: part.stored() });
       }
     },
     done: (field) => {

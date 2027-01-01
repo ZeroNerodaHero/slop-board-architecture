@@ -555,6 +555,57 @@ for (const [what, { into, again, cancel, save, now }] of Object.entries(FORMS))
       same([now(it.at.room), it.at.sent.length], [{ ...start, name: 'three' }, 3], 'what is stored');
       await heard(it, new RegExp(`${named(`${what} cooldown`, 'refused').source}$`));
     };
+const carries = async (it, first, reopened, ends = []) => {
+  const { into, again, cancel, save } = FORMS.channel;
+  it.at.ends = ['cut', ...ends];
+  await into(it);
+  await first(it);
+  await it.press(save);
+  await it.out(1);
+  await it.press(cancel);
+  await it.press(again);
+  await reopened(it);
+  await it.press(save);
+  await it.answer();
+  await it.out(2);
+};
+const endsAs = async (it, wants, sent) => {
+  await it.answer();
+  await it.answer();
+  await it.out(1);
+  await it.answer();
+  same([FORMS.channel.now(it.at.room), it.at.sent, it.at.held.length], [wants, sent, 0], 'what is stored and sent');
+};
+CASES['channel: a role is saved, the form is opened again and saved, the line breaks: the next cooldown leaves the role'] = async (it) => {
+  await carries(it, (it) => it.press('#channel-role-r1'), (it) => it.press('#channel-cooldown-30'));
+  await it.press('#channel-cooldown-60');
+  await it.press('#channel-save');
+  await endsAs(it, { name: 'music', cooldown: 60, seers: 'r1' }, [['r1'], ['r1'], 30, 60]);
+  await heard(it, null);
+};
+CASES['channel: a cooldown is saved, the form is opened again and saved, the line breaks: the next role leaves the cooldown'] = async (it) => {
+  await carries(it, (it) => it.press('#channel-cooldown-30'), (it) => it.press('#channel-role-r1'));
+  await it.press('#channel-role-r2');
+  await it.press('#channel-save');
+  await endsAs(it, { name: 'music', cooldown: 30, seers: 'r1,r2' }, [30, ['r1'], 30, ['r1', 'r2']]);
+  await heard(it, null);
+};
+CASES['channel: a name is saved, the form is opened again and saved, the line breaks: the old name saved again is stored'] = async (it) => {
+  await carries(it, (it) => it.write('channel-name', 'news'), (it) => it.press('#channel-cooldown-30'));
+  await it.write('channel-name', 'second');
+  await it.press('#channel-save');
+  await it.write('channel-name', 'music');
+  await it.press('#channel-save');
+  await endsAs(it, { name: 'music', cooldown: 30, seers: '' }, ['news', 30, 'news', 'music']);
+  await heard(it, null);
+};
+CASES['channel: a name is saved, the form is opened again and saved, the line breaks and the name is refused: it is told after the next cooldown'] = async (it) => {
+  await carries(it, (it) => it.write('channel-name', 'news'), (it) => it.press('#channel-cooldown-30'), [null, 'refused']);
+  await it.press('#channel-cooldown-60');
+  await it.press('#channel-save');
+  await endsAs(it, { name: 'music', cooldown: 60, seers: '' }, ['news', 30, 'news', 60]);
+  await heard(it, named('channel name', 'refused'));
+};
 CASES['about and tab title: both refused after settings is closed: both are told, one after the other, and the open notice keeps its words'] = async (it) => {
   await starts(it, 'about', ['refused', 'refused']);
   await it.into('about', 'group-tab-title');

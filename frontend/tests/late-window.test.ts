@@ -3933,6 +3933,162 @@ test('channel window: a press of both that is itself the last one stored tells i
   if (has(SHUT.edit)) await shutOne(SHUT.edit)
 })
 
+const COOLDOWN_PUT = /^PUT .*\/cooldown$/
+const ROLES_PUT = /^PUT .*\/roles$/
+const pickAndSave = async (...ids: string[]) => {
+  for (const id of ids) await press(id)
+  await submit('channel-name')
+}
+const nameAndSave = async (name: string) => {
+  type('channel-name', name)
+  await submit('channel-name')
+}
+const carriedAtOnce = async (first: () => Promise<void>, reopened: () => Promise<void>) => {
+  await openOne()
+  slow = /^PUT /
+  await first()
+  await press('channel-cancel')
+  await press('channel-open-one')
+  await reopened()
+  lost = [/^PUT /, () => {
+    throw new TypeError('Failed to fetch')
+  }]
+  waits.splice(0)[0]!.go()
+  await pass(500)
+  lost = null
+  slow = null
+  puts.length = 0
+  return waits.splice(0)
+}
+const goAll = async (held: { go: () => void }[], ms = 1000) => {
+  for (const { go } of held) go()
+  await pass(ms)
+}
+
+for (const hidden of [false, true])
+  for (const ends of ['is stored', 'gets no answer'] as const)
+    test(`settings: a role${hidden ? ' of a hidden channel' : ''} saved before cancel, sent at once with the save of the form opened again, stays when that ${ends} and only the cooldown is saved next`, async () => {
+      if (hidden) room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? channelOf('one', { hidden: true }) : one)) }
+      const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30'))
+      assert.deepEqual(held.map(({ ask }) => ask.split('/').at(-1)), ['roles', 'cooldown'])
+      await pickAndSave('channel-cooldown-60')
+      if (ends !== 'is stored')
+        lost = [ROLES_PUT, () => {
+          lost = null
+          return says(502, { error: 'no answer here' })
+        }]
+      await goAll(held, 12_000)
+      assert.deepEqual(puts, ['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 60'])
+      assert.deepEqual([stage.shown, inWindow()], [[], ends === 'is stored' ? '' : 'channel visibility not saved: no answer here'])
+    })
+
+for (const ends of ['is stored', 'gets no answer'] as const)
+  test(`settings: a cooldown saved before cancel, sent at once with the save of the form opened again, stays when that ${ends} and only a role is saved next`, async () => {
+    const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-30'), () => pickAndSave('channel-role-red'))
+    await pickAndSave('channel-role-blue')
+    if (ends !== 'is stored')
+      lost = [COOLDOWN_PUT, () => {
+        lost = null
+        return says(502, { error: 'no answer here' })
+      }]
+    await goAll(held, 12_000)
+    assert.deepEqual([puts.filter((one) => one.startsWith('one/cooldown')), puts.at(-1)], [['one/cooldown 30'], 'one/roles ["red","blue"]'])
+    assert.deepEqual([stage.shown, inWindow()], [[], ends === 'is stored' ? '' : 'channel cooldown not saved: no answer here'])
+  })
+
+test('settings: the old cooldown picked in the form opened again is sent although one saved before cancel was sent at once', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-cooldown-30'), () => pickAndSave('channel-role-red'))
+  await pickAndSave('channel-cooldown-15')
+  await pickAndSave('channel-cooldown-0')
+  await goAll(held)
+  assert.deepEqual([puts.filter((one) => one.startsWith('one/cooldown')), stage.shown, inWindow()], [['one/cooldown 30', 'one/cooldown 0'], [], ''])
+})
+
+test('settings: everyone picked in the form opened again is sent although a role saved before cancel was sent at once', async () => {
+  const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30'))
+  await pickAndSave('channel-role-blue')
+  await pickAndSave('channel-seers-everyone')
+  await goAll(held)
+  assert.deepEqual([seers, stage.shown, inWindow()], [[['red'], []], [], ''])
+})
+
+test('settings: the old name saved again in the form opened again is sent although a new one saved before cancel was sent at once', async () => {
+  const held = await carriedAtOnce(() => nameAndSave('news'), () => pickAndSave('channel-cooldown-30'))
+  await nameAndSave('second')
+  await nameAndSave('one')
+  windowSent()
+  await goAll(held)
+  assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow()], [['one'], [], ''])
+})
+
+for (const pressed of [false, true])
+  test(`settings: the form opened again stays open with the old name typed back${pressed ? ' and saved by key' : ''} although a new one saved before cancel was sent at once`, async () => {
+    const held = await carriedAtOnce(() => nameAndSave('news'), () => pickAndSave('channel-cooldown-30'))
+    type('channel-name', 'second')
+    type('channel-name', 'one')
+    if (pressed) await saveKey()
+    windowSent()
+    await goAll(held)
+    assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name') && propsAt('channel-name').value, stage.shown, inWindow()], [pressed ? ['one'] : [], 'one', [], ''])
+  })
+
+for (const closes of [false, true])
+  test(`settings: a role of a hidden channel saved before cancel and stored with the save of the form opened again asks for no pick${closes ? ', settings closed' : ''}`, async () => {
+    byOther({ hidden: true })
+    const held = await carriedAtOnce(() => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30'))
+    if (closes) await shut()
+    await goAll(held)
+    assert.deepEqual([puts, has('channel-name'), stage.shown, closes ? '' : inWindow()], [['one/roles ["red"]', 'one/cooldown 30'], false, [], ''])
+  })
+
+for (const [what, first, reopened] of [
+  ['name', () => nameAndSave('news'), () => pickAndSave('channel-cooldown-30')],
+  ['cooldown', () => pickAndSave('channel-cooldown-30'), () => pickAndSave('channel-role-red')],
+  ['role', () => pickAndSave('channel-role-red'), () => pickAndSave('channel-cooldown-30')]
+] as const)
+  test(`settings: the form opened again closes once its save is stored together with a ${what} saved before cancel`, async () => {
+    await goAll(await carriedAtOnce(first, reopened))
+    assert.deepEqual([has('channel-name'), stage.shown, inWindow()], [false, [], ''])
+  })
+
+for (const [how, answer, why] of [
+  ['refused', () => says(409, { error: 'name taken' }), 'name taken'],
+  ['left without an answer', () => says(502, { error: 'no answer here' }), 'no answer here']
+] as const)
+  for (const closes of [false, true])
+    test(`settings: a name saved before cancel, sent at once with the save of the form opened again and ${how}, is told when that form saves its cooldown again${closes ? ', settings closed' : ''}`, async () => {
+      const held = await carriedAtOnce(() => nameAndSave('news'), () => pickAndSave('channel-cooldown-30'))
+      await pickAndSave('channel-cooldown-60')
+      if (closes) await shut()
+      lost = [PUT_ONE, answer]
+      whats.length = 0
+      await goAll(held, 12_000)
+      lost = null
+      assert.equal(puts.at(-1), 'one/cooldown 60')
+      if (closes) assert.deepEqual([stage.shown, whats], [[`group-action-error: not saved: ${why}`], ['channel name']])
+      else assert.equal(inWindow(), `channel name not saved: ${why}`)
+    })
+
+for (const [what, first, second, next, sent] of [
+  ['role', 'channel-role-red', 'channel-cooldown-30', 'channel-cooldown-60', ['one/cooldown 60']],
+  ['cooldown', 'channel-cooldown-30', 'channel-role-red', 'channel-role-blue', ['one/roles ["red","blue"]']]
+] as const)
+  test(`settings: a ${what} saved before cancel and stored by the save sent at once stays when the new name beside it is refused and something else is saved next`, async () => {
+    const reopened = async () => {
+      type('channel-name', 'second')
+      await pickAndSave(second)
+    }
+    const held = await carriedAtOnce(() => pickAndSave(first), reopened)
+    lost = [PUT_ONE, () => says(409, { error: 'name taken' })]
+    await goAll(held)
+    assert.match(inWindow(), /name taken$/)
+    puts.length = 0
+    type('channel-name', 'one')
+    await pickAndSave(next)
+    await pass(500)
+    assert.deepEqual([puts, stage.shown, inWindow()], [sent, [], ''])
+  })
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const GROUP_READ = /^GET \/api\/groups\/slop(\?|$)/
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
