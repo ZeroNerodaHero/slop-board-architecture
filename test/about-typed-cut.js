@@ -200,6 +200,23 @@ const trueLines = (tab, where) =>
 
 const TAILS = ['fine', 'and', 'rain', 'cliff', 'of it', 'fish', 'sun', 'moss', 'by near sun and'];
 
+const spacesIn = (tab, where) =>
+  tab.locator(where).evaluateAll((rows) => {
+    const probe = document.createElement('span');
+    probe.textContent = ' ';
+    document.body.append(probe);
+    const found = rows.map((row) => {
+      const look = getComputedStyle(row);
+      probe.style.cssText = 'position:absolute;white-space:pre';
+      for (const name of ['fontSize', 'fontWeight', 'fontFamily']) probe.style[name] = look[name];
+      const own = probe.getBoundingClientRect().width;
+      for (const name of ['letterSpacing', 'wordSpacing']) probe.style[name] = look[name];
+      return { words: row.textContent.split(' ').slice(1).join(' '), part: Math.round((probe.getBoundingClientRect().width / own) * 100) / 100 };
+    });
+    probe.remove();
+    return found;
+  });
+
 const undoTo = async (tab, want) => {
   for (let i = 0; i < 20 && (await html(tab)) !== want; i += 1) await tab.keyboard.press('ControlOrMeta+z');
   same(await html(tab), want, 'the box after every undo');
@@ -247,30 +264,21 @@ const CASES = {
     }
     same(wrong, [], 'lines over the edge');
   },
-  'computer only: a space behind a broken word keeps three quarters of its width': async (at) => {
-    const { tab } = at;
+  'computer only: a space behind a broken word keeps its width on the page and three quarters of it in the editor': async (at) => {
+    const { tab, engine } = at;
     const long = `${JOINED}puffotterpuff`;
     place(at, ['geist', 'serif', 'display', 'mono'].map((font, i) => ({ md: TAILS.map((tail) => `${long} ${tail}`).join('\n\n'), w: 1, h: 40, col: 1 + i * 4, font })));
-    for (const size of [100, 125]) {
+    for (const [size, width] of [[100, 1280], [125, 1100]]) {
+      await tab.setViewportSize({ width, height: 900 });
       await sized(at, size);
+      const page = await spacesIn(tab, '[id^="profile-ann-cut"] .about-md p');
+      same(page.length, 4 * TAILS.length, 'the lines of the page');
+      same(page.filter(({ part }) => part !== 1), [], `changed spaces on the page at text ${size}`);
       await at.edit();
-      const kept = await tab.locator('[data-block] .about-md p').evaluateAll((rows) => {
-        const probe = document.createElement('span');
-        probe.textContent = ' ';
-        document.body.append(probe);
-        const found = rows.map((row) => {
-          const look = getComputedStyle(row);
-          probe.style.cssText = 'position:absolute;white-space:pre';
-          for (const name of ['fontSize', 'fontWeight', 'fontFamily']) probe.style[name] = look[name];
-          const own = probe.getBoundingClientRect().width;
-          for (const name of ['letterSpacing', 'wordSpacing']) probe.style[name] = look[name];
-          return { words: row.textContent.split(' ').slice(1).join(' '), part: probe.getBoundingClientRect().width / own };
-        });
-        probe.remove();
-        return found;
-      });
-      same(kept.length, 4 * TAILS.length, 'the lines looked at');
-      same(kept.filter(({ part }) => part < 0.74).map(({ words, part }) => `${words}: ${Math.round(part * 100)} percent`), [], `narrow spaces at text ${size}`);
+      const kept = await spacesIn(tab, '[data-block] .about-md p');
+      same(kept.length, 4 * TAILS.length, 'the lines of the editor');
+      same(kept.filter(({ part }) => part < 0.74), [], `narrow spaces in the editor at text ${size}`);
+      same(kept.some(({ part }) => part < 1), engine === 'webkit', `a space is drawn closer in the editor at text ${size}`);
     }
   },
   'computer only: a letter size written after the letters arrive keeps the word behind a broken word inside the edge': async (at) => {
