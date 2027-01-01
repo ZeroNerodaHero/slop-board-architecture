@@ -14791,6 +14791,7 @@ test('settings closed, a delete broken off reads the group, the page hears a new
 
 for (const [change, later, title] of [
   ['the same name with a new number', { save_seq: 9 }, 'one'],
+  ['the same name with a lower number', { save_seq: 3 }, 'songs'],
   ['a new about', { about: 'other words' }, 'songs']
 ] as const)
   test(`the page shows ${change} while a read is out that says songs without a number: the channel is called ${title}`, async () => {
@@ -14806,6 +14807,20 @@ for (const [change, later, title] of [
     called.stop()
     assert.equal(last, title)
   })
+
+test('the page shows the same name with a lower number: a read with a number between the two does not name the channel', async () => {
+  room = oneIs('one', 5)
+  await arrive('/groups/slop')
+  const called = followChannelName('slop', 'one', 'one')
+  const timesHeard = timesNameHeard('slop', 'one') - 1
+  const now = store.get(roomAtom)!
+  store.set(roomAtom, { ...now, channels: now.channels!.map((one) => (one.uid === 'one' ? { ...one, save_seq: 3 } : one)) })
+  await move('/home')
+  hearChannelName('slop', 'one', 'songs', 4, timesHeard)
+  const last = called.last()
+  called.stop()
+  assert.equal(last, 'one')
+})
 
 test('a read that began while a channel was followed before does not name it once it is followed again', async () => {
   await arrive('/groups/slop')
