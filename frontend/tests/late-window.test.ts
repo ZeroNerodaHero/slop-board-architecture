@@ -48,6 +48,7 @@ let notice: { group?: string; lead?: string; close?: () => void } = {}
 Object.defineProperty(globalThis, 'told', { get: () => notice, set: (next) => (notice = next) })
 const { waitingAtom } = await import('../src/infra/refusal-told.ts')
 const { refusalWords } = await import('../src/infra/unsaved.ts')
+const { isValidName } = await import('../src/infra/names.ts')
 const { linesEnded } = await import('../src/infra/in-turn.ts')
 const leave = () => {
   leavePage()
@@ -10317,6 +10318,25 @@ test('settings closed and the page left, a waiting cooldown that finds the chann
   room = ofOne({ name: 'songs' })
   await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
+})
+
+for (const seq of [undefined, 9] as const)
+  test(`settings closed and the page left, a waiting cooldown reads a group where the channel has another name ${seq ? 'and a number' : 'and no number, for somebody who may no longer manage channels'}: the title has the name it read`, async () => {
+    room = counted()
+    await openOne()
+    await savedLate(picksCooldown(15))
+    await picksCooldown(30)()
+    await submit('channel-name')
+    await shut()
+    await move('/home')
+    room = ofOne({ name: 'songs', save_seq: seq })
+    await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#songs cooldown'])
+  })
+
+test('a name with a space is no name of a channel, so a title is always one word', () => {
+  for (const name of ['my songs', ' ', '#songs']) assert.equal(isValidName(name), false)
+  assert.equal(isValidName('my-songs_2'), true)
 })
 
 test('channel window: closed and the page left, an older answer that comes late does not bring the old name back', async () => {
