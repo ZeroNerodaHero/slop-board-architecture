@@ -1395,17 +1395,17 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
     log::info!("{}: #{channel} in {group} is kept to {} role(s)", who.name, roles.len());
     crate::voice::drop_unseeing(&s, &group, Some((&channel, uid))).await;
     if !changed.is_empty() {
-        let roles: Vec<(uuid::Uuid, String, String, i32, i32, i64)> = crate::db_pool::follow_up(|| {
+        let role: Option<(uuid::Uuid, String, String, i32, i32, i64)> = crate::db_pool::follow_up(|| {
             sqlx::query_as(
                 "SELECT r.id, r.name, r.color, r.perms, r.cooldown, COALESCE((g.save_turns->>'seq')::bigint, 0)
-                 FROM roles r JOIN groups g ON g.name = r.group_name WHERE r.group_name = $1 AND r.id = ANY($2) ORDER BY r.created_at, r.name",
+                 FROM roles r JOIN groups g ON g.name = r.group_name WHERE r.group_name = $1 AND r.id = ANY($2) ORDER BY r.created_at, r.name LIMIT 1",
             )
             .bind(&group)
             .bind(&changed)
-            .fetch_all(&s.db)
+            .fetch_optional(&s.db)
         })
         .await?;
-        for (id, name, color, perms, cooldown, seq) in roles {
+        if let Some((id, name, color, perms, cooldown, seq)) = role {
             groups::tell(&s, &group, "role", in_seq(role_fact(id, &name, &color, perms, cooldown, true), seq)).await;
         }
     } else if hidden != was_hidden {
@@ -4389,6 +4389,36 @@ mod tests {
         k.done().await;
     }
 
+    #[tokio::test]
+    #[ignore]
+    async fn one_save_of_who_sees_a_channel_is_told_once() {
+        let mut k = keeps("sco").await;
+        let [staff, helpers, keepers] = ["staff", "helpers", "keepers"].map(|role| k.roles[role]);
+        let saves = [
+            ("kept to three", json!({ "roles": [staff, helpers, keepers] }), 1),
+            ("the same again", json!({ "roles": [staff, helpers, keepers] }), 0),
+            ("opened to all", json!({ "roles": [] }), 1),
+            ("kept to two", json!({ "roles": [staff, helpers] }), 1),
+            ("two let go, one added", json!({ "roles": [keepers], "add": [keepers], "remove": [staff, helpers] }), 1),
+        ];
+        k.every_fact().await;
+        let mut wrong = Vec::new();
+        for (what, body, want) in saves {
+            assert_eq!(k.send("PUT", "owner", "/channels/staff/roles", body).await.0, StatusCode::OK, "{what}");
+            let facts = k.every_fact().await;
+            if facts.len() != want {
+                wrong.push(format!("{what}: {} news, not {want}", facts.len()));
+            }
+            for (fact, data) in facts {
+                assert!(crate::chat_access::may_end_access(&fact), "{what}: open chats look again who sees the channel after {fact}");
+                assert_eq!(data["channels_changed"], json!(true), "{what}: open pages read the group again");
+                assert!(data["channel"].is_null() && data["role"]["channels"].is_null(), "{what}: no channel is named: {data}");
+            }
+        }
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
     async fn counting_line(to: String) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -4719,9 +4749,9 @@ mod tests {
             let (got, said) = k.send("PUT", who, "/channels/both/roles", body.clone()).await;
             let (ids, is_hidden) = k.seers("both").await;
             let told = k.facts().await.len();
-            let changed = changed_roles(&had, &ids).len();
+            let news = usize::from(!changed_roles(&had, &ids).is_empty());
             let answered = got != StatusCode::OK || (said["hidden"] == json!(hidden) && said["roles"] == json!(sorted(want.clone())));
-            if got != status || (sorted(ids.clone()), is_hidden) != (sorted(want), hidden) || told != changed || !answered {
+            if got != status || (sorted(ids.clone()), is_hidden) != (sorted(want), hidden) || told != news || !answered {
                 wrong.push(format!("{who} {body} on {had:?}: {got} {said}, kept to {ids:?}, hidden {is_hidden}, {told} told"));
             }
         }
