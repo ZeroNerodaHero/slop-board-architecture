@@ -17103,10 +17103,13 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
 const isSpoken = (id: string) => propsAt(id)['aria-live'] !== 'off'
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
   for (const [where, formAt, pageAway, spoken] of [
-    ['the form is scrolled away', 900, false, [true, false]],
+    ['the form is scrolled away and its notice covers the top line', 900, false, [false, false]],
     ['the top of the page is scrolled away', 200, true, [false, true]]
   ] as const)
-    test(`settings: of two refused channels the one whose line is in sight is spoken there, also while the other one has a notice: ${where}, saved by ${by}`, async () => {
+    test(`settings: of two refused channels the one whose line is in sight is spoken there, also while the other one has a notice: ${where}, saved by ${by}`, async (t) => {
+      const { elementFromPoint } = document
+      t.after(() => void Object.assign(document, { elementFromPoint }))
+      document.elementFromPoint = (() => (stage.shown.length > 0 ? { closest: () => ({ contains: () => false }) } : null)) as never
       await openOne()
       await savedLate(picksCooldown(30))
       await press('channel-cancel')
