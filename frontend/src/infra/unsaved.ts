@@ -293,9 +293,8 @@ function reasonsByPart(unsaved: Unsaved): string | null {
   const parts = presses.length > 0 ? presses.map(({ what = '' }) => what) : partsOf(unsaved);
   const each = presses.length > 0 ? presses.map(({ why = '' }) => why) : (eachOf(unsaved) ?? []);
   const names = parts.map((part) => part.slice(channelIn(part).length + 1));
-  const isNamed = each.map((why, i) => why.startsWith(`${names[i]}: `));
-  if (parts.length !== 2 || names.includes('') || each.includes('') || !isNamed.includes(true) || !areOfOne(parts)) return null;
-  return each.map((why, i) => (isNamed[i] ? why : `${names[i]}: ${why}`)).join(', ');
+  if (parts.length !== 2 || names.includes('') || each.includes('') || !each.some((why, i) => why.startsWith(`${names[i]}: `)) || !areOfOne(parts)) return null;
+  return each.map((why, i) => (/^\w+/.exec(why)?.[0] === names[i] ? why : `${names[i]}: ${why}`)).join(', ');
 }
 
 const whysOf = (unsaved: Unsaved): string => reasonsByPart(unsaved) ?? unsaved.whys.join(', ');

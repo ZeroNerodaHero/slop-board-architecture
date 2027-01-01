@@ -17367,7 +17367,7 @@ for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('ch
       await answeredInOrder()
       lost = null
       await pass(1500)
-      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name: name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name: name taken`])
+      assert.deepEqual([stage.shown, inWindow()], end.endsWith('stored') ? [[], `channel cooldown not saved: ${OUT_OF_RANGE}`] : [[`group-manage-notice: not saved: ${OUT_OF_RANGE}, name taken`], `channel cooldown and name not saved: ${OUT_OF_RANGE}, name taken`])
     })
 
 for (const [by, save] of [['the keys', saveKey], ['the button', () => submit('channel-name')]] as const)
