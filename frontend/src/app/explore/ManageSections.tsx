@@ -1976,7 +1976,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       if (now === false) isNews = true;
       if (!now || !isNews || !isOnly) return;
       stoodForAll.add(draft.roles);
-      inOpening(draft)((open) => (open.roles === draft.roles || seersPicked(open) === 'everyone' ? open : { ...open, was: { ...open.was, roles: [], hidden: false, theirs: false } }));
+      inOpening(draft)((open) => (open.roles === draft.roles ? open : { ...open, was: { ...open.was, roles: [], hidden: false, theirs: false } }));
     });
     try {
       return await sent;
@@ -2389,7 +2389,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               () => false,
               ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             )),
-            (tried) => (seersPicked(open) === 'hidden' ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] })
+            (tried) => (seersPicked(open) === 'hidden' || stoodForAll.has(open.roles) ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] })
           );
         });
         if (!same()) return;
