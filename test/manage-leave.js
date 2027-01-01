@@ -1472,6 +1472,38 @@ CASES['channel window, name: the first name saved again in settings is stored th
   await says(it, newsOf(it));
   same([WINDOW.name[1](it.at.room), it.told], ['one', []], 'what is stored, and what is told');
 };
+CASES['the red line of an open channel: it comes in the place the form keeps for it, and nothing moves, in the narrowest window of a computer'] = async (it) => {
+  if (it.phone) return;
+  await it.page.setViewportSize({ width: 768, height: 700 });
+  await it.page.route('**/api/groups/garden/channels/music**', (route) => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    const [status, error] = route.request().url().endsWith('/roles') ? [403, "you can't say who sees a channel"] : [409, 'name taken'];
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify({ error }) });
+  });
+  await it.into('channels');
+  const rows = () => it.page.evaluate(() => [...document.querySelectorAll('#manage-channels > li')].map((row) => row.getBoundingClientRect().top));
+  const seen = () =>
+    it.page.evaluate(() => {
+      const line = document.querySelector('#channel-form p[data-room]');
+      const words = document.createRange();
+      words.selectNodeContents(line);
+      const [place, drawn] = [line.getBoundingClientRect(), words.getBoundingClientRect()];
+      const inside = drawn.left >= place.left && drawn.right <= place.right && drawn.bottom <= place.bottom;
+      return { inside, tops: ['channel-name', 'channel-role-r1', 'channel-save'].map((id) => document.getElementById(id).getBoundingClientRect().top) };
+    });
+  const closed = await rows();
+  const { x, y, height } = await it.page.locator('#channel-open-music').boundingBox();
+  await it.page.mouse.dblclick(x + 40, y + height / 2);
+  same([await it.page.locator('#channel-name').inputValue(), await rows()], ['music', closed], 'the channel a double click opens, and where the list is');
+  await it.press('#channel-cancel');
+  same(await rows(), closed, 'where the list is once the form is closed');
+  await it.press('#channel-open-music');
+  const { tops } = await seen();
+  await it.press('#channel-role-r1');
+  await it.write('channel-name', 'one');
+  await it.page.locator('#channel-form #group-manage-error:not(:empty)').waitFor();
+  same([await it.page.locator('#group-manage-error').allTextContents(), await seen(), await rows()], [["channel visibility and name not saved: you can't say who sees a channel, name taken"], { inside: true, tops }, closed], 'the line, and where the form and the list are');
+};
 const windowShut = async (it) => {
   await it.press('#channel-edit button:has-text("cancel")');
   await it.page.locator('#channel-edit').waitFor({ state: 'detached' });

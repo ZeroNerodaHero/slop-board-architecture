@@ -135,6 +135,7 @@ import {
   noticeClosed,
   noticeOf,
   NOTHING_TOLD,
+  type OpenForm,
   pageErrorOf,
   pageRefusalOf,
   settingsNoticeAtom,
@@ -2189,6 +2190,8 @@ function wordsOf(told: Unsaved | null, alone: boolean): { text: string; what?: s
   return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: namesOf(unsaved.whats) };
 }
 
+const FORM_LINE = 'flow-root text-sm text-decrease before:invisible before:float-left before:-mr-[100%] before:w-full before:content-[attr(data-room)]';
+
 function ManageDialog({
   server,
   channel,
@@ -2211,6 +2214,9 @@ function ManageDialog({
   const here = useWindowUp();
   const [told, setTold] = useState(NOTHING_TOLD);
   const line = useRef<HTMLParagraphElement | null>(null);
+  const formLine = useRef<HTMLParagraphElement | null>(null);
+  const form = useRef<OpenForm | null>(null);
+  const [opening, setOpening] = useState<number | null>(null);
   const [picked, setPicked] = useState<ManageTab | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [roleHead, setRoleHead] = useState<HTMLDivElement | null>(null);
@@ -2277,9 +2283,13 @@ function ManageDialog({
     if (next === null) return hush();
     if (next.over) return setTold((now) => withoutUnsaved(now, next, phone));
     if (!here.current) return onUnsaved(namedByChannel(next));
-    const inSight = lineInSight(line.current);
+    const inForm = form.current && next.of && Object.hasOwn(next.of, form.current.key) ? form.current.opening : undefined;
+    const sights = { line: lineInSight(line.current), form: lineInSight(formLine.current, line.current?.parentElement) };
     const alone = next.alone && shownTab.current === tab;
-    setTold((now) => withUnsaved(now, { ...next, alone }, inSight));
+    setTold((now) => {
+      const at = now.line.error || now.line.unsaved ? now.form : inForm;
+      return { ...withUnsaved(now, { ...next, alone }, at !== undefined && at === inForm ? sights.form : sights.line), form: at };
+    });
   };
   const heardOf = (kind: keyof Refusal) => () => setTold((now) => noticeClosed(now, kind, phone));
   const goneOf = (kind: keyof Refusal) => () => {
@@ -2289,6 +2299,17 @@ function ManageDialog({
 
   const { error, unsaved } = told.line;
   const inLine = wordsOf(unsaved, !error);
+  const lineText = [error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ');
+  const inForm = opening !== null && told.form === opening;
+  const keepForm = useCallback((next: OpenForm | null) => {
+    form.current = next;
+    setOpening(next?.opening ?? null);
+  }, []);
+  const lineIn = (longest: string) => (
+    <p ref={formLine} id={inForm ? 'group-manage-error' : undefined} aria-live={told.quiet ? 'off' : 'polite'} data-room={longest} className={FORM_LINE}>
+      {inForm && lineText}
+    </p>
+  );
   const owed = noticeOf(told, phone);
   const waits = useAtomValue(frontAtom) !== null && phone;
   const notice = waits ? NOTHING_TOLD.line : owed;
@@ -2453,8 +2474,8 @@ function ManageDialog({
                   >
                     {tabs.find((item) => item.id === tab)?.label ?? 'manage'} <span className="font-normal text-textTertiary">· {words.title}</span>
                   </h2>
-                  <p ref={line} id="group-manage-error" aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
-                    {[error?.why, inLine.what ? `${inLine.what} ${inLine.text}` : inLine.text].filter(Boolean).join(', ')}
+                  <p ref={line} id={inForm ? undefined : 'group-manage-error'} aria-live={told.quiet ? 'off' : 'polite'} className="min-h-[1.5em] pt-3 text-sm text-decrease">
+                    {!inForm && lineText}
                   </p>
                 </>
               )}
@@ -2463,7 +2484,7 @@ function ManageDialog({
                   <p className="text-textSecondary">you have no powers here now.</p>
                 ) : (
                   <Suspense fallback={<ManageBodySkeleton />}>
-                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} tell={tell} head={roleHead} asks={asks} />
+                    <ManageBody tab={tab} server={server} channel={channel} room={room} me={me} run={run} tell={tell} head={roleHead} keepForm={keepForm} lineIn={phone ? null : lineIn} asks={asks} />
                   </Suspense>
                 )}
               </div>
