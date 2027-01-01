@@ -6,7 +6,7 @@ import { deleteChannel, editChannel, hearChannelName, reloadRoom, roomAtom, setC
 import { pressedOn } from '@/infra/in-turn';
 import { isIpBanned } from '@/infra/ip-ban';
 import { voiceSeatOf } from '@/infra/mod-powers';
-import { foundStored, mayStillLand, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
+import { isRepeat, foundStored, mayStillLand, storedSince, unlessCut, unlessOvertaken } from '@/infra/own-saves';
 import { DONE, kept, looked, press, surelyNotDone } from '@/infra/press';
 import type { WrapWire } from '@/infra/shield/group-check';
 import { groupApi, type GroupInvite } from '@/infra/shield/group-api';
@@ -272,11 +272,13 @@ export const presses = {
       const last = fields.filter((field) => !turn || !storedSince(at, field, turn.pressed.n));
       return last.length > 0 ? last : fields;
     };
-    const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && own(room)) || null;
+    const repeats = fields.filter((field) => turn && isRepeat(at, field, edit[field]!, pressedOn(turn.pressed, field).n));
+    const isDoubted = (field: keyof Words) => turn !== undefined && (edit[field] === was[field] || repeats.includes(field)) && mayStillLand(at, field, edit[field]!, turn.pressed.n);
+    const saved = (room: GroupRoom) => (lacks(own(room), edit, lastWords()).length === 0 && !lastWords().some((field) => repeats.includes(field) && isDoubted(field)) && own(room)) || null;
     const savedOrNot = (room: GroupRoom) => {
       const last = lastWords();
       const lacking = lacks(own(room), edit, last);
-      const doubted = last.filter((field) => turn && !lacking.includes(field) && edit[field] === was[field] && mayStillLand(at, field, edit[field]!, turn.pressed.n));
+      const doubted = last.filter((field) => !lacking.includes(field) && isDoubted(field));
       missing = [...lacking, ...doubted];
       if (turn) for (const field of last) if (!missing.includes(field)) foundStored(at, field, turn.pressed.n);
       if (lacking.length > 0) orUnknown(lacks(own(room), was, last).length < last.length);
