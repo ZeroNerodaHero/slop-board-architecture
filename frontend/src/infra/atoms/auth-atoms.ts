@@ -71,9 +71,11 @@ function takeName(name: string) {
 const whenNobody = new Set<() => void>();
 let nobodySaid = false;
 
+export const surelyNobody = (): boolean => nobodySaid && store.get(meAtom) === null;
+
 export function onNobody(run: () => void): () => void {
   whenNobody.add(run);
-  if (nobodySaid && store.get(meAtom) === null) run();
+  if (surelyNobody()) run();
   return () => whenNobody.delete(run);
 }
 

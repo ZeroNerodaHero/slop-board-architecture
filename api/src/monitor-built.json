@@ -1403,7 +1403,8 @@
       "how": [
         "A message holds up to 1500 characters, and the box counts down when you get close.",
         "You need to be logged in, and in a group you need to be a member.",
-        "Posting too fast is held back for a while, and the send button shows the wait."
+        "Posting too fast is held back for a while, and the send button shows the wait.",
+        "Words, files and a reply you have not sent stay in their group channel while you visit other pages, until you send them or reload. Nobody who logs in after you sees them."
       ],
       "also": [
         "chat",

@@ -1,4 +1,5 @@
 import { onViewerChange } from '@/infra/atoms/auth-atoms';
+import { findServerChat } from '@/infra/atoms/chat-atoms';
 import { shieldStateAtom } from '@/infra/atoms/shield-state';
 import { noWipeSince } from '@/infra/shield/db';
 import { forgetGroup, keepOnlyGroups, noteLeave } from '@/infra/shield/group-kept';
@@ -24,6 +25,7 @@ export function ownGroupsTold(names: string[]) {
 
 export function groupWent(group: string) {
   noteLeave(group);
+  findServerChat(group)?.leftGroup();
   if (told) told = { ...told, mine: new Set([...told.mine].filter((name) => name !== group)) };
   if (ready()) void forgetGroup(group).catch(() => undefined);
 }
