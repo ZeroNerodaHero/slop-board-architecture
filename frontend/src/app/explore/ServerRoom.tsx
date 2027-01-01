@@ -109,6 +109,7 @@ import {
   setChannelMuted,
   setPinned
 } from '@/infra/atoms/room-atoms';
+import { mayStillLand } from '@/infra/own-saves';
 import { type ChannelRename, channelAfter, seenOf } from '@/infra/room-changes';
 import { roomMembersOpenAtom, textSizeAtom } from '@/infra/atoms/settings-atoms';
 import { usePinnedPage } from '@/infra/keyboard';
@@ -1486,7 +1487,8 @@ function ChannelDialog({
   const clean = cleanName(name);
   const own = editing?.uid ? channels.find((item) => item.uid === editing.uid) : undefined;
   const fault = channelNameFault(clean, editing ? channels.filter((item) => item !== own && item.name !== base.name && item.name !== editing.name) : channels);
-  const renamed = editing !== undefined && clean !== base.name;
+  const nameOwed = () => editing !== undefined && (clean !== base.name || (typed.name > 0 && mayStillLand([server, editing.uid ?? base.name], 'name', clean)));
+  const renamed = nameOwed();
   const reworded = editing !== undefined && about.trim() !== base.about;
   const ok = clean !== '' && (!editing || renamed || reworded);
   const voice = editing ? isVoice(editing) : kind === 'voice';
@@ -1543,11 +1545,13 @@ function ChannelDialog({
       setStatus('not saved: no such channel');
       return false;
     }
+    const isRenamed = nameOwed();
+    if (!isRenamed && !reworded) return true;
     setSending(true);
     setStatus('');
     setRefused(null);
     const now = { uid: editing.uid, name: own?.name ?? base.name };
-    const edit = { ...(renamed && { name: clean }), ...(reworded && { about: about.trim() }) };
+    const edit = { ...(isRenamed && { name: clean }), ...(reworded && { about: about.trim() }) };
     const hadWords = showsAny(server, now, edit);
     const called = followChannelName(server, now.name, now.uid);
     const same = sameAccount();
@@ -1581,7 +1585,7 @@ function ChannelDialog({
     if (!end.saved && here.current && end.errors.some(leftUnwritten)) showStored();
     if (end.saved) {
       const saved = shownOf({ ...end.saved, name: clean, about: about.trim() });
-      const fields = [...(renamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
+      const fields = [...(isRenamed ? ['name' as const] : []), ...(reworded ? ['about' as const] : [])];
       setBase((now) => fields.reduce((next, field) => withField(next, saved, field), now));
       settle(fields, typed);
     } else

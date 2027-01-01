@@ -7670,6 +7670,130 @@ test('settings: a name nobody touched is not sent with a cooldown after a rename
   assert.deepEqual(puts, ['one/cooldown 30'])
 })
 
+const ONE_UNREAD = /^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/
+const windowAgain = async (name: string, byKey: boolean) => {
+  type('channel-edit-name', name)
+  assert.equal(keys.save!.dirty, true)
+  assert.equal(propsAt('channel-edit-submit').disabled, false)
+  await (byKey ? saveKey() : submit('channel-edit-name'))
+}
+
+for (const byKey of [false, true]) {
+  const how = byKey ? ', by key' : ''
+
+  for (const older of ['of the window', 'of settings'] as const)
+    test(`channel window: the first name saved again is sent once though the page shows it, while a newer rename ${older} is still out${how}`, async () => {
+      await nameLate()
+      await shutOne(SHUT.edit)
+      if (older === 'of the window') {
+        await press('channel-edit-one')
+        type('channel-edit-name', 'second')
+        await submit('channel-edit-name')
+        await shutOne(SHUT.edit)
+      } else {
+        await press('group-manage-open')
+        await pass(300)
+        await press('manage-tab-channels')
+        await press('channel-open-one')
+        await nameAndSave('second')
+        await shut()
+      }
+      const [first, second] = waits.splice(0)
+      slow = null
+      first!.go()
+      await pass(500)
+      await heardRenamed('one', 'news')
+      windowSent()
+      await press('channel-edit-news')
+      await windowAgain('news', byKey)
+      await pass(500)
+      assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['news'], byKey])
+      lost = leftBehind()
+      second!.go()
+      await pass(1000)
+      lost = null
+      assert.deepEqual([windowSent().length, stage.shown], [0, []])
+      if (!byKey) return
+      assert.equal(keys.save!.dirty, false)
+      await shutOne(SHUT.edit)
+    })
+
+  for (const [lostBy, answer] of NO_ANSWER)
+    test(`channel window: the old name put back after ${lostBy} is sent when the group cannot be read${how}`, async () => {
+      await nameLate()
+      slow = null
+      lost = [ONE_UNREAD, answer]
+      await land()
+      await pass(12_000)
+      lost = null
+      windowSent()
+      const before = stage.shown.length
+      await windowAgain('one', byKey)
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), stage.shown.slice(before), has(SHUT.edit)], [['one'], [], byKey])
+      if (!byKey) return
+      type('channel-edit-name', 'other')
+      type('channel-edit-name', 'one')
+      assert.equal(keys.save!.dirty, false)
+      await shutOne(SHUT.edit)
+    })
+}
+
+test('channel window: the name the page shows is not sent once the older rename was refused', async () => {
+  await nameLate()
+  await pressAgain('name', 'second')
+  await shutOne(SHUT.edit)
+  const [first, second] = waits.splice(0)
+  slow = null
+  first!.go()
+  await pass(500)
+  await heardRenamed('one', 'news')
+  windowSent()
+  await press('channel-edit-news')
+  type('channel-edit-name', 'news')
+  lost = refusesOnce(409)
+  second!.go()
+  await pass(1000)
+  await submit('channel-edit-name')
+  await pass(500)
+  assert.deepEqual([windowSent(), propsAt('channel-edit-submit').disabled, keys.save!.dirty], [[], true, false])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: a rename without an answer that the page showed since is no reason to send the next name somebody else gave', async () => {
+  await nameLate()
+  slow = null
+  lost = [ONE_UNREAD, noLink]
+  await land()
+  await pass(12_000)
+  lost = null
+  await shutOne(SHUT.edit)
+  await heardRenamed('one', 'news')
+  await heardRenamed('news', 'garden')
+  await press('channel-edit-garden')
+  type('channel-edit-name', 'other')
+  type('channel-edit-name', 'garden')
+  assert.deepEqual([keys.save!.dirty, propsAt('channel-edit-submit').disabled], [false, true])
+  await shutOne(SHUT.edit)
+})
+
+test('channel window: a name nobody touched is not sent with an about after a rename without an answer', async () => {
+  await nameLate()
+  slow = null
+  lost = [ONE_UNREAD, noLink]
+  await land()
+  await pass(12_000)
+  lost = null
+  await shutOne(SHUT.edit)
+  windowSent()
+  await press('channel-edit-one')
+  assert.equal(propsAt('channel-edit-submit').disabled, true)
+  type('channel-edit-about', 'words')
+  await submit('channel-edit-about')
+  await pass(500)
+  assert.deepEqual([windowSent().map(({ name, about }) => [name, about]), has(SHUT.edit)], [[[undefined, 'words']], false])
+})
+
 test('channel window: a press of both that is itself the last one stored tells its doubt when its second try gets no answer', async () => {
   await arrive('/groups/slop')
   await press('channel-edit-one')

@@ -982,14 +982,17 @@ const WINDOW = {
   about: ['channel-edit-about', (room) => room.channels[1].about],
   name: ['channel-edit-name', (room) => room.channels[1].name]
 };
-const windowPress = async (it, what, slow, words = 'one', others = {}) => {
-  it.at.slow = slow;
-  if (it.phone && !(await it.page.locator('#channel-edit-music').isVisible())) {
+const windowOpens = async (it, channel = 'music') => {
+  if (it.phone && !(await it.page.locator(`#channel-edit-${channel}`).isVisible())) {
     await it.press('#group-drawer-open');
     await wait(400);
   }
-  if (!it.phone) await it.page.locator('#group-channels li', { hasText: '#music' }).hover();
-  await it.press('#channel-edit-music');
+  if (!it.phone) await it.page.locator('#group-channels li', { hasText: `#${channel}` }).hover();
+  await it.press(`#channel-edit-${channel}`);
+};
+const windowPress = async (it, what, slow, words = 'one', others = {}) => {
+  it.at.slow = slow;
+  await windowOpens(it);
   for (const [other, more] of Object.entries(others)) await it.page.locator(`#${WINDOW[other][0]}`).fill(more);
   if (words !== null) await it.write(WINDOW[what][0], words);
 };
@@ -1469,6 +1472,69 @@ CASES['channel window, name: the first name saved again in settings is stored th
   await says(it, newsOf(it));
   same([WINDOW.name[1](it.at.room), it.told], ['one', []], 'what is stored, and what is told');
 };
+const windowShut = async (it) => {
+  await it.press('#channel-edit button:has-text("cancel")');
+  await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+};
+for (const [how, save] of [
+  ['the button', (it) => it.press('#channel-edit-submit')],
+  ['enter', (it) => it.page.keyboard.press('Enter')],
+  ['the save keys', (it) => pressSave(it.page)]
+]) {
+  const again = async (it, words) => {
+    await it.press('#channel-edit-name');
+    await it.page.keyboard.press('ControlOrMeta+a');
+    await it.page.keyboard.type(words);
+    await save(it);
+  };
+  CASES[`channel window, name: the first name saved again by ${how} is stored though the page shows it, while the second one is out`] = async (it) => {
+    const sent = [];
+    it.page.on('request', (one) => one.method() === 'PUT' && sent.push(one.postDataJSON().name));
+    await windowOut(it, 'name', 'on its way');
+    const [first] = it.at.held.splice(0);
+    await windowShut(it);
+    await windowOut(it, 'name', 'on its way', 'two');
+    const [second] = it.at.held.splice(0);
+    await windowShut(it);
+    it.at.slow = null;
+    first();
+    await it.until(() => it.at.room.channels[1].name, 'one', 'what is stored first');
+    await says(it, newsOf(it));
+    await windowOpens(it, 'one');
+    await again(it, 'one');
+    await it.until(() => sent, ['one', 'two', 'one'], 'what was sent');
+    await wait(300);
+    second();
+    await wait(600);
+    await says(it, newsOf(it));
+    if (how !== 'the save keys') await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    same([sent.length, WINDOW.name[1](it.at.room), it.told], [3, 'one', []], 'how many were sent, what is stored, and what is told');
+  };
+  CASES[`channel window, name: the old name put back by ${how} is stored after a rename that was stored without an answer`] = async (it) => {
+    const sent = [];
+    await it.page.route('**/api/groups/garden/channels/*', async (route) => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      const body = route.request().postDataJSON();
+      const [status, done] = it.at.saves('PUT', new URL(route.request().url()).pathname, body);
+      const isFirst = sent.push(body.name) === 1;
+      return route.fulfill({ status: isFirst ? 502 : status, contentType: 'application/json', body: JSON.stringify(isFirst ? { error: 'no answer' } : done) });
+    });
+    const unread = (route) => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'no answer' }) });
+    const isGroup = (url) => url.pathname === '/api/groups/garden';
+    await it.page.route(isGroup, unread);
+    await windowPress(it, 'name', null);
+    await it.until(() => it.at.room.channels[1].name, 'one', 'what is stored first');
+    await it.page.locator('#channel-edit-status').filter({ hasText: 'no answer' }).waitFor();
+    await it.page.unroute(isGroup, unread);
+    await it.press('#channel-edit-status-ok');
+    await again(it, 'music');
+    await it.until(() => sent, ['one', 'music'], 'what was sent');
+    await says(it, newsOf(it));
+    await wait(400);
+    if (how !== 'the save keys') await it.page.locator('#channel-edit').waitFor({ state: 'detached' });
+    same(WINDOW.name[1](it.at.room), 'music', 'what is stored');
+  };
+}
 (async () => {
   let failed = 0;
   for (const engine of ENGINES) {
