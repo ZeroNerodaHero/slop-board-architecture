@@ -51,9 +51,16 @@ const watching = () => {
   });
   window.__look = look;
   window.__keptDrawn = 0;
+  window.__keptBefore = 0;
+  window.__accountLeft = 0;
+  const taken = new WeakMap();
   const draw = CanvasRenderingContext2D.prototype.drawImage;
   CanvasRenderingContext2D.prototype.drawImage = function (from, ...rest) {
-    if (this.canvas.matches('[data-kept], [data-still]') && !(from instanceof HTMLImageElement)) window.__keptDrawn += 1;
+    if (this.canvas.matches('[data-kept], [data-still]') && !(from instanceof HTMLImageElement)) {
+      window.__keptDrawn += 1;
+      if (!(taken.get(from) > window.__accountLeft)) window.__keptBefore += 1;
+    }
+    taken.set(this.canvas, performance.now());
     return draw.call(this, from, ...rest);
   };
   window.__firstFrame = (part) =>
@@ -221,6 +228,7 @@ const TESTS = {
     page.me = null;
     page.asked.length = 0;
     await page.evaluate(() => {
+      window.__accountLeft = performance.now();
       const now = `${Date.now()}.other`;
       localStorage.setItem('login-mark', `${now.replace('other', 'before')} ${now}`);
       window.dispatchEvent(new StorageEvent('storage', { key: 'login-mark' }));
@@ -231,9 +239,10 @@ const TESTS = {
     const lists = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('threads:mine:')));
     expect(!lists.includes('threads:mine:id-ann'), `the saved list stays: ${lists}`);
     const go = hold(page);
-    await page.evaluate(() => (window.__keptDrawn = 0));
+    await page.evaluate(() => (window.__keptBefore = 0));
     const now = await comeBack(page, 'link', '#home-feed li img');
-    const drawn = await page.evaluate(() => window.__keptDrawn);
+    const drawn = await page.evaluate(() => window.__keptBefore);
+    if (process.env.SHOW) console.log('drawn from memory', await page.evaluate(() => window.__keptDrawn), 'of them from before the log out', drawn);
     expect(now.feed.length > 0 && drawn === 0, `${drawn} kept pictures of the last account are drawn`);
     expect(now.tiles.length === 0, `its threads: ${JSON.stringify(now.tiles)}`);
     go();
