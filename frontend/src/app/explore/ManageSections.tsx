@@ -1975,6 +1975,12 @@ function withLost(draft: ChannelDraft, sent: ChannelDraft, change: SeersChange |
   return { ...draft, lent: [], given: kept.filter((id) => !touched.includes(id) && draft.roles.includes(id)), touched };
 }
 
+function withNoneStored(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
+  const item = channelOf(room.channels, draft);
+  if (!item?.hidden || seersPicked(draft) !== 'hidden' || keptIds(room, item).length > 0) return draft;
+  return { ...draft, touched: [...new Set([...(draft.touched ?? []), ...draft.was.roles])], was: { ...draft.was, roles: [], hidden: true, theirs: false } };
+}
+
 function withGiven(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
   const { roles, was, rests, tried, lent, given = [], touched = [] } = draft;
   if (!lent || (roles.length === 0 && !draft.emptied)) return draft;
@@ -3470,7 +3476,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
                             aria-describedby={why === null ? undefined : `channel-role-${role.id}-why`}
                             className={cn('gap-1.5 font-semibold', !on && 'text-textTertiary', why !== null && 'cursor-not-allowed opacity-50')}
                             style={on ? { color: roleInk(role.color), borderColor: role.color } : undefined}
-                            onClick={() => why === null && setDraft((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(open, role.id), tapped: open.picked?.seers ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }))}
+                            onClick={() => why === null && setDraft((savedOver(open) ? pickedAfter : asShown)({ ...withTouched(withNoneStored(open, room), role.id), tapped: open.picked?.seers ? open.tapped : true, picked: { ...open.picked, seers: true }, opened: false, forAll: false, roles: on ? open.roles.filter((id) => id !== role.id) : [...open.roles, role.id] }))}
                           >
                             <span aria-hidden className="h-2 w-2 shrink-0" style={{ backgroundColor: role.color }} />
                             {role.name}

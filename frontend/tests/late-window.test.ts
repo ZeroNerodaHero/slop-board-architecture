@@ -17275,3 +17275,54 @@ for (const [over, asks] of [["everyone's", () => askedOverEveryone()], ['hidden'
       await powerGone(false)
       assert.deepEqual([puts, has('channel-name'), inWindow()], [[], false, 'channel visibility not saved: not allowed'])
     })
+
+for (const role of ['blue', 'red']) {
+  const onlyIt = ['blue', 'red'].map((one) => one === role)
+  for (const [when, asks] of [['asked already', shownOverHidden], ['not asked yet', askedOverHidden]] as const) {
+    for (const by of ['button', 'keys'])
+      test(`${role} pressed over a hidden channel that was kept to red lights and is saved by the ${by}, ${when}`, async () => {
+        await asks()
+        const line = inWindow()
+        parts.length = 0
+        await press(`channel-role-${role}`)
+        assert.deepEqual([lit('role-blue', 'role-red'), inWindow()], [onlyIt, line])
+        if (by === 'keys') await saveKey()
+        else await submit('channel-name')
+        await pass(600)
+        assert.deepEqual([rolePuts(), parts, has('channel-name'), inWindow()], [[`one/roles ["${role}"]`], [{ add: [role], remove: role === 'red' ? [] : ['red'] }], by === 'keys', ''])
+      })
+    test(`${role} pressed and taken off again over a hidden channel that was kept to red leaves the question, ${when}`, async () => {
+      await asks()
+      const line = inWindow()
+      await press(`channel-role-${role}`)
+      await press(`channel-role-${role}`)
+      assert.deepEqual([lit('role-blue', 'role-red'), inWindow()], [[false, false], line])
+      await submit('channel-name')
+      await pass(600)
+      assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+      assert.match(inWindow(), /pick everyone or a role$/)
+    })
+  }
+  for (const how of ['in turn', 'at once'])
+    test(`${role} pressed over a hidden channel that was kept to red while a name is out is saved after it, ${how}`, async () => {
+      await shownOverHidden()
+      slow = /^PUT /
+      await nameAndSave('solo')
+      await press(`channel-role-${role}`)
+      if (how === 'at once') breaksOnce()
+      await answerAll()
+      assert.deepEqual([lit('role-blue', 'role-red'), rolePuts()], [onlyIt, []])
+      await submit('channel-name')
+      await answerAll()
+      assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[`solo/roles ["${role}"]`], false, ''])
+    })
+  test(`${role} and the other role pressed over a hidden channel that was kept to red are both added`, async () => {
+    await shownOverHidden()
+    parts.length = 0
+    await press(`channel-role-${role}`)
+    await press(`channel-role-${role === 'red' ? 'blue' : 'red'}`)
+    await submit('channel-name')
+    await pass(600)
+    assert.deepEqual([parts.map(({ add, remove }) => [[...(add ?? [])].sort(), remove]), has('channel-name')], [[[['blue', 'red'], []]], false])
+  })
+}
