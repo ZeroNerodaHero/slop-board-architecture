@@ -6847,7 +6847,7 @@ for (const by of ['the keys', 'the button']) {
       numbered(9)
       await elsewhere({ roles: ['blue', 'green'] })
       if (then) await press(then)
-      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow(), keys.save!.dirty], [shown, lostBefore, then !== null])
+      assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue', 'role-green'), inWindow(), keys.save!.dirty], [shown, '', then !== null])
       parts.length = 0
       puts.length = 0
       storing = true

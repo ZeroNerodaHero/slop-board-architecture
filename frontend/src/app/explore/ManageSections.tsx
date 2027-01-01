@@ -3249,7 +3249,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const live = roomNow(room);
     const now = channelOf(live.channels, press);
     const lists = [...lostLists.values()].flat().filter((one) => one.line === lineOf(press));
-    return now !== undefined && lists.some(({ list, sight }) => !list.change && list.roles.length > 0 && isShownBy(list, live, now) && seersWord(sight?.kept ?? []) !== seersWord(list.roles)) && !lists.some((one) => one.list.roles.length > 0 && mayLand(one, live, now));
+    if (!now) return false;
+    const isLate = ({ list }: LostList): boolean => !list.change && list.roles.length > 0;
+    const landed = lists.filter((one) => one.list.roles.length > 0 && isShownBy(one.list, live, now) && seersWord(keptIds(live, now)) === seersWord(one.list.roles) && seersWord(one.sight?.kept ?? []) !== seersWord(one.list.roles));
+    const last = Math.max(...landed.map(({ n }) => n));
+    return landed.length > 0 && lists.some(isLate) && !lists.some((one) => one.n > last && one.list.roles.length > 0 && mayLand(one, live, now));
   }
 
   function isRefusedWhole(press: ChannelDraft): boolean {
