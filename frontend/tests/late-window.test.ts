@@ -8442,6 +8442,32 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], true, 'channel visibility not saved: pick everyone or a role'])
       })
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [where, starts] of [["everyone's", {}], ['kept to blue', { roles: ['blue'] }]] as [string, ByOther][])
+      test(`settings: a channel hidden after the form had followed another owner to a role asks nothing when the picked role was deleted before: ${where} at first, ${how}, saved by ${by}`, async () => {
+        withGreenOne()
+        byOther(starts)
+        await openOne()
+        if (where !== "everyone's") await press('channel-role-blue')
+        await picksRole()
+        await picksCooldown(30)()
+        slow = /^PUT /
+        await save()
+        deletes('red')
+        if (how === 'at once') await letsGo(BREAKS)
+        await letsGo(ROLE_GONE)
+        await answerAll()
+        await elsewhere({ roles: ['green'], cooldown: 30 })
+        assert.deepEqual(lit('seers-everyone', 'role-blue', 'role-green'), [false, false, true])
+        await elsewhere({ roles: [], hidden: true })
+        puts.length = 0
+        type('channel-name', 'news')
+        await save()
+        await pass(1000)
+        assert.deepEqual([puts, inWindow()], [['one "news"'], ''])
+      })
+
 test('settings: a channel hidden after a save that did not pick who sees it asks nothing at the next save', async () => {
   await openOne()
   await picksRole()

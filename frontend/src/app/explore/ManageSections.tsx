@@ -1832,7 +1832,8 @@ function renewed(made: ChannelDraft, room: GroupRoom): ChannelDraft {
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: opensTo(draft, item, roles) }),
     ...(seers && { forAll: false, cleared: false, sentOver: undefined, picked: { ...draft.picked, seers: undefined } }),
-    ...(seers && draft.lostPick && item.hidden && { lostPick: undefined, hidSince: true, picked: { ...draft.picked, seers: true } }),
+    ...(seers && { lostPick: undefined }),
+    ...(seers && draft.lostPick && item.hidden && { hidSince: true, picked: { ...draft.picked, seers: true } }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
     tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? rebased(draft, roles) : tried.seers }
   };
