@@ -13395,6 +13395,48 @@ for (const [how, save, open] of [['the button', () => submit('channel-name'), fa
   })
 }
 
+for (const how of ['at once', 'in turn'])
+  for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+    test(`settings: a role taken off and refused is told, although the page holds the other role she picked with it: ${how}, saved by ${by}`, async () => {
+      await openOne()
+      await press('channel-role-red')
+      await press('channel-role-blue')
+      slow = /^PUT /
+      await save()
+      await elsewhere({ roles: ['red', 'blue'] })
+      await press('channel-role-red')
+      await save()
+      await letsGo(how === 'at once' ? BREAKS : null)
+      await letsGo(SEERS_REFUSED)
+      await answerAll()
+      assert.deepEqual([puts, has('channel-name'), inWindow()], [['one/roles ["red","blue"]', 'one/roles ["blue"]'], true, `channel visibility not saved: ${SEERS_NO}`])
+      assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+    })
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  test(`settings: a role put back without an answer and then refused counts as stored once the page holds it, and nothing stays owed, saved by ${by}`, async () => {
+    byOther({ roles: ['red', 'blue'] })
+    await openOne()
+    await press('channel-role-red')
+    slow = /^PUT /
+    await save()
+    await elsewhere({ roles: ['blue'] })
+    await press('channel-role-red')
+    await save()
+    await letsGo(BREAKS)
+    await letsGo([/^PUT /, noLink])
+    await picksCooldown(30)()
+    await save()
+    await elsewhere({ roles: ['red', 'blue'] })
+    await letsGo(SEERS_REFUSED)
+    await answerAll()
+    assert.deepEqual([puts.slice(-2).sort(), has('channel-name'), inWindow()], [['one/cooldown 30', 'one/roles ["blue","red"]'], by === 'the keys', ''])
+    puts.length = 0
+    await elsewhere({ roles: ['blue'] })
+    if (by === 'the button') await press('channel-open-one')
+    assert.deepEqual(lit('seers-everyone', 'role-red', 'role-blue'), [false, false, true])
+  })
+
 for (const [part, pick, refusal, heardAs, sent] of [
   ['role', picksRole, SEERS_REFUSED, { roles: ['red'] }, ['one/roles ["red"]', 'one/cooldown 30', 'one/cooldown 30']],
   ['cooldown', picksCooldown(30), COOLDOWN_REFUSED, { cooldown: 30 }, ['one/cooldown 30', 'one "news"', 'one "news"']]
