@@ -12199,6 +12199,47 @@ test('settings: a role taken off in each of two openings, both sent at once, tak
   assert.match(inWindow(), /pick everyone or a role$/)
 })
 
+for (const by of ['the keys', 'the button'])
+  test(`settings: the second try of a role taken off names the role she lit again, so that the channel is not opened when the others are gone, saved by ${by}`, async () => {
+    const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+    withThree({ roles: ['red'] })
+    await openOne()
+    await press('channel-role-red')
+    await elsewhere({ roles: ['red', 'green'] })
+    slow = /^PUT /
+    await save()
+    await press('channel-role-red')
+    type('channel-name', 'news')
+    await save()
+    assert.deepEqual(lit('seers-everyone', 'role-red'), [false, true])
+    breaksOnce()
+    waits.splice(0)[0]!.go()
+    await pass(300)
+    puts.length = 0
+    parts.length = 0
+    await answeredInOrder()
+    await pass(500)
+    assert.deepEqual([rolePuts(), parts[0]], [['one/roles ["red"]'], { add: [], remove: ['red'] }])
+  })
+
+test('settings: the second try of a role taken off opens the channel when everyone is what she lit last', async () => {
+  withThree({ roles: ['red'] })
+  await openOne()
+  await press('channel-role-red')
+  slow = /^PUT /
+  await saveKey()
+  type('channel-name', 'news')
+  await saveKey()
+  breaksOnce()
+  waits.splice(0)[0]!.go()
+  await pass(300)
+  puts.length = 0
+  parts.length = 0
+  await answeredInOrder()
+  await pass(500)
+  assert.deepEqual([rolePuts(), parts[0]], [['one/roles []'], { add: [], remove: ['red'] }])
+})
+
 test('settings: the last role taken off in the form opened again once the other one is stored as taken off lights everyone', async () => {
   await openedBehind({ roles: ['red', 'blue'] }, ['channel-role-blue'])
   await answeredInOrder()
