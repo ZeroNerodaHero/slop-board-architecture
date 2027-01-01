@@ -11202,6 +11202,65 @@ test('settings: a rename that is out stays a reason when the older save of the s
   await pass(1000)
 })
 
+const newsSecondNews = async (from: 'window' | 'settings') => {
+  await nameLate()
+  await pressAgain('name', 'second')
+  if (from === 'window') await pressAgain('name', 'news')
+  else {
+    await shutOne(SHUT.edit)
+    await press('group-manage-open')
+    await pass(300)
+    await press('manage-tab-channels')
+    await press('channel-open-one')
+    await nameAndSave('news')
+  }
+  const [first, second, third] = waits.splice(0)
+  slow = null
+  return { first: first!, second: second!, third: third! }
+}
+for (const [whose, lands] of [['her own older save of it', true], ['another owner', false]] as const)
+  for (const [lostBy, answer] of [['a 502', () => says(502, { error: 'no answer here' })], ['a 500', () => says(500, { error: 'broke' })]] as const) {
+    test(`channel window: a name shown because of ${whose} does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
+      const { first, second, third } = await newsSecondNews('window')
+      if (lands) {
+        first.go()
+        await pass(500)
+      }
+      await heardRenamed('one', 'news')
+      lost = [PUT_ONE, answer]
+      third.go()
+      await pass(12_000)
+      lost = null
+      assert.deepEqual([has(SHUT.edit), stage.shown.length, propsAt('channel-edit-name').value, propsAt('channel-edit-submit').disabled], [true, 1, 'news', false])
+      windowSent()
+      await submit('channel-edit-name')
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), has(SHUT.edit)], [['news'], false])
+      second.go()
+      await pass(1000)
+    })
+    test(`settings: a name shown because of ${whose} does not count as saved after ${lostBy} while a rename between the two is out`, async () => {
+      const { first, second, third } = await newsSecondNews('settings')
+      if (lands) {
+        first.go()
+        await pass(500)
+      }
+      await heardRenamed('one', 'news')
+      lost = [PUT_ONE, answer]
+      third.go()
+      await pass(12_000)
+      lost = null
+      assert.match(inWindow(), /^channel name not saved: /)
+      assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', true])
+      windowSent()
+      await submit('channel-name')
+      await pass(1000)
+      assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name'), inWindow()], [['news'], false, ''])
+      second.go()
+      await pass(1000)
+    })
+  }
+
 const ONE_UNREAD = /^(PUT .*\/channels\/one|GET .*\/groups\/slop)$/
 const windowAgain = async (name: string, byKey: boolean) => {
   type('channel-edit-name', name)

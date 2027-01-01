@@ -15,6 +15,7 @@ interface Out {
   isShown?: () => boolean;
   isHere?: () => boolean;
   lost?: boolean;
+  repeats?: boolean;
 }
 
 interface Saves {
@@ -55,7 +56,7 @@ function noted(key: string, one: Out): void {
       of.words = one.value;
       of.arriving = { value: one.value, isShown: one.isHere };
     }
-    if (end === 'stored' || (end === 'not known' && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
+    if (end === 'stored' || (end === 'not known' && !one.repeats && one.isShown?.())) of.stored = Math.max(of.stored, one.n);
     else if (end === 'not known' && one.isShown) of.unanswered.set(one.n, one.isShown);
     if (((end !== 'not known' && !one.lost) || isLanded(one)) && of.mayLand.get(one.n) === one) of.mayLand.delete(one.n);
     if (of.last.get(one.n) === one) {
@@ -64,6 +65,11 @@ function noted(key: string, one: Out): void {
     }
     for (const doubts of [of.unknown, of.unanswered, of.mayLand]) for (const n of doubts.keys()) if (n <= of.stored) doubts.delete(n);
   });
+}
+
+export function isRepeat(at: string[], field: string, value: string, n: number): boolean {
+  const older = [...(saves.get(keysOf(at)(field))?.mayLand.values() ?? [])].filter((one) => one.n < n);
+  return older.some((same) => same.value === value && older.some((other) => other.n > same.n && other.value !== value));
 }
 
 export function ownSave(at: string[], edit: Record<string, string | undefined>, { pressed, parts, cut }: Numbers, left: Promise<string[]>, isShown: (field: string) => boolean): void {
@@ -76,7 +82,8 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
         return surelyNotDone(err) || err instanceof Overtaken ? 'not stored' : 'not known';
       }
     );
-    const one: Out = { n: parts?.[field]?.n ?? pressed.n, ends, value, cut, isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
+    const n = parts?.[field]?.n ?? pressed.n;
+    const one: Out = { n, ends, value, cut, repeats: value !== undefined && isRepeat(at, field, value, n), isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
     noted(keyOf(field), one);
   }
 }

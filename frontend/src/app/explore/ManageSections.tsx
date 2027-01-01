@@ -1859,7 +1859,7 @@ function channelParts(open: ChannelDraft, room: GroupRoom, item: Channel, n?: nu
       what: 'channel name',
       value: clean,
       owed: nameOwed(open, room, item, n),
-      stored: () => live()?.name === clean,
+      stored: () => live()?.name === clean && !mayStillLand(nameAt(room, open), 'name', clean),
       untold: (n) => forgetDoubt(nameAt(room, open), 'name', n)
     }
   ];
