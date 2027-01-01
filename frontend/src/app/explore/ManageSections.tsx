@@ -3570,7 +3570,16 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   }
 
   function teachesOthers(press: ChannelDraft) {
-    setDraft((now) => (now && !sameOpening(now, press) && lineOf(now) === lineOf(press) && now.onItsWay?.seers && seersPicked(now) !== 'hidden' ? withStart(now, press) : now));
+    const learns = (now: ChannelDraft) => (!sameOpening(now, press) && lineOf(now) === lineOf(press) && now.onItsWay?.seers && seersPicked(now) !== 'hidden' ? withStart(now, press) : now);
+    const live = roomNow(room);
+    const item = channelOf(live.channels, press);
+    const kept = item ? keptIds(live, item) : [];
+    const isAsLeft = press.roles.every((id) => kept.includes(id)) && !press.was.roles.some((id) => kept.includes(id) && !press.roles.includes(id));
+    for (const opening of isAsLeft ? [] : new Set(allHeld<ChannelDraft>(lineOf(press)).map(({ held }) => held.opening))) {
+      const waiting = wantedOf.current.get(opening);
+      if (waiting) wantedOf.current.set(opening, learns(waiting));
+    }
+    setDraft((now) => now && learns(now));
   }
 
   function tellReplaced(press: Press, item: Channel, refused: [ChannelField, ChannelDraft][]) {
