@@ -59,6 +59,7 @@ export interface Press {
   done: (field: string) => void;
   overtaken: (field: string) => void;
   failed: (err: unknown, only?: string) => void;
+  keeps: (field: string, err: unknown, asked: string) => void;
   unsent: (field: string, why: string) => void;
   gone: () => void;
 }
@@ -190,6 +191,10 @@ function pressOf(book: Book, press: number, by: number, n: number): Press {
         if (one && one.whyOf !== n) letGo(one);
         if (one) Object.assign(one, { why: messageOf(err), whyOf: n });
       }
+    },
+    keeps: (field, err, asked) => {
+      const one = book.owed.get(field);
+      if (one && (one.why === null || one.why === asked)) one.why = messageOf(err);
     },
     unsent: (field, why) => {
       const one = book.owed.get(field);

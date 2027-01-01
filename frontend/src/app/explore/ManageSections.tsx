@@ -1975,6 +1975,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
   const last = useRef<{ draft: ChannelDraft; saved: boolean; beside?: boolean } | null>(null);
   const wantedOf = useRef(new Map<number, ChannelDraft>());
   const [stoodForAll] = useState(() => new WeakSet<string[]>());
+  const unanswered = useRef(new Map<string, unknown>());
   const refusals = useRef(new WeakMap<ChannelDraft, Map<ChannelField, unknown>>());
   const [openedHere] = useState(() => new Set<string>());
   const asked = useRef<{ shown: ChannelDraft; at: number } | null>(null);
@@ -2158,6 +2159,15 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
 
   const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.current.get(press) ?? new Map<ChannelField, unknown>();
 
+  function noteUnanswered(open: ChannelDraft, err: unknown) {
+    if (!refusedForSure(err)) unanswered.current.set(lineOf(open), err);
+  }
+
+  function keepsOlder(press: Press, open: ChannelDraft) {
+    const err = unanswered.current.get(lineOf(open));
+    if (err !== undefined) press.keeps('seers', err, PICK_WHO);
+  }
+
   function noteRefusal(press: ChannelDraft, field: ChannelField, err: unknown) {
     if (refusedForSure(err) && !leftUnwritten(err)) refusals.current.set(press, new Map([...refusedOf(press), [field, err]]));
   }
@@ -2228,7 +2238,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const asideBefore = !aside && !isRefused('seers') && owed.seers === undefined && !unsure && before.some((one) => one.aside && !sameOpening(one, open));
     const same = sameAccount();
     const sent = { ...open, name: name ?? open.name, cooldown: owed.cooldown ?? open.cooldown, ...(owed.seers && carried('seers') && { roles: owed.seers.roles, opened: from('seers').opened }) };
-    const answered = !unsure && !isRefused('seers') && owed.seers === undefined && isAnswered(open, live, item) && unheard(doubts, keptIds(live, item)).length === 0 && !mayStillArrive(open, live, item);
+    const isPicked = !unsure && !isRefused('seers') && owed.seers === undefined && isAnswered(open, live, item);
+    const answered = isPicked && unheard(doubts, keptIds(live, item)).length === 0 && !mayStillArrive(open, live, item);
     last.current = null;
     const parts = channelParts(unsure ? { ...sent, roles: open.roles, opened: open.opened } : sent, live, item).map((part) => ({
       ...part,
@@ -2273,8 +2284,10 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
       const end = ends[i];
       if (end?.status !== 'rejected') return;
       press.failed(end.reason, field);
+      if (i === 1) noteUnanswered(open, end.reason);
       if (i > 0) for (const n of owing[field]) noteRefusal(before[n] ?? asked, field, end.reason);
     });
+    if (isPicked && !answered) keepsOlder(press, open);
     if (aside) tellQuestion(press, open);
     if (asideBefore) press.overtaken('seers');
     for (const field of turnedDown) press.failed(refused.get(field), field);
@@ -2406,6 +2419,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         return await sent;
       } catch (err) {
         if (!refusedForSure(err)) inOpen((now) => ({ ...now, tried: add(now.tried) }));
+        if (answered === 'seers') noteUnanswered(open, err);
         throw err;
       }
     };
@@ -2446,7 +2460,9 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     last.current = { draft: open, saved: false, beside };
     setSaving({ stay, draft: open });
     const parts = channelParts(open, live, item);
-    press.owes(aside ? parts.map(asQuestion) : mayStillArrive(open, live, item) ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
+    const leavesOlder = !aside && mayStillArrive(open, live, item);
+    press.owes(aside ? parts.map(asQuestion) : leavesOlder ? parts.map((part) => ({ ...part, answers: undefined })) : parts);
+    if (leavesOlder && seersOwed(open, live, item) === null && isAnswered(open, live, item)) keepsOlder(press, open);
     try {
         const seers = orders ? seersOwed(open, live, item) : null;
         if (orders && seers === null && open.picked?.seers && seersPicked(open) === 'everyone' && isOpenToAll(live, item)) stoodForAll.add(open.roles);
