@@ -2793,7 +2793,7 @@
       "pr": 68,
       "how": [
         "Pick the roles that see it. Others do not see the channel at all.",
-        "If its last role is deleted, the channel stays hidden until you open it or pick a role. If you take back a pick that is already stored and no other role is left, saving shows it again and asks you to pick everyone or a role.",
+        "If its last role is deleted, the channel stays hidden until you open it or pick a role. If you take back a pick that is already stored and no other role is left, saving shows it again and asks you to pick everyone or a role; until you do, a new name or cooldown is saved and the question stays while your pick can still arrive.",
         "Your choice only counts for the channel you opened, never for another one that got its name meanwhile.",
         "Voice channels work the same way."
       ],
