@@ -2523,7 +2523,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
     const close = () => setDraft((now) => (now && withOwnAll(now, roomNow(room)) === now && !(orders && (isWaiting(now, roomNow(room)) || stillAsks(inRoom(now)) || answeredSince(open, inRoom(now)))) && (sameOpening(now, open) ? isSettled(now, drawn, roomNow(room)) : now.uid === open.uid && now.from === clean && untouchedChannel(now)) ? null : now));
     if (waited) {
       const before = last.current;
-      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll) {
+      const isOverOlder = before?.saved === true && open.typed === true && mayStillLand(nameAt(room, open), 'name', clean, turn.pressed.n);
+      if (before && sameOpening(before.draft, open) && alikeChannel(before.draft, open) && !open.forAll && !isOverOlder) {
         const asks = orders && (open.aside || before.beside);
         if (!before.saved && !asks) return;
         press.owes(asks ? channelParts(open, live, item).filter((part) => part.field === 'seers').map(asQuestion) : [], !before.saved);
@@ -2640,7 +2641,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (left.includes('name')) return;
         if (!open.uid && clean !== open.from) refocus.current = caretNow() ?? typedAt.current;
         const after = roomNow(room);
-        inOpen((now) => renewed(withOwnAll({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, typed: false }) }, after), after));
+        inOpen((now) => renewed(withOwnAll({ ...now, from: clean, saved: true, ...(now.name === open.name && { name: clean, ...(open.typed && { typed: false }) }) }, after), after));
     } catch (err) {
       if (!cut.aborted) failed(err);
     } finally {

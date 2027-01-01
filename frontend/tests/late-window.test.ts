@@ -8052,6 +8052,42 @@ for (const when of ['while that one is out', 'after that one got no answer'] as 
     assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['news'], [], '', false])
   })
 
+const lostThenCooldownOut = async () => {
+  await openOne()
+  type('channel-name', 'news')
+  await saveLost('one', () => says(503, { error: 'database error' }))
+  await pass(12_000)
+  await press('channel-cancel')
+  await press('channel-open-one')
+  slow = /^PUT /
+  await press('channel-cooldown-30')
+  await saveKey()
+  windowSent()
+  type('channel-name', 'on')
+  type('channel-name', 'one')
+}
+
+for (const byKey of [false, true])
+  test(`settings: the old name typed back while a cooldown is out is sent in turn after a rename without an answer${byKey ? ', by key' : ''}`, async () => {
+    await lostThenCooldownOut()
+    await (byKey ? saveKey() : submit('channel-name'))
+    slow = null
+    waits.splice(0)[0]!.go()
+    await pass(1000)
+    assert.deepEqual([windowSent().map(({ name }) => name), stage.shown, inWindow(), has('channel-name')], [['one'], [], '', byKey])
+  })
+
+test('settings: the old name typed back while a cooldown is out can be saved after it', async () => {
+  await lostThenCooldownOut()
+  slow = null
+  waits.splice(0)[0]!.go()
+  await pass(1000)
+  assert.equal(keys.save!.dirty, true)
+  await submit('channel-name')
+  await pass(1000)
+  assert.deepEqual([windowSent().map(({ name }) => name), inWindow(), has('channel-name')], [['one'], '', false])
+})
+
 test('settings: the first name saved again is not sent when the second, sent at once, is refused', async () => {
   const second = await secondAtOnce()
   await nameAndSave('news')
