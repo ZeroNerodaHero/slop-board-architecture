@@ -17809,3 +17809,33 @@ for (const how of ['in turn', 'at once'])
               assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], by === 'the keys', ''])
               if (by === 'the keys') assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, !kept.hidden], false])
             })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the keys', 'the button'])
+    for (const [what, second, sent] of [
+      ['name', () => type('channel-name', 'news'), 'news'],
+      ['cooldown', () => press('channel-cooldown-15'), 'solo']
+    ] as const)
+      test(`settings still ask when a second save, of a ${what}, was pressed before the first one could, ${how}, saved by ${by}`, async () => {
+        const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+        await redOnAndOff()
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await save()
+        await second()
+        await save()
+        if (how === 'at once') breaksOnce()
+        for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+          await answerAll()
+          await pass(50)
+        }
+        slow = null
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], true, 'channel visibility not saved: pick everyone or a role'])
+        assert.deepEqual(lit('seers-everyone', 'role-red'), [true, false])
+        await pass(600)
+        puts.length = 0
+        await press('channel-role-red')
+        await submit('channel-name')
+        await pass(300)
+        assert.deepEqual([puts, has('channel-name'), inWindow()], [[`${sent}/roles ["red"]`], false, ''])
+      })
