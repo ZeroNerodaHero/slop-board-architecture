@@ -5664,6 +5664,19 @@ for (const by of ['the keys', 'the button']) {
     assert.deepEqual(stage.shown, [])
   })
 
+  test(`a lost list of roles picked after everyone is told no more once another owner deleted the role the channel was kept to and opened it, heard in one read, saved by ${by}`, async () => {
+    await pickedAfterEveryone(7)
+    room = { ...room, roles: room.roles.filter((role) => role.id !== 'red') }
+    numbered(8)
+    await elsewhere({ roles: [], hidden: false })
+    puts.length = 0
+    await savesBeside('alone')
+    assert.deepEqual([rolePuts(), inWindow()], [[], ''])
+    await shut()
+    await pass(1000)
+    assert.deepEqual(stage.shown, [])
+  })
+
   test(`everyone is sent again over a lost list of roles picked after it while the channel is kept to a role, saved by ${by}`, async () => {
     await pickedAfterEveryone()
     await elsewhere({ roles: ['blue'] })
