@@ -12692,7 +12692,16 @@ for (const [then, shows] of [['brings her own rename', 'news'], ['brings another
       reads[0]!.go()
       await pass(300)
     }
-    await boxWaits('channel-name', 'garden', shows)
+    const held = () => store.get(roomAtom)?.channels?.find(({ uid }) => uid === 'one')?.name
+    const box = () => propsAt('channel-name').value
+    const comes = async (read: () => unknown) => {
+      for (let left = 3000; read() !== shows && left > 0; left -= 50) await pass(50)
+      assert.equal(read(), shows)
+    }
+    await comes(held)
+    assert.equal(box(), 'garden')
+    leaveBox()
+    await comes(box)
     if (shows === 'pond') {
       type('channel-name', 'ponds')
       type('channel-name', 'pond')
