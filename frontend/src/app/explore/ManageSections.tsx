@@ -1471,6 +1471,7 @@ interface ChannelDraft {
   name: string;
   roles: string[];
   closed?: boolean;
+  hidSince?: boolean;
   opened?: boolean;
   unhides?: boolean;
   cooldown: number;
@@ -1643,10 +1644,15 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   return {
     ...draft,
     ...(waits && { cooldown }),
-    ...(seers && { roles, closed: draft.closed || item.hidden, opened: draft.closed && !item.hidden && roles.length === 0 }),
+    ...(seers && { roles, closed: draft.closed || item.hidden, hidSince: draft.hidSince || (item.hidden && !draft.closed), opened: draft.closed && !item.hidden && roles.length === 0 }),
     was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
     tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? [] : tried.seers }
   };
+}
+
+function hiddenSince(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {
+  if (item.hidden) return draft.picked?.seers && draft.roles.length > 0 && !draft.closed ? { ...draft, closed: true, hidSince: true } : draft;
+  return draft.hidSince && draft.tried.seers.length === 0 && keptIds(room, item).length === 0 ? { ...draft, closed: false, hidSince: false } : draft;
 }
 
 function seersAsked(open: ChannelDraft, room: GroupRoom, item: Channel): { roles: string[]; change?: SeersChange } {
@@ -1857,8 +1863,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         : { ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name }
     );
   else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
-  else if (draft && draftItem && draftItem.uid === draft.uid && saving?.draft.opening !== draft.opening) {
-    const next = renewed(draft, room);
+  else if (draft && draftItem && draftItem.uid === draft.uid) {
+    const next = hiddenSince(saving?.draft.opening !== draft.opening ? renewed(draft, room) : draft, room, draftItem);
     if (next !== draft) setDraft(next);
   }
   const open = draftItem && draftItem.uid === draft?.uid ? draft : null;
