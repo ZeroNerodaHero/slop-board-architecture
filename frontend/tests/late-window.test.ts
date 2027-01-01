@@ -3549,26 +3549,51 @@ for (const by of ['the keys', 'the button']) {
       test(`the form stays on the channel when who sees it changed somewhere else, the name was stored ${how} and another owner named it #${theirs} ${theirs === 'one' ? 'again' : 'since'}, saved by ${by}`, async () => {
         const named = (name: string) => (room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.channels?.map((kept: string) => (kept === 'one' ? name : kept)) })) as never })
         withThree({ roles: ['blue'] })
+        seenAt(7)
         await openOne()
-        if (how === 'at once') {
-          slow = /^PUT /
-          await press('channel-cooldown-15')
-          await saveKey()
-          slow = null
-        }
+        slow = /^PUT /
+        await press('channel-cooldown-15')
+        await saveKey()
         await press('channel-role-red')
-        lost = [/\/roles$/, () => {
-          named(theirs)
-          return says(409, { error: 'changed somewhere else', code: 'save_left' })
-        }]
         type('channel-name', 'news')
         await save()
-        for (const { go } of waits.splice(0)) go()
+        turns.length = 0
+        puts.length = 0
+        const isLeft: typeof lost = [/\/roles$/, () => {
+          if (how === 'in turn') named(theirs)
+          return says(409, { error: 'changed somewhere else', code: 'save_left' })
+        }]
+        byOther({ roles: ['green'] })
+        seenAt(9)
+        lost = how === 'in turn' ? isLeft : [/^PUT /, () => {
+          lost = isLeft
+          throw new TypeError('Failed to fetch')
+        }]
+        if (how === 'at once') {
+          waits.splice(0, 1)[0]!.go()
+          await pass(300)
+          const lists = waits.filter(({ ask }) => ask.endsWith('/roles'))
+          for (const { go } of waits.splice(0)) if (!lists.some((one) => one.go === go)) go()
+          await pass(300)
+          named('news')
+          heard({ what: 'channel_renamed', channel: 'one', name: 'news', uid: 'one' })
+          await pass(300)
+          for (const { go } of lists) go()
+        }
+        await answerAll()
         await pass(1000)
+        lost = null
+        if (how === 'at once') {
+          named(theirs)
+          heard({ what: 'channel_renamed', channel: 'news', name: theirs, uid: 'one' })
+          await pass(300)
+        }
+        const lists = puts.flatMap((ask, i) => (ask.startsWith('one/roles') ? [(turns[i] as { seen?: number }).seen] : []))
+        assert.deepEqual([lists, puts.filter((ask) => ask.startsWith('one/cooldown')).length], [[7], how === 'in turn' ? 1 : 2])
         assert.equal(has('channel-name'), true)
         if (by === 'the keys') await boxWaits('channel-name', 'news', theirs)
-        assert.deepEqual([propsAt('channel-name').value, lit('role-red', 'role-blue'), inWindow()], [theirs, [false, true], 'channel visibility not saved: changed somewhere else'])
-        if (theirs !== 'one') return
+        assert.deepEqual([propsAt('channel-name').value, lit('role-red', 'role-blue', 'role-green'), inWindow()], [theirs, [false, false, true], 'channel visibility not saved: changed somewhere else'])
+        if (theirs !== 'one' || how === 'at once') return
         await renamedTo('news')
         assert.deepEqual([propsAt('channel-name').value, keys.save!.dirty], ['news', false])
       })
