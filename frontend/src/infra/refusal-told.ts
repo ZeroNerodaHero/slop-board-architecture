@@ -97,7 +97,12 @@ function told(now: Told, line: Refusal, kind: Kind, inSight: boolean): Told {
   return { line, where: { ...now.where, [kind]: noticed ? 'notice' : 'line' }, quiet: !inSight, ...(now.form && { form: now.form }), ...(now.errorInForm && { errorInForm: now.errorInForm }), ...(now.parts && { parts: now.parts }), ...(kind === 'error' && now.unread && { unread: now.unread }), ...(kind === 'error' && now.over && { over: now.over }) };
 }
 
-export const withError = (now: Told, error: PressError, inSight: boolean): Told => told(now, { ...now.line, error }, 'error', inSight);
+const closedInPlace = (now: Told, open: OpenForm | null): Told => ([now.form, now.errorInForm].some((one) => one && one.opening !== open?.opening) ? inPlace(now, open) : now);
+
+export function withError(now: Told, error: PressError, open: OpenForm | null, inSight: boolean): Told {
+  const at = closedInPlace(now, open);
+  return told(at, { ...at.line, error }, 'error', inSight);
+}
 
 export const withErrorInForm = (now: Told, error: PressError, open: OpenForm, inSight: boolean): Told => {
   const at = inPlace(now, open);
@@ -146,7 +151,7 @@ export function inPlace(told: Told, open: OpenForm | null): Told {
 export const lineParts = (shown: Told): readonly Unsaved[] => partsOf(shown);
 
 export function withUnsaved(now: Told, next: Unsaved, open: OpenForm | null, sights: { line: boolean; form: boolean }): Told {
-  const at = [now.form, now.errorInForm].some((one) => one && one.opening !== open?.opening) ? inPlace(now, open) : now;
+  const at = closedInPlace(now, open);
   const left = at.over ? withoutOver(at, at.over) : at;
   const isOpen = open !== null && Object.hasOwn(next.of ?? {}, open.key);
   const parts = partsOf(left);
