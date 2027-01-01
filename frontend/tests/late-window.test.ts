@@ -18367,6 +18367,37 @@ test('settings: a list of the form opened again goes out as that form shows it w
   assert.deepEqual([shown, puts.at(-1)], [['red', 'blue'], 'one/roles ["red","blue"]'])
 })
 
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const)
+  for (const how of ['in turn', 'at once'])
+    for (const [moss, theirs, litAfter] of [
+      ['another owner changed the channel meanwhile', ['green'], [false, false, true]],
+      ['another owner added a role meanwhile', ['blue', 'green'], [false, true, true]],
+      ['nobody changed the channel', null, [false, true, false]]
+    ] as [string, string[] | null, boolean[]][])
+      test(`settings: a form opened again in which nothing was pressed follows the channel after a deleted role beside a stored one was refused, ${moss}, ${how}, saved by ${by}`, async () => {
+        withGreen()
+        byOther({ roles: ['blue'] })
+        await openOne()
+        await press('channel-role-red')
+        slow = /^PUT /
+        await save()
+        await press('channel-cancel')
+        await press('channel-open-one')
+        deletes('red')
+        if (theirs) await elsewhere({ roles: theirs })
+        if (how === 'at once') await letsGo(BREAKS)
+        await letsGo(ROLE_GONE)
+        await answerAll()
+        const shows = () => lit('seers-everyone', 'role-blue', 'role-green')
+        assert.deepEqual([shows(), keys.save!.dirty, inWindow()], [litAfter, false, NO_SUCH_ROLE])
+        puts.length = 0
+        type('channel-name', 'news')
+        await saveKey()
+        await answerAll()
+        await pass(1000)
+        assert.deepEqual([[...new Set(puts)], shows(), inWindow()], [['one "news"'], litAfter, ''])
+      })
+
 test('settings: a role taken off without an answer is still taken off when a later list of the same form is refused and the connection breaks', async () => {
   withGreenOne()
   byOther({ roles: ['red', 'blue'] })
