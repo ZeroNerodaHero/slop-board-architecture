@@ -663,6 +663,7 @@ CASES['about and tab title: both refused after settings is closed: both are told
   await heard(it, /^tab title not saved not allowed$/);
   await it.named('tab title not saved', 'not allowed');
   same(await it.notices(), 1, 'how many notices after ok');
+  await wait(NEXT_TAP_MS);
   await closes(it, 'ok', it.path());
 };
 CASES['three fields refused together after settings is closed: one notice for the three'] = async (it) => {
@@ -1381,6 +1382,7 @@ ENDLESS.push(
       await wait(words.startsWith('kick') ? 1500 : 0);
       same([await tells(it), await it.notices()], [words, 1], 'what is told later and how many notices');
       await warns(it, 'group-action-error');
+      await wait(NEXT_TAP_MS);
       await it.press('#group-action-error-ok');
     }
     await wait(SILENT_MS);
