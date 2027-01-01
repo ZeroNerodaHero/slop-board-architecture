@@ -2794,6 +2794,75 @@ test('a role put back after the connection broke is sent by a save pressed while
   assert.deepEqual(parts, [part])
 })
 
+const roleWaits = async () => {
+  withThree({ roles: ['blue', 'red'] })
+  await openOne()
+  await LEFT_TO_THEM[2]![2](saveKey)
+  breaksOnce()
+  await answerAll()
+  await elsewhere({ roles: ['red'] })
+  await elsewhere({ roles: ['green'] })
+  assert.deepEqual([lit('role-red', 'role-blue', 'role-green'), keys.save!.dirty], [[false, true, true], true])
+  puts.length = 0
+  parts.length = 0
+}
+
+const pageNamed = async (name: string, kept: string[]) => {
+  room = { ...room, channels: room.channels.map((one) => (one.uid === 'one' ? { ...one, name } : one)), roles: room.roles.map((one) => ({ ...one, channels: kept.includes(one.id) ? [name] : [] })) as never }
+  await elsewhere({})
+}
+
+test('a role that waited and was stored by a save pressed while a name is out is not given back after another owner took it off', async () => {
+  await roleWaits()
+  slow = /^PUT /
+  await nameKeyed('news')
+  await saveKey()
+  await answerAll()
+  assert.deepEqual([parts, keys.save!.dirty], [[{ add: ['blue'], remove: [] }], false])
+  await pageNamed('news', ['green', 'blue'])
+  await pageNamed('news', ['green'])
+  puts.length = 0
+  await nameKeyed('second')
+  assert.deepEqual([rolePuts(), lit('role-blue')], [[], [false]])
+})
+
+for (const waits2 of [false, true])
+  test(`a name saved alone beside a role that waits does not send it when the page heard the name before the connection broke${waits2 ? ' and a cooldown waits' : ''}`, async () => {
+    await roleWaits()
+    slow = /^PUT /
+    await nameKeyed('news')
+    await pageNamed('news', ['green'])
+    if (waits2) {
+      await press('channel-cooldown-15')
+      await saveKey()
+    }
+    breaksOnce()
+    await answerAll()
+    assert.deepEqual([rolePuts(), lit('role-blue'), keys.save!.dirty], [[], [true], true])
+  })
+
+for (const [why, happens] of [
+  ['another owner gave that role', () => elsewhere({ roles: ['green', 'blue'] })],
+  ['the power to send it is gone', () => mayOrder(false)]
+] as const)
+  test(`a name saved beside a role that waited closes the form when ${why}`, async () => {
+    await roleWaits()
+    await happens()
+    await nameAndSave('news')
+    await pass(1000)
+    assert.deepEqual([puts, has('channel-name'), inWindow()], [['one "news"'], false, ''])
+  })
+
+test('a role that waits still waits after another one was ticked on and off', async () => {
+  await roleWaits()
+  for (const _ of [1, 2]) await press('channel-role-red')
+  await nameKeyed('news')
+  assert.deepEqual([puts, lit('role-blue')], [['one "news"'], [true]])
+  await saveKey()
+  await pass(1000)
+  assert.deepEqual(parts.at(-1), { add: ['blue'], remove: [] })
+})
+
 for (const by of ['the keys', 'the button'])
   for (const arrived of [false, true])
     test(`a role swapped for another owner's while it was taken off and ticked again waits beside it when the repeat gets no answer${arrived ? ' and had arrived' : ''}, saved by ${by}`, async () => {
