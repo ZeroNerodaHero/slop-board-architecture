@@ -7,6 +7,7 @@ export interface Unsaved {
   whats: string[];
   whys: string[];
   each?: string[];
+  kept?: string[];
   alone: boolean;
   undone?: Undone[];
   of?: Titles;
@@ -89,11 +90,11 @@ function eachOf(unsaved: Unsaved): string[] | null {
 
 const reasonsOf = (each: string[]): string[] => together(each.filter(Boolean), []);
 
-function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]; whys: string[] } | null {
+function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]; kept: string[]; whys: string[] } | null {
   const [before, after] = [eachOf(now), eachOf(next)];
   if (!before || !after) return null;
   const why = new Map(partsOf(now).map((part, i) => [part, before[i] ?? '']));
-  const kept: string[] = [];
+  const kept = together(now.kept ?? [], next.kept ?? []);
   partsOf(next).forEach((part, i) => {
     const older = why.get(part);
     if (older !== undefined && !Object.hasOwn(of, channelIn(part))) kept.push(older);
@@ -101,7 +102,7 @@ function eachTogether(now: Unsaved, next: Unsaved, of: Titles): { each: string[]
   });
   const each = [...why.values()];
   const replaced = before.filter((one) => !each.includes(one) && !kept.includes(one));
-  return { each, whys: together(now.whys, next.whys).filter((one) => !replaced.includes(one)) };
+  return { each, kept, whys: together(now.whys, next.whys).filter((one) => !replaced.includes(one)) };
 }
 
 export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
@@ -110,7 +111,7 @@ export function withMore(now: Unsaved | null, next: Unsaved): Unsaved {
   const of = (now.of ?? next.of) && { ...now.of, ...next.of };
   const named = (now.named ?? next.named) && together(now.named ?? now.whats, next.named ?? next.whats);
   const merged = named && of && eachTogether(now, next, of);
-  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each }) };
+  return { whats: together(now.whats, next.whats), whys: merged ? merged.whys : together(now.whys, next.whys), alone: false, ...(undone.length > 0 && { undone }), ...(of && { of }), ...(named && { named }), ...(merged && { each: merged.each, kept: merged.kept }) };
 }
 
 export function namedByChannel(unsaved: Unsaved): Unsaved {
