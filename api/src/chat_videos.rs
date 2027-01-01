@@ -1559,17 +1559,29 @@ pub(crate) mod tests {
             .fetch_one(&s.db)
             .await
             .unwrap();
+        let name = format!("f{}", &video.simple().to_string()[..12]);
+        let owner = crate::auth::tests::row(&s.db, &name, None).await;
+        let friend = crate::auth::tests::row(&s.db, &format!("{name}b"), None).await;
+        let login = crate::auth::open_login(&s.db, &crate::auth::Account { id: owner, name: name.clone() }).await.unwrap();
+        sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, 7, 'video', 'video/mp4', $2)").bind(&name).bind(LEN as i32).execute(&s.db).await.unwrap();
+        let sealed: Uuid = sqlx::query_scalar("INSERT INTO shield_blobs (id, kind, bytes, created_by, token_id, place_kind, place_dm_a, place_dm_b) VALUES (gen_random_uuid(), 'video', $1, $2, gen_random_uuid()::text, 'dm', least($2, $3), greatest($2, $3)) RETURNING id")
+            .bind(LEN as i32)
+            .bind(owner)
+            .bind(friend)
+            .fetch_one(&s.db)
+            .await
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let app = crate::router(s.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let mut took = Vec::new();
-        for path in [format!("/api/chat-videos/{video}"), format!("/api/chat-audio/{audio}"), format!("/api/board-files/{file}")] {
+        for path in [format!("/api/chat-videos/{video}"), format!("/api/chat-audio/{audio}"), format!("/api/board-files/{file}"), format!("/api/users/{name}/about-file/7"), format!("/api/shield/blobs/{sealed}")] {
             let mut open = Vec::new();
             let mut before = 0;
             for n in 0..=5 {
                 let mut reader = tokio::net::TcpStream::connect(addr).await.unwrap();
-                reader.write_all(format!("GET {path} HTTP/1.1\r\nhost: here\r\n\r\n").as_bytes()).await.unwrap();
+                reader.write_all(format!("GET {path} HTTP/1.1\r\nhost: here\r\ncookie: login={login}\r\n\r\n").as_bytes()).await.unwrap();
                 let mut head = Vec::new();
                 while !head.ends_with(b"\r\n\r\n") {
                     head.push(reader.read_u8().await.unwrap());
@@ -1588,7 +1600,8 @@ pub(crate) mod tests {
             took.push((in_use().saturating_sub(before) >> 10, path));
         }
         println!("KB for five at once: {took:?}");
-        for (table, id) in [("chat_videos", video), ("chat_audio", audio), ("board_post_files", file)] {
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&s.db).await.unwrap();
+        for (table, id) in [("chat_videos", video), ("chat_audio", audio), ("board_post_files", file), ("shield_blobs", sealed), ("users", owner), ("users", friend)] {
             sqlx::query(&format!("DELETE FROM {table} WHERE id = $1")).bind(id).execute(&s.db).await.unwrap();
         }
         assert!(took.iter().all(|(kb, _)| *kb < 10 * 1024), "KB for five at once: {took:?}");
