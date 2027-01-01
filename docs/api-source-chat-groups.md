@@ -972,8 +972,8 @@ one transaction under `hold_keeps`; an empty list is everyone's (no `channel_rol
 those roles change, and a channel left without a role is hidden unless the form showed everyone and it was open or kept before. The channels power,
 and a member. Each role kept or let go must be within the caller's reach, as with a role's
 own save: nobody hands a channel to, or takes one from, a role carrying a power they do not
-hold. → `{ channel, roles, hidden }`, and a `role` fact for each role whose channels changed, so an
-open room asks again who sees what; a `seers` fact when no role's did and the channel was hidden. 400 for the home channel (everyone's), 404 for no such channel
+hold. → `{ channel, roles, hidden }`, and one `role` fact, for one of the roles whose channels changed, so an
+open room asks again who sees what; a `seers` fact when no role's did and the channel was hidden, or when every role whose did is deleted by then. 400 for the home channel (everyone's), 404 for no such channel
 or a role not of this group, 403 without the power or out of reach. Whether it is the home channel and its
 uid are read from one row, and the uid is checked again under the lock, so a channel that takes the name in
 between is left alone. The page may send the `uid` of the channel it opened: another one is 409 `channel_changed` and nothing changes.

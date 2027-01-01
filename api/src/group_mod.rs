@@ -1407,6 +1407,8 @@ async fn keep_channel(s: &AppState, group: &str, channel: String, who: &crate::a
         .await?;
         if let Some((id, name, color, perms, cooldown, seq)) = role {
             groups::tell(&s, &group, "role", in_seq(role_fact(id, &name, &color, perms, cooldown, true), seq)).await;
+        } else {
+            groups::tell(&s, &group, "seers", json!({})).await;
         }
     } else if hidden != was_hidden {
         groups::tell(&s, &group, "seers", json!({})).await;
@@ -5405,6 +5407,59 @@ mod tests {
         k.done().await;
         assert_eq!(again, StatusCode::NO_CONTENT, "a pin that is not there");
         assert_eq!(told, named.map(|what| (what.to_owned(), Some(audience.clone()))));
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_channel_that_opens_is_told_also_when_its_role_is_deleted_meanwhile() {
+        use crate::auth::tests::{test_db, Change, Gap};
+        let gap = Gap::default();
+        let mut k = keeps_on("rgo", gap.pool().await).await;
+        let db = test_db().await;
+        let other = crate::test_state(db.clone(), crate::shield::Config::from_vars(|_| None)).await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/api/groups/{}", listener.local_addr().unwrap(), k.group);
+        let second = tokio::spawn(async move { axum::serve(listener, crate::router(other)).await.unwrap() });
+        let cookie = format!("login={}", k.people.iter().find(|p| p.0 == "owner").unwrap().2);
+        let mut wrong = Vec::new();
+        let mut after_the_save = 0;
+        for query in 1.. {
+            let role: uuid::Uuid = sqlx::query_scalar("INSERT INTO roles (group_name, name, color, perms) VALUES ($1, $2, '#ffffff', 0) RETURNING id").bind(&k.group).bind(format!("r{query}")).fetch_one(&db).await.unwrap();
+            sqlx::query("DELETE FROM channel_roles WHERE server = $1 AND channel = 'staff'").bind(&k.group).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO channel_roles (server, channel, role_id) VALUES ($1, 'staff', $2)").bind(&k.group).bind(role).execute(&db).await.unwrap();
+            let change: Change = {
+                let (path, cookie) = (format!("{base}/roles/{role}"), cookie.clone());
+                std::sync::Arc::new(move || {
+                    let (path, cookie) = (path.clone(), cookie.clone());
+                    Box::pin(async move {
+                        let gone = reqwest::Client::new().delete(path).header("cookie", cookie).send().await.unwrap();
+                        assert_eq!(gone.status(), StatusCode::NO_CONTENT);
+                    })
+                })
+            };
+            k.every_fact().await;
+            gap.before(query, change);
+            let (status, said) = k.send("PUT", "owner", "/channels/staff/roles", json!({ "roles": [] })).await;
+            let unreached = gap.unreached();
+            let facts = k.every_fact().await;
+            let news = told(&facts);
+            let right = if unreached {
+                news == [("role", Some(true))]
+            } else {
+                after_the_save += usize::from(news.first() == Some(&("unrole", Some(false))));
+                matches!(news[..], [("unrole", Some(_)), ("seers", None)]) && facts[1].1 == json!({})
+            };
+            if status != StatusCode::OK || said["roles"] != json!([]) || said["hidden"] != json!(false) || !right {
+                wrong.push(format!("the role deleted before query {query}, unreached {unreached}: {status} {said}, told {news:?}"));
+            }
+            if unreached {
+                break;
+            }
+        }
+        second.abort();
+        k.done().await;
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        assert_eq!(after_the_save, 1, "the role is deleted once between the save and its news");
     }
 
     #[tokio::test]
