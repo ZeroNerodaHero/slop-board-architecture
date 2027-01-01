@@ -2745,10 +2745,13 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     toldGone.add(now.opening);
     tell({ ...QUESTION, whys: [NO_POWER], of: titled(now, item, channelTitle(item.name, item)), page: true });
   }
-  function endsGone(press: Press, held: ChannelDraft) {
+  function endsGone(press: Press, held: ChannelDraft, asks = false) {
     press.gone();
+    tellIfBarred(held, asks);
+  }
+  function tellIfBarred(held: ChannelDraft, asks: boolean) {
     const seen = lastSeen.get(held.opening);
-    if (seen && held.picked?.seers === true && !toldGone.has(held.opening) && seersPicked(held) !== seen.word && isBarred(held)) tellBarred(held, seen.item);
+    if (seen && (asks || (held.picked?.seers === true && seersPicked(held) !== seen.word)) && !toldGone.has(held.opening) && isBarred(held)) tellBarred(held, seen.item);
   }
   async function whileOut<T>(draft: ChannelDraft, sent: Promise<T>): Promise<T> {
     const out = (more: number) => listsOut.current.set(draft.opening, (listsOut.current.get(draft.opening) ?? 0) + more);
@@ -3275,6 +3278,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     if (form && isAnswerLost(form)) press.failed(form.gave?.why, 'seers');
     else if (!isDeleted(open) && asksNow(open)) press.failed(new Error(PICK_WHO), 'seers');
     else press.overtaken('seers');
+    if (isDeleted(open) && asksNow(open)) tellIfBarred(open, true);
     askedAgain(open);
   }
 
@@ -3591,7 +3595,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
       press.failed(end.reason, field);
       if (i === 1 && end.reason !== pick) noteUnanswered(open, end.reason);
     });
-    if (isUnasked) press.gone();
+    if (isUnasked) endsGone(press, open, asksNow(open));
     if (leavesOlder || (waiting && keepsOlderWait(waiting, live, item))) keepsOlder(press, open);
     if (aside) tellQuestion(press, open);
     if (asideBefore) press.overtaken('seers');

@@ -23484,3 +23484,37 @@ for (const by of ['the button', 'the keys'])
     await pass(600)
     assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [['one/roles ["red"]'], by === 'the keys', ''])
   })
+
+for (const how of ['in turn', 'at once'])
+  for (const by of ['the button', 'the keys'])
+    for (const [what, second] of [['name', null], ['cooldown behind a name', () => press('channel-cooldown-15')]] as const)
+      for (const power of [true, false])
+        test(`a role taken off a hidden channel and saved with a ${what} is ${power ? 'told as not allowed when the channel leaves her page with the power' : 'not told when the channel is deleted'} after cancel, ${how}, saved by ${by}`, async () => {
+          const save = () => (by === 'the keys' ? saveKey() : submit('channel-name'))
+          byOther({ hidden: true })
+          await openOne()
+          await press('channel-role-red')
+          await saveKey()
+          await elsewhere({ roles: ['red'], hidden: false })
+          await press('channel-role-red')
+          puts.length = 0
+          slow = /^PUT /
+          type('channel-name', 'news')
+          await save()
+          if (second) {
+            await second()
+            await save()
+          }
+          await press('channel-cancel')
+          if (power) GONE[1]![1]()
+          else room = { ...room, channels: room.channels.filter((one) => one.name !== 'one') }
+          heard({ what: 'seers' })
+          await pass(300)
+          if (how === 'at once') breaksOnce()
+          for (let n = 0; n < 4 && waits.length > 0; n += 1) {
+            await answerAll()
+            await pass(300)
+          }
+          assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', power ? ['group-action-error: not saved: not allowed'] : []])
+          if (power) assert.match(String(whats.at(-1)), /^#(one|news) visibility$/)
+        })
