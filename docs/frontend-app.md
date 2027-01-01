@@ -730,7 +730,7 @@ mounted behind it and keeps its scroll place (`pageOf` in `scroll-memory.ts` cou
 
 `news-pages.ts` holds what is loaded. The first 8 news are the ones home has (`['site-news']`). Older ones come 8 at a time when
 the end is within one screen of the view, and in one step down to a news that a link or the list asks for (`at`). The list shows
-the titles of all news, which are asked for only when there is a second page: up to 8 news are one request. A failed ask waits for
+the titles of all news, which are asked for only when there is a second page, and never on a phone: up to 8 news are one request. A failed ask waits for
 `try again`.
 
 ## `frontend/src/app/home/news-jump.ts`

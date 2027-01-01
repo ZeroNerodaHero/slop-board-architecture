@@ -144,7 +144,7 @@ async function loading(browser, at, look, size) {
   const page = await open(browser, look, '/news', { posts: make(60) });
   await shown(page);
   const start = await settled(page, (now) => now.n >= 8);
-  check(`${at}: sixty news: only the first ones come`, start.ok && start.n <= 24 && (await page.locator('#news-rail a').count()) === 60, JSON.stringify(start));
+  check(`${at}: sixty news: only the first ones come`, start.ok && start.n <= 24 && (look.isMobile ? !page.asked.some((one) => one.includes('titles')) : (await page.locator('#news-rail a').count()) === 60), JSON.stringify(start));
   for (let i = 0; i < 40 && (await state(page)).more; i += 1) {
     await toEnd(page);
     await page.waitForTimeout(80);

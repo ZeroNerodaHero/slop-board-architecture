@@ -5,6 +5,7 @@ import { useSiteNews } from '@/app/home/boards-feed'
 import { findNews } from '@/app/home/news-slug'
 import { type GetSiteNewsResponse, getNewsTitles, getOlderNews, NEWS_MOST, type SiteNewsPost, type SiteNewsTitle } from '@/contracts/get-site-news'
 import { answered } from '@/infra/last-copy'
+import { useIsMobile } from '@/infra/mobile'
 import { queryClient } from '@/infra/query-client'
 import { olderThan } from '@/infra/tab-return'
 
@@ -49,6 +50,7 @@ function keptPages(): NewsPages | null {
 }
 
 export function useNewsPages(named: string) {
+  const phone = useIsMobile()
   const news = useSiteNews(lately)
   const [held, setHeld] = useState(keptPages)
   const pages = useMemo(() => withFirst(held, { posts: news.posts, next: news.next }), [held, news.posts, news.next])
@@ -100,7 +102,7 @@ export function useNewsPages(named: string) {
     if (seeking && !asking && !missed) void more()
   }, [seeking, asking, missed, more])
 
-  const titles = useQuery({ queryKey: ['site-news-titles'], queryFn: getNewsTitles, enabled: ready && next !== null, staleTime: KEEP_MS }).data ?? NO_TITLES
+  const titles = useQuery({ queryKey: ['site-news-titles'], queryFn: getNewsTitles, enabled: ready && next !== null && !phone, staleTime: KEEP_MS }).data ?? NO_TITLES
   const rows = useMemo(() => railRows(pages, titles), [pages, titles])
 
   return { ...news, posts, rows, next, seeking, asking, missed, more }

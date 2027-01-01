@@ -371,8 +371,8 @@
       "what": "Shows every news post in full, newest first, in a window over home.",
       "where": "a news row or the \"site news\" heading on home",
       "link": "https://nodentity.xyz/news",
-      "date": "2026-12-24",
-      "pr": 1812,
+      "date": "2027-01-01",
+      "pr": 3463,
       "how": [
         "Dates and \"ago\" times run down the left side.",
         "On a computer a \"latest\" list on the left marks the post you are reading. Press a title in it to jump there.",
