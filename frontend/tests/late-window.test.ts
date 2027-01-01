@@ -2433,6 +2433,41 @@ test("everyone taken back after a save without an answer closes the channel to a
   assert.deepEqual([puts, parts.at(-1), has('channel-name')], [['one/roles ["blue"]'], { add: ['blue'], remove: [] }, false])
 })
 
+const everyoneOut = async (starts: ByOther, back: string[], ends: string) => {
+  room = { ...room, roles: [...room.roles, role('green')] }
+  byOther(starts)
+  await openOne()
+  slow = /^PUT /
+  await pickAndSave('channel-seers-everyone')
+  for (const id of back) await press(id)
+  if (ends === 'the connection breaks') await submit('channel-name')
+  await elsewhere({ roles: [], hidden: false })
+  puts.length = 0
+  parts.length = 0
+  if (ends === 'the connection breaks') breaksOnce()
+  else lost = [/roles$/, NO_ANSWER[0]![1]]
+  await answerAll()
+  lost = null
+  if (ends === 'the connection breaks') return
+  puts.length = 0
+  parts.length = 0
+  await submit('channel-name')
+}
+
+for (const ends of ['the connection breaks', 'the answer is lost']) {
+  for (const [back, added] of [[['red'], ['red']], [['red', 'green'], ['red', 'green']]])
+    test(`${back!.join(' and ')} picked while everyone is being saved is sent when the page hears that everyone and ${ends}`, async () => {
+      await everyoneOut({ roles: ['red'] }, back!.map((id) => `channel-role-${id}`), ends)
+      assert.deepEqual([parts.at(-1)?.add.sort(), has('channel-name')], [added!.sort(), false])
+    })
+
+  test(`a hidden channel's everyone taken back while it is being saved is asked about when the page hears it and ${ends}`, async () => {
+    await everyoneOut({ hidden: true }, ['channel-role-red', 'channel-role-red'], ends)
+    assert.equal(has('channel-name'), true)
+    assert.match(inWindow(), /pick everyone or a role$/)
+  })
+}
+
 test("a role taken back beside another owner's, sent at once again with a name, still only takes that role away", async () => {
   byOther({ hidden: true })
   await openOne()

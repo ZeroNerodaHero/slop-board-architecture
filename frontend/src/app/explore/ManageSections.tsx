@@ -1822,7 +1822,7 @@ function channelOwed(presses: ChannelDraft[], room: GroupRoom, item: Channel): {
   presses.forEach((press, i) => {
     const before = presses.slice(0, i).filter((one) => sameOpening(one, press));
     const tried = {
-      seers: [...press.tried.seers, ...before.filter((one) => (one.stood ? seersPicked(press) === 'hidden' : seersPicked(one) !== 'hidden' && seersOwed(one, room, item) === 'send')).map((one) => seersWord(one.roles))],
+      seers: [...press.tried.seers, ...before.filter((one) => (one.stood ? seersPicked(press) !== 'everyone' : seersPicked(one) !== 'hidden' && seersOwed(one, room, item) === 'send')).map((one) => seersWord(one.roles))],
       cooldown: [...press.tried.cooldown, ...before.filter((one) => cooldownOwed(one, item)).map((one) => one.cooldown)]
     };
     const open = { ...press, tried };
@@ -2319,7 +2319,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
               () => false,
               ({ roles, hidden, seq }) => ({ what: 'seers_saved', channel: open.from, uid: open.uid, roles, hidden: hidden === true, seq })
             )),
-            (tried) => (seersPicked(open) === 'hidden' || stoodForAll.has(open.roles) ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] })
+            (tried) => (seersPicked(open) === 'hidden' ? tried : { ...tried, seers: [...tried.seers, seersWord(open.roles)] })
           );
         });
         if (!same()) return;
