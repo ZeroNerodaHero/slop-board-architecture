@@ -2984,6 +2984,34 @@ for (const [what, starts, order, hers, theirs] of LOST_REPEATS)
     })
   }
 
+for (const by of ['the keys', 'the button'])
+  for (const [when, heard, kept] of [
+    ['gives one of them', ['green'], ['green', 'red']],
+    ['gives one of them and then the other', ['green', 'blue'], ['green', 'blue', 'red']]
+  ] as const)
+    test(`a role that waits is added beside the roles of a lost repeat another owner ${when} in a channel they had hidden, saved by ${by}`, async () => {
+      const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+      withThree({ roles: ['red', 'blue', 'green'] })
+      await openOne()
+      slow = /^PUT /
+      await press('channel-role-red')
+      await save()
+      await elsewhere({ roles: [], hidden: true })
+      await press('channel-role-red')
+      await save()
+      lost = [/^PUT /, noLink]
+      await answerAll()
+      lost = null
+      assert.match(inWindow(), /^channel visibility not saved: /)
+      for (let n = 1; n <= heard.length; n += 1) await elsewhere({ roles: heard.slice(0, n), hidden: false })
+      parts.length = 0
+      await save()
+      await pass(1000)
+      const { add, remove } = parts.at(-1)!
+      assert.deepEqual([add, remove.filter((id) => heard.includes(id as never))], [['red'], []])
+      assert.deepEqual([...new Set([...heard, ...add])].sort(), [...kept].sort())
+    })
+
 for (const [what, starts, order, pressed, shown, part] of [
   ['the role she kept is unticked', { roles: ['blue', 'red'] }, 2, 'role-red', [false, true, true], { add: ['blue'], remove: ['red'] }],
   ['the role she ticked again is unticked', { roles: ['blue', 'red'] }, 2, 'role-blue', [true, false, true], { add: ['red'], remove: ['blue'] }],
