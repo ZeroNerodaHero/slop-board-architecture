@@ -16605,6 +16605,31 @@ test('channel window: a rename left unwritten is not told when a newer one in se
   assert.equal(toldNow(), before)
 })
 
+for (const [then, told] of [['left unwritten', /changed somewhere else/], ["without an answer under another owner's rename to the name between", /not saved: no answer here/]] as const)
+  for (const byKey of [false, true])
+    test(`channel window: a rename ${then} is told when one in settings got no answer and a third there was left unwritten${byKey ? ' by key' : ''}`, async () => {
+      const isLeft = then === 'left unwritten'
+      const first = await settingsRename(() => says(502, { error: 'no answer here' }), /no answer here/)
+      await press('group-manage-open')
+      await pass(300)
+      await press('manage-tab-channels')
+      await press('channel-open-one')
+      type('channel-name', 'third')
+      lost = leftBehind()
+      await (byKey ? saveKey() : submit('channel-name'))
+      await pass(1000)
+      assert.match(inWindow(), /changed somewhere else$/)
+      await shut()
+      lost = null
+      if (!isLeft) await heardAs('newer')
+      assert.equal(toldNow(), '[[],[]]')
+      lost = isLeft ? leftBehind() : [PUT_ONE, () => says(502, { error: 'no answer here' })]
+      first.go()
+      await pass(12_000)
+      lost = null
+      assert.match(toldNow(), told)
+    })
+
 test('channel window: a rename left unwritten is told when the newer one broke off and its second try is refused', async () => {
   await nameLate()
   await pressAgain('name', 'newer')
