@@ -1640,6 +1640,7 @@ function withTheirs(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   return {
     ...draft,
     roles,
+    touched: undefined,
     sentOver: overOf(draft),
     picked: { ...draft.picked, seers: undefined },
     was: { ...draft.was, roles, hidden: false, theirs: false },
@@ -2012,7 +2013,7 @@ function everyoneHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): Cha
 function withAnswerHeard(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft | null {
   const roles = keptIds(room, item);
   if (draft.picked?.seers !== true || draft.roles.length === 0 || isResting(draft) || seersPicked(draft) !== seersWord(roles, item.hidden)) return null;
-  return { ...draft, roles, closed: false, hidSince: false, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles, hidden: false, theirs: false }, tried: { ...draft.tried, seers: rebased(draft, roles) } };
+  return { ...draft, roles, touched: undefined, closed: false, hidSince: false, picked: { ...draft.picked, seers: undefined }, was: { ...draft.was, roles, hidden: false, theirs: false }, tried: { ...draft.tried, seers: rebased(draft, roles) } };
 }
 
 function openedFor(draft: ChannelDraft, room: GroupRoom, item: Channel): ChannelDraft {

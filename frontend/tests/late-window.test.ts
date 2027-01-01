@@ -3265,6 +3265,55 @@ for (const by of ['the keys', 'the button']) {
   })
 }
 
+for (const by of ['the keys', 'the button']) {
+  const save = by === 'the keys' ? saveKey : () => submit('channel-name')
+  for (const [what, before, after, sent] of [
+    ['a role another owner gave after that tick stays', null, ['blue', 'red'], { add: ['green'], remove: [] }],
+    ['a role another owner gave and took off again is not given back', ['blue', 'red'], ['blue'], { add: ['green'], remove: [] }]
+  ] as [string, string[] | null, string[], { add: string[]; remove: string[] }][])
+    test(`a role ticked once the answer to the question is heard is sent alone, and ${what}, saved by ${by}`, async () => {
+      withThree({ roles: ['red'] })
+      await openOne()
+      await press('channel-role-red')
+      await elsewhere({ roles: [], hidden: true })
+      await saveKey()
+      await pass(1000)
+      assert.match(inWindow(), /pick everyone or a role$/)
+      await press('channel-role-blue')
+      await elsewhere({ roles: ['blue'], hidden: false })
+      if (before) await elsewhere({ roles: before })
+      await press('channel-role-green')
+      await elsewhere({ roles: after })
+      parts.length = 0
+      await save()
+      await pass(1000)
+      assert.deepEqual([parts, inWindow()], [[sent], ''])
+    })
+  test(`a role taken off before the question is not taken from another owner after a name was saved over their answer, saved by ${by}`, async () => {
+    withThree({ roles: ['red'] })
+    await openOne()
+    await press('channel-role-red')
+    await elsewhere({ roles: [], hidden: true })
+    await saveKey()
+    await pass(1000)
+    for (let i = 0; i < 2; i += 1) await press('channel-role-blue')
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await saveKey()
+    await elsewhere({ roles: ['blue'], hidden: false })
+    await answerAll()
+    await pass(1000)
+    slow = null
+    assert.deepEqual(lit('role-red', 'role-blue'), [false, true])
+    await press('channel-role-green')
+    await pageNamed('news', ['blue', 'red'])
+    parts.length = 0
+    await save()
+    await pass(1000)
+    assert.deepEqual([parts, inWindow()], [[{ add: ['green'], remove: [] }], ''])
+  })
+}
+
 const LOST_REPEATS = [
   ['a role put in the place of the one she left', { roles: ['blue', 'red'] }, 2, 'blue', 'green'],
   ['a role beside hers in a hidden channel', { hidden: true }, 3, 'red', 'blue']
