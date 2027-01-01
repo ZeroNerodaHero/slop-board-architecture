@@ -1523,6 +1523,7 @@ interface ChannelDraft {
   addsIn?: Record<string, string[]>;
   instead?: Instead;
   lostPick?: boolean;
+  asksWho?: boolean;
   behindOwn?: boolean;
   onItsWay?: { name?: true; seers?: Pick<ChannelDraft, 'roles' | 'opened'>; cooldown?: true; isPast?: true };
   gone?: { word: string; rest: string; why: unknown; closes?: boolean };
@@ -1733,6 +1734,7 @@ function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: numbe
   const answers = open.picked?.seers === true || (open.picked?.seers === 'shown' && !nameOwed(open, room, item, n) && (isVoice(item) || !cooldownOwed(open, item)));
   if (wanted !== 'hidden') return seersChanged(open) || (answers && (mayHaveArrived(open.tried.seers, seersWord(roles, item.hidden), wanted) || takenBackIds(open, roles).length > 0)) ? 'send' : null;
   if (!open.picked?.seers) return null;
+  if (open.asksWho) return 'pick';
   if (item.hidden) return open.tried.seers.length > 0 || open.hidSince ? 'pick' : null;
   if (roles.length === 0) return !open.was.hidden || open.tried.seers.length > 0 ? 'pick' : null;
   if (open.was.theirs && roles.some((id) => open.was.roles.includes(id))) return 'pick';
@@ -1793,6 +1795,7 @@ function withSeers(now: ChannelDraft, sent: string[], picked: string[], hidden =
     cleared: same ? undefined : now.cleared,
     tapped: undefined,
     sentOver: undefined,
+    ...(now.asksWho && { asksWho: undefined, closed: hidden }),
     savedAll: sent.length === 0 ? undefined : now.savedAll,
     was: { ...now.was, roles: hidden ? [] : sent, hidden, theirs: false },
     tried: { ...now.tried, seers: [] }
@@ -1825,7 +1828,7 @@ function rebased({ was, tried, picked, asked }: ChannelDraft, roles: string[]): 
 
 function withKept(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, now);
-  if (!item || item.hidden || seersPicked(now) !== 'hidden') return now;
+  if (!item || item.hidden || now.asksWho || seersPicked(now) !== 'hidden') return now;
   const roles = keptIds(room, item);
   return {
     ...now,
@@ -2042,6 +2045,8 @@ function withoutGone(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const tried = { ...draft.tried, seers: [...new Set(left)] };
   if (roles.length > 0) return { ...draft, was: { ...was, roles: was.roles.filter(isHere) }, roles, tried };
   const before = was.hidden || was.theirs ? [] : was.roles.filter(isHere);
+  if (draft.picked?.seers && before.length > 0)
+    return { ...draft, asksWho: true, roles, was: { ...was, roles: before }, tried, lent: undefined, given: undefined, touched: undefined, cleared: undefined, forAll: false, unhides: false, opened: false, closed: true };
   if (before.length === 0 && channelOf(room.channels, draft)?.hidden)
     return { ...draft, ...UNPRESSED, cleared: undefined, roles: [], tried: { ...tried, seers: tried.seers.filter((word) => word !== 'hidden') }, forAll: false, unhides: false, opened: false, closed: true, hidSince: true, was: { ...was, roles: [], hidden: true, theirs: false }, picked: { ...draft.picked, seers: true } };
   return { ...draft, ...UNPRESSED, cleared: undefined, lostPick: true, roles: before, tried, forAll: false, unhides: false, opened: draft.closed === true && !was.hidden && before.length === 0, was: { ...was, roles: before }, picked: { ...draft.picked, seers: undefined } };
@@ -2082,7 +2087,7 @@ function withOpenAgain(now: ChannelDraft, room: GroupRoom): ChannelDraft {
   const { was } = now;
   const isRest = now.closed === true && now.roles.length === 0 && !now.opened && !was.hidden && !was.theirs && was.roles.length === 0;
   const inDoubt = now.tried.seers.length > 0 || (now.stillAdds?.length ?? 0) > 0 || now.onItsWay?.seers !== undefined;
-  if (!item || !isRest || inDoubt || !isOpenToAll(room, item)) return now;
+  if (!item || !isRest || now.asksWho || inDoubt || !isOpenToAll(room, item)) return now;
   if (!now.overOut) return settledOn({ ...now, opened: true, unhides: false, forAll: false }, item);
   return { ...now, opened: true, unhides: false, forAll: true, cleared: (now.cleared ?? 0) + 1, savedAll: undefined, gave: undefined, lent: undefined, given: undefined, touched: undefined };
 }
@@ -2179,6 +2184,11 @@ function withLost(draft: ChannelDraft, sent: ChannelDraft, change: SeersChange |
 
 function withNoneStored(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const item = channelOf(room.channels, draft);
+  if (item && draft.asksWho) {
+    if (!draft.picked?.seers) return { ...draft, asksWho: undefined, closed: false };
+    const kept = keptIds(room, item);
+    return { ...draft, was: { ...draft.was, roles: draft.was.roles.filter((id) => kept.includes(id)) } };
+  }
   if (!item?.hidden || seersPicked(draft) !== 'hidden' || keptIds(room, item).length > 0) return draft;
   return { ...draft, touched: [...new Set([...(draft.touched ?? []), ...draft.was.roles])], was: { ...draft.was, roles: [], hidden: true, theirs: false } };
 }
