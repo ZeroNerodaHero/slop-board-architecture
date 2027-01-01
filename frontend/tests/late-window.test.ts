@@ -4343,6 +4343,47 @@ for (const how of ['in turn', 'at once'])
       assert.match(inWindow(), /pick everyone or a role$/)
     })
 
+for (const [role, shown] of [['red', [false, true, false]], ['blue', [false, false, true]]] as const)
+  for (const [ends, why] of [['refused', 'name taken'], ['stored', '']] as const)
+    for (const when of ['while it is out', 'after it'])
+      test(`${role} heard ${when} ends the question of the save that first asks when that is sent at once and its name is ${ends}`, async () => {
+        byOther({ hidden: true })
+        await openOne()
+        await press('channel-seers-everyone')
+        await saveKey()
+        await press('channel-role-red')
+        await saveLost('roles', NO_ANSWER[0]![1])
+        await press('channel-role-red')
+        puts.length = 0
+        slow = /^PUT /
+        type('channel-name', 'solo')
+        await saveKey()
+        const news = async () => {
+          byOther({ roles: [role], hidden: false })
+          if (ends === 'stored' && when === 'after it')
+            room = { ...room, channels: room.channels.map((one) => (one.name === 'one' ? { ...one, name: 'solo' } : one)), roles: room.roles.map((one) => ({ ...one, channels: one.id === role ? ['solo'] : [] })) as never }
+          heard({ what: 'seers' })
+          await pass(300)
+        }
+        await heldTwice(when === 'after it' ? async () => {} : news)
+        if (ends === 'refused') lost = REFUSES_NAME
+        await answerAll()
+        lost = null
+        if (when === 'after it') {
+          assert.match(inWindow(), /pick everyone or a role/)
+          await news()
+        }
+        assert.deepEqual([rolePuts(), has('channel-name'), lit('seers-everyone', 'role-red', 'role-blue')], [[], true, shown])
+        assert.doesNotMatch(inWindow(), /pick everyone or a role/)
+        assert.match(inWindow(), new RegExp(`${why}$`))
+        assert.equal(keys.save!.dirty, ends === 'refused')
+        await pass(600)
+        lost = null
+        puts.length = 0
+        await submit('channel-name')
+        assert.deepEqual([rolePuts(), has('channel-name')], [[], false])
+      })
+
 const askedAboutHidden = async () => {
   await askedOverHidden()
   await submit('channel-name')
