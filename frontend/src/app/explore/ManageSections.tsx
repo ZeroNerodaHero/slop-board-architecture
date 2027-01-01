@@ -2444,7 +2444,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
   function closeForm({ opening }: ChannelDraft, edit: (now: ChannelDraft | null) => ChannelDraft | null) {
     const before = openNow.current;
     setDraft(edit);
-    if (before?.opening === opening && openNow.current === null) closed.add(opening);
+    if (before?.opening !== opening || openNow.current !== null) return;
+    closed.add(opening);
+    keepForm(null);
   }
 
   function showKept(press: ChannelDraft): ChannelDraft | null {
