@@ -167,16 +167,20 @@ export function inPartOrder(unsaved: Unsaved): Unsaved {
     return { ...unsaved, whys: byPart(ofPresses, whys), undone: byPart(ofPresses, presses) };
   }
   const parts = named ?? whats;
-  if (!areOfOne(parts) || (!named && (channelIn(parts[0] ?? '') !== 'channel' || Object.keys(of).length > 1))) return unsaved;
+  const first = channelIn(parts[0] ?? '');
+  const isChannel = named ? Object.hasOwn(of, first) : first === 'channel' && Object.keys(of).length < 2;
+  if (!isChannel || !areOfOne(parts)) return unsaved;
   const ofEach = each?.length === parts.length ? byPart(parts, each) : null;
   const reasons = ofEach ? together(ofEach.filter(Boolean), whys) : byPart(parts, whys);
   return { ...unsaved, whats: byPart(parts, whats), whys: reasons, ...(named && { named: byPart(parts, named) }), ...(ofEach && { each: ofEach }) };
 }
 
 export function partsTold(unsaved: Unsaved): { text: string; what: string } | null {
-  const { of, each = [] } = unsaved;
+  const { of, named, each = [] } = unsaved;
   const parts = partsOf(unsaved);
-  return of && parts.length > 2 && each.length === parts.length && new Set(each.filter(Boolean)).size > 1 && areOfOne(parts) ? partsText(parts, each) : null;
+  if (!of || parts.length < 3 || each.length !== parts.length || new Set(each.filter(Boolean)).size < 2 || !areOfOne(parts)) return null;
+  const { text, what } = partsText(parts, each);
+  return { text, what: named ? titled(what, of) : what };
 }
 
 function fieldsOf({ whats, named }: Unsaved): string {
@@ -211,7 +215,8 @@ export function undone(doing: string, what: string | undefined, err: unknown, as
 }
 
 export function refusalWords(told: Unsaved, away: boolean): { text: string; what?: string; lead?: string } {
-  const unsaved = inPartOrder(withTitles(told));
+  const inOrder = inPartOrder(told);
+  const unsaved = withTitles(inOrder);
   const presses = unsaved.undone ?? [];
   const named = away || (presses.length > 0 && presses.every((one) => one.named));
   const words = (own: boolean) =>
@@ -219,7 +224,7 @@ export function refusalWords(told: Unsaved, away: boolean): { text: string; what
       presses.map(({ doing, what, asks, tries }) => tries ?? (asks ? `${asks}${own ? '' : ' group'}` : own && what ? `${what} not ${doing}` : `not ${doing}`)),
       []
     );
-  if (presses.length === 0) return partsTold(unsaved) ?? { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
+  if (presses.length === 0) return partsTold(inOrder) ?? { text: unsavedText(unsaved), what: fieldsOf(unsaved) };
   const many = `${words(true).length} changes`;
   if (words(named).length > 2 && presses.some(({ asks, tries }) => asks ?? tries)) return { text: `${many}: ${unsaved.whys.join(', ')}`, ...(named && { lead: many }) };
   if (words(named).length > 2) return { text: unsavedText(unsaved), what: 'changes' };

@@ -357,6 +357,9 @@ test('three parts of one channel refused for different reasons are all named, ea
     assert.deepEqual(told(away, save({ name: 'changed', visibility: 'no', cooldown: 'no' }), save({ name: 'no' })), ['#music changes', 'not saved: no, changed'])
     assert.deepEqual(told(away, save({ name: 'a', cooldown: 'b' }), save({ name: 'c' })), ['#music cooldown and name', 'not saved: b, c, a'])
     assert.deepEqual(told(away, save({ name: 'a', cooldown: 'b' }), save({ name: 'c' }, 'u3', '#songs')), ['changes', 'not saved: a, b, c'])
+    assert.deepEqual(told(away, save({ visibility: 'a', cooldown: 'b' }), save({ name: 'c' }, 'u3')), ['#music changes', 'not saved: a, b, c'])
+    const role = { whats: ['role color'], whys: ['c'], alone: false }
+    assert.deepEqual(told(away, save({ visibility: 'a', name: 'b' }, 'u2', 'role'), role), ['role changes', 'not saved: a, b, c'])
   }
 })
 
