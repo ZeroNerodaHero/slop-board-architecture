@@ -5596,9 +5596,10 @@ for (const by of ['the keys', 'the button']) {
           await savesBeside('alone')
           assert.equal(inWindow(), here(lostBefore))
         }
+        whats.length = 0
         await shut()
         await pass(1000)
-        assert.deepEqual(stage.shown, stays ? [NOTED] : [])
+        assert.deepEqual([stage.shown, whats], stays ? [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']] : [[], []])
       })
 
   test(`a role a lost save of hers may still add does not light over the everyone she pressed, saved by ${by}`, async () => {
@@ -5741,6 +5742,25 @@ for (const by of ['the keys', 'the button']) {
     await pass(1000)
     assert.deepEqual(stage.shown, [])
   })
+
+  for (const how of ['alone', 'in turn', 'at once'])
+    for (const isHers of [true, false])
+      test(`the line of a lost list of roles picked after everyone ${isHers ? 'stays when the channel is read open at a higher number, which her own everyone without an answer can have done' : 'goes when another owner keeps the channel to another role first and opens it then'}, after a save ${how === 'alone' ? 'of nothing' : `of a name sent ${how}`}, saved by ${by}`, async () => {
+        await pickedAfterEveryone(7)
+        if (!isHers) {
+          numbered(8)
+          await elsewhere({ roles: ['green'] })
+        }
+        numbered(9)
+        await elsewhere({ roles: [] })
+        puts.length = 0
+        await savesBeside(how)
+        assert.deepEqual([rolePuts(), inWindow()], [[], isHers ? here(lostBefore) : ''])
+        whats.length = 0
+        await shut()
+        await pass(1000)
+        assert.deepEqual([stage.shown, whats], isHers ? [[NOTED], [how === 'alone' ? '#one visibility' : '#news visibility']] : [[], []])
+      })
 
   test(`everyone is sent again over a lost list of roles picked after it while the channel is kept to a role, saved by ${by}`, async () => {
     await pickedAfterEveryone()

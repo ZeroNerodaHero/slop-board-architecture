@@ -1858,23 +1858,24 @@ function cooldownOwed(open: ChannelDraft, item: Channel): boolean {
   return cooldownChanged(open) || (open.picked?.cooldown === true && mayHaveArrived(open.tried.cooldown, item.cooldown ?? 0, open.cooldown));
 }
 
-type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean };
+type SeersSight = { seen?: number; kept: string[]; hidden: boolean; known: string[]; isPast?: boolean; isOpened?: boolean };
 type SentList = { roles: string[]; change?: SeersChange };
 type LostList = { n: number; line: string; late: boolean; list: SentList; sight?: SeersSight };
 
 const seersSight = (room: GroupRoom, item: Channel): SeersSight => ({ seen: seenOf(item, 'seers'), kept: keptIds(room, item), hidden: item.hidden === true, known: room.roles.map((role) => role.id) });
+
+const areGone = (kept: string[], room: GroupRoom): boolean => kept.length > 0 && !kept.some((id) => room.roles.some((role) => role.id === id));
 
 function isPastSight({ seen, kept, hidden, known }: SeersSight, room: GroupRoom, item: Channel): boolean {
   const at = seenOf(item, 'seers');
   if (seen === undefined || at === undefined || at <= seen) return false;
   const now = keptIds(room, item);
   const turned = known.some((id) => kept.includes(id) !== now.includes(id) && room.roles.some((role) => role.id === id));
-  const isOpened = kept.length > 0 && !kept.some((id) => room.roles.some((role) => role.id === id)) && isOpenToAll(room, item);
-  return turned || isOpened || (kept.length === 0 && now.length === 0 && hidden !== (item.hidden === true));
+  return turned || (areGone(kept, room) && isOpenToAll(room, item)) || (kept.length === 0 && now.length === 0 && hidden !== (item.hidden === true));
 }
 
 function follows(sight: SeersSight, room: GroupRoom, item: Channel) {
-  if (isPastSight(sight, room, item)) sight.isPast = true;
+  if (isPastSight(sight, room, item)) Object.assign(sight, isOpenToAll(room, item) && !areGone(sight.kept, room) ? { isOpened: true, kept: [], hidden: false } : { isPast: true });
   const made = room.roles.map((role) => role.id).filter((id) => !sight.known.includes(id));
   sight.known.push(...made);
   sight.kept.push(...made.filter((id) => keptIds(room, item).includes(id)));
@@ -2905,8 +2906,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     for (const opening of new Set([press.opening, ...openings])) lostLists.current.set(opening, [...(lostLists.current.get(opening) ?? []), { n, line: lineOf(press), late, list, sight: press.sight }]);
   }
 
-  function mayLand({ late, list, sight }: LostList, live: GroupRoom, now: Channel): boolean {
-    return !(late && sight?.isPast) && landingChanges(list, live, now);
+  const isOwnEveryoneLost = (line: string, n: number): boolean => [...lostLists.current.values()].some((all) => all.some((one) => one.line === line && one.n < n && !one.list.change && one.list.roles.length === 0));
+
+  function mayLand({ n, line, late, list, sight }: LostList, live: GroupRoom, now: Channel): boolean {
+    const isPast = sight?.isPast || (sight?.isOpened && !isOwnEveryoneLost(line, n));
+    return !(late && isPast) && landingChanges(list, live, now);
   }
 
   function maySetRoles(open: ChannelDraft): boolean {
