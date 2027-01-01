@@ -23518,3 +23518,34 @@ for (const how of ['in turn', 'at once'])
           assert.deepEqual([rolePuts(), inWindow(), stage.shown], [[], '', power ? ['group-action-error: not saved: not allowed'] : []])
           if (power) assert.match(String(whats.at(-1)), /^#(one|news) visibility$/)
         })
+
+const POWER_GONE = 'channel visibility not saved: not allowed'
+const UNANSWERED_FORMS: [string, boolean, () => Promise<unknown>][] = [
+  ...QUESTIONS.flatMap(([over, starts]) => [false, true].map((saving) => [`the form that asks about ${over}`, saving, starts] as [string, boolean, () => Promise<unknown>])),
+  ...['seers-everyone', 'role-blue'].map((answer) => [`the form with ${answer} lit as the answer`, false, async () => {
+    await askedOverEveryone()
+    await press(`channel-${answer}`)
+  }] as [string, boolean, () => Promise<unknown>])
+]
+for (const [what, saving, starts] of UNANSWERED_FORMS)
+  for (const isOut of [false, true])
+    test(`the line of ${what} is ${isOut ? 'told once as a notice when it is out of sight' : 'spoken once'} when the power to answer is gone${saving ? ' while a name is out' : ''}`, async () => {
+      await starts()
+      if (saving) {
+        slow = /^PUT /
+        await nameAndSave('solo')
+      } else if (what.endsWith('a role in doubt')) byOther({ roles: [], hidden: false })
+      scrolled = isOut
+      await powerGone(false)
+      await pass(300)
+      const shows = () => [has('channel-name'), inWindow(), propsAt('group-manage-error')['aria-live'], stage.shown]
+      const up = isOut ? ['group-manage-notice: not saved: not allowed'] : []
+      assert.deepEqual(shows(), [false, here(POWER_GONE), isOut ? 'off' : 'polite', up])
+      if (isOut) assert.equal(whats.at(-1), '#one visibility')
+      if (saving) await answerAll()
+      await pass(300)
+      assert.deepEqual(shows(), [false, here(POWER_GONE), isOut ? 'off' : 'polite', up])
+      if (isOut) closeNotice()
+      await pass(300)
+      assert.deepEqual(stage.shown, [])
+    })

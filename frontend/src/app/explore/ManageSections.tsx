@@ -2912,8 +2912,10 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const isHeard = isLit && isAnswered(open, room, draftItem);
     if (asksHere && !orders) {
       const of = draftItem && titled(open, draftItem, channelTitle(draftItem.name, draftItem));
-      setDraft(draftItem && canEditChannel(draftItem) ? withoutSeers(open, room, draftItem) : isHeard ? withAnswerHeard(open, room, draftItem) : null);
+      const left = draftItem && canEditChannel(draftItem) ? withoutSeers(open, room, draftItem) : isHeard ? withAnswerHeard(open, room, draftItem) : null;
+      if (left) setDraft(left);
       tell({ ...QUESTION, of, over: true });
+      if (!left) closeForm(open, () => null);
       lineAsks.current = null;
       return isHeard ? undefined : tell({ ...QUESTION, of, whys: [NO_POWER] });
     }
