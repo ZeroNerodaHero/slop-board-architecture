@@ -3874,6 +3874,13 @@ test('the keys leave the form open without a question when the role in doubt is 
   assert.deepEqual([has('channel-name'), inWindow(), lit('seers-everyone', 'role-red'), keys.save!.dirty], [true, '', [false, true], false])
 })
 
+const hiddenThenOnAndOff = async () => {
+  await openOne()
+  await elsewhere({ roles: [], hidden: true })
+  await press('channel-role-red')
+  await press('channel-role-red')
+  puts.length = 0
+}
 const hiddenAfterOnAndOff = async () => {
   await openOne()
   await press('channel-role-red')
@@ -3881,7 +3888,7 @@ const hiddenAfterOnAndOff = async () => {
   await elsewhere({ roles: [], hidden: true })
   puts.length = 0
 }
-for (const [from, starts] of [['a stored role was taken off', () => askedOverHidden()], ['a role was ticked on and off', hiddenAfterOnAndOff]] as const)
+for (const [from, starts] of [['a stored role was taken off', () => askedOverHidden()], ['a role was ticked on and off', hiddenAfterOnAndOff], ['a role was ticked on and off once it was hidden', hiddenThenOnAndOff]] as const)
   for (const how of ['in turn', 'at once'])
     for (const [what, saves] of ONE_PART) {
       test(`a hidden channel opened again while a ${what} saved beside the question is out, ${how}, ends the question and the form closes, after ${from}`, async () => {
@@ -3894,7 +3901,7 @@ for (const [from, starts] of [['a stored role was taken off', () => askedOverHid
         await answerAll()
         assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
       })
-      test(`a hidden channel kept to a role while a ${what} saved beside the question is out, ${how}, still asks, after ${from}`, async () => {
+      test(`a hidden channel kept to a role while a ${what} saved beside the question is out, ${how}, ends the question and the form closes on that role, after ${from}`, async () => {
         await starts()
         slow = /^PUT /
         await saves()
@@ -3902,8 +3909,19 @@ for (const [from, starts] of [['a stored role was taken off', () => askedOverHid
         if (how === 'at once') await heldTwice(news)
         else await news()
         await answerAll()
-        assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
-        assert.match(inWindow(), /pick everyone or a role$/)
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], false, ''])
+      })
+      test(`a hidden channel kept to a role while a ${what} saved by the keys beside the question is out, ${how}, leaves that role lit and nothing asked, after ${from}`, async () => {
+        await starts()
+        slow = /^PUT /
+        await (what === 'name' ? type('channel-name', 'solo') : press('channel-cooldown-15'))
+        await saveKey()
+        const news = () => elsewhere({ roles: ['blue'], hidden: false })
+        if (how === 'at once') await heldTwice(news)
+        else await news()
+        await answerAll()
+        assert.deepEqual([rolePuts(), has('channel-name'), inWindow()], [[], true, ''])
+        assert.deepEqual([lit('seers-everyone', 'role-red', 'role-blue'), keys.save!.dirty], [[false, false, true], false])
       })
     }
 
@@ -4015,6 +4033,27 @@ for (const [what, change, sent] of [
       }
       assert.deepEqual([puts, inWindow()], [[sent], ''])
       if (has('channel-name')) assert.deepEqual([keys.save!.dirty, lit('role-red')], [false, [true]])
+    })
+
+for (const how of ['in turn', 'at once'])
+  for (const [what, change] of [
+    ['name', async () => type('channel-name', 'solo')],
+    ['cooldown', () => press('channel-cooldown-15')]
+  ] as const)
+    test(`a hidden channel kept to a role while a ${what} saved as settings first ask is out still asks while her own role can arrive, ${how}`, async () => {
+      await askedOverEveryone()
+      await elsewhere({ roles: [], hidden: true })
+      await press('channel-role-blue')
+      await press('channel-role-blue')
+      await change()
+      slow = /^PUT /
+      await submit('channel-name')
+      const news = () => elsewhere({ roles: ['blue'], hidden: false })
+      if (how === 'at once') await heldTwice(news)
+      else await news()
+      await answerAll()
+      assert.deepEqual([rolePuts(), has('channel-name')], [[], true])
+      assert.match(inWindow(), /pick everyone or a role$/)
     })
 
 const askedAboutHidden = async () => {
