@@ -564,6 +564,15 @@ const openedAs = async (it, word) => {
   await it.page.locator('#channel-name').waitFor();
 };
 for (const hidden of [false, true])
+  CASES[`channel: another owner gives a role to the ${hidden ? 'hidden ' : ''}channel whose form is open and untouched: it is lit and the row names it`] = async (it) => {
+    it.at.room.channels[1].hidden = hidden;
+    await openedAs(it, hidden ? 'hidden' : undefined);
+    it.at.theirs('PUT /api/groups/garden/channels/music/roles', { roles: ['r1'], add: ['r1'], remove: [] });
+    const lit = () => it.page.evaluate(() => [...['seers-everyone', 'role-r1', 'role-r2'].map((id) => document.getElementById(`channel-${id}`).ariaPressed), document.querySelector('[data-open] [aria-label^="only "]')?.ariaLabel].join());
+    await it.until(lit, 'false,true,false,only helpers', 'who sees it');
+    same(it.at.sent, [], 'what was sent');
+  };
+for (const hidden of [false, true])
   CASES[`channel: a role is saved but another owner gave another one${hidden ? ' to the hidden channel' : ''} unheard: that one is lit and the next cooldown leaves it`] = async (it, phone) => {
     const { save, now } = FORMS.channel;
     const { room } = it.at;

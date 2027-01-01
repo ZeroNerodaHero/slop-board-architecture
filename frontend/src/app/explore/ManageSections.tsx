@@ -1634,14 +1634,16 @@ function renewed(draft: ChannelDraft, room: GroupRoom): ChannelDraft {
   const { was, tried } = draft;
   const cooldown = item.cooldown ?? 0;
   const roles = keptTo(room, item.name).map((role) => role.id);
-  const waits = draft.cooldown === was.cooldown && tried.cooldown.length === 0 && cooldown !== was.cooldown;
-  const seers = !seersChanged(draft) && tried.seers.length === 0 && seersWord(roles, item.hidden) !== seersWord(was.roles, was.hidden);
+  const isFree = (field: 'seers' | 'cooldown') => !draft.picked?.[field] || (draft.saved === true && tried[field].length === 0);
+  const waits = isFree('cooldown') && draft.cooldown === was.cooldown && cooldown !== was.cooldown;
+  const seers = isFree('seers') && !seersChanged(draft) && seersWord(roles, item.hidden) !== seersWord(was.roles, was.hidden);
   if (!waits && !seers) return draft;
   return {
     ...draft,
     ...(waits && { cooldown }),
     ...(seers && { roles, closed: draft.closed || item.hidden, opened: draft.closed && !item.hidden && roles.length === 0 }),
-    was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) }
+    was: { ...was, ...(waits && { cooldown }), ...(seers && { roles, hidden: item.hidden, theirs: false }) },
+    tried: { cooldown: waits ? [] : tried.cooldown, seers: seers ? [] : tried.seers }
   };
 }
 
@@ -1839,7 +1841,7 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         : { ...draft, from: draftItem.name, name: draft.typed ? draft.name : draftItem.name }
     );
   else if (draft?.fresh && !draft.uid && draftItem?.uid) setDraft({ ...draft, uid: draftItem.uid });
-  else if (draft?.saved && draftItem?.uid === draft.uid && saving?.draft.opening !== draft.opening) {
+  else if (draft && draftItem && draftItem.uid === draft.uid && saving?.draft.opening !== draft.opening) {
     const next = renewed(draft, room);
     if (next !== draft) setDraft(next);
   }
