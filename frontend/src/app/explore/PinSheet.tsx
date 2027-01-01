@@ -22,6 +22,7 @@ import { hearEscape, pageIsCovered } from '@/shared-components/useLooseEscape';
 import { cn } from '@/utils/cn';
 
 const LOCK_PX = 10;
+const PIN_PICTURE = [32, 32] as const;
 const DIM = 0.6;
 const SLIDE = `duration-200 ${EASE_OUT_CLASS} motion-reduce:transition-none`;
 
@@ -62,7 +63,7 @@ function PinRow({ line, canPin, onJump, onUnpin }: { line: PinnedLine; canPin: b
         {pictures.length > 0 && (
           <span data-pin-pictures={line.id} aria-hidden className="mt-1 flex gap-1">
             {pictures.map((id) => (
-              <PlainPicture key={id} src={pictureSrc(id)} forAnyone={false} draggable={false} loading="lazy" className="h-8 w-8 shrink-0 rounded-card bg-backgroundTertiary object-cover" />
+              <PlainPicture key={id} src={pictureSrc(id)} box={PIN_PICTURE} forAnyone={false} draggable={false} loading="lazy" className="h-8 w-8 shrink-0 rounded-card bg-backgroundTertiary object-cover" />
             ))}
           </span>
         )}

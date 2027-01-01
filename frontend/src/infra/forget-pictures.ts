@@ -1,6 +1,7 @@
 import { type ChatVideo, pictureSrc, posterSrc, shownSrc } from '@/infra/chat-video';
 import { embedImageSrc, type LinkEmbed } from '@/infra/link-embed';
 import { forgetLoaded } from '@/infra/media-cache';
+import { thumbSrc } from '@/infra/thumb';
 
 export interface Pictured {
   images?: readonly string[] | null;
@@ -14,6 +15,8 @@ export function forgetPictures(lines: readonly Pictured[]) {
     for (const src of srcs) {
       forgetLoaded(src);
       forgetLoaded(shownSrc(src));
+      forgetLoaded(thumbSrc(src, 320));
+      forgetLoaded(thumbSrc(src, 816));
     }
   }
 }

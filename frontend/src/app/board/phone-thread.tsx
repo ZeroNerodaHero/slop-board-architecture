@@ -29,6 +29,7 @@ import { ProfileLink } from '@/shared-components/ProfileLink'
 import { signPieces } from '@/shared-components/direction-marks'
 import { cn } from '@/utils/cn'
 
+const FIGURE = [112, 92] as const
 const TALL = "relative after:absolute after:inset-x-0 after:-bottom-2 after:-top-1.5 after:content-['']"
 const NAME = 'inline-flex h-[30px] min-w-11 items-center gap-1 font-code text-[11px] font-semibold text-primaryBlue'
 
@@ -113,7 +114,7 @@ function Figure({ post }: { post: Post }) {
         }}
         className="relative block h-[92px] w-28 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary focus-visible:border-primaryBlue focus-visible:outline-none"
       >
-        {image ? <MediaBox src={pictureSrc(image.id)} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? (file && isRemoved(file.src) ? file.src : null)} video mark="md" />}
+        {image ? <MediaBox src={pictureSrc(image.id)} box={FIGURE} shape={image.aspect} fit="cover" className="h-full w-full" /> : <LeadThumb src={file?.poster ?? (file && isRemoved(file.src) ? file.src : null)} video mark="md" />}
       </button>
       {file && <FileName file={file} />}
     </span>

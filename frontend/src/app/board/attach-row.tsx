@@ -152,15 +152,16 @@ export function PostAttachments({ post }: { post: Post }) {
       <div style={twoRows(row)} className="flex min-w-[var(--two-rows)] flex-1 flex-wrap gap-1.5 max-md:min-w-[var(--two-rows-phone)]">
         {row.map((entry, i) => {
           if (entry.kind === 'image') {
+            const ratio = ratioOf(entry.image.aspect);
             return (
               <Tile
                 key={entry.image.id}
                 kind="image"
-                ratio={ratioOf(entry.image.aspect)}
+                ratio={ratio}
                 label={`open image${place(i)}`}
                 onOpen={() => open?.(pictureKey(entry.image.id))}
               >
-                <MediaBox src={pictureSrc(entry.image.id)} fit="cover" className="h-full w-full" />
+                <MediaBox src={pictureSrc(entry.image.id)} box={[DESK.tall * ratio, DESK.tall]} shape={entry.image.aspect} fit="cover" className="h-full w-full" />
               </Tile>
             );
           }

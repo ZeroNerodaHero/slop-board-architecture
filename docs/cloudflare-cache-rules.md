@@ -17,7 +17,7 @@ and for how long, is still the origin's `Cache-Control`:
 | public picture, video, voice message or file, on its plain url (`/api/chat-images/*`, `/api/chat-videos/*`, `/api/chat-audio/*`, `/api/board-files/*`) | `public, max-age=3600, s-maxage=3600` |
 | group (public ones too) or DM chat picture / video / voice message | `private, no-store` (never kept) |
 | `/api/emotes/*`, `/api/users/*/avatar` | `public, max-age=86400`; an avatar with `?v=`: `public, max-age=31536000, immutable` |
-| `/api/users/*/about-file/*` | `public, max-age=31536000, immutable` |
+| `/api/users/*/about-file/*` (also `?thumb=160`, `320`, `816`) | `public, max-age=31536000, immutable`; a small one that is not made yet is the full one with `public, max-age=0, s-maxage=60` |
 | html shell: `/`, `/groups`, `/groups/*`, `/login`, `/signup` (`frontend/Caddyfile`) | `public, max-age=0, s-maxage=60, must-revalidate` |
 | every other spa path | `no-cache` (never kept) |
 

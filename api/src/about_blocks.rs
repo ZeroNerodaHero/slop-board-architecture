@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::Semaphore;
 
-use crate::about_files::{about_key, ext_of, file_src, http_url, BLOCKS_MAX};
+use crate::about_files::{about_key, about_keys, ext_of, file_srcs, http_url, BLOCKS_MAX};
 use crate::auth::Me;
 use crate::chat::clean_text;
 use crate::encoding::{holding, Together, TRY_AGAIN};
@@ -1287,11 +1287,13 @@ async fn drop_objects(s: &AppState, name: &str, row: uuid::Uuid, stale: Stale) {
         return;
     }
     for (id, mime) in &stale {
-        if let Err(e) = s3::delete(&s.s3, &about_key(row, *id, ext_of(mime))).await {
-            log::warn!("s3: {name}'s about file {id} is on no page, and the object stayed: {e}");
+        for key in about_keys(row, *id, mime) {
+            if let Err(e) = s3::delete(&s.s3, &key).await {
+                log::warn!("s3: {name}'s about file {id} is on no page, and the object stayed: {e}");
+            }
         }
     }
-    crate::cf_purge::purge(stale.iter().map(|(id, _)| file_src(name, *id)).collect());
+    crate::cf_purge::purge(stale.iter().flat_map(|(id, _)| file_srcs(name, *id)).collect());
 }
 
 #[cfg(test)]

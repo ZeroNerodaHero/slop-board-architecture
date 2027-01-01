@@ -1,11 +1,13 @@
 import { RiFileDamageLine } from '@remixicon/react';
-import { type CSSProperties, type ImgHTMLAttributes, type ReactNode, type RefObject, useState } from 'react';
+import { type CSSProperties, type ImgHTMLAttributes, type ReactNode, type RefObject, useRef, useState } from 'react';
 
 import { sameAccount } from '@/infra/atoms/auth-atoms';
 import { usePictureBack } from '@/infra/lost-pictures';
 import { keepLoaded, wasLoaded } from '@/infra/media-cache';
-import { type BoxShape, boxStyle } from '@/infra/picture-size';
+import { type BoxShape, boxStyle, type PictureSize } from '@/infra/picture-size';
 import { useRemoved } from '@/infra/removed-pictures';
+import { useBox, useSmallCopy } from '@/infra/small-copy';
+import type { Shape } from '@/infra/thumb';
 import { useMediaPending } from '@/shared-components/media-context';
 import { RemovedTile } from '@/shared-components/RemovedTile';
 import { cn } from '@/utils/cn';
@@ -26,6 +28,8 @@ export function MediaBox({
   max,
   fallback,
   wide,
+  box,
+  shape,
   alt = '',
   fit = 'cover',
   className,
@@ -41,6 +45,8 @@ export function MediaBox({
   children
 }: BoxShape & {
   src: string | null;
+  box?: PictureSize | 'own';
+  shape?: Shape;
   alt?: string;
   fit?: 'cover' | 'contain';
   className?: string;
@@ -57,7 +63,10 @@ export function MediaBox({
 }) {
   const pending = useMediaPending();
   const removed = useRemoved(src);
-  const shown = pending || removed ? null : src;
+  const frame = useRef<HTMLSpanElement>(null);
+  const measured = useBox(frame, box === 'own');
+  const copy = useSmallCopy(pending || removed ? null : src, box === 'own' ? measured : box, shape, true);
+  const shown = copy.src;
   const [state, setState] = useState<Seen>(() => seenOf(shown));
   const seen = state.src === shown ? state : seenOf(shown);
   if (seen !== state) setState(seen);
@@ -65,6 +74,7 @@ export function MediaBox({
   usePictureBack(phase === 'bad' ? shown : null, () => setState({ ...seen, phase: 'ok', instant: true }), onError);
   return (
     <span
+      ref={frame}
       data-media-box={removed ? 'removed' : shown ? phase : 'pending'}
       className={cn('relative block overflow-hidden', phase !== 'ok' && SKELETON, className)}
       style={{ ...boxStyle({ size, max, fallback, wide }), ...style }}
@@ -92,6 +102,7 @@ export function MediaBox({
               onLoad?.(e.currentTarget);
             }}
             onError={() => {
+              if (copy.lost()) return;
               setState({ ...seen, phase: 'bad', instant: false });
               onError?.();
             }}

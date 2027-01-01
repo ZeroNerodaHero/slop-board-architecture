@@ -66,6 +66,9 @@ const nodeOf = (name: string): Node => {
   return Object.assign(node, {
     childNodes: [],
     attributes: {},
+    offsetWidth: 300,
+    offsetHeight: 200,
+    getBoundingClientRect: () => ({ width: 300, height: 200 }),
     closest: () => null,
     getContext: () => null,
     appendChild: put,

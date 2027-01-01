@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, type ReactNode, useLayoutEffect } from 'react'
+import { type CSSProperties, memo, type ReactNode, useLayoutEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 
 import { greenLine } from '@/app/board/catalog'
@@ -8,6 +8,7 @@ import { LeadThumb } from '@/app/board/lead-thumb'
 import type { BulletinItem } from '@/app/home/bulletin-service'
 import { useBulletinSource } from '@/app/home/bulletin-window'
 import { FRONT_STORIES, frontPage, smallStories, type StoryPlace } from '@/app/home/front-page'
+import { useBox } from '@/infra/small-copy'
 import { Button } from '@/shared-components/Button'
 import { markedPieces, signPieces, useSigns } from '@/shared-components/direction-marks'
 import { GeneratedAvatar } from '@/shared-components/GeneratedAvatar'
@@ -56,10 +57,12 @@ function Kick({ item, place }: { item: BulletinItem; place: StoryPlace }) {
 }
 
 function Picture({ item, className, eager = false, small = false }: { item: BulletinItem; className: string; eager?: boolean; small?: boolean }) {
+  const frame = useRef<HTMLSpanElement>(null)
+  const box = useBox(frame)
   if (!item.image && !item.video) return null
   return (
-    <span className={cn('relative block shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary', className)}>
-      <LeadThumb src={item.image} video={item.video} eager={eager} home mark={small ? 'sm' : 'md'} />
+    <span ref={frame} className={cn('relative block shrink-0 overflow-hidden rounded-card border border-secondaryStroke bg-backgroundTertiary', className)}>
+      <LeadThumb src={item.image} box={box} video={item.video} eager={eager} home mark={small ? 'sm' : 'md'} />
     </span>
   )
 }

@@ -306,7 +306,7 @@ export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes
               style={single}
               onClick={(e) => open(i, e.currentTarget)}
             >
-              <MediaBox src={srcOf(id)} className="h-full w-full" onError={() => failed(id)} />
+              <MediaBox src={srcOf(id)} box="own" shape={sizes?.[id]} className="h-full w-full" onError={() => failed(id)} />
             </button>
           );
         })}
@@ -337,7 +337,7 @@ export function ChatImages({ ids, sizes, small = false }: { ids: string[]; sizes
                 style={single}
                 onClick={(e) => open(i, e.currentTarget)}
               >
-                <MediaBox src={srcOf(id)} className="h-full w-full" onError={() => failed(id)} />
+                <MediaBox src={srcOf(id)} box="own" shape={sizes?.[id]} className="h-full w-full" onError={() => failed(id)} />
               </button>
             );
           })}

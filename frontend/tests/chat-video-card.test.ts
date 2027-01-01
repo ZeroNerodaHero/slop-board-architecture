@@ -86,7 +86,7 @@ test('media sits flush inside the bubble with the caption under it', () => {
   assert.ok(panel.includes("'grid w-[240px] max-w-full gap-0.5'") && panel.includes("'grid-cols-2'"), 'pictures are 240 wide, two columns when many');
   assert.ok(panel.includes('const FLUSH_MAX: PictureSize = [240, 320];'));
   assert.ok(panel.includes('boxStyle({ size: sizes?.[ids[0]!], max: FLUSH_MAX, wide: true })'), 'a lone picture keeps its stored shape, 320 tall at most');
-  assert.ok(panel.includes('<MediaBox src={srcOf(id)} className="h-full w-full"'));
+  assert.ok(panel.includes('<MediaBox src={srcOf(id)} box="own" shape={sizes?.[id]} className="h-full w-full"'));
 });
 
 test('media with no words or embeds is a bordered frame with no fill and no caption strip', () => {

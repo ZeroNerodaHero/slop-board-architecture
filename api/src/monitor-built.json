@@ -1288,6 +1288,27 @@
       ]
     },
     {
+      "id": "small-pictures",
+      "group": "posting",
+      "name": "small pictures are small files",
+      "what": "A picture drawn small loads a small copy of itself. A press still opens the full one.",
+      "where": "threads, chats, pinned messages, the front page and about pages",
+      "date": "2026-12-31",
+      "pr": 0,
+      "how": [
+        "The copy always has enough points for its place. Phones and sharp screens get a larger one.",
+        "Gifs, locked pictures and pictures you uncover with \"show\" are loaded in full.",
+        "If a small copy does not load, the full picture is shown.",
+        "The download button and the big viewer use the full picture."
+      ],
+      "also": [
+        "thumbnails",
+        "faster pictures",
+        "less data",
+        "less memory"
+      ]
+    },
+    {
       "id": "gifs-hold-still",
       "group": "posting",
       "name": "gifs hold still behind a window",

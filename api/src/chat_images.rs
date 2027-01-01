@@ -40,10 +40,11 @@ const THUMB_QUALITY: f32 = 75.0;
 const THUMB_WAIT: Duration = Duration::from_millis(250);
 const THUMBS_WAITING_KB: usize = 64 * 1024;
 const OVERDUE_WAIT: Duration = Duration::from_secs(2);
+const UNSEEN_SHIFT: f64 = 1.0 / 64.0 / 600.0;
 static THUMBS: Semaphore = Semaphore::const_new(2);
 static THUMBS_OVERDUE: Semaphore = Semaphore::const_new(1);
 static THUMBS_WAITING: Semaphore = Semaphore::const_new(THUMBS_WAITING_KB);
-static MAKING: Mutex<BTreeMap<(Uuid, u32), Making>> = Mutex::new(BTreeMap::new());
+static MAKING: Mutex<BTreeMap<(Whose, u32), Making>> = Mutex::new(BTreeMap::new());
 static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub(crate) fn routes() -> Router<AppState> {
@@ -175,12 +176,42 @@ pub(crate) async fn store_checked(s: &AppState, me: &crate::auth::Account, mime:
     Ok(id)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Whose {
+    Chat(Uuid),
+    About { row: Uuid, file: i64 },
+}
+
+impl Whose {
+    pub(crate) fn small_key(self, side: u32) -> String {
+        match self {
+            Whose::Chat(id) => thumb_key(id, side),
+            Whose::About { row, file } => format!("about/{row}/{file}-t{side}.webp"),
+        }
+    }
+
+    fn small_size(self, w: u32, h: u32, side: u32) -> Option<(u32, u32)> {
+        match self {
+            Whose::Chat(_) => thumb_size(w, h, side),
+            Whose::About { .. } => true_size(w, h, side),
+        }
+    }
+
+    async fn still_there(self, db: &sqlx::PgPool) -> bool {
+        let found: Result<bool, _> = match self {
+            Whose::Chat(id) => sqlx::query_scalar(&media::posted_picture_sql()).bind(id).fetch_one(db).await,
+            Whose::About { row, file } => sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM about_files a JOIN users u ON u.name = a.name WHERE u.id = $1 AND a.id = $2)").bind(row).bind(file).fetch_one(db).await,
+        };
+        found.unwrap_or(false)
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct ShowQuery {
     show: Option<String>,
 }
 
-fn thumb_asked(raw: Option<&str>) -> Result<(Option<u32>, bool), ApiError> {
+pub(crate) fn thumb_asked(raw: Option<&str>) -> Result<(Option<u32>, bool), ApiError> {
     let Some(raw) = raw else { return Ok((None, false)) };
     if let Some(side) = THUMB_SIDES.into_iter().find(|side| raw == format!("thumb={side}")) {
         return Ok((Some(side), false));
@@ -219,6 +250,20 @@ fn thumb_size(w: u32, h: u32, side: u32) -> Option<(u32, u32)> {
     Some((((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1)))
 }
 
+fn true_size(w: u32, h: u32, side: u32) -> Option<(u32, u32)> {
+    let (short, long) = (w.min(h), w.max(h));
+    if short <= side {
+        return None;
+    }
+    let ratio = f64::from(long) / f64::from(short);
+    let long_at = |s: u32| (f64::from(s) * ratio).round();
+    let off = |s: u32| (long_at(s) / f64::from(s) / ratio - 1.0).abs();
+    let sides = side..=(side + side / 4).min(short);
+    let s = sides.clone().find(|s| off(*s) <= UNSEEN_SHIFT).or_else(|| sides.min_by(|a, b| off(*a).total_cmp(&off(*b))))?;
+    let l = long_at(s) as u32;
+    Some(if w <= h { (s, l) } else { (l, s) })
+}
+
 fn thumb_plan(bytes: &[u8], side: u32) -> Option<(u32, u32)> {
     if moderate::is_animated(bytes) {
         return None;
@@ -227,31 +272,31 @@ fn thumb_plan(bytes: &[u8], side: u32) -> Option<(u32, u32)> {
     thumb_size(w, h, side)
 }
 
-fn draw_thumb(bytes: &[u8], side: u32) -> Result<Option<Vec<u8>>, &'static str> {
+fn draw_thumb(whose: Whose, bytes: &[u8], side: u32) -> Result<Option<Vec<u8>>, &'static str> {
     let format = pictures::format_of(bytes).ok_or(pictures::NOT_A_PICTURE)?;
     if thumb_plan(bytes, side).is_none() {
         return Ok(None);
     }
     let img = pictures::decode_still(bytes, format)?;
-    let Some((w, h)) = thumb_size(img.width(), img.height(), side) else { return Ok(Some(bytes.to_vec())) };
-    let small = img.resize_exact(w, h, image::imageops::FilterType::CatmullRom);
-    let drawn = pictures::encode_still_at(&small, THUMB_QUALITY)?;
+    let Some((w, h)) = whose.small_size(img.width(), img.height(), side) else { return Ok(Some(bytes.to_vec())) };
+    let small = pictures::shrunk(img, w, h);
+    let drawn = pictures::in_colours_of(pictures::encode_still_at(&small, THUMB_QUALITY)?, bytes, format, w, h);
     Ok(Some(if drawn.len() < bytes.len() { drawn } else { bytes.to_vec() }))
 }
 
-async fn stored_thumb(s: &AppState, id: Uuid, side: u32) -> Option<Vec<u8>> {
-    let key = thumb_key(id, side);
+pub(crate) async fn stored_thumb(s: &AppState, whose: Whose, side: u32) -> Option<Vec<u8>> {
+    let key = whose.small_key(side);
     match s3::get(&s.s3, &key).await {
         Ok(found) => found,
         Err(e) => {
-            log::warn!("chat picture thumbnail {key}: {e}");
+            log::warn!("small picture {key}: {e}");
             None
         }
     }
 }
 
 pub(crate) async fn card_still(s: &AppState, id: Uuid) -> Option<Vec<u8>> {
-    if let Some(bytes) = stored_thumb(s, id, SHARE_SIDE).await {
+    if let Some(bytes) = stored_thumb(s, Whose::Chat(id), SHARE_SIDE).await {
         return Some(bytes);
     }
     let mime: String = sqlx::query_scalar("SELECT mime FROM chat_images WHERE id = $1").bind(id).fetch_optional(&s.db).await.ok()??;
@@ -259,7 +304,7 @@ pub(crate) async fn card_still(s: &AppState, id: Uuid) -> Option<Vec<u8>> {
 }
 
 #[derive(Clone)]
-enum Small {
+pub(crate) enum Small {
     Drawn(Bytes),
     Never,
     Late,
@@ -278,7 +323,7 @@ struct Making {
     step: watch::Receiver<Step>,
 }
 
-struct Listed((Uuid, u32));
+struct Listed((Whose, u32));
 
 impl Drop for Listed {
     fn drop(&mut self) {
@@ -286,11 +331,11 @@ impl Drop for Listed {
     }
 }
 
-async fn new_thumb(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Small {
+pub(crate) async fn new_thumb(s: &AppState, whose: Whose, original: &Bytes, side: u32) -> Small {
     if thumb_plan(original, side).is_none() {
         return Small::Never;
     }
-    let Some(Making { asked, mut step }) = making(s, id, original, side) else { return Small::Late };
+    let Some(Making { asked, mut step }) = making(s, whose, original, side) else { return Small::Late };
     let begun = tokio::time::timeout_at(asked + THUMB_WAIT, step.wait_for(|step| !matches!(step, Step::Waiting))).await.is_ok_and(|begun| begun.is_ok());
     if !begun {
         return Small::Late;
@@ -299,9 +344,9 @@ async fn new_thumb(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Small
     if let Ok(Step::Done(small)) = done { small } else { Small::Late }
 }
 
-fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making> {
+fn making(s: &AppState, whose: Whose, original: &Bytes, side: u32) -> Option<Making> {
     let mut all = MAKING.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(making) = all.get(&(id, side)) {
+    if let Some(making) = all.get(&(whose, side)) {
         return Some(making.clone());
     }
     let held = THUMBS_WAITING.try_acquire_many(u32::try_from(original.len().div_ceil(1024)).ok()?).ok()?;
@@ -309,11 +354,11 @@ fn making(s: &AppState, id: Uuid, original: &Bytes, side: u32) -> Option<Making>
     let asked = Instant::now();
     let making = Making { asked, step };
     *LAST_ASKED.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
-    all.insert((id, side), making.clone());
+    all.insert((whose, side), making.clone());
     drop(all);
-    let (s, original, listed) = (s.clone(), original.clone(), Listed((id, side)));
+    let (s, original, listed) = (s.clone(), original.clone(), Listed((whose, side)));
     tokio::spawn(async move {
-        let small = make_thumb(&s, id, original, side, asked, &tell).await;
+        let small = make_thumb(&s, whose, original, side, asked, &tell).await;
         tell.send_replace(Step::Done(small));
         drop((held, listed));
     });
@@ -330,8 +375,8 @@ async fn nobody_asks() {
     }
 }
 
-async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, asked: Instant, tell: &watch::Sender<Step>) -> Small {
-    let key = thumb_key(id, side);
+async fn make_thumb(s: &AppState, whose: Whose, original: Bytes, side: u32, asked: Instant, tell: &watch::Sender<Step>) -> Small {
+    let key = whose.small_key(side);
     let (turn, overdue) = match tokio::time::timeout_at(asked + THUMB_WAIT, THUMBS.acquire()).await {
         Ok(Ok(turn)) => (turn, false),
         _ => {
@@ -343,39 +388,35 @@ async fn make_thumb(s: &AppState, id: Uuid, original: Bytes, side: u32, asked: I
     };
     tell.send_replace(Step::Drawing);
     if overdue {
-        if !everybody_may_see(&s.db, id).await {
+        if !whose.still_there(&s.db).await {
             return Small::Late;
         }
-        if let Some(bytes) = stored_thumb(s, id, side).await {
+        if let Some(bytes) = stored_thumb(s, whose, side).await {
             return Small::Drawn(bytes.into());
         }
     }
-    let drawn: Bytes = match crate::encoding::holding(turn, move || draw_thumb(&original, side)).await {
+    let drawn: Bytes = match crate::encoding::holding(turn, move || draw_thumb(whose, &original, side)).await {
         Ok(Ok(Some(drawn))) => drawn.into(),
         Ok(Ok(None)) => return Small::Never,
         Ok(Err(why)) => {
-            log::warn!("chat picture thumbnail {key}: {why}");
+            log::warn!("small picture {key}: {why}");
             return Small::Never;
         }
         Err(e) => {
-            log::warn!("chat picture thumbnail {key}: {e}");
+            log::warn!("small picture {key}: {e}");
             return Small::Never;
         }
     };
     if let Err(e) = s3::put(&s.s3, &key, &drawn, pictures::mime_of(&drawn)).await {
-        log::warn!("chat picture thumbnail {key}: {e}");
+        log::warn!("small picture {key}: {e}");
         return Small::Drawn(drawn);
     }
-    if !everybody_may_see(&s.db, id).await {
+    if !whose.still_there(&s.db).await {
         if let Err(e) = s3::delete(&s.s3, &key).await {
-            log::warn!("chat picture thumbnail {key}: {e}");
+            log::warn!("small picture {key}: {e}");
         }
     }
     Small::Drawn(drawn)
-}
-
-async fn everybody_may_see(db: &sqlx::PgPool, id: Uuid) -> bool {
-    matches!(media::access(db, Kind::Image, id, None, false).await, Ok(Some(media::Access::Public))) && matches!(shown_facts(db, id).await, Ok(Some(_)))
 }
 
 const SENSITIVE: &str = "sensitive";
@@ -418,7 +459,7 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Err(ApiError::new(StatusCode::CONFLICT, SENSITIVE));
     }
     let (thumb, extra_query) = thumb_asked(raw.as_deref())?;
-    let thumb = thumb.filter(|_| access == media::Access::Public);
+    let whose = Whose::Chat(id);
     let key = key_of(id, &mime);
     let mut out = HeaderMap::new();
     media::headers(
@@ -439,7 +480,7 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
         return Ok(media::not_modified(etag, out[header::CACHE_CONTROL].clone()));
     }
     let cut = match thumb {
-        Some(side) => stored_thumb(&s, id, side).await,
+        Some(side) => stored_thumb(&s, whose, side).await,
         None => None,
     };
     let mut late = false;
@@ -461,7 +502,8 @@ async fn show(State(s): State<AppState>, asked: HeaderMap, Me(me): Me, OriginalU
                 backfill_size(&s.db, id, &bytes);
             }
             let small = match thumb {
-                Some(side) => new_thumb(&s, id, &bytes, side).await,
+                Some(side) if access == media::Access::Public || whose.still_there(&s.db).await => new_thumb(&s, whose, &bytes, side).await,
+                Some(_) => Small::Late,
                 None => Small::Never,
             };
             late = matches!(small, Small::Late);
@@ -799,11 +841,47 @@ mod tests {
     fn a_big_still_draws_a_smaller_webp_and_a_small_one_is_left_alone() {
         let big = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(1000, 800, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x * y) % 239) as u8])));
         let bytes = pictures::encode_still(&big).unwrap();
-        let drawn = draw_thumb(&bytes, 160).unwrap().unwrap();
+        let drawn = draw_thumb(Whose::Chat(Uuid::nil()), &bytes, 160).unwrap().unwrap();
         assert!(drawn.len() < bytes.len());
         assert_eq!(pictures::dimensions(&drawn), Some((200, 160)));
         let small = pictures::encode_still(&image::DynamicImage::new_rgb8(120, 90)).unwrap();
-        assert_eq!(draw_thumb(&small, 160).unwrap(), None);
+        assert_eq!(draw_thumb(Whose::Chat(Uuid::nil()), &small, 160).unwrap(), None);
+    }
+
+    #[test]
+    fn a_small_about_picture_has_the_shape_of_the_whole_one() {
+        let usual = [(1600, 1200), (1200, 1600), (4032, 3024), (1920, 1080), (1206, 2622), (1080, 1350)];
+        for (w, h) in usual.into_iter().chain([(3000, 1999), (1021, 4093), (4096, 818), (817, 817), (2000, 1301)]) {
+            for side in THUMB_SIDES {
+                let (a, b) = true_size(w, h, side).unwrap();
+                assert!(a.min(b) >= side && a.min(b) <= side + side / 4 && a <= w && b <= h, "{w} x {h} at {side}: {a} x {b}");
+                let taller = 600.0 * (f64::from(b) / f64::from(a) * f64::from(w) / f64::from(h) - 1.0).abs();
+                let most = if side >= 320 && usual.contains(&(w, h)) { 1.0 / 64.0 } else { 50.0 / f64::from(side) };
+                assert!(taller <= most, "{w} x {h} at {side}: {a} x {b} is {taller} off in a box 600 high");
+            }
+        }
+        assert_eq!(true_size(816, 1000, 816), None);
+    }
+
+    #[test]
+    fn a_see_through_picture_gets_no_dark_rim() {
+        let drawn = image::RgbaImage::from_fn(900, 900, |x, y| if (x / 150 + y / 150) % 2 == 0 { image::Rgba([250, 240, 200, 255]) } else { image::Rgba([0, 0, 0, 0]) });
+        let small = pictures::shrunk(image::DynamicImage::ImageRgba8(drawn), 320, 320).into_rgba8();
+        let rim: Vec<_> = small.pixels().filter(|p| p.0[3] > 20 && p.0[3] < 255).collect();
+        assert!(!rim.is_empty() && rim.iter().all(|p| p.0[0] > 235 && p.0[1] > 225 && p.0[2] > 185), "{:?}", rim.iter().min_by_key(|p| p.0[0]));
+    }
+
+    #[test]
+    fn a_small_picture_keeps_the_colours_of_a_wide_profile() {
+        let mut profile = vec![0u8; 132];
+        profile[16..20].copy_from_slice(b"RGB ");
+        let plain = photo();
+        let (w, h) = pictures::dimensions(&plain).unwrap();
+        let wide = pictures::with_profile(&plain, &profile, w, h);
+        let small = draw_thumb(Whose::Chat(Uuid::nil()), &wide, 320).unwrap().unwrap();
+        let has = |bytes: &[u8]| bytes.windows(4).any(|part| part == b"ICCP");
+        assert!(has(&small) && pictures::decode_still(&small, pictures::Format::WebP).is_ok());
+        assert!(!has(&draw_thumb(Whose::Chat(Uuid::nil()), &plain, 320).unwrap().unwrap()));
     }
 
     #[test]
@@ -857,6 +935,14 @@ mod tests {
             self.0.lock().unwrap().kept.insert(key_of(id, pictures::WEBP), bytes.to_vec());
         }
 
+        fn keep(&self, key: &str, bytes: &[u8]) {
+            self.0.lock().unwrap().kept.insert(key.to_owned(), bytes.to_vec());
+        }
+
+        fn keeps(&self, key: &str) -> bool {
+            self.0.lock().unwrap().kept.contains_key(key)
+        }
+
         fn written(&self, id: Uuid, side: u32) -> usize {
             self.0.lock().unwrap().written.iter().filter(|key| **key == thumb_key(id, side)).count()
         }
@@ -879,6 +965,7 @@ mod tests {
 
     struct Site {
         db: sqlx::PgPool,
+        state: AppState,
         base: String,
         shelf: Shelf,
         people: Vec<Uuid>,
@@ -903,8 +990,9 @@ mod tests {
             }
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            tokio::spawn(async move { axum::serve(listener, routes().with_state(s)).await });
-            Site { db, base, shelf, people, cookies, pictures: std::sync::Mutex::default(), _one: one }
+            let state = s.clone();
+            tokio::spawn(async move { axum::serve(listener, routes().merge(crate::about_files::routes()).with_state(s)).await });
+            Site { db, state, base, shelf, people, cookies, pictures: std::sync::Mutex::default(), _one: one }
         }
 
         async fn picture(&self, bytes: &[u8]) -> Uuid {
@@ -922,8 +1010,16 @@ mod tests {
             sqlx::query(&format!("UPDATE chat_images SET {what} WHERE id = $1")).bind(id).execute(&self.db).await.unwrap();
         }
 
+        async fn account(&self, at: usize) -> (Uuid, String) {
+            (self.people[at], sqlx::query_scalar("SELECT name FROM users WHERE id = $1").bind(self.people[at]).fetch_one(&self.db).await.unwrap())
+        }
+
         async fn asked(&self, path: String, cookie: &str, has: Option<&str>) -> Told {
-            let mut ask = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("{}/api/chat-images/{path}", self.base)).header(header::COOKIE, cookie);
+            self.asked_at(format!("/api/chat-images/{path}"), cookie, has).await
+        }
+
+        async fn asked_at(&self, path: String, cookie: &str, has: Option<&str>) -> Told {
+            let mut ask = reqwest::Client::builder().no_proxy().build().unwrap().get(format!("{}{path}", self.base)).header(header::COOKIE, cookie);
             if let Some(has) = has {
                 ask = ask.header(header::IF_NONE_MATCH, has);
             }
@@ -1018,7 +1114,7 @@ mod tests {
         let moving = crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 800, 800);
         let mut broken = photo();
         broken.truncate(broken.len() / 3);
-        assert!(thumb_plan(&broken, 160).is_some() && draw_thumb(&broken, 160).is_err(), "broken past its header");
+        assert!(thumb_plan(&broken, 160).is_some() && draw_thumb(Whose::Chat(Uuid::nil()), &broken, 160).is_err(), "broken past its header");
         for side in THUMB_SIDES {
             for (what, bytes, turn_needed) in [("too small", still(side, side + 40), false), ("moving", moving.clone(), false), ("not a picture", b"nope".to_vec(), false), ("broken", broken.clone(), true)] {
                 let id = site.picture(&bytes).await;
@@ -1057,8 +1153,84 @@ mod tests {
             let small = site.asked(format!("{covered}?thumb={side}"), &poster, None).await;
             assert_eq!((small.status, small.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
             assert_eq!(site.asked(format!("{covered}?thumb={side}"), "", None).await.status, 409, "{side}: the small one is covered too");
-            assert!(!site.shelf.holds_small(private, side), "a private picture has no small one");
+            site.stored(private, side).await;
+            for who in [&poster, &friend] {
+                let small = site.asked(format!("{private}?thumb={side}"), who, None).await;
+                assert_eq!((small.status, small.cache.as_str()), (200, media::PRIVATE_CACHE), "{side}");
+                assert_eq!(pictures::dimensions(&small.bytes).map(|(w, h)| w.min(h)), Some(side));
+            }
+            assert_eq!(site.asked(format!("{private}?thumb={side}"), "", None).await.status, 401, "{side}: the small one is as private");
         }
+        site.set(private, &format!("created_by = '{}', posted_dm_a = '{}', posted_dm_b = '{}'", site.people[0], site.people[0], site.people[0])).await;
+        for side in THUMB_SIDES {
+            assert_eq!(site.asked(format!("{private}?thumb={side}"), &friend, None).await.status, 403, "{side}: nor for somebody who may not see it any more");
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_picture_not_sent_yet_gets_no_small_one() {
+        let site = Site::open().await;
+        let whole = photo();
+        let side = THUMB_SIDES[2];
+        let id = site.picture(&whole).await;
+        site.set(id, "posted_kind = NULL, posted_at = NULL").await;
+        let told = site.asked(format!("{id}?thumb={side}"), &site.cookies[0].clone(), None).await;
+        assert_eq!((told.status, told.bytes.len(), told.cache.as_str(), told.etag), (200, whole.len(), media::PRIVATE_CACHE, None));
+        site.set(id, "posted_kind = 'public'").await;
+        assert_ne!(site.small(id, side).await.status, 200, "a picture on its way out is shown to nobody");
+        nothing_waits().await;
+        assert!(!site.shelf.holds_small(id, side), "a small copy nothing would delete");
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn an_about_picture_has_small_ones_seen_and_deleted_like_the_whole_one() {
+        let site = Site::open().await;
+        let (row, name) = site.account(0).await;
+        let (still, moving, clip) = (photo(), crate::pictures::tests::gif(&[[255, 0, 0], [0, 255, 0]], 900, 900), b"clip".to_vec());
+        for (id, mime, bytes) in [(1, "image/webp", &still), (2, "image/gif", &moving), (3, "video/mp4", &clip)] {
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, $2, split_part($3, '/', 1), $3, $4)").bind(&name).bind(id).bind(mime).bind(bytes.len() as i32).execute(&site.db).await.unwrap();
+            site.shelf.keep(&crate::about_files::about_keys(row, id, mime)[0], bytes);
+        }
+        let ask = |id: i64, query: String| site.asked_at(format!("/api/users/{name}/about-file/{id}{query}"), "", None);
+        for side in THUMB_SIDES {
+            let busy = no_turn_free().await;
+            let late = ask(1, format!("?thumb={side}")).await;
+            assert_eq!((late.status, late.bytes.len(), late.cache.as_str()), (200, still.len(), media::ANON_EDGE_CACHE), "{side}: whole at once, and kept by no browser");
+            drop(busy);
+            nothing_waits().await;
+            let small = ask(1, format!("?thumb={side}")).await;
+            let (w, h) = pictures::dimensions(&small.bytes).unwrap();
+            assert!(small.bytes.len() < still.len() && (side..=side * 11 / 10).contains(&w.min(h)), "{side}: {w} x {h}");
+            assert_eq!(small.cache, "public, max-age=31536000, immutable");
+            assert_eq!(ask(2, format!("?thumb={side}")).await.bytes.as_ref(), moving.as_slice(), "a moving one stays as it is");
+            assert_eq!(ask(3, format!("?thumb={side}")).await.bytes.as_ref(), clip.as_slice());
+        }
+        assert_eq!(ask(1, String::new()).await.bytes.as_ref(), still.as_slice(), "the whole one is still there");
+        assert_eq!(ask(1, "?thumb=5".into()).await.status, 400);
+        let keys = crate::about_files::about_keys(row, 1, "image/webp");
+        assert!(keys.len() == 4 && keys.iter().all(|key| site.shelf.keeps(key)), "{keys:?}");
+        sqlx::query("DELETE FROM about_files WHERE name = $1").bind(&name).execute(&site.db).await.unwrap();
+        for side in THUMB_SIDES {
+            assert_eq!(ask(1, format!("?thumb={side}")).await.status, 404, "{side}: gone with the whole one");
+        }
+        site.done().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn a_small_about_picture_made_while_the_file_was_deleted_does_not_stay() {
+        let site = Site::open().await;
+        let (row, name) = site.account(0).await;
+        let whole = Bytes::from(photo());
+        let whose = Whose::About { row, file: 9 };
+        let (tell, _heard) = watch::channel(Step::Waiting);
+        assert!(!whose.still_there(&site.db).await);
+        assert!(matches!(make_thumb(&site.state, whose, whole.clone(), 320, Instant::now(), &tell).await, Small::Drawn(_)));
+        assert!(!site.shelf.keeps(&whose.small_key(320)), "{name}: nothing is left to delete it later");
         site.done().await;
     }
 
@@ -1100,7 +1272,7 @@ mod tests {
         }
         let wanted = site.picture(&whole).await;
         let free = async {
-            while !MAKING.lock().unwrap().contains_key(&(wanted, side)) {
+            while !MAKING.lock().unwrap().contains_key(&(Whose::Chat(wanted), side)) {
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
             drop(busy);
