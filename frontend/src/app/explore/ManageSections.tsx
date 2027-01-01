@@ -2702,7 +2702,8 @@ function ChannelsSection({ server, channel, room, run, tell }: ManageProps & Fie
         if (!same()) return;
         if (!left.includes('cooldown') && !turnedDown.includes('cooldown') && !isUnsent('cooldown')) inOpen((now) => ({ ...now, was: { ...now.was, cooldown: open.cooldown }, tried: { ...now.tried, cooldown: [] } }));
         await orLeft('name', async () => {
-          if (nameOwed(open, live, item, turn.pressed.n)) await rename(open.from, clean, open.uid, turnOf('name'));
+          const here = open.typed ? channelOf(roomFollowed(server)?.channels, open) : undefined;
+          if (nameOwed(open, live, here ?? item, turn.pressed.n)) await rename(open.from, clean, open.uid, turnOf('name'));
         });
         if (![...whys.values()].some(leftUnwritten)) {
           last.current = { draft: open, saved: unsent.length === 0 && turnedDown.length === 0 && !beside, beside };
