@@ -43,7 +43,7 @@ const keysOf = (at: string[]) => {
 
 const isLanded = ({ isShown }: Out): boolean => isShown?.() === true;
 
-function noted(key: string, one: Out): void {
+function noted(key: string, one: Out): Promise<void> {
   const of: Saves = saves.get(key) ?? { stored: 0, everStored: new Set(), out: new Set(), last: new Map(), mayLand: new Map(), unknown: new Set(), unanswered: new Map() };
   saves.set(key, of);
   of.out.add(one);
@@ -52,7 +52,7 @@ function noted(key: string, one: Out): void {
     of.mayLand.set(one.n, one);
     of.unknown.delete(one.n);
   }
-  void one.ends.then((end) => {
+  return one.ends.then((end) => {
     of.out.delete(one);
     if (end === 'stored') of.everStored.add(one.value);
     if (end === 'stored' && one.n >= of.stored) {
@@ -94,12 +94,12 @@ export function ownSave(at: string[], edit: Record<string, string | undefined>, 
     );
     const n = parts?.[field]?.n ?? pressed.n;
     const one: Out = { n, ends, value, cut, repeats: value !== undefined && isRepeat(at, field, value, n), isShown: isShown(field) ? undefined : () => isShown(field), isHere: () => isShown(field) };
-    noted(keyOf(field), one);
+    void noted(keyOf(field), one);
   }
 }
 
-export function ownPress(at: string[], field: string, value: string, { n }: Pressed, ended: Promise<unknown>): void {
-  noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), value, queued: true });
+export function ownPress(at: string[], field: string, value: string, { n }: Pressed, ended: Promise<unknown>): Promise<void> {
+  return noted(keysOf(at)(field), { n, ends: ended.then(() => 'not stored'), value, queued: true });
 }
 
 function overtakenIn(at: string[], fields: string[], n: number, queued: boolean): (left: boolean, which?: string[]) => Promise<boolean> {
