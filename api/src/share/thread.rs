@@ -10,7 +10,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{
-    attr, bury, cache_for, clip, css, data_uri, decode, draw, ellipsize, face_hash, fingerprint, flat, font, hatch, hsl, kept_card, medium, pixels, site_image, stand_in, stripe_rgb, tint_rgb,
+    attr, bury, cache_for, clip, css, data_uri, decode, draw, ellipsize, face_hash, fingerprint, flat, font, hatch, hsl, medium, pixels, site_image, stand_in, stripe_rgb, tint_rgb, turn_for,
     width_in, Format, Head, Spot, SITE, SITE_ICON, SITE_INK, SITE_STAND,
 };
 use crate::AppState;
@@ -469,16 +469,17 @@ pub(super) async fn thread_card(s: &AppState, asked: &HeaderMap, board: &str, sl
         format,
         whole: true,
     };
-    if let Some(hit) = kept_card(asked, &spot) {
-        return hit;
-    }
+    let turn = match turn_for(asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
     let lead = match &card.lead {
-        Some(l) => lead_bytes(s, l).await,
+        Some(l) => turn.load(lead_bytes(s, l)).await,
         None => None,
     };
     spot.whole = card.lead.is_some() == lead.is_some();
     let art = ThreadArt { card, lead };
-    draw(asked, spot, move || render_thread(&art)).await
+    draw(turn, spot, move || render_thread(&art)).await
 }
 
 #[cfg(test)]

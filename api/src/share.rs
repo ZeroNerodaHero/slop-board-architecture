@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,7 +18,7 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbImage, RgbaImage};
 use resvg::{tiny_skia, usvg};
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::profile::{self, Profile};
 use crate::{valid_name, AppState};
@@ -142,6 +143,7 @@ const STAND_IN_CACHE: &str = "public, max-age=60, s-maxage=60";
 const CARD_BYTES: usize = 150 * 1024;
 const JPEG_QUALITY: [u8; 4] = [85, 75, 65, 55];
 const RENDER_WAIT: Duration = Duration::from_secs(3);
+const PICTURES_WITHIN: Duration = Duration::from_secs(2);
 const KEEP_FOR: Duration = Duration::from_secs(600);
 const KEPT_CARDS: usize = 96;
 const SOURCE_SIDE: u32 = 4096;
@@ -1549,31 +1551,46 @@ fn stand_in(stand: &str) -> Response {
     }
 }
 
-async fn draw<F>(asked: &HeaderMap, spot: Spot, make: F) -> Response
+struct Turn {
+    place: SemaphorePermit<'static>,
+    pictures_until: tokio::time::Instant,
+}
+
+impl Turn {
+    async fn load<T>(&self, picture: impl Future<Output = Option<T>>) -> Option<T> {
+        tokio::time::timeout_at(self.pictures_until, picture).await.ok().flatten()
+    }
+}
+
+async fn turn_for(asked: &HeaderMap, spot: &Spot) -> Result<Turn, Response> {
+    if let Some(hit) = kept_card(asked, spot) {
+        return Err(hit);
+    }
+    let Ok(Ok(place)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
+        return Err(stand_in(&spot.stand));
+    };
+    match recall(&spot.key) {
+        Some(card) => Err(card_out(&spot.key, &card, spot.cache)),
+        None => Ok(Turn { place, pictures_until: tokio::time::Instant::now() + PICTURES_WITHIN }),
+    }
+}
+
+async fn draw<F>(turn: Turn, spot: Spot, make: F) -> Response
 where
     F: FnOnce() -> Result<RgbImage, String> + Send + 'static,
 {
-    if let Some(hit) = kept_card(asked, &spot) {
-        return hit;
-    }
-    let Ok(Ok(turn)) = tokio::time::timeout(RENDER_WAIT, RENDERING.acquire()).await else {
-        return stand_in(&spot.stand);
-    };
-    if let Some(card) = recall(&spot.key) {
-        return card_out(&spot.key, &card, spot.cache);
-    }
     if !spot.whole {
         if let Some((_, card)) = last_good(&spot.stand).filter(|(key, _)| *key == spot.key) {
             return card_out(&spot.key, &card, spot.cache);
         }
     }
-    let format = spot.format;
-    match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format)).map(|card| (card, turn))).await {
-        Ok(Ok((card, _turn))) if spot.whole => {
+    let (format, place) = (spot.format, turn.place);
+    match tokio::task::spawn_blocking(move || make().and_then(|img| encode(&img, format)).map(|card| (card, place))).await {
+        Ok(Ok((card, _place))) if spot.whole => {
             keep(spot.key.clone(), spot.stand.clone(), card.clone());
             card_out(&spot.key, &card, spot.cache)
         }
-        Ok(Ok((card, _turn))) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
+        Ok(Ok((card, _place))) => card_out(&format!("{}:partial", spot.key), &card, STAND_IN_CACHE),
         Ok(Err(e)) => {
             log::error!("share card {}: {e}", spot.key);
             stand_in(&spot.stand)
@@ -1588,7 +1605,11 @@ where
 async fn site_card(asked: &HeaderMap, live: Option<Live>, query: Option<&str>) -> Response {
     let version = site_version(live.as_ref());
     let spot = Spot { key: format!("site:{version}.jpg"), stand: SITE_STAND.to_owned(), cache: cache_for(query, &version), format: Format::Jpeg, whole: true };
-    draw(asked, spot, move || render_site(live.as_ref())).await
+    let turn = match turn_for(asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
+    draw(turn, spot, move || render_site(live.as_ref())).await
 }
 
 async fn site_image(s: &AppState, asked: &HeaderMap, query: Option<&str>) -> Response {
@@ -1624,14 +1645,15 @@ async fn group_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
         format,
         whole: true,
     };
-    if let Some(hit) = kept_card(&asked, &spot) {
-        return hit;
-    }
-    let icon = if card.icon.is_some() { crate::group_mod::picture_bytes(&s, &name, false).await } else { None };
-    let background = if card.banner.is_some() { crate::group_mod::picture_bytes(&s, &name, true).await } else { None };
+    let turn = match turn_for(&asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
+    let icon = if card.icon.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, false)).await } else { None };
+    let background = if card.banner.is_some() { turn.load(crate::group_mod::picture_bytes(&s, &name, true)).await } else { None };
     spot.whole = card.icon.is_some() == icon.is_some() && card.banner.is_some() == background.is_some();
     let art = GroupArt { background, accent: accent_of(&card.color), ink: card.ink(), icon, name: card.title(), members: card.members_words(), about: card.about.clone(), seed: card.name.clone() };
-    draw(&asked, spot, move || render_group(&art)).await
+    draw(turn, spot, move || render_group(&art)).await
 }
 
 async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Path<String>, RawQuery(query): RawQuery) -> Response {
@@ -1655,30 +1677,32 @@ async fn about_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
         let version = page_version(&p, &layout);
         let key = format!("about-page:{name}:{version}.{}", format.ext());
         let mut spot = Spot { stand: key.clone(), key, cache: cache_for(query.as_deref(), &version), format, whole: true };
-        if let Some(hit) = kept_card(&asked, &spot) {
-            return hit;
-        }
+        let turn = match turn_for(&asked, &spot).await {
+            Ok(turn) => turn,
+            Err(res) => return res,
+        };
         let mut files = HashMap::new();
         let wanted = about::wanted(page.cols, &page.blocks);
         for &id in &wanted {
-            if let Some(bytes) = crate::about_blocks::file_bytes(&s, &page, id).await {
+            if let Some(bytes) = turn.load(crate::about_blocks::file_bytes(&s, &page, id)).await {
                 files.insert(id, bytes);
             }
         }
-        let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+        let icon = if p.avatar.is_some() { turn.load(profile::avatar_bytes(&s, &name)).await } else { None };
         spot.whole = files.len() == wanted.len() && p.avatar.is_some() == icon.is_some();
         let art = about::PageArt { cols: page.cols, socials: page.socials, blocks: page.blocks, files, icon, name };
-        return draw(&asked, spot, move || pixels(&about::page_svg(&art))).await;
+        return draw(turn, spot, move || pixels(&about::page_svg(&art))).await;
     }
     let version = about_version(&p);
     let mut spot = Spot { key: format!("about:{name}:{version}.{}", format.ext()), stand: format!("about:{name}:{:?}", p.avatar), cache: cache_for(query.as_deref(), &version), format, whole: true };
-    if let Some(hit) = kept_card(&asked, &spot) {
-        return hit;
-    }
-    let icon = if p.avatar.is_some() { profile::avatar_bytes(&s, &name).await } else { None };
+    let turn = match turn_for(&asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
+    let icon = if p.avatar.is_some() { turn.load(profile::avatar_bytes(&s, &name)).await } else { None };
     spot.whole = p.avatar.is_some() == icon.is_some();
     let art = AboutArt { icon, name };
-    draw(&asked, spot, move || render_about(&art)).await
+    draw(turn, spot, move || render_about(&art)).await
 }
 
 fn host_of(origin: &str) -> String {
@@ -1699,12 +1723,13 @@ async fn board_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     };
     let version = card.version();
     let mut spot = Spot { key: format!("board:{slug}:{version}.{}", format.ext()), stand: format!("board:{slug}"), cache: cache_for(query.as_deref(), &version), format, whole: true };
-    if let Some(hit) = kept_card(&asked, &spot) {
-        return hit;
-    }
+    let turn = match turn_for(&asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
     let pictures = futures_util::future::join_all(card.recent.iter().map(|r| async {
         match r.thumb {
-            Some(id) => crate::chat_images::card_still(&s, id).await,
+            Some(id) => turn.load(crate::chat_images::card_still(&s, id)).await,
             None => None,
         }
     }))
@@ -1712,7 +1737,7 @@ async fn board_image(State(s): State<AppState>, asked: HeaderMap, Path(file): Pa
     spot.whole = card.recent.iter().zip(&pictures).all(|(r, p)| r.thumb.is_some() == p.is_some());
     let host = host_of(&profile::origin(profile::public_url(), &asked));
     let art = BoardArt { card, pictures, host };
-    draw(&asked, spot, move || render_board(&art)).await
+    draw(turn, spot, move || render_board(&art)).await
 }
 
 async fn site_file(State(s): State<AppState>, asked: HeaderMap, RawQuery(query): RawQuery) -> Response {
@@ -1736,7 +1761,7 @@ pub(crate) fn routes() -> Router<AppState> {
 mod tests {
     use super::*;
 
-    static CARDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    pub(super) static CARDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[tokio::test]
     async fn a_card_the_browser_already_has_answers_not_modified() {
@@ -2558,10 +2583,17 @@ mod tests {
         Spot { key: key.into(), stand: stand.into(), cache: CURRENT_CACHE, format: Format::Png, whole }
     }
 
+    async fn taken(spot: Spot, make: fn() -> Result<RgbImage, String>) -> Response {
+        match turn_for(&HeaderMap::new(), &spot).await {
+            Ok(turn) => draw(turn, spot, make).await,
+            Err(res) => res,
+        }
+    }
+
     #[tokio::test]
     async fn a_card_missing_a_picture_is_short_lived_and_never_kept() {
         let _cards = CARDS.lock().await;
-        let res = draw(&HeaderMap::new(), spot("about:partial-test:v1.png", "about:partial-test:Some(1)", false), || render_about(&AboutArt { icon: None, name: "bob".into() })).await;
+        let res = taken(spot("about:partial-test:v1.png", "about:partial-test:Some(1)", false), || render_about(&AboutArt { icon: None, name: "bob".into() })).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.headers()[header::CACHE_CONTROL], STAND_IN_CACHE);
         assert_ne!(res.headers()[header::ETAG], crate::media::etag_of("about:partial-test:v1.png"));
@@ -2569,7 +2601,7 @@ mod tests {
         assert!(last_good("about:partial-test:Some(1)").is_none());
         keep("about:partial-test:v2.png".into(), "about:partial-test:Some(2)".into(), card_of(vec![7]));
         store().lock().unwrap().fresh.remove("about:partial-test:v2.png");
-        let whole = draw(&HeaderMap::new(), spot("about:partial-test:v2.png", "about:partial-test:Some(2)", false), || Err("not drawn".into())).await;
+        let whole = taken(spot("about:partial-test:v2.png", "about:partial-test:Some(2)", false), || Err("not drawn".into())).await;
         assert_eq!(whole.headers()[header::CACHE_CONTROL], CURRENT_CACHE);
         assert_eq!(axum::body::to_bytes(whole.into_body(), usize::MAX).await.unwrap().as_ref(), [7]);
     }
@@ -2734,5 +2766,130 @@ mod tests {
         let at = Instant::now();
         let card = encode(&render_site(Some(&sample_live())).unwrap(), Format::Jpeg).unwrap();
         println!("site drawn and encoded in {:?} ({} bytes)", at.elapsed(), card.bytes.len());
+    }
+
+    const PICTURED: [&str; 6] = ["thread", "comment", "group", "about", "about page", "board"];
+
+    struct Shop {
+        s: AppState,
+        name: String,
+        comment: i64,
+        board: uuid::Uuid,
+        picture: uuid::Uuid,
+        reads: Arc<std::sync::atomic::AtomicUsize>,
+        silent: Arc<AtomicBool>,
+    }
+
+    impl Shop {
+        async fn open(tag: &str) -> Shop {
+            let mut s = crate::test_state(crate::auth::tests::test_db().await, crate::shield::Config::from_vars(|_| None)).await;
+            let (reads, silent) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            s.s3 = crate::s3::tests::local_store(listener.local_addr().unwrap().port());
+            let (told, quiet, file) = (reads.clone(), silent.clone(), photo(300, 300));
+            let answer = move || {
+                told.fetch_add(1, Ordering::SeqCst);
+                let (quiet, file) = (quiet.load(Ordering::SeqCst), file.clone());
+                async move {
+                    if quiet {
+                        std::future::pending::<()>().await;
+                    }
+                    file
+                }
+            };
+            tokio::spawn(async move { axum::serve(listener, Router::new().fallback(answer)).await });
+
+            let (db, name, picture) = (s.db.clone(), format!("{tag}{}", std::process::id()), crate::boards::fresh_id());
+            sqlx::query("INSERT INTO chat_images (id, mime, posted_kind, posted_at, width, height) VALUES ($1, 'image/webp', 'public', now(), 300, 300)").bind(picture).execute(&db).await.unwrap();
+            let board: uuid::Uuid = sqlx::query_scalar("INSERT INTO boards (slug, name, hue, slot_cap, bump_limit, post_max, position) VALUES ($1, $1, 96, 10, 10, 100, 78) RETURNING id").bind(&name).fetch_one(&db).await.unwrap();
+            let thread: uuid::Uuid = sqlx::query_scalar("INSERT INTO board_threads (board_id, slug, subject, poster_hash, bump_limit, auto_archive, thumb_image_id) VALUES ($1, $2, 'old laptops', '\\x01', 10, true, $3) RETURNING id").bind(board).bind(&name).bind(picture).fetch_one(&db).await.unwrap();
+            sqlx::query("INSERT INTO board_anons (thread_id, poster_hash, anon) VALUES ($1, '\\x01', 'a1')").bind(thread).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO board_posts (thread_id, poster_hash, anon, body, is_op, image_id) VALUES ($1, '\\x01', 'a1', 'opening words', true, $2)").bind(thread).bind(picture).execute(&db).await.unwrap();
+            let (post, comment): (uuid::Uuid, i64) = sqlx::query_as("INSERT INTO board_posts (thread_id, poster_hash, anon, body) VALUES ($1, '\\x01', 'a1', 'a reply') RETURNING id, public_id").bind(thread).fetch_one(&db).await.unwrap();
+            sqlx::query("INSERT INTO board_post_images (post_id, image_id, position) VALUES ($1, $2, 0)").bind(post).bind(picture).execute(&db).await.unwrap();
+            sqlx::query("INSERT INTO groups (name, badge, color, public, icon_at, banner_at) VALUES ($1, 'OG', '#5865f2', true, now(), now())").bind(&name).execute(&db).await.unwrap();
+            let layout = serde_json::json!({ "cols": 16, "blocks": [{ "id": "a", "kind": "image", "col": 1, "row": 1, "w": 6, "h": 4, "file": 1 }, { "id": "b", "kind": "image", "col": 7, "row": 1, "w": 6, "h": 4, "file": 2 }] });
+            for (user, page) in [(format!("{name}-a"), None), (format!("{name}-b"), Some(layout))] {
+                let id = crate::auth::tests::row(&db, &user, Some("h")).await;
+                sqlx::query("UPDATE users SET avatar_at = now(), about_published = $2 WHERE id = $1").bind(id).bind(page).execute(&db).await.unwrap();
+            }
+            sqlx::query("INSERT INTO about_files (name, id, kind, mime, bytes) VALUES ($1, 1, 'image', 'image/webp', 1), ($1, 2, 'image', 'image/webp', 1)").bind(format!("{name}-b")).execute(&db).await.unwrap();
+            Shop { s, name, comment, board, picture, reads, silent }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::SeqCst)
+        }
+
+        async fn card(&self, kind: &str) -> Response {
+            let (s, asked, query, name) = (State(self.s.clone()), HeaderMap::new(), RawQuery(None), &self.name);
+            match kind {
+                "thread" => thread::thread_image(s, asked, Path((name.clone(), format!("{name}.png"))), query).await,
+                "comment" => post::post_image(s, asked, Path((name.clone(), name.clone(), format!("{}.png", self.comment))), query).await,
+                "group" => group_image(s, asked, Path(format!("{name}.png")), query).await,
+                "about" => about_image(s, asked, Path(format!("{name}-a.png")), query).await,
+                "about page" => about_image(s, asked, Path(format!("{name}-b.png")), query).await,
+                _ => board_image(s, asked, Path(format!("{name}.png")), query).await,
+            }
+        }
+
+        async fn close(self) {
+            let (db, users) = (&self.s.db, vec![format!("{}-a", self.name), format!("{}-b", self.name)]);
+            for sql in [
+                "DELETE FROM board_post_images WHERE post_id IN (SELECT p.id FROM board_posts p JOIN board_threads t ON t.id = p.thread_id WHERE t.board_id = $1)",
+                "DELETE FROM board_posts WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)",
+                "DELETE FROM board_anons WHERE thread_id IN (SELECT id FROM board_threads WHERE board_id = $1)",
+                "DELETE FROM board_threads WHERE board_id = $1",
+                "DELETE FROM boards WHERE id = $1",
+            ] {
+                sqlx::query(sql).bind(self.board).execute(db).await.unwrap();
+            }
+            sqlx::query("DELETE FROM chat_images WHERE id = $1").bind(self.picture).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM groups WHERE name = $1").bind(&self.name).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM about_files WHERE name = ANY($1)").bind(&users).execute(db).await.unwrap();
+            sqlx::query("DELETE FROM users WHERE name = ANY($1)").bind(&users).execute(db).await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_card_loads_its_pictures_once_it_has_its_place() {
+        let _cards = CARDS.lock().await;
+        let shop = Shop::open("plc").await;
+        let places = RENDERING.acquire_many(2).await.unwrap();
+        let waiting = futures_util::future::join_all((0..4).flat_map(|_| PICTURED).map(|kind| shop.card(kind))).await;
+        assert_eq!(waiting.len(), 24);
+        assert_eq!(shop.reads(), 0, "files read for cards that wait for a place");
+        drop(places);
+        for kind in PICTURED {
+            let before = shop.reads();
+            let card = shop.card(kind).await;
+            assert_eq!((card.status(), &card.headers()[header::CACHE_CONTROL]), (StatusCode::OK, &HeaderValue::from_static(IMAGE_CACHE)), "{kind}");
+            assert!(shop.reads() > before, "{kind}");
+        }
+        assert_eq!(RENDERING.available_permits(), 2);
+        shop.close().await;
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn db_a_file_store_that_never_answers_gives_the_places_back() {
+        let _cards = CARDS.lock().await;
+        let shop = Shop::open("plh").await;
+        shop.silent.store(true, Ordering::SeqCst);
+        for pair in PICTURED.chunks(2) {
+            let asked = Instant::now();
+            let cards = futures_util::future::join_all(pair.iter().map(|kind| shop.card(kind))).await;
+            assert!(asked.elapsed() < Duration::from_secs(8), "{pair:?} took {:?}", asked.elapsed());
+            for (kind, card) in pair.iter().zip(cards) {
+                assert_eq!((card.status(), &card.headers()[header::CACHE_CONTROL]), (StatusCode::OK, &HeaderValue::from_static(STAND_IN_CACHE)), "{kind}");
+            }
+            assert_eq!(RENDERING.available_permits(), 2);
+        }
+        shop.silent.store(false, Ordering::SeqCst);
+        for kind in PICTURED {
+            assert_eq!(shop.card(kind).await.headers()[header::CACHE_CONTROL], IMAGE_CACHE, "{kind}");
+        }
+        shop.close().await;
     }
 }

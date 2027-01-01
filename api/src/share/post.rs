@@ -11,7 +11,7 @@ use super::thread::{
     bury_uri, inks, lead_bytes, lines, megabytes, sheet, thread_card, valid_board, valid_slug, Lead, Poster, BODY_GAP, COLUMN_END, COLUMN_GAP, DESCRIPTION_MAX, FOOT_Y, PICTURE_X, PICTURE_Y, TEXT_READ,
     THUMB, TITLE_MAX,
 };
-use super::{attr, cache_for, clip, css, data_uri, decode, draw, ellipsize, fingerprint, flat, font, kept_card, medium, pixels, site_image, stand_in, stripe_rgb, width_in, Format, Head, Spot, SITE, SITE_INK, SITE_STAND};
+use super::{attr, cache_for, clip, css, data_uri, decode, draw, ellipsize, fingerprint, flat, font, medium, pixels, site_image, stand_in, stripe_rgb, turn_for, width_in, Format, Head, Spot, SITE, SITE_INK, SITE_STAND};
 use crate::AppState;
 
 const POST_RENDER: &str = "1";
@@ -323,16 +323,17 @@ pub(crate) async fn post_image(State(s): State<AppState>, asked: HeaderMap, Path
     let version = card.version();
     let key = format!("post:{no}:{version}.{}", format.ext());
     let mut spot = Spot { stand: key.clone(), key, cache: cache_for(query.as_deref(), &version), format, whole: true };
-    if let Some(hit) = kept_card(&asked, &spot) {
-        return hit;
-    }
+    let turn = match turn_for(&asked, &spot).await {
+        Ok(turn) => turn,
+        Err(res) => return res,
+    };
     let lead = match &card.lead {
-        Some(l) => lead_bytes(&s, l).await,
+        Some(l) => turn.load(lead_bytes(&s, l)).await,
         None => None,
     };
     spot.whole = card.lead.is_some() == lead.is_some();
     let art = PostArt { card, lead };
-    draw(&asked, spot, move || render_post(&art)).await
+    draw(turn, spot, move || render_post(&art)).await
 }
 
 #[cfg(test)]
@@ -693,6 +694,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn db_each_kind_of_comment_is_read_for_its_card() {
+        let _cards = super::super::tests::CARDS.lock().await;
         let mut bed = Bed::new("pca").await;
         let (thread, writer) = (bed.thread, format!("writer-pca{}", std::process::id()));
 
@@ -784,6 +786,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn db_a_hidden_or_removed_comment_gives_nothing_away() {
+        let _cards = super::super::tests::CARDS.lock().await;
         let mut bed = Bed::new("pcc").await;
         let (post, no) = bed.post(bed.thread, "words to hide", true).await;
         let other = bed.thread_named(&format!("other-{}", bed.slug)).await;
