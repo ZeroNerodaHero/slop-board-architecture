@@ -2554,7 +2554,9 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     held.against = pageOf(roomNow(room), channelOf(roomNow(room).channels, held) ?? draftItem);
     if (open.lostPick) setDraft((now) => now && { ...now, lostPick: undefined });
     held.lostPick = undefined;
-    held.gone = undefined;
+    const tellsGone = allHeld(lineOf(held)).length > 0 && seersOwed(held, room, draftItem) === null;
+    if (open.gone && !tellsGone) setDraft((now) => now && { ...now, gone: undefined });
+    if (!tellsGone) held.gone = undefined;
     const same = sameAccount();
     typedAt.current = caretNow();
     wantedOf.current.set(held.opening, held);
@@ -2680,7 +2682,11 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     const here = roomNow(room);
     const known = here.roles.map((role) => role.id);
     const after = open.roles.every((id) => known.includes(id)) ? await readAgain(room) : here;
-    if (same()) inOpen((now) => ({ ...withoutGone(now, after), gone: { word: seersPicked(open), why } }));
+    if (!same()) return;
+    inOpen((now) => {
+      const left = withoutGone(now, after);
+      return left === now ? now : { ...left, gone: { word: seersPicked(open), why } };
+    });
   }
 
   const refusedOf = (press: ChannelDraft): Map<ChannelField, unknown> => refusals.current.get(press) ?? new Map<ChannelField, unknown>();
@@ -2871,7 +2877,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     tellUnsent(press, open, keptBack.filter((field) => !isRefused(field)), waiting);
     const replaced = (['seers', 'cooldown'] as const).filter((field) => refused.has(field) && owed[field] !== undefined);
     tellReplaced(press, open, item, replaced.map((field) => [field, refused.get(field)]));
-    const tellsGone = !!open.gone && ends[1].status === 'fulfilled' && !turnedDown.includes('seers');
+    const tellsGone = !!open.gone && ends[1].status === 'fulfilled' && (!turnedDown.includes('seers') || roleGone(refused.get('seers')));
     if (tellsGone) tellGone(press, open, item, live);
     if (!same()) return;
     if (replaced.length > 0)

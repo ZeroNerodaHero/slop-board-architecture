@@ -9045,6 +9045,128 @@ for (const [by, save] of [['the button', () => submit('channel-name')], ['the ke
         assert.deepEqual([puts, has('channel-name'), inWindow()], [['news/cooldown 30'], asks || by === 'the keys', asks ? 'channel visibility not saved: pick everyone or a role' : ''])
       })
 
+const letOne = async (path: RegExp, answer: [RegExp, () => Response] | null) => {
+  const held = waits.splice(0)
+  lost = answer
+  for (const one of held) if (path.test(one.ask)) one.go()
+  await pass(500)
+  lost = null
+  waits.unshift(...held.filter((one) => !path.test(one.ask)))
+}
+const NO_SUCH_ROLE = 'channel visibility not saved: no such role'
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  for (const how of ['in turn', 'at once'])
+    for (const second of ['a name', 'nothing more', 'a name and then another name'])
+      test(`settings: a picked role that was deleted is told when ${second} is saved after the role left the form, ${how}, saved by ${by}`, async () => {
+        await openOne()
+        await picksRole()
+        await picksCooldown(30)()
+        slow = /^PUT /
+        await save()
+        deletes('red')
+        await elsewhere({})
+        await letOne(/\/roles/, ROLE_GONE)
+        assert.deepEqual([lit('seers-everyone', 'cooldown-30'), inWindow(), waits.length], [[true, true], '', 1])
+        if (second !== 'nothing more') type('channel-name', 'news')
+        await save()
+        if (second === 'a name and then another name') {
+          await letOne(/cooldown/, null)
+          type('channel-name', 'third')
+          await save()
+        }
+        if (how === 'at once') await letsGo(BREAKS)
+        await answerAll()
+        assert.deepEqual([has('channel-name'), lit('seers-everyone', 'cooldown-30'), inWindow(), puts.filter((put) => put.includes('/roles'))], [true, [true, true], NO_SUCH_ROLE, ['one/roles ["red"]']])
+        await save()
+        await pass(1000)
+        assert.deepEqual([inWindow(), has('channel-name')], ['', by === 'the keys'])
+      })
+
+  for (const how of ['in turn', 'at once'])
+    for (const [what, start, first, then, stored] of [
+      ['taken off again', {}, ['role-red'], ['role-red'], []],
+      ['changed for another role', {}, ['role-red'], ['role-red', 'role-blue'], ['one/roles ["blue"]']],
+      ['changed for everyone', {}, ['role-red'], ['seers-everyone'], []],
+      ['changed for everyone in a channel kept to a role', { roles: ['blue'] }, ['role-blue', 'role-red'], ['seers-everyone'], ['one/roles []']]
+    ] as [string, ByOther, string[], string[], string[]][])
+      test(`settings: a deleted role that was ${what} before the answer is not told once the newer pick is stored, ${how}, saved by ${by}`, async () => {
+        byOther(start)
+        await openOne()
+        for (const id of first) await press(`channel-${id}`)
+        slow = /^PUT /
+        await save()
+        for (const id of then) await press(`channel-${id}`)
+        if (how === 'at once') await picksCooldown(30)()
+        await save()
+        deletes('red')
+        await letsGo(ROLE_GONE)
+        if (how === 'at once') await letsGo(BREAKS)
+        await answerAll()
+        assert.deepEqual([[...new Set(puts.slice(1).filter((put) => put.includes('/roles')))], inWindow(), stage.shown, has('channel-name')], [stored, '', [], by === 'the keys'])
+      })
+
+  test(`settings: a role stored in the place of a deleted one is not an unsaved pick of the form opened again, which closes or follows another owner, saved by ${by}`, async () => {
+    withGreen()
+    await openOne()
+    await picksRole()
+    slow = /^PUT /
+    await save()
+    await picksRole()
+    await press('channel-role-green')
+    await save()
+    await press('channel-cancel')
+    await press('channel-open-one')
+    deletes('red')
+    await letsGo(ROLE_GONE)
+    await answerAll()
+    assert.deepEqual([inWindow(), has('channel-name')], ['', by === 'the keys'])
+    if (by === 'the button') return
+    assert.deepEqual(lit('role-green'), [true])
+    await elsewhere({ roles: ['blue'] })
+    assert.deepEqual(lit('role-green', 'role-blue'), [false, true])
+    puts.length = 0
+    await nameAndSave('news')
+    await pass(1000)
+    assert.deepEqual(puts, ['one "news"'])
+  })
+
+  for (const [part, fill] of [
+    ['cooldown', picksCooldown(30)],
+    ['name', () => type('channel-name', 'news')]
+  ] as const)
+    test(`settings: a deleted role is told beside a ${part} whose second try is refused after the connection broke, saved by ${by}`, async () => {
+      await openOne()
+      await picksRole()
+      await fill()
+      slow = /^PUT /
+      await save()
+      deletes('red')
+      await letOne(/\/roles/, ROLE_GONE)
+      await letsGo(BREAKS)
+      await letsGo(NOT_ALLOWED())
+      await answerAll()
+      assert.deepEqual([inWindow(), lit('seers-everyone')], [`channel visibility and ${part} not saved: no such role, not allowed`, [true]])
+    })
+
+  test(`settings: a deleted role that was told is not told again by a save pressed while the next one is out, saved by ${by}`, async () => {
+    await openOne()
+    await picksRole()
+    deletes('red')
+    lost = ROLE_GONE
+    await save()
+    await pass(1000)
+    lost = null
+    assert.equal(inWindow(), NO_SUCH_ROLE)
+    slow = /^PUT /
+    type('channel-name', 'news')
+    await save()
+    await picksCooldown(30)()
+    await save()
+    await answerAll()
+    assert.deepEqual([puts.slice(1), inWindow(), has('channel-name')], [['one "news"', 'news/cooldown 30'], '', by === 'the keys'])
+  })
+}
+
 const SEERS_REFUSED: [RegExp, () => Response] = [/^PUT .*\/roles$/, () => says(403, { error: SEERS_NO })]
 const withGreen = () => (room = { ...room, roles: [...room.roles, { ...room.roles[0]!, id: 'green', name: 'green', channels: [] as never }] })
 for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
