@@ -4474,7 +4474,7 @@ for (const [what, [open, id, row, path, stored, { name, cooldown }]] of Object.e
       lost = [{ test: (ask: string) => /^(PUT|PATCH) .*\/(channels|roles)\//.test(ask) && (saves += 1) === 2 } as RegExp, () => says(403, { error: 'not allowed' })]
       await land()
       assert.deepEqual([saves, stored().at(-1)], [3, what === 'role' ? { name: 'last' } : ' "last"'])
-      if (closes) assert.deepEqual([stage.shown, [...new Set(whats)]], [['group-action-error: not saved: not allowed'], [`${what} cooldown`]])
+      if (closes) assert.deepEqual([stage.shown, [...new Set(whats)]], [['group-action-error: not saved: not allowed'], [`${what === 'channel' ? '#last' : what} cooldown`]])
       else assert.equal(inWindow(), `${what} cooldown not saved: not allowed`)
     })
 
@@ -6316,7 +6316,7 @@ for (const [how, answer, why] of [
       await goAll(held, 12_000)
       lost = null
       assert.equal(puts.at(-1), 'one/cooldown 60')
-      if (closes) assert.deepEqual([stage.shown, whats], [[`group-action-error: not saved: ${why}`], ['channel name']])
+      if (closes) assert.deepEqual([stage.shown, whats], [[`group-action-error: not saved: ${why}`], ['#one name']])
       else assert.equal(inWindow(), `channel name not saved: ${why}`)
     })
 
@@ -7808,6 +7808,113 @@ test('channel window: closed, a voice channel that is not saved is named as its 
   assert.deepEqual([stage.shown, notice.lead], [['group-action-error: not saved: changed somewhere else'], 'one name not saved'])
 })
 
+const NOT_ALLOWED = (): [RegExp, () => Response] => [/^PUT /, () => says(403, { error: 'not allowed' })]
+const savedLate = async (...fills: (() => unknown)[]) => {
+  slow = /^PUT /
+  for (const fill of fills) await fill()
+  await submit('channel-name')
+}
+const refusedNow = async (answer = NOT_ALLOWED()) => {
+  lost = answer
+  await answerAll()
+  lost = null
+}
+const inNotice = () => [stage.shown, notice.group, whats.at(-1)]
+const PARTS_OF_ONE = [
+  ['cooldown', picksCooldown(30), 'not allowed', NOT_ALLOWED],
+  ['visibility', picksRole, 'not allowed', NOT_ALLOWED],
+  ['name', () => type('channel-name', 'news'), 'name taken', (): [RegExp, () => Response] => [PUT_ONE, TAKEN]]
+] as const
+for (const [part, fill, why, answer] of PARTS_OF_ONE) {
+  for (const away of [false, true])
+    test(`settings closed, a channel's ${part} refused: the title names the channel${away ? ' behind its group on another page' : ''}`, async () => {
+      await openOne()
+      await savedLate(fill)
+      await shut()
+      if (away) await move('/home')
+      await refusedNow(answer())
+      assert.deepEqual(inNotice(), [[`group-action-error: not saved: ${why}`], away ? 'slop' : undefined, `#one ${part}`])
+    })
+
+  test(`settings open, a channel's ${part} refused: the line and its notice say channel ${part}`, async () => {
+    await openOne()
+    await savedLate(fill)
+    scrolled = true
+    await refusedNow(answer())
+    assert.deepEqual([...inNotice(), inWindow()], [[`group-manage-notice: not saved: ${why}`], undefined, `channel ${part}`, why])
+  })
+}
+
+for (const [part, fill, why, answer] of PARTS_OF_ONE.slice(1))
+  for (const away of [false, true])
+    test(`settings closed, a voice channel's ${part} refused: it has no # in the title${away ? ', behind its group on another page' : ''}`, async () => {
+      room = ofOne({ kind: 'voice' })
+      await openOne()
+      await savedLate(fill)
+      await shut()
+      if (away) await move('/home')
+      await refusedNow(answer())
+      assert.deepEqual(inNotice(), [[`group-action-error: not saved: ${why}`], away ? 'slop' : undefined, `one ${part}`])
+    })
+
+for (const closes of [false, true])
+  test(`settings ${closes ? 'closed' : 'open'}, two parts of one channel not saved: ${closes ? 'the channel is named once with both' : 'the line says channel'}, over both reasons`, async () => {
+    await openOne()
+    await savedLate(picksRole, picksCooldown(30))
+    await mayOrder(false)
+    await nameAndSave('news')
+    if (closes) await shut()
+    await refusedNow([ROLES_PUT, () => says(403, { error: "you can't say who sees a channel" })])
+    const whys = "you can't say who sees a channel, not allowed"
+    if (closes) assert.deepEqual(inNotice(), [[`group-action-error: not saved: ${whys}`], undefined, '#news visibility and cooldown'])
+    else assert.equal(inWindow(), `channel visibility and cooldown not saved: ${whys}`)
+  })
+
+for (const away of [false, true])
+  test(`settings closed, two channels not saved in one notice: both are named${away ? ', behind their group on another page' : ''}`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await press('channel-cancel')
+    await press('channel-open-two')
+    await savedLate(() => type('channel-name', 'news'))
+    await shut()
+    if (away) await move('/home')
+    await refusedNow()
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], away ? 'slop' : undefined, '#one cooldown not saved and #two name'])
+  })
+
+for (const away of [false, true])
+  test(`settings closed, a channel somebody else renames meanwhile is named as it is called now${away ? ', also once the page is left' : ''}`, async () => {
+    await openOne()
+    await savedLate(picksCooldown(30))
+    await shut()
+    await theyRename()
+    if (away) await move('/home')
+    await refusedNow()
+    assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], away ? 'slop' : undefined, '#songs cooldown'])
+  })
+
+test('settings closed and the page left, a cooldown refused behind a rename that is stored: the title has the new name', async () => {
+  await openOne()
+  await savedLate(() => type('channel-name', 'news'))
+  await picksCooldown(30)()
+  await submit('channel-name')
+  await shut()
+  await move('/home')
+  await refusedNow([COOLDOWN_PUT, () => says(403, { error: 'not allowed' })])
+  assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], 'slop', '#news cooldown'])
+})
+
+for (const away of [false, true])
+  test(`channel window: closed, its about and its name not saved by two saves in one notice: the channel is named once${away ? ', behind its group on another page' : ''}`, async () => {
+    await editLate()
+    await pressAgain('name', 'news')
+    await shutOne(SHUT.edit)
+    if (away) await move('/home')
+    await refusedNow(leftBehind())
+    assert.deepEqual([stage.shown, notice.group, notice.lead], [['group-action-error: not saved: changed somewhere else'], away ? 'slop' : undefined, '#one about and name not saved'])
+  })
+
 test('channel window: an older rename the api leaves unwritten behind a newer one is not told', async () => {
   await nameLate()
   await pressAgain('name', 'newer')
@@ -8536,7 +8643,7 @@ for (const [what, open, id, path, , [first, second]] of PRESSED)
       whats.length = 0
       await ends()
       assert.equal(answers, 2)
-      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [named]])
+      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [what === 'channel' ? '#two name' : named]])
       else assert.equal(inWindow(), `${named} not saved: not allowed`)
     })
     if (!closes)
@@ -8589,7 +8696,7 @@ for (const [what, open, path, cooldown] of [
       whats.length = 0
       await ends()
       assert.equal(said.some((ask) => cooldown.test(ask)), true)
-      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [`${what} name`]])
+      if (closes) assert.deepEqual([stage.shown, whats], [['group-action-error: not saved: not allowed'], [`${what === 'channel' ? '#two' : what} name`]])
       else assert.equal(inWindow(), `${what} name not saved: not allowed`)
     })
 
@@ -8610,7 +8717,7 @@ test('about: a save without an answer says nothing when the next press is stored
 const heardOf = () => ({ shown: stage.shown, group: notice.group, what: whats.at(-1) })
 const refusedAt = (group: string | undefined, what: string, why = 'not allowed') => ({ shown: [`group-action-error: not saved: ${why}`], group, what })
 const closeNotice = () => flushSync(() => notice.close!())
-const NAMES: Record<string, string> = { color: 'color', channel: 'channel name', role: 'role name' }
+const NAMES: Record<string, string> = { color: 'color', channel: '#two name', role: 'role name' }
 const REFUSES = says(403, { error: 'not allowed' })
 const pressedThenLeft = async ([, open, id, path, , [first]]: (typeof PRESSED)[number], to = '/home') => {
   await open()
@@ -8684,7 +8791,7 @@ test('channel: deleted while the group is left: the waiting save is told in plai
   await move('/home')
   room = { ...room, channels: room.channels.filter((one) => one.uid !== 'one') }
   await ends()
-  assert.deepEqual(heardOf(), refusedAt('slop', 'channel cooldown', 'the channel is gone'))
+  assert.deepEqual(heardOf(), refusedAt('slop', '#one cooldown', 'the channel is gone'))
 })
 
 const roomSeen = () => store.get(roomAtom) as unknown as Record<string, unknown> & typeof room

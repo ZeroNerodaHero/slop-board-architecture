@@ -439,7 +439,11 @@ export async function editChannel(server: string, from: string, edit: ChannelEdi
   if (turn) ownSave([server, uid ?? from], Object.keys(fields), turn, sending.then(({ left = [] }) => left), isShown);
   const done = await sending.finally(() => edits.delete(heard));
   const room = store.get(roomAtom);
-  if (!room || room.name !== server) return done;
+  if (!room || room.name !== server) {
+    const followed = namesHeard.get(channelKey(server, uid ?? from));
+    if (followed) followed.name = done.name;
+    return done;
+  }
   const change: GroupChange = { what: 'channel_renamed', channel: from, name: done.name, uid: done.uid, seq: done.save_seq };
   if (!isOlder(room, change) && !heard.some((one) => one.what === 'channel_renamed' && one.channel === from && one.name === done.name)) hearRename(room, from, done.name, done.uid);
   const now = withSeq(store.get(roomAtom) ?? room, change);
@@ -459,6 +463,36 @@ export function channelUid(server: string, channel: string): string | undefined 
 export function channelNameHere(server: string, uid?: string): string | undefined {
   const room = store.get(roomAtom);
   return uid && room?.name === server ? room.channels?.find((c) => c.uid === uid)?.name : undefined;
+}
+
+interface NameHeard {
+  name: string;
+  followers: number;
+  stop: () => void;
+}
+
+const namesHeard = new Map<string, NameHeard>();
+const channelKey = (server: string, channel: string): string => `${server}/${channel}`;
+
+export function followChannelName(server: string, from: string, uid?: string): { here: () => string | undefined; last: () => string; stop: () => void } {
+  const key = channelKey(server, uid ?? from);
+  const here = () => channelNameHere(server, uid);
+  const heard = namesHeard.get(key) ?? { name: from, followers: 0, stop: () => undefined };
+  if (heard.followers === 0) {
+    namesHeard.set(key, heard);
+    heard.stop = store.sub(roomAtom, () => (heard.name = here() ?? heard.name));
+  }
+  heard.followers += 1;
+  return {
+    here,
+    last: () => heard.name,
+    stop: () => {
+      heard.followers -= 1;
+      if (heard.followers > 0) return;
+      heard.stop();
+      namesHeard.delete(key);
+    }
+  };
 }
 
 async function inTheMeant<T>(server: string, ask: Promise<T>): Promise<T> {

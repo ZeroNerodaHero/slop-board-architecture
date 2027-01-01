@@ -227,7 +227,7 @@ test('a press or the page going clears every error of the page, and nothing else
   down()
 })
 
-const { refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
+const { namedByChannel, refusalWords, undone, withMore } = await import('../src/infra/unsaved.ts')
 const { Unknown } = await import('../src/infra/press.ts')
 const not = (doing: string, what: string | undefined, why = 'no answer') => undone(doing, what, new Error(why))
 
@@ -280,6 +280,28 @@ test('a press that names itself on its own page does so alone and beside its lik
   assert.deepEqual(refusalWords(withMore(two, save('#talk')), false), { text: 'not saved: no answer, name taken', what: 'changes' })
   assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), false), { text: 'not saved and not kicked: no answer' })
   assert.deepEqual(refusalWords(withMore(one, not('kicked', 'fo3')), true), { text: 'not saved and not kicked: no answer', lead: '#music about not saved and fo3 not kicked' })
+})
+
+test('two saves of one channel name it once, with both parts, or alone when one of them was the whole save', () => {
+  const save = (what: string, doing = 'saved') => undone(doing, what, new Error('no answer'), undefined, true)
+  const lead = (...all: ReturnType<typeof save>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), false).lead
+  assert.equal(lead(save('#music about'), save('#music name')), '#music about and name not saved')
+  assert.equal(lead(save('#music about'), save('#music name'), save('#music about')), '#music about and name not saved')
+  assert.equal(lead(save('music about'), save('music name')), 'music about and name not saved')
+  assert.equal(lead(save('#music'), save('#music name')), '#music not saved')
+  assert.equal(lead(save('#music about'), save('#songs name')), '#music about not saved and #songs name not saved')
+  assert.equal(lead(save('#music name'), save('#music', 'deleted')), '#music name not saved and #music not deleted')
+})
+
+test('fields of channels told after settings closed: one channel is named once, two are both named, more parts are changes', () => {
+  const save = (channel: string, ...parts: string[]) => namedByChannel({ whats: parts.map((part) => `channel ${part}`), whys: ['not allowed'], alone: true, of: [channel] })
+  const what = (...all: ReturnType<typeof refused>[]) => refusalWords(all.reduce((now, next) => withMore(now, next)), false).what
+  assert.equal(what(save('#music', 'visibility', 'cooldown')), '#music visibility and cooldown')
+  assert.equal(what(save('#music', 'visibility'), save('#music', 'cooldown')), '#music visibility and cooldown')
+  assert.equal(what(save('#music', 'visibility', 'cooldown', 'name')), '#music changes')
+  assert.equal(what(save('#music', 'cooldown'), save('#songs', 'name')), '#music cooldown not saved and #songs name')
+  assert.equal(what(save('#music', 'cooldown'), save('#songs', 'visibility', 'name')), 'changes')
+  assert.equal(what(save('#music', 'cooldown'), refused('about')), '#music cooldown and about')
 })
 
 test('a field and a press of one group are two notices, in the order they came, on its page and after it', () => {
