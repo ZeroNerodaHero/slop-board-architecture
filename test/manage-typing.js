@@ -518,7 +518,7 @@ for (const closes of [false, true]) {
         await settles(it, closes, 1);
         await it.out(atOnce);
         for (let i = 0; i < atOnce; i += 1) await it.answer();
-        await heard(it, twice ? named(closes && form === 'channel' ? '#music cooldown and name' : `${what} and cooldown`, 'cut') : null);
+        await heard(it, twice ? named(form === 'channel' ? `${toldAs(what, closes).split(' ')[0]} cooldown and name` : `${what} and cooldown`, 'cut') : null);
         same([STORED[what](it.at.room), cooldown(it.at.room)], twice ? [before, 0] : [`${before}two`, 30], 'what is stored');
       };
     CASES[`${what}: the first save is refused, the second brings the name and the cooldown: nothing is told${how}`] = async (it) => {

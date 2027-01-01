@@ -135,8 +135,10 @@ const placeOf = (what: string): number => PARTS_IN_ORDER.indexOf(what.slice(chan
 
 const inPartOrder = (whats: string[]): string[] => [...whats].sort((a, b) => placeOf(a) - placeOf(b));
 
+export const fieldsInLine = (whats: string[]): string => namesOf(whats.every((what) => channelIn(what) === 'channel') ? inPartOrder(whats) : whats);
+
 function fieldsOf({ whats, named }: Unsaved): string {
-  if (!named) return namesOf(whats);
+  if (!named) return fieldsInLine(whats);
   const [first = '', second = ''] = named;
   return named.length === 2 && channelIn(first) !== channelIn(second) ? `${first} not saved and ${second}` : namesOf(inPartOrder(named));
 }

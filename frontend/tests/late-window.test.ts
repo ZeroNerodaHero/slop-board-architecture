@@ -10406,6 +10406,21 @@ test('settings closed, the channel renamed by somebody else between two saves re
   assert.deepEqual(inNotice(), [['group-action-error: not saved: not allowed'], undefined, '#songs visibility and cooldown'])
 })
 
+for (const closes of [false, true])
+  test(`settings ${closes ? 'closed' : 'open'}, a channel's name saved first and its cooldown after it, neither stored: the cooldown stands before the name`, async () => {
+    await openOne()
+    await savedLate(() => type('channel-name', 'news'))
+    await press('channel-cancel')
+    await press('channel-open-one')
+    await picksCooldown(30)()
+    await submit('channel-name')
+    if (closes) await shut()
+    await refusedNow([new RegExp(`^PUT |${GROUP_READ.source}`), () => says(502, { error: 'no answer here' })])
+    await pass(40_000)
+    if (closes) assert.equal(inNotice().at(-1), '#one cooldown and name')
+    else assert.equal(inWindow(), 'channel cooldown and name not saved: no answer here')
+  })
+
 for (const away of [false, true])
   for (const [how, answer, text, lead] of [
     ['refused', NOT_ALLOWED_DELETE, 'not deleted: not allowed', '#songs not deleted'],
