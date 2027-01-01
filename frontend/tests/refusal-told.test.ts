@@ -460,8 +460,8 @@ test('a delete that can still be done stands behind the error that is there, and
   const early = withError(withError(NOTHING_TOLD, SONGS, null, true), BROKE, null, true)
   assert.deepEqual([order(early), early.quiet], [[SONGS.why, BROKE.why], false])
   const again = told.pressedAgain(late, null)
-  assert.deepEqual([order(again), again.quiet], [[SONGS.why], true])
-  assert.deepEqual(order(withError(again, BROKE, null, true)), [SONGS.why, BROKE.why])
+  assert.deepEqual([order(again), again.quiet], [[BROKE.why, SONGS.why], true])
+  assert.deepEqual(order(withError(told.pressedAgain({ ...late, line: { ...late.line, error: null } }, null), BROKE, null, true)), [SONGS.why, BROKE.why])
 })
 
 test('a delete out of sight has a notice of its own, a phone has all errors in one', () => {
@@ -477,8 +477,8 @@ test('a delete moves from its form behind the error that is at the top, and is o
   const inFormNow = told.withErrorInForm(withError(NOTHING_TOLD, BROKE, MUSIC, true), { ...SONGS, channel: 'music' }, MUSIC, true)
   const moved = told.inPlace(inFormNow, null)
   assert.deepEqual([order(moved), moved.quiet, moved.errorInForm], [[BROKE.why, SONGS.why], true, undefined])
-  const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', mayLand: false }
-  assert.deepEqual(order(withError(moved, refused, null, true)), ['not allowed'])
+  const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', title: '#songs', reason: 'not allowed', mayLand: false }
+  assert.deepEqual(told.lineUnits(withError(moved, refused, null, true)).map(({ error }) => error && told.byChannel(error).why), [BROKE.why, 'delete #songs: not allowed'])
 })
 
 test('a delete goes when its channel goes, and nothing else does', () => {
@@ -574,7 +574,7 @@ for (const isUp of [true, false])
     assert.deepEqual(noticeOf(isUp ? noticeClosed(now, 'unsaved', false) : now, false).unsaved?.named, ['garden visibility', 'news cooldown'])
   })
 
-test('a delete refused in its form stands at the top beside the error that is there once the form closes, until the next press', () => {
+test('a delete refused in its form stands at the top beside the error that is there once the form closes, until the part of each ends', () => {
   const refused = { what: 'not deleted', why: 'not allowed', channel: 'music', mayLand: false }
   for (const inSight of [true, false]) {
     const both = told.withErrorInForm(withError(NOTHING_TOLD, BROKE, MUSIC, true), refused, MUSIC, inSight)
@@ -582,7 +582,43 @@ test('a delete refused in its form stands at the top beside the error that is th
     assert.deepEqual([order(moved), moved.quiet, moved.errorInForm], [[BROKE.why, refused.why], true, undefined])
     assert.equal(noticeOf(moved, false).error, inSight ? null : refused)
     assert.equal(noticeOf(moved, true).error?.why, [BROKE, refused].map(errorText).join('; '))
-    assert.deepEqual([order(told.pressedAgain(moved, null)), order(told.leftPart(moved)), order(told.withoutOwn(moved, { music: '#music' }, null)), order(told.withoutGone(moved, () => false))], [[], [], [BROKE.why], [BROKE.why]])
+    assert.deepEqual([order(told.pressedAgain(moved, null)), order(told.leftPart(moved)), order(told.withoutOwn(moved, { music: '#music' }, null)), order(told.withoutGone(moved, () => false))], [[BROKE.why, refused.why], [], [BROKE.why], [BROKE.why]])
+  }
+})
+
+for (const phone of [false, true])
+  test(`two other errors both stand in the order told, and a new failure of one press takes the place of its own${phone ? ', on a phone' : ''}`, () => {
+    const other = (press: string, why: string) => ({ what: `not ${press}`, why, press })
+    const [added, kicked] = [other('added', 'limit'), other('kicked', 'broke')]
+    const both = withError(withError(withError(NOTHING_TOLD, added, null, true), SONGS, null, true), kicked, null, true)
+    assert.deepEqual(order(both), ['limit', SONGS.why, 'broke'])
+    assert.equal(noticeOf(both, true).error?.why, `not added: limit; ${SONGS.why}; not kicked: broke`)
+    assert.deepEqual(order(withError(both, other('added', 'server error'), null, true)), [SONGS.why, 'broke', 'server error'])
+    assert.deepEqual(order(withError(both, other('kicked', 'server error'), null, true)), ['limit', SONGS.why, 'server error'])
+    assert.deepEqual(order(told.pressedBeside(both, null, 'added')), [SONGS.why, 'broke'])
+    assert.deepEqual(order(told.leftPart(both)), [])
+    const up = told.withNoticeUp(withError(NOTHING_TOLD, added, null, false), phone)
+    const now = withError(up, kicked, null, false)
+    assert.deepEqual([order(now), noticeOf(now, phone).error], [['limit', 'broke'], added])
+    const next = told.withNoticeUp(noticeClosed(now, 'error', phone), phone)
+    assert.deepEqual([order(next), noticeOf(next, phone).error], [phone ? ['broke'] : ['limit', 'broke'], kicked])
+    assert.deepEqual(noticeOf(noticeClosed(next, 'error', phone), phone), NONE)
+  })
+
+test('a refused delete and the other error each end at a press of their own, and at no other', () => {
+  const refused = (channel: string) => ({ what: 'not deleted', why: `${channel} not allowed`, channel, mayLand: false })
+  const other = { what: 'not added', why: 'broke', press: 'added channel' }
+  const errors = [refused('music'), other, refused('songs')]
+  for (const tells of [errors, [...errors].reverse()]) {
+    const all = tells.reduce((now, error) => withError(now, error, null, true), NOTHING_TOLD)
+    const left = (now: told.Told) => order(now).toSorted()
+    const whys = ['broke', 'music not allowed', 'songs not allowed']
+    assert.deepEqual(left(all), whys)
+    for (const own of [undefined, 'two', 'added role']) assert.deepEqual(left(told.pressedBeside(all, null, own)), whys)
+    for (const [own, why] of [['music', 'music not allowed'], ['songs', 'songs not allowed'], ['added channel', 'broke']] as const)
+      assert.deepEqual(left(told.pressedBeside(all, null, own)), whys.filter((one) => one !== why))
+    assert.deepEqual(left(told.hushed(all, MUSIC)), ['broke', 'songs not allowed'])
+    assert.deepEqual(left(told.leftPart(all)), [])
   }
 })
 
