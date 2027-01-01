@@ -1691,17 +1691,11 @@ const mayStillAdd = (open: ChannelDraft, room: GroupRoom): boolean => {
 
 const standsAside = (open: ChannelDraft, room: GroupRoom): boolean => !open.picked?.seers || mayStillAdd(open, room);
 
-const isHiddenBare = (open: ChannelDraft, room: GroupRoom, item: Channel): boolean => {
-  const off = seersPart(open)?.remove ?? [];
-  return isDark(open) && item.hidden === true && !keptIds(room, item).some((id) => off.includes(id));
-};
-
 function seersOwed(open: ChannelDraft, room: GroupRoom, item: Channel, n?: number): 'send' | 'pick' | null {
   if (isResting(open) && (open.aside || !isWaiting(open, room))) return null;
   const roles = keptIds(room, item);
   const wanted = seersPicked(open);
-  if (isLeftBare(open, room, item)) return 'pick';
-  if (isDark(open) && item.hidden) return isHiddenBare(open, room, item) ? 'pick' : 'send';
+  if (isLeftBare(open, room, item) || (isDark(open) && item.hidden)) return 'pick';
   if (isResting(open) && isMissing(open, room, item)) return 'send';
   if (open.forAll && wanted === 'everyone' && (item.hidden || roles.length > 0 || mayStillAdd(open, room))) return 'send';
   const answers = open.picked?.seers === true || (open.picked?.seers === 'shown' && !nameOwed(open, room, item, n) && (isVoice(item) || !cooldownOwed(open, item)));
@@ -2794,10 +2788,7 @@ function ChannelsSection({ server, channel, room, run, tell, keepForm, lineIn }:
     return isFollowing(open) && isNotHeld(canLand, over.filter((id) => !open.given?.includes(id)), live, now, isHere);
   }
 
-  const isHiddenSince = (open: ChannelDraft, err: unknown): boolean => {
-    const item = channelOf(roomNow(room).channels, open);
-    return item !== undefined && !refusedForSure(err) && !(err instanceof Overtaken) && isHiddenBare(open, roomNow(room), item);
-  };
+  const isHiddenSince = (open: ChannelDraft, err: unknown): boolean => isDark(open) && !refusedForSure(err) && !(err instanceof Overtaken) && channelOf(roomNow(room).channels, open)?.hidden === true;
 
   const putBackOver = (open: ChannelDraft) => (now: ChannelDraft): ChannelDraft => (open.picked?.seers && now.roles === open.roles ? { ...now, touched: undefined, picked: { ...now.picked, seers: undefined } } : now);
 
