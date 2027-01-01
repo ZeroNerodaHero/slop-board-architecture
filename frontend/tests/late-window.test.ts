@@ -22590,3 +22590,110 @@ test('settings: two refusals that wait behind an error notice come up with the n
   await pass(50)
   assert.deepEqual([stage.shown.at(-1), whats.at(-1)], ['group-manage-notice: not saved: not allowed', '#theirs cooldown not saved and #two cooldown'])
 })
+
+const waitsForDelete = async () => {
+  await openOne()
+  await press('channel-delete')
+  slow = /^(DELETE|PUT) /
+  say('manage-channel-delete-one')
+  await settle()
+  slow = null
+  return waits.splice(0)
+}
+const endsDelete = async (waiting: typeof waits, answer: () => Response, ms = 12_000) => {
+  lost = [new RegExp(`^DELETE |${GROUP_READ.source}`), answer]
+  waiting[0]!.go()
+  await pass(ms)
+  lost = null
+}
+const NO_DELETE_ANSWER = () => says(502, { error: 'no answer here' })
+const DELETE_REFUSED = () => says(403, { error: 'not allowed' })
+const COOLDOWN_LINE = 'cooldown not saved: not allowed'
+
+for (const [by, save] of [['the button', () => submit('channel-name')], ['the keys', saveKey]] as const) {
+  const refusesCooldown = async (name: string) => {
+    await press(`channel-open-${name}`)
+    await picksCooldown(30)()
+    lost = COOLDOWN_REFUSED
+    await save()
+    await pass(500)
+    lost = null
+    await press('channel-cancel')
+  }
+
+  test(`settings: the line of a delete without an answer follows the name she gives the channel after it, saved by ${by}`, async () => {
+    await endsDelete(await waitsForDelete(), NO_DELETE_ANSWER)
+    await press('channel-open-one')
+    type('channel-name', 'tunes')
+    await save()
+    await answerAll()
+    await pass(500)
+    assert.equal(inWindow() || inFormLine(), 'delete #tunes: no answer here')
+    if (has('channel-cancel')) await press('channel-cancel')
+    assert.deepEqual([inManage(), propsAt('group-manage-error')['aria-live']], ['delete #tunes: no answer here', 'off'])
+  })
+
+  test(`settings: a refused delete beside the refusal of another channel, which is at the top first, names its channel and stands behind it, saved by ${by}`, async () => {
+    const waiting = await waitsForDelete()
+    await refusesCooldown('two')
+    const before = spansAt('group-manage-error')
+    await endsDelete(waiting, DELETE_REFUSED)
+    assert.deepEqual([inManage(), newAt('group-manage-error', before), stage.shown], [`#two ${COOLDOWN_LINE}; delete #one: not allowed`, ['; ', 'delete #one: not allowed'], []])
+  })
+
+  test(`settings: a refused delete that is at the top first names its channel once another channel is refused, saved by ${by}`, async () => {
+    await endsDelete(await waitsForDelete(), DELETE_REFUSED)
+    assert.equal(inWindow(), 'not allowed')
+    await refusesCooldown('two')
+    assert.equal(inManage(), `delete #one: not allowed; #two ${COOLDOWN_LINE}`)
+  })
+
+  for (const [what, answer, says7] of [['gets no answer', NO_DELETE_ANSWER, 'delete #one: no answer here'], ['is refused', DELETE_REFUSED, 'delete #one: not allowed']] as const)
+    for (const first of ['one', 'two'])
+      test(`settings: a delete that ${what} joins the refusal of its own channel where that stands, #${first} told first, saved by ${by}`, async () => {
+        const waiting = await waitsForDelete()
+        await refusesCooldown(first)
+        await refusesCooldown(first === 'one' ? 'two' : 'one')
+        const before = spansAt('group-manage-error').filter((one) => !one.startsWith('before '))
+        await endsDelete(waiting, answer)
+        const own = `${says7}, #one ${COOLDOWN_LINE}`
+        const other = `#two ${COOLDOWN_LINE}`
+        assert.equal(inManage(), (first === 'one' ? [own, other] : [other, own]).join('; '))
+        assert.deepEqual(newAt('group-manage-error', before).filter((one) => one !== ', ' && one !== '; '), [says7])
+      })
+}
+
+for (const open of [false, true])
+  test(`settings: the line of a delete without an answer follows the name another owner gives the channel after it, ${open ? 'its form open' : 'no form open'}`, async () => {
+    await endsDelete(await waitsForDelete(), NO_DELETE_ANSWER)
+    if (open) await press('channel-open-one')
+    await renamedTo('theirs')
+    assert.equal(open ? inFormLine() || inWindow() : inWindow(), 'delete #theirs: no answer here')
+  })
+
+test('settings: the notice of a delete without an answer that is up keeps its words when the channel is renamed, and the line under it has the new name', async () => {
+  const waiting = await waitsForDelete()
+  scrolled = true
+  await endsDelete(waiting, NO_DELETE_ANSWER)
+  const up = stage.shown.slice()
+  assert.ok(up.join().includes('delete #one: no answer here'), up.join())
+  await renamedTo('theirs')
+  assert.deepEqual([stage.shown, inWindow()], [up, 'delete #theirs: no answer here'])
+  await closeNotice()
+  assert.equal(inWindow(), 'delete #theirs: no answer here')
+})
+
+test('settings: the notice of a delete without an answer that comes up after another owner renamed the channel has the new name', async () => {
+  await endsDelete(await waitsForDelete(), NO_DELETE_ANSWER)
+  await renamedTo('theirs')
+  assert.deepEqual([inWindow(), stage.shown], ['delete #theirs: no answer here', []])
+  const turns = async (phone: boolean) => {
+    stage.phone = phone
+    flushSync(() => globalThis.dispatchEvent(new Event('resize')))
+    await pass(100)
+  }
+  await turns(true)
+  const up = stage.shown.slice()
+  await turns(false)
+  assert.deepEqual(up, ['group-manage-error: delete #theirs: no answer here'])
+})

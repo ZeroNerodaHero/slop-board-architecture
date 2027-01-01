@@ -128,6 +128,7 @@ import { isAt } from '@/infra/same-page';
 import { store } from '@/infra/store';
 import {
   closeTold,
+  byChannel,
   errorText,
   frontAtom,
   groupPageUp,
@@ -151,6 +152,7 @@ import {
   pageRefusalOf,
   toldNow,
   withNames,
+  withTitles,
   settingsNoticeAtom,
   type Refusal,
   tellAfterLeaving,
@@ -2366,12 +2368,16 @@ function ManageDialog({
   const stillTold = withoutLanded(told, phone);
   if (stillTold !== told) setTold(stillTold);
   const titles = channelTitles(room);
+  const waits = useAtomValue(frontAtom) !== null && phone;
+  const notice = waits ? NOTHING_TOLD.line : noticeOf(told, phone);
+  const titled = notice.error ? told : withTitles(told, titles);
+  if (titled !== told) setTold(titled);
   const named = toldNow(told, titles);
   const shown = inPlace(named, openForm);
   const units = lineUnits(shown);
   const isAlone = units.length === 1 && units[0]?.error === null && units[0].parts.length === 1;
   const lineSaid = units.flatMap(({ error, parts }, unit) =>
-    [...(error ? [saidOf(error)] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
+    [...(error ? [saidOf(units.length > 1 ? byChannel(error) : error)] : []), ...parts.map((part) => saidOf(part, isAlone))].map((said, i) => ({ ...said, parts: i === 0 ? (unit > 0 ? '; ' : '') : error && i === 1 ? ', ' : '; ' }))
   );
   const formSaid = [shown.errorInForm?.error, shown.form?.unsaved].flatMap((one) => (one ? [saidOf(one, true)] : [])).map((said, i) => ({ ...said, parts: i > 0 ? ', ' : '' }));
   const hasFormText = formSaid.length > 0;
@@ -2387,8 +2393,6 @@ function ManageDialog({
       {drawn(formSaid)}
     </p>
   );
-  const waits = useAtomValue(frontAtom) !== null && phone;
-  const notice = waits ? NOTHING_TOLD.line : noticeOf(told, phone);
   const unsavedUp = notice.error ? null : openFirst(notice.unsaved, told.toldOver ?? null);
   const names = useNamesUp(unsavedUp, undefined, titles);
   const noticeUp = phone && (notice.error ?? notice.unsaved) !== null;
@@ -2408,8 +2412,8 @@ function ManageDialog({
     } catch (err) {
       if (!same() || err instanceof Overtaken) return;
       if (here.current) {
-        const [channel] = Object.keys(afterClose?.(err).of ?? {});
-        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, mayLand: !surelyNotDone(err), pressed }) };
+        const [[channel, title] = []] = Object.entries(afterClose?.(err).of ?? {});
+        const error = { what: err instanceof Unknown ? null : `not ${doing}`, why: messageOf(err), ...(channel && { channel, title, reason: err instanceof Unknown ? err.why : messageOf(err), mayLand: !surelyNotDone(err), pressed }) };
         const open = form.current;
         const isOfForm = open !== null && open.key === channel;
         const inSight = isOfForm ? lineInSight(formLine.current, line.current?.parentElement) : lineInSight(line.current);
