@@ -9539,6 +9539,35 @@ test('settings: an older rename that may still land is found after the group got
   assert.deepEqual([windowSent().map(({ name }) => name), has('channel-name')], [['one'], false])
 })
 
+for (const atOnce of [false, true])
+  for (const [what, starts, changes, picks] of [
+    ['everyone pressed after another owner hid the channel', {}, [{ roles: [], hidden: true }], ['channel-seers-everyone']],
+    ['a role and then everyone pressed after another owner kept a hidden channel to a role', { hidden: true }, [{ roles: [], hidden: false }, { roles: ['blue'] }], ['channel-role-red', 'channel-seers-everyone']]
+  ] as [string, ByOther, ByOther[], string[]][])
+    test(`settings: ${what} while a name is saved${atOnce ? ' at once' : ''} stays in the open form, and the next save sends it and closes the form`, async () => {
+      byOther(starts)
+      await openOne()
+      slow = /^PUT /
+      if (atOnce) {
+        await pickAndSave('channel-cooldown-15')
+        await press('channel-cancel')
+        await press('channel-open-one')
+      }
+      await nameAndSave('news')
+      for (const change of changes) await elsewhere(change)
+      for (const id of picks) await press(id)
+      if (atOnce) {
+        breaksOnce()
+        byOther({ cooldown: 15 })
+      }
+      await answeredInOrder()
+      await pass(1000)
+      assert.deepEqual([rolePuts(), has('channel-name'), has('channel-name') && lit('seers-everyone', 'role-red', 'role-blue'), keys.save?.dirty], [[], true, [true, false, false], true])
+      await submit('channel-name')
+      await pass(500)
+      assert.deepEqual([rolePuts().map((put) => put.split(' ')[1]), has('channel-name'), inWindow()], [['[]'], false, ''])
+    })
+
 test('settings: an older rename without an answer leaves with a newer one the page shows, and a cooldown goes out alone', async () => {
   await openOne()
   type('channel-name', 'news')
