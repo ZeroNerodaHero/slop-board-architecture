@@ -5884,6 +5884,41 @@ test('settings: a role picked while a name waits is stored beside the role saved
   assert.deepEqual([parts.flatMap((part) => part?.remove ?? []), parts.at(-1)?.add.includes('blue')], [[], true])
 })
 
+test('settings: a name saved in an untouched form of a hidden channel closes it when another owner opens the channel meanwhile', async () => {
+  await openOne()
+  await elsewhere({ roles: [], hidden: true })
+  slow = /^PUT /
+  await nameAndSave('news')
+  await elsewhere({ roles: [], hidden: false })
+  await answerAll()
+  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+})
+
+test('settings: a name saved before the channel is hidden closes the form when a role is pressed on and off meanwhile', async () => {
+  await openOne()
+  slow = /^PUT /
+  await nameAndSave('news')
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  await press('channel-role-red')
+  await answerAll()
+  assert.deepEqual([has('channel-name'), stage.shown], [false, []])
+})
+
+test('settings: a name that waits in a form of a hidden channel is stored without a question when another owner opens the channel meanwhile', async () => {
+  await openOne()
+  await press('channel-role-red')
+  await elsewhere({ roles: [], hidden: true })
+  slow = COOLDOWN_PUT
+  await press('channel-cooldown-30')
+  await saveKey()
+  await press('channel-role-red')
+  await nameAndSave('news')
+  await elsewhere({ roles: [], hidden: false })
+  await answerAll()
+  assert.deepEqual([puts.at(-1), has('channel-name'), stage.shown, inWindow()], ['one "news"', false, [], ''])
+})
+
 const toldNow = () => JSON.stringify([stage.shown, store.get(waitingAtom)])
 const noAnswer = (path: RegExp): [RegExp, () => Response] => [path, () => says(502, { error: 'no answer here' })]
 
