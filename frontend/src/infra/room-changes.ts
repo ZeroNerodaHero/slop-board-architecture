@@ -120,7 +120,7 @@ const isMe = (who: string, me: Me): boolean => me !== null && who === me;
 
 export const isOutside = (room: GroupRoom): boolean => !room.mine && !room.admin && !room.shield;
 
-type Counter = Pick<GroupRoom, 'save_seq' | 'field_seqs'>;
+type Counter = Pick<Channel, 'save_seq' | 'name_seq' | 'field_seqs'>;
 
 export type RoomField = 'about' | 'tab_title' | 'color' | 'title' | 'badge' | 'owner_role' | `role:${string}` | `ban:${string}`;
 export type ChannelField = 'name' | 'about' | 'cooldown' | 'seers';
@@ -148,11 +148,13 @@ function roomField(change: GroupChange): RoomField | null {
   }
 }
 
-const countOf = (held: Counter, field: string): number => Math.max(held.save_seq ?? -1, held.field_seqs?.[field] ?? -1);
+const readAt = (held: Counter | undefined, field: string): number | undefined => held?.save_seq ?? (field === 'name' ? held?.name_seq : undefined);
+
+const countOf = (held: Counter, field: string): number => Math.max(readAt(held, field) ?? -1, held.field_seqs?.[field] ?? -1);
 
 const counted = <T extends Counter>(held: T, field: string, seq: number): T => ({ ...held, field_seqs: { ...held.field_seqs, [field]: Math.max(countOf(held, field), seq) } });
 
-export const seenOf = (held: Counter | undefined, field: RoomField | ChannelField): number | undefined => (held?.save_seq === undefined ? undefined : countOf(held, field));
+export const seenOf = (held: Counter | undefined, field: RoomField | ChannelField): number | undefined => (held === undefined || readAt(held, field) === undefined ? undefined : countOf(held, field));
 
 const isIts = (channel: Channel, { uid, channel: name }: { uid?: string; channel: string }): boolean => (uid && channel.uid ? channel.uid === uid : channel.name === name);
 
